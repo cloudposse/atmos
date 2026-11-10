@@ -17,7 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
-// main runs Atmos and coordinates signal-driven credential and process cleanup.
+// main installs coordinated shutdown handling and exits with the application result after cleanup.
 func main() {
 	installSignalExitNotice()
 	// Set up signal handling for graceful shutdown.
