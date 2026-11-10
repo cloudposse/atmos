@@ -36,6 +36,9 @@ type TaskSpec struct {
 	// Interrupt selects what happens to the running child when Atmos receives SIGINT or SIGTERM.
 	// The zero value keeps the default: the child's process tree is terminated.
 	Interrupt InterruptPolicy
+	// ForwardSignals preserves an owned shutdown signal during context cancellation.
+	// Callers must retain signal ownership until the child and their cleanup finish.
+	ForwardSignals bool
 }
 
 // Streams contains the standard streams passed to a subprocess.
@@ -113,6 +116,9 @@ func (r DefaultRunner) Run(ctx context.Context, spec TaskSpec) (result Result) {
 	// Run the child in its own process group (unless it needs the terminal) so
 	// cancellation and Atmos being signalled terminate its whole process tree.
 	group := newChildGroup(cmd)
+	if spec.ForwardSignals {
+		group.forwardCancellationSignal(executionCtx)
+	}
 
 	if err := cmd.Start(); err != nil {
 		result.Err = fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrProcessStartFailed, err)
@@ -128,6 +134,12 @@ func (r DefaultRunner) Run(ctx context.Context, spec TaskSpec) (result Result) {
 	leaveGracefulStop()
 	group.finished()
 	recordWaitOutcome(ctx, cmd, &result, err, !spec.SkipMetrics)
+	// CommandContext may report cancellation after a signal handler exits zero.
+	// The waited child's actual status wins for an operation that owns shutdown.
+	if spec.ForwardSignals && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		result.ExitCode = 0
+		result.Err = nil
+	}
 	return result
 }
 

@@ -137,5 +137,6 @@ func (m *manager) newIsolatedManager() (*manager, *schema.ConfigAndStacksInfo, e
 	if !ok {
 		return nil, nil, errUtils.ErrFailedToInitializeAuthManager
 	}
+	applyManagerOptions(isolated, WithAWSFilesBasePath(m.awsFilesBasePath))
 	return isolated, isolatedStackInfo, nil
 }

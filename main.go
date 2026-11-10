@@ -36,6 +36,9 @@ func main() {
 				ui.Warning(signals.GracefulStopNotice(sig, names))
 				continue
 			}
+			if signals.HandleShutdownSignal(sig) {
+				continue
+			}
 			signals.RequestExit(sig)
 			signals.WaitForCleanup()
 			// Run registered exit cleanups (e.g. restore the terminal from raw

@@ -50,7 +50,7 @@ func (m *manager) loadCredentialsWithSource(ctx context.Context, identityName st
 	keyringErr := credentials.ErrCredentialsNotFound
 	var keyringCreds types.ICredentials
 	var keyringDigest string
-	if m.identityPersistsCredentials(identityName) {
+	if m.identityPersistsCredentials(identityName) && !m.usesScopedAWSFiles(identityName) {
 		keyringCreds, keyringDigest, keyringErr = m.retrieveKeyringCredentials(identityName)
 	}
 	if keyringErr == nil {
