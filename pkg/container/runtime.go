@@ -70,9 +70,13 @@ type BuildConfig struct {
 	NoCache    bool
 	Pull       bool
 	Load       bool
-	Bake       *BakeConfig
-	Driver     *DriverConfig
-	Cache      *CacheConfig
+	// Push publishes the built image to the registry named by Tags (Buildx only).
+	Push bool
+	// Platforms lists the target platforms, for example linux/amd64 (Buildx only).
+	Platforms []string
+	Bake      *BakeConfig
+	Driver    *DriverConfig
+	Cache     *CacheConfig
 }
 
 // DriverConfig represents the Buildx builder instance used for build/bake.

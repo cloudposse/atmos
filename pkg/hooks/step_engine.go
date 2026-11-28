@@ -30,7 +30,8 @@ const stepsKindName = "steps"
 
 // init registers hook kinds that bridge component lifecycle hooks to the
 // workflow/custom-command step registry (pkg/runner/step). `kind: step` runs
-// one step; `kind: steps` runs an ordered list from `with:`.
+// one step; `kind: steps` runs an ordered list from `with:`. Their kind default
+// on_failure is warn; before.* events override it to fail (see defaultOnFailure).
 func init() {
 	if err := RegisterKind(&Kind{
 		Name:      stepKindName,
@@ -87,6 +88,7 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		return nil, err
 	}
 	setDefaultStepWorkingDirectory(ctx, ws)
+	ws.DryRun = ctx.DryRun
 	policy := newHookStepPolicy(ctx)
 
 	executor := runnerstep.NewStepExecutorWithVars(vars)
@@ -98,19 +100,10 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var result *runnerstep.StepResult
 	run := func(attemptCtx context.Context) error {
-		runs, whenErr := policy.shouldRun(ctx, ws, 0)
-		if whenErr != nil {
-			return whenErr
-		}
-		if !runs {
-			log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", ws.Name)
-			return nil
-		}
-		r, runErr := executor.Execute(attemptCtx, ws)
+		r, runErr := runHookStep(&hookStepRun{ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func() (*runnerstep.StepResult, error) {
+			return executor.Execute(attemptCtx, ws)
+		})
 		result = r
-		if runErr == nil {
-			policy.recordSuccess(ws, 0)
-		}
 		return runErr
 	}
 
@@ -273,23 +266,19 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 				return resolveErr
 			}
 			setDefaultStepWorkingDirectory(ctx, step)
+			step.DryRun = ctx.DryRun
 			if step.Name == "" {
 				step.Name = fmt.Sprintf("%s:%d", hookStepLabel(ctx.HookName, "steps"), i+1)
 			}
-			runs, whenErr := policy.shouldRun(ctx, step, i)
-			if whenErr != nil {
-				return whenErr
+			result, runErr := runHookStep(&hookStepRun{ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func() (*runnerstep.StepResult, error) {
+				return executor.Execute(runCtx, step)
+			})
+			if result != nil {
+				lastResult = result
 			}
-			if !runs {
-				log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", step.Name)
-				continue
-			}
-			result, runErr := executor.Execute(runCtx, step)
-			lastResult = result
 			if runErr != nil {
 				return runErr
 			}
-			policy.recordSuccess(step, i)
 		}
 		return nil
 	}

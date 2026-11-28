@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -634,6 +635,12 @@ func ExecuteWorkflow(
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
+			// A step that declares `artifacts.images` checks the registry with the credentials of its identity,
+			// for the image references rendered with the step's own template variables (the copy in declared).
+			var envErr error
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: cmp.Or(strings.TrimSpace(step.Identity), commandLineIdentity), Resolve: workflowVars.Resolve}); envErr != nil {
+				return envErr
+			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				return factsErr
@@ -650,6 +657,9 @@ func ExecuteWorkflow(
 		}
 		if !runs {
 			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(step.Name, declared.Artifacts)
+			}
 			continue
 		}
 		// Render step label with optional count prefix and progress bar.

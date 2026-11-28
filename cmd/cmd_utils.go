@@ -1193,6 +1193,13 @@ func executeCustomCommand(
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
+			// A step that declares `artifacts.images` checks the registry with the credentials of the command identity,
+			// for the image references rendered with the step's own template variables (the copy in declared).
+			var envErr error
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve}); envErr != nil {
+				exitOrRecordDependencyErr(cmd, envErr, "", "")
+				return
+			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				exitOrRecordDependencyErr(cmd, factsErr, "", "")
@@ -1211,6 +1218,9 @@ func executeCustomCommand(
 		}
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(stepFreshnessName(step.Name, i), declared.Artifacts)
+			}
 			continue
 		}
 

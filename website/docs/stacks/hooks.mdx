@@ -90,9 +90,18 @@ component; they are not aggregate events.
 The `atmos stack deploy` and `atmos stack destroy` commands run each component's own
 command, so the per-component events fire as usual. For example, `stack deploy` on a
 Helmfile component runs `helmfile apply` and fires `before.helmfile.apply` and
-`after.helmfile.apply`. Running either command with `--dry-run` previews the hooks that
-would fire without running them. See [`atmos stack deploy`](/cli/commands/stack/stack-deploy)
+`after.helmfile.apply`. Running either command with `--dry-run` lists the hooks that
+would fire, and runs step hooks in their own dry-run mode (see
+[Hooks under `--dry-run`](#hooks-under---dry-run)). See [`atmos stack deploy`](/cli/commands/stack/stack-deploy)
 and [`atmos stack destroy`](/cli/commands/stack/stack-destroy).
+
+## Hooks under `--dry-run`
+
+```shell
+atmos terraform apply worker -s prod --dry-run
+```
+
+When a component command runs with `--dry-run`, hooks do not execute. Hooks of kind `step` and `steps` run each step in the step's own dry-run mode, which prints what the step would do without doing it: a container build prints its build command. The read-only freshness check still runs, so a step that would be skipped is reported as skipped. Every other hook kind is listed as a hook that would run, and is not executed.
 
 ## Event validation and editions
 
@@ -762,14 +771,35 @@ directory instead.
   <dt>`env`</dt>
   <dd>Extra environment variables layered on top of the standard `ATMOS_*` variables (`ATMOS_STACK`, `ATMOS_COMPONENT`, `ATMOS_COMPONENT_PATH`, …) the step receives.</dd>
 
-  <dt>`on_failure` (default `warn`)</dt>
-  <dd>`warn` | `fail` | `ignore`, applied to the **step's own** outcome (not the terraform operation's). Use `when:` to react to the operation outcome.</dd>
+  <dt>`on_failure` (default `fail` on `before.*` events, `warn` on `after.*` events)</dt>
+  <dd>`warn` | `fail` | `ignore`, applied to the **step's own** outcome (not the terraform operation's). Use `when:` to react to the operation outcome. An explicit `on_failure` always wins. See [Failure default for step hooks](#failure-default-for-step-hooks).</dd>
 </dl>
 
 All step types are available, including interactive ones — Atmos does not
 restrict them. Whether an interactive step makes sense on a (usually
 headless / CI) lifecycle event is the step's responsibility, not the
 hook's.
+
+### Failure default for step hooks
+
+```yaml
+hooks:
+  image:
+    events: [before.terraform.apply]
+    kind: step
+    # on_failure omitted: a failure aborts the apply.
+    with:
+      type: shell
+      command: ./scripts/prepare.sh
+```
+
+For hooks of kind `step` and `steps` that do not set `on_failure`, a failure on a `before.*` event fails the operation, as if `on_failure: fail` were set. On `after.*` events the default is `warn`. Other hook kinds keep their own defaults, and an explicit `on_failure` always wins.
+
+This behavior applies to unpinned projects and [editions](/cli/configuration/edition) on or after **2026-11-28**. Earlier editions use `warn` for every event. To retain that behavior, pin an earlier date in `atmos.yaml`:
+
+```yaml
+edition: "2026-11-27"
+```
 
 ### `kind: steps` (run ordered steps)
 
@@ -821,7 +851,8 @@ Each step in the list keeps its own [`when`](/steps#conditional-execution),
 [`preconditions`](/steps/preconditions) declarations. A step `when` sees the
 same `status`, `component`, `stack`, `hook`, and `event` facts as the hook
 envelope. For a step without an explicit `when`, a step that declares inputs or
-artifacts runs only when its sources changed or an artifact is missing, and
+artifacts runs only when its sources changed or an artifact (a file or a
+container image) is missing, and
 records its state after it succeeds, exactly as in a workflow or custom
 command. A step that declares `preconditions` runs only while those
 preconditions are unmet; combined with inputs or artifacts, it runs when either
@@ -856,6 +887,46 @@ always become available to later step payload templates as `{{ .env.NAME }}`;
 they also reach later child processes unless the env step sets `export: false`.
 This state is limited to that one hook invocation (and is reset for every
 retry), so it never changes another hook or the wrapped component operation.
+
+### Identity for hook steps
+
+Hook steps (`kind: step` and each step of `kind: steps`) honor the step-level [`identity`](/steps/identity) field, the same as workflow and custom command steps. A step without `identity` inherits the identity of the component the hook belongs to, when that identity already has valid cached credentials; a step `identity` overrides it. See [`identity`](/steps/identity#hook-steps) for the inheritance rules.
+
+The following hook builds an image once and deploys it anywhere. The image registry often lives in a different account from the environment being deployed, so the step names its own identity. The first environment to deploy a commit builds and pushes; every later environment finds the image and skips the step.
+
+```yaml
+components:
+  terraform:
+    worker:
+      hooks:
+        image:
+          events: [before.terraform.apply]
+          kind: steps
+          on_failure: fail
+          with:
+            - name: image
+              type: container
+              action: build
+              provider: docker
+              identity: ecr-publisher
+              artifacts:
+                images:
+                  - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+              with:
+                engine: buildx
+                context: .
+                dockerfile: deployment/Dockerfile
+                target: instance
+                platforms: [linux/amd64]
+                push: true
+                tags:
+                  - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+```
+
+The example keeps `on_failure: fail` explicit: it documents intent and protects projects pinned to an earlier [edition](#failure-default-for-step-hooks), where the default is `warn`.
+
+See [`artifacts.images`](/steps/artifacts#container-images) for how the existence check works and
+[Build once, deploy anywhere](/steps/type/container#build-once-deploy-anywhere) for the step itself.
 
 ### Reacting to success or failure
 
@@ -1126,7 +1197,7 @@ Every hook can declare an `on_failure` mode:
 
 <dl>
   <dt>`warn` (default)</dt>
-  <dd>Log a warning if the hook fails, continue. Built-in scanner kinds default to `warn` so a security or cost issue doesn't block your plan unless you explicitly want it to.</dd>
+  <dd>Log a warning if the hook fails, continue. Built-in scanner kinds default to `warn` so a security or cost issue doesn't block your plan unless you explicitly want it to. Hooks of kind `step` and `steps` default to `fail` on `before.*` events instead; see [Failure default for step hooks](#failure-default-for-step-hooks).</dd>
 
   <dt>`fail`</dt>
   <dd>Propagate the subprocess error — the terraform command aborts. Use when a hook finding should block the operation (e.g., critical security violations).</dd>
@@ -1286,7 +1357,7 @@ Stores](/stacks/sharing-state/stores).
   <dd>Optional rendering hint. v1 supports `markdown` — tells Atmos to render the tool's output file as markdown in the terminal.</dd>
 
   <dt>`hooks.<name>.on_failure`</dt>
-  <dd>`warn` (default), `fail`, or `ignore`. Applies to the hook's own outcome, not the terraform operation's.</dd>
+  <dd>`warn` (default), `fail`, or `ignore`. Applies to the hook's own outcome, not the terraform operation's. For kinds `step` and `steps` the default is `fail` on `before.*` events ([editions](/cli/configuration/edition) on or after 2026-11-28; see [Failure default for step hooks](#failure-default-for-step-hooks)).</dd>
 
   <dt>`hooks.<name>.when`</dt>
   <dd>Declarative condition controlling whether the hook runs. Omitted means `success`; if the condition does not mention `success`, `failure`, or `always`, Atmos applies `success` implicitly. See [Reacting to success or failure](#reacting-to-success-or-failure).</dd>

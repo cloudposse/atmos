@@ -39,7 +39,7 @@ func (h *ContainerHandler) executePush(ctx context.Context, step *schema.Workflo
 	}
 	applyRuntimeEnv(runtime, vars)
 
-	result, err := runPushImages(ctx, runtime, pushConfig, tags)
+	result, err := runPushImages(ctx, runtime, pushConfig, tags, registryRecheck{AtmosConfig: vars.AtmosConfig, Env: vars.Env})
 	if result != nil {
 		writePushedImageSummaries(ctx, runtime, vars.AtmosConfig, pushResultsFromMetadata(result.Metadata))
 	}
@@ -64,7 +64,7 @@ func previewPush(runtimeName string, pushConfig *resolvedPushConfig, tags []stri
 }
 
 // runPushImages tags (when needed) and pushes each resolved image tag.
-func runPushImages(ctx context.Context, runtime container.Runtime, pushConfig *resolvedPushConfig, tags []string) (*StepResult, error) {
+func runPushImages(ctx context.Context, runtime container.Runtime, pushConfig *resolvedPushConfig, tags []string, recheck registryRecheck) (*StepResult, error) {
 	images := tags
 	if len(images) == 0 {
 		images = []string{pushConfig.Image}
@@ -87,6 +87,10 @@ func runPushImages(ctx context.Context, runtime container.Runtime, pushConfig *r
 			last = pushed
 			pushes = append(pushes, pushed)
 			outputs = append(outputs, pushed.Output)
+		}
+		if err != nil && recheck.publishedByAnotherRun(ctx, []string{image}, err) {
+			// Another run published this tag first; the image is already in the registry.
+			continue
 		}
 		if err != nil {
 			return NewStepResult(image).

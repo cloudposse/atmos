@@ -281,6 +281,13 @@ func (h *Hooks) runHookIfMatch(name string, hook *Hook, ctx *hookRunContext) err
 		return unknownHookKindError(name, hook.Kind)
 	}
 
+	// A dry run executes nothing with side effects. Step kinds run each step in its own dry-run
+	// mode (see runHookStep); any other kind is only reported.
+	if ctx.info != nil && ctx.info.DryRun && !isStepEngine(kind) {
+		previewHook(name, hook.Kind, ctx.event)
+		return nil
+	}
+
 	executionHook, err := h.resolveHookForExecution(name, hook, ctx.atmosConfig, ctx.info, ctx.outcome)
 	if err != nil {
 		return err
@@ -294,8 +301,16 @@ func (h *Hooks) runResolvedHook(name string, kind *Kind, executionHook *Hook, ct
 	if err != nil {
 		return err
 	}
-	resolved := kind.ResolveDefaults(executionHook)
+	pin := editionPin(ctx.atmosConfig)
+	if ctx.atmosConfig == nil {
+		pin = editionPin(h.config)
+	}
+	resolved, err := kind.ResolveDefaultsFor(executionHook, ctx.event, pin)
+	if err != nil {
+		return err
+	}
 	execCtx := &ExecContext{
+		DryRun:        ctx.info != nil && ctx.info.DryRun,
 		HookDepth:     depth,
 		Hook:          resolved,
 		Kind:          kind,

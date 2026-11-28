@@ -256,6 +256,27 @@ func (v *Variables) SetProcessEnv(key, value string) {
 	v.Env[key] = value
 }
 
+// ScopeProcessEnv replaces the environment supplied to subprocesses with env ("KEY=value"
+// entries, later entries winning) and returns a function that restores the previous one. It is
+// used to run one step as an identity without leaking that identity's credentials into the steps
+// that follow. The environment exposed to Go templates is not changed, so credentials are never
+// readable from a template.
+func (v *Variables) ScopeProcessEnv(env []string) func() {
+	defer perf.Track(nil, "step.Variables.ScopeProcessEnv")()
+
+	previous := v.Env
+	scoped := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, found := strings.Cut(entry, "=")
+		if !found || key == "" {
+			continue
+		}
+		scoped[key] = value
+	}
+	v.Env = scoped
+	return func() { v.Env = previous }
+}
+
 // SetFlag sets a workflow flag variable.
 func (v *Variables) SetFlag(key, value string) {
 	defer perf.Track(nil, "step.Variables.SetFlag")()
