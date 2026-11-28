@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import styles from './styles.module.css';
 
@@ -14,7 +14,12 @@ const VIEW_DIMENSIONS: Record<AtmosProScreenshotView, { width: number; height: n
   stacks: { width: 1280, height: 720 },
 };
 
-const EMBED_BASE_URL = 'https://atmos-pro.com/embed/screenshots';
+const EMBED_ORIGIN = 'https://atmos-pro.com';
+const EMBED_BASE_URL = `${EMBED_ORIGIN}/embed/screenshots`;
+
+// The embed posts this message to its parent once the view has rendered. An iframe's load
+// event also fires for error pages, so only this message reveals the live view.
+const EMBED_READY_MESSAGE = 'atmos-pro:embed-ready';
 
 // The live HTML embed only allows these parent pages (its Content-Security-Policy
 // `frame-ancestors`): the docs site, its PR preview deployments, and local
@@ -48,7 +53,8 @@ export interface AtmosProScreenshotProps {
 /**
  * Renders an Atmos Pro product view inside the same window chrome as the Terminal
  * component. The page always renders the static PNG; on hosts the live embed allows,
- * an interactive iframe of the same view loads over it and fades in once ready.
+ * an interactive iframe of the same view loads over it and fades in only after the
+ * embed reports that it rendered.
  */
 export default function AtmosProScreenshot({
   view,
@@ -59,11 +65,29 @@ export default function AtmosProScreenshot({
 }: AtmosProScreenshotProps): JSX.Element {
   const { width, height } = VIEW_DIMENSIONS[view];
   const [live, setLive] = useState(false);
-  const [liveLoaded, setLiveLoaded] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
     setLive(canEmbedLive(window.location));
   }, []);
+
+  useEffect(() => {
+    if (!live) {
+      return undefined;
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.origin === EMBED_ORIGIN &&
+        event.source === frameRef.current?.contentWindow &&
+        event.data?.type === EMBED_READY_MESSAGE
+      ) {
+        setLiveReady(true);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [live]);
 
   return (
     <figure className={styles.figure}>
@@ -90,16 +114,20 @@ export default function AtmosProScreenshot({
               height={height}
               loading="lazy"
               decoding="async"
-              aria-hidden={liveLoaded || undefined}
+              aria-hidden={liveReady || undefined}
             />
             {live && (
               <iframe
+                ref={frameRef}
                 src={`${EMBED_BASE_URL}/${view}?theme=dark`}
                 title={alt}
                 loading="lazy"
                 className={styles.live}
-                style={{ aspectRatio: `${width} / ${height}`, opacity: liveLoaded ? 1 : 0 }}
-                onLoad={() => setLiveLoaded(true)}
+                style={{
+                  aspectRatio: `${width} / ${height}`,
+                  opacity: liveReady ? 1 : 0,
+                  visibility: liveReady ? 'visible' : 'hidden',
+                }}
               />
             )}
           </div>
