@@ -385,8 +385,12 @@ func (p *atlantisProject) engine(explicit string) (string, error) {
 
 func atlantisWorkspaceFiles(dir, workspace string, files []string) ([]string, error) {
 	// Atlantis v0.50 appends this workspace file after explicit plan arguments.
+	exists, err := stackadoption.DirectoryExists(filepath.Join(dir, "env"))
+	if err != nil || !exists {
+		return files, err
+	}
 	name := filepath.Join("env", workspace+".tfvars")
-	_, err := os.Stat(filepath.Join(dir, name))
+	_, err = os.Stat(filepath.Join(dir, name))
 	if os.IsNotExist(err) {
 		return files, nil
 	}

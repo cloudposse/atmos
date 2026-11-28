@@ -64,7 +64,10 @@ func packerTemplates(selected string) ([]string, error) {
 	return result, nil
 }
 
-// Count source instances without evaluating variables, provisioning or fetching plugins.
+func invalidPackerConfig(diags hcl.Diagnostics) error {
+	return fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+}
+
 func parsePackerFile(path string) (*hcl.File, error) {
 	p := hclparse.NewParser()
 	var file *hcl.File
@@ -75,11 +78,12 @@ func parsePackerFile(path string) (*hcl.File, error) {
 		file, diags = p.ParseHCLFile(path)
 	}
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+		return nil, invalidPackerConfig(diags)
 	}
 	return file, nil
 }
 
+// Count source instances without evaluating variables, provisioning or fetching plugins.
 func packerBuildSources(path string, variables map[string]bool) (int, error) {
 	file, err := parsePackerFile(path)
 	if err != nil {
@@ -87,14 +91,14 @@ func packerBuildSources(path string, variables map[string]bool) (int, error) {
 	}
 	body, _, diags := file.Body.PartialContent(&hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: "build"}, {Type: "variable", LabelNames: []string{"name"}}}})
 	if diags.HasErrors() {
-		return 0, fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+		return 0, invalidPackerConfig(diags)
 	}
 	count := 0
 	for _, block := range body.Blocks {
 		if block.Type == "variable" {
 			declaration, _, diags := block.Body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "default"}}})
 			if diags.HasErrors() {
-				return 0, fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+				return 0, invalidPackerConfig(diags)
 			}
 			variables[block.Labels[0]] = declaration.Attributes["default"] == nil
 			continue
@@ -111,7 +115,7 @@ func packerBuildSources(path string, variables map[string]bool) (int, error) {
 func countPackerSources(build *hcl.Block) (int, error) {
 	body, _, diags := build.Body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "sources"}}, Blocks: []hcl.BlockHeaderSchema{{Type: "source", LabelNames: []string{"source"}}}})
 	if diags.HasErrors() {
-		return 0, fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+		return 0, invalidPackerConfig(diags)
 	}
 	count := len(body.Blocks)
 	if attr := body.Attributes["sources"]; attr != nil {

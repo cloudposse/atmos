@@ -21,8 +21,6 @@ func TestSelectRegisteredPlanPath(t *testing.T) {
 		initCliConfig, executeDescribeStacks = originalInit, originalDescribe
 		isInteractiveFn, selectFromOptions = originalInteractive, originalSelect
 	})
-	t.Setenv("CI", "false")
-	t.Setenv("ATMOS_CI", "false")
 	root := t.TempDir()
 	dir := filepath.Join(root, "roots", "network")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -42,6 +40,8 @@ func TestSelectRegisteredPlanPath(t *testing.T) {
 		"unrelated":  map[string]any{"component": "does-not-exist"},
 	})
 	cmd := &cobra.Command{Use: "plan"}
+	cmd.Flags().Bool("ci", false, "")
+	require.NoError(t, cmd.Flags().Set("ci", "false"))
 	info := &schema.ConfigAndStacksInfo{ComponentFromArg: dir}
 	name, selected, err := SelectPlanPath(cmd, info)
 	require.NoError(t, err)
@@ -53,6 +53,10 @@ func TestSelectRegisteredPlanPath(t *testing.T) {
 	_, _, err = SelectPlanPath(cmd, info)
 	require.ErrorIs(t, err, errUtils.ErrAmbiguousComponentPath)
 	isInteractiveFn = func() bool { return true }
+	require.NoError(t, cmd.Flags().Set("ci", "true"))
+	_, _, err = SelectPlanPath(cmd, info)
+	require.ErrorIs(t, err, errUtils.ErrAmbiguousComponentPath)
+	require.NoError(t, cmd.Flags().Set("ci", "false"))
 	selectFromOptions = func(_ string, _ string, choices []string) (string, error) {
 		require.Equal(t, []string{"atmos terraform plan network -s prod", "atmos terraform plan only-alias -s dev"}, choices)
 		return choices[0], nil

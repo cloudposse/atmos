@@ -124,6 +124,7 @@ func newOperationCommand(name, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   name + " [component]",
 		Short: short,
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			parsed, err := parser.Parse(cmd.Context(), args)
 			if err != nil {

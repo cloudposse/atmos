@@ -9,7 +9,6 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 
-	errUtils "github.com/cloudposse/atmos/errors"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
@@ -62,7 +61,7 @@ func packerAssignments(project, dir, name string) (hcl.Attributes, error) {
 	}
 	attrs, diags := file.Body.JustAttributes()
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("%w: %s", errUtils.ErrInvalidComponent, diags.Error())
+		return nil, invalidPackerConfig(diags)
 	}
 	return attrs, nil
 }

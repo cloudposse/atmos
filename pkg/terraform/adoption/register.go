@@ -57,6 +57,10 @@ func (r *request) saveTerraform(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return r.registerTerraform(ctx, relative, file)
+}
+
+func (r *request) registerTerraform(ctx context.Context, relative, file string) error {
 	original, mode, err := stackadoption.ReadRegular(file)
 	if err != nil {
 		return err

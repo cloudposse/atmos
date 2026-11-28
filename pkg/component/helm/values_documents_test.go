@@ -3,6 +3,7 @@ package helm
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -53,7 +54,7 @@ func TestRenderSavedValuesDocuments(t *testing.T) {
 	}
 	malformed := writeValues("malformed.yaml", "image: nginx\n---\nimage: [")
 	_, err := loadValuesFile(malformed)
-	require.ErrorContains(t, err, malformed)
+	require.ErrorContains(t, err, "failed to parse Helm values file "+strconv.Quote(malformed))
 }
 
 func TestValidateAdoptionInputs(t *testing.T) {
@@ -74,5 +75,5 @@ func TestValidateAdoptionInputs(t *testing.T) {
 	write("Chart.yaml", metadata)
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "crds"), 0o700))
 	write("crds/web.yaml", "kind: CustomResourceDefinition\n")
-	require.ErrorContains(t, ValidateAdoptionInputs(dir, nil), "crds/web.yaml")
+	require.ErrorContains(t, ValidateAdoptionInputs(dir, nil), filepath.Join("crds", "web.yaml"))
 }

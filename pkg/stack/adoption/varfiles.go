@@ -32,27 +32,32 @@ func (r *Registration) AddVarFiles(data []byte, target VarFileTarget, exists boo
 	}
 	key := target.Dest + ".vars"
 	if exists {
-		current, err := varNode(data, key)
-		if err != nil {
-			return nil, err
-		}
-		if (current == nil && len(vars.Content) == 0) || (current != nil && sameIncludes(current, vars)) {
-			return data, nil
-		}
-		if current != nil && !managedIncludes(current, target.Extensions) {
-			return nil, fmt.Errorf("%w: existing %s has different variable sources including hand-authored variables; preserve them and select a different --name", errUtils.ErrInvalidStackConfig, key)
-		}
-		if !r.ReplaceVarFiles {
-			replacement := *r
-			replacement.ReplaceVarFiles = true
-			return nil, fmt.Errorf("%w: existing %s has different variable sources; preview replacing the ordered references with: %s --dry-run", errUtils.ErrInvalidStackConfig, key, replacement.SaveCommand())
-		}
-		if len(vars.Content) == 0 {
-			return y.Delete(data, key)
-		}
+		return r.replaceVarFileIncludes(data, key, vars, target.Extensions)
 	}
 	if len(vars.Content) == 0 {
 		return data, nil
+	}
+	return setYAMLData(data, key, vars)
+}
+
+func (r *Registration) replaceVarFileIncludes(data []byte, key string, vars *yaml.Node, extensions []string) ([]byte, error) {
+	current, err := varNode(data, key)
+	if err != nil {
+		return nil, err
+	}
+	if (current == nil && len(vars.Content) == 0) || (current != nil && sameIncludes(current, vars)) {
+		return data, nil
+	}
+	if current != nil && !managedIncludes(current, extensions) {
+		return nil, fmt.Errorf("%w: existing %s has different variable sources including hand-authored variables; preserve them and select a different --name", errUtils.ErrInvalidStackConfig, key)
+	}
+	if !r.ReplaceVarFiles {
+		replacement := *r
+		replacement.ReplaceVarFiles = true
+		return nil, fmt.Errorf("%w: existing %s has different variable sources; preview replacing the ordered references with: %s --dry-run", errUtils.ErrInvalidStackConfig, key, replacement.SaveCommand())
+	}
+	if len(vars.Content) == 0 {
+		return y.Delete(data, key)
 	}
 	return setYAMLData(data, key, vars)
 }

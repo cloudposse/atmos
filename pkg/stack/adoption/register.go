@@ -2,6 +2,7 @@ package adoption
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -130,10 +131,14 @@ func StandaloneDestination(dir, stackName string) (string, error) {
 	defer perf.Track(nil, "adoption.StandaloneDestination")()
 
 	target := filepath.Join(dir, stackName+".yaml")
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+	exists, err := DirectoryExists(dir)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
 		return target, nil
 	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
@@ -154,10 +159,24 @@ func StandaloneDestination(dir, stackName string) (string, error) {
 			match = path
 		}
 	}
-	if match != "" {
-		return match, nil
+	return cmp.Or(match, target), nil
+}
+
+// DirectoryExists reports a missing directory and rejects a path occupied by a file.
+func DirectoryExists(path string) (bool, error) {
+	defer perf.Track(nil, "adoption.DirectoryExists")()
+
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-	return target, nil
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("%w: expected a directory at %s", errUtils.ErrInvalidStackConfig, path)
+	}
+	return true, nil
 }
 
 // ReadRegular reads an existing regular file. A missing destination returns nil data and the default creation mode.

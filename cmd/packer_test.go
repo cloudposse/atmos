@@ -28,6 +28,10 @@ func TestPackerRunReturnsConfigError(t *testing.T) {
 
 func TestPackerSelectsOnlyInstance(t *testing.T) {
 	_ = NewTestKit(t)
+	// pflag retains the position of "--" across parses. Give this invocation
+	// its own command so later validate calls see their actual component args.
+	packerCmd.RemoveCommand(packerValidateCmd)
+	packerCmd.AddCommand(newPackerValidateCommand())
 	root := componentCommandFixture(t, "packer")
 	env := telemetry.PreserveCIEnvVars()
 	t.Cleanup(func() { telemetry.RestoreCIEnvVars(env) })

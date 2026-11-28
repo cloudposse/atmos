@@ -205,6 +205,27 @@ func TestGetBinaryPath(t *testing.T) {
 	assert.Equal(t, expected, path, "GetBinaryPath() mismatch")
 }
 
+func TestFindBinaryPathByCommandName(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{filepath.Join("opentofu", "opentofu", "1.2.3"), "1.2.3"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			binDir := t.TempDir()
+			inst := New(WithBinDir(binDir))
+			dir := filepath.Join(binDir, layout)
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			path := filepath.Join(dir, EnsureWindowsExeExtension("tofu"))
+			require.NoError(t, os.WriteFile(path, nil, 0o700))
+
+			found, err := inst.FindBinaryPath("opentofu", "opentofu", "1.2.3", "tofu")
+			require.NoError(t, err)
+			assert.Equal(t, path, found)
+			_, err = inst.FindBinaryPath("opentofu", "opentofu", "1.2.3", "terraform")
+			assert.ErrorIs(t, err, ErrToolNotFound)
+		})
+	}
+}
+
 func TestFindTool(t *testing.T) {
 	t.Skip("Skipped: FindTool requires registry factory to be configured - tested in parent toolchain package")
 }
