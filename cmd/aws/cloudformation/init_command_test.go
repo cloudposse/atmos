@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	cockroach "github.com/cockroachdb/errors"
+	"github.com/google/shlex"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
@@ -95,6 +97,57 @@ func TestInitTemplateCommand(t *testing.T) {
 	require.Contains(t, child.String(), "--no-color=true")
 	hint := cockroach.GetAllHints(savedApplyHelp(cmd, "dev", []string{"blue"}))
 	require.Equal(t, []string{"atmos aws cfn apply blue -s dev --auto-approve '--chdir=dir with spaces' --profile=one --profile=two"}, hint)
+}
+
+func TestInitReportsReplayableApplyCommands(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		name := "save"
+		if dryRun {
+			name = "preview"
+		}
+		t.Run(name, func(t *testing.T) {
+			cmd := guidedInitCommand(t)
+			require.NoError(t, os.WriteFile("queue.yaml", []byte("Resources: {}"), 0o600))
+			root := &cobra.Command{Use: "atmos"}
+			root.AddCommand(cmd)
+			project := root.PersistentFlags()
+			project.StringP("chdir", "C", "", "")
+			project.String("base-path", "", "")
+			for _, flag := range []string{"config", "config-path", "profile"} {
+				project.StringSlice(flag, nil, "")
+			}
+			args := []string{
+				"-C", "team's infra", "init", "queue.yaml", "-s", "dev", "--ci",
+				"--name=blue", "--name=green", "--base-path=project root", "--identity=release manager",
+				`--config="config, primary.yaml"`, "--config=override.yaml", "--config-path=config dir",
+				"--profile=dev", "--profile=west",
+			}
+			if dryRun {
+				args = append(args, "--dry-run")
+			}
+			root.SetArgs(args)
+			var out bytes.Buffer
+			root.SetOut(&out)
+			require.NoError(t, root.ExecuteContext(t.Context()))
+
+			var commands [][]string
+			for line := range strings.SplitSeq(out.String(), "\n") {
+				if strings.HasPrefix(line, "  atmos ") {
+					argv, err := shlex.Split(strings.TrimSpace(line))
+					require.NoError(t, err)
+					commands = append(commands, argv)
+				}
+			}
+			require.Len(t, commands, 2)
+			for i, instance := range []string{"blue", "green"} {
+				require.Equal(t, []string{
+					"atmos", "aws", "cfn", "apply", instance, "-s", "dev",
+					"--base-path=project root", "--chdir=team's infra", `--config="config, primary.yaml",override.yaml`,
+					"--config-path=config dir", "--identity=release manager", "--profile=dev,west",
+				}, commands[i])
+			}
+		})
+	}
 }
 
 func TestInitManifestConflicts(t *testing.T) {

@@ -134,6 +134,13 @@ func initApplyFlags(cmd *cobra.Command, standalone bool) []string {
 				return
 			}
 		}
+		if f.Value.Type() == "stringSlice" {
+			// pflag renders slices as bracketed CSV. Keep the CSV quoting so a
+			// config path containing a comma round-trips as one value.
+			csv := strings.TrimSuffix(strings.TrimPrefix(f.Value.String(), "["), "]")
+			forwarded = append(forwarded, "--"+f.Name+"="+csv)
+			return
+		}
 		if values, ok := f.Value.(pflag.SliceValue); ok {
 			for _, value := range values.GetSlice() {
 				forwarded = append(forwarded, "--"+f.Name+"="+value)
@@ -148,12 +155,16 @@ func initApplyFlags(cmd *cobra.Command, standalone bool) []string {
 func savedApplyHelp(cmd *cobra.Command, stackName string, names []string) error {
 	reason := errUtils.Build(errUtils.ErrInteractiveModeNotAvailable).
 		WithExplanationf("Saved %s in Atmos stack %s. Deployment requires explicit approval. Run the following commands to deploy.", strings.Join(names, ", "), stackName)
-	options := initApplyFlags(cmd, true)
+	options := append([]string{"--auto-approve"}, initApplyFlags(cmd, true)...)
 	for _, name := range names {
-		args := []string{"atmos", "aws", "cfn", "apply", name, "-s", stackName, "--auto-approve"}
-		reason.WithHint(shellescape.QuoteCommand(append(args, options...)))
+		reason.WithHint(formatApplyCommand(stackName, name, options))
 	}
 	return reason.Err()
+}
+
+func formatApplyCommand(stackName, name string, options []string) string {
+	args := []string{"atmos", "aws", "cfn", "apply", name, "-s", stackName}
+	return shellescape.QuoteCommand(append(args, options...))
 }
 
 func initNames(path string, names []string) ([]string, error) {

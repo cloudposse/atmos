@@ -299,8 +299,9 @@ func reportTemplate(cmd *cobra.Command, m *templateManifest, info *schema.Config
 	if info.DryRun {
 		fmt.Fprintln(cmd.OutOrStdout(), "Preview only.")
 	}
+	options := initApplyFlags(cmd, true)
 	for _, name := range names {
-		fmt.Fprintf(cmd.OutOrStdout(), "AWS stack: %s\n  atmos aws cfn apply %s -s %s\n", name, name, info.Stack)
+		fmt.Fprintf(cmd.OutOrStdout(), "AWS stack: %s\n  %s\n", name, formatApplyCommand(info.Stack, name, options))
 	}
 }
 
