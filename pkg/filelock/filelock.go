@@ -25,6 +25,10 @@ const retryDelay = 10 * time.Millisecond
 // was swapped out between open and lock, a race too narrow to reproduce on demand.
 var newFlock = flock.New
 
+// statHeld describes the file a granted lock holds. Tests replace it to simulate a held
+// descriptor that cannot be inspected.
+var statHeld = func(fl *flock.Flock) (os.FileInfo, error) { return fl.Stat() }
+
 // Lock is a cross-process advisory lock. Its path is deliberately stable and
 // is never removed: callers normally use a sibling .lock file, which remains
 // valid even when the protected file is atomically replaced.
@@ -121,7 +125,12 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 		if !locked {
 			return nil, fmt.Errorf("%w: %s", ErrAcquire, path)
 		}
-		if stillNamesLockedFile(fl, path) {
+		current, err := stillNamesLockedFile(fl, path)
+		if err != nil {
+			_ = fl.Unlock()
+			return nil, fmt.Errorf("%w: %w", ErrAcquire, err)
+		}
+		if current {
 			return fl, nil
 		}
 		_ = fl.Unlock()
@@ -131,18 +140,17 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 	}
 }
 
-// stillNamesLockedFile reports whether path still names the file fl holds locked.
-func stillNamesLockedFile(fl *flock.Flock, path string) bool {
-	held, err := fl.Stat()
+// stillNamesLockedFile reports whether path still names the file fl holds locked. A held file
+// that cannot be described is an error: its identity cannot be confirmed, so the lock may
+// exclude nobody.
+func stillNamesLockedFile(fl *flock.Flock, path string) (bool, error) {
+	held, err := statHeld(fl)
 	if err != nil {
-		// The held file cannot be described, so its identity cannot be compared.
-		return true
+		return false, fmt.Errorf("inspect the locked file %s: %w", path, err)
 	}
-	current, err := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path, already opened by flock; only its identity is compared.
-	if err != nil {
-		return false
-	}
-	return os.SameFile(held, current)
+	// A missing path means the file was deleted while locked: not current, so retry.
+	current, statErr := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path, already opened by flock; only its identity is compared.
+	return statErr == nil && os.SameFile(held, current), nil
 }
 
 func acquireProcessLock(ctx context.Context, path string, shared bool) (func(), error) {

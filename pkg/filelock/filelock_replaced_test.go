@@ -2,6 +2,7 @@ package filelock
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -76,4 +77,29 @@ func TestLockFollowsTheFileThePathNames(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestLockFailsWhenTheHeldFileCannotBeInspected verifies that a lock whose held file cannot be
+// described is released and reported as an acquisition failure, never handed to the callback.
+func TestLockFailsWhenTheHeldFileCannotBeInspected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.lock")
+	original := statHeld
+	t.Cleanup(func() { statHeld = original })
+	inspectErr := errors.New("descriptor cannot be inspected")
+	statHeld = func(*flock.Flock) (os.FileInfo, error) { return nil, inspectErr }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := New(path).WithExclusive(ctx, func() error {
+		t.Fatal("the callback must not run without a confirmed lock")
+		return nil
+	})
+	require.ErrorIs(t, err, ErrAcquire)
+	require.ErrorIs(t, err, inspectErr)
+
+	other := flock.New(path)
+	locked, lockErr := other.TryLock()
+	require.NoError(t, lockErr)
+	require.True(t, locked, "the unconfirmed lock was released")
+	require.NoError(t, other.Unlock())
 }
