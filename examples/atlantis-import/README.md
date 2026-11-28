@@ -4,6 +4,8 @@ tags: [Terraform, Atlantis, Stacks]
 related_docs:
   - label: "Adopt an Atlantis project"
     url: /cli/commands/stack/usage#adopt-an-atlantis-project
+  - label: "Plan the registered Terraform component"
+    url: /cli/commands/terraform/plan
 ---
 
 # Import an Atlantis project
@@ -26,4 +28,4 @@ atmos stack add ./atlantis.yaml --project network-dev -s dev
 atmos terraform plan network-dev -s dev
 ```
 
-The plan shows `message = "Hello from dev"`. Change `stage` in `infra/network/env/default.tfvars` and repeat the named plan to see the new message. Atlantis continues to handle pull-request approvals, locking, and apply.
+The plan shows `message = "Hello from dev"`. Change `stage` in `infra/network/env/default.tfvars` and repeat the named plan to see the new message. Atlantis continues to handle pull-request approvals, locking, and apply. [See which Atlantis workflow steps Atmos can import](https://atmos.tools/cli/commands/stack/usage#adopt-an-atlantis-project).

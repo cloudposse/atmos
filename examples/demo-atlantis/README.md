@@ -13,7 +13,7 @@ related_docs:
 
 # Example: Demo Atlantis
 
-Generate one Atlantis project from the Atmos stack `demo` and Terraform component `hello`. Its Terraform output is `Hello from Atlantis (demo)`. The example uses local state and requires no cloud account.
+Generate one Atlantis project from the Atmos stack `demo` and Terraform component `hello`. Its Terraform output is `Hello from Atlantis (demo)`. The example uses local state and requires no cloud account. [Configure the Atmos integration with Atlantis](https://atmos.tools/cli/configuration/integrations/atlantis).
 
 ## Try It
 
