@@ -38,3 +38,22 @@ func TestScopeLocalPlanWorkspace(t *testing.T) {
 	require.NoError(t, scopeLocalPlanWorkspace(config, info, root))
 	require.False(t, hasScopedWorkspace(info))
 }
+
+func TestScopeLocalPlanWorkspaceUsesEffectiveDataDir(t *testing.T) {
+	t.Setenv("TF_WORKSPACE", "")
+	t.Setenv("TF_DATA_DIR", "process-cache")
+	root := t.TempDir()
+	config := &schema.AtmosConfiguration{Env: map[string]string{"TF_DATA_DIR": "config-cache"}}
+	config.Stacks.IncludedPaths = []string{"*.yaml"}
+	for _, dir := range []string{"config-cache", "component-cache", ".terraform"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
+		cache := `{"backend":{"type":"local","config":{"workspace_dir":"` + dir + `-workspaces"}}}`
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "terraform.tfstate"), []byte(cache), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir+"-workspaces", "blue"), 0o700))
+	}
+	for _, env := range [][]string{nil, {"TF_DATA_DIR=component-cache"}, {"TF_DATA_DIR="}} {
+		info := &schema.ConfigAndStacksInfo{SubCommand: "plan", TerraformWorkspace: "blue", ComponentEnvList: env, ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "blue"}}
+		require.NoError(t, scopeLocalPlanWorkspace(config, info, root))
+		require.Contains(t, info.ComponentEnvList, "TF_WORKSPACE=blue")
+	}
+}

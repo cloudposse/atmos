@@ -28,6 +28,10 @@ func LocalWorkspaceDirectory(directory string, openTofu bool) (string, error) {
 	return layout.Workspaces, err
 }
 
+func defaultLocalSettings() map[string]string {
+	return map[string]string{"path": "terraform.tfstate", "workspace_dir": "terraform.tfstate.d"}
+}
+
 // LocalState describes the effective native local backend for one root module.
 type LocalState struct {
 	DefaultPath, Workspaces string
@@ -45,11 +49,24 @@ func (l LocalState) Path(workspace string) string {
 // ResolveLocalState resolves the declared and initialized native backend.
 func ResolveLocalState(directory string, openTofu bool) (LocalState, error) {
 	defer perf.Track(nil, "backend.ResolveLocalState")()
+	return ResolveLocalStateWithOptions(directory, openTofu, LocalStateOptions{})
+}
+
+// LocalStateOptions selects the runtime data directory and whether an existing
+// deployment may use cached init overrides that a new registration cannot reproduce.
+type LocalStateOptions struct {
+	DataDir        string
+	UseCachedPaths bool
+}
+
+// ResolveLocalStateWithOptions resolves the initialized backend in the effective Terraform data directory.
+func ResolveLocalStateWithOptions(directory string, openTofu bool, options LocalStateOptions) (LocalState, error) {
+	defer perf.Track(nil, "backend.ResolveLocalStateWithOptions")()
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return LocalState{}, err
 	}
-	settings := map[string]string{"path": "terraform.tfstate", "workspace_dir": "terraform.tfstate.d"}
+	settings := defaultLocalSettings()
 	parser := hclparse.NewParser()
 	for _, name := range engineConfigFiles(entries, openTofu) {
 		path := filepath.Join(directory, name)
@@ -67,7 +84,10 @@ func ResolveLocalState(directory string, openTofu bool) (LocalState, error) {
 			return LocalState{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	if err := checkCachedLocalSettings(directory, settings); err != nil {
+	if options.DataDir == "" {
+		options.DataDir = autoinit.DataDir(directory, nil)
+	}
+	if err := checkCachedLocalSettings(settings, options); err != nil {
 		return LocalState{}, err
 	}
 	resolve := func(path string) string {
@@ -101,8 +121,8 @@ func localSettings(file *hcl.File, settings map[string]string) error {
 	return nil
 }
 
-func checkCachedLocalSettings(directory string, settings map[string]string) error {
-	data, err := os.ReadFile(filepath.Join(autoinit.DataDir(directory, nil), "terraform.tfstate"))
+func checkCachedLocalSettings(settings map[string]string, options LocalStateOptions) error {
+	data, err := os.ReadFile(filepath.Join(options.DataDir, "terraform.tfstate"))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -121,10 +141,16 @@ func checkCachedLocalSettings(directory string, settings map[string]string) erro
 	if cache.Backend.Type != "" && cache.Backend.Type != "local" {
 		return fmt.Errorf("%w: initialized backend is %s", ErrNonLocalBackend, cache.Backend.Type)
 	}
-	return checkCachedPaths(cache.Backend.Config, settings)
+	if cache.Backend.Type == "local" && cache.Backend.Config == nil {
+		return fmt.Errorf("%w: initialized local backend is missing its configuration in %s", errUtils.ErrInvalidStackConfig, options.DataDir)
+	}
+	return applyCachedPaths(cache.Backend.Config, settings, cache.Backend.Type == "local", options.UseCachedPaths)
 }
 
-func checkCachedPaths(config map[string]json.RawMessage, settings map[string]string) error {
+func applyCachedPaths(config map[string]json.RawMessage, settings map[string]string, initialized, useCached bool) error {
+	// The initialized backend supplies its own defaults for omitted or null
+	// options. The current HCL may have been edited since the last init.
+	defaults := defaultLocalSettings()
 	for key, declared := range settings {
 		var value string
 		if raw := config[key]; raw != nil {
@@ -132,7 +158,15 @@ func checkCachedPaths(config map[string]json.RawMessage, settings map[string]str
 				return err
 			}
 		}
-		if value != "" && filepath.Clean(value) != filepath.Clean(declared) {
+		if value == "" && initialized {
+			value = defaults[key]
+		}
+		if value == "" {
+			continue
+		}
+		if useCached {
+			settings[key] = value
+		} else if filepath.Clean(value) != filepath.Clean(declared) {
 			return fmt.Errorf("%w: cached backend %s differs from the root configuration; preserve the native init arguments before registration", errUtils.ErrInvalidStackConfig, key)
 		}
 	}

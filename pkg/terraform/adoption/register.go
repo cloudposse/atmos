@@ -13,7 +13,6 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
-	"github.com/cloudposse/atmos/pkg/terraform/autoinit"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
 	y "github.com/cloudposse/atmos/pkg/yaml"
 )
@@ -36,6 +35,7 @@ func (r *request) layout() (string, string, error) {
 }
 
 type deployment struct {
+	Fields       map[string]yaml.Node `yaml:",inline"`
 	Command      string
 	Dependencies struct{ Tools map[string]string }
 	Metadata     struct {
@@ -151,10 +151,10 @@ func (d *deploymentTarget) updateEntry(original []byte, dest string, entry deplo
 	return data, nil
 }
 
-func verifiedWorkspace(dir string, layout backend.LocalState, selected string) (string, error) {
+func verifiedWorkspace(dataDir string, layout backend.LocalState, selected string) (string, error) {
 	if selected == "" {
 		var err error
-		selected, err = nativeWorkspace(dir)
+		selected, err = nativeWorkspace(dataDir)
 		if err != nil {
 			return "", err
 		}
@@ -172,13 +172,13 @@ func verifiedWorkspace(dir string, layout backend.LocalState, selected string) (
 	return selected, nil
 }
 
-func nativeWorkspace(dir string) (string, error) {
+func nativeWorkspace(dataDir string) (string, error) {
 	// TF_WORKSPACE is inherited by the native Terraform process.
 	//nolint:forbidigo // Read the native workspace override exactly as the selected executable does.
 	if w := os.Getenv("TF_WORKSPACE"); w != "" {
 		return w, nil
 	}
-	b, err := os.ReadFile(filepath.Join(autoinit.DataDir(dir, nil), "environment"))
+	b, err := os.ReadFile(filepath.Join(dataDir, "environment"))
 	if os.IsNotExist(err) {
 		return "default", nil
 	}
@@ -212,7 +212,7 @@ func (r *request) relativeRoot(componentBase string) (string, error) {
 type adoptionManifest struct {
 	Name       string
 	Import     []any
-	Shared     map[string]any `yaml:",inline"`
+	Shared     map[string]yaml.Node `yaml:",inline"`
 	Components struct {
 		Terraform map[string]deployment
 	}

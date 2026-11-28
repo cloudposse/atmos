@@ -18,7 +18,8 @@ func scopeLocalPlanWorkspace(config *schema.AtmosConfiguration, info *schema.Con
 	if !ok {
 		return nil
 	}
-	layout, err := backend.ResolveLocalState(directory, strings.Contains(filepath.Base(info.Command), "tofu"))
+	dataDir := resolveDataDir(directory, effectiveDataDir(config, info))
+	layout, err := backend.ResolveLocalStateWithOptions(directory, strings.Contains(filepath.Base(info.Command), "tofu"), backend.LocalStateOptions{DataDir: dataDir, UseCachedPaths: true})
 	if errors.Is(err, backend.ErrNonLocalBackend) {
 		return nil
 	}

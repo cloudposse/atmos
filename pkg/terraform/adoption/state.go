@@ -16,6 +16,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
@@ -26,11 +27,16 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 	if err != nil {
 		return "", err
 	}
-	layout, err := backend.ResolveLocalState(r.Dir, openTofu)
+	env := componentDataDir{}.overlay(entry.Fields)
+	dataDir, err := effectiveDataDir(r.Dir, r.Config, cmp.Or(env.override, env.env))
 	if err != nil {
 		return "", err
 	}
-	workspace, err := verifiedWorkspace(r.Dir, layout, cmp.Or(r.Workspace, entry.Metadata.Workspace))
+	layout, err := backend.ResolveLocalStateWithOptions(r.Dir, openTofu, backend.LocalStateOptions{DataDir: dataDir})
+	if err != nil {
+		return "", err
+	}
+	workspace, err := verifiedWorkspace(dataDir, layout, cmp.Or(r.Workspace, entry.Metadata.Workspace))
 	if err != nil || r.ShareState || entry.Metadata.Component == relative {
 		return workspace, err
 	}
@@ -99,21 +105,22 @@ func (r *request) registeredStateTargets() (map[string]string, error) {
 		if f.IsDir() || filepath.Ext(f.Name()) != ".yaml" {
 			continue
 		}
-		if err := indexManifestStates(filepath.Join(stacks, f.Name()), base, owners); err != nil {
+		if err := indexManifestStates(filepath.Join(stacks, f.Name()), base, r.Config, owners); err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Name(), err)
 		}
 	}
 	return owners, nil
 }
 
-func indexManifestStates(file, base string, owners map[string]string) error {
+func indexManifestStates(file, base string, config *schema.AtmosConfiguration, owners map[string]string) error {
 	// A unit import contributes one named Terragrunt component. Its local command,
 	// tool pins and environment are overrides for that unit, not a native root.
 	inventory := stateInventory{
-		stacks:   filepath.Dir(file),
-		units:    make(map[string]bool),
-		entries:  make(map[string]deployment),
-		visiting: make(map[string]bool),
+		stacks:        filepath.Dir(file),
+		units:         make(map[string]bool),
+		entries:       make(map[string]deployment),
+		visiting:      make(map[string]bool),
+		componentDirs: make(map[string]componentDataDir),
 	}
 	stack, err := inventory.load(file)
 	if err != nil {
@@ -126,7 +133,13 @@ func indexManifestStates(file, base string, owners map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(inventory.entries)) {
 		entry := inventory.entries[name]
 		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
-		if err := indexDeployment(base, entry, label, owners); err != nil {
+		dir := filepath.Join(base, filepath.FromSlash(entry.Metadata.Component))
+		setting := inventory.dataDir(name)
+		dataDir, err := effectiveDataDir(dir, config, setting)
+		if err != nil {
+			return fmt.Errorf("inspect environment for %s: %w", label, err)
+		}
+		if err := indexDeployment(dir, dataDir, entry, label, owners); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
 	}
@@ -134,11 +147,15 @@ func indexManifestStates(file, base string, owners map[string]string) error {
 }
 
 type stateInventory struct {
-	stacks            string
-	units             map[string]bool
-	entries           map[string]deployment
-	visiting          map[string]bool
-	workspaceOverride string
+	stacks                   string
+	units                    map[string]bool
+	entries                  map[string]deployment
+	visiting                 map[string]bool
+	workspaceOverride        string
+	globalDir, terraformDir  dataDirSetting
+	componentDirs            map[string]componentDataDir
+	hasOverrides, hasImports bool
+	overrideDir              dataDirSetting
 }
 
 func (i *stateInventory) load(file string) (string, error) {
@@ -160,20 +177,27 @@ func (i *stateInventory) load(file string) (string, error) {
 			return "", err
 		}
 	}
-	metadata, _ := manifest.Shared["metadata"].(map[string]any)
+	return manifest.Name, i.collectEntries(file, &manifest)
+}
+
+func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest) error {
+	i.collectDataDirs(manifest)
+	var metadata map[string]any
+	node := manifest.Shared["metadata"]
+	if err := node.Decode(&metadata); err != nil {
+		return err
+	}
 	if overridesStateWorkspace(metadata) {
 		i.workspaceOverride = file
 	}
 	inherited := len(i.visiting) > 1 || len(manifest.Import) > 0 || len(manifest.Shared) > 0
-	if err := i.addEntries(file, &manifest, inherited); err != nil {
-		return "", err
-	}
-	return manifest.Name, nil
+	return i.addEntries(file, manifest, inherited)
 }
 
 func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inherited bool) error {
 	for _, name := range slices.Sorted(maps.Keys(manifest.Components.Terraform)) {
 		entry := manifest.Components.Terraform[name]
+		i.componentDirs[name] = i.componentDirs[name].overlay(entry.Fields)
 		implicit := entry.Metadata.Component == "" && entry.Metadata.Workspace == "" && entry.Metadata.Other["inherits"] == nil
 		if implicit && (i.units[name] || !inherited) {
 			continue
@@ -243,8 +267,7 @@ func (i *stateInventory) loadLocalImport(path, file string) error {
 
 // A wrapper can launch either engine. Consider both native file layouts without
 // executing another component's wrapper during discovery.
-func indexDeployment(base string, entry deployment, owner string, owners map[string]string) error {
-	dir := filepath.Join(base, filepath.FromSlash(entry.Metadata.Component))
+func indexDeployment(dir, dataDir string, entry deployment, owner string, owners map[string]string) error {
 	engines := []bool{false, true}
 	switch strings.TrimSuffix(filepath.Base(entry.Command), ".exe") {
 	case terraform:
@@ -253,7 +276,7 @@ func indexDeployment(base string, entry deployment, owner string, owners map[str
 		engines = []bool{true}
 	}
 	for _, openTofu := range engines {
-		layout, err := backend.ResolveLocalState(dir, openTofu)
+		layout, err := backend.ResolveLocalStateWithOptions(dir, openTofu, backend.LocalStateOptions{DataDir: dataDir, UseCachedPaths: true})
 		if errors.Is(err, backend.ErrNonLocalBackend) {
 			continue
 		}

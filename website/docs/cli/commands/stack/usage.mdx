@@ -93,6 +93,8 @@ atmos terraform plan network -s prod
 
 Here `prod` is the Atmos stack and `blue` is the OpenTofu workspace. Named plans use the registered workspace for that invocation. If a second registration points at state already used by another instance, Atmos identifies the existing owner. Use `--share-state` only when both addresses intentionally manage that same deployment. For a directory-per-environment project, register each root by its own path.
 
+If a component sets `TF_DATA_DIR`, Atmos checks the initialized backend in that directory for the state file it actually uses. Registration stops before writing if Atmos cannot determine the state location.
+
 The native engine loads its usual automatic variable files. To save additional files with the component, pass `--var-file` once per file in native order. Paths resolve from the root module.
 
 ```shell

@@ -92,21 +92,21 @@ func TestStateIndexErrors(t *testing.T) {
 	file := filepath.Join(base, "manifest.yaml")
 	owners := map[string]string{}
 	write(t, file, "name: renamed\ncomponents:\n  terraform:\n    skipped: {}\n    sample:\n      metadata: {component: infra/net, terraform_workspace: default}\n")
-	require.NoError(t, indexManifestStates(file, base, owners))
+	require.NoError(t, indexManifestStates(file, base, nil, owners))
 	require.Len(t, owners, 1)
 	for _, v := range owners {
 		require.Contains(t, v, "stack renamed")
 	}
 	write(t, filepath.Join(r.Dir, "main.tf"), "terraform {\n backend \"s3\" {}\n}")
-	require.NoError(t, indexManifestStates(file, base, map[string]string{}))
+	require.NoError(t, indexManifestStates(file, base, nil, map[string]string{}))
 	write(t, filepath.Join(r.Dir, "main.tf"), "terraform {")
-	require.Error(t, indexManifestStates(file, base, owners))
+	require.Error(t, indexManifestStates(file, base, nil, owners))
 	write(t, filepath.Join(base, "shared.yaml"), "vars: {region: west}")
 	write(t, file, "import: [shared]")
-	require.NoError(t, indexManifestStates(file, base, owners))
+	require.NoError(t, indexManifestStates(file, base, nil, owners))
 	write(t, file, "[")
-	require.Error(t, indexManifestStates(file, base, owners))
-	require.Error(t, indexManifestStates(r.Dir, base, owners))
+	require.Error(t, indexManifestStates(file, base, nil, owners))
+	require.Error(t, indexManifestStates(r.Dir, base, nil, owners))
 	write(t, filepath.Join(base, "file"), "")
 	r.Interactive = true
 	_, err := r.chooseStateTarget(backend.LocalState{Workspaces: filepath.Join(base, "file", "dir")}, "default", "owner")
