@@ -131,3 +131,50 @@ func TestConcurrentSharedTarget(t *testing.T) {
 	require.NoError(t, other)
 	require.ErrorContains(t, first, "--share-state")
 }
+
+func TestBrokenStateRegistrationPreservesProject(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	state := filepath.Join(r.Dir, "terraform.tfstate")
+	write(t, state, `{"version":4,"serial":9}`)
+
+	stacks := filepath.Join(r.Project, "stacks")
+	write(t, filepath.Join(stacks, "README.md"), "documentation")
+	write(t, filepath.Join(stacks, "catalog", "ignored.yaml"), "invalid [")
+	other := filepath.Join(stacks, "staging.yaml")
+	const manifest = "components:\n  terraform:\n    app:\n      metadata: {component: missing-dir, terraform_workspace: default}\n"
+	write(t, other, manifest)
+	err := r.Save(t.Context())
+	require.ErrorContains(t, err, "staging.yaml")
+	require.ErrorContains(t, err, "component app in Atmos stack staging")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	for path, expected := range map[string]string{other: manifest, state: `{"version":4,"serial":9}`} {
+		actual, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, expected, string(actual))
+	}
+	require.NoFileExists(t, filepath.Join(stacks, "dev.yaml"))
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+}
+
+func TestDanglingStatePathPreventsRegistration(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	state := filepath.Join(r.Dir, "terraform.tfstate")
+	if err := os.Symlink(filepath.Join(r.Dir, "deleted.tfstate"), state); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.ErrorIs(t, r.Save(t.Context()), os.ErrNotExist)
+
+	// A different root must also refuse registration when Atmos cannot resolve
+	// the state path of an existing instance.
+	write(t, filepath.Join(r.Project, "stacks", "staging.yaml"),
+		"components:\n  terraform:\n    db:\n      metadata: {component: infra/net, terraform_workspace: default}\n")
+	r.Dir = filepath.Join(r.Project, "infra", "other")
+	write(t, filepath.Join(r.Dir, "main.tf"), "")
+	err := r.Save(t.Context())
+	require.ErrorContains(t, err, "component db in Atmos stack staging")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+}

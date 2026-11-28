@@ -250,3 +250,61 @@ func TestDiscoverCoLocatedAtlantisAndTerraform(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []adoption.Candidate{{Path: file, Kind: "atlantis"}}, found)
 }
+
+func TestGuideNamesAtlantisComponentsFromSelectedProjects(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "atlantis.yaml")
+	writeAdoptionFile(t, file, "version: 3\nprojects: [{name: network, dir: infra}]\n")
+	for _, project := range []string{"", "network"} {
+		t.Run("project="+project, func(t *testing.T) {
+			r := adoption.Registration{Adapters: stackAdapters(), Stack: "dev", AtlantisProject: project}
+			a, dir, err := guidedSource(t.Context(), &r, root, []string{file})
+			require.NoError(t, err)
+			require.Equal(t, root, dir)
+			if project == "" {
+				guideAnswers(t) // The project picker will supply the component name.
+			} else {
+				guideAnswers(t, "") // Accept the selected project's name.
+			}
+			prompted, err := askDestination(guideCommand(t, "-s", "dev"), &r, a, dir)
+			require.NoError(t, err)
+			require.Equal(t, project != "", prompted)
+			require.Equal(t, project, r.Name)
+		})
+	}
+}
+
+func TestGuideStopsBeforeWritingWhenInputsAreUnavailable(t *testing.T) {
+	t.Run("missing discovery directory", func(t *testing.T) {
+		r := localRegistration(t, "packer")
+		r.Interactive = true
+		guideAnswers(t)
+		err := guideStackAdd(guideCommand(t), &r, filepath.Join(r.Project, "missing"), nil)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	})
+	t.Run("malformed saved stack", func(t *testing.T) {
+		r := localRegistration(t, "packer")
+		r.Interactive = true
+		r.Name = "image"
+		r.Config = localConfig(&r)
+		path := filepath.Join(r.Config.StacksBaseAbsolutePath, "dev.yaml")
+		const malformed = "components: [\n"
+		writeAdoptionFile(t, path, malformed)
+		guideAnswers(t)
+		err := guideStackAdd(guideCommand(t, "-s", "dev", "--name", "image"), &r, r.Project, []string{r.Dir})
+		require.Error(t, err)
+		content, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, malformed, string(content))
+	})
+	t.Run("invalid preview with an explicit Helm target", func(t *testing.T) {
+		r := localRegistration(t, "helm")
+		r.Interactive = true
+		r.Stack, r.ReleaseName, r.Namespace = "bad/stack", "web", "team"
+		guideAnswers(t)
+		err := guideStackAdd(guideCommand(t, "-s", r.Stack, "--release-name", r.ReleaseName, "--namespace", r.Namespace), &r, r.Project, []string{r.Dir})
+		require.ErrorIs(t, err, errUtils.ErrInvalidStackConfig)
+		require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	})
+}

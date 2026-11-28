@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -199,4 +202,51 @@ func TestAtlantisProjectInputs(t *testing.T) {
 	write(t, filepath.Join(dir, "env"), "occupied")
 	_, err = atlantisWorkspaceFiles(dir, "blue", nil)
 	require.Error(t, err)
+}
+
+func TestAtlantisInteractiveProject(t *testing.T) {
+	r := registration(t)
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{name: api, dir: infra/net}, {name: db, dir: infra/net}]")
+	r.Interactive = true
+	// An env directory can exist without a file for the selected workspace.
+	require.NoError(t, os.Mkdir(filepath.Join(r.Project, "infra", "net", "env"), 0o700))
+	var prompt bytes.Buffer
+	setupSelectionPrompt(t, "2\n", &prompt)
+	stack := filepath.Join(r.Project, "stacks", "dev.yaml")
+
+	t.Run("cancel", func(t *testing.T) {
+		t.Cleanup(flags.SetFormRunnerForTest(func(*huh.Form) error { return huh.ErrUserAborted }))
+		require.ErrorIs(t, r.Save(t.Context()), errUtils.ErrUserAborted)
+		require.NoFileExists(t, stack)
+		require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	})
+	require.NoError(t, r.Save(t.Context()))
+	require.Contains(t, prompt.String(), "Which Atlantis project")
+	data, err := os.ReadFile(stack)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "atlantis_project: atlantis.yaml#db")
+	require.NotContains(t, string(data), "atlantis_project: atlantis.yaml#api")
+	require.NotContains(t, string(data), "!include")
+}
+
+func TestAtlantisRejectsIncompatibleRegistration(t *testing.T) {
+	r := registration(t)
+	module := r.Dir
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{dir: infra/net, terraform_distribution: opentofu}]")
+	r.Explicit = terraform
+	require.ErrorContains(t, r.Save(t.Context()), "conflicts with Atlantis distribution")
+	r.Explicit = ""
+	write(t, filepath.Join(module, "env"), "owned by another tool")
+	require.ErrorContains(t, r.Save(t.Context()), "expected a directory")
+	require.NoError(t, os.Remove(filepath.Join(module, "env")))
+	write(t, filepath.Join(module, stackFile), "")
+	require.ErrorContains(t, r.Save(t.Context()), "select a single unit")
+
+	r.Dir = filepath.Join(t.TempDir(), "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{dir: .}]")
+	require.ErrorContains(t, r.Save(t.Context()), "outside component base")
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	require.NoDirExists(t, filepath.Join(r.Project, "stacks"))
 }

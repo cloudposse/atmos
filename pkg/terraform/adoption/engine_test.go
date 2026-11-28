@@ -188,19 +188,25 @@ func TestEnginePicker(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "main.tf"), "")
 	binaries(t, "terraform", "tofu")
+	var output bytes.Buffer
+	setupSelectionPrompt(t, "2\n", &output)
+	e, err := Select(t.Context(), root, root, Selection{Interactive: true})
+	require.NoError(t, err)
+	require.Equal(t, "tofu", e.Command)
+	require.Equal(t, "interactive selection", e.Reason)
+	require.Contains(t, output.String(), "OpenTofu v8.7.6")
+}
+
+func setupSelectionPrompt(t *testing.T, input string, output *bytes.Buffer) {
+	t.Helper()
 	preserved := telemetry.PreserveCIEnvVars()
 	t.Cleanup(func() { telemetry.RestoreCIEnvVars(preserved) })
 	t.Setenv("ATMOS_FORCE_TTY", "true")
 	old := viper.GetBool("interactive")
 	viper.Set("interactive", true)
 	t.Cleanup(func() { viper.Set("interactive", old) })
-	var output bytes.Buffer
+
 	t.Cleanup(flags.SetFormRunnerForTest(func(f *huh.Form) error {
-		return f.WithAccessible(true).WithInput(strings.NewReader("2\n")).WithOutput(&output).Run()
+		return f.WithAccessible(true).WithInput(strings.NewReader(input)).WithOutput(output).Run()
 	}))
-	e, err := Select(t.Context(), root, root, Selection{Interactive: true})
-	require.NoError(t, err)
-	require.Equal(t, "tofu", e.Command)
-	require.Equal(t, "interactive selection", e.Reason)
-	require.Contains(t, output.String(), "OpenTofu v8.7.6")
 }

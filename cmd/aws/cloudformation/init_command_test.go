@@ -154,8 +154,25 @@ func TestInitInheritedManifest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, path, file)
 	require.True(t, names["inherited"])
-	cmd := &cobra.Command{}
-	require.ErrorContains(t, registerTemplate(cmd, c, false, &schema.ConfigAndStacksInfo{Stack: "dev"}, templateSource{filepath.Join(dir, "queue.yaml"), []string{"inherited"}}), "defined by an import")
+	register := func(name string) error {
+		return registerTemplate(&cobra.Command{}, c, false, &schema.ConfigAndStacksInfo{Stack: "dev"}, templateSource{filepath.Join(dir, "queue.yaml"), []string{name}})
+	}
+	require.ErrorContains(t, register("inherited"), "defined by an import")
+	// Inventory can resolve a logical stack through a templated manifest, but
+	// initialization must not overwrite the template or create a shadow stack.
+	templated := filepath.Join(dir, "west.yaml.tmpl")
+	require.NoError(t, os.WriteFile(templated, []byte("name: {{ .stage }}"), 0o600))
+	components[cfg.CloudFormationComponentType] = map[string]any{"inherited": map[string]any{"atmos_stack_file": "west.yaml.tmpl"}}
+	require.ErrorContains(t, register("queue"), "cannot edit templated manifest")
+	data, err := os.ReadFile(templated)
+	require.NoError(t, err)
+	require.Equal(t, "name: {{ .stage }}", string(data))
+	require.NoFileExists(t, filepath.Join(dir, "dev.yaml"))
+	// Preserve a directory if a resolved manifest has been replaced since discovery.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "replaced.yaml"), 0o700))
+	components[cfg.CloudFormationComponentType] = map[string]any{"inherited": map[string]any{"atmos_stack_file": "replaced.yaml"}}
+	require.Error(t, register("queue"))
+	require.DirExists(t, filepath.Join(dir, "replaced.yaml"))
 	components["terraform"] = map[string]any{"other": map[string]any{"atmos_stack_file": "east"}}
 	_, _, err = existingManifest(c, "dev")
 	require.ErrorContains(t, err, "multiple manifests")

@@ -17,6 +17,7 @@ func TestPackerTemplateShapes(t *testing.T) {
 		{"broken.pkr.hcl", "build {", "invalid component"},
 		{"dynamic.pkr.hcl", "build { sources = var.sources }", "literal list"},
 		{"many.pkr.hcl", "build { sources = [\"source.file.a\", \"source.file.b\"] }", "2 build sources"},
+		{"unlabeled.pkr.hcl", "build {\n source {}\n}", "invalid component"},
 		{"one.pkr.hcl", "build {\n source \"source.file.a\" {}\n}", ""},
 		{"json.pkr.json", `{"build":[{"sources":["source.file.a"]}]}`, ""},
 		{"json.pkr.hcl", "build \"x\" {}", "invalid component"},
@@ -35,6 +36,22 @@ func TestPackerTemplateShapes(t *testing.T) {
 			require.Equal(t, map[string]any{"packer": map[string]any{"template": tc.name}}, entry["settings"])
 		})
 	}
+}
+
+func TestPackerAdoptionTemplateRemovedAfterDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "image.pkr.hcl")
+	write(t, path, "build { sources = [\"source.file.image\"] }")
+	adapter := Adapter{}
+	match, err := adapter.Detect(stackadoption.Source{Path: path})
+	require.NoError(t, err)
+	require.Equal(t, path, match.Path)
+	require.NoError(t, os.Remove(path))
+
+	r := stackadoption.Registration{Project: dir, Dir: dir, Stack: "dev"}
+	require.ErrorIs(t, adapter.Adopt(t.Context(), &r, match.Path), os.ErrNotExist)
+	require.NoFileExists(t, filepath.Join(dir, "atmos.yaml"))
+	require.NoDirExists(t, filepath.Join(dir, "stacks"))
 }
 
 func write(t *testing.T, path, text string) {

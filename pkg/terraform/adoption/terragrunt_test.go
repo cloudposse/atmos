@@ -311,3 +311,66 @@ func TestTerragruntResolvedEngine(t *testing.T) {
 	r.DryRun = false
 	require.ErrorContains(t, r.Save(t.Context()), "needs terragrunt")
 }
+
+func TestTerragruntPreviewDefersEngineSelection(t *testing.T) {
+	r, unit := selectedUnit(t)
+	var preview bytes.Buffer
+	r.Output = &preview
+	r.DryRun = true
+	require.NoError(t, r.Save(t.Context()))
+	require.Contains(t, preview.String(), "On save, Atmos reads the unit's terraform_binary")
+	require.NotContains(t, preview.String(), "tofu: 8.7.6")
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	require.NoDirExists(t, filepath.Join(r.Project, "stacks"))
+
+	// When provider startup is cancelled, a save must discard its proposed
+	// project and manifest. Native mode reaches startup without probing a CLI.
+	r.DryRun = false
+	r.Defaults = &schema.AtmosConfiguration{}
+	r.Defaults.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{
+		tg: {Enabled: true, Mode: "native"},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, r.saveUnit(ctx, unit), context.Canceled)
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	require.NoDirExists(t, filepath.Join(r.Project, "stacks"))
+}
+
+func TestTerragruntRegistrationPreservesSavedToolPin(t *testing.T) {
+	r, _ := selectedUnit(t)
+	const existing = `import: [terragrunt://infra/net/terragrunt.hcl]
+components:
+  terraform:
+    net:
+      dependencies:
+        tools:
+          terragrunt: 1.2.0
+`
+	manifest := filepath.Join(r.Project, "stacks", "dev.yaml")
+	write(t, manifest, existing)
+	write(t, filepath.Join(r.Dir, ".tool-versions"), "terragrunt 1.2.1")
+	require.ErrorContains(t, r.Save(t.Context()), "terragrunt differs from 1.2.1")
+	data, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.Equal(t, existing, string(data))
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+}
+
+func TestTerragruntRegistrationRespectsDisabledPackage(t *testing.T) {
+	r, _ := selectedUnit(t)
+	project := filepath.Join(r.Project, "atmos.yaml")
+	const existing = "plugins:\n  packages:\n    terragrunt:\n      enabled: false\n"
+	write(t, project, existing)
+	disabled := false
+	r.Config = &schema.AtmosConfiguration{}
+	r.Config.Stacks.IncludedPaths = []string{"*.yaml"}
+	r.Config.StacksBaseAbsolutePath = filepath.Join(r.Project, "stacks")
+	r.Config.Plugins.Packages = map[string]schema.PluginPackage{tg: {Enabled: &disabled}}
+	require.ErrorContains(t, r.Save(t.Context()), "plugin package is disabled")
+	data, err := os.ReadFile(project)
+	require.NoError(t, err)
+	require.Equal(t, existing, string(data))
+	require.Nil(t, r.Config.Components.Terraform.ConfigurationProviders)
+	require.NoDirExists(t, r.Config.StacksBaseAbsolutePath)
+}
