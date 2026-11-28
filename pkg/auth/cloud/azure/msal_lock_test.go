@@ -98,13 +98,12 @@ func TestMSALCacheLock_DoesNotHoldARemovedLockfile(t *testing.T) {
 	}()
 	time.Sleep(300 * time.Millisecond)
 
-	// The old holder's file is unlinked while still locked and a new holder's locked lock file
-	// takes its path, and only then does the old holder unlock its (unlinked) file. The
-	// replacement is renamed over the path in one step: a separate remove and create would leave
-	// a window in which the waiting lock reopens the missing path itself (gofrs/flock opens with
-	// O_CREATE), which made this test fail with "file exists".
-	replacement, err := replaceTestMSALLock(lockPath)
+	// Publish an already-locked replacement atomically. Removing the old path first
+	// would let the waiter legitimately acquire the new file before the replacement holder.
+	replacement, err := acquireTestMSALLock(lockPath + ".replacement")
 	require.NoError(t, err)
+	require.NoError(t, os.Rename(replacement.path, lockPath))
+	replacement.path = lockPath
 	require.NoError(t, old.lock.Unlock())
 
 	select {

@@ -138,7 +138,7 @@ func stillNamesLockedFile(fl *flock.Flock, path string) bool {
 		// The held file cannot be described, so its identity cannot be compared.
 		return true
 	}
-	current, err := os.Stat(path)
+	current, err := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path, already opened by flock; only its identity is compared.
 	if err != nil {
 		return false
 	}
