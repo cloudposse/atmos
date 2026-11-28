@@ -2,33 +2,53 @@
   margin: 3em 0;
 }
 
-/* Border, radius, and title bar come from the Terminal component's global
-   `.terminal` styles; only override the margin it uses for standalone blocks. */
-.figure .frame {
-  margin: 0;
-}
-
-.title,
-.title:hover {
-  color: inherit;
-  text-decoration: none;
-}
-
-/* The app's page background, so the padding reads as part of the screenshot. */
-.viewport {
-  padding: 1.5rem;
+.frame {
+  overflow: hidden;
+  border: 1px solid #363c48;
+  border-radius: 8px;
   background: #01040f;
 }
 
-@media (max-width: 600px) {
-  .viewport {
-    padding: 0.75rem;
-  }
+.toolbar,
+.navigation,
+.address {
+  display: flex;
+  align-items: center;
+}
+
+.toolbar {
+  gap: 12px;
+  padding: 5px 10px;
+  background: #20242d;
+  border-bottom: 1px solid #363c48;
+}
+
+.navigation {
+  gap: 10px;
+  color: #adb4c0;
+}
+
+.address {
+  flex: 1;
+  gap: 8px;
+  padding: 3px 10px;
+  border: 1px solid #404754;
+  border-radius: 20px;
+  background: #141821;
+  color: #e3e7ee;
+  font: 0.875rem/20px var(--ifm-font-family-base);
+}
+
+.address:hover,
+.address:focus-visible {
+  color: white;
+  border-color: #929baa;
+  text-decoration: none;
 }
 
 /* Each view draws its own rounded frame (1px wide with a 14px corner radius at
    its 1280px design width), in both the PNG and the live embed. Paint over it in
-   the page background so only the Terminal frame shows. Sizes are fractions of
+   the page background so only the browser frame shows. Sizes are fractions of
    the view width (cqw), so the overlay tracks the view at every viewport. */
 .shot {
   position: relative;

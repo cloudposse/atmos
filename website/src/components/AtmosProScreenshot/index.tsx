@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+import { FiArrowLeft, FiArrowRight, FiRotateCw, FiSliders } from 'react-icons/fi';
+
 import styles from './styles.module.css';
 
 // Views served by the Atmos Pro embed service under https://atmos-pro.com/embed/screenshots/.
@@ -51,8 +53,7 @@ export interface AtmosProScreenshotProps {
 }
 
 /**
- * Renders an Atmos Pro product view inside the same window chrome as the Terminal
- * component. The page always renders the static PNG; on hosts the live embed allows,
+ * Renders an Atmos Pro product view inside a compact browser frame. The page always renders the static PNG; on hosts the live embed allows,
  * an interactive iframe of the same view loads over it and fades in only after the
  * embed reports that it rendered.
  */
@@ -91,46 +92,45 @@ export default function AtmosProScreenshot({
 
   return (
     <figure className={styles.figure}>
-      <div className={`terminal ${styles.frame}`}>
-        <div className="window-bar">
-          <div className="window-controls" aria-hidden="true">
-            <div className="control-dot close-dot"></div>
-            <div className="control-dot minimize-dot"></div>
-            <div className="control-dot maximize-dot"></div>
-          </div>
-          <a className={`window-title ${styles.title}`} href={href} target="_blank" rel="noopener noreferrer">
+      <div className={styles.frame}>
+        <div className={styles.toolbar}>
+          <span className={styles.navigation} aria-hidden="true">
+            <FiArrowLeft />
+            <FiArrowRight />
+            <FiRotateCw />
+          </span>
+          <a className={styles.address} href={href} target="_blank" rel="noopener noreferrer">
+            <FiSliders aria-hidden="true" />
             atmos-pro.com
           </a>
         </div>
-        <div className={styles.viewport}>
-          <div
-            className={styles.shot}
-            style={cropAspectRatio ? { aspectRatio: String(cropAspectRatio) } : undefined}
-          >
-            <img
-              src={`${EMBED_BASE_URL}/${view}.png`}
-              alt={alt}
-              width={width}
-              height={height}
+        <div
+          className={styles.shot}
+          style={cropAspectRatio ? { aspectRatio: String(cropAspectRatio) } : undefined}
+        >
+          <img
+            src={`${EMBED_BASE_URL}/${view}.png`}
+            alt={alt}
+            width={width}
+            height={height}
+            loading="lazy"
+            decoding="async"
+            aria-hidden={liveReady || undefined}
+          />
+          {live && (
+            <iframe
+              ref={frameRef}
+              src={`${EMBED_BASE_URL}/${view}?theme=dark`}
+              title={alt}
               loading="lazy"
-              decoding="async"
-              aria-hidden={liveReady || undefined}
+              className={styles.live}
+              style={{
+                aspectRatio: `${width} / ${height}`,
+                opacity: liveReady ? 1 : 0,
+                visibility: liveReady ? 'visible' : 'hidden',
+              }}
             />
-            {live && (
-              <iframe
-                ref={frameRef}
-                src={`${EMBED_BASE_URL}/${view}?theme=dark`}
-                title={alt}
-                loading="lazy"
-                className={styles.live}
-                style={{
-                  aspectRatio: `${width} / ${height}`,
-                  opacity: liveReady ? 1 : 0,
-                  visibility: liveReady ? 'visible' : 'hidden',
-                }}
-              />
-            )}
-          </div>
+          )}
         </div>
       </div>
       {caption && <figcaption className={styles.caption}>{caption}</figcaption>}
