@@ -140,6 +140,8 @@ func TestSaveCommandAndPreviewBaseline(t *testing.T) {
 	}
 	require.Equal(t, r.SaveCommand(), snapshot.SaveCommand())
 	r.AtlantisProject = "from-atlantis"
+	r.AtlantisBuiltinPlan = true
+	require.Contains(t, r.SaveCommand(), "--atlantis-builtin-plan")
 	require.Contains(t, r.SaveCommand(), "--project from-atlantis")
 	require.NotContains(t, r.SaveCommand(), "--var-file")
 	r.reviewed = map[string]reviewedFile{}

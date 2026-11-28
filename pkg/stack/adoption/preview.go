@@ -38,6 +38,9 @@ func (r *Registration) SaveCommand() string {
 	for _, file := range r.Values {
 		args = append(args, "--values", file)
 	}
+	if r.AtlantisBuiltinPlan {
+		args = append(args, "--atlantis-builtin-plan")
+	}
 	if r.ShareState {
 		args = append(args, "--share-state")
 	}

@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	atlantisDefault     = "default"
-	atlantisPlan        = "plan"
-	atlantisInit        = "init"
-	atlantisVarFlag     = "-var-file"
-	atlantisProjectFlag = "--project"
+	atlantisDefault      = "default"
+	atlantisPlan         = "plan"
+	atlantisInit         = "init"
+	atlantisVarFlag      = "-var-file"
+	atlantisProjectFlag  = "--project"
+	atlantisWorkflowHint = "the server selects this project's workflow. Verify its effective plan and pass --atlantis-builtin-plan only for built-in init and plan without extra steps or arguments"
 )
 
 type atlantisConfig struct {
@@ -86,6 +87,27 @@ func (r *request) saveAtlantis(ctx context.Context) error {
 	return r.registerAtlantis(ctx, p, files)
 }
 
+// An omitted workflow inherits the matching Atlantis server rule. Only the
+// operator can confirm its plan when the effective definition is unavailable.
+func (r *request) confirmAtlantisPlan(p *atlantisProject) error {
+	if p.Workflow != "" || r.AtlantisBuiltinPlan {
+		return nil
+	}
+	if !r.Interactive {
+		return fmt.Errorf("%w: Atlantis project %s: %s", errUtils.ErrInvalidComponent, p.selector(), atlantisWorkflowHint)
+	}
+	const confirm = "Confirm built-in init and plan"
+	choice, err := flags.PromptForValue("workflow", fmt.Sprintf("Does the Atlantis server use built-in init and plan without extra steps or arguments for %s?", p.selector()), []string{"Keep inventory only", confirm})
+	if err != nil {
+		return err
+	}
+	if choice != confirm {
+		return errUtils.ErrUserAborted
+	}
+	r.AtlantisBuiltinPlan = true
+	return nil
+}
+
 func readAtlantis(path string) (atlantisConfig, error) {
 	var config atlantisConfig
 	data, _, err := stackadoption.ReadRegular(path)
@@ -121,7 +143,7 @@ func (p *atlantisProject) selector() string {
 }
 
 func (c *atlantisConfig) describe(r *request, out io.Writer, repo string, p *atlantisProject) {
-	fmt.Fprintf(out, "Project %s (dir %q, workspace %q, workflow %q)\n", p.selector(), p.Dir, cmp.Or(p.Workspace, atlantisDefault), cmp.Or(p.Workflow, "built-in default assumed"))
+	fmt.Fprintf(out, "Project %s (dir %q, workspace %q, workflow %q)\n", p.selector(), p.Dir, cmp.Or(p.Workspace, atlantisDefault), cmp.Or(p.Workflow, "inherited from Atlantis server"))
 	for _, k := range []string{"plan_requirements", "apply_requirements", "import_requirements"} {
 		if n, ok := p.Other[k]; ok {
 			var gates []string
@@ -133,6 +155,10 @@ func (c *atlantisConfig) describe(r *request, out io.Writer, repo string, p *atl
 	_, err := c.planFiles(p)
 	if err == nil {
 		_, err = r.atlantisRoot(repo, p.Dir)
+	}
+	confirmed := r.AtlantisBuiltinPlan && r.AtlantisProject == p.selector()
+	if err == nil && p.Workflow == "" && !confirmed {
+		fmt.Fprintln(out, "  Inventory only:", atlantisWorkflowHint)
 	}
 	if err != nil {
 		fmt.Fprintf(out, "  Inventory only: %v\n", err)
@@ -338,6 +364,9 @@ func (r *request) registerAtlantis(ctx context.Context, p *atlantisProject, file
 	imported.atlantisSource = rel + "#" + p.selector()
 	imported.VarFiles, err = atlantisWorkspaceFiles(dir, imported.atlantisWorkspace, files)
 	if err != nil {
+		return err
+	}
+	if err := imported.confirmAtlantisPlan(p); err != nil {
 		return err
 	}
 	return imported.saveTerraform(ctx)

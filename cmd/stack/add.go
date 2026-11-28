@@ -22,6 +22,7 @@ func newStackAddCommand() *cobra.Command {
 		flags.WithStringFlag("workspace", "", "", "Use an existing native Terraform or OpenTofu workspace"),
 		flags.WithBoolFlag("share-state", "", false, "Register another instance against the same native state"),
 		flags.WithBoolFlag("replace-var-files", "", false, "Replace this instance’s ordered variable file references"),
+		flags.WithBoolFlag("atlantis-builtin-plan", "", false, "Confirm an Atlantis project with no workflow inherits built-in init and plan without extra steps or arguments"),
 		flags.WithStringFlag("project", "", "", "Select a project declared in atlantis.yaml"),
 		flags.WithStringFlag("name", "", "", "Component name in the destination stack"),
 		flags.WithStringArrayFlag("var-file", "", nil, "Terraform or Packer variable file, relative to the selected root (repeat in precedence order)"),
@@ -52,6 +53,7 @@ func newStackAddCommand() *cobra.Command {
 			DryRun: preview, Interactive: !ci.ModeEnabled(cmd) && flags.IsInteractive(), Output: cmd.OutOrStdout(),
 		}
 		r.AtlantisProject, _ = cmd.Flags().GetString("project")
+		r.AtlantisBuiltinPlan, _ = cmd.Flags().GetBool("atlantis-builtin-plan")
 		r.Workspace, _ = cmd.Flags().GetString("workspace")
 		r.ShareState, _ = cmd.Flags().GetBool("share-state")
 		r.ReplaceVarFiles, _ = cmd.Flags().GetBool("replace-var-files")

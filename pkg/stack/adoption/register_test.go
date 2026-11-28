@@ -86,3 +86,20 @@ func TestWriteFilesChecksAllReviewedFilesBeforeSaving(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, concurrent, preserved)
 }
+
+func TestWriteManifestRequiresReviewedProposal(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "stacks", "dev.yaml")
+	r := Registration{Project: root, DryRun: true, Output: new(bytes.Buffer), reviewed: make(map[string]reviewedFile)}
+	preview := []byte("vars: [!include ./dev.tfvars]\n")
+	require.NoError(t, r.WriteManifest(path, nil, preview, 0o600))
+	r.DryRun = false
+	changed := []byte("vars: [!include ./prod.tfvars]\n")
+	require.ErrorIs(t, r.WriteManifest(path, nil, changed, 0o600), ErrPreviewChanged)
+	require.NoFileExists(t, path)
+	require.NoFileExists(t, filepath.Join(root, "atmos.yaml"))
+	require.NoError(t, r.WriteManifest(path, nil, preview, 0o600))
+	actual, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, preview, actual)
+}

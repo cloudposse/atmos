@@ -182,6 +182,31 @@ func askHelmTarget(ctx context.Context, r *adoption.Registration, dir string) (b
 }
 
 func reviewRegistration(ctx context.Context, r *adoption.Registration, guided bool) error {
+	for {
+		resolved, err := previewRegistration(ctx, r)
+		if err != nil {
+			return err
+		}
+		if guided || resolved.AtlantisBuiltinPlan != r.AtlantisBuiltinPlan || resolved.AtlantisProject != r.AtlantisProject {
+			yes := true
+			if err := askAdoption(ctx, uiutils.NewAtmosConfirm().Title("Save this registration?").Value(&yes)); err != nil {
+				return err
+			}
+			if !yes {
+				return errUtils.ErrUserAborted
+			}
+		}
+		err = resolved.Save(ctx)
+		if !errors.Is(err, adoption.ErrPreviewChanged) {
+			return err
+		}
+		fmt.Fprintln(r.Output, "Registration inputs changed. Review the updated preview.")
+		r = resolved
+		guided = true
+	}
+}
+
+func previewRegistration(ctx context.Context, r *adoption.Registration) (*adoption.Registration, error) {
 	// Run all native pickers and present the proposed inputs before acquiring the write lock.
 	// The second run repeats validation against current files with concrete, noninteractive choices.
 	preview := *r
@@ -189,7 +214,7 @@ func reviewRegistration(ctx context.Context, r *adoption.Registration, guided bo
 	var resolved *adoption.Registration
 	preview.OnPreview = func(result adoption.Registration) { resolved = &result }
 	if err := preview.Save(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	captured := resolved != nil
 	// Adapters implementing the original contract need not report resolved inputs.
@@ -197,22 +222,13 @@ func reviewRegistration(ctx context.Context, r *adoption.Registration, guided bo
 		original := *r
 		resolved = &original
 	}
-	if guided {
-		yes := true
-		if err := askAdoption(ctx, uiutils.NewAtmosConfirm().Title("Save this registration?").Value(&yes)); err != nil {
-			return err
-		}
-		if !yes {
-			return errUtils.ErrUserAborted
-		}
-	}
 	resolved.Dir = r.Dir
 	if captured {
 		resolved.Interactive = false
 	}
 	resolved.DryRun = false
 	resolved.OnPreview = nil
-	return resolved.Save(ctx)
+	return resolved, nil
 }
 
 func chooseAdoptionInputs(ctx context.Context, r *adoption.Registration, dir, kind string) (bool, error) {

@@ -89,7 +89,7 @@ func (atlantisAdapter) Kind() string {
 
 func (atlantisAdapter) Options() []string {
 	defer perf.Track(nil, "adoption.atlantisAdapter.Options")()
-	return []string{"command", "name", "project", "share-state", "replace-var-files"}
+	return []string{"command", "name", "project", "atlantis-builtin-plan", "share-state", "replace-var-files"}
 }
 
 func (atlantisAdapter) Detect(s stackadoption.Source) (stackadoption.Match, error) {

@@ -30,6 +30,8 @@ func TestStackAddCommand(t *testing.T) {
 	}
 	_, err = cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
 	require.NoError(t, err)
+	_, err = run(".", "--atlantis-builtin-plan")
+	require.ErrorContains(t, err, "--atlantis-builtin-plan is unsupported for terraform")
 	_, err = run(".", "--command=")
 	require.Error(t, err)
 	out, err := run(".", "--command", exe, "-s", "dev", "--dry-run")

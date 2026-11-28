@@ -3,9 +3,11 @@ package stack
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -307,4 +309,94 @@ func TestGuideStopsBeforeWritingWhenInputsAreUnavailable(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrInvalidStackConfig)
 		require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
 	})
+}
+
+func TestReviewAtlantisInputChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, change, answer string
+		confirmations        int
+	}{
+		{"reordered references", "order", "y", 2},
+		{"decline new references", "order", "n", 2},
+		{"cancel new references", "order", "esc", 2},
+		{"edit live contents", "contents", "y", 1},
+		{"workspace file appears", "workspace", "y", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			source := filepath.Join(root, "atlantis.yaml")
+			module := filepath.Join(root, "infra")
+			config := "version: 3\nprojects: [{name: app, dir: infra, workflow: deployed}]\nworkflows:\n  deployed:\n    plan:\n      steps: [init, {plan: {extra_args: [%s]}}]\n"
+			writeAdoptionFile(t, source, fmt.Sprintf(config, "-var-file=a.tfvars, -var-file=b.tfvars"))
+			writeAdoptionFile(t, filepath.Join(module, "main.tf"), "")
+			for _, file := range []string{"a.tfvars", "b.tfvars"} {
+				writeAdoptionFile(t, filepath.Join(module, file), "count = 1")
+			}
+			// This project has no version pin. PATH discovery requires an executable
+			// entry, while registration must never invoke init, plan or apply.
+			bin := t.TempDir()
+			name := "terraform"
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(bin, name), nil, 0o700))
+			t.Setenv("PATH", bin)
+			t.Setenv("TF_WORKSPACE", "")
+			t.Setenv("TF_DATA_DIR", "")
+			var out bytes.Buffer
+			r := adoption.Registration{Project: root, Dir: source, Stack: "dev", Adapters: stackAdapters(), Interactive: true, AtlantisProject: "app", Output: &out}
+			manifest := filepath.Join(root, "stacks", "dev.yaml")
+
+			confirmations := 0
+			old := runCreationForm
+			t.Cleanup(func() { runCreationForm = old })
+			runCreationForm = func(ctx context.Context, form *huh.Form) error {
+				confirmations++
+				require.LessOrEqual(t, confirmations, tc.confirmations)
+				require.NoFileExists(t, manifest)
+				require.NoFileExists(t, filepath.Join(root, "atmos.yaml"))
+				answer := "y"
+				if confirmations == 1 {
+					require.Contains(t, out.String(), "a.tfvars")
+					switch tc.change {
+					case "order":
+						writeAdoptionFile(t, source, fmt.Sprintf(config, "-var-file=b.tfvars, -var-file=a.tfvars"))
+					case "contents":
+						writeAdoptionFile(t, filepath.Join(module, "a.tfvars"), "count = 2")
+					case "workspace":
+						writeAdoptionFile(t, filepath.Join(module, "env", "default.tfvars"), "count = 3")
+					}
+				} else {
+					require.Contains(t, out.String(), "Review the updated preview")
+					_, refreshed, ok := strings.Cut(out.String(), "Review the updated preview")
+					require.True(t, ok)
+					if tc.change == "order" {
+						require.Less(t, strings.Index(refreshed, "b.tfvars"), strings.Index(refreshed, "a.tfvars"))
+					} else {
+						require.Contains(t, refreshed, "env/default.tfvars")
+					}
+					answer = tc.answer
+				}
+				if answer == "esc" {
+					return huh.ErrUserAborted
+				}
+				return form.WithAccessible(true).WithInput(strings.NewReader(answer + "\n")).WithOutput(io.Discard).RunWithContext(ctx)
+			}
+			err := reviewRegistration(t.Context(), &r, true)
+			require.Equal(t, tc.confirmations, confirmations)
+			if tc.answer != "y" {
+				require.ErrorIs(t, err, errUtils.ErrUserAborted)
+				require.NoFileExists(t, manifest)
+				require.NoFileExists(t, filepath.Join(root, "atmos.yaml"))
+				return
+			}
+			require.NoError(t, err)
+			data, err := os.ReadFile(manifest)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "!include")
+			if tc.change == "order" {
+				require.Less(t, strings.Index(string(data), "b.tfvars"), strings.Index(string(data), "a.tfvars"))
+			}
+		})
+	}
 }

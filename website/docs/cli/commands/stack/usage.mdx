@@ -168,7 +168,15 @@ atmos terraform plan network-dev -s dev
 
 Here `network-dev` is the Atlantis project and the saved Atmos component. `dev` is the Atmos stack. Select the project's existing Terraform workspace before registration. The importer checks its local backend and any declared engine version. A built-in Atlantis plan can supply ordered, literal `-var-file` arguments. When `env/<workspace>.tfvars` exists, it follows those files in Atlantis's native order. The manifest keeps these files as live references and records the Atlantis source under `metadata.custom.atlantis_project`.
 
-The inventory identifies custom plan steps that need manual translation, such as a shell command or environment setup. A project that names a server-defined workflow needs its effective definition. With no workflow named, local registration assumes the Atlantis built-in init and plan. Atlantis continues to own server hooks, review gates, locking, and apply. [Run the inbound example with one built-in plan and one custom workflow](/examples/atlantis-import). To generate a configuration for an Atlantis server, see [the export example](/examples/demo-atlantis).
+If the list or order of variable files changes while you review an interactive registration, Atmos shows the updated preview and asks you to confirm it before saving. You can edit values inside a referenced file and run your next plan with those values.
+
+If the project omits `workflow`, Atlantis can inherit one from its server configuration. Check which workflow the server assigns to this repository. If it runs plain `init` and `plan` with no extra steps or arguments, confirm that in the interactive guide. For scripts, record the same confirmation on the command line.
+
+```shell
+atmos stack add ./atlantis.yaml --project network-dev -s dev --atlantis-builtin-plan --interactive=false
+```
+
+Until you confirm the inherited workflow, the project stays in the inventory. A project that explicitly names a server-defined workflow needs its effective definition. The inventory also identifies custom plan steps that need manual translation, such as shell commands or environment setup. Atlantis continues to own server hooks, review gates, locking, and apply. [Try the inbound example](/examples/atlantis-import) or [generate a configuration for an Atlantis server](/examples/demo-atlantis).
 
 ## Examples
 

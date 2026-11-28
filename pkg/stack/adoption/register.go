@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,11 +43,15 @@ stacks:
   included_paths: ["*.yaml"]
 `
 
+// ErrPreviewChanged asks the guided CLI to show and confirm the new manifest.
+var ErrPreviewChanged = errors.New("the proposed stack manifest changed after preview")
+
 var stackNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 // Registration describes one component addition to a standalone Atmos stack.
 type Registration struct {
 	AtlantisProject               string
+	AtlantisBuiltinPlan           bool
 	Adapters                      Adapters
 	Project, Dir, Stack, Explicit string
 	Name, ReleaseName, Namespace  string
@@ -54,6 +59,7 @@ type Registration struct {
 	ShareState, ReplaceVarFiles   bool
 	OnPreview                     func(Registration)
 	reviewed                      map[string]reviewedFile
+	reviewedManifest              *[sha256.Size]byte
 	VarFiles, Values              []string
 	Config                        *schema.AtmosConfiguration // Nil for an unconfigured project.
 	Defaults                      *schema.AtmosConfiguration // CLI defaults, including plugin policy in a fresh project.
@@ -201,7 +207,7 @@ func ReadRegular(path string) ([]byte, os.FileMode, error) {
 func (r *Registration) WriteManifest(file string, original, data []byte, mode os.FileMode) error {
 	defer perf.Track(nil, "adoption.Registration.WriteManifest")()
 
-	if err := r.reviewFile(file, original); err != nil {
+	if err := r.reviewManifest(file, original, data); err != nil {
 		return err
 	}
 	stacksDir := filepath.Dir(file)
@@ -230,6 +236,24 @@ func (r *Registration) WriteManifest(file string, original, data []byte, mode os
 		return err
 	}
 	return filesystem.NewOSFileSystem().WriteFileAtomic(file, data, mode)
+}
+
+// Compare the proposed manifest, including its ordered include paths. The
+// contents of those native files stay live and can change after confirmation.
+func (r *Registration) reviewManifest(path string, before, after []byte) error {
+	if r.reviewed == nil {
+		return nil
+	}
+	if err := r.reviewFile(path, before); err != nil {
+		return err
+	}
+	proposal := sha256.Sum256(after)
+	if r.DryRun {
+		r.reviewedManifest = &proposal
+	} else if r.reviewedManifest == nil || *r.reviewedManifest != proposal {
+		return ErrPreviewChanged
+	}
+	return nil
 }
 
 func manifestName(path, filename string) (string, error) {

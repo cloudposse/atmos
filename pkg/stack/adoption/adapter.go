@@ -170,6 +170,7 @@ func (r *Registration) CheckOptions(adapter Adapter) error {
 		{"share-state", r.ShareState},
 		{"replace-var-files", r.ReplaceVarFiles},
 		{"project", r.AtlantisProject != ""},
+		{"atlantis-builtin-plan", r.AtlantisBuiltinPlan},
 		{"var-file", len(r.VarFiles) > 0},
 		{"namespace", r.Namespace != ""},
 		{"release-name", r.ReleaseName != ""},

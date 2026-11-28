@@ -21,6 +21,8 @@ atmos stack add ./atlantis.yaml --dry-run
 
 `network-dev` uses Atlantis's built-in init and plan steps. Its plan reads `common.tfvars`, followed by `env/default.tfvars` for the native workspace `default`. The second project, `network-review`, needs manual translation because its first plan step runs a shell command. The inventory identifies that step.
 
+When your own project omits `workflow`, check the workflow selected by the matching Atlantis server rule. If it uses built-in init and plan without extra steps or arguments, confirm that in the interactive prompt or pass `--atlantis-builtin-plan` in automation. If the server adds steps or arguments, supply the effective named workflow in the configuration you import.
+
 Save the supported project in the Atmos stack `dev` and plan by name.
 
 ```shell

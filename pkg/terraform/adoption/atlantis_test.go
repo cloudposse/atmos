@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/schema"
+	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
 func TestAtlantisPlanWorkflow(t *testing.T) {
@@ -154,6 +155,7 @@ func TestAtlantisRegistration(t *testing.T) {
 
 func TestAtlantisProjectInputs(t *testing.T) {
 	r := registration(t)
+	r.AtlantisBuiltinPlan = true
 	dir := r.Dir
 	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
 	_, err := readAtlantis(r.Dir)
@@ -206,6 +208,7 @@ func TestAtlantisProjectInputs(t *testing.T) {
 
 func TestAtlantisInteractiveProject(t *testing.T) {
 	r := registration(t)
+	r.AtlantisBuiltinPlan = true
 	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
 	write(t, r.Dir, "version: 3\nprojects: [{name: api, dir: infra/net}, {name: db, dir: infra/net}]")
 	r.Interactive = true
@@ -249,4 +252,74 @@ func TestAtlantisRejectsIncompatibleRegistration(t *testing.T) {
 	require.ErrorContains(t, r.Save(t.Context()), "outside component base")
 	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
 	require.NoDirExists(t, filepath.Join(r.Project, "stacks"))
+}
+
+func TestAtlantisInheritedWorkflow(t *testing.T) {
+	r := registration(t)
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{name: app, dir: infra/net}]")
+	var out bytes.Buffer
+	r.Output = &out
+	r.DryRun = true
+	require.NoError(t, r.Save(t.Context()))
+	require.Contains(t, out.String(), "inherited from Atlantis server")
+	require.Contains(t, out.String(), "Inventory only:")
+	require.NotContains(t, out.String(), "Save: atmos stack add")
+
+	r.AtlantisProject = "app"
+	r.DryRun = false
+	require.ErrorContains(t, r.Save(t.Context()), "--atlantis-builtin-plan")
+	r.Interactive = true
+	for _, answer := range []string{"1\n", "cancel"} {
+		t.Run(answer, func(t *testing.T) {
+			setupSelectionPrompt(t, answer, &out)
+			if answer == "cancel" {
+				t.Cleanup(flags.SetFormRunnerForTest(func(*huh.Form) error { return huh.ErrUserAborted }))
+			}
+			require.ErrorIs(t, r.Save(t.Context()), errUtils.ErrUserAborted)
+			require.NoDirExists(t, filepath.Join(r.Project, "stacks"))
+			require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+		})
+	}
+
+	setupSelectionPrompt(t, "2\n", &out)
+	var reviewed stackadoption.Registration
+	r.OnPreview = func(result stackadoption.Registration) { reviewed = result }
+	r.DryRun = true
+	require.NoError(t, r.Save(t.Context()))
+	require.True(t, reviewed.AtlantisBuiltinPlan)
+	require.Contains(t, reviewed.SaveCommand(), "--atlantis-builtin-plan")
+	reviewed.Dir, reviewed.DryRun, reviewed.Interactive = r.Dir, false, false
+	require.NoError(t, reviewed.Save(t.Context()))
+	require.FileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
+}
+
+func TestConfirmedBuiltinCannotOverrideNamedWorkflow(t *testing.T) {
+	r := registration(t)
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, atlantisProjects)
+	r.AtlantisBuiltinPlan = true
+	r.AtlantisProject = "production"
+	require.ErrorContains(t, r.Save(t.Context()), "workflow generated")
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+}
+
+func TestAtlantisBuiltinConfirmationAppliesOnlyToSelectedProject(t *testing.T) {
+	r := registration(t)
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{name: blue, dir: infra/net}, {name: green, dir: infra/net}]")
+	r.AtlantisBuiltinPlan = true
+	r.DryRun = true
+	var out bytes.Buffer
+	r.Output = &out
+	require.NoError(t, r.Save(t.Context()))
+	require.Equal(t, 2, strings.Count(out.String(), "Inventory only:"))
+	out.Reset()
+	r.AtlantisProject = "blue"
+	require.NoError(t, r.Save(t.Context()))
+	blue, green, found := strings.Cut(out.String(), "Project green")
+	require.True(t, found)
+	require.NotContains(t, blue, "Inventory only:")
+	require.Contains(t, green, "Inventory only:")
+	require.Contains(t, out.String(), "atlantis.yaml#blue")
 }

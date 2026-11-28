@@ -65,13 +65,15 @@ The first and third commands run Terragrunt in `live/dev/vpc`. Your plan shows t
 
 ## Atlantis
 
-From a repository with a version 3 `atlantis.yaml`, list the projects first. For a project named `network-dev` with a built-in plan, save it and run its local plan.
+From a repository with a version 3 `atlantis.yaml`, list the projects first. In this example, `network-dev` names a workflow in the file that uses Atlantis’s built-in plan step.
 
 ```shell
 atmos stack add ./atlantis.yaml --dry-run
 atmos stack add ./atlantis.yaml --project network-dev -s dev
 atmos terraform plan network-dev -s dev
 ```
+
+If your project omits `workflow`, check the workflow it inherits from the Atlantis server. The guide lets you confirm plain built-in init and plan, or keep the project in the inventory while you check. [Atlantis registration options](/cli/commands/stack/usage#adopt-an-atlantis-project)
 
 The inventory identifies custom steps that need manual translation. Atlantis keeps its pull-request approvals and apply workflow. To try this with local state, run `atmos init examples/atlantis-import`, enter `atlantis-import`, and initialize the root with `terraform -chdir=infra/network init`. [Run the Atlantis import example](/examples/atlantis-import).
 
