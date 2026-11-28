@@ -101,6 +101,7 @@ func TestStateIndexErrors(t *testing.T) {
 	require.NoError(t, indexManifestStates(file, base, map[string]string{}))
 	write(t, filepath.Join(r.Dir, "main.tf"), "terraform {")
 	require.Error(t, indexManifestStates(file, base, owners))
+	write(t, filepath.Join(base, "shared.yaml"), "vars: {region: west}")
 	write(t, file, "import: [shared]")
 	require.NoError(t, indexManifestStates(file, base, owners))
 	write(t, file, "[")
@@ -177,4 +178,93 @@ func TestDanglingStatePathPreventsRegistration(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
 	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+}
+
+func TestMixedTerragruntManifestKeepsNativeStateOwner(t *testing.T) {
+	r := registration(t)
+	project, err := filepath.EvalSymlinks(r.Project)
+	require.NoError(t, err)
+	r.Project = project
+	r.Dir = filepath.Join(project, "infra", "net")
+	r.Explicit = terraform
+	require.NoError(t, r.Save(t.Context()))
+
+	unit := filepath.Join(r.Project, "live", "database", unitFile)
+	write(t, unit, "")
+	u, err := r.unitDestination(unit)
+	require.NoError(t, err)
+	require.NoError(t, u.addImport(r.Stack))
+	require.NoError(t, u.componentValue("env.TF_WORKSPACE", "blue"))
+	require.NoError(t, u.manifest.Write())
+
+	native := r.Dir
+	r.Dir = filepath.Join(r.Project, "other")
+	write(t, filepath.Join(r.Dir, "main.tf"), "")
+	r.Stack = "staging"
+	require.NoError(t, r.Save(t.Context()))
+
+	r.Dir, r.Stack = native, "prod"
+	for _, dryRun := range []bool{true, false} {
+		r.DryRun = dryRun
+		err := r.Save(t.Context())
+		require.ErrorContains(t, err, "component net in Atmos stack dev (workspace default)")
+		require.ErrorContains(t, err, "--share-state")
+		require.NoFileExists(t, filepath.Join(r.Project, "stacks", "prod.yaml"))
+	}
+	r.ShareState = true
+	require.NoError(t, r.Save(t.Context()))
+}
+
+func TestStateOwnersFromLocalImports(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	stacks := filepath.Join(r.Project, "stacks")
+	write(t, filepath.Join(stacks, "catalog", "region.yaml"), "vars: {region: west}")
+	write(t, filepath.Join(stacks, "catalog", "net.yaml"), `components:
+  terraform:
+    vpc:
+      command: terraform
+      metadata: {component: infra/net, terraform_workspace: default}
+`)
+	write(t, filepath.Join(stacks, "mixins", "common.yaml"), "import: [../catalog/region, ../catalog/net]")
+	write(t, filepath.Join(stacks, "prod.yaml"), "import: [{path: mixins/common}]")
+	require.ErrorContains(t, r.Save(t.Context()), "component vpc in Atmos stack prod (workspace default)")
+	require.NoFileExists(t, filepath.Join(stacks, "dev.yaml"))
+	r.Dir = filepath.Join(r.Project, "other")
+	write(t, filepath.Join(r.Dir, "main.tf"), "")
+	require.NoError(t, r.Save(t.Context()))
+}
+
+func TestUnresolvedStateImports(t *testing.T) {
+	r := registration(t)
+	dir := filepath.Join(r.Project, "stacks")
+	file := filepath.Join(dir, "dev.yaml")
+	write(t, filepath.Join(dir, "catalog", "dynamic.yaml.tmpl"), "vars: {}")
+	write(t, filepath.Join(dir, "catalog", "net.yaml"), "components: {terraform: {net: {metadata: {component: infra/net, terraform_workspace: default}}}}")
+	for _, tc := range []struct{ manifest, want string }{
+		{"import: [catalog/net]\nmetadata: {terraform_workspace_template: blue}", "cannot establish native state with a workspace template or pattern"},
+		{"import: [catalog/net]\nmetadata: {terraform_workspace_pattern: shared}", "cannot establish native state with a workspace template or pattern"},
+		{"components: {terraform: {vpc: {metadata: {component: infra/net, terraform_workspace: default, terraform_workspace_template: blue}}}}", "cannot establish native state for component vpc"},
+		{"components: {terraform: {vpc: {metadata: {component: infra/net, terraform_workspace: default, terraform_workspace_pattern: blue}}}}", "cannot establish native state for component vpc"},
+		{"components: {terraform: {vpc: {metadata: {component: infra/net, terraform_workspace: default, inherits: [base]}}}}", "cannot establish native state for component vpc"},
+		{"components: {terraform: {vpc: {metadata: {inherits: [base]}}}}", "cannot establish native state for component vpc"},
+		{"components: {terraform: {vpc: {metadata: {component: infra/net}}}}", "cannot establish native state for component vpc"},
+		{"import: [missing]", "missing"},
+		{"import: [dev]", "cyclic import"},
+		{"import: [{path: catalog/net, when: ci}]", "dynamic import"},
+		{"import: ['catalog/{{ .vars.stage }}']", "dynamic import"},
+		{"import: [s3://bucket/stacks]", "cannot establish state owners"},
+		{"import: [catalog/dynamic]", "from template"},
+		{"import: [terragrunt://live/*/terragrunt.hcl]", "cannot establish state owners"},
+		{"import: [catalog/net, terragrunt://live/net/terragrunt.hcl]", "also imports Terragrunt component net"},
+		{"import: [catalog/net]\ncomponents: {terraform: {net: {metadata: {terraform_workspace: prod}}}}", "cannot establish native state for component net"},
+		{"import: [terragrunt://live/net/terragrunt.hcl, catalog/net]", "cannot establish native state for component net"},
+		{"vars: {stage: dev}\ncomponents: {terraform: {vpc: {metadata: {component: infra/net, terraform_workspace: '{{ .vars.stage }}'}}}}", "cannot establish native state for component vpc"},
+	} {
+		t.Run(tc.manifest, func(t *testing.T) {
+			write(t, file, tc.manifest)
+			_, err := r.registeredStateTargets()
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/flags"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
+	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
 )
 
@@ -106,27 +107,135 @@ func (r *request) registeredStateTargets() (map[string]string, error) {
 }
 
 func indexManifestStates(file, base string, owners map[string]string) error {
-	data, _, err := stackadoption.ReadRegular(file)
+	// A unit import contributes one named Terragrunt component. Its local command,
+	// tool pins and environment are overrides for that unit, not a native root.
+	inventory := stateInventory{
+		stacks:   filepath.Dir(file),
+		units:    make(map[string]bool),
+		entries:  make(map[string]deployment),
+		visiting: make(map[string]bool),
+	}
+	stack, err := inventory.load(file)
 	if err != nil {
 		return err
 	}
-	var manifest adoptionManifest
-	if err := yaml.Unmarshal(data, &manifest); err != nil {
-		return err
+	if len(inventory.entries) > 0 && inventory.workspaceOverride != "" {
+		return fmt.Errorf("%w: cannot establish native state with a workspace template or pattern in %s", errUtils.ErrInvalidStackConfig, inventory.workspaceOverride)
 	}
-	// Only standalone, fully specified registrations can be resolved from this file alone.
-	if len(manifest.Import) > 0 || len(manifest.Shared) > 0 {
-		return nil
-	}
-	stack := cmp.Or(manifest.Name, strings.TrimSuffix(filepath.Base(file), ".yaml"))
-	for _, name := range slices.Sorted(maps.Keys(manifest.Components.Terraform)) {
-		entry := manifest.Components.Terraform[name]
-		if entry.Metadata.Component == "" || entry.Metadata.Workspace == "" {
-			continue
-		}
+	stack = cmp.Or(stack, strings.TrimSuffix(filepath.Base(file), ".yaml"))
+	for _, name := range slices.Sorted(maps.Keys(inventory.entries)) {
+		entry := inventory.entries[name]
 		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
 		if err := indexDeployment(base, entry, label, owners); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
+		}
+	}
+	return nil
+}
+
+type stateInventory struct {
+	stacks            string
+	units             map[string]bool
+	entries           map[string]deployment
+	visiting          map[string]bool
+	workspaceOverride string
+}
+
+func (i *stateInventory) load(file string) (string, error) {
+	if i.visiting[file] {
+		return "", fmt.Errorf("%w: cyclic import of %s", errUtils.ErrInvalidStackConfig, file)
+	}
+	i.visiting[file] = true
+	defer delete(i.visiting, file)
+	data, _, err := stackadoption.ReadRegular(file)
+	if err != nil {
+		return "", err
+	}
+	var manifest adoptionManifest
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		return "", fmt.Errorf("%s: %w", file, err)
+	}
+	for _, item := range manifest.Import {
+		if err := i.loadImport(file, item); err != nil {
+			return "", err
+		}
+	}
+	metadata, _ := manifest.Shared["metadata"].(map[string]any)
+	if overridesStateWorkspace(metadata) {
+		i.workspaceOverride = file
+	}
+	inherited := len(i.visiting) > 1 || len(manifest.Import) > 0 || len(manifest.Shared) > 0
+	if err := i.addEntries(file, &manifest, inherited); err != nil {
+		return "", err
+	}
+	return manifest.Name, nil
+}
+
+func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inherited bool) error {
+	for _, name := range slices.Sorted(maps.Keys(manifest.Components.Terraform)) {
+		entry := manifest.Components.Terraform[name]
+		implicit := entry.Metadata.Component == "" && entry.Metadata.Workspace == "" && entry.Metadata.Other["inherits"] == nil
+		if implicit && (i.units[name] || !inherited) {
+			continue
+		}
+		if i.units[name] || !literalTarget(entry) {
+			return fmt.Errorf("%w: cannot establish native state for component %s in %s", errUtils.ErrInvalidStackConfig, name, file)
+		}
+		i.entries[name] = entry
+	}
+	return nil
+}
+
+// A workspace pattern or template takes precedence over terraform_workspace.
+func overridesStateWorkspace(metadata map[string]any) bool {
+	return metadata["terraform_workspace_template"] != nil || metadata["terraform_workspace_pattern"] != nil
+}
+
+func literalTarget(entry deployment) bool {
+	return !overridesStateWorkspace(entry.Metadata.Other) && entry.Metadata.Other["inherits"] == nil &&
+		entry.Metadata.Component != "" && entry.Metadata.Workspace != "" &&
+		!stackimports.IsTemplatedPath(entry.Metadata.Component) && !stackimports.IsTemplatedPath(entry.Metadata.Workspace)
+}
+
+func (i *stateInventory) loadImport(file string, raw any) error {
+	path := stateImportPath(raw)
+	if path == "" || stackimports.IsTemplatedPath(path) {
+		return fmt.Errorf("%w: cannot establish state owners from dynamic import in %s", errUtils.ErrInvalidStackConfig, file)
+	}
+	if unit, ok := strings.CutPrefix(path, unitScheme); ok && filepath.Base(unit) == unitFile && !strings.ContainsAny(unit, `\?#*[{`) {
+		name := unitName(unit)
+		if _, native := i.entries[name]; native {
+			return fmt.Errorf("%w: %s also imports Terragrunt component %s", errUtils.ErrInvalidStackConfig, file, name)
+		}
+		i.units[name] = true
+		return nil
+	}
+	if stackimports.IsRemote(path) {
+		return fmt.Errorf("%w: cannot establish state owners from import %s in %s", errUtils.ErrInvalidStackConfig, path, file)
+	}
+	return i.loadLocalImport(path, file)
+}
+
+// Object imports with conditions or rendering context need the full stack processor.
+func stateImportPath(raw any) string {
+	if obj, ok := raw.(map[string]any); ok && len(obj) == 1 {
+		raw = obj["path"]
+	}
+	path, _ := raw.(string)
+	return path
+}
+
+func (i *stateInventory) loadLocalImport(path, file string) error {
+	files, err := stackimports.ResolveLocal(path, file, i.stacks)
+	if err != nil {
+		return err
+	}
+	for _, match := range files {
+		if stackimports.IsTemplateFile(match) {
+			return fmt.Errorf("%w: cannot establish state owners from template %s", errUtils.ErrInvalidStackConfig, match)
+		}
+		if _, err := i.load(match); err != nil {
+			return err
 		}
 	}
 	return nil

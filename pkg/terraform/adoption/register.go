@@ -40,7 +40,8 @@ type deployment struct {
 	Dependencies struct{ Tools map[string]string }
 	Metadata     struct {
 		Component string
-		Workspace string `yaml:"terraform_workspace"`
+		Workspace string         `yaml:"terraform_workspace"`
+		Other     map[string]any `yaml:",inline"`
 	}
 }
 
