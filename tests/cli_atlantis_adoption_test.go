@@ -106,6 +106,9 @@ func TestCLIAtlantisImportExample(t *testing.T) {
 	tf := RequireTerraformPath(t)
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS("../examples/atlantis-import")))
+	atlantisConfig := filepath.Join(root, "atlantis.yaml")
+	source, err := os.ReadFile(atlantisConfig)
+	require.NoError(t, err)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
 	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
 	t.Setenv("ATMOS_BASE_PATH", "")
@@ -139,12 +142,13 @@ func TestCLIAtlantisImportExample(t *testing.T) {
 	run(true, "stack", "add", "./atlantis.yaml", "--project", "network-dev", "-s", "dev")
 	require.Contains(t, run(true, "terraform", "plan", "network-dev", "-s", "dev"), "Hello from dev")
 	require.Contains(t, run(true, "terraform", "plan", "./infra/network"), "Hello from dev")
+	config, err := os.ReadFile(atlantisConfig)
+	require.NoError(t, err)
+	require.Equal(t, source, config, "import and plan must preserve the existing Atlantis configuration")
 	// After a user translates the review workflow, its existing native workspace
 	// gives the same Terraform root a second independent deployment.
-	config, err := os.ReadFile(filepath.Join(root, "atlantis.yaml"))
-	require.NoError(t, err)
 	translated := strings.Replace(string(config), "workflow: review", "workflow: network", 1)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "atlantis.yaml"), []byte(translated), 0o600))
+	require.NoError(t, os.WriteFile(atlantisConfig, []byte(translated), 0o600))
 	native = exec.CommandContext(t.Context(), tf, "-chdir=infra/network", "workspace", "new", "review")
 	native.Dir = root
 	out, err = native.CombinedOutput()

@@ -178,7 +178,7 @@ If the project omits `workflow`, Atlantis can inherit one from its server config
 atmos stack add ./atlantis.yaml --project network-dev -s dev --atlantis-builtin-plan --interactive=false
 ```
 
-Until you confirm the inherited workflow, the project stays in the inventory. A project that explicitly names a server-defined workflow needs its effective definition. The inventory also identifies custom plan steps that need manual translation, such as shell commands or environment setup. Atlantis continues to own server hooks, review gates, locking, and apply. [Try the inbound example](/examples/atlantis-import) or [generate a configuration for an Atlantis server](/examples/demo-atlantis).
+Until you confirm the inherited workflow, the project stays in the inventory. A project that explicitly names a server-defined workflow needs its effective definition. The inventory also identifies custom plan steps that need manual translation, such as shell commands or environment setup. Atlantis continues to own server hooks, review gates, locking, and apply. [Import an existing Atlantis project](/examples/atlantis-import).
 
 ## Examples
 

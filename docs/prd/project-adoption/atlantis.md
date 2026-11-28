@@ -1,6 +1,6 @@
 # Import deployments from Atlantis
 
-**Status** — Explicit v3 project inventory and single-project local Terraform/OpenTofu registration implemented. Atmos already [generates Atlantis configuration](../../../website/docs/cli/commands/atlantis/atlantis-generate-repo-config.mdx). Uses the [shared CLI contract](README.md) and the [Terraform](terraform.md) and [Terragrunt](terragrunt.md) adapters.
+**Status** — Explicit v3 project inventory and single-project local Terraform/OpenTofu registration implemented. Uses the [shared CLI contract](README.md) and the [Terraform](terraform.md) and [Terragrunt](terragrunt.md) adapters.
 
 ## Outcome
 
@@ -36,7 +36,7 @@ Ship a read-only inventory of explicit v3 projects before offering conversion. A
 
 For the initial workflow translator, allow built-in init and plan with a tested set of literal arguments. Treat shell-form `run` as unresolved. Recognizing a small set of exact commands, tracking environment across steps, translating dependencies, and moving policy or PR automation are separate milestones. A normal Atmos Terraform component exposes other Terraform operations too. Printing “plan available” cannot enforce Atlantis gates. If the product needs a plan-only execution restriction, require a tested enforcement mechanism before publishing those components into a bulk-apply stack. Users can keep working in inventory-only mode in the meantime. [Upstream custom workflows](https://www.runatlantis.io/docs/custom-workflows.html)
 
-**Round-trip evidence.** The demo generates one project, `demo-hello`, in workspace `default`. Its `workflow-1` consumes the generated backend and variable files, and its project-level `apply_requirements` includes `approved`. The CLI regression executes the generated shell steps with Terraform, changes the inputs after planning, then verifies the reviewed value in local state. An importer can inventory this shell workflow and report its steps for review. Use a separate built-in-step fixture to test runnable workflow translation. [Demo](../../../examples/demo-atlantis/README.md) · [CLI regression](../../../tests/cli_atlantis_demo_test.go)
+The [import example](../../../examples/atlantis-import/README.md) starts with an existing `atlantis.yaml`. Its `network-dev` project can be saved in the Atmos stack `dev`. Its `network-review` project uses a custom shell step that the inventory flags for manual translation. The [CLI tests](../../../tests/cli_atlantis_adoption_test.go) also compare plans before and after registration against populated local state.
 
 ## Working with the saved stack
 
@@ -122,7 +122,7 @@ For literal Terraform workflow flags, reuse the [existing declarative defaults](
 
 ## Acceptance
 
-- Run both demo-derived fixtures above. In the bound shell-workflow case, identify the workspace, referenced file and reviewed plan artifact as evidence for manual follow-up. Keep the stage unresolved until a later translator proves each ordered step and its prerequisites. Removing the referenced file must identify the missing input.
+- Start with an existing `atlantis.yaml` and no Atmos configuration. Preview both projects, register the supported project, and reproduce its native plan with the same state, workspace, and ordered varfiles. For the custom workflow, identify the unsupported plan step, leave it unexecuted, and create no runnable stack entry.
 - Check matrix coverage against the pinned repo, project, policy and step schemas. Fixtures must exercise server overrides, a negated watch glob, policy approval, stage-scoped env, and a state-changing stage that preview leaves unexecuted. Unknown keys remain visible.
 - Two projects share a directory but use different workflows. Each preserves its own workspace, inputs and backend arguments. A repeated import is idempotent.
 - A missing server workflow blocks only the affected stage/project. In a terminal offer actionable choices. With prompting disabled, identify the project, missing input and available selectors.
