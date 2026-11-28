@@ -787,9 +787,9 @@ hooks:
   image:
     events: [before.terraform.apply]
     kind: step
+    type: shell
     # on_failure omitted: a failure aborts the apply.
     with:
-      type: shell
       command: ./scripts/prepare.sh
 ```
 

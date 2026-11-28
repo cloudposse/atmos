@@ -1164,6 +1164,19 @@ func executeCustomCommand(
 	// The resolved identity also includes inherited identity selection.
 	stepVars.SetFlag("identity", commandIdentity)
 
+	// The invocation roots every step's templates see, built fresh per use so a step's component data
+	// never leaks into another step or into a freshness render.
+	invocationTemplateData := func() map[string]any {
+		return map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+	}
+
 	// Execute custom command's steps
 	var commandErr error
 	commandErrorsReported := true
@@ -1193,10 +1206,13 @@ func executeCustomCommand(
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
-			// A step that declares `artifacts.images` checks the registry with the credentials of the command identity,
-			// for the image references rendered with the step's own template variables (the copy in declared).
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
+			// (command env, identity, step env), for the image references rendered with the invocation roots the
+			// step's own fields see (the copy in declared). The component data is not available at this point.
+			stepVars.SetTemplateData(invocationTemplateData())
 			var envErr error
-			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve}); envErr != nil {
+			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWithFallback}
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, Env: freshnessEnv}); envErr != nil {
 				exitOrRecordDependencyErr(cmd, envErr, "", "")
 				return
 			}
@@ -1225,14 +1241,7 @@ func executeCustomCommand(
 		}
 
 		// Prepare template data
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
-		}
+		data := invocationTemplateData()
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.

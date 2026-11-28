@@ -88,7 +88,7 @@ func runPushImages(ctx context.Context, runtime container.Runtime, pushConfig *r
 			pushes = append(pushes, pushed)
 			outputs = append(outputs, pushed.Output)
 		}
-		if err != nil && recheck.publishedByAnotherRun(ctx, []string{image}, err) {
+		if err != nil && recheck.publishedByAnotherRun(ctx, []string{image}, err, container.IsImmutableTagRejection) {
 			// Another run published this tag first; the image is already in the registry.
 			continue
 		}

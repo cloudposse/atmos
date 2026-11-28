@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -72,31 +74,50 @@ func TestStepEngineDryRunDoesNotRunShellStep(t *testing.T) {
 	}
 }
 
-func TestStepsEngineDryRunPreviewsContainerBuild(t *testing.T) {
-	// The runtime provider does not exist, so any attempt to reach the container runtime fails the
-	// step: a dry run that succeeds never called it.
-	buildStep := map[string]any{
-		"type":   "container",
-		"action": "build",
-		"build": map[string]any{
-			"provider":   "no-such-runtime",
+// containerBuildStep is a container build step in the shape the step registry reads: the build
+// settings live under `with:` and the runtime provider is a step-level field.
+func containerBuildStep(tag string) map[string]any {
+	return map[string]any{
+		"type":     "container",
+		"action":   "build",
+		"provider": "docker",
+		"with": map[string]any{
+			"engine":     "buildx",
 			"context":    ".",
 			"dockerfile": "Dockerfile",
-			"tags":       []any{"registry.example.com/app:1"},
+			"tags":       []any{tag},
 			"push":       true,
 		},
 	}
+}
+
+func TestStepsEngineDryRunPreviewsContainerBuild(t *testing.T) {
+	const tag = "registry.example.com/app:1"
+	buildStep := containerBuildStep(tag)
+
+	// With no container runtime on PATH, any attempt to reach the runtime fails the step with
+	// ErrRuntimeNotAvailable, so a dry run that succeeds and prints the build command never
+	// called it.
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("ATMOS_CONTAINER_RUNTIME", "")
+
+	var stderr bytes.Buffer
 	ctx := stepsExecContext(&Hook{Kind: stepsKindName, OnFailure: OnFailureFail, With: []any{buildStep}})
 	ctx.DryRun = true
+	ctx.Stderr = &stderr
 	out, err := stepsEngine{}.Run(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, StatusSuccess, out.Summary.Status)
+	preview := stderr.String()
+	assert.Contains(t, preview, "docker buildx build", "the preview shows the buildx command")
+	assert.Contains(t, preview, "--push", "the preview shows the build publishes")
+	assert.Contains(t, preview, tag, "the preview shows the tag")
 
-	// The same step without a dry run reaches for the runtime and fails, so the control proves the
-	// dry run is what kept it away.
+	// The same step without a dry run reaches for the runtime and fails with the runtime
+	// sentinel, so the control proves the dry run is what kept it away.
 	ctx = stepsExecContext(&Hook{Kind: stepsKindName, OnFailure: OnFailureFail, With: []any{buildStep}})
 	_, err = stepsEngine{}.Run(ctx)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errUtils.ErrRuntimeNotAvailable)
 }
 
 func TestStepPreviewsNatively(t *testing.T) {

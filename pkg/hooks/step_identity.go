@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -216,6 +217,44 @@ func (r *hookStepRun) applyIdentity(restore *func()) error {
 	return nil
 }
 
+// applyLateIdentity applies the step's identity after the `when:` decision, for a step that did
+// not need it earlier. A dry run applies none: a native preview executes nothing against the
+// cloud, so it needs no credentials and must not authenticate to show what would happen.
+func (r *hookStepRun) applyLateIdentity(restore *func(), early bool) error {
+	if early || r.ctx.DryRun {
+		return nil
+	}
+	return r.applyIdentity(restore)
+}
+
+// probeEnv returns the environment the registry probe of `artifacts.images` resolves credentials
+// from. It is the environment the step subprocess receives: the variables environment (which
+// holds the identity environment when one is applied) overlaid with the step's own `env:`, which
+// wins, resolved exactly as the step executor resolves it (templates rendered, `!literal` entries
+// kept as written). A step that declares no images or no `env:` uses the variables environment.
+func (r *hookStepRun) probeEnv() (map[string]string, error) {
+	if !declaresImages(r.step) || len(r.step.Env) == 0 {
+		return r.vars.Env, nil
+	}
+	resolved, err := r.vars.ResolveStepEnvMap(r.step, r.step.Env)
+	if err != nil {
+		return nil, fmt.Errorf("hook %q step %q: %w", r.ctx.HookName, r.step.Name, err)
+	}
+	env := make(map[string]string, len(r.vars.Env)+len(resolved))
+	maps.Copy(env, r.vars.Env)
+	maps.Copy(env, resolved)
+	return env, nil
+}
+
+// shouldRun evaluates the step's `when:` decision with the environment its registry probe uses.
+func (r *hookStepRun) shouldRun() (bool, error) {
+	env, err := r.probeEnv()
+	if err != nil {
+		return false, err
+	}
+	return r.policy.shouldRun(r.ctx, r.step, r.index, env)
+}
+
 // skipsForDryRun reports whether the step must not run because the component operation is a dry
 // run and the step's type has no dry-run mode of its own. It tells the user the step would have run.
 func (r *hookStepRun) skipsForDryRun() bool {
@@ -249,7 +288,8 @@ func (r *hookStepRun) recordSuccess() {
 //
 // The identity is applied before the `when:` decision only when that decision needs registry
 // credentials (the step declares `artifacts.images`). Otherwise it is applied after, so a step
-// that is skipped never authenticates.
+// that is skipped never authenticates. A dry run applies it only early: a step that previews
+// natively needs no credentials, so it never authenticates just to show what would run.
 //
 // Under a dry run the `when:` decision still runs, so a step that would be skipped is reported
 // as skipped. A step that would run executes in its own dry-run mode, or is reported and not
@@ -264,7 +304,7 @@ func runHookStep(run *hookStepRun, execute func() (*runnerstep.StepResult, error
 			return nil, err
 		}
 	}
-	runs, err := run.policy.shouldRun(run.ctx, run.step, run.index, run.vars.Env)
+	runs, err := run.shouldRun()
 	if err != nil {
 		return nil, err
 	}
@@ -275,10 +315,8 @@ func runHookStep(run *hookStepRun, execute func() (*runnerstep.StepResult, error
 	if run.skipsForDryRun() {
 		return nil, nil
 	}
-	if !early {
-		if err := run.applyIdentity(&restore); err != nil {
-			return nil, err
-		}
+	if err := run.applyLateIdentity(&restore, early); err != nil {
+		return nil, err
 	}
 	result, err := execute()
 	if err != nil {

@@ -7,7 +7,10 @@ import (
 	"strings"
 
 	"github.com/docker/cli/cli/config"
+	"github.com/docker/cli/cli/config/configfile"
 	"github.com/docker/cli/cli/config/types"
+	"github.com/docker/docker-credential-helpers/client"
+	"github.com/docker/docker-credential-helpers/credentials"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 
@@ -16,8 +19,14 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// dockerConfigEnv names the directory Docker clients read registry credentials from.
-const dockerConfigEnv = "DOCKER_CONFIG"
+const (
+	// The dockerConfigEnv variable names the directory Docker clients read registry credentials from.
+	dockerConfigEnv = "DOCKER_CONFIG"
+	// The credentialHelperPrefix is the executable name prefix of Docker credential helpers.
+	credentialHelperPrefix = "docker-credential-"
+	// The credentialHelperTokenUser is the username a helper returns when the secret is an identity token.
+	credentialHelperTokenUser = "<token>"
+)
 
 // ImageExists reports whether an image reference resolves in its registry.
 //
@@ -49,24 +58,53 @@ func ImageExists(ctx context.Context, config *schema.AtmosConfiguration, referen
 
 // KeychainFromEnv returns the registry keychain a container CLI started with env would use.
 //
-// A step can carry its own DOCKER_CONFIG, for example the one an Atmos Auth registry
-// integration writes for the step identity. The default keychain reads only the process
-// environment, so a step-specific directory needs its own keychain. Without one, the default
-// keychain applies (Docker config, then Podman auth files, then anonymous).
+// A step can carry its own environment, for example the DOCKER_CONFIG an Atmos Auth registry
+// integration writes for the step identity, or AWS_PROFILE and the AWS credential file variables
+// an identity sets for a credential helper such as ecr-login. The default keychain reads only the
+// process environment, so a step needs its own keychain.
+//
+// The returned keychain keeps env. When the Docker config names a credential helper for the
+// registry (a per-registry credHelpers entry, then credsStore), the helper starts with env merged
+// over the process environment: supplied values win and other process variables stay visible, as
+// they would to a step subprocess. The process environment itself is never modified. Like docker,
+// the helper executable is located through the process PATH. Registries without a helper use the
+// static auths entries.
+//
+// DOCKER_CONFIG in env selects the config directory. Without it, a non-empty env still applies to
+// helpers of the default Docker config directory; when that directory has no config file the
+// default keychain (Podman auth files, then anonymous) answers. Without env, the default keychain
+// applies.
 func KeychainFromEnv(env map[string]string) authn.Keychain {
 	defer perf.Track(nil, "oci.KeychainFromEnv")()
 
 	dir := strings.TrimSpace(env[dockerConfigEnv])
-	if dir == "" {
+	if dir == "" && !hasEnvBeyondDockerConfig(env) {
 		return authn.DefaultKeychain
 	}
-	return dockerConfigKeychain{dir: dir}
+	supplied := make(map[string]string, len(env))
+	for key, value := range env {
+		supplied[key] = value
+	}
+	return dockerConfigKeychain{dir: dir, env: supplied}
 }
 
-// dockerConfigKeychain resolves credentials from the Docker config in one directory, including
-// any credential helper that config names.
+// hasEnvBeyondDockerConfig reports whether env carries any variable other than DOCKER_CONFIG.
+func hasEnvBeyondDockerConfig(env map[string]string) bool {
+	for key := range env {
+		if key != dockerConfigEnv {
+			return true
+		}
+	}
+	return false
+}
+
+// dockerConfigKeychain resolves credentials from a Docker config directory, including any
+// credential helper that config names, started with the supplied environment.
 type dockerConfigKeychain struct {
+	// dir is the config directory; empty selects the default Docker config directory.
 	dir string
+	// env is the supplied environment applied to credential helpers.
+	env map[string]string
 }
 
 // Resolve implements authn.Keychain. It mirrors the lookup order of the default keychain: the
@@ -74,20 +112,38 @@ type dockerConfigKeychain struct {
 func (k dockerConfigKeychain) Resolve(target authn.Resource) (authn.Authenticator, error) {
 	defer perf.Track(nil, "oci.dockerConfigKeychain.Resolve")()
 
-	file, err := config.Load(k.dir)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read Docker config in %s: %w", k.dir, err)
+	useDefaultDir := k.dir == ""
+	dir := k.dir
+	if useDefaultDir {
+		dir = config.Dir()
 	}
+	file, err := config.Load(dir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read Docker config in %s: %w", dir, err)
+	}
+	authenticator, err := k.resolveFromConfig(file, target)
+	if err != nil {
+		return nil, err
+	}
+	if authenticator == authn.Anonymous && useDefaultDir {
+		// Nothing in the default Docker config: let the default keychain try Podman auth files.
+		return authn.DefaultKeychain.Resolve(target)
+	}
+	return authenticator, nil
+}
+
+// resolveFromConfig looks the repository, then its registry, up in file.
+func (k dockerConfigKeychain) resolveFromConfig(file *configfile.ConfigFile, target authn.Resource) (authn.Authenticator, error) {
 	var empty types.AuthConfig
 	for _, key := range []string{target.String(), target.RegistryStr()} {
 		if key == name.DefaultRegistry {
 			key = authn.DefaultAuthKey
 		}
-		found, err := file.GetAuthConfig(key)
+		found, err := k.authConfig(file, key, target.RegistryStr())
 		if err != nil {
 			return nil, fmt.Errorf("cannot resolve registry credentials for %s: %w", key, err)
 		}
-		// GetAuthConfig always sets ServerAddress; clear it so an entry with no credentials
+		// The lookup always sets ServerAddress; clear it so an entry with no credentials
 		// compares equal to the empty value.
 		found.ServerAddress = ""
 		if found == empty {
@@ -102,4 +158,46 @@ func (k dockerConfigKeychain) Resolve(target authn.Resource) (authn.Authenticato
 		}), nil
 	}
 	return authn.Anonymous, nil
+}
+
+// authConfig returns the credentials for key. A credential helper configured for the registry is
+// started with the supplied environment; otherwise the static entry in the config applies.
+func (k dockerConfigKeychain) authConfig(file *configfile.ConfigFile, key, registry string) (types.AuthConfig, error) {
+	helper := credentialHelperFor(file, registry)
+	if helper == "" {
+		return file.GetAuthConfig(key)
+	}
+	// Mirror docker's native store: keep the static entry's fields, then overlay the helper's answer.
+	auth := file.GetAuthConfigs()[key]
+	env := k.env
+	creds, err := client.Get(client.NewShellProgramFuncWithEnv(credentialHelperPrefix+helper, &env), key)
+	if err != nil {
+		if credentials.IsErrCredentialsNotFound(err) {
+			return auth, nil
+		}
+		return auth, err
+	}
+	auth.Username, auth.Password, auth.IdentityToken = "", "", ""
+	if creds.Username == credentialHelperTokenUser {
+		auth.IdentityToken = creds.Secret
+	} else {
+		auth.Username, auth.Password = creds.Username, creds.Secret
+	}
+	auth.ServerAddress = key
+	return auth, nil
+}
+
+// credentialHelperFor returns the credential helper suffix configured for a registry host: a
+// per-registry credHelpers entry first, then the default credsStore. It is empty when neither is set.
+func credentialHelperFor(file *configfile.ConfigFile, registry string) string {
+	hosts := []string{registry}
+	if registry == name.DefaultRegistry {
+		hosts = []string{authn.DefaultAuthKey, registry}
+	}
+	for _, host := range hosts {
+		if helper := file.CredentialHelpers[host]; helper != "" {
+			return helper
+		}
+	}
+	return file.CredentialsStore
 }

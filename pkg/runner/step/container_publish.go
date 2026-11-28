@@ -26,9 +26,10 @@ type registryRecheck struct {
 // publishedByAnotherRun reports whether a failed publish lost a race: the registry rejected an
 // immutable tag and every image now exists, so another run published it between this step's
 // freshness check and its own push. Any other failure, a failed re-check, or a missing image
-// returns false so the original error stands.
-func (r registryRecheck) publishedByAnotherRun(ctx context.Context, images []string, publishErr error) bool {
-	if !container.IsImmutableTagRejection(publishErr) {
+// returns false so the original error stands. The isRejection classifier decides whether the error
+// is a registry rejection: plain push output and build output need different classifiers.
+func (r registryRecheck) publishedByAnotherRun(ctx context.Context, images []string, publishErr error, isRejection func(error) bool) bool {
+	if !isRejection(publishErr) {
 		return false
 	}
 	images = nonEmptyStrings(images)
@@ -67,7 +68,7 @@ func nonEmptyStrings(values []string) []string {
 func buildFailureResult(ctx context.Context, vars *Variables, config *container.BuildConfig, image string, buildErr error) (*StepResult, error) {
 	if config.Push {
 		recheck := registryRecheck{AtmosConfig: vars.AtmosConfig, Env: vars.Env}
-		if recheck.publishedByAnotherRun(ctx, config.Tags, buildErr) {
+		if recheck.publishedByAnotherRun(ctx, config.Tags, buildErr, container.IsBuildPushRejection) {
 			return NewStepResult(image).
 				WithMetadata("image", image).
 				WithMetadata("already_published", true).
@@ -122,5 +123,5 @@ func warnUnpublishedImages(step *schema.WorkflowStep, build *schema.ContainerBui
 	if !declaresUnpublishedImages(step, build) {
 		return
 	}
-	ui.Warningf("Step `%s` declares `artifacts.images` but its build does not push, so the image never appears in the registry from this step and the step runs every time. Set `push: true` (with `engine: buildx`) or add a separate `action: push` step.", step.Name)
+	ui.Warningf("Step `%s` declares `artifacts.images` but its build does not push, so this step does not publish the image and runs again for as long as the image is missing. Set `push: true` (with `engine: buildx`) or add a separate `action: push` step.", step.Name)
 }

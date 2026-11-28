@@ -47,6 +47,13 @@ visible or dangerous. Each existing behaviour was fixed here by explicit decisio
 - **Existing test.** A schema test used `platforms` as its example of an unknown `with:` field. That
   field now exists, so the test uses `secrets`.
 
+- **Review follow-up.** The registry check now uses the step's effective environment in hooks, workflows
+  and custom commands, including a step-level `DOCKER_CONFIG`, and starts Docker credential helpers with
+  that environment. Image references render with the current step's stack flag and the custom command's
+  arguments. A failed build is treated as already published only when its final error is a rejected push
+  for an immutable tag. Values a step exports while running as an identity stay available to later steps.
+  A dry-run preview no longer authenticates.
+
 ## Validation
 
 - `atmos lint --changed`: 0 issues.
@@ -74,9 +81,8 @@ visible or dangerous. Each existing behaviour was fixed here by explicit decisio
 
 - The edition journal entry's `ref` points at a changelog post that does not exist yet, and its date
   must still be after the latest release at merge time. Confirm both when the pull request is opened.
-- Templates in `artifacts.images` for workflow and custom command steps render before the step's own
-  `env:` is applied, so a value set only in that step's `env:` is not visible to the template. Process
-  environment variables are visible.
+- In workflows, the `.env.*` template root still reflects the previous step when `artifacts.images` is
+  rendered. Process environment variables, the stack flag and custom command arguments are visible.
 - Source glob results are cached for five minutes within one process. A long-lived process would not
   see a file added under a directory match in that window. This is existing behaviour; whether to fix
   it or track it is undecided.

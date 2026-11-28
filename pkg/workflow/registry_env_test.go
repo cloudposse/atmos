@@ -98,7 +98,7 @@ func TestRegistryEnvironment(t *testing.T) {
 				}
 				mgr = m
 			}
-			got, err := RegistryEnvironment(context.Background(), mgr, tt.identity)
+			got, err := RegistryEnvironment(context.Background(), mgr, tt.identity, StepEnvLayers{})
 			if len(tt.wantErr) > 0 {
 				require.Error(t, err)
 				for _, want := range tt.wantErr {
@@ -131,7 +131,7 @@ func TestStepRegistryEnvironment(t *testing.T) {
 				m.EXPECT().GetCachedCredentials(gomock.Any(), "dev").Return(&types.WhoamiInfo{}, nil)
 				m.EXPECT().PrepareShellEnvironment(gomock.Any(), "dev", gomock.Any()).Return([]string{"DOCKER_CONFIG=/x"}, nil)
 			}
-			got, err := StepRegistryEnvironment(context.Background(), m, tt.artifacts, "dev")
+			got, err := StepRegistryEnvironment(context.Background(), m, tt.artifacts, "dev", StepEnvLayers{})
 			require.NoError(t, err)
 			if tt.wantCalled {
 				assert.Equal(t, map[string]string{"DOCKER_CONFIG": "/x"}, got)

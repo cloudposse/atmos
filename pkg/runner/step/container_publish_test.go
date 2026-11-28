@@ -117,7 +117,9 @@ func TestBuildBuildConfigCarriesPushAndPlatforms(t *testing.T) {
 }
 
 func TestBuildFailureResultLostRace(t *testing.T) {
-	registryErr := errors.New("docker buildx build failed: " + publishTestECR)
+	registryErr := errors.New("docker build failed: exit status 1: #12 pushing layers done\nERROR: failed to build: failed to solve: failed to push " + publishTestImage + ": " + publishTestECR + "\n")
+	// Build step output echoes the rejection phrases, but the terminal error is an ordinary failure.
+	noisyBuildErr := errors.New("docker build failed: exit status 1: #9 0.3 " + publishTestECR + "\n#9 DONE 0.4s\nERROR: failed to solve: process \"/bin/sh -c ./check.sh\" did not complete successfully: exit code: 2\n")
 	tests := []struct {
 		name        string
 		push        bool
@@ -129,6 +131,7 @@ func TestBuildFailureResultLostRace(t *testing.T) {
 		{"rejection and all tags exist", true, registryErr, func(string) (bool, error) { return true, nil }, true, 2},
 		{"rejection and a tag is missing", true, registryErr, func(i string) (bool, error) { return i == publishTestImage, nil }, false, 2},
 		{"rejection and re-check errors", true, registryErr, func(string) (bool, error) { return false, errors.New("denied") }, false, 1},
+		{"phrases in step output with all tags existing still fails", true, noisyBuildErr, func(string) (bool, error) { return true, nil }, false, 0},
 		{"ordinary failure with existing image", true, errors.New("exit code 2"), func(string) (bool, error) { return true, nil }, false, 0},
 		{"push disabled never re-checks", false, registryErr, func(string) (bool, error) { return true, nil }, false, 0},
 	}

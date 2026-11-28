@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -261,6 +262,20 @@ func (v *Variables) SetProcessEnv(key, value string) {
 // used to run one step as an identity without leaking that identity's credentials into the steps
 // that follow. The environment exposed to Go templates is not changed, so credentials are never
 // readable from a template.
+//
+// The restore function does not discard what the step itself exported during the scope (the
+// `env` step type sets variables for later steps through SetProcessEnv). When it runs, each key
+// of the scoped environment is classified against env as it was at scope start:
+//
+//   - A key the step set or changed (absent from env, or holding a different value) is carried
+//     into the restored environment with the step's value.
+//   - A key the identity environment introduced or overrode, and the step did not touch, is
+//     dropped: an identity key that was not in the previous environment disappears, and one that
+//     was returns to its previous value.
+//   - A key the identity environment omitted is restored from the previous environment.
+//
+// A step that writes a key with exactly the value the identity environment already holds cannot
+// be told apart from an untouched key, so that write is not carried over.
 func (v *Variables) ScopeProcessEnv(env []string) func() {
 	defer perf.Track(nil, "step.Variables.ScopeProcessEnv")()
 
@@ -273,8 +288,27 @@ func (v *Variables) ScopeProcessEnv(env []string) func() {
 		}
 		scoped[key] = value
 	}
+	provided := maps.Clone(scoped)
 	v.Env = scoped
-	return func() { v.Env = previous }
+	return func() { v.Env = restoreScopedEnv(previous, provided, v.Env) }
+}
+
+// restoreScopedEnv builds the environment that follows a scope: the previous environment plus the
+// keys the step set or changed since the scope began, whose starting content was provided.
+func restoreScopedEnv(previous, provided, current map[string]string) map[string]string {
+	carried := make(map[string]string)
+	for key, value := range current {
+		if start, ok := provided[key]; !ok || start != value {
+			carried[key] = value
+		}
+	}
+	if previous == nil && len(carried) == 0 {
+		return nil
+	}
+	restored := make(map[string]string, len(previous)+len(carried))
+	maps.Copy(restored, previous)
+	maps.Copy(restored, carried)
+	return restored
 }
 
 // SetFlag sets a workflow flag variable.

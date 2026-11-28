@@ -26,9 +26,10 @@ Steps can now declare the container images they publish. Before a step runs, Atm
 registry whether the reference exists. When every image exists, the step is skipped. When one is missing,
 the step runs.
 
-The container step's `build` action also gained `push` and `platforms`, so one step builds, targets a
-platform, and publishes. Hook steps honor the step-level `identity`, which supplies the registry
-credentials for both the check and the push.
+The container step's [`build`](/steps/type/container#build) action also gained
+[`push` and `platforms`](/steps/type/container#build), so one step builds, targets a platform, and
+publishes. Hook steps honor the step-level [`identity`](/steps/identity#hook-steps), which supplies the
+registry credentials for both the check and the push.
 
 ## How to Use It
 
@@ -71,8 +72,8 @@ A few behaviors are worth knowing:
 
 - Only a definite "not found" from the registry counts as a missing image. An authentication or network
   error fails the step.
-- Existence is checked by reference, which suits immutable tags such as a commit SHA. An existing `latest`
-  always skips.
+- Existence is checked by reference, which suits immutable tags such as a commit SHA. A step that declares
+  only `artifacts.images` is skipped whenever any image carries a moving tag such as `latest`.
 - A step that sets its own `when` replaces the implicit check. Use `when: ci && checksum.changed` to keep
   both.
 - The same field works in workflow steps and custom command steps.
