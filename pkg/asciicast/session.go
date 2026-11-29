@@ -59,6 +59,7 @@ var (
 	ErrSimulateActionMissingCallback = errUtils.ErrSimulateActionMissingCallback
 
 	errSessionProcessWaitTimeout = errors.New("timed out waiting for cast session process to exit")
+	errSessionInputWrite         = errors.New("write to cast session shell")
 )
 
 // SessionAction describes one scripted action to perform in an interactive cast session.
@@ -169,13 +170,7 @@ func RunSession(ctx context.Context, opts *SessionOptions) error {
 
 	for i := range opts.Actions {
 		if err := runAction(ctx, syncedInput, state, &opts.Actions[i], opts); err != nil {
-			// An action that fails because the shell is gone (for example a PTY write
-			// error) is reported as the shell's exit, with its own last words.
-			if exitErr := sessionShellExitedError(state, proc, opts.Shell); exitErr != nil {
-				return exitErr
-			}
-			proc.kill()
-			return errors.Join(err, reapKilledSessionProcess(proc))
+			return finishFailedSessionAction(ctx, state, proc, opts.Shell, err)
 		}
 		if opts.Observe != nil {
 			if err := observeSessionAction(state, opts, i); err != nil {
@@ -591,6 +586,27 @@ func finishSession(ctx context.Context, proc *sessionProcess, done <-chan error)
 
 // shellExitOutputLines bounds how much of an exited shell's output is quoted in the error.
 const shellExitOutputLines = 2
+
+func finishFailedSessionAction(ctx context.Context, state *sessionState, proc *sessionProcess, shell string, actionErr error) error {
+	if errors.Is(actionErr, errSessionInputWrite) {
+		// The PTY can reject a write before the reader has recorded the shell's
+		// final output and EOF. Give it time to drain before killing the shell.
+		drainCtx, cancel := context.WithTimeout(ctx, defaultProcessExitMaxWait)
+		defer cancel()
+		select {
+		case <-state.done:
+			waitErr := waitForSessionProcess(proc, defaultProcessExitMaxWait)
+			if !errors.Is(waitErr, errSessionProcessWaitTimeout) {
+				return errors.Join(ctx.Err(), sessionShellExitError(state, shell, waitErr))
+			}
+		case <-drainCtx.Done():
+		}
+	} else if exitErr := sessionShellExitedError(state, proc, shell); exitErr != nil {
+		return exitErr
+	}
+	proc.kill()
+	return errors.Join(actionErr, ctx.Err(), reapKilledSessionProcess(proc))
+}
 
 // finishSessionWithDiagnostics keeps late shell failures consistent with startup failures.
 func finishSessionWithDiagnostics(ctx context.Context, proc *sessionProcess, state *sessionState, shell string) error {

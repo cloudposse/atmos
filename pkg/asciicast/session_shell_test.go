@@ -3,9 +3,11 @@ package asciicast
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -323,6 +325,63 @@ func TestRunSessionReportsShellThatExitsAtStartup(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrCastSessionShellExited)
 	assert.Contains(t, err.Error(), "exit status 3")
 	assert.Contains(t, err.Error(), "about to fail")
+}
+
+func TestFailedInputWaitsForShellDiagnostics(t *testing.T) {
+	for _, action := range []SessionAction{{Type: "write", Text: "hi"}, {Type: "key", Key: "enter"}} {
+		t.Run(action.Type, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reader, writer := io.Pipe()
+				require.NoError(t, reader.Close())
+				t.Cleanup(func() { _ = writer.Close() })
+				state := newWaitTestState()
+				actionErr := runAction(t.Context(), &syncWriter{w: writer}, state, &action, &SessionOptions{})
+				require.ErrorIs(t, actionErr, io.ErrClosedPipe)
+
+				exitErr := errors.New("exit status 3")
+				proc := &sessionProcess{
+					kill: func() { t.Error("exiting shell was killed before diagnostics arrived") },
+					wait: func() error { return exitErr },
+				}
+				go func() {
+					time.Sleep(time.Millisecond)
+					appendSessionOutput(state, "bad shell option\r\n")
+					state.finishRead(io.EOF)
+				}()
+				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", actionErr)
+				require.ErrorIs(t, err, errUtils.ErrCastSessionShellExited)
+				require.ErrorIs(t, err, exitErr)
+				require.ErrorContains(t, err, "bad shell option")
+			})
+		})
+	}
+}
+
+func TestFailedInputReapsShellThatKeepsRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		outputClosed bool
+	}{
+		{"output still open", false},
+		{"output already closed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				killed := make(chan struct{})
+				proc := &sessionProcess{
+					kill: func() { close(killed) },
+					wait: newSessionProcessWait(func() error { <-killed; return nil }),
+				}
+				state := newWaitTestState()
+				if tc.outputClosed {
+					state.finishRead(io.EOF)
+				}
+				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", errSessionInputWrite)
+				require.ErrorIs(t, err, errSessionInputWrite)
+				require.NotErrorIs(t, err, errUtils.ErrCastSessionShellExited)
+			})
+		})
+	}
 }
 
 func TestFinishSessionWithDiagnosticsPreservesCauseAndOutput(t *testing.T) {
