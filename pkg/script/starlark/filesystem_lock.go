@@ -144,7 +144,7 @@ func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]strin
 		resolved := s.filesystemPath(t, path)
 		dir, err := filepath.EvalSymlinks(filepath.Dir(resolved))
 		if err != nil {
-			return nil, failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot resolve %q: %s", path, err)
+			return nil, failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot resolve %s: %s", path, err)
 		}
 		canonical := filepath.Join(dir, filepath.Base(resolved))
 		if !seen[canonical] {
@@ -190,7 +190,7 @@ func acquireLock(ctx, waitCtx context.Context, path string, opts *lockArguments)
 			return nil, lockFailure(path, err)
 		}
 		if !acquired {
-			return nil, withHint(fail(errUtils.ErrFileLockHeld, "fs.lock: %q is locked by another holder", path),
+			return nil, withHint(fail(errUtils.ErrFileLockHeld, "fs.lock: %s is locked by another holder", path),
 				"Use wait=True, optionally with timeout=, to wait for the lock.")
 		}
 		return release, nil
@@ -203,11 +203,11 @@ func acquireLock(ctx, waitCtx context.Context, path string, opts *lockArguments)
 		return nil, ctxErr
 	}
 	if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
-		return nil, fail(errUtils.ErrFileLockHeld, "fs.lock: timed out after %s waiting for %q", opts.timeout, path)
+		return nil, fail(errUtils.ErrFileLockHeld, "fs.lock: timed out after %s waiting for %s", opts.timeout, path)
 	}
 	return nil, lockFailure(path, err)
 }
 
 func lockFailure(path string, err error) error {
-	return failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot lock %q: %s", path, err)
+	return failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot lock %s: %s", path, err)
 }

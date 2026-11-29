@@ -67,7 +67,7 @@ func (s *session) digestFile(t *starlark.Thread, b *starlark.Builtin, args starl
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		return nil, failWith(errUtils.ErrFileDigestFailed, err, "fs.digest: cannot hash %q: %s", path, err)
+		return nil, failWith(errUtils.ErrFileDigestFailed, err, "fs.digest: cannot hash %s: %s", path, err)
 	}
 	return starlark.String(sum), nil
 }
