@@ -436,7 +436,7 @@ Each target publishes the connection environment its SDKs and tools expect. The 
   <dd>Azure target (Azurite-compatible).</dd>
 
   <dt>`KUBECONFIG`</dt>
-  <dd>Kubernetes target — path to the kubeconfig harvested from the k3s container.</dd>
+  <dd>Kubernetes target — path to the kubeconfig harvested from the k3s container. When the shell already exports `KUBECONFIG`, the emulator file is placed first in the list, so its current context is the one `kubectl`, Helm, and Terraform providers select. The inherited files stay in the list after it.</dd>
 
   <dt>`VAULT_ADDR`, `VAULT_TOKEN`</dt>
   <dd>Vault/OpenBao target — the server address and the root token harvested from the running emulator.</dd>
