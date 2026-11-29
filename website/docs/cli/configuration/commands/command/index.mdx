@@ -51,7 +51,13 @@ atmos deploy vpc -s plat-ue2-prod
   <dd>Required. The command name as typed after `atmos` (for example, `deploy`). For nested commands, this is the subcommand name. Names appear in `atmos help`, unless the command is marked `internal`.</dd>
 
   <dt>`description`</dt>
-  <dd>Required. Help text shown in `atmos help` and `atmos <command> --help`. Supports multi-line YAML for usage examples.</dd>
+  <dd>Required. Help text shown in `atmos help` and `atmos <command> --help`. Keep it to one line when you also set `long_description`.</dd>
+
+  <dt>`long_description`</dt>
+  <dd>Longer help text shown in the body of `atmos <command> --help`. The `description` stays the one-line summary in command listings. When `long_description` is not set, `atmos <command> --help` shows `description`. See [Help Text and Examples](#help-text-and-examples).</dd>
+
+  <dt>`examples`</dt>
+  <dd>A list of usage examples shown in the `EXAMPLES` section of `atmos <command> --help`. Each entry is a shell snippet and can include `#` comment lines. See [Help Text and Examples](#help-text-and-examples).</dd>
 
   <dt>`default`</dt>
   <dd>Optional. Name of the subcommand to run when this command is invoked without an explicit subcommand.</dd>
@@ -91,7 +97,69 @@ atmos deploy vpc -s plat-ue2-prod
 
   <dt>`internal`</dt>
   <dd>Set to `true` to exclude the command from `atmos --help` listings and completion suggestions while keeping it directly runnable (`atmos <name> ...`) and its own `--help` output intact — useful for a command meant to be called only as a [dependency](/cli/configuration/commands/dependencies) of another command, not run directly. Defaults to `false`. List a parent's internal subcommands with `atmos <parent> --help=hidden`.</dd>
+
+  <dt>`experimental`</dt>
+  <dd>Set to `true` to mark the command experimental, the same way Atmos marks its own experimental commands. Help shows an `[EXPERIMENTAL]` badge, and [`settings.experimental`](/cli/configuration/settings/experimental) controls whether running the command or any of its subcommands is allowed, warned about, or blocked. Defaults to `false`. See [Experimental Commands](#experimental-commands).</dd>
+
+  <dt>`deprecated`</dt>
+  <dd>A message that marks the command deprecated, for example `use atmos deploy instead`. The command still runs, but Atmos prints the message each time it runs and leaves the command out of `atmos --help` listings and completion. See [Deprecated Commands](#deprecated-commands).</dd>
 </dl>
+
+## Help Text and Examples
+
+```yaml
+commands:
+  - name: deploy
+    description: Deploy a component to a stack
+    long_description: |
+      Deploy a component to a stack.
+
+      Runs a plan first, then applies it without a prompt.
+    examples:
+      - |
+        # Deploy the VPC to the dev stack
+        atmos deploy vpc -s plat-ue2-dev
+      - atmos deploy eks -s plat-ue2-prod
+    steps:
+      - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
+```
+
+`atmos --help` lists the command with its `description`. `atmos deploy --help` shows the `long_description` and an `EXAMPLES` section with both examples, separated by a blank line.
+
+## Experimental Commands
+
+```yaml
+commands:
+  - name: deploy
+    description: Deploy a component to a stack
+    experimental: true
+    steps:
+      - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
+```
+
+`atmos --help` lists the command as `deploy [EXPERIMENTAL]`. With the default `settings.experimental: warn-daily`, running `atmos deploy` prints an experimental notice once a day. With `settings.experimental: disable`, it fails with `experimental command is disabled`. Subcommands under an experimental command are experimental too.
+
+## Deprecated Commands
+
+```yaml
+commands:
+  - name: deploy
+    description: Deploy a component to a stack
+    steps:
+      - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
+  - name: apply-component
+    description: Deploy a component to a stack
+    deprecated: use `atmos deploy` instead
+    steps:
+      - atmos deploy {{ .Arguments.component }} -s {{ .Flags.stack }}
+```
+
+```shell
+$ atmos apply-component vpc -s plat-ue2-dev
+Command "apply-component" is deprecated, use `atmos deploy` instead
+```
+
+To keep an old name working without a separate command, add it to [`aliases`](#aliases) instead. Aliases do not print a message.
 
 ## Aliases
 

@@ -64,6 +64,12 @@ atmos hello -n world
 
   <dt>`values`</dt>
   <dd>Optional list of allowed string values. See [Restricting Values](#restricting-values).</dd>
+
+  <dt>`internal`</dt>
+  <dd>Set to `true` to leave the flag out of `atmos <command> --help` and completion. The flag still works. Defaults to `false`. See [Internal and Deprecated Flags](#internal-and-deprecated-flags).</dd>
+
+  <dt>`deprecated`</dt>
+  <dd>A message that marks the flag deprecated, for example `use --stack instead`. The flag still works, but Atmos prints the message each time the flag is used and leaves the flag out of help. See [Internal and Deprecated Flags](#internal-and-deprecated-flags).</dd>
 </dl>
 
 ## Boolean Flags
@@ -301,3 +307,30 @@ $ atmos deploy
 ```
 
 In a non-interactive environment (CI, no TTY, or `--interactive` disabled), a missing required flag still falls through to the normal "required flag not set" error — the picker never blocks an unattended run.
+
+## Internal and Deprecated Flags
+
+```yaml
+commands:
+  - name: deploy
+    flags:
+      - name: stack
+        shorthand: s
+        description: Stack to deploy to
+      - name: environment
+        description: Stack to deploy to
+        deprecated: use --stack instead
+      - name: dump-context
+        type: bool
+        description: Print the resolved template context before running
+        internal: true
+    steps:
+      - atmos terraform apply vpc -s {{ .Flags.stack }} -auto-approve
+```
+
+`atmos deploy --help` lists only `--stack`. The other two flags still work:
+
+```shell
+$ atmos deploy --environment=plat-ue2-dev
+Flag --environment has been deprecated, use --stack instead
+```

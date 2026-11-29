@@ -236,7 +236,7 @@ func customCommandLoadError(commandName string, loadErr error) error {
 // configuration is invalid. It takes any flags and arguments and fails with the stored error, so the
 // problem is reported when the user runs the command instead of being lost to a startup warning.
 func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *cobra.Command {
-	return &cobra.Command{
+	stub := &cobra.Command{
 		Use:                commandConfig.Name,
 		Aliases:            commandConfig.Aliases,
 		Hidden:             commandConfig.Internal,
@@ -251,6 +251,8 @@ func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *co
 			return cause
 		},
 	}
+	applyCustomCommandMetadata(stub, commandConfig)
+	return stub
 }
 
 // processCommandAliases registers command aliases from the provided configuration as subcommands of
@@ -595,6 +597,7 @@ func createCustomCommand(
 	}
 	customCommand.PersistentFlags().Bool("", false, doubleDashHint)
 	setCustomCommandArgumentsAnnotation(customCommand, commandConfig)
+	applyCustomCommandMetadata(customCommand, commandConfig)
 
 	// Add --identity flag to all custom commands to allow runtime override. Uses the shared
 	// flags.WithIdentityFlag() builder (rather than a hand-rolled PersistentFlags().String())
@@ -778,6 +781,9 @@ func registerCustomCommandFlags(commandConfig *schema.Command, customCommand *co
 		}
 
 		registerFlag(customCommand, flag)
+		if err := applyCustomFlagMetadata(customCommand, flag); err != nil {
+			return err
+		}
 
 		if flag.Required {
 			if err := customCommand.MarkPersistentFlagRequired(flag.Name); err != nil {
