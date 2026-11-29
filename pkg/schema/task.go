@@ -229,13 +229,16 @@ type Task struct {
 	Code int `yaml:"code,omitempty" json:"code,omitempty" mapstructure:"code"` // Exit code for exit step type.
 
 	// HTTP step type fields (type: http; also accepts the alias type: webhook).
-	URL     string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`             // Request URL (required, supports templates).
-	Method  string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`    // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
-	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"` // Request headers (supports templates).
-	Query   map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`       // Query-string parameters (supports templates).
-	Body    string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`          // Raw request body (supports templates); mutually exclusive with form.
-	Form    map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`          // Form/JSON body params; mutually exclusive with body.
-	Expect  *Expect           `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`    // Success criteria: HTTP status/response, or command stdout/stderr/output.
+	URL          string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`                               // Request URL (required, supports templates).
+	Method       string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`                      // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
+	Headers      map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"`                   // Request headers (supports templates).
+	Query        map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`                         // Query-string parameters (supports templates).
+	Body         string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`                            // Raw request body (supports templates); mutually exclusive with form.
+	Form         map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`                            // Form/JSON body params; mutually exclusive with body.
+	Expect       *Expect           `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`                      // Success criteria: HTTP status/response, or command stdout/stderr/output.
+	ResponseFile string            `yaml:"response_file,omitempty" json:"response_file,omitempty" mapstructure:"response_file"` // Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds.
+	Checksum     string            `yaml:"checksum,omitempty" json:"checksum,omitempty" mapstructure:"checksum"`                // Expected digest of the response_file body as <algorithm>:<hex> (md5, sha1, sha256, or sha512).
+	Check        *bool             `yaml:"check,omitempty" json:"check,omitempty" mapstructure:"check"`                         // Whether an unexpected status or transport error fails the step (default true); false returns it as the result.
 
 	// Cast step and session action fields.
 	Mode        string        `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode"`                         // Cast mode: steps or session.
@@ -559,13 +562,16 @@ func (task *Task) ToWorkflowStep() WorkflowStep {
 		Code: task.Code,
 
 		// HTTP step type fields.
-		URL:     task.URL,
-		Method:  task.Method,
-		Headers: task.Headers,
-		Query:   task.Query,
-		Body:    task.Body,
-		Form:    task.Form,
-		Expect:  task.Expect,
+		URL:          task.URL,
+		Method:       task.Method,
+		Headers:      task.Headers,
+		Query:        task.Query,
+		Body:         task.Body,
+		Form:         task.Form,
+		Expect:       task.Expect,
+		ResponseFile: task.ResponseFile,
+		Checksum:     task.Checksum,
+		Check:        task.Check,
 
 		// Cast step and session action fields.
 		Mode:        task.Mode,
@@ -744,13 +750,16 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 		Code: step.Code,
 
 		// HTTP step type fields.
-		URL:     step.URL,
-		Method:  step.Method,
-		Headers: step.Headers,
-		Query:   step.Query,
-		Body:    step.Body,
-		Form:    step.Form,
-		Expect:  step.Expect,
+		URL:          step.URL,
+		Method:       step.Method,
+		Headers:      step.Headers,
+		Query:        step.Query,
+		Body:         step.Body,
+		Form:         step.Form,
+		Expect:       step.Expect,
+		ResponseFile: step.ResponseFile,
+		Checksum:     step.Checksum,
+		Check:        step.Check,
 
 		// Cast step and session action fields.
 		Mode:        step.Mode,

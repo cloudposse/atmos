@@ -88,7 +88,7 @@ var (
 	exitFields     = stepYAMLFields("Code", contentField)
 	fileFields     = stepYAMLFields("Prompt", "Default", "Path", "Extensions")
 	filterFields   = stepYAMLFields("Prompt", "Options", "Default", "Multiple", "Limit")
-	httpFields     = stepYAMLFields("URL", "Method", "Headers", "Query", "Body", "Form", "Expect")
+	httpFields     = stepYAMLFields("URL", "Method", "Headers", "Query", "Body", "Form", "Expect", "ResponseFile", "Checksum", "Check")
 	inputFields    = stepYAMLFields("Prompt", "Default", "Placeholder", "Password")
 	joinFields     = stepYAMLFields(contentField, "Options", "Separator")
 	junitFields    = stepYAMLFields("Action", "Files", "Title")

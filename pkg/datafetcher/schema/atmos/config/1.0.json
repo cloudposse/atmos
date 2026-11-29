@@ -12641,6 +12641,42 @@
           ],
           "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
         },
+        "response_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds."
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Whether an unexpected status or transport error fails the step (default true); false returns it as the result."
+        },
         "mode": {
           "anyOf": [
             {
@@ -18416,6 +18452,42 @@
             }
           ],
           "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
+        },
+        "response_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds."
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Whether an unexpected status or transport error fails the step (default true); false returns it as the result."
         },
         "mode": {
           "anyOf": [

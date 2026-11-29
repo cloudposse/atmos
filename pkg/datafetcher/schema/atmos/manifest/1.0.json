@@ -4425,6 +4425,18 @@
           },
           "description": "Form/JSON body parameters for the http step type; mutually exclusive with body."
         },
+        "response_file": {
+          "type": "string",
+          "description": "Path that receives the streamed response body for the http step type (relative to the working directory). The file is written privately and replaced only when the request succeeds."
+        },
+        "checksum": {
+          "type": "string",
+          "description": "Expected digest of the response_file body for the http step type, as <algorithm>:<hex> with md5, sha1, sha256, or sha512."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Whether an unexpected status or transport error fails the http step (default true). When false, the outcome returns as the result, with status_code 0 and error metadata when no response arrived."
+        },
         "expect": {
           "type": "object",
           "additionalProperties": true,

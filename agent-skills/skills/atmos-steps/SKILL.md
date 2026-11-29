@@ -106,6 +106,11 @@ reference. Current canonical step types include:
   `join`, `style`, `log`, `junit`, `hint`, `alert`, `say`, `title`, `clear`,
   `linebreak`, `stage`, `sleep`, `env`, `exit`.
 
+For `http` downloads, set `response_file` (streams to disk, replaced only on
+success) and `checksum: sha256:<hex>`; an in-memory body over 4 MiB fails.
+Set `check: false` to return an unexpected status, or `status_code: 0` with
+`metadata.error` for an unreachable endpoint, instead of failing the step.
+
 Use `webhook` only as the `http` alias and `assert` only as the `require` alias;
 document and configure the canonical names unless compatibility requires an alias.
 

@@ -122,6 +122,9 @@ func TestDocumentedStepFieldsAreAccepted(t *testing.T) {
 	// These pages list parameters nested under `with`, `fail`, or `target` as definitions too, and several
 	// of those share a name with a step field (`command`, `shell`, `source`, `mode`, `key`).
 	nested := map[string]bool{"container": true, "parallel": true, "matrix": true, "store": true, "publish": true}
+	// The script page documents `exec.run` keyword arguments as definitions; `check` there is a
+	// Starlark argument that shares its name with the http step field.
+	builtinArguments := map[string]map[string]bool{"script": {"check": true}}
 	// The wait page documents wait-all and wait together; the other pages map one to one.
 	pages := map[string]string{"wait-all": "wait"}
 	checked := 0
@@ -140,7 +143,7 @@ func TestDocumentedStepFieldsAreAccepted(t *testing.T) {
 		for _, match := range definition.FindAllStringSubmatch(string(data), -1) {
 			for _, token := range identifier.FindAllStringSubmatch(match[1], -1) {
 				field := token[1]
-				if !stepFields[field] || enclosing[field] || (name == "wait-all" && field == "for") {
+				if !stepFields[field] || enclosing[field] || builtinArguments[name][field] || (name == "wait-all" && field == "for") {
 					continue
 				}
 				checked++

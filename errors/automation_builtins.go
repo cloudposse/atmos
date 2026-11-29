@@ -21,6 +21,8 @@ var (
 	ErrFileDigestFailed = errors.New("cannot compute file digest")
 	// ErrFileDigestAlgorithm identifies an unsupported digest algorithm.
 	ErrFileDigestAlgorithm = errors.New("unsupported digest algorithm")
+	// ErrChecksumInvalid identifies a checksum that is not written as <algorithm>:<hex>.
+	ErrChecksumInvalid = errors.New("invalid checksum")
 	// ErrFileLockHeld identifies an fs.lock path that another holder already locks.
 	ErrFileLockHeld = errors.New("file is locked by another holder")
 	// ErrFileLockFailed identifies an fs.lock acquisition that failed for a reason other than contention.

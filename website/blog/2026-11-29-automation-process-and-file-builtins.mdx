@@ -50,6 +50,19 @@ print(result.exit_codes)
 
 [`exec.run`](/functions/automation/exec.run) gains the same file streams: `stdout_file=` writes straight to a file created with mode `0o600` (change it with `mode=`), and `stdin_file=` feeds the program from a file. An `env` value of `None` removes an inherited variable from the child's environment.
 
+**Download large files without curl** with the [`http` step](/steps/type/http). Set `response_file` to stream the body straight to disk and `checksum` to verify it. The file appears only after the download succeeds and the digest matches. Responses held in memory now fail clearly past 4 MiB instead of being cut short:
+
+```python
+steps.http(
+    url = "https://github.com/k3s-io/k3s/releases/download/" + version + "/k3s",
+    response_file = "bin/k3s",
+    checksum = "sha256:" + expected_sha256,
+    timeout = "5m",
+)
+```
+
+Set `check = False` to probe an endpoint. Any HTTP status comes back as a result, and a connection failure returns `status_code` 0 with an `error` message, so a script can tell "unreachable", "unauthorized", and "still pending" apart without parsing curl output.
+
 **Supervise a background process** with `exec.run(..., background=True)`. The returned handle waits for a readiness pattern, and the process is cancelled automatically when the script finishes. Cancelling stops only the process group Atmos started, so a listener that was already running keeps running:
 
 ```python
