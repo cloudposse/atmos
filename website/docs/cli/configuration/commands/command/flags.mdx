@@ -325,7 +325,7 @@ commands:
         description: Print the resolved template context before running
         internal: true
     steps:
-      - atmos terraform apply vpc -s {{ .Flags.stack }} -auto-approve
+      - atmos terraform apply vpc -s {{ or .Flags.stack .Flags.environment }} -auto-approve
 ```
 
 `atmos deploy --help` lists only `--stack`. The other two flags still work:
@@ -334,3 +334,5 @@ commands:
 $ atmos deploy --environment=plat-ue2-dev
 Flag --environment has been deprecated, use --stack instead
 ```
+
+Marking a flag deprecated does not copy its value to the flag that replaces it. The step reads `{{ or .Flags.stack .Flags.environment }}` so that `--environment` keeps working, while `--stack` wins when both are set.

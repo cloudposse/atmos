@@ -61,15 +61,22 @@ commands:
     flags:
       - name: stack
         shorthand: s
-        required: true
       - name: environment
         deprecated: use --stack instead
     steps:
-      - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
+      # --stack wins; the deprecated --environment still works as a fallback.
+      - atmos terraform apply {{ .Arguments.component }} -s {{ or .Flags.stack .Flags.environment }} -auto-approve
 
   - name: apply-component
     description: Deploy a component to a stack
     deprecated: use `atmos deploy` instead
+    arguments:
+      - name: component
+        required: true
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
     steps:
       - atmos deploy {{ .Arguments.component }} -s {{ .Flags.stack }}
 ```

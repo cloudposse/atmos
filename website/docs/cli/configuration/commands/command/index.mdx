@@ -120,6 +120,13 @@ commands:
         # Deploy the VPC to the dev stack
         atmos deploy vpc -s plat-ue2-dev
       - atmos deploy eks -s plat-ue2-prod
+    arguments:
+      - name: component
+        required: true
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
     steps:
       - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
 ```
@@ -133,6 +140,13 @@ commands:
   - name: deploy
     description: Deploy a component to a stack
     experimental: true
+    arguments:
+      - name: component
+        required: true
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
     steps:
       - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
 ```
@@ -145,11 +159,25 @@ commands:
 commands:
   - name: deploy
     description: Deploy a component to a stack
+    arguments:
+      - name: component
+        required: true
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
     steps:
       - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
   - name: apply-component
     description: Deploy a component to a stack
     deprecated: use `atmos deploy` instead
+    arguments:
+      - name: component
+        required: true
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
     steps:
       - atmos deploy {{ .Arguments.component }} -s {{ .Flags.stack }}
 ```
