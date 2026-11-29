@@ -365,7 +365,8 @@ func ExecuteAtlantisGenerateRepoConfig(
 				// Context
 				context := cfg.GetContextFromVars(varsSection)
 				context.Component = strings.Replace(componentName, "/", "-", -1)
-				context.ComponentPath = terraformComponentPath
+				// Atlantis consumes repository paths, including when the config is generated on Windows.
+				context.ComponentPath = filepath.ToSlash(terraformComponentPath)
 
 				// Base component is required to calculate terraform workspace for derived components
 				if terraformComponent != componentName {
