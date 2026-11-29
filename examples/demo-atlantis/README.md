@@ -33,7 +33,21 @@ To generate only the repo configuration, run `atmos atlantis generate repo-confi
 
 Copy the contents of `examples/demo-atlantis/` into the root of a standalone Git repository. Atlantis reads `atlantis.yaml` from the repository root by default and resolves the project directory `components/terraform/hello` from that root. [Atlantis repository configuration](https://www.runatlantis.io/docs/repo-level-atlantis-yaml.html)
 
-Run `atmos atlantis build-all` from that root before Atlantis discovers projects, or provide the three generated files in its checkout. The Atlantis server must permit this repository's custom workflow and approval setting. [Atlantis custom workflows](https://www.runatlantis.io/docs/custom-workflows.html) · [Server-side repo configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
+Atlantis plans from a checkout of the pull request branch. From the standalone repository root, generate the project and commit its source files and all three generated files together. The example's `.gitignore` excludes `atlantis.yaml`, so stage that file explicitly.
+
+```shell
+atmos atlantis build-all
+git add -- .gitignore atmos.yaml stacks/deploy/demo.yaml components/terraform/hello/main.tf
+git add -f -- atlantis.yaml
+git add -- components/terraform/hello/backends/demo-hello.backend \
+  components/terraform/hello/varfiles/demo-hello.tfvars.json
+git diff --cached
+git commit -m "Configure the demo-hello Atlantis project"
+```
+
+Push the commit to the pull request branch. Whenever you change the stack or its Atlantis templates, rerun `atmos atlantis build-all` and commit the changed source and generated files together. For example, changing `greeting` in `stacks/deploy/demo.yaml` triggers autoplan, but the plan reads the greeting from the committed `varfiles/demo-hello.tfvars.json`.
+
+The Atlantis server must permit this repository's custom workflow and approval setting. [Atlantis custom workflows](https://www.runatlantis.io/docs/custom-workflows.html) · [Server-side repo configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
 ## How the workflow uses the files
 
