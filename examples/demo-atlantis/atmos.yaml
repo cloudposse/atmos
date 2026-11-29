@@ -11,40 +11,13 @@ stacks:
     - "deploy/**/*"
   excluded_paths:
     - "**/_defaults.yaml"
-  name_template: "{{.vars.stage}}"
 
 commands:
   - name: test
-    description: Generate the example Atlantis project
+    description: Generate the example Atlantis projects
     steps:
-      - atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
+      - atmos atlantis generate repo-config
 
 integrations:
   atlantis:
     path: atlantis.yaml
-    config_templates:
-      config-1:
-        version: 3
-    project_templates:
-      project-1:
-        name: "{stage}-{component}"
-        dir: .
-        workspace: "{workspace}"
-        workflow: demo-hello
-        autoplan:
-          enabled: true
-          when_modified:
-            - "{component-path}/**/*.tf"
-            - "stacks/deploy/demo.yaml"
-            - "atmos.yaml"
-            - "atlantis.yaml"
-        apply_requirements:
-          - approved
-    workflow_templates:
-      demo-hello:
-        plan:
-          steps:
-            - run: atmos terraform plan hello -s demo -input=false -out="$PLANFILE"
-        apply:
-          steps:
-            - run: atmos terraform apply hello -s demo --planfile "$PLANFILE"

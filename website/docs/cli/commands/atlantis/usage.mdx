@@ -38,10 +38,10 @@ without maintaining a separate inventory by hand.
 
 <TryExample example="demo-atlantis">
 
-Generate the Atlantis project for component `hello` in stack `demo`. You can inspect the resulting `atlantis.yaml` locally.
+Generate the Atlantis projects `demo-hello` and `qa-hello` for the same Terraform component deployed in two stacks. Open `atlantis.yaml` to see the plan and apply commands for each one.
 
 ```shell
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
+atmos atlantis generate repo-config
 ```
 
 </TryExample>

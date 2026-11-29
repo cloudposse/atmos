@@ -22,56 +22,60 @@ Put Atmos on the Atlantis runner's `PATH`. For the demo as written, put Terrafor
 
 ## Configuration
 
-### Configure Atlantis Integration in `integrations.atlantis` section in `atmos.yaml`
+### Generate a project for each deployment
 
-The [runnable example](/examples/demo-atlantis) binds a workflow to component `hello` in Atmos stack `demo`. Its Atlantis project runs at the repository root (`dir: .`) so Atmos finds `atmos.yaml`. Here are the integration settings from that example:
+Run the generator from the Atmos project directory.
+
+```shell
+atmos atlantis generate repo-config
+```
+
+Atmos generates an Atlantis v3 project for each deployable Terraform component in each stack. The [runnable example](/examples/demo-atlantis) registers `hello` in stacks `demo` and `qa`. One command generates both `demo-hello` and `qa-hello`. Each project's workflow invokes `atmos terraform` with its own component and stack.
+
+By default the command prints YAML. The example writes a file by setting the output path in `atmos.yaml`.
+
+```yaml title=atmos.yaml
+integrations:
+  atlantis:
+    path: atlantis.yaml
+```
+
+Commit the generated `atlantis.yaml` at the repository root. Atlantis watches the component and stack files, then runs plans from the directory containing `atmos.yaml`. Once a reviewer approves the pull request, comment `atlantis apply -p demo-hello` to apply that project's saved plan.
+
+### Select deployments by label
+
+Set a label on each deployment Atlantis should manage.
+
+```yaml title=stacks/deploy/demo.yaml
+components:
+  terraform:
+    hello:
+      metadata:
+        labels:
+          atlantis: "true"
+```
+
+```shell
+atmos atlantis generate repo-config --label=atlantis:true
+```
+
+### Customize the generated configuration
+
+Set `integrations.atlantis.config_templates` in `atmos.yaml` to customize repository-wide settings. For example, this configuration keeps the generated project workflows and asks Atlantis to delete the source branch after merge.
 
 ```yaml title=atmos.yaml
 integrations:
   atlantis:
     path: atlantis.yaml
     config_templates:
-      config-1:
+      team-defaults:
         version: 3
-    project_templates:
-      project-1:
-        name: "{stage}-{component}"
-        dir: .
-        workspace: "{workspace}"
-        workflow: demo-hello
-        autoplan:
-          enabled: true
-          when_modified:
-            - "{component-path}/**/*.tf"
-            - "stacks/deploy/demo.yaml"
-            - "atmos.yaml"
-            - "atlantis.yaml"
-        apply_requirements: [approved]
-    workflow_templates:
-      demo-hello:
-        plan:
-          steps:
-            - run: atmos terraform plan hello -s demo -input=false -out="$PLANFILE"
-        apply:
-          steps:
-            - run: atmos terraform apply hello -s demo --planfile "$PLANFILE"
+        delete_source_branch_on_merge: true
 ```
 
-Generate and commit the repository-root `atlantis.yaml` so Atlantis can discover the project in its checkout. Since this workflow names one component and stack explicitly, select that pair when generating the project:
+Atmos automatically uses the only configured template of each kind. For a shared custom workflow, declare the workflow under `integrations.atlantis.workflow_templates` and reference its name in an `integrations.atlantis.project_templates` entry. Each workflow name in the generated repository file must have one definition across the selected deployments. A project's `workflow` may also name a workflow configured on the Atlantis server.
 
-```shell
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
-```
-
-The generated Atlantis project is `demo-hello`. The example maps Atmos stack `demo` to Terraform workspace `default`. When the stack's variables change, the watched stack manifest triggers an Atlantis plan and Atmos reads the updated values directly. Regenerate the repo configuration after changing Atlantis's project or workflow template.
-
-### Configure Atlantis Integration in `settings.atlantis` sections in stack configs
-
-The `integrations.atlantis.config_templates`, `integrations.atlantis.project_templates` and `integrations.atlantis.workflow_templates` sections
-in `atmos.yaml` can be overridden in the `settings.atlantis` sections in stack config files. In fact, you don't have to define the sections
-in `atmos.yaml` at all and instead use only the `settings.atlantis` sections in stack configs to configure work with the Atlantis Integration.
-
-For more details on configuring Atlantis in stack configs and using workflows, see the complete [Atlantis documentation](/cli/commands/atlantis/generate-repo-config).
+To select templates for a deployment in its stack manifest, set `settings.atlantis.project_template_name` or `settings.atlantis.config_template_name`. You can also specify an inline `project_template` or `config_template` under `settings.atlantis`. Selected deployments must agree on repository-wide settings. If their config templates differ, choose one with `--config-template`. Use `--project-template` to override the project template at generation time. [Generator options](/cli/commands/atlantis/generate-repo-config#flags)
 
 ## Try It
 

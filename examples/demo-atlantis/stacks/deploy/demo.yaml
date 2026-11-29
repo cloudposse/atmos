@@ -1,3 +1,4 @@
+name: demo
 vars:
   stage: demo
 
@@ -6,6 +7,8 @@ components:
     hello:
       metadata:
         terraform_workspace: default
+        labels:
+          atlantis: "true"
       backend_type: local
       backend:
         local:

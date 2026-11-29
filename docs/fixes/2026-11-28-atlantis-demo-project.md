@@ -4,7 +4,7 @@
 
 ## Summary
 
-The built-in `atmos atlantis generate repo-config` command generates one Atlantis project named `demo-hello` when scoped to the demo component and stack. Its workflow runs Atmos to plan and apply component `hello` in stack `demo`.
+The built-in `atmos atlantis generate repo-config` command generates `demo-hello` and `qa-hello` directly from the example stacks. Each workflow runs Atmos to plan and apply `hello` in its own stack. Selecting `--label=atlantis:true` keeps only `demo-hello`.
 
 ## Context
 
@@ -16,7 +16,7 @@ The project runs at the repository root so Atmos can discover its configuration.
 
 ## Validation
 
-Reproduced the empty project list with the previous example. Generated the revised project with a second stack present and checked the component-path glob for forward slashes. Ran the generated plan and apply steps in a fresh clone with Terraform and disposable local state. The approved apply used the saved plan after the stack greeting changed, and the next plan and apply picked up the new greeting.
+Reproduced the empty project list with the previous example. Generated both projects, checked that the component glob used forward slashes, and verified stack, component, and label filtering. Ran the generated plan and apply steps in a fresh clone with Terraform and disposable local state. The approved apply used the saved plan after the stack greeting changed, and the next plan and apply picked up the new greeting.
 
 ## Follow-ups
 

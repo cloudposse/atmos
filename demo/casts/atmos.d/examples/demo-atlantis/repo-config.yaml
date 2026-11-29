@@ -10,7 +10,9 @@ commands:
         name: reset-atlantis
         working_directory: &atlantis_fixture "../../.context/cast-fixtures/demo-atlantis"
         output: none
-        command: rm -f atlantis.yaml
+        command: |
+          git init --quiet
+          rm -f atlantis.yaml
       - type: cast
         name: repo-config
         working_directory: *atlantis_fixture
@@ -30,23 +32,37 @@ commands:
           cast: "../../website/static/casts/examples/demo-atlantis/repo-config.cast"
         steps:
           - type: simulate
-            text: "# generate the Atlantis project for component hello in stack demo"
+            text: "# generate an Atlantis project for each deployment of hello"
           - type: simulate
-            text: &generate_cmd atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
+            text: &generate_cmd atmos atlantis generate repo-config
           - type: shell
             name: generate
             duration: 450ms
             interval: 750ms
             command: *generate_cmd
           - type: simulate
-            text: "# inspect the project and the Atmos commands Atlantis will run"
+            text: "# inspect the project names and the Atmos commands Atlantis will run"
           - type: simulate
-            text: &show_cmd cat atlantis.yaml
+            text: &show_cmd "grep -E 'name:|run:' atlantis.yaml"
           - type: shell
             name: show-config
             duration: 450ms
             interval: 750ms
             command: *show_cmd
+          - type: simulate
+            text: "# include only deployments labeled for Atlantis"
+          - type: simulate
+            text: &generate_selected atmos atlantis generate repo-config --label=atlantis:true
+          - type: shell
+            name: generate-selected
+            command: *generate_selected
+          - type: simulate
+            text: &show_selected "grep 'name:' atlantis.yaml"
+          - type: shell
+            name: show-selected
+            duration: 450ms
+            interval: 750ms
+            command: *show_selected
       - type: shell
         name: validate
         command: atmos casts validate examples demo-atlantis repo-config
@@ -64,17 +80,19 @@ commands:
           plain = strip_ansi(text)
           assert_no_experimental(text)
           for needle in [
-              "atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello",
+              "atmos atlantis generate repo-config",
               "name: demo-hello",
-              "workflow: demo-hello",
-              "components/terraform/hello/**/*.tf",
-              "stacks/deploy/demo.yaml",
-              "apply_requirements:",
-              "- approved",
+              "name: qa-hello",
+              "atmos atlantis generate repo-config --label=atlantis:true",
+              'atmos terraform plan hello -s qa -input=false -out="$PLANFILE"',
+              'atmos terraform apply hello -s qa --planfile "$PLANFILE"',
               'atmos terraform plan hello -s demo -input=false -out="$PLANFILE"',
               'atmos terraform apply hello -s demo --planfile "$PLANFILE"',
           ]:
               if needle not in plain:
                   raise SystemExit(f"demo-atlantis cast missing {needle!r}")
+          selected = plain.rsplit("grep 'name:' atlantis.yaml", 1)[-1]
+          if "name: demo-hello" not in selected or "name: qa-hello" in selected:
+              raise SystemExit("demo-atlantis cast must show only demo-hello after label selection")
           assert_no_error_output(text)
           assert_no_local_paths(text)
