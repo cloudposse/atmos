@@ -61,7 +61,7 @@ export default function AtmosProScreenshot({
   view,
   alt,
   caption,
-  href = 'https://atmos-pro.com',
+  href = EMBED_ORIGIN,
   cropAspectRatio,
 }: AtmosProScreenshotProps): JSX.Element {
   const { width, height } = VIEW_DIMENSIONS[view];
@@ -99,10 +99,17 @@ export default function AtmosProScreenshot({
             <FiArrowRight />
             <FiRotateCw />
           </span>
-          <a className={styles.address} href={href} target="_blank" rel="noopener noreferrer">
-            <FiSliders aria-hidden="true" />
-            atmos-pro.com
-          </a>
+          {view === 'pr-comment' ? (
+            <span className={styles.address}>
+              <FiSliders aria-hidden="true" />
+              github.com
+            </span>
+          ) : (
+            <a className={styles.address} href={href} target="_blank" rel="noopener noreferrer">
+              <FiSliders aria-hidden="true" />
+              atmos-pro.com
+            </a>
+          )}
         </div>
         <div
           className={styles.shot}

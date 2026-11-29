@@ -39,8 +39,8 @@
   font: 0.875rem/20px var(--ifm-font-family-base);
 }
 
-.address:hover,
-.address:focus-visible {
+a.address:hover,
+a.address:focus-visible {
   color: white;
   border-color: #929baa;
   text-decoration: none;
