@@ -73,6 +73,9 @@ steps:
   <dt>`form`</dt>
   <dd>Form/JSON body parameters as key-value pairs. Sent as `application/x-www-form-urlencoded` unless the `Content-Type` header is `application/json`. Mutually exclusive with `body`.</dd>
 
+  <dt>[`expect`](/steps/expect)</dt>
+  <dd>The success criteria below. An `http` step accepts `status` and `response`; the command-output fields `stdout`, `stderr`, and `output` belong to [`shell`](/steps/type/shell).</dd>
+
   <dt>`expect.status`</dt>
   <dd>List of acceptable HTTP status codes. When set, the response status must be in this list. Defaults to any `2xx`.</dd>
 

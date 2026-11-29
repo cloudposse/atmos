@@ -151,6 +151,14 @@ func (h *HTTPHandler) Validate(step *schema.WorkflowStep) error {
 			Err()
 	}
 
+	if step.Expect.HasCommandCriteria() {
+		return errUtils.Build(errUtils.ErrExpectFieldUnsupported).
+			WithExplanation("`expect.stdout`, `expect.stderr`, and `expect.output` apply to commands; an http step matches `expect.status` and `expect.response`.").
+			WithContext("step", step.Name).
+			WithHint("Use `expect.response` to match the response body, or use a shell step to match command output").
+			Err()
+	}
+
 	if step.Expect != nil {
 		for _, pattern := range step.Expect.Response {
 			if _, err := regexp.Compile(stripRegexSlashes(pattern)); err != nil {
@@ -423,7 +431,7 @@ func sanitizeHTTPDestination(rawURL string) string {
 
 // compileHTTPExpect compiles the success criteria. Patterns are validated in Validate,
 // so a compile error here is unexpected but still surfaced.
-func compileHTTPExpect(expect *schema.HTTPExpect) (*httpExpect, error) {
+func compileHTTPExpect(expect *schema.Expect) (*httpExpect, error) {
 	compiled := &httpExpect{}
 	if expect == nil {
 		return compiled, nil

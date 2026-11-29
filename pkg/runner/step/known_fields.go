@@ -97,7 +97,7 @@ var (
 	requireFields  = stepYAMLFields("Tools", "Files", "Dirs", "Hint")
 	sayFields      = stepYAMLFields(contentField, "Voice", "Rate", "Print")
 	scriptFields   = stepYAMLFields("Script", "Source", "Interpreter", "Viewport")
-	shellFields    = stepYAMLFields("Command", "Interactive", "Tty", "Viewport")
+	shellFields    = stepYAMLFields("Command", "Interactive", "Tty", "Viewport", "Expect")
 	spinFields     = stepYAMLFields("Command", "Title")
 	storeFields    = stepYAMLFields("Action", "Component", "Stack")
 	tableFields    = stepYAMLFields(contentField, "Data", "Columns", "Title")

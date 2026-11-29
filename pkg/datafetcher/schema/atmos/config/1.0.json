@@ -6219,6 +6219,147 @@
       "type": "object",
       "description": "ExecSettings contains configuration for command-execution metadata upload\n(POST /v1/atmos/exec). This only lengthens the default synchronous-upload\nwait timeout; it is not an opt-out/opt-in switch (see FR-008a)."
     },
+    "Expect": {
+      "properties": {
+        "status": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Status lists acceptable HTTP status codes. When set, the response status must be in this list."
+        },
+        "response": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Response lists regular expressions; when set, the response body must match at least one."
+        },
+        "stdout": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Stdout lists regular expressions; when set, the command's stdout must match at least one."
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Stderr lists regular expressions; when set, the command's stderr must match at least one."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Output lists regular expressions; when set, the command's stdout and stderr together must\nmatch at least one. Stdout comes first, then stderr."
+        }
+      },
+      "type": "object",
+      "description": "Expect defines the success criteria of a step or Atmos Automation Language call. `expect`\nsays what success looks like, and `retry` says what happens when an attempt does not succeed.\n\nAn http step uses Status and Response; when both are unset, any 2xx response succeeds. A shell\nstep and exec.run use Stdout, Stderr, and Output, which apply after the command exits with code\n0. Every pattern list that is set must have at least one matching pattern. Patterns may be\nwritten as /.../ literals (surrounding slashes are stripped) or bare regex strings. Command\noutput patterns match in multiline mode, so ^ and $ anchor at line boundaries."
+    },
     "FunctionSettings": {
       "properties": {
         "exec": {
@@ -6768,66 +6909,6 @@
       },
       "type": "object",
       "description": "GithubOIDCSettings contains GitHub OIDC token configuration."
-    },
-    "HTTPExpect": {
-      "properties": {
-        "status": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/$defs/yamlFunction"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            }
-          ],
-          "description": "Status lists acceptable HTTP status codes. When set, the response status must be in this list."
-        },
-        "response": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Response lists regular expressions; when set, the response body must match at least one.\nPatterns may be written as /.../ literals (surrounding slashes are stripped) or bare regex strings."
-        }
-      },
-      "type": "object",
-      "description": "HTTPExpect defines success criteria for an http step.\nWhen unset, any 2xx response is considered a success."
     },
     "Helm": {
       "properties": {
@@ -9777,7 +9858,7 @@
         }
       },
       "type": "object",
-      "description": "Preconditions declares tools that must already be on PATH for this step's work to be considered\nalready satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert\nstep's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately\nnot named Expect: Task/WorkflowStep already has an unrelated Expect *HTTPExpect field (the\ntype: http step's post-hoc success criteria), and even without that collision, expect: is\nestablished elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas\nthis is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/\nDependencies: the block can hold multiple check kinds (currently Tools; more may follow)."
+      "description": "Preconditions declares tools that must already be on PATH for this step's work to be considered\nalready satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert\nstep's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately\nnot named Expect: Task/WorkflowStep already has an unrelated Expect *Expect field (the\npost-hoc success criteria of http and shell steps), and even without that collision, expect: is\nestablished elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas\nthis is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/\nDependencies: the block can hold multiple check kinds (currently Tools; more may follow)."
     },
     "ProErrorsSettings": {
       "properties": {
@@ -12549,7 +12630,7 @@
         "expect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/HTTPExpect"
+              "$ref": "#/$defs/Expect"
             },
             {
               "type": "null"
@@ -12558,7 +12639,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Success criteria; defaults to any 2xx."
+          "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
         },
         "mode": {
           "anyOf": [
@@ -13327,6 +13408,97 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Pattern matched against the combined output (stdout then stderr)."
+            },
+            {
+              "properties": {
+                "stdout": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout must match at least one."
+                },
+                "stderr": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stderr must match at least one."
+                },
+                "output": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout followed by stderr must match at least one."
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "minProperties": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."
         }
       },
       "type": "object",
@@ -18234,7 +18406,7 @@
         "expect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/HTTPExpect"
+              "$ref": "#/$defs/Expect"
             },
             {
               "type": "null"
@@ -18243,7 +18415,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Success criteria; defaults to any 2xx."
+          "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
         },
         "mode": {
           "anyOf": [
@@ -19062,6 +19234,97 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Pattern matched against the combined output (stdout then stderr)."
+            },
+            {
+              "properties": {
+                "stdout": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout must match at least one."
+                },
+                "stderr": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stderr must match at least one."
+                },
+                "output": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout followed by stderr must match at least one."
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "minProperties": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."
         }
       },
       "type": "object",

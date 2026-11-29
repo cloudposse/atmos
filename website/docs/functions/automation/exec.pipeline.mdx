@@ -1,0 +1,136 @@
+---
+title: "exec.pipeline"
+sidebar_position: 13
+sidebar_label: "exec.pipeline"
+sidebar_class_name: command
+description: Run programs connected by operating-system pipes, with bounded memory.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `exec.pipeline` function runs several programs at once and connects the standard output of each to the
+    standard input of the next through operating-system pipes, like `a | b | c` in a shell. The data flows between
+    the processes without passing through Atmos memory, so it suits large streams such as database dumps.
+</Intro>
+
+## Usage
+
+```python
+exec.pipeline(stages, working_directory = ..., env = ..., output = "stream", check = True, timeout = "", stdout_file = "", stdin_file = "", mode = None)
+```
+
+## Arguments
+
+<dl>
+    <dt>`stages`</dt>
+    <dd>
+        Required. A non-empty list of stages. Each stage is a non-empty list of strings: the program and its
+        arguments, run without a shell, as in [`exec.run`](/functions/automation/exec.run#arguments).
+    </dd>
+    <dt>`working_directory`</dt>
+    <dd>(Optional) The directory every stage runs in. Defaults like [`exec.run`](/functions/automation/exec.run#arguments).</dd>
+    <dt>`env`</dt>
+    <dd>
+        (Optional) A dictionary of environment variables for every stage, layered over the effective execution
+        environment. A value of `None` removes an inherited variable.
+    </dd>
+    <dt>`output`</dt>
+    <dd>
+        (Optional) `"stream"` (the default), `"capture"`, or `"viewport"`, as in
+        [`exec.run`](/functions/automation/exec.run#arguments). Streaming shows the standard error of every stage and
+        the last stage's standard output unless that is written to `stdout_file`.
+    </dd>
+    <dt>`check`</dt>
+    <dd>
+        (Optional) Defaults to `True`: when any stage exits nonzero the call raises an error that names the failed
+        stages by their 0-based position. Pass `False` to receive the result and inspect the exit codes yourself.
+    </dd>
+    <dt>`timeout`</dt>
+    <dd>(Optional) A positive duration such as `"30s"` or `"5m"` that bounds the whole pipeline.</dd>
+    <dt>`stdout_file`</dt>
+    <dd>
+        (Optional) A path that receives the last stage's standard output instead of memory. The result's `stdout`
+        is then empty.
+    </dd>
+    <dt>`stdin_file`</dt>
+    <dd>(Optional) A path whose contents become the first stage's standard input.</dd>
+    <dt>`mode`</dt>
+    <dd>
+        (Optional) Permissions for the file created by `stdout_file`, as an integer from `0o000` through `0o777`.
+        Defaults to `0o600`. It requires `stdout_file`.
+    </dd>
+</dl>
+
+File paths resolve like [`fs.read_file`](/functions/automation/fs.read_file).
+
+## Returns
+
+A result with these fields:
+
+<dl>
+    <dt>`stdout`</dt>
+    <dd>The last stage's standard output, or an empty string when it was written to `stdout_file`.</dd>
+    <dt>`stderr`</dt>
+    <dd>The combined standard error of every stage.</dd>
+    <dt>`exit_code`</dt>
+    <dd>
+        The exit code of the last stage that exited nonzero, or `0` when every stage succeeded, like the shell's
+        `pipefail` option.
+    </dd>
+    <dt>`exit_codes`</dt>
+    <dd>A list with the exit code of every stage, in stage order.</dd>
+    <dt>`data`</dt>
+    <dd>The JSON value decoded from `stdout` on first access, as in [`exec.run`](/functions/automation/exec.run#returns).</dd>
+</dl>
+
+## Examples
+
+### Dump and compress a database
+
+```python
+exec.pipeline([["pg_dumpall"], ["gzip", "-9"]], stdout_file = "backup.sql.gz")
+```
+
+### Filter command output
+
+```python
+result = exec.pipeline(
+    [["kubectl", "get", "pods", "-A", "-o", "name"], ["grep", "-v", "kube-system"]],
+    output = "capture",
+)
+pods = result.stdout.splitlines()
+```
+
+### Inspect each stage
+
+```python
+result = exec.pipeline([["producer"], ["grep", "ready"]], check = False, output = "capture")
+if result.exit_codes[1] == 1:
+    ui.warning("no ready lines found")
+```
+
+### Restore from a file without a password in the arguments
+
+```python
+exec.pipeline(
+    [["gunzip"], ["psql", "--dbname=app"]],
+    stdin_file = "backup.sql.gz",
+    env = {"PGPASSWORD": os.getenv("RESTORE_PASSWORD")},
+)
+```
+
+## Errors
+
+- An empty `stages` list, a stage that is not a list of strings, or an empty stage fails with an argument error.
+- With `check = True`, a stage that exits nonzero raises an error that names the stage or stages that failed.
+- A call that exceeds `timeout` fails. A timeout or cancellation stops every stage and waits for each to end.
+- A program that cannot start, such as a missing command, always raises.
+
+A pipeline does not take `retry` or `expect`: a pipeline that writes a file is not safe to repeat automatically.
+
+## Related
+
+- [`exec.run`](/functions/automation/exec.run) runs one program.
+- [`fs.digest`](/functions/automation/fs.digest) hashes the file a pipeline wrote.
+- [`fs.lock`](/functions/automation/fs.lock) keeps two runs from writing the same file at once.

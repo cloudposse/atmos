@@ -31,6 +31,8 @@ func (s *session) filesystemModule() starlark.Value {
 		"exists":     starlark.NewBuiltin("fs.exists", s.exists),
 		"readlink":   starlark.NewBuiltin("fs.readlink", s.readlink),
 		"resolve":    starlark.NewBuiltin("fs.resolve", s.resolve),
+		"digest":     starlark.NewBuiltin("fs.digest", s.digestFile),
+		"lock":       starlark.NewBuiltin("fs.lock", s.lockFiles),
 	})
 }
 

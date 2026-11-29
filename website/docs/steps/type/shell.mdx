@@ -33,6 +33,15 @@ steps:
   <dt>`timeout`</dt>
   <dd>Optional [duration](/steps/retry#duration-values) such as `30s`, `5m`, or a bare number of seconds. When it elapses, Atmos cancels the command and fails the step with `step timed out`. The timeout bounds the whole step, including every [`retry`](/steps/retry) attempt and the wait between attempts, so retries never extend it.</dd>
 
+  <dt>`expect`</dt>
+  <dd>Optional [success criteria](/steps/expect) for the command's output: `stdout`, `stderr`, and `output` pattern lists, checked after the command exits with code 0. A mismatch fails the step, and the step's [`retry`](/steps/retry) policy, when set, runs it again. Steps with `tty` or `interactive` cannot use `expect`.</dd>
+
+  <dt>`background`</dt>
+  <dd>Start the command and continue the workflow while it keeps running. See [Background processes](#background-processes).</dd>
+
+  <dt>`ready`</dt>
+  <dd>For a background step, the output that means the process is up: a pattern string, or a mapping of `stdout`, `stderr`, and `output` to a pattern or list of patterns. See [Background processes](#background-processes).</dd>
+
   <dt>`tty`</dt>
   <dd>Allocate a pseudo-terminal for terminal-native commands.</dd>
 
@@ -41,6 +50,63 @@ steps:
 </dl>
 
 Non-interactive shell steps can use [output modes](/steps/output). Steps with `tty` or `interactive` attach directly to the terminal and do not produce capturable stdout.
+
+## Wait for output
+
+Combine [`expect`](/steps/expect) with [`retry`](/steps/retry) to poll a command until it prints what you need:
+
+```yaml
+steps:
+  - name: wait-for-instance
+    type: shell
+    command: aws rds describe-db-instances --db-instance-identifier app --query 'DBInstances[0].DBInstanceStatus' --output text
+    expect:
+      output:
+        - /^available$/
+    retry:
+      max_elapsed_time: 20m
+      initial_delay: 15s
+```
+
+## Background processes {#background-processes}
+
+Set `background: true` to start a long-running command, such as a port-forward, and let the workflow continue. Add `ready` to name the output that means the process is up:
+
+```yaml
+steps:
+  - name: api-forward
+    type: shell
+    command: kubectl port-forward svc/api 8080:80
+    background: true
+    ready: "^Forwarding from"
+    timeout: 30s
+
+  - name: smoke-test
+    type: shell
+    command: curl --fail http://localhost:8080/healthz
+
+  - type: cancel
+    for: api-forward
+```
+
+The step behaves like a [background container service](/steps/type/container#background-services):
+
+- **Readiness.** `ready` is a regular expression matched line by line against stdout and then stderr. A mapping lists patterns per stream:
+
+  ```yaml
+  ready:
+    stderr:
+      - "listening on"
+  ```
+
+  Atmos holds the next foreground step until the process is ready, so a `wait` step is only needed to gate a specific point on a subset of services. [`wait`](/steps/type/wait) and [`wait-all`](/steps/type/wait#wait-all) also work.
+- **Timeout.** On a background step, `timeout` bounds only how long the process may take to become ready. The default is 90 seconds, the same as container services. It requires `ready` and never stops the process.
+- **Teardown.** A [`cancel`](/steps/type/cancel) step stops the process, and Atmos stops any background process still running when the workflow ends, including on failure. Cancellation stops only the process group Atmos started, so a listener that was already running is left alone.
+- **Output.** Output is masked like any other step output. Set `output: none` to hide it. Atmos keeps the last 1 MiB of each stream.
+
+A background shell step cannot set `retry`, `expect`, `output: viewport`, a step-level `container`, `tty`, or `interactive`, because it runs until it is stopped. `ready` belongs only on a top-level background shell step.
+
+Starlark scripts get the same behavior from [`exec.run(..., background = True)`](/functions/automation/exec.run#background-processes).
 
 ## Timeout and cancellation {#timeout-and-cancellation}
 

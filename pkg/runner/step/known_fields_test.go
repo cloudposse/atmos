@@ -100,6 +100,11 @@ func TestDirectStepCallKeepsSchedulerPolicyMessage(t *testing.T) {
 	err := library.Validate(&api.StepCall{Type: "shell", Configuration: map[string]any{"command": "echo hi", "needs": []string{"a"}}})
 	require.ErrorIs(t, err, errUtils.ErrAutomation)
 	assert.Contains(t, err.Error(), "needs is not supported in a direct step call")
+
+	// A background readiness check needs the enclosing workflow too; it is never silently ignored.
+	err = library.Validate(&api.StepCall{Type: "shell", Configuration: map[string]any{"command": "serve", "ready": "listening"}})
+	require.ErrorIs(t, err, errUtils.ErrAutomation)
+	assert.Contains(t, err.Error(), "ready is not supported in a direct step call")
 }
 
 // Every step field the step reference documents for a type must be accepted by that type's direct
@@ -113,7 +118,7 @@ func TestDocumentedStepFieldsAreAccepted(t *testing.T) {
 	identifier := regexp.MustCompile("`([a-z][a-z0-9_]*)`")
 	stepFields := automationStepFields()
 	// A direct call deliberately rejects these: they need the enclosing workflow, command, or hook.
-	enclosing := map[string]bool{"container": true, "background": true, "needs": true}
+	enclosing := map[string]bool{"container": true, "background": true, "ready": true, "needs": true}
 	// These pages list parameters nested under `with`, `fail`, or `target` as definitions too, and several
 	// of those share a name with a step field (`command`, `shell`, `source`, `mode`, `key`).
 	nested := map[string]bool{"container": true, "parallel": true, "matrix": true, "store": true, "publish": true}

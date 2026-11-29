@@ -36,6 +36,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/expect"
 	pkgFlags "github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/installer"
 	ioLayer "github.com/cloudposse/atmos/pkg/io"
@@ -1457,13 +1458,24 @@ func executeCustomCommand(
 		// CI / when disabled), labeled with the step name or command. Exec steps
 		// run bare because a successful Unix exec never returns to close a group.
 		var commandResult *stepPkg.StepResult
+		// commandExpect holds the compiled `expect:` of a shell step. Each attempt checks it after
+		// the command exits 0; a mismatch is retried only when the step sets `retry:`.
+		var commandExpect *expect.Matcher
+		if stepType == "shell" {
+			shellStep := step.ToWorkflowStep()
+			var expectErr error
+			if commandExpect, expectErr = stepPkg.CompileCommandExpect(&shellStep); expectErr != nil {
+				exitOrRecordDependencyErr(cmd, expectErr, "", "")
+				return
+			}
+		}
 		runCommandStep := func(run func(stdout, stderr io.Writer) error) error {
 			var options []stepPkg.CommandResultOption
 			if step.Name == "" && step.Retry != nil && len(step.Retry.Conditions) > 0 {
 				options = append(options, stepPkg.WithUnnamedCommandOutput())
 			}
 			var runErr error
-			commandResult, runErr = stepPkg.ExecuteCommandResult(step.Name, run, options...)
+			commandResult, runErr = stepPkg.ExecuteExpectedCommandResult(step.Name, commandExpect, run, options...)
 			return stepPkg.WithStepOutput(runErr, commandResult)
 		}
 		// Use cmd.Context() so cancellation (e.g. Ctrl-C on the top-level Cobra invocation)

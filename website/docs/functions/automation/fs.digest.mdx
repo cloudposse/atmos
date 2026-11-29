@@ -1,0 +1,74 @@
+---
+title: "fs.digest"
+sidebar_position: 17
+sidebar_label: "fs.digest"
+sidebar_class_name: command
+description: Compute the digest of a file by streaming it, without loading it into memory.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `fs.digest` function returns the digest of a local file as lowercase hexadecimal. The file streams through
+    the hash, so a multi-gigabyte backup or release artifact hashes in constant memory.
+</Intro>
+
+## Usage
+
+```python
+fs.digest(path, algorithm = "sha256")
+```
+
+## Arguments
+
+<dl>
+    <dt>`path`</dt>
+    <dd>
+        Required. The file to hash, as a string. Path resolution matches
+        [`fs.read_file`](/functions/automation/fs.read_file): absolute paths are used as given, a leading `~`
+        expands to the home directory, and relative paths resolve against the script's current working directory
+        (including [`os.chdir`](/functions/automation/os.chdir) changes).
+    </dd>
+    <dt>`algorithm`</dt>
+    <dd>(Optional) One of `"md5"`, `"sha1"`, `"sha256"` (the default), or `"sha512"`.</dd>
+</dl>
+
+## Returns
+
+The digest as a lowercase hexadecimal string: 32 characters for `md5`, 40 for `sha1`, 64 for `sha256`, and 128 for
+`sha512`.
+
+## Examples
+
+### Fingerprint a large artifact
+
+```python
+artifact_sha256 = fs.digest("dist/app.tar.gz")
+ci.output("artifact_sha256", artifact_sha256)
+```
+
+### Choose the algorithm
+
+```python
+checksum = fs.digest("backup.sql.gz", algorithm = "sha512")
+```
+
+### Verify a download against a published checksum
+
+```python
+expected = fs.read_file("app.tar.gz.sha256").split()[0]
+if fs.digest("app.tar.gz") != expected:
+    fail("app.tar.gz does not match its published checksum")
+```
+
+## Errors
+
+A missing file, a directory, an unreadable file, or an unknown `algorithm` raises an error. The unknown-algorithm
+error lists the valid names. An empty `path` raises an argument error. If the script is canceled while a file is
+hashing, the call stops promptly with a cancellation error.
+
+## Related
+
+- [`digest.sha256`](/functions/automation/digest.sha256) hashes a string. Use `fs.digest` for files, especially large ones, instead of `digest.sha256(fs.read_file(path))`.
+- [`fs.read_file`](/functions/automation/fs.read_file) reads file contents into a string.
+- [`exec.pipeline`](/functions/automation/exec.pipeline) writes large command output straight to a file you can then hash.

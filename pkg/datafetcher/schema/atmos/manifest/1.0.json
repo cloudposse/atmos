@@ -4229,13 +4229,70 @@
           "description": "Foreground color for the style step type."
         },
         "background": {
-          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container step types.",
+          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container and shell step types.",
           "oneOf": [
             {
               "type": "string"
             },
             {
               "type": "boolean"
+            }
+          ]
+        },
+        "ready": {
+          "description": "Readiness check of a `background: true` shell step: a regex matched against the combined output (stdout then stderr), or a mapping of stdout, stderr, and output to patterns. The step is ready the first time its output matches; wait, wait-all, and the implicit gate before the next foreground step block until then.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "stdout": {
+                  "description": "Regex patterns; stdout must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "stderr": {
+                  "description": "Regex patterns; stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "output": {
+                  "description": "Regex patterns; stdout followed by stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -4371,21 +4428,42 @@
         "expect": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Success criteria for the http step type; defaults to any 2xx response.",
+          "description": "Success criteria. An http step uses status and response and defaults to any 2xx response; a shell step uses stdout, stderr, and output, which apply after the command exits with code 0. A mismatch is retried only when the step sets retry.",
           "properties": {
             "status": {
               "type": "array",
               "items": {
                 "type": "integer"
               },
-              "description": "Acceptable HTTP status codes."
+              "description": "Acceptable HTTP status codes (http step)."
             },
             "response": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "Regex patterns; the response body must match at least one."
+              "description": "Regex patterns; the response body must match at least one (http step)."
+            },
+            "stdout": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Regex patterns; the command's stdout must match at least one (shell step)."
+            },
+            "stderr": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Regex patterns; the command's stderr must match at least one (shell step)."
+            },
+            "output": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Regex patterns; the command's stdout followed by stderr must match at least one (shell step)."
             }
           }
         },

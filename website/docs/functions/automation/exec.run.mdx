@@ -17,7 +17,7 @@ import Intro from '@site/src/components/Intro'
 ## Usage
 
 ```python
-exec.run(argv, working_directory = ..., env = ..., output = "stream", check = True, timeout = "", retry = None, stdin = None)
+exec.run(argv, working_directory = ..., env = ..., output = "stream", check = True, timeout = "", retry = None, stdin = None, expect = None, stdout_file = "", stdin_file = "", mode = None, background = False, ready = None)
 ```
 
 ## Arguments
@@ -40,7 +40,8 @@ exec.run(argv, working_directory = ..., env = ..., output = "stream", check = Tr
     <dd>
         (Optional) A dictionary of extra environment variables with string keys and string values. These layer over
         the effective execution environment, including [`os.setenv`](/functions/automation/os.setenv) changes.
-        A value given here overrides the same variable for this call.
+        A value given here overrides the same variable for this call. A value of `None` removes the variable the
+        program would otherwise inherit, for example `env = {"PGPASSWORD": None}`.
     </dd>
 
     <dt>`stdin`</dt>
@@ -51,6 +52,24 @@ exec.run(argv, working_directory = ..., env = ..., output = "stream", check = Tr
         writes to stdout and stderr.
     </dd>
 
+    <dt>`stdin_file`</dt>
+    <dd>
+        (Optional) A path whose contents become the program's standard input, streamed from disk. It resolves like
+        [`fs.read_file`](/functions/automation/fs.read_file) and cannot be combined with `stdin`.
+    </dd>
+
+    <dt>`stdout_file`</dt>
+    <dd>
+        (Optional) A path that receives the program's standard output directly, never held in memory. The result's
+        `stdout` is then an empty string. It suits large output such as a database dump.
+    </dd>
+
+    <dt>`mode`</dt>
+    <dd>
+        (Optional) Permissions for the file that `stdout_file` creates, as an integer from `0o000` through `0o777`.
+        Defaults to `0o600`. It requires `stdout_file`.
+    </dd>
+
     <dt>`output`</dt>
     <dd>
         (Optional) One of three modes. `"stream"` (the default) shows the program's output live and also captures it.
@@ -58,6 +77,19 @@ exec.run(argv, working_directory = ..., env = ..., output = "stream", check = Tr
         `"viewport"` shows the live output in a bounded terminal viewport, as `output: viewport` does for a step, and
         also captures it. Without a terminal, and inside the tasks of a parallel group, `"viewport"` streams instead.
         Any other value is an error.
+    </dd>
+
+    <dt>`background`</dt>
+    <dd>
+        (Optional) Defaults to `False`. When `True`, the program starts and the call returns a
+        [process handle](#background-processes) immediately, without waiting for the program to exit.
+    </dd>
+
+    <dt>`ready`</dt>
+    <dd>
+        (Optional) A readiness check for a background process: a pattern string matched against standard output and
+        then standard error, or a dictionary with `stdout`, `stderr`, and `output` keys that each take a pattern or a
+        list of patterns. It requires `background = True`. See [Background processes](#background-processes).
     </dd>
 
     <dt>`check`</dt>
@@ -80,6 +112,8 @@ The `timeout` and `retry` options apply to this individual process call:
     `max_attempts`, `initial_delay`, and `backoff_strategy`. Optional `conditions`
     are regular expressions matched against the failed attempt's stdout and stderr.
     At least one must match when supplied. Omit the policy to run once.</dd>
+    <dt>`expect`</dt>
+    <dd>Success criteria for the program's output. See [Expect output](#expect-output).</dd>
 </dl>
 
 Only ordinary nonzero exits are retried. Cancellation, timeout, failure to start,
@@ -88,6 +122,109 @@ is returned immediately and does not trigger retries. Captured output contains
 only the final attempt; streaming displays each attempt as it runs. Retrying
 repeats the command's effects, so use it only for operations safe to repeat.
 Set `max_attempts` or `timeout` to bound a retry policy.
+
+## Expect output
+
+`expect` is a dictionary of pattern lists that a successful run must also satisfy. It uses the same fields as the
+[`expect`](/steps/expect) step field:
+
+<dl>
+    <dt>`stdout`</dt>
+    <dd>Patterns matched against standard output.</dd>
+    <dt>`stderr`</dt>
+    <dd>Patterns matched against standard error.</dd>
+    <dt>`output`</dt>
+    <dd>Patterns matched against standard output followed by standard error.</dd>
+</dl>
+
+Patterns are regular expressions, optionally written between slashes, and match line by line (`^` and `$` anchor at
+line boundaries). Every list you set needs at least one matching pattern. Atmos checks `expect` after the program
+exits with code 0; a mismatch raises an error that shows the output.
+
+A mismatch is retried only when you pass `retry` explicitly, whatever its `conditions` say. That makes `expect` plus
+`retry` a poller:
+
+```python
+exec.run(
+    ["aws", "rds", "describe-db-instances", "--query", "DBInstances[0].DBInstanceStatus", "--output", "text"],
+    output = "capture",
+    expect = {"output": ["/^available$/"]},
+    retry = {"max_elapsed_time": "20m", "initial_delay": "15s"},
+)
+```
+
+`expect.stdout` and `expect.output` cannot be combined with `stdout_file`, because stdout is not captured then.
+Use `expect.stderr`, or check the file after the program finishes.
+
+## Background processes
+
+Pass `background = True` to start a long-running program, such as a port-forward or a local server, and keep the script
+running. The call returns a process handle instead of a result. Add `ready` to name the output line that means the
+program is up, then call `wait_ready()` before using it:
+
+```python
+pf = exec.run(
+    ["kubectl", "port-forward", "svc/api", "8080:80"],
+    background = True,
+    ready = "^Forwarding from",
+)
+pf.wait_ready(timeout = "30s")
+
+exec.run(["curl", "--fail", "http://localhost:8080/healthz"])
+# The port-forward stops when the script ends.
+```
+
+Atmos stops a background process that is still running when the enclosing script or task ends, including after
+`fail()` and Ctrl-C. Call `cancel()` to stop it earlier:
+
+```python
+pf = exec.run(["kubectl", "port-forward", "svc/api", "8080:80"], background = True, ready = "^Forwarding from")
+pf.wait_ready()
+exec.run(["./smoke-test", "http://localhost:8080"])
+pf.cancel()
+```
+
+Stops run in reverse order of registration with any [`defer`](/functions/automation/defer) calls, so a call you register
+after starting the process runs before the process stops.
+
+The handle has these methods and attributes:
+
+<dl>
+    <dt>`wait_ready(timeout = None)`</dt>
+    <dd>
+        Blocks until the `ready` pattern matches, then returns the handle. Without `ready`, it returns once the program
+        has started. It raises an error when the program exits before it is ready (the error includes the exit code),
+        when it never started, or when it is not ready within `timeout`. The timeout does not stop the program.
+    </dd>
+
+    <dt>`wait()`</dt>
+    <dd>
+        Blocks until the program exits and returns the same result as a foreground call, including `stdout`,
+        `stderr`, and `exit_code`. `check` applies as it does for a foreground call. After `cancel()`, it returns the
+        result without checking the exit code. `stdout` and `stderr` hold the last 1 MiB of each stream.
+    </dd>
+
+    <dt>`cancel()`</dt>
+    <dd>
+        Stops the process group Atmos started. It is safe to call more than once. A program that was already
+        listening before the call, such as an earlier port-forward on the same port, is left alone.
+    </dd>
+
+    <dt>`name`, `argv`</dt>
+    <dd>The name Atmos gave the process and the argument list it ran.</dd>
+
+    <dt>`running`, `ready`</dt>
+    <dd>Booleans that report whether the program is still running and whether its readiness check has matched.</dd>
+</dl>
+
+A program that cannot start raises when you call `wait_ready()` (when `ready` is set) or `wait()`.
+
+Background mode does not accept `timeout`, `retry`, `expect`, or `output = "viewport"`, because the program keeps
+running until it is stopped. Bound readiness with `wait_ready(timeout = ...)` instead. A `ready` check that reads
+standard output cannot be combined with `stdout_file`. [`component.exec`](/functions/automation/component.exec) accepts
+`background` and `ready` too.
+
+The workflow counterpart is a [`shell` step with `background: true`](/steps/type/shell#background-processes).
 
 ## Returns
 
@@ -172,6 +309,19 @@ sha = result.stdout.strip()
 output = {"sha": sha}
 ```
 
+### Write large output straight to a file
+
+```python
+exec.run(["pg_dump", "--dbname=app"], stdout_file = "backup.sql", mode = 0o600, env = {"PGPASSWORD": None})
+checksum = fs.digest("backup.sql")
+```
+
+### Feed a program from a file
+
+```python
+exec.run(["psql", "--dbname=app"], stdin_file = "backup.sql")
+```
+
 ### Set the directory and environment
 
 ```python
@@ -209,6 +359,8 @@ Inside a parallel group with more than one task, each streamed line is prefixed 
 ## Related
 
 - [`component.exec`](/functions/automation/component.exec) runs a program in a component's directory.
+- [`defer`](/functions/automation/defer) registers cleanup that runs when the script ends.
+- [`exec.pipeline`](/functions/automation/exec.pipeline) connects several programs with pipes.
 - [`atmos.run`](/functions/automation/atmos.run) runs Atmos itself.
 - [`dependencies.tools`](/functions/automation/dependencies.tools) installs tools before you run them.
 - [Atmos Automation Language](/scripting/language) and the [script step](/steps/type/script)

@@ -258,10 +258,10 @@ func TestValidateWorkflowSteps_PropagatesExecStepError(t *testing.T) {
 
 // TestValidateWorkflowSteps_PropagatesBackgroundStepError verifies ValidateWorkflowSteps
 // surfaces an error from its validateBackgroundSteps call (background: true on a
-// non-container step type).
+// step type that has no background runner).
 func TestValidateWorkflowSteps_PropagatesBackgroundStepError(t *testing.T) {
 	err := ValidateWorkflowSteps([]WorkflowStep{
-		{Type: TaskTypeShell, Command: "echo hi", BackgroundAsync: true},
+		{Type: TaskTypeAtmos, Command: "terraform plan vpc", BackgroundAsync: true},
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrWorkflowControlStepInvalid)
