@@ -18,7 +18,7 @@ Atmos natively supports [Atlantis](https://runatlantis.io) for Terraform Pull Re
 
 Atlantis runs the pull request workflow. Its plan and apply steps call `atmos terraform` with a component and stack. Atmos reads the stack variables and backend, initializes Terraform, and selects the component's workspace. Atlantis supplies `$PLANFILE` so the approved apply uses the plan saved for review.
 
-Install Atmos and Terraform on the Atlantis runner's `PATH` and permit the custom workflow and approval requirement in the [Atlantis server configuration](https://www.runatlantis.io/docs/server-side-repo-config.html).
+Put Atmos on the Atlantis runner's `PATH`. For the demo as written, put Terraform on `PATH` too. A project that pins Terraform in the Atmos toolchain can have Atmos install it on the runner. Configure the Atlantis server to permit the repository's custom workflow and approval requirement. [Atlantis server configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
 ## Configuration
 
@@ -78,6 +78,28 @@ For more details on configuring Atlantis in stack configs and using workflows, s
 Explore a working example that demonstrates Atlantis integration in action.
 
 <EmbedExample example="demo-atlantis" />
+
+## Why call Atmos from Atlantis?
+
+In the demo, changing `greeting` in stack `demo` changes what Atlantis plans for `hello`. As a component grows, the same plan command can pick up tools, credentials, and inputs defined in the project.
+
+### Prepare the runner
+
+- **Install the toolchain.** Pin Terraform in the component's `dependencies.tools`. With `toolchain.install: declared` or `auto`, Atmos installs a missing pinned version so a fresh runner and a developer laptop use the same executable. [Toolchain installation policy](/cli/configuration/toolchain)
+- **Select credentials.** Give the runner a non-interactive authentication provider and select a configured identity with `--identity`. For example, the plan can use credentials for the AWS role assigned to that account. [Atmos authentication](/cli/configuration/auth)
+- **Load a CLI profile.** Set `ATMOS_PROFILE=ci` to merge the project's `ci` profile into its CLI configuration for both plan and apply. For example, a CI profile can enable file generation while `-s demo` still selects the demo stack. [CLI profiles](/cli/configuration/profiles)
+
+### Assemble the component
+
+- **Provision component source.** Declare a versioned component `source`. On a fresh checkout, Atmos fetches that Terraform root module on first use. [Component sources](/cli/commands/terraform/source)
+- **Generate code.** A component's `generate` block can render files such as `locals.tf` from stack values before Terraform runs when `components.terraform.auto_generate_files` is enabled. [Generating files](/stacks/generate)
+- **Resolve declared secrets.** For an API key, declare its backend under `secrets.vars` and reference it with `!secret`. Atmos reads the value from the configured secret store or SOPS file using credentials available to the runner. [Secret references](/functions/yaml/secret)
+- **Read shared outputs from stores.** If the network stack has published its VPC ID to a configured store, an application stack can use `!store` to read that value for its plan. [Reading from stores](/functions/yaml/store)
+
+### Run project-specific checks
+
+- **Lifecycle hooks.** Attach a validation to `before.terraform.plan` to run it when a developer plans the component locally and when Atlantis plans it on a pull request. [Lifecycle hooks](/stacks/hooks)
+- **Atmos Automation Language.** When that validation needs logic, write it once in Starlark and call it from the hook. You can also expose a script as a custom Atmos command and invoke it from an Atlantis workflow step. [Atmos Automation](/scripting)
 
 ## References
 

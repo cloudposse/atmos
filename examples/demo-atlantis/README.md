@@ -38,7 +38,7 @@ Atlantis supplies `$PLANFILE`. Atmos reads the greeting and local backend from `
 
 ## Run with an Atlantis server
 
-Copy the contents of `examples/demo-atlantis/` into the root of a standalone Git repository. Atlantis looks for `atlantis.yaml` there. Install Atmos and Terraform on the Atlantis runner's `PATH` and configure the server to allow this repository's custom workflow and approval requirement. [Atlantis repository configuration](https://www.runatlantis.io/docs/repo-level-atlantis-yaml.html) · [Server-side repository configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
+Copy the contents of `examples/demo-atlantis/` into the root of a standalone Git repository. Atlantis looks for `atlantis.yaml` there. Put Atmos on the runner's `PATH`. The quickest way to run this example is to put Terraform on `PATH` too. If your project pins Terraform in `dependencies.tools`, Atmos can install it according to the project's toolchain policy. Configure the Atlantis server to allow this repository's custom workflow and approval requirement. [Atmos toolchain configuration](https://atmos.tools/cli/configuration/toolchain) · [Atlantis repository configuration](https://www.runatlantis.io/docs/repo-level-atlantis-yaml.html) · [Server-side repository configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
 From that root, generate the Atlantis configuration and commit it with the Atmos stack and component. The example's `.gitignore` excludes `atlantis.yaml`, so stage it explicitly:
 
