@@ -153,7 +153,13 @@ func stillNamesLockedFile(fl *flock.Flock, path string) (bool, error) {
 	}
 	// A missing path means the file was deleted while locked: not current, so retry.
 	current, statErr := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path, already opened by flock; only its identity is compared.
-	return statErr == nil && os.SameFile(held, current), nil
+	if errors.Is(statErr, os.ErrNotExist) {
+		return false, nil
+	}
+	if statErr != nil {
+		return false, statErr // os.Stat includes the operation and pathname.
+	}
+	return os.SameFile(held, current), nil
 }
 
 func acquireProcessLock(ctx context.Context, path string, shared bool) (func(), error) {

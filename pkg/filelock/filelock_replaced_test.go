@@ -103,3 +103,24 @@ func TestLockFailsWhenTheHeldFileCannotBeInspected(t *testing.T) {
 	require.True(t, locked, "the unconfirmed lock was released")
 	require.NoError(t, other.Unlock())
 }
+
+func TestLockReturnsPathInspectionError(t *testing.T) {
+	held := flock.New(filepath.Join(t.TempDir(), "held.lock"))
+	original := newFlock
+	t.Cleanup(func() { newFlock = original })
+	newFlock = func(string, ...flock.Option) *flock.Flock { return held }
+
+	// Supply a valid descriptor but a pathname that Stat cannot inspect on any OS.
+	const path = "invalid\x00path"
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := New(path).WithExclusive(ctx, func() error {
+		t.Fatal("callback ran after pathname inspection failed")
+		return nil
+	})
+	require.ErrorIs(t, err, ErrAcquire)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	require.Equal(t, path, pathErr.Path)
+	require.False(t, held.Locked())
+}
