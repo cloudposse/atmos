@@ -585,6 +585,11 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
+			// Runs before Cobra checks required flags, so an env value satisfies `required`.
+			if err := applyCustomFlagEnvironment(cmd, commandConfig); err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
 			preCustomCommand(cmd, args, parentCommand, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {

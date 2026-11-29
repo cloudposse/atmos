@@ -176,6 +176,10 @@ type CommandFlag struct {
 	// (for example, "use --stack instead"). A deprecated flag still works but is excluded from
 	// help output (maps to pflag's MarkDeprecated).
 	Deprecated string `yaml:"deprecated,omitempty" json:"deprecated,omitempty" mapstructure:"deprecated"`
+	// Env names an environment variable that supplies the flag's value when the command line does
+	// not set it: the command line wins, then a nonempty Env value, then Default. An Env value
+	// satisfies Required and is parsed and validated exactly like a command-line value.
+	Env string `yaml:"env,omitempty" json:"env,omitempty" mapstructure:"env"`
 }
 
 // EffectiveProvides returns Provides, falling back to the deprecated SemanticType field

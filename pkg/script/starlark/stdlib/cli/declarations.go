@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/script"
 	"github.com/cloudposse/atmos/pkg/script/starlark/internal/convert"
 )
 
@@ -18,6 +19,8 @@ var inputName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 type declaration struct {
 	argument *flags.PositionalArgSpec
 	flag     flags.Flag
+	// status is a flag's help and lifecycle state: hidden from help, or deprecated.
+	status script.FlagStatus
 }
 
 func (d *declaration) String() string {
@@ -69,6 +72,7 @@ func argument(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 type flagOptions struct {
 	name, kind, shorthand, description, env string
 	required                                bool
+	status                                  script.FlagStatus
 	value, choices                          starlark.Value
 }
 
@@ -77,7 +81,8 @@ func flag(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
 		"name", &o.name, "type?", &o.kind, "default?", &o.value,
 		"shorthand?", &o.shorthand, "description?", &o.description,
-		"required?", &o.required, "choices?", &o.choices, "env?", &o.env); err != nil {
+		"required?", &o.required, "choices?", &o.choices, "env?", &o.env,
+		"internal?", &o.status.Internal, "deprecated?", &o.status.Deprecated); err != nil {
 		return nil, err
 	}
 	if !inputName.MatchString(o.name) || strings.EqualFold(o.name, "help") {
@@ -93,7 +98,7 @@ func flag(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	if err != nil {
 		return nil, err
 	}
-	return &declaration{flag: native}, nil
+	return &declaration{flag: native, status: o.status}, nil
 }
 
 func validShorthand(short string) bool {

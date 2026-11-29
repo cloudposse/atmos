@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -15,7 +17,7 @@ import (
 // Compile-time sentinels for the schema fields these tests exercise.
 var (
 	_ = schema.Command{LongDescription: "", Examples: nil, Experimental: false, Deprecated: ""}
-	_ = schema.CommandFlag{Internal: false, Deprecated: ""}
+	_ = schema.CommandFlag{Internal: false, Deprecated: "", Env: ""}
 )
 
 // registerMetadataTestCommands registers the given custom commands on RootCmd and returns
@@ -144,4 +146,78 @@ func TestInvalidCustomCommandStub_KeepsMetadata(t *testing.T) {
 	assert.True(t, isExperimentalCommand(stub))
 	assert.True(t, isCustomCommand(stub), "the custom command annotation must survive")
 	assert.ErrorIs(t, stub.RunE(stub, nil), cause)
+}
+
+func TestCustomCommand_FlagEnvironment(t *testing.T) {
+	commands := []schema.Command{
+		{
+			Name:  "md-env",
+			Steps: schema.Tasks{{Type: "shell", Command: "true"}},
+			Flags: []schema.CommandFlag{
+				{Name: "stack", Required: true, Env: "MD_ENV_STACK"},
+				{Name: "dump", Type: "bool", Internal: true, Env: "MD_ENV_DUMP"},
+				{Name: "count", Type: "int", Default: 1, Env: "MD_ENV_COUNT"},
+				{Name: "region", Default: "east"},
+			},
+		},
+	}
+	envCmd := registerMetadataTestCommands(t, commands, "md-env")
+	config := &commands[0]
+
+	assert.Contains(t, envCmd.PersistentFlags().Lookup("stack").Usage, "[env: MD_ENV_STACK]", "help names the variable")
+	assert.NotContains(t, envCmd.PersistentFlags().Lookup("region").Usage, "[env:")
+
+	reset := func() {
+		resetCustomFlags(envCmd)
+	}
+
+	t.Run("env supplies unset flags and satisfies required", func(t *testing.T) {
+		reset()
+		t.Setenv("MD_ENV_STACK", "from-env")
+		t.Setenv("MD_ENV_DUMP", "true")
+		t.Setenv("MD_ENV_COUNT", "010")
+		require.NoError(t, envCmd.ParseFlags(nil))
+		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		require.NoError(t, envCmd.ValidateRequiredFlags(), "an env value satisfies required")
+
+		assert.Equal(t, "from-env", envCmd.Flag("stack").Value.String())
+		assert.Equal(t, "true", envCmd.Flag("dump").Value.String(), "an internal flag still reads its env value")
+		assert.Equal(t, "10", envCmd.Flag("count").Value.String(), "int env values are read as base 10")
+		assert.Equal(t, "east", envCmd.Flag("region").Value.String(), "a flag without env keeps its default")
+	})
+
+	t.Run("command line wins over env", func(t *testing.T) {
+		reset()
+		t.Setenv("MD_ENV_STACK", "from-env")
+		require.NoError(t, envCmd.ParseFlags([]string{"--stack", "from-cli"}))
+		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		assert.Equal(t, "from-cli", envCmd.Flag("stack").Value.String())
+	})
+
+	t.Run("empty env counts as unset", func(t *testing.T) {
+		reset()
+		t.Setenv("MD_ENV_STACK", "")
+		require.NoError(t, envCmd.ParseFlags(nil))
+		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		assert.False(t, envCmd.Flag("stack").Changed)
+		assert.Error(t, envCmd.ValidateRequiredFlags(), "a required flag with an empty env value is still missing")
+	})
+
+	t.Run("malformed env value is rejected", func(t *testing.T) {
+		reset()
+		t.Setenv("MD_ENV_STACK", "ok")
+		t.Setenv("MD_ENV_DUMP", "maybe")
+		require.NoError(t, envCmd.ParseFlags(nil))
+		err := applyCustomFlagEnvironment(envCmd, config)
+		require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue)
+		assert.Contains(t, err.Error(), "invalid value for flag")
+	})
+}
+
+// resetCustomFlags returns every flag of cmd to its default and unset state between subtests.
+func resetCustomFlags(cmd *cobra.Command) {
+	cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	})
 }

@@ -156,6 +156,10 @@ func scriptError(ctx context.Context, err error, projectRoot string) error {
 	if errors.As(err, &usage) {
 		return usage.Err
 	}
+	var refusal *script.HostRefusal
+	if errors.As(err, &refusal) {
+		return refusal.Err
+	}
 	cause := withContext(ctx, err)
 	recursion := isRecursionError(err)
 	if recursion && !errors.Is(err, errUtils.ErrStarlarkRecursionLimit) {

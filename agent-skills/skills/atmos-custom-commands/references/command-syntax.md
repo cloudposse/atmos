@@ -241,6 +241,7 @@ flags:
     values: []             # Optional: Allowed string values
     internal: boolean      # Optional: Hide from help and completion; flag still works (default: false)
     deprecated: string     # Optional: Deprecation message printed when the flag is used; hidden from help
+    env: string            # Optional: Env var read when the flag is not on the command line (CLI > env > default)
 ```
 
 ### Access in Templates

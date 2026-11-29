@@ -26,6 +26,8 @@ cli.flag(
     required = False,
     choices = [],
     env = "",
+    internal = False,
+    deprecated = "",
 )
 ```
 
@@ -79,6 +81,20 @@ cli.flag(
         default. Environment values parse exactly like command-line values: a `string_list` splits on commas with
         CSV quoting (`TAGS=a,b` is `["a", "b"]`) and an `int` accepts base-10 digits only. With `choices`, every
         list element is checked.
+    </dd>
+
+    <dt>`internal`</dt>
+    <dd>
+        (Optional) Defaults to `False`. Set it to `True` to leave the flag out of `--help`. The flag still works on the
+        command line and through its `env` binding, which suits debugging switches.
+    </dd>
+
+    <dt>`deprecated`</dt>
+    <dd>
+        (Optional) A message that marks the flag deprecated, such as `use --stack instead`. The flag still works, but
+        it is left out of `--help`, and using it prints `Flag --<name> has been deprecated, <message>` to standard
+        error. Marking a flag deprecated does not copy its value to the flag that replaces it, so read both in your
+        entry function, for example `flags["stack"] or flags["environment"]`.
     </dd>
 </dl>
 
@@ -142,7 +158,8 @@ cli.command(
 
 `--help` annotates each flag: `(required)` for a required flag, `(one of: dev, prod)` for `choices`, and
 `[env: DEPLOY_ENV]` for an `env` binding, for example
-`--environment string   (one of: dev, prod) [env: DEPLOY_ENV] (default "dev")`.
+`--environment string   (one of: dev, prod) [env: DEPLOY_ENV] (default "dev")`. Flags declared `internal` or
+`deprecated` are not listed.
 
 ## Related
 

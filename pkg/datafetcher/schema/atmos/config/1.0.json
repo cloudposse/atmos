@@ -4752,6 +4752,17 @@
             }
           ],
           "description": "Deprecated marks the flag deprecated. The value is the message shown when the flag is used\n(for example, \"use --stack instead\"). A deprecated flag still works but is excluded from\nhelp output (maps to pflag's MarkDeprecated)."
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Env names an environment variable that supplies the flag's value when the command line does\nnot set it: the command line wins, then a nonempty Env value, then Default. An Env value\nsatisfies Required and is parsed and validated exactly like a command-line value."
         }
       },
       "type": "object",

@@ -37,7 +37,13 @@ Custom commands now use the same help and lifecycle features as built-in command
 Flags get two matching fields, described in
 [Internal and Deprecated Flags](/cli/configuration/commands/flags#internal-and-deprecated-flags):
 `internal: true` hides a flag from help but keeps it working, and `deprecated` prints a message whenever the flag
-is used.
+is used. Flags can also read their value from an environment variable with
+[`env`](/cli/configuration/commands/flags#environment-variables). The command line still wins, and an `env` value
+satisfies `required`.
+
+Standalone scripts get the same features. [`cli.command`](/functions/automation/cli.command) accepts
+`long_description`, `examples`, `experimental`, and `deprecated`, and [`cli.flag`](/functions/automation/cli.flag)
+accepts `internal` and `deprecated` next to its existing `env` binding.
 
 ## How to Use It
 
@@ -91,6 +97,26 @@ Command "apply-component" is deprecated, use `atmos deploy` instead
 
 If your team wants to block experimental commands in CI, set `settings.experimental: disable`. Your own
 experimental commands then fail the same way the built-in ones do.
+
+A standalone script declares the same things in code:
+
+```python
+#!/usr/bin/env atmos
+def main(args, flags):
+    print("deploying", args["component"], "to", flags["stack"])
+
+cli.command(
+    run = main,
+    description = "Deploy a component to a stack",
+    examples = ["./deploy.star vpc --stack=plat-ue2-dev"],
+    experimental = True,
+    args = [cli.arg("component")],
+    flags = [
+        cli.flag("stack", shorthand = "s", env = "DEPLOY_STACK"),
+        cli.flag("dump", type = "bool", internal = True, env = "DEPLOY_DUMP"),
+    ],
+)
+```
 
 ## Get Involved
 

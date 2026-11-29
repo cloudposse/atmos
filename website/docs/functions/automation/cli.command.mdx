@@ -26,6 +26,10 @@ cli.command(
     args = [],
     flags = [],
     validate = None,
+    long_description = "",
+    examples = [],
+    experimental = False,
+    deprecated = "",
 )
 ```
 
@@ -47,6 +51,30 @@ cli.command(
 
     <dt>`description`</dt>
     <dd>(Optional) A short description shown in the help output.</dd>
+
+    <dt>`long_description`</dt>
+    <dd>(Optional) Longer help text shown at the top of `--help` in place of `description`.</dd>
+
+    <dt>`examples`</dt>
+    <dd>
+        (Optional) A list or tuple of strings, each a shell snippet shown in the `Examples` section of `--help`.
+        An example can span several lines and include `#` comment lines. Examples are separated by a blank line.
+    </dd>
+
+    <dt>`experimental`</dt>
+    <dd>
+        (Optional) Defaults to `False`. Set it to `True` to treat the program like an experimental Atmos command:
+        `--help` starts with `[EXPERIMENTAL]`, and [`settings.experimental`](/cli/configuration/settings/experimental)
+        decides what happens when the program runs. With the default `warn-daily`, Atmos shows an experimental notice
+        once a day. With `disable` or `error`, the program stops before `validate` or `run` is called, with an error
+        and no traceback, and exits with status 1. `--help` always works.
+    </dd>
+
+    <dt>`deprecated`</dt>
+    <dd>
+        (Optional) A message that marks the program deprecated, such as `use ./release.star instead`. The program
+        still runs, and Atmos prints `Command "<name>" is deprecated, <message>` before `validate` and `run`.
+    </dd>
 
     <dt>`args`</dt>
     <dd>
@@ -110,7 +138,8 @@ token as an Atmos option once it follows the script name. Atmos global flags, su
 - A `validate` callback that returns `False` is also a usage error and exits with status 2. A `validate` callback that
   calls `fail()` exits with status 1 and shows the reason you gave.
 - Help marks required flags `(required)`, lists choices as `(one of: dev, prod)`, and shows an environment binding as
-  `[env: DEPLOY_STAGE]`.
+  `[env: DEPLOY_STAGE]`. Flags declared `internal` or `deprecated` are left out of help.
+- Deprecation and experimental notices go to standard error, so the program's standard output stays pipeable.
 
 Top-level code in the script still runs before `cli.command`, and any code after it runs once `run` returns. A
 `--help` request ends the script at the `cli.command` call, so the code after it is skipped as well. Keep work with
@@ -183,6 +212,41 @@ output = cli.command(
     flags = [cli.flag("replicas", type = "int", default = 2)],
 )
 ```
+
+### Help text, examples, and lifecycle
+
+```python
+#!/usr/bin/env atmos
+def main(args, flags):
+    print("deploying {} to {}".format(args["component"], flags["stack"] or flags["environment"]))
+
+cli.command(
+    run = main,
+    name = "deploy",
+    description = "Deploy a component to a stack",
+    long_description = "Deploy a component to a stack.\n\nRuns a plan first, then applies it.",
+    examples = [
+        "# Deploy the VPC to dev\n./deploy.star vpc --stack=plat-ue2-dev",
+        "./deploy.star eks --stack=plat-ue2-prod",
+    ],
+    experimental = True,
+    args = [cli.arg("component")],
+    flags = [
+        cli.flag("stack", shorthand = "s"),
+        cli.flag("environment", deprecated = "use --stack instead"),
+    ],
+)
+```
+
+```shell
+$ ./deploy.star vpc --environment=plat-ue2-dev
+Flag --environment has been deprecated, use --stack instead
+deploying vpc to plat-ue2-dev
+```
+
+With the default `settings.experimental: warn-daily`, the first run of the day also prints an experimental notice.
+`./deploy.star --help` starts with `[EXPERIMENTAL]`, shows the long description and both examples, and lists only
+`--stack`.
 
 ## Related
 

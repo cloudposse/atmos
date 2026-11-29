@@ -23,9 +23,13 @@ import (
 // standaloneCommandParser adapts native flag definitions to a script-owned CLI.
 // Its command and registry are local: standalone programs do not register built-in
 // Atmos commands or inherit root flags, configuration, or Viper state.
-func standaloneCommandParser(file *script.File, stdout io.Writer) script.CommandParser {
+func standaloneCommandParser(file *script.File, stdout io.Writer, opts ...standaloneParserOption) script.CommandParser {
 	defer perf.Track(nil, "cmd.standaloneCommandParser")()
 
+	var options standaloneParserOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	argv := append([]string(nil), file.Args...)
 	filename := filepath.Base(file.Path)
 	if file.Stdin {
@@ -45,13 +49,23 @@ func standaloneCommandParser(file *script.File, stdout io.Writer) script.Command
 		if spec.Name == "" {
 			spec.Name = standalone.DefaultName(filename)
 		}
-		return parseStandaloneCommand(ctx, &spec, argv, stdout, invoked)
+		return parseStandaloneCommand(ctx, &spec, standaloneInvocation{argv: argv, stdout: stdout, invoked: invoked, options: options})
 	}
 }
 
-func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, argv []string, stdout io.Writer, invoked string) (script.CommandInput, error) {
+// standaloneInvocation is one run of a standalone program: its command-line words, its data stream,
+// the name the user invoked it by, and the parser options.
+type standaloneInvocation struct {
+	argv    []string
+	stdout  io.Writer
+	invoked string
+	options standaloneParserOptions
+}
+
+func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, run standaloneInvocation) (script.CommandInput, error) {
 	defer perf.Track(nil, "cmd.parseStandaloneCommand")()
 
+	argv, stdout, invoked := run.argv, run.stdout, run.invoked
 	builder := flags.NewPositionalArgsBuilder()
 	for _, arg := range spec.Args {
 		builder.AddArg(arg)
@@ -63,6 +77,7 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, argv 
 		// so Cobra's native help includes usage and flags.
 		Run: func(_ *cobra.Command, _ []string) {},
 	}
+	applyStandaloneCommandMetadata(cmd, spec)
 	cmd.SetContext(ctx)
 	cmd.SetOut(stdout)
 	cmd.SetErr(stdout)
@@ -74,6 +89,9 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, argv 
 	useDecimalIntegers(cmd, spec.Flags)
 	standalone.AnnotateFlags(cmd.Flags(), spec.Flags)
 	standalone.DescribeArguments(cmd, spec.Args)
+	if err := markStandaloneFlags(cmd, spec.FlagStatus); err != nil {
+		return script.CommandInput{}, err
+	}
 	if err := cmd.ParseFlags(argv); err != nil {
 		return script.CommandInput{}, standalone.NewUsageError(cmd, invoked, err)
 	}
@@ -84,6 +102,9 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, argv 
 	input, err := collectStandaloneInput(cmd, parser, spec, argv)
 	if err != nil {
 		return script.CommandInput{}, standalone.NewUsageError(cmd, invoked, err)
+	}
+	if err := startStandaloneRun(cmd, spec, invoked, run.options); err != nil {
+		return script.CommandInput{}, err
 	}
 	// A validate callback may reject input the parser accepted; present that like any usage error.
 	input.Usage = func(cause error) error { return standalone.NewUsageError(cmd, invoked, cause) }
