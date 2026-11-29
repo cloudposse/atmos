@@ -118,7 +118,7 @@ func prepareOutputPermissions(file *os.File, path string, mode os.FileMode) erro
 	if err != nil || !os.SameFile(opened, named) {
 		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s was replaced while it was opened", path)
 	}
-	if err := file.Chmod(mode | ownerWrite); err != nil {
+	if err := chmodOpened(file, path, mode|ownerWrite); err != nil {
 		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s: cannot set its permissions: %s", path, err)
 	}
 	return nil

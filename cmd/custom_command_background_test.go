@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +41,8 @@ func TestCustomCommandRejectsWorkflowOnlyStepFields(t *testing.T) {
 			first := schema.Task{Name: "first", Type: "shell", Command: `echo ran > "$MARKER"`, Env: map[string]string{"MARKER": marker}}
 			err := runCustomCommandSteps(t, schema.Tasks{first, tc.step})
 			require.ErrorIs(t, err, errUtils.ErrCustomCommandStepUnsupported)
-			formatted := errUtils.Format(err, errUtils.DefaultFormatterConfig())
+			// CI runners advertise color and the formatter wraps lines, so compare plain, single-spaced text.
+			formatted := strings.Join(strings.Fields(ansi.Strip(errUtils.Format(err, errUtils.DefaultFormatterConfig()))), " ")
 			assert.Contains(t, formatted, "step server sets "+tc.field)
 			assert.Contains(t, formatted, "supported in workflows")
 			assert.NoFileExists(t, marker, "no step runs when validation fails")

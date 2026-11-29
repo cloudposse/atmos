@@ -1,8 +1,10 @@
 package workflow
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,7 +36,8 @@ func TestValidateCustomCommandSteps(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, errUtils.ErrCustomCommandStepUnsupported)
-			formatted := errUtils.Format(err, errUtils.DefaultFormatterConfig())
+			// CI runners advertise color and the formatter wraps lines, so compare plain, single-spaced text.
+			formatted := strings.Join(strings.Fields(ansi.Strip(errUtils.Format(err, errUtils.DefaultFormatterConfig()))), " ")
 			assert.Contains(t, formatted, "step "+tt.wantStep+" sets "+tt.wantField)
 			assert.Contains(t, formatted, "deploy")
 			assert.Contains(t, formatted, "supported in workflows")
