@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +49,8 @@ type Client struct {
 	originalConfig []byte // Original ~/.codex/config.toml content for restore.
 	configBackedUp bool   // True if original config was backed up.
 	configRestored bool   // True once restored; the next call must write it again.
+	restorePending bool   // The backup is authoritative: the file on disk still needs restoring.
+	backupFailed   bool   // The original could not be read, so restore must leave the file alone.
 }
 
 // NewClient creates a new Codex CLI client from Atmos configuration.
@@ -307,11 +311,8 @@ func codexConfigPath() string {
 func (c *Client) writeMCPToGlobalConfig() error {
 	configPath := codexConfigPath()
 
-	// Backup existing config.
-	c.originalConfig, c.configBackedUp, c.configRestored = nil, false, false
-	if data, err := os.ReadFile(configPath); err == nil {
-		c.originalConfig = data
-		c.configBackedUp = true
+	if err := c.backupGlobalConfig(configPath); err != nil {
+		return err
 	}
 
 	// Generate TOML content with MCP servers.
@@ -337,8 +338,31 @@ func (c *Client) writeMCPToGlobalConfig() error {
 		return fmt.Errorf("%w: mkdir %s: %w", errUtils.ErrMCPConfigWriteFailed, configDir, err)
 	}
 
+	c.restorePending = true
 	if err := os.WriteFile(configPath, buf.Bytes(), configFilePerms); err != nil {
+		// Undo a partial write; the install stays pending for the next call.
+		c.restoreGlobalConfig()
 		return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPConfigWriteFailed, configPath, err)
+	}
+	c.configRestored = false
+	return nil
+}
+
+// backupGlobalConfig records the original config. While a restore is still pending
+// the held backup is kept, because the file on disk is not the original.
+func (c *Client) backupGlobalConfig(configPath string) error {
+	if c.restorePending {
+		return nil
+	}
+	c.originalConfig, c.configBackedUp, c.backupFailed = nil, false, false
+	data, err := os.ReadFile(configPath)
+	switch {
+	case err == nil:
+		c.originalConfig = data
+		c.configBackedUp = true
+	case !errors.Is(err, fs.ErrNotExist):
+		c.backupFailed = true
+		return fmt.Errorf("%w: read %s: %w", errUtils.ErrMCPConfigWriteFailed, configPath, err)
 	}
 	return nil
 }
@@ -346,17 +370,23 @@ func (c *Client) writeMCPToGlobalConfig() error {
 // restoreGlobalConfig restores the original ~/.codex/config.toml content.
 func (c *Client) restoreGlobalConfig() {
 	c.configRestored = true
+	if c.backupFailed {
+		return
+	}
 	configPath := codexConfigPath()
 	if c.configBackedUp {
 		if err := os.WriteFile(configPath, c.originalConfig, configFilePerms); err != nil {
 			log.Debug("Failed to restore codex config", "path", configPath, "error", err)
+			return
 		}
 	} else {
 		// No original config existed — remove the file we created.
 		if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
 			log.Debug("Failed to remove codex config", "path", configPath, "error", err)
+			return
 		}
 	}
+	c.restorePending = false
 }
 
 type codexEvent struct {

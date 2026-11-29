@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +52,8 @@ type Client struct {
 	originalConfig []byte // Original mcp-config.json content for restore.
 	configBackedUp bool   // True if original config was backed up.
 	configRestored bool   // True once restored; the next call must write it again.
+	restorePending bool   // The backup is authoritative: the file on disk still needs restoring.
+	backupFailed   bool   // The original could not be read, so restore must leave the file alone.
 }
 
 // NewClient creates a new Copilot CLI client from Atmos configuration.
@@ -257,17 +261,16 @@ func copilotMCPConfigPath() string {
 func (c *Client) writeMCPConfig() error {
 	configPath := copilotMCPConfigPath()
 
-	// Backup existing config.
-	c.originalConfig, c.configBackedUp, c.configRestored = nil, false, false
+	if err := c.backupMCPConfig(configPath); err != nil {
+		return err
+	}
 	servers := map[string]json.RawMessage{}
-	if data, err := os.ReadFile(configPath); err == nil {
-		c.originalConfig = data
-		c.configBackedUp = true
+	if c.configBackedUp {
 		// Preserve existing non-Atmos servers.
 		var existing struct {
 			MCPServers map[string]json.RawMessage `json:"mcpServers"`
 		}
-		if unmarshalErr := json.Unmarshal(data, &existing); unmarshalErr == nil {
+		if unmarshalErr := json.Unmarshal(c.originalConfig, &existing); unmarshalErr == nil {
 			for name, srv := range existing.MCPServers {
 				servers[name] = srv
 			}
@@ -303,8 +306,31 @@ func (c *Client) writeMCPConfig() error {
 		return fmt.Errorf("%w: mkdir %s: %w", errUtils.ErrMCPConfigWriteFailed, configDir, err)
 	}
 
+	c.restorePending = true
 	if err := os.WriteFile(configPath, append(out, '\n'), configFilePerms); err != nil {
+		// Undo a partial write; the install stays pending for the next call.
+		c.restoreMCPConfig()
 		return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPConfigWriteFailed, configPath, err)
+	}
+	c.configRestored = false
+	return nil
+}
+
+// backupMCPConfig records the original config. While a restore is still pending
+// the held backup is kept, because the file on disk is not the original.
+func (c *Client) backupMCPConfig(configPath string) error {
+	if c.restorePending {
+		return nil
+	}
+	c.originalConfig, c.configBackedUp, c.backupFailed = nil, false, false
+	data, err := os.ReadFile(configPath)
+	switch {
+	case err == nil:
+		c.originalConfig = data
+		c.configBackedUp = true
+	case !errors.Is(err, fs.ErrNotExist):
+		c.backupFailed = true
+		return fmt.Errorf("%w: read %s: %w", errUtils.ErrMCPConfigWriteFailed, configPath, err)
 	}
 	return nil
 }
@@ -312,15 +338,21 @@ func (c *Client) writeMCPConfig() error {
 // restoreMCPConfig restores the original mcp-config.json content.
 func (c *Client) restoreMCPConfig() {
 	c.configRestored = true
+	if c.backupFailed {
+		return
+	}
 	configPath := copilotMCPConfigPath()
 	if c.configBackedUp {
 		if err := os.WriteFile(configPath, c.originalConfig, configFilePerms); err != nil {
 			log.Debug("Failed to restore copilot MCP config", "path", configPath, "error", err)
+			return
 		}
 	} else {
 		// No original config existed — remove the file we created.
 		if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
 			log.Debug("Failed to remove copilot MCP config", "path", configPath, "error", err)
+			return
 		}
 	}
+	c.restorePending = false
 }

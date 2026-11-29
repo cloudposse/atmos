@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +15,37 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
+
+const (
+	fakeCLIConfigEnv = "_ATMOS_TEST_FAKE_CLI_CONFIG"
+	fakeCLISeenEnv   = "_ATMOS_TEST_FAKE_CLI_SEEN"
+)
+
+// TestMain lets the test binary stand in for the provider CLI: it records whether
+// the MCP config was on disk while it ran.
+func TestMain(m *testing.M) {
+	if configPath := os.Getenv(fakeCLIConfigEnv); configPath != "" {
+		os.Exit(runFakeCLI(configPath, os.Getenv(fakeCLISeenEnv)))
+	}
+	os.Exit(m.Run())
+}
+
+func runFakeCLI(configPath, seenPath string) int {
+	state := "missing\n"
+	if data, err := os.ReadFile(configPath); err == nil && strings.Contains(string(data), "aws-docs") {
+		state = "present\n"
+	}
+	seen, err := os.OpenFile(seenPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer seen.Close()
+	if _, err := seen.WriteString(state); err != nil {
+		return 1
+	}
+	fmt.Println("ok")
+	return 0
+}
 
 func TestNewClient_Disabled(t *testing.T) {
 	atmosConfig := &schema.AtmosConfiguration{
@@ -285,16 +316,14 @@ func TestRestoreMCPConfig_NoBackupRemovesFile(t *testing.T) {
 // formatMessages tests are in pkg/ai/agent/base/messages_tools_test.go (FormatMessagesAsPrompt).
 
 func TestSendMessage_MCPConfigPresentOnEveryCall(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell script as the fake CLI")
-	}
 	home := t.TempDir()
 	t.Setenv(CopilotHomeEnvVar, home)
 	configPath := filepath.Join(home, "mcp-config.json")
 	seen := filepath.Join(t.TempDir(), "seen")
-	binary := filepath.Join(t.TempDir(), "fake-cli")
-	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\nif grep -q aws-docs '%s' 2>/dev/null; then echo present >>'%s'; else echo missing >>'%s'; fi\necho 'ok'\n", configPath, seen, seen)
-	require.NoError(t, os.WriteFile(binary, []byte(script), 0o700))
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(fakeCLIConfigEnv, configPath)
+	t.Setenv(fakeCLISeenEnv, seen)
 
 	client, err := NewClient(&schema.AtmosConfiguration{
 		AI: schema.AISettings{
@@ -317,4 +346,67 @@ func TestSendMessage_MCPConfigPresentOnEveryCall(t *testing.T) {
 	got, err := os.ReadFile(seen)
 	require.NoError(t, err)
 	assert.Equal(t, "present\npresent\n", string(got))
+}
+
+// newFailureClient returns a client with one MCP server, its config path, and the
+// call that installs the config.
+func newFailureClient(t *testing.T) (*Client, string, func() error) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv(CopilotHomeEnvVar, home)
+	path := copilotMCPConfigPath()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	client := &Client{mcpServers: map[string]schema.MCPServerConfig{"aws-docs": {Command: "uvx"}}}
+	write := func() error {
+		return client.writeMCPConfig()
+	}
+	return client, path, write
+}
+
+// blockPath replaces path with a non-empty directory, which can be neither read,
+// overwritten nor removed on any platform.
+func blockPath(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "child"), 0o700))
+}
+
+func TestMCPConfig_FailedRestoreKeepsOriginalBackup(t *testing.T) {
+	client, path, write := newFailureClient(t)
+	original := "{\"mcpServers\":{}}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	require.NoError(t, write())
+	blockPath(t, path)
+	client.restoreMCPConfig()
+
+	require.NoError(t, os.RemoveAll(path))
+	require.NoError(t, write())
+	client.restoreMCPConfig()
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(got))
+}
+
+func TestMCPConfig_ReadErrorLeavesPathAlone(t *testing.T) {
+	client, path, write := newFailureClient(t)
+	// An empty directory fails to read with an error other than not-found.
+	require.NoError(t, os.Mkdir(path, 0o700))
+
+	require.ErrorIs(t, write(), errUtils.ErrMCPConfigWriteFailed)
+	client.restoreMCPConfig()
+
+	assert.DirExists(t, path)
+}
+
+func TestMCPConfig_FailedReinstallStaysPending(t *testing.T) {
+	client, path, write := newFailureClient(t)
+	require.NoError(t, write())
+	client.restoreMCPConfig()
+
+	blockPath(t, path)
+	require.Error(t, write())
+
+	assert.True(t, client.configRestored, "the next call must try to install the config again")
 }
