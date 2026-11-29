@@ -866,3 +866,40 @@ func TestConvertGeminiItemSchema_Nested(t *testing.T) {
 	assert.Equal(t, []string{"a"}, schema.Items.Properties["mode"].Enum)
 	assert.Equal(t, genai.TypeString, convertGeminiItemSchema(nil).Type)
 }
+
+func TestConvertToolsToGeminiFormat_UntypedArrayItems(t *testing.T) {
+	tests := map[string]map[string]interface{}{
+		"unconstrained":           {},
+		"untyped with anyOf":      {"anyOf": []interface{}{map[string]interface{}{"type": "number"}}},
+		"nested array":            {"type": "array"},
+		"untyped object property": {"type": "object", "properties": map[string]interface{}{"value": map[string]interface{}{}}},
+	}
+
+	for name, items := range tests {
+		t.Run(name, func(t *testing.T) {
+			result := convertToolsToGeminiFormat([]tools.Tool{
+				&mockTool{
+					name: "array_tool",
+					parameters: []tools.Parameter{
+						{Name: "values", Type: tools.ParamTypeArray, Items: items, Required: true},
+					},
+				},
+			})
+
+			require.Len(t, result, 1)
+			require.Len(t, result[0].FunctionDeclarations, 1)
+			decl := result[0].FunctionDeclarations[0]
+			assert.Nil(t, decl.Parameters)
+
+			schema, ok := decl.ParametersJsonSchema.(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, "object", schema["type"])
+			assert.Equal(t, []string{"values"}, schema["required"])
+			properties, ok := schema["properties"].(map[string]interface{})
+			require.True(t, ok)
+			values, ok := properties["values"].(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, items, values["items"])
+		})
+	}
+}
