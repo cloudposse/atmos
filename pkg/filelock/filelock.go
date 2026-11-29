@@ -19,7 +19,10 @@ import (
 // was cancelled or its deadline elapsed.
 var ErrAcquire = errors.New("file lock acquisition failed")
 
-const retryDelay = 10 * time.Millisecond
+const (
+	retryDelay         = 10 * time.Millisecond
+	acquireErrorFormat = "%w: %w"
+)
 
 // newFlock opens the OS lock for a path. Tests replace it to hand back a lock whose file
 // was swapped out between open and lock, a race too narrow to reproduce on demand.
@@ -91,7 +94,7 @@ func (l *Lock) WithShared(ctx context.Context, fn func() error) error {
 func (l *Lock) with(ctx context.Context, shared bool, fn func() error) error {
 	releaseProcess, processErr := acquireProcessLock(ctx, l.path, shared)
 	if processErr != nil {
-		return fmt.Errorf("%w: %w", ErrAcquire, processErr)
+		return fmt.Errorf(acquireErrorFormat, ErrAcquire, processErr)
 	}
 	defer releaseProcess()
 
@@ -120,7 +123,7 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 			locked, err = fl.TryLockContext(ctx, retryDelay)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrAcquire, err)
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
 		}
 		if !locked {
 			return nil, fmt.Errorf("%w: %s", ErrAcquire, path)
@@ -128,14 +131,14 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 		current, err := stillNamesLockedFile(fl, path)
 		if err != nil {
 			_ = fl.Unlock()
-			return nil, fmt.Errorf("%w: %w", ErrAcquire, err)
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
 		}
 		if current {
 			return fl, nil
 		}
 		_ = fl.Unlock()
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%w: %w", ErrAcquire, ctx.Err())
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, ctx.Err())
 		}
 	}
 }
