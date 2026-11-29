@@ -521,3 +521,55 @@ func TestPortBindings_HostInterface(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []container.PortBinding{{Bind: "127.0.0.1", ContainerPort: 4566, Protocol: "tcp"}}, ports)
 }
+
+// Compile-time guard: the emulator `container` block reuses these run-step fields.
+var _ = schema.ContainerRunStep{RunArgs: []string{"--cpus", "2"}, User: "1000:1000"}
+
+func TestManager_namedConfig_AppliesContainerRunArgsAndUser(t *testing.T) {
+	m := newManagerWithRuntime(nil)
+	userArgs := []string{"--cpus", "2", "--memory", "4g"}
+	spec := &Spec{
+		Driver:    rootlessTestDriverName,
+		Container: &schema.ContainerRunStep{RunArgs: userArgs, User: "1000:1000"},
+	}
+
+	// Rootful: the driver adds no run-args, so the user's arguments are the whole set.
+	rootful, err := m.namedConfig(spec, "dev", "k8s", nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, userArgs, rootful.RunArgs)
+	assert.Equal(t, "1000:1000", rootful.User)
+	assert.Equal(t, []string{"server"}, rootful.Command)
+
+	// Rootless: the driver's run-args come first and the user's follow them.
+	rootless, err := m.namedConfig(spec, "dev", "k8s", nil, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"--entrypoint", "/rootless.sh", "--cpus", "2", "--memory", "4g"}, rootless.RunArgs)
+	assert.Equal(t, "1000:1000", rootless.User)
+
+	// The spec and the driver's slice are not aliased by the merged result.
+	rootless.RunArgs[0] = "mutated"
+	rootless.RunArgs[2] = "mutated"
+	assert.Equal(t, []string{"--cpus", "2", "--memory", "4g"}, spec.Container.RunArgs)
+	again, err := m.namedConfig(spec, "dev", "k8s", nil, true)
+	require.NoError(t, err)
+	assert.Equal(t, "--entrypoint", again.RunArgs[0])
+}
+
+func TestManager_namedConfig_NoContainerRunArgs(t *testing.T) {
+	m := newManagerWithRuntime(nil)
+
+	// No `container` block and an empty one both leave the driver's run-args untouched.
+	for _, spec := range []*Spec{
+		{Driver: rootlessTestDriverName},
+		{Driver: rootlessTestDriverName, Container: &schema.ContainerRunStep{}},
+	} {
+		rootful, err := m.namedConfig(spec, "dev", "k8s", nil, false)
+		require.NoError(t, err)
+		assert.Nil(t, rootful.RunArgs)
+		assert.Empty(t, rootful.User)
+
+		rootless, err := m.namedConfig(spec, "dev", "k8s", nil, true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"--entrypoint", "/rootless.sh"}, rootless.RunArgs)
+	}
+}

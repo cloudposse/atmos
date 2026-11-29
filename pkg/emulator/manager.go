@@ -264,10 +264,14 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
-	runArgs, command, err := m.resolveRootlessRun(spec, command, rootless)
+	driverRunArgs, command, err := m.resolveRootlessRun(spec, command, rootless)
 	if err != nil {
 		return nil, err
 	}
+	// The user's `container.run_args` (e.g. `--cpus`, `--memory`) apply under every
+	// runtime. They follow the driver's rootless run-args, so the driver's
+	// arguments keep their position and the user's are never dropped.
+	runArgs := mergeRunArgs(driverRunArgs, specContainerRunArgs(spec))
 	// Assemble the user's explicit mounts plus the auto-injected persistence bind
 	// mount (host XDG cache dir -> driver data dir) so emulator state survives
 	// `down`/`up` unless the instance is ephemeral.
@@ -296,6 +300,7 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 		Component:        name,
 		Image:            image,
 		Command:          command,
+		User:             specContainerUser(spec),
 		RunArgs:          runArgs,
 		Ports:            bindings,
 		Env:              mergeEnv(defaultEnv, specContainerEnv(spec), env),
@@ -315,6 +320,33 @@ func specContainerEnv(spec *Spec) map[string]string {
 		return nil
 	}
 	return spec.Container.Env
+}
+
+// specContainerRunArgs returns the extra runtime arguments from `container.run_args`.
+func specContainerRunArgs(spec *Spec) []string {
+	if spec == nil || spec.Container == nil {
+		return nil
+	}
+	return spec.Container.RunArgs
+}
+
+// specContainerUser returns the user from `container.user`.
+func specContainerUser(spec *Spec) string {
+	if spec == nil || spec.Container == nil {
+		return ""
+	}
+	return spec.Container.User
+}
+
+// mergeRunArgs returns the driver's run-args followed by the user's, in a new
+// slice so neither input is aliased. It returns nil when both are empty.
+func mergeRunArgs(driverArgs, userArgs []string) []string {
+	if len(driverArgs) == 0 && len(userArgs) == 0 {
+		return nil
+	}
+	merged := make([]string, 0, len(driverArgs))
+	merged = append(merged, driverArgs...)
+	return append(merged, userArgs...)
 }
 
 // attachSharedNetwork best-effort joins the emulator container to the per-stack
