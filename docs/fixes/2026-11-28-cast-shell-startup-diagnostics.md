@@ -12,7 +12,7 @@ A macOS acceptance test started a shell that printed a diagnostic and exited wit
 
 ## Changes
 
-On a failed terminal write, the recorder gives the output reader time to drain and the shell time to exit. If the shell keeps running, cleanup still kills and reaps it after a bounded wait.
+On a failed terminal write, the recorder gives the output reader time to drain and the shell time to exit. It quotes the last two non-empty lines so earlier commands cannot hide the final diagnostic. If the shell keeps running, cleanup still kills and reaps it after a bounded wait.
 
 ## Validation
 

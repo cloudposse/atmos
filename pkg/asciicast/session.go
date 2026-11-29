@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -597,7 +598,7 @@ func finishFailedSessionAction(ctx context.Context, state *sessionState, proc *s
 		case <-state.done:
 			waitErr := waitForSessionProcess(proc, defaultProcessExitMaxWait)
 			if !errors.Is(waitErr, errSessionProcessWaitTimeout) {
-				return errors.Join(ctx.Err(), sessionShellExitError(state, shell, waitErr))
+				return errors.Join(ctx.Err(), sessionShellExitError(state, shell, waitErr, lastOutputLines))
 			}
 		case <-drainCtx.Done():
 		}
@@ -614,7 +615,7 @@ func finishSessionWithDiagnostics(ctx context.Context, proc *sessionProcess, sta
 	state.setDiscard(true)
 	err := finishSession(ctx, proc, state.done)
 	if err != nil && ctx.Err() == nil {
-		return sessionShellExitError(state, shell, err)
+		return sessionShellExitError(state, shell, err, firstOutputLines)
 	}
 	return err
 }
@@ -628,23 +629,36 @@ func sessionShellExitedError(state *sessionState, proc *sessionProcess, configur
 	default:
 		return nil
 	}
-	return sessionShellExitError(state, configuredShell, waitForSessionProcess(proc, defaultProcessExitMaxWait))
+	return sessionShellExitError(state, configuredShell, waitForSessionProcess(proc, defaultProcessExitMaxWait), firstOutputLines)
 }
 
-func sessionShellExitError(state *sessionState, configuredShell string, waitErr error) error {
+func sessionShellExitError(state *sessionState, configuredShell string, waitErr error, position outputPosition) error {
 	state.mu.Lock()
 	output := ansi.Strip(state.output.String())
 	state.mu.Unlock()
+	excerpt := shellOutputExcerpt(output, position)
 	if waitErr == nil {
-		return fmt.Errorf("%w: %q (exited): %s", errUtils.ErrCastSessionShellExited, sessionShell(configuredShell), firstOutputLines(output))
+		return fmt.Errorf("%w: %q (exited): %s", errUtils.ErrCastSessionShellExited, sessionShell(configuredShell), excerpt)
 	}
-	return fmt.Errorf("%w: %q (%w): %s", errUtils.ErrCastSessionShellExited, sessionShell(configuredShell), waitErr, firstOutputLines(output))
+	return fmt.Errorf("%w: %q (%w): %s", errUtils.ErrCastSessionShellExited, sessionShell(configuredShell), waitErr, excerpt)
 }
 
-// firstOutputLines returns up to shellExitOutputLines non-empty lines of output joined with "; ", or "no output".
-func firstOutputLines(output string) string {
+type outputPosition int
+
+const (
+	firstOutputLines outputPosition = iota
+	lastOutputLines
+)
+
+// shellOutputExcerpt returns the first or last non-empty lines in their original order.
+func shellOutputExcerpt(output string, position outputPosition) string {
+	raw := strings.Split(strings.ReplaceAll(output, "\r", ""), "\n")
+	scan := slices.All(raw)
+	if position == lastOutputLines {
+		scan = slices.Backward(raw)
+	}
 	var lines []string
-	for _, line := range strings.Split(strings.ReplaceAll(output, "\r", ""), "\n") {
+	for _, line := range scan {
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
@@ -654,6 +668,9 @@ func firstOutputLines(output string) string {
 	}
 	if len(lines) == 0 {
 		return "no output"
+	}
+	if position == lastOutputLines {
+		slices.Reverse(lines)
 	}
 	return strings.Join(lines, "; ")
 }

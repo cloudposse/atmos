@@ -302,9 +302,11 @@ func TestMarkPromptEscapes(t *testing.T) {
 	})
 }
 
-func TestFirstOutputLines(t *testing.T) {
-	assert.Equal(t, "no output", firstOutputLines("\r\n  \n"))
-	assert.Equal(t, "sh: --x: invalid option; Usage: sh", firstOutputLines("\r\nsh: --x: invalid option\r\nUsage: sh\r\nmore\r\n"))
+func TestShellOutputExcerpt(t *testing.T) {
+	const output = "\r\nsh: --x: invalid option\r\nUsage: sh\r\n \r\nmore\r\n"
+	assert.Equal(t, "no output", shellOutputExcerpt("\r\n  \n", firstOutputLines))
+	assert.Equal(t, "sh: --x: invalid option; Usage: sh", shellOutputExcerpt(output, firstOutputLines))
+	assert.Equal(t, "Usage: sh; more", shellOutputExcerpt(output, lastOutputLines))
 }
 
 // TestRunSessionReportsShellThatExitsAtStartup verifies a shell that exits
@@ -335,6 +337,7 @@ func TestFailedInputWaitsForShellDiagnostics(t *testing.T) {
 				require.NoError(t, reader.Close())
 				t.Cleanup(func() { _ = writer.Close() })
 				state := newWaitTestState()
+				appendSessionOutput(state, "ready\r\nprevious command\r\ncommand succeeded\r\n")
 				actionErr := runAction(t.Context(), &syncWriter{w: writer}, state, &action, &SessionOptions{})
 				require.ErrorIs(t, actionErr, io.ErrClosedPipe)
 
@@ -345,13 +348,14 @@ func TestFailedInputWaitsForShellDiagnostics(t *testing.T) {
 				}
 				go func() {
 					time.Sleep(time.Millisecond)
-					appendSessionOutput(state, "bad shell option\r\n")
+					appendSessionOutput(state, "failed to start tool\r\n\x1b[31mbad shell option\x1b[0m\r\n\r\n")
 					state.finishRead(io.EOF)
 				}()
 				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", actionErr)
 				require.ErrorIs(t, err, errUtils.ErrCastSessionShellExited)
 				require.ErrorIs(t, err, exitErr)
-				require.ErrorContains(t, err, "bad shell option")
+				require.ErrorContains(t, err, "failed to start tool; bad shell option")
+				require.NotContains(t, err.Error(), "command succeeded")
 			})
 		})
 	}
