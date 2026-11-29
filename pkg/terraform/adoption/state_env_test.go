@@ -70,6 +70,8 @@ func TestRegisteredStateDataDirPrecedence(t *testing.T) {
 		{"terraform overrides win over stack overrides", "overrides: {env: {TF_DATA_DIR: global-cache}}\nterraform: {overrides: {env: {TF_DATA_DIR: terraform-cache}}}\n" + owner, "terraform-cache", config},
 		{"component env", scoped + owner + "      env: {TF_DATA_DIR: component-cache}\n", "component-cache", config},
 		{"component overrides", owner + "      env: {TF_DATA_DIR: !env NEVER_READ}\n      overrides: {env: {TF_DATA_DIR: overrides-cache}}\n", "overrides-cache", config},
+		{"unrelated stack overrides preserve component overrides", "overrides: {vars: {stage: dev}}\n" + owner + "      overrides: {env: {TF_DATA_DIR: overrides-cache}}\n", "overrides-cache", config},
+		{"stack overrides replace component overrides", "overrides: {env: {TF_DATA_DIR: global-cache}}\n" + owner + "      overrides: {env: {TF_DATA_DIR: overrides-cache}}\n", "global-cache", config},
 		{"empty component value clears ambient", scoped + owner + "      env: {TF_DATA_DIR: ''}\n", ".terraform", config},
 		{"unset component key", scoped + owner + "      env: {TF_DATA_DIR: !unset ''}\n", "config-cache", config},
 		{"unset env section", scoped + owner + "      env: !unset\n", filepath.Base(absolute), nil},

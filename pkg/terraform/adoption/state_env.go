@@ -109,15 +109,12 @@ func (i *stateInventory) collectDataDirs(manifest *adoptionManifest) {
 
 func (i *stateInventory) dataDir(name string) dataDirSetting {
 	component := i.componentDirs[name]
-	if i.hasOverrides {
-		// Import-scope overrides are copied onto components while walking the import
-		// graph. A flattened inventory cannot attribute a sibling's overrides.
-		if i.hasImports && (i.overrideDir.tag != "" || component.override.tag != "") {
-			return dataDirSetting{tag: unknownDataDir}
-		}
-		component.override = i.overrideDir
+	// Import-scope overrides are copied onto components while walking the import
+	// graph. A flattened inventory cannot attribute a sibling's overrides.
+	if i.hasOverrides && i.hasImports && (i.overrideDir.tag != "" || component.override.tag != "") {
+		return dataDirSetting{tag: unknownDataDir}
 	}
-	return cmp.Or(component.override, component.env, i.terraformDir, i.globalDir)
+	return cmp.Or(i.overrideDir, component.override, component.env, i.terraformDir, i.globalDir)
 }
 
 func effectiveDataDir(dir string, config *schema.AtmosConfiguration, setting dataDirSetting) (string, error) {
