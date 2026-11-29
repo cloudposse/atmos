@@ -1,22 +1,22 @@
-# Fix: Generate a runnable Atlantis demo project
+# Fix: Run Atmos from the Atlantis demo workflow
 
 **Date:** 2026-11-28
 
 ## Summary
 
-Running `atmos atlantis build-all` in `examples/demo-atlantis` now generates one project named `demo-hello` and both files its Terraform workflow consumes.
+Running `atmos atlantis build-all` generates one Atlantis project named `demo-hello`. Its workflow runs Atmos to plan and apply component `hello` in stack `demo`.
 
 ## Context
 
-The demo's stack manifest was empty, so the generated configuration contained `projects: []`. The project template omitted the workflow name and put its approval requirement under `autoplan`. The workflow and the generator also used different varfile names. On Windows, generated project directories contained backslashes.
+The demo's stack manifest was empty, so the generated configuration contained `projects: []`. Its template omitted the workflow binding and put the approval requirement under `autoplan`. The direct Terraform workflow also expected generated inputs with different filenames. On Windows, the generator used backslashes for the component path.
 
 ## Changes
 
-The demo now binds the `hello` component to the `demo` stack. The generated workflow uses the local backend and JSON varfile for that project and saves its plan to Atlantis's `$PLANFILE` for approval and apply. The generator uses forward slashes in the repository path, and the demo recording shows the resulting project.
+The project runs at the repository root so Atmos can discover its configuration. Atmos reads the stack variables and local backend, selects workspace `default`, and writes Atlantis's requested planfile. After approval, Atlantis passes that file to `atmos terraform apply`. Autoplan watches the component, stack and configuration files using repository-relative paths. The guide and terminal recording show the generated workflow.
 
 ## Validation
 
-Reproduced the empty project list on the base revision. Ran the generator tests and the demo cast validator. The CLI test generated all three files, ran Terraform with local state, changed the varfile after planning, and verified that applying the saved plan still produced `Hello from Atlantis (demo)`.
+Reproduced the empty project list with the previous example. Generated the revised project with a second stack present and checked the component-path glob for forward slashes. Ran the generated plan and apply steps in a fresh clone with Terraform and disposable local state. The approved apply used the saved plan after the stack greeting changed, and the next plan and apply picked up the new greeting.
 
 ## Follow-ups
 

@@ -14,7 +14,7 @@ commands:
       - type: cast
         name: repo-config
         working_directory: *atlantis_fixture
-        title: "Atlantis: generate repo config and automation files"
+        title: "Atlantis calls Atmos to plan and apply"
         mode: steps
         defaults:
           cast: !include cast-defaults.yaml .cast
@@ -27,25 +27,7 @@ commands:
           cast: "../../website/static/casts/examples/demo-atlantis/repo-config.cast"
         steps:
           - type: simulate
-            text: "# generate an Atlantis repo configuration from Atmos templates"
-          - type: simulate
-            text: &repo_cmd atmos atlantis generate repo-config --config-template config-1 --project-template project-1
-          - type: shell
-            name: repo-config
-            duration: 450ms
-            interval: 750ms
-            command: *repo_cmd
-          - type: simulate
-            text: "# inspect the generated Atlantis project"
-          - type: simulate
-            text: &show_cmd sed -n '/^projects:/,/^workflows:/p' atlantis.yaml
-          - type: shell
-            name: show-config
-            duration: 450ms
-            interval: 750ms
-            command: *show_cmd
-          - type: simulate
-            text: "# run the custom command that builds all Atlantis artifacts"
+            text: "# generate the Atlantis project for component hello in stack demo"
           - type: simulate
             text: &build_cmd atmos atlantis build-all
           - type: shell
@@ -53,6 +35,15 @@ commands:
             duration: 450ms
             interval: 750ms
             command: *build_cmd
+          - type: simulate
+            text: "# inspect the project and the Atmos commands Atlantis will run"
+          - type: simulate
+            text: &show_cmd cat atlantis.yaml
+          - type: shell
+            name: show-config
+            duration: 450ms
+            interval: 750ms
+            command: *show_cmd
       - type: shell
         name: validate
         command: atmos casts validate examples demo-atlantis repo-config
@@ -70,17 +61,15 @@ commands:
           plain = strip_ansi(text)
           assert_no_experimental(text)
           for needle in [
-              "atmos atlantis generate repo-config --config-template config-1 --project-template project-1",
+              "atmos atlantis build-all",
               "name: demo-hello",
-              "workflow: workflow-1",
-              "varfiles/demo-hello.tfvars.json",
+              "workflow: demo-hello",
+              "components/terraform/hello/**/*.tf",
+              "stacks/deploy/demo.yaml",
               "apply_requirements:",
               "- approved",
-              "workflows:",
-              "atmos atlantis build-all",
-              "Building Atlantis config...",
-              "Generating varfiles...",
-              "Generating backends...",
+              'atmos terraform plan hello -s demo -input=false -out="$PLANFILE"',
+              'atmos terraform apply hello -s demo --planfile "$PLANFILE"',
           ]:
               if needle not in plain:
                   raise SystemExit(f"demo-atlantis cast missing {needle!r}")

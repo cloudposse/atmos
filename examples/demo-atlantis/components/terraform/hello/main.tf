@@ -1,7 +1,3 @@
-terraform {
-  backend "local" {}
-}
-
 variable "stage" {
   type = string
 }
