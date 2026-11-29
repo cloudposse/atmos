@@ -195,8 +195,8 @@ func (f *DelimitedFormatter) buildOutput(header []string, rows [][]string, delim
 }
 
 // writeCSV encodes records with encoding/csv.
-// csv.Writer with UseCRLF set silently drops a lone '\r' inside a field, so CRLF output is
-// only requested when no field contains '\r'; otherwise '\n' is used so the value round-trips.
+// The CSV writer silently drops a lone '\r' inside a field when UseCRLF is set.
+// Use LF record terminators when any field contains '\r' so the value round-trips.
 func writeCSV(records [][]string, comma rune, crlf bool) (string, error) {
 	for _, record := range records {
 		for _, field := range record {
