@@ -53,11 +53,18 @@ func newDiscoveryTestClient(t *testing.T) *sdkClient {
 	}))
 	t.Cleanup(server.Close)
 
+	return newSDKClientForServer(t, server.URL)
+}
+
+// newSDKClientForServer returns a real sdkClient configured through a kubeconfig that points at serverURL.
+func newSDKClientForServer(t *testing.T, serverURL string) *sdkClient {
+	t.Helper()
+
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(kubeconfig, []byte(`apiVersion: v1
 kind: Config
 current-context: test
-clusters: [{name: test, cluster: {server: "`+server.URL+`"}}]
+clusters: [{name: test, cluster: {server: "`+serverURL+`"}}]
 users: [{name: test, user: {}}]
 contexts: [{name: test, context: {cluster: test, user: test}}]
 `), filePerm))
@@ -115,6 +122,49 @@ func TestSDKClientDeleteFailsWhenAnotherVersionServesKind(t *testing.T) {
 
 		require.ErrorIs(t, err, errUtils.ErrKubernetesResolveResource, kind)
 	}
+}
+
+func TestSDKClientDeleteFailsWhenGroupVersionIsStale(t *testing.T) {
+	// Aggregated discovery drops a stale version from the group list, so its resources are unknown.
+	const groups = `{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","items":[` +
+		`{"metadata":{"name":"partial.example.com"},"versions":[` +
+		`{"version":"v1","freshness":"Current","resources":[{"resource":"gadgets",` +
+		`"responseKind":{"group":"partial.example.com","version":"v1","kind":"Gadget"},` +
+		`"scope":"Namespaced","verbs":["delete","get"]}]},` +
+		`{"version":"v2","freshness":"Stale"}]}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/apis":
+			w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
+			_, _ = w.Write([]byte(groups))
+		case r.URL.Path == "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":[]}`))
+		case r.URL.Path == "/apis/partial.example.com/v1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"partial.example.com/v1","resources":[` +
+				`{"name":"gadgets","namespaced":true,"kind":"Gadget","verbs":["delete","get"]}]}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/apis/partial.example.com/v1/namespaces/apps/gadgets/first":
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Success"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := newSDKClientForServer(t, server.URL)
+
+	results, err := client.Delete(context.Background(), []*unstructured.Unstructured{
+		kubernetesObject("partial.example.com/v1", "Gadget", "first", "apps"),
+	})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "deleted", results[0].Action)
+
+	// v1beta1 returns 404 and v1 lacks Widget, but the stale v2 may still serve it.
+	_, err = client.Delete(context.Background(), []*unstructured.Unstructured{
+		kubernetesObject("partial.example.com/v1beta1", "Widget", "second", "apps"),
+	})
+	require.ErrorIs(t, err, errUtils.ErrKubernetesResolveResource)
 }
 
 func TestSDKClientKindUnservedNeedsConfirmation(t *testing.T) {

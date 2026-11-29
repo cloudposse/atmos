@@ -46,7 +46,8 @@ type sdkClient struct {
 
 // groupVersionDiscovery is the uncached discovery lookup used to confirm that a kind is no longer served.
 type groupVersionDiscovery interface {
-	ServerGroups() (*metav1.APIGroupList, error)
+	// GroupsAndMaybeResources, unlike ServerGroups, also reports the group versions whose discovery failed.
+	GroupsAndMaybeResources() (*metav1.APIGroupList, map[schema.GroupVersion]*metav1.APIResourceList, map[schema.GroupVersion]error, error)
 	ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error)
 }
 
@@ -282,15 +283,29 @@ func (c *sdkClient) Validate(ctx context.Context, objects []*unstructured.Unstru
 // because objects of a removed version may still exist through another one.
 // The mapper also reports no match for groups whose discovery failed (such as an
 // unavailable aggregated API), where objects may still exist.
+// Aggregated discovery omits stale versions from the group list, so any failed version of the group is inconclusive.
 func (c *sdkClient) kindUnserved(ctx context.Context, gvk schema.GroupVersionKind) bool {
 	if c.discovery == nil {
 		return false
 	}
 
-	groups, err := recovery.Call(ctx, c.recovery, "discovery", c.discovery.ServerGroups)
+	type discoveredGroups struct {
+		groups *metav1.APIGroupList
+		failed map[schema.GroupVersion]error
+	}
+	discovered, err := recovery.Call(ctx, c.recovery, "discovery", func() (discoveredGroups, error) {
+		groups, _, failed, err := c.discovery.GroupsAndMaybeResources()
+		return discoveredGroups{groups: groups, failed: failed}, err
+	})
 	if err != nil {
 		return false
 	}
+	for groupVersion := range discovered.failed {
+		if groupVersion.Group == gvk.Group {
+			return false
+		}
+	}
+	groups := discovered.groups
 
 	versions := []string{gvk.Version}
 	for i := range groups.Groups {
