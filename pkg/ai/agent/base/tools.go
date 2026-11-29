@@ -29,7 +29,7 @@ func BuildToolParameterSchema(toolParams []tools.Parameter) (properties map[stri
 			"description": param.Description,
 		}
 		if param.Type == tools.ParamTypeArray {
-			property["items"] = map[string]interface{}{"type": string(param.ItemType())}
+			property["items"] = param.ItemSchema()
 		}
 		properties[param.Name] = property
 		if param.Required {

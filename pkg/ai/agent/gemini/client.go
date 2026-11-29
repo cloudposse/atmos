@@ -335,7 +335,7 @@ func convertToolParametersToGeminiSchema(params []tools.Parameter) (map[string]*
 			Description: param.Description,
 		}
 		if param.Type == tools.ParamTypeArray {
-			property.Items = &genai.Schema{Type: mapGeminiType(param.ItemType())}
+			property.Items = convertGeminiItemSchema(param.ItemSchema())
 		}
 		properties[param.Name] = property
 
@@ -345,6 +345,41 @@ func convertToolParametersToGeminiSchema(params []tools.Parameter) (map[string]*
 	}
 
 	return properties, required
+}
+
+// convertGeminiItemSchema converts the JSON Schema of array elements, keeping
+// nested arrays and objects. Gemini needs a type, so untyped schemas become strings.
+func convertGeminiItemSchema(schema map[string]interface{}) *genai.Schema {
+	typeName, _ := schema["type"].(string)
+	description, _ := schema["description"].(string)
+	result := &genai.Schema{Type: mapGeminiType(tools.ParamType(typeName)), Description: description}
+
+	if items, ok := schema["items"].(map[string]interface{}); ok || result.Type == genai.TypeArray {
+		result.Items = convertGeminiItemSchema(items)
+	}
+	if properties, ok := schema["properties"].(map[string]interface{}); ok {
+		result.Properties = make(map[string]*genai.Schema, len(properties))
+		for name, property := range properties {
+			nested, _ := property.(map[string]interface{})
+			result.Properties[name] = convertGeminiItemSchema(nested)
+		}
+	}
+	result.Required = stringValues(schema["required"])
+	result.Enum = stringValues(schema["enum"])
+
+	return result
+}
+
+// stringValues returns the strings in a decoded JSON array.
+func stringValues(value interface{}) []string {
+	values, _ := value.([]interface{})
+	var result []string
+	for _, v := range values {
+		if s, ok := v.(string); ok {
+			result = append(result, s)
+		}
+	}
+	return result
 }
 
 // parseGeminiResponse parses a Gemini response into our Response format.

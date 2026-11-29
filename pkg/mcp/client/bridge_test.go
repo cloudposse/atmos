@@ -370,34 +370,33 @@ func TestMapJSONSchemaType(t *testing.T) {
 }
 
 func TestBridgedTool_Parameters_ArrayItems(t *testing.T) {
-	array := func(items map[string]any) map[string]any {
-		prop := map[string]any{"type": "array"}
-		if items != nil {
-			prop["items"] = items
-		}
-		return prop
-	}
+	nested := map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
+	object := map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer"}}}
 	cases := map[string]struct {
-		prop map[string]any
-		want tools.ParamType
+		items any
+		want  map[string]any
 	}{
-		"declared": {array(map[string]any{"type": "object"}), tools.ParamTypeObject},
-		"number":   {array(map[string]any{"type": "number"}), tools.ParamTypeNumber},
-		"missing":  {array(nil), tools.ParamTypeString},
-		"untyped":  {array(map[string]any{}), tools.ParamTypeString},
-		"nested":   {array(map[string]any{"type": "array"}), tools.ParamTypeString},
+		"declared": {object, object},
+		"nested":   {nested, nested},
+		"missing":  {nil, map[string]any{}},
+		"untyped":  {map[string]any{}, map[string]any{}},
+		"ref":      {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			prop := map[string]any{"type": "array"}
+			if tc.items != nil {
+				prop["items"] = tc.items
+			}
 			bt := NewBridgedTool("test", &mcpsdk.Tool{
 				Name:        "test",
-				InputSchema: map[string]any{"type": "object", "properties": map[string]any{"values": tc.prop}},
+				InputSchema: map[string]any{"type": "object", "properties": map[string]any{"values": prop}},
 			}, nil)
 
 			params := bt.Parameters()
 			require.Len(t, params, 1)
-			assert.Equal(t, tc.want, params[0].ItemType())
+			assert.Equal(t, tc.want, params[0].ItemSchema())
 		})
 	}
 }

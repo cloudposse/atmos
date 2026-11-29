@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -114,7 +116,7 @@ func (t *BridgedTool) Parameters() []tools.Parameter {
 		}
 
 		if p.Type == tools.ParamTypeArray {
-			p.Items = arrayItemType(prop)
+			p.Items = arrayItemSchema(prop)
 		}
 
 		params = append(params, p)
@@ -123,23 +125,19 @@ func (t *BridgedTool) Parameters() []tools.Parameter {
 	return params
 }
 
-// arrayItemType returns the element type declared by an array property.
-// It returns an empty type (treated as string) when none is declared, and for
-// nested arrays, which tools.Parameter cannot describe.
-func arrayItemType(prop map[string]any) tools.ParamType {
+// arrayItemSchema returns the element schema declared by an external array
+// property, unchanged. It is empty (unconstrained) when none can be forwarded:
+// no object schema, or one with a $ref, whose definitions are not carried over.
+func arrayItemSchema(prop map[string]any) map[string]any {
 	items, ok := prop["items"].(map[string]any)
 	if !ok {
-		return ""
+		return map[string]any{}
 	}
-	typeName, ok := items["type"].(string)
-	if !ok || typeName == "array" {
-		return ""
+	encoded, err := json.Marshal(items)
+	if err != nil || bytes.Contains(encoded, []byte(`"$ref":`)) {
+		return map[string]any{}
 	}
-	if typeName == "number" {
-		// mapJSONSchemaType folds numbers into integers, which would narrow the items.
-		return tools.ParamTypeNumber
-	}
-	return mapJSONSchemaType(typeName)
+	return items
 }
 
 // Execute calls the tool on the external MCP server and returns a tools.Result.

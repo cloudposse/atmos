@@ -32,15 +32,16 @@ type Parameter struct {
 	Type        ParamType   `json:"type"`
 	Required    bool        `json:"required"`
 	Default     interface{} `json:"default,omitempty"`
-	// Items is the element type of an array parameter. Empty means string.
-	Items ParamType `json:"items,omitempty"`
+	// Items is the JSON Schema of the elements of an array parameter. Nil means
+	// string elements; an empty schema leaves the elements unconstrained.
+	Items map[string]interface{} `json:"items,omitempty"`
 }
 
-// ItemType returns the element type of an array parameter.
+// ItemSchema returns the element schema of an array parameter.
 // LLM providers such as Gemini and OpenAI reject array schemas without one.
-func (p *Parameter) ItemType() ParamType {
-	if p.Items == "" {
-		return ParamTypeString
+func (p *Parameter) ItemSchema() map[string]interface{} {
+	if p.Items == nil {
+		return map[string]interface{}{"type": string(ParamTypeString)}
 	}
 	return p.Items
 }

@@ -848,3 +848,21 @@ func TestConvertToolsToGeminiFormat_ArrayItems(t *testing.T) {
 	assert.Equal(t, genai.TypeString, properties["tags"].Items.Type)
 	assert.Nil(t, properties["name"].Items)
 }
+
+func TestConvertGeminiItemSchema_Nested(t *testing.T) {
+	schema := convertGeminiItemSchema(map[string]interface{}{
+		"type": "array",
+		"items": map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{"mode": map[string]interface{}{"type": "string", "enum": []interface{}{"a"}}},
+			"required":   []interface{}{"mode"},
+		},
+	})
+
+	assert.Equal(t, genai.TypeArray, schema.Type)
+	require.NotNil(t, schema.Items)
+	assert.Equal(t, genai.TypeObject, schema.Items.Type)
+	assert.Equal(t, []string{"mode"}, schema.Items.Required)
+	assert.Equal(t, []string{"a"}, schema.Items.Properties["mode"].Enum)
+	assert.Equal(t, genai.TypeString, convertGeminiItemSchema(nil).Type)
+}

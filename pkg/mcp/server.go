@@ -143,20 +143,23 @@ func (s *Server) ServerInfo() mcpsdk.Implementation {
 	}
 }
 
+// schemaKeyType is the JSON Schema keyword for a value type.
+const schemaKeyType = "type"
+
 // generateInputSchema converts tool parameters to JSON Schema format for the SDK.
 func (s *Server) generateInputSchema(tool tools.Tool) map[string]interface{} {
 	params := tool.Parameters()
 	if len(params) == 0 {
 		// Return minimal schema for tools with no parameters.
 		return map[string]interface{}{
-			"type":       "object",
-			"properties": map[string]interface{}{},
+			schemaKeyType: "object",
+			"properties":  map[string]interface{}{},
 		}
 	}
 
 	schema := map[string]interface{}{
-		"type":       "object",
-		"properties": make(map[string]interface{}),
+		schemaKeyType: "object",
+		"properties":  make(map[string]interface{}),
 	}
 
 	properties := schema["properties"].(map[string]interface{})
@@ -165,11 +168,11 @@ func (s *Server) generateInputSchema(tool tools.Tool) map[string]interface{} {
 	for _, param := range params {
 		propSchema := map[string]interface{}{
 			"description": param.Description,
-			"type":        mapParamTypeToJSONSchema(param.Type),
+			schemaKeyType: mapParamTypeToJSONSchema(param.Type),
 		}
 
 		if param.Type == tools.ParamTypeArray {
-			propSchema["items"] = map[string]interface{}{"type": mapParamTypeToJSONSchema(param.ItemType())}
+			propSchema["items"] = param.ItemSchema()
 		}
 
 		if param.Default != nil {
@@ -197,8 +200,6 @@ func mapParamTypeToJSONSchema(paramType tools.ParamType) string {
 		return "string"
 	case tools.ParamTypeInt:
 		return "integer"
-	case tools.ParamTypeNumber:
-		return "number"
 	case tools.ParamTypeBool:
 		return "boolean"
 	case tools.ParamTypeArray:
