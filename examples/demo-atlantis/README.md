@@ -29,7 +29,11 @@ Open `atlantis.yaml` and look for project `demo-hello`. It selects Terraform wor
 
 To generate only the repo configuration, run `atmos atlantis generate repo-config --config-template config-1 --project-template project-1`.
 
-For an Atlantis checkout, run `atmos atlantis build-all` before project discovery or provide the three generated files in the checkout. The Atlantis server must permit this repository's custom workflow and approval setting. [Atlantis custom workflows](https://www.runatlantis.io/docs/custom-workflows.html) · [Server-side repo configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
+## Run with an Atlantis server
+
+Copy the contents of `examples/demo-atlantis/` into the root of a standalone Git repository. Atlantis reads `atlantis.yaml` from the repository root by default and resolves the project directory `components/terraform/hello` from that root. [Atlantis repository configuration](https://www.runatlantis.io/docs/repo-level-atlantis-yaml.html)
+
+Run `atmos atlantis build-all` from that root before Atlantis discovers projects, or provide the three generated files in its checkout. The Atlantis server must permit this repository's custom workflow and approval setting. [Atlantis custom workflows](https://www.runatlantis.io/docs/custom-workflows.html) · [Server-side repo configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
 ## How the workflow uses the files
 
