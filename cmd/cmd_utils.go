@@ -1210,12 +1210,13 @@ func executeCustomCommand(
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
 			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
 			// (command env, identity, step env), for the image references rendered with the invocation roots the
-			// step's own fields see (the copy in declared). The component data is resolved only when those
-			// templates cannot render without it, and the step then reuses it (preparedData).
+			// step's own fields see (the copy in declared), with the environment the step runs with exposed as
+			// `.env`. The component data and its env load before the lookup, and the step then reuses them
+			// (preparedData).
 			stepVars.SetTemplateData(invocationTemplateData())
 			var envErr error
 			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
-			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, Env: freshnessEnv}
+			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv}
 			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
 				freshnessOpts.LoadTemplateData = func() error {
 					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)

@@ -395,7 +395,7 @@ func TestPrepareStepFreshness_BaseAndLoadTemplateData(t *testing.T) {
 		assert.Equal(t, map[string]string{testDockerConfig: "/global/docker"}, env)
 	})
 
-	t.Run("a render failure loads the data once and renders again", func(t *testing.T) {
+	t.Run("the data loads once before anything renders", func(t *testing.T) {
 		loaded := 0
 		resolve := func(s string) (string, error) {
 			if loaded == 0 {
@@ -418,16 +418,29 @@ func TestPrepareStepFreshness_BaseAndLoadTemplateData(t *testing.T) {
 		assert.Equal(t, []string{"reg/app:{{ .Component.tag }}"}, images.Images, "the declaration is not mutated")
 	})
 
-	t.Run("data is not loaded when everything renders", func(t *testing.T) {
+	t.Run("data loads up front even when every reference is constant", func(t *testing.T) {
 		loaded := 0
-		_, _, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{
+		src := &componentEnvSource{loaded: &loaded}
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{
 			StepName:         "s",
 			Resolve:          func(s string) (string, error) { return s, nil },
-			Env:              &fakeEnvSource{layers: StepEnvLayers{Base: []string{"A=1"}}},
+			Env:              src,
 			LoadTemplateData: func() error { loaded++; return nil },
 		})
 		require.NoError(t, err)
-		assert.Zero(t, loaded)
+		assert.Equal(t, 1, loaded)
+		assert.Equal(t, "/component/docker", env[testDockerConfig], "the lookup sees the component env")
+	})
+
+	t.Run("a loader failure fails the step before any lookup", func(t *testing.T) {
+		errLoad := errors.New("load failed")
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(s string) (string, error) { return s, nil },
+			LoadTemplateData: func() error { return errLoad },
+		})
+		assert.ErrorIs(t, err, errLoad)
+		assert.Nil(t, env)
 	})
 
 	t.Run("data is not loaded for a step without images", func(t *testing.T) {
@@ -496,4 +509,117 @@ func (c *componentEnvSource) Layers() (StepEnvLayers, error) {
 		return StepEnvLayers{Base: []string{"GLOBAL=/global"}}, errEnvRender
 	}
 	return StepEnvLayers{Base: []string{"GLOBAL=/global"}, BeforeIdentity: []map[string]string{{testDockerConfig: "/component/docker"}}}, nil
+}
+
+func TestPrepareStepFreshness_RendersWithStepEnvironment(t *testing.T) {
+	// withEnv renders `{{ .env.IMAGE_TAG }}` from the overlay, as the template variables do.
+	withEnv := func(input string, overlay map[string]string) (string, error) {
+		return strings.ReplaceAll(input, "{{ .env.IMAGE_TAG }}", overlay["IMAGE_TAG"]), nil
+	}
+	ambient := func(input string) (string, error) {
+		return strings.ReplaceAll(input, "{{ .env.IMAGE_TAG }}", "stale"), nil
+	}
+	images := &schema.Artifacts{Images: []string{"reg/app:{{ .env.IMAGE_TAG }}"}}
+
+	t.Run("custom command: command env beats the ambient value", func(t *testing.T) {
+		got, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:    "s",
+			Resolve:     ambient,
+			ResolveWith: withEnv,
+			Env: &CommandStepEnv{
+				BaseEnv:    []string{"IMAGE_TAG=stale"},
+				CommandEnv: []schema.CommandEnv{{Key: "IMAGE_TAG", Value: "fresh"}},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reg/app:fresh"}, got.Images)
+		assert.Equal(t, []string{"reg/app:{{ .env.IMAGE_TAG }}"}, images.Images, "the declaration is not mutated")
+	})
+
+	t.Run("custom command: an entry renders in declared order", func(t *testing.T) {
+		got, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:    "s",
+			Resolve:     ambient,
+			ResolveWith: withEnv,
+			Env: &CommandStepEnv{
+				BaseEnv: []string{"BASE_TAG=base"},
+				CommandEnv: []schema.CommandEnv{
+					{Key: "SEED", Value: "{{ BASE_TAG }}-seed"},
+					{Key: "IMAGE_TAG", Value: "{{ SEED }}-final"},
+				},
+				Resolve: scopeResolver,
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reg/app:base-seed-final"}, got.Images)
+	})
+
+	t.Run("custom command: the component env is below the command env", func(t *testing.T) {
+		got, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:    "s",
+			Resolve:     ambient,
+			ResolveWith: withEnv,
+			Env:         &CommandStepEnv{ComponentEnv: []string{"IMAGE_TAG=component"}, BaseEnv: []string{"IMAGE_TAG=stale"}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reg/app:component"}, got.Images)
+
+		got, _, err = PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:    "s",
+			Resolve:     ambient,
+			ResolveWith: withEnv,
+			Env: &CommandStepEnv{
+				ComponentEnv: []string{"IMAGE_TAG=component"},
+				CommandEnv:   []schema.CommandEnv{{Key: "IMAGE_TAG", Value: "command"}},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reg/app:command"}, got.Images)
+	})
+
+	t.Run("workflow: step env beats persistent exports beats workflow env beats base", func(t *testing.T) {
+		render := func(step *schema.WorkflowStep, persistent map[string]string) string {
+			got, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+				StepName:    "s",
+				Resolve:     ambient,
+				ResolveWith: withEnv,
+				Env: &WorkflowStepEnv{
+					BaseEnv:       []string{"IMAGE_TAG=base"},
+					WorkflowEnv:   map[string]string{"IMAGE_TAG": "workflow"},
+					PersistentEnv: persistent,
+					Step:          step,
+				},
+			})
+			require.NoError(t, err)
+			return got.Images[0]
+		}
+		assert.Equal(t, "reg/app:workflow", render(&schema.WorkflowStep{}, nil))
+		assert.Equal(t, "reg/app:exported", render(&schema.WorkflowStep{}, map[string]string{"IMAGE_TAG": "exported"}))
+		assert.Equal(t, "reg/app:step", render(&schema.WorkflowStep{Env: map[string]string{"IMAGE_TAG": "step"}}, map[string]string{"IMAGE_TAG": "exported"}))
+	})
+
+	t.Run("without an env source the references render with Resolve", func(t *testing.T) {
+		got, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{StepName: "s", Resolve: ambient, ResolveWith: withEnv})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"reg/app:stale"}, got.Images)
+	})
+}
+
+func TestCommandStepEnv_TemplateEnv(t *testing.T) {
+	t.Run("holds the base, the component env and the command env, never the identity", func(t *testing.T) {
+		source := &CommandStepEnv{
+			BaseEnv:      []string{"A=base", "B=base"},
+			ComponentEnv: []string{"B=component", "C=component"},
+			CommandEnv:   []schema.CommandEnv{{Key: "C", Value: "command"}},
+			StepEnv:      map[string]string{"S": "{{ C }}"},
+			Resolve:      scopeResolver,
+		}
+		layers, err := source.Layers()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"A": "base", "B": "component", "C": "command"}, layers.TemplateEnv)
+		assert.Equal(t, map[string]string{"S": "command"}, layers.AfterIdentity, "the step env renders against the whole execution environment")
+
+		layers.TemplateEnv["A"] = "mutated"
+		assert.Equal(t, []string{"A=base", "B=base"}, source.BaseEnv)
+	})
 }

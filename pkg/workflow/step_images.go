@@ -26,14 +26,21 @@ type StepFreshnessOptions struct {
 	Identity string
 	// Resolve renders a template string with the step's own template variables.
 	Resolve func(string) (string, error)
+	// ResolveWith renders a template string with the step's own template variables, the env overlay
+	// laid over the variables' env for that call only. When it is set and Env describes the
+	// environment the step's own templates see (StepEnvLayers.TemplateEnv), the image references
+	// render with that overlay, so `{{ .env.NAME }}` resolves the way it does when the step runs.
+	// Nil renders the references with Resolve.
+	ResolveWith func(string, map[string]string) (string, error)
 	// Env computes the step's own environment (workflow or command env, persistent env-step
 	// exports, step env) so the lookup uses the credentials the step itself runs with. Nil means
 	// the lookup sees only the process environment, plus the identity's.
 	Env StepEnvSource
 	// LoadTemplateData makes more template data available to Resolve and Env, such as the
-	// component data of a custom command. It is called at most once, and only when the image
-	// references or the step env fail to render without that data; both then render again. Nil
-	// means no more data exists.
+	// component data (and component env) of a custom command. It is called at most once, before
+	// anything renders, and only for a step that declares images, so the lookup uses the same
+	// component env the step runs with even when every reference is a constant. Nil means no more
+	// data exists.
 	LoadTemplateData func() error
 }
 
@@ -46,25 +53,27 @@ type StepFreshnessOptions struct {
 // Env in opts is evaluated only when images are declared, so a step without images never renders
 // its env here.
 //
-// Resolve in opts is the same template resolver the step's own fields use at execution, so a
-// reference like `registry/app:{{ env "GITHUB_SHA" }}` probes the registry for the tag the step
-// publishes.
+// Resolve and ResolveWith in opts are the same template resolvers the step's own fields use at
+// execution. The references render with the environment the step runs with (the TemplateEnv of the
+// step's env layers), so `registry/app:{{ .env.IMAGE_TAG }}` probes the tag the step publishes even
+// when the process environment sets a different IMAGE_TAG. The `env` template function reads the
+// process environment both here and at execution, so `{{ env "GITHUB_SHA" }}` renders alike.
 //
 // A render that fails never drops the environment the lookup already has: an env entry that does
 // not render is left out and every other layer, the base environment included, is kept. When
-// opts.LoadTemplateData is set, a failed render first loads that data and renders again.
+// opts.LoadTemplateData is set and the step declares images, that data loads first.
 func PrepareStepFreshness(ctx context.Context, artifacts *schema.Artifacts, opts *StepFreshnessOptions) (*schema.Artifacts, map[string]string, error) {
 	defer perf.Track(nil, "workflow.PrepareStepFreshness")()
 
-	r := renderStepFreshness(artifacts, opts)
-	if (r.imagesErr != nil || r.envErr != nil) && opts.LoadTemplateData != nil {
-		// The templates may need data that only exists once the step is prepared (the component of a
-		// custom command). Load it once, only now that a render needs it, and render again.
+	if opts.LoadTemplateData != nil && artifacts != nil && len(artifacts.Images) > 0 {
+		// The templates and the env need data that only exists once the step is prepared (the component
+		// of a custom command). Load it once, up front: a constant reference renders without error yet
+		// the step still runs with the component env, so the lookup must see it too.
 		if err := opts.LoadTemplateData(); err != nil {
 			return artifacts, nil, err
 		}
-		r = renderStepFreshness(artifacts, opts)
 	}
+	r := renderStepFreshness(artifacts, opts)
 	if r.imagesErr != nil {
 		return artifacts, nil, r.imagesErr
 	}
@@ -91,15 +100,21 @@ type stepFreshnessRender struct {
 	envErr error
 }
 
-// renderStepFreshness renders the image references and computes the step's environment layers.
-// The layers are computed only for a step that declares images. A layer error never discards the
-// layers: they hold every entry that rendered, and the base environment.
+// renderStepFreshness computes the step's environment layers and renders the image references with
+// the environment those layers describe. The layers are computed only for a step that declares
+// images. A layer error never discards the layers: they hold every entry that rendered, and the
+// base environment.
 func renderStepFreshness(artifacts *schema.Artifacts, opts *StepFreshnessOptions) stepFreshnessRender {
-	rendered, imagesErr := renderArtifactImages(opts.StepName, artifacts, opts.Resolve)
-	out := stepFreshnessRender{artifacts: rendered, imagesErr: imagesErr}
-	if opts.Env != nil && rendered != nil && len(rendered.Images) > 0 {
+	var out stepFreshnessRender
+	hasImages := artifacts != nil && len(artifacts.Images) > 0
+	if opts.Env != nil && hasImages {
 		out.layers, out.envErr = opts.Env.Layers()
 	}
+	resolve := opts.Resolve
+	if overlay := out.layers.TemplateEnv; opts.ResolveWith != nil && len(overlay) > 0 {
+		resolve = func(input string) (string, error) { return opts.ResolveWith(input, overlay) }
+	}
+	out.artifacts, out.imagesErr = renderArtifactImages(opts.StepName, artifacts, resolve)
 	return out
 }
 

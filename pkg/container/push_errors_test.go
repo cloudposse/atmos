@@ -46,6 +46,10 @@ func buildFailure(output string) error {
 const (
 	ecrManifestURL = "https://123455.dkr.ecr.us-east-2.amazonaws.com/v2/platform/core-backend/manifests/instance-abc"
 	ecrBlobURL     = "https://123455.dkr.ecr.us-east-2.amazonaws.com/v2/platform/core-backend/blobs/uploads/9d1c?digest=sha256%3Aabc"
+	// A repository whose name contains a "manifests" segment: only the position before the reference
+	// identifies a manifest request.
+	manifestsRepoBlobURL     = "https://registry.example.com/v2/manifests/app/blobs/uploads/9d1c?digest=sha256%3Aabc"
+	manifestsRepoManifestURL = "https://registry.example.com/v2/manifests/app/manifests/v1"
 )
 
 // buildxStatusLine is the BuildKit terminal error for a rejected push that carries only the HTTP
@@ -111,6 +115,8 @@ func TestIsBuildPushRejectionStatusLine(t *testing.T) {
 		{"manifest PUT 429", buildxStatusLine("PUT", ecrManifestURL, "429 Too Many Requests"), false},
 		{"manifest PUT 500", buildxStatusLine("PUT", ecrManifestURL, "500 Internal Server Error"), false},
 		{"blob upload PUT 400", buildxStatusLine("PUT", ecrBlobURL, "400 Bad Request"), false},
+		{"blob upload PUT 400 in a repository named manifests", buildxStatusLine("PUT", manifestsRepoBlobURL, "400 Bad Request"), false},
+		{"manifest PUT 400 in a repository named manifests", buildxStatusLine("PUT", manifestsRepoManifestURL, "400 Bad Request"), true},
 		{"manifest GET 400", buildxStatusLine("GET", ecrManifestURL, "400 Bad Request"), false},
 		{"status line in step output, ordinary terminal failure", "#9 0.3 " + strings.TrimSpace(buildxStatusLine("PUT", ecrManifestURL, "400 Bad Request")) + "\nERROR: failed to solve: process \"/bin/sh -c x\" did not complete successfully: exit code: 2\n", false},
 		{"not a push failure", "ERROR: failed to solve: unexpected status from PUT request to " + ecrManifestURL + ": 400 Bad Request\n", false},

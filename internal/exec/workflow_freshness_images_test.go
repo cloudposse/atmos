@@ -138,3 +138,42 @@ workflows:
 	require.NoError(t, ExecuteWorkflow(*config, "publish", path, definition, false, "cli-stack", "", ""))
 	assert.Equal(t, []string{"cli-stack"}, manifestTags(requests()))
 }
+
+// TestWorkflowFreshnessImages_RenderWithStepEnvironment covers an image reference that reads
+// `.env.IMAGE_TAG` while the process environment sets a different IMAGE_TAG. Workflow execution exposes
+// the base environment, the workflow env, the persistent env-step exports and the step env to a step's
+// templates, later layers winning, so each reference renders with the value its step runs with.
+func TestWorkflowFreshnessImages_RenderWithStepEnvironment(t *testing.T) {
+	ResetStepExecutorState()
+	t.Cleanup(ResetStepExecutorState)
+	t.Setenv("IMAGE_TAG", "stale")
+
+	host, requests := newBasicAuthRegistry(t)
+	goodConfig := writeDockerConfig(t, host)
+
+	config, definition, path := artifactWorkflow(t, fmt.Sprintf(`
+workflows:
+  publish:
+    env:
+      DOCKER_CONFIG: "%[1]s"
+      IMAGE_TAG: workflow-tag
+    steps:
+      - name: workflow-env
+        type: shell
+        command: echo one
+        artifacts:
+          images:
+            - "%[2]s/app:{{ .env.IMAGE_TAG }}"
+      - name: step-env
+        type: shell
+        command: echo two
+        env:
+          IMAGE_TAG: step-tag
+        artifacts:
+          images:
+            - "%[2]s/app:{{ .env.IMAGE_TAG }}"
+`, yamlPath(goodConfig), host))
+
+	require.NoError(t, ExecuteWorkflow(*config, "publish", path, definition, false, "", "", ""))
+	assert.Equal(t, []string{"workflow-tag", "step-tag"}, manifestTags(requests()), "each step probes the tag from the environment it runs with, not the process value")
+}

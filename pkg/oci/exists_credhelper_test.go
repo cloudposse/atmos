@@ -140,7 +140,10 @@ func TestKeychainFromEnvDefaultConfigDir(t *testing.T) {
 		dir := writeDockerConfig(t, `{"credsStore":"atmostest"}`)
 		config.SetDir(dir)
 		t.Setenv("DOCKER_CONFIG", dir)
-		t.Setenv("HOME", t.TempDir())
+		// The home directory is HOME on Unix and USERPROFILE on Windows.
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(dir, "missing.json"))
 		keychain := oci.KeychainFromEnv(map[string]string{fakeHelperMarkerEnv: fakeHelperNotFound})
 
@@ -156,7 +159,10 @@ func TestKeychainFromEnvDefaultConfigDir(t *testing.T) {
 		empty := t.TempDir()
 		config.SetDir(empty)
 		t.Setenv("DOCKER_CONFIG", empty)
-		t.Setenv("HOME", t.TempDir())
+		// The home directory is HOME on Unix and USERPROFILE on Windows.
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		podman := filepath.Join(t.TempDir(), "auth.json")
 		require.NoError(t, os.WriteFile(podman, []byte(`{"auths":{"registry.example.com":{"auth":"`+base64.StdEncoding.EncodeToString([]byte("podman:fake"))+`"}}}`), 0o600))
 		t.Setenv("REGISTRY_AUTH_FILE", podman)

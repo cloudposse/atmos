@@ -660,11 +660,12 @@ func ExecuteWorkflow(
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
 			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
 			// (workflow env, persistent env-step exports, step env, identity), for the image references rendered with
-			// the step's own template variables, including the stack flag it runs with (the copy in declared).
+			// the step's own template variables, including the stack flag it runs with and the environment it runs with as `.env`
+			// (the copy in declared).
 			workflowVars.SetFlag("stack", finalStack)
 			var envErr error
 			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
-			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, Env: stepEnvSource}); envErr != nil {
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource}); envErr != nil {
 				return envErr
 			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)

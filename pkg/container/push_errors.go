@@ -61,8 +61,9 @@ var manifestPutStatusPattern = regexp.MustCompile(`unexpected status from put re
 
 // isManifestPutRejection reports whether text carries a rejected manifest PUT whose client-error
 // status registries use for immutable tags: 400 (ECR) or 409. The request URL must be a manifest
-// URL, so a failed blob upload is not a candidate, and authentication, authorization, missing
-// repository, rate limit, and server statuses (401, 403, 404, 429, 5xx) never match.
+// URL (the path segment before the reference is "manifests"), so a failed blob upload is not a
+// candidate, and authentication, authorization, missing repository, rate limit, and server
+// statuses (401, 403, 404, 429, 5xx) never match.
 //
 // The status alone does not prove the tag is immutable (a 400 can also mean an invalid manifest),
 // so a match is only a candidate: the caller must confirm every tag exists in the registry before
@@ -80,7 +81,20 @@ func isManifestPutRejection(text string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(parsed.Path, "/manifests/")
+	return isManifestPath(parsed.Path)
+}
+
+// isManifestPath reports whether a registry API path addresses a manifest: the segment before
+// the final reference must be "manifests". Matching by position keeps a repository whose name
+// contains a "manifests" segment (for example "/v2/manifests/app/blobs/uploads/<id>") from
+// turning a failed blob upload into a candidate.
+func isManifestPath(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	const minSegments = 4 // The shortest manifest path is v2/<repository>/manifests/<reference>.
+	if len(segments) < minSegments {
+		return false
+	}
+	return segments[len(segments)-2] == "manifests"
 }
 
 // terminalBuildError returns the text from the last line starting with "ERROR:" to the end of the

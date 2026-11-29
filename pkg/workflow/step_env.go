@@ -30,6 +30,10 @@ type StepEnvLayers struct {
 	// AfterIdentity is merged over the identity's environment, so it overrides identity
 	// credentials (custom command step env).
 	AfterIdentity map[string]string
+	// TemplateEnv is the environment `{{ .env.NAME }}` resolves to in the step's own fields when the
+	// step runs, laid over the template variables' own env: the entries a step's templates can see,
+	// without credentials an identity adds. Nil means the layers do not describe it.
+	TemplateEnv map[string]string
 }
 
 // StepEnvSource computes the environment layers of one step.
@@ -117,10 +121,14 @@ func (w *WorkflowStepEnv) Layers() (StepEnvLayers, error) {
 		err = errors.Join(err, stepErr)
 		maps.Copy(stepEnv, literal)
 	}
-	return StepEnvLayers{
+	layers := StepEnvLayers{
 		Base:           w.BaseEnv,
 		BeforeIdentity: []map[string]string{workflowEnv, maps.Clone(w.PersistentEnv), stepEnv},
-	}, err
+	}
+	// A workflow step's templated fields render with the step environment handed to the identity: the
+	// base environment, then the workflow env, the persistent exports and the step env.
+	layers.TemplateEnv = envpkg.SliceToMap(layers.beforeIdentity())
+	return layers, err
 }
 
 // CommandStepEnv computes the environment of a custom command step the way command execution
@@ -161,14 +169,33 @@ func (c *CommandStepEnv) Layers() (StepEnvLayers, error) {
 	scope := make(map[string]string, len(base))
 	maps.Copy(scope, envpkg.SliceToMap(base))
 	commandEnv, err := c.resolveCommandEnv(scope)
-	stepEnv, stepErr := resolveEnvValues(c.StepEnv, scope, c.Resolve, func(key string) bool {
+	// Once the command env is applied, execution exports the component env under it and exposes the
+	// whole environment to the step's own templates (its fields and its env).
+	executionScope := c.executionScope(scope, commandEnv)
+	stepEnv, stepErr := resolveEnvValues(c.StepEnv, executionScope, c.Resolve, func(key string) bool {
 		return schema.IsLiteralEnvName(c.StepLiteralFields, key)
 	})
 	return StepEnvLayers{
 		Base:           c.executionBase(base),
 		BeforeIdentity: []map[string]string{commandEnv},
 		AfterIdentity:  stepEnv,
+		TemplateEnv:    executionScope,
 	}, errors.Join(err, stepErr)
+}
+
+// executionScope returns the environment the step's own templates see when the step runs: the
+// base environment, the component env over it, and the rendered command env over both. The
+// result is a new map.
+func (c *CommandStepEnv) executionScope(scope, commandEnv map[string]string) map[string]string {
+	out := make(map[string]string, len(scope))
+	maps.Copy(out, scope)
+	for _, entry := range c.ComponentEnv {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			out[key] = value
+		}
+	}
+	maps.Copy(out, commandEnv)
+	return out
 }
 
 // executionBase returns base with the component env applied, the way execution exports it.

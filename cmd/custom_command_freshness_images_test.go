@@ -190,6 +190,101 @@ func TestCustomCommandFreshnessImages_SequentialEnv(t *testing.T) {
 	})
 }
 
+// TestCustomCommandFreshnessImages_RenderWithCommandEnv covers an image reference that reads
+// `.env.IMAGE_TAG` while the process environment sets a different IMAGE_TAG: the reference renders with the
+// environment the command runs with, so the registry is probed for the tag the build publishes.
+func TestCustomCommandFreshnessImages_RenderWithCommandEnv(t *testing.T) {
+	_ = NewTestKit(t)
+	ensureIOInitialized(t)
+	exited := captureCustomCommandExit(t)
+	t.Setenv("IMAGE_TAG", "stale")
+
+	host, requests := newFreshnessRegistry(t)
+	dockerDir := writeFreshnessDockerConfig(t, host)
+	workDir := t.TempDir()
+	customCmd := registerCustomCommandForTest(t, workDir, &schema.Command{
+		Name: "freshness-command-env-image",
+		Env: []schema.CommandEnv{
+			{Key: "IMAGE_TAG", Value: "fresh"},
+			{Key: "DOCKER_CONFIG", Value: dockerDir},
+		},
+		Steps: []schema.Task{{
+			Name:      "build",
+			Type:      schema.TaskTypeShell,
+			Command:   `echo built > out.txt`,
+			Artifacts: &schema.Artifacts{Images: []string{host + "/app:{{ .env.IMAGE_TAG }}"}},
+		}},
+	})
+
+	customCmd.PreRun(customCmd, nil)
+	customCmd.Run(customCmd, nil)
+
+	assert.False(t, exited())
+	assert.Equal(t, []string{"fresh"}, authenticatedManifestTags(requests()), "the registry is probed for the command's tag, not the process value")
+	got, err := os.ReadFile(filepath.Join(workDir, "out.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "built", strings.TrimSpace(string(got)), "the image is missing, so the step runs")
+}
+
+// TestCustomCommandFreshnessImages_ComponentEnvForConstantImage covers a constant image reference in a
+// command with a component whose `env` section selects the registry credentials. The reference renders
+// without the component, yet the build runs with the component env, so the lookup must use it too.
+func TestCustomCommandFreshnessImages_ComponentEnvForConstantImage(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode: resolves a component from stack config")
+	}
+
+	host, requests := newFreshnessRegistry(t)
+	dockerDir := writeFreshnessDockerConfig(t, host)
+
+	// Copy the fixture so the component can select the credentials by a path only this test knows.
+	fixture := t.TempDir()
+	require.NoError(t, os.CopyFS(fixture, os.DirFS("../examples/custom-components")))
+	catalog := filepath.Join(fixture, "stacks", "catalog", "example", "deploy-app.yaml")
+	content, err := os.ReadFile(catalog)
+	require.NoError(t, err)
+	quotedDir, err := json.Marshal(dockerDir)
+	require.NoError(t, err)
+	updated := strings.Replace(string(content), "        APP_VERSION:", "        DOCKER_CONFIG: "+string(quotedDir)+"\n        APP_VERSION:", 1)
+	require.NotEqual(t, string(content), updated, "the fixture must gain the DOCKER_CONFIG entry")
+	require.NoError(t, os.WriteFile(catalog, []byte(updated), 0o600))
+
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", fixture)
+	t.Setenv("ATMOS_BASE_PATH", fixture)
+	// The process offers no credentials, so only the component env can authenticate the lookup.
+	ambient := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", ambient)
+	t.Setenv("HOME", ambient)
+	t.Setenv("USERPROFILE", ambient)
+	_ = NewTestKit(t)
+	ensureIOInitialized(t)
+	exited := captureCustomCommandExit(t)
+
+	workDir := t.TempDir()
+	customCmd := registerCustomCommandForTest(t, workDir, &schema.Command{
+		Name:      "freshness-component-env-image",
+		Component: &schema.CommandComponent{Type: "example"},
+		Arguments: []schema.CommandArgument{{Name: "component", Provides: "component", Required: true}},
+		Flags:     []schema.CommandFlag{{Name: "stack", Shorthand: "s", Provides: "stack", Required: true}},
+		Steps: []schema.Task{{
+			Name:      "build",
+			Type:      schema.TaskTypeShell,
+			Command:   `echo built > out.txt`,
+			Artifacts: &schema.Artifacts{Images: []string{host + "/app:constant"}},
+		}},
+	})
+	require.NoError(t, customCmd.PersistentFlags().Set("stack", "dev"))
+
+	customCmd.PreRun(customCmd, []string{"deploy-app"})
+	customCmd.Run(customCmd, []string{"deploy-app"})
+
+	assert.False(t, exited())
+	assert.Equal(t, []string{"constant"}, authenticatedManifestTags(requests()), "the lookup authenticates with the component env")
+	got, err := os.ReadFile(filepath.Join(workDir, "out.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "built", strings.TrimSpace(string(got)), "the image is missing, so the step runs")
+}
+
 // writeFreshnessDockerConfig writes a Docker config directory that authenticates against host.
 func writeFreshnessDockerConfig(t *testing.T, host string) string {
 	t.Helper()

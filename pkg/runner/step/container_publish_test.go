@@ -150,6 +150,7 @@ func TestBuildFailureResultLostRace(t *testing.T) {
 		{"status line 404 never queries the registry", true, statusLine(manifestURL, "404 Not Found"), exists, false, 0},
 		{"status line 500 never queries the registry", true, statusLine(manifestURL, "500 Internal Server Error"), exists, false, 0},
 		{"status line for a blob upload never queries the registry", true, statusLine("https://registry.example.com/v2/team/app/blobs/uploads/abc?digest=sha256%3A1", "400 Bad Request"), exists, false, 0},
+		{"blob upload in a repository named manifests never queries the registry", true, statusLine("https://registry.example.com/v2/manifests/app/blobs/uploads/abc?digest=sha256%3A1", "400 Bad Request"), exists, false, 0},
 		{"push disabled never re-checks", false, registryErr, func(string) (bool, error) { return true, nil }, false, 0},
 	}
 	for _, tt := range tests {
