@@ -53,6 +53,7 @@ func previewMessage(name, kind string, event HookEvent) string {
 func previewHook(name, kind string, event HookEvent) {
 	log.Info("Hook preview (not executed)", logKeyHook, name, logKeyKind, kind, "event", event)
 	ui.Info(previewMessage(name, kind, event))
+	notifyPreviewObserver(name, kind, event)
 }
 
 // dryRunSkipMessage is the user-visible line for a step that a dry run does not execute because

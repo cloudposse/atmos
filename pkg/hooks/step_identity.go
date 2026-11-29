@@ -240,7 +240,7 @@ func (r *hookStepRun) probeEnv() (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hook %q step %q: %w", r.ctx.HookName, r.step.Name, err)
 	}
-	env := make(map[string]string, len(r.vars.Env)+len(resolved))
+	env := make(map[string]string, len(r.vars.Env))
 	maps.Copy(env, r.vars.Env)
 	maps.Copy(env, resolved)
 	return env, nil

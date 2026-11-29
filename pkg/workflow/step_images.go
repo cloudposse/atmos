@@ -30,6 +30,11 @@ type StepFreshnessOptions struct {
 	// exports, step env) so the lookup uses the credentials the step itself runs with. Nil means
 	// the lookup sees only the process environment, plus the identity's.
 	Env StepEnvSource
+	// LoadTemplateData makes more template data available to Resolve and Env, such as the
+	// component data of a custom command. It is called at most once, and only when the image
+	// references or the step env fail to render without that data; both then render again. Nil
+	// means no more data exists.
+	LoadTemplateData func() error
 }
 
 // PrepareStepFreshness returns what a step's freshness check needs for its `artifacts.images`:
@@ -44,33 +49,58 @@ type StepFreshnessOptions struct {
 // Resolve in opts is the same template resolver the step's own fields use at execution, so a
 // reference like `registry/app:{{ env "GITHUB_SHA" }}` probes the registry for the tag the step
 // publishes.
-func PrepareStepFreshness(ctx context.Context, artifacts *schema.Artifacts, opts StepFreshnessOptions) (*schema.Artifacts, map[string]string, error) {
+//
+// A render that fails never drops the environment the lookup already has: an env entry that does
+// not render is left out and every other layer, the base environment included, is kept. When
+// opts.LoadTemplateData is set, a failed render first loads that data and renders again.
+func PrepareStepFreshness(ctx context.Context, artifacts *schema.Artifacts, opts *StepFreshnessOptions) (*schema.Artifacts, map[string]string, error) {
 	defer perf.Track(nil, "workflow.PrepareStepFreshness")()
 
-	rendered, err := renderArtifactImages(opts.StepName, artifacts, opts.Resolve)
+	r := renderStepFreshness(artifacts, opts)
+	if (r.imagesErr != nil || r.envErr != nil) && opts.LoadTemplateData != nil {
+		// The templates may need data that only exists once the step is prepared (the component of a
+		// custom command). Load it once, only now that a render needs it, and render again.
+		if err := opts.LoadTemplateData(); err != nil {
+			return artifacts, nil, err
+		}
+		r = renderStepFreshness(artifacts, opts)
+	}
+	if r.imagesErr != nil {
+		return artifacts, nil, r.imagesErr
+	}
+	if r.envErr != nil {
+		// The step reports the same failure when it runs. The lookup keeps every layer that did render.
+		log.Debug("Could not render part of the step environment for the registry lookup", "step", opts.StepName, "error", r.envErr)
+	}
+	env, err := StepRegistryEnvironment(ctx, opts.AuthManager, r.artifacts, opts.Identity, r.layers)
 	if err != nil {
 		return artifacts, nil, err
 	}
-	env, err := StepRegistryEnvironment(ctx, opts.AuthManager, rendered, opts.Identity, stepEnvLayers(rendered, opts))
-	if err != nil {
-		return artifacts, nil, err
-	}
-	return rendered, env, nil
+	return r.artifacts, env, nil
 }
 
-// stepEnvLayers returns the step's environment layers for a registry lookup. It computes them only
-// for a step that declares images. A value that fails to render is not reported here: the step
-// reports the same failure when it runs, and the lookup falls back to the ambient environment.
-func stepEnvLayers(artifacts *schema.Artifacts, opts StepFreshnessOptions) StepEnvLayers {
-	if opts.Env == nil || artifacts == nil || len(artifacts.Images) == 0 {
-		return StepEnvLayers{}
+// stepFreshnessRender is the outcome of rendering a step's freshness inputs once.
+type stepFreshnessRender struct {
+	// artifacts holds the image references, rendered unless imagesErr is set.
+	artifacts *schema.Artifacts
+	// layers are the step's environment layers, best effort when envErr is set.
+	layers StepEnvLayers
+	// imagesErr reports an image reference that failed to render.
+	imagesErr error
+	// envErr reports env entries that failed to render.
+	envErr error
+}
+
+// renderStepFreshness renders the image references and computes the step's environment layers.
+// The layers are computed only for a step that declares images. A layer error never discards the
+// layers: they hold every entry that rendered, and the base environment.
+func renderStepFreshness(artifacts *schema.Artifacts, opts *StepFreshnessOptions) stepFreshnessRender {
+	rendered, imagesErr := renderArtifactImages(opts.StepName, artifacts, opts.Resolve)
+	out := stepFreshnessRender{artifacts: rendered, imagesErr: imagesErr}
+	if opts.Env != nil && rendered != nil && len(rendered.Images) > 0 {
+		out.layers, out.envErr = opts.Env.Layers()
 	}
-	layers, err := opts.Env.Layers()
-	if err != nil {
-		log.Debug("Could not compute the step environment for the registry lookup", "step", opts.StepName, "error", err)
-		return StepEnvLayers{}
-	}
-	return layers
+	return out
 }
 
 // renderArtifactImages returns artifacts with every image reference rendered. It never mutates

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -34,7 +35,9 @@ type StepEnvLayers struct {
 // StepEnvSource computes the environment layers of one step.
 type StepEnvSource interface {
 	// Layers returns the step's environment layers. The returned maps are never shared with the
-	// source's inputs.
+	// source's inputs. The layers are best effort: when an entry fails to render, the error
+	// reports it and the layers still hold every other entry, the base environment included, so a
+	// caller can use them instead of dropping the whole environment.
 	Layers() (StepEnvLayers, error)
 }
 
@@ -44,6 +47,12 @@ func (l StepEnvLayers) hasOverrides() bool {
 		return true
 	}
 	return slices.ContainsFunc(l.BeforeIdentity, func(m map[string]string) bool { return len(m) > 0 })
+}
+
+// changesEnvironment reports whether the layers describe an environment other than the process
+// environment: a supplied base, or any layer on top of it.
+func (l StepEnvLayers) changesEnvironment() bool {
+	return l.Base != nil || l.hasOverrides()
 }
 
 // base returns the ambient environment as a slice.
@@ -62,8 +71,7 @@ func (l StepEnvLayers) beforeIdentity() []string {
 		maps.Copy(merged, layer)
 	}
 	base := l.base()
-	out := make([]string, 0, len(base)+len(merged))
-	out = append(out, base...)
+	out := slices.Clone(base)
 	return append(out, envpkg.ConvertMapToSlice(merged)...)
 }
 
@@ -93,45 +101,50 @@ type WorkflowStepEnv struct {
 	Resolve ResolveEnvValueFunc
 }
 
-// Layers implements StepEnvSource.
+// Layers implements StepEnvSource. Workflow execution renders the workflow env and the step env
+// against the base environment alone (neither sees the other, nor the persistent exports), and so
+// does this method.
 func (w *WorkflowStepEnv) Layers() (StepEnvLayers, error) {
 	defer perf.Track(nil, "workflow.WorkflowStepEnv.Layers")()
 
 	overlay := envpkg.SliceToMap(w.BaseEnv)
 	workflowEnv, err := resolveEnvValues(w.WorkflowEnv, overlay, w.Resolve, nil)
-	if err != nil {
-		return StepEnvLayers{}, err
-	}
 	var stepEnv map[string]string
 	if w.Step != nil {
 		render, literal := w.Step.SplitLiteralEnv(w.Step.Env)
-		stepEnv, err = resolveEnvValues(render, overlay, w.Resolve, nil)
-		if err != nil {
-			return StepEnvLayers{}, err
-		}
+		var stepErr error
+		stepEnv, stepErr = resolveEnvValues(render, overlay, w.Resolve, nil)
+		err = errors.Join(err, stepErr)
 		maps.Copy(stepEnv, literal)
 	}
 	return StepEnvLayers{
 		Base:           w.BaseEnv,
 		BeforeIdentity: []map[string]string{workflowEnv, maps.Clone(w.PersistentEnv), stepEnv},
-	}, nil
+	}, err
 }
 
 // CommandStepEnv computes the environment of a custom command step the way command execution
 // does: the command env over the base environment, then the identity, then the step env on top
-// (so a step env value overrides identity credentials). Command env entries that run a
-// `valueCommand` are not evaluated, because a lookup must not run user commands twice; and the
-// custom component's `env` section is not included.
+// (so a step env value overrides identity credentials). Command env entries render in their
+// declared order, each seeing the entries before it, and the step env renders against the base
+// plus every command entry. Command env entries that run a `valueCommand` are not evaluated,
+// because a lookup must not run user commands twice.
 type CommandStepEnv struct {
-	// BaseEnv is the process plus global environment the command starts from.
+	// BaseEnv is the process plus global environment the command starts from. Nil means the
+	// process environment.
 	BaseEnv []string
+	// ComponentEnv holds KEY=VALUE entries of a custom component's `env` section. Execution exports
+	// them over the base environment before the command env, without making them visible to
+	// templates, and so do the layers.
+	ComponentEnv []string
 	// CommandEnv is the command-level env list.
 	CommandEnv []schema.CommandEnv
 	// StepEnv is the step's own env, with key case already restored.
 	StepEnv map[string]string
 	// StepLiteralFields marks the step env values written with !literal.
 	StepLiteralFields []string
-	// Resolve renders env values. Nil leaves values unrendered.
+	// Resolve renders env values. Nil leaves values unrendered. The overlay it receives replaces
+	// the template env, as execution does when it sets each entry on the step variables.
 	Resolve ResolveEnvValueFunc
 }
 
@@ -139,49 +152,83 @@ type CommandStepEnv struct {
 func (c *CommandStepEnv) Layers() (StepEnvLayers, error) {
 	defer perf.Track(nil, "workflow.CommandStepEnv.Layers")()
 
-	overlay := envpkg.SliceToMap(c.BaseEnv)
+	base := c.BaseEnv
+	if base == nil {
+		base = os.Environ()
+	}
+	// The scope is private to this call: command entries join it as they resolve and the caller's
+	// slices and maps are never written to.
+	scope := make(map[string]string, len(base))
+	maps.Copy(scope, envpkg.SliceToMap(base))
+	commandEnv, err := c.resolveCommandEnv(scope)
+	stepEnv, stepErr := resolveEnvValues(c.StepEnv, scope, c.Resolve, func(key string) bool {
+		return schema.IsLiteralEnvName(c.StepLiteralFields, key)
+	})
+	return StepEnvLayers{
+		Base:           c.executionBase(base),
+		BeforeIdentity: []map[string]string{commandEnv},
+		AfterIdentity:  stepEnv,
+	}, errors.Join(err, stepErr)
+}
+
+// executionBase returns base with the component env applied, the way execution exports it.
+func (c *CommandStepEnv) executionBase(base []string) []string {
+	if len(c.ComponentEnv) == 0 {
+		return base
+	}
+	out := slices.Clone(base)
+	for _, entry := range c.ComponentEnv {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			out = envpkg.UpdateEnvVar(out, key, value)
+		}
+	}
+	return out
+}
+
+// resolveCommandEnv renders the command env entries in order. Each resolved entry is added to
+// scope before the next one renders, as execution sets it on the step variables. An entry that
+// fails to render is left out and reported, and the remaining entries still render.
+func (c *CommandStepEnv) resolveCommandEnv(scope map[string]string) (map[string]string, error) {
 	commandEnv := make(map[string]string, len(c.CommandEnv))
+	var errs []error
 	for _, entry := range c.CommandEnv {
 		if entry.ValueCommand != "" {
 			continue
 		}
 		value := entry.Value
 		if !slices.Contains(entry.LiteralFields, commandEnvValueField) && c.Resolve != nil {
-			rendered, err := c.Resolve(value, overlay)
+			rendered, err := c.Resolve(value, scope)
 			if err != nil {
-				return StepEnvLayers{}, err
+				errs = append(errs, err)
+				continue
 			}
 			value = rendered
 		}
-		commandEnv[strings.TrimSpace(entry.Key)] = value
+		key := strings.TrimSpace(entry.Key)
+		commandEnv[key] = value
+		scope[key] = value
 	}
-	stepEnv, err := resolveEnvValues(c.StepEnv, overlay, c.Resolve, func(key string) bool {
-		return schema.IsLiteralEnvName(c.StepLiteralFields, key)
-	})
-	if err != nil {
-		return StepEnvLayers{}, err
-	}
-	return StepEnvLayers{
-		Base:           c.BaseEnv,
-		BeforeIdentity: []map[string]string{commandEnv},
-		AfterIdentity:  stepEnv,
-	}, nil
+	return commandEnv, errors.Join(errs...)
 }
 
 // resolveEnvValues renders the values of envMap into a new map, never mutating envMap. Values
-// for which literal returns true are copied as written.
+// for which literal returns true are copied as written. A value that fails to render is left out
+// and reported in the returned error, and the other values still render.
 func resolveEnvValues(envMap, overlay map[string]string, resolve ResolveEnvValueFunc, literal func(string) bool) (map[string]string, error) {
 	out := make(map[string]string, len(envMap))
-	for key, value := range envMap {
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(envMap)) {
+		value := envMap[key]
 		if resolve == nil || (literal != nil && literal(key)) {
 			out[key] = value
 			continue
 		}
 		rendered, err := resolve(value, overlay)
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			continue
 		}
 		out[key] = rendered
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }

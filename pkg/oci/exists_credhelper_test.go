@@ -1,6 +1,7 @@
 package oci_test
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,5 +132,36 @@ func TestKeychainFromEnvDefaultConfigDir(t *testing.T) {
 		authenticator, err := keychain.Resolve(target)
 		require.NoError(t, err)
 		assert.Equal(t, authn.Anonymous, authenticator)
+	})
+
+	t.Run("a default config file whose helper finds nothing stays anonymous", func(t *testing.T) {
+		// The process environment would make the helper answer. If the default keychain were
+		// consulted after the supplied environment found nothing, it would return that answer.
+		dir := writeDockerConfig(t, `{"credsStore":"atmostest"}`)
+		config.SetDir(dir)
+		t.Setenv("DOCKER_CONFIG", dir)
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(dir, "missing.json"))
+		keychain := oci.KeychainFromEnv(map[string]string{fakeHelperMarkerEnv: fakeHelperNotFound})
+
+		target, err := name.NewRepository("registry.example.com/team/app")
+		require.NoError(t, err)
+		authenticator, err := keychain.Resolve(target)
+		require.NoError(t, err)
+		assert.Equal(t, authn.Anonymous, authenticator)
+	})
+
+	t.Run("an absent default config file delegates to the default keychain", func(t *testing.T) {
+		// A Podman auth file is reachable only through the default keychain.
+		empty := t.TempDir()
+		config.SetDir(empty)
+		t.Setenv("DOCKER_CONFIG", empty)
+		t.Setenv("HOME", t.TempDir())
+		podman := filepath.Join(t.TempDir(), "auth.json")
+		require.NoError(t, os.WriteFile(podman, []byte(`{"auths":{"registry.example.com":{"auth":"`+base64.StdEncoding.EncodeToString([]byte("podman:fake"))+`"}}}`), 0o600))
+		t.Setenv("REGISTRY_AUTH_FILE", podman)
+		keychain := oci.KeychainFromEnv(map[string]string{fakeHelperMarkerEnv: "supplied-value"})
+
+		assert.Equal(t, "podman", resolveUser(t, keychain, "registry.example.com/team/app").Username)
 	})
 }

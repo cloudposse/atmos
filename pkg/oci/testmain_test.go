@@ -22,15 +22,58 @@ const (
 	fakeHelperNotFound = "none"
 )
 
+// sharedHelperDir holds the fake credential helper executables for the whole test process. It is
+// set by TestMain, outside any per-test directory.
+var sharedHelperDir string
+
 // TestMain lets the test binary double as a cross-platform Docker credential helper: a copy of it
 // named docker-credential-atmostest* answers the credential-helper protocol, and any other name
 // runs the tests.
+//
+// The helper copies live in one directory created here rather than in t.TempDir(). On Windows a
+// freshly executed .exe can stay locked for a moment after its process exits (antivirus scans,
+// handle release), so deleting it during t.TempDir() cleanup fails with "Access is denied", and a
+// failed t.TempDir() cleanup fails the test. Removing the directory here is best effort and its
+// error is ignored.
 func TestMain(m *testing.M) {
 	exe := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if strings.HasPrefix(exe, fakeHelperPrefix) {
 		os.Exit(runFakeCredentialHelper(exe))
 	}
-	os.Exit(m.Run())
+	dir, err := installFakeHelpers()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot install fake credential helpers:", err)
+		os.Exit(1)
+	}
+	sharedHelperDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// installFakeHelpers copies the test binary to a new directory under the OS temp directory, once
+// per helper name. It never hard-links: a link to the running test binary cannot be deleted on
+// Windows while the test process is alive.
+func installFakeHelpers() (string, error) {
+	dir, err := os.MkdirTemp("", "atmos-oci-helpers-") //nolint:lintroller // TestMain has no *testing.T; removed after the run.
+	if err != nil {
+		return "", err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	for _, suffix := range []string{"", "-b"} {
+		if err := copyExecutable(exe, filepath.Join(dir, fakeHelperPrefix+suffix+ext)); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // runFakeCredentialHelper implements the "get" action. The username carries the helper name and
@@ -50,25 +93,12 @@ func runFakeCredentialHelper(name string) int {
 	return 0
 }
 
-// fakeHelperPath returns a per-test directory holding copies of the test binary named like Docker
-// credential helpers, one per suffix. It is removed with the test.
+// fakeHelperPath returns the shared directory holding copies of the test binary named like Docker
+// credential helpers, one per suffix. It is created once in TestMain and shared by all tests.
 func fakeHelperPath(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	exe, err := os.Executable()
-	require.NoError(t, err)
-	ext := ""
-	if runtime.GOOS == "windows" {
-		ext = ".exe"
-	}
-	for _, suffix := range []string{"", "-b"} {
-		dst := filepath.Join(dir, fakeHelperPrefix+suffix+ext)
-		// Prefer a hard link: the test binary can be large. Fall back to a copy across volumes.
-		if os.Link(exe, dst) != nil {
-			require.NoError(t, copyExecutable(exe, dst))
-		}
-	}
-	return dir
+	require.NotEmpty(t, sharedHelperDir, "TestMain did not install the fake credential helpers")
+	return sharedHelperDir
 }
 
 func copyExecutable(src, dst string) error {

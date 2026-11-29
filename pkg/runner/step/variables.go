@@ -305,7 +305,7 @@ func restoreScopedEnv(previous, provided, current map[string]string) map[string]
 	if previous == nil && len(carried) == 0 {
 		return nil
 	}
-	restored := make(map[string]string, len(previous)+len(carried))
+	restored := make(map[string]string, len(previous))
 	maps.Copy(restored, previous)
 	maps.Copy(restored, carried)
 	return restored

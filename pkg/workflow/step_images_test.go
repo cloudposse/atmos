@@ -35,7 +35,7 @@ func TestPrepareStepFreshness_RendersImages(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := &schema.Artifacts{Images: append([]string(nil), tt.images...), Paths: []string{"out/*"}}
-			got, env, err := PrepareStepFreshness(context.Background(), src, StepFreshnessOptions{StepName: "image", Resolve: envResolver("abc123")})
+			got, env, err := PrepareStepFreshness(context.Background(), src, &StepFreshnessOptions{StepName: "image", Resolve: envResolver("abc123")})
 			require.NoError(t, err)
 			assert.Nil(t, env)
 			assert.Equal(t, tt.want, got.Images)
@@ -57,7 +57,7 @@ func TestPrepareStepFreshness_RendersImages(t *testing.T) {
 func TestPrepareStepFreshness_TemplateError(t *testing.T) {
 	src := &schema.Artifacts{Images: []string{"reg/app:{{ bad"}}
 	resolve := func(string) (string, error) { return "", errResolveBoom }
-	got, _, err := PrepareStepFreshness(context.Background(), src, StepFreshnessOptions{StepName: "publish", Resolve: resolve})
+	got, _, err := PrepareStepFreshness(context.Background(), src, &StepFreshnessOptions{StepName: "publish", Resolve: resolve})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
 	assert.ErrorIs(t, err, errResolveBoom)
@@ -69,14 +69,14 @@ func TestPrepareStepFreshness_TemplateError(t *testing.T) {
 
 func TestPrepareStepFreshness_NoImages(t *testing.T) {
 	t.Run("nil artifacts", func(t *testing.T) {
-		got, env, err := PrepareStepFreshness(context.Background(), nil, StepFreshnessOptions{StepName: "s", Resolve: envResolver("x")})
+		got, env, err := PrepareStepFreshness(context.Background(), nil, &StepFreshnessOptions{StepName: "s", Resolve: envResolver("x")})
 		require.NoError(t, err)
 		assert.Nil(t, got)
 		assert.Nil(t, env)
 	})
 	t.Run("paths only is untouched", func(t *testing.T) {
 		src := &schema.Artifacts{Paths: []string{"dist/{{ SHA }}"}}
-		got, _, err := PrepareStepFreshness(context.Background(), src, StepFreshnessOptions{StepName: "s", Resolve: envResolver("x")})
+		got, _, err := PrepareStepFreshness(context.Background(), src, &StepFreshnessOptions{StepName: "s", Resolve: envResolver("x")})
 		require.NoError(t, err)
 		assert.Same(t, src, got)
 		assert.Equal(t, []string{"dist/{{ SHA }}"}, got.Paths)

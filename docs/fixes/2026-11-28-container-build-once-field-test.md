@@ -54,6 +54,13 @@ visible or dangerous. Each existing behaviour was fixed here by explicit decisio
   for an immutable tag. Values a step exports while running as an identity stay available to later steps.
   A dry-run preview no longer authenticates.
 
+- **Second review round.** The registry lookup keeps the base environment (including a global `env`),
+  renders command `env` entries in order, and loads component data only when an image step needs it to
+  render. A Docker config that exists but yields no credentials resolves to anonymous access. A Buildx
+  push rejected with a 400 or 409 on the manifest upload is a candidate for "already published", still
+  confirmed against the registry. The changeset hook test observes previews directly, because CI output
+  is styled.
+
 ## Validation
 
 - `atmos lint --changed`: 0 issues.

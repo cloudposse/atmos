@@ -82,7 +82,7 @@ A bare `when: ci` rebuilds and re-pushes the image in CI even when it already ex
 
 ### Build without push
 
-A build step that declares `artifacts.images` but does not publish (`push: true`, `bake.push`, or a later `action: push` step) runs again on every invocation for as long as the declared image is missing, and Atmos prints a warning. The step is skipped once the image exists, for example after another run publishes it.
+A build step that declares `artifacts.images` but does not publish (`push: true`, `bake.push`, or a later `action: push` step) prints a warning. Under the implicit condition, with no `when` of its own, the step runs again on every invocation for as long as the declared image is missing, and is skipped once the image exists, for example after another run publishes it.
 
 ## Facts exposed to `when`
 

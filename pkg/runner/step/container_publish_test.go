@@ -120,6 +120,13 @@ func TestBuildFailureResultLostRace(t *testing.T) {
 	registryErr := errors.New("docker build failed: exit status 1: #12 pushing layers done\nERROR: failed to build: failed to solve: failed to push " + publishTestImage + ": " + publishTestECR + "\n")
 	// Build step output echoes the rejection phrases, but the terminal error is an ordinary failure.
 	noisyBuildErr := errors.New("docker build failed: exit status 1: #9 0.3 " + publishTestECR + "\n#9 DONE 0.4s\nERROR: failed to solve: process \"/bin/sh -c ./check.sh\" did not complete successfully: exit code: 2\n")
+	// Terminal error is the first output line (BUILDKIT_PROGRESS=quiet), as DockerRuntime.Build formats it.
+	firstLineErr := errors.New("docker build failed: exit status 1:\nERROR: failed to build: failed to solve: failed to push " + publishTestImage + ": " + publishTestECR + "\n")
+	statusLine := func(url, status string) error {
+		return errors.New("docker build failed: exit status 1:\nERROR: failed to solve: failed to push " + publishTestImage + ": unexpected status from PUT request to " + url + ": " + status + "\n")
+	}
+	manifestURL := "https://registry.example.com/v2/team/app/manifests/v1"
+	exists := func(string) (bool, error) { return true, nil }
 	tests := []struct {
 		name        string
 		push        bool
@@ -133,6 +140,16 @@ func TestBuildFailureResultLostRace(t *testing.T) {
 		{"rejection and re-check errors", true, registryErr, func(string) (bool, error) { return false, errors.New("denied") }, false, 1},
 		{"phrases in step output with all tags existing still fails", true, noisyBuildErr, func(string) (bool, error) { return true, nil }, false, 0},
 		{"ordinary failure with existing image", true, errors.New("exit code 2"), func(string) (bool, error) { return true, nil }, false, 0},
+		{"terminal error on the first output line and all tags exist", true, firstLineErr, exists, true, 2},
+		{"status line without the registry message and all tags exist", true, statusLine(manifestURL, "400 Bad Request"), exists, true, 2},
+		{"status line 409 and all tags exist", true, statusLine(manifestURL, "409 Conflict"), exists, true, 2},
+		{"status line and a tag is missing", true, statusLine(manifestURL, "400 Bad Request"), func(i string) (bool, error) { return i == publishTestImage, nil }, false, 2},
+		{"status line and the re-check errors", true, statusLine(manifestURL, "400 Bad Request"), func(string) (bool, error) { return false, errors.New("denied") }, false, 1},
+		{"status line 401 never queries the registry", true, statusLine(manifestURL, "401 Unauthorized"), exists, false, 0},
+		{"status line 403 never queries the registry", true, statusLine(manifestURL, "403 Forbidden"), exists, false, 0},
+		{"status line 404 never queries the registry", true, statusLine(manifestURL, "404 Not Found"), exists, false, 0},
+		{"status line 500 never queries the registry", true, statusLine(manifestURL, "500 Internal Server Error"), exists, false, 0},
+		{"status line for a blob upload never queries the registry", true, statusLine("https://registry.example.com/v2/team/app/blobs/uploads/abc?digest=sha256%3A1", "400 Bad Request"), exists, false, 0},
 		{"push disabled never re-checks", false, registryErr, func(string) (bool, error) { return true, nil }, false, 0},
 	}
 	for _, tt := range tests {

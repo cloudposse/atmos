@@ -36,14 +36,16 @@ func StepRegistryEnvironment(ctx context.Context, authManager types.AuthManager,
 // cached credentials when valid, otherwise a full authentication. The post-identity layer is
 // applied on top of the identity's environment.
 //
-// With no identity (or no auth manager) the result is the base environment with the layers applied,
-// or nil when the layers change nothing, which leaves the lookup on the process environment (an
-// ambient `docker login`).
+// With no identity (or no auth manager) the result is the base environment with the layers applied.
+// A supplied base is always returned, because it can carry values the process environment lacks
+// (a global `env` entry such as DOCKER_CONFIG). The result is nil only when no base is supplied
+// and no layer changes anything, which leaves the lookup on the process environment (an ambient
+// `docker login`).
 func RegistryEnvironment(ctx context.Context, authManager types.AuthManager, identity string, layers StepEnvLayers) (map[string]string, error) {
 	defer perf.Track(nil, "workflow.RegistryEnvironment")()
 
 	if identity == "" || authManager == nil {
-		if !layers.hasOverrides() {
+		if !layers.changesEnvironment() {
 			return nil, nil
 		}
 		return layers.applyAfterIdentity(envpkg.SliceToMap(layers.beforeIdentity())), nil

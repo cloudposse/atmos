@@ -1,6 +1,10 @@
 package container
 
 import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -46,7 +50,37 @@ func IsBuildPushRejection(err error) bool {
 	if !strings.Contains(lower, "failed to push") && !strings.Contains(lower, "failed to export") {
 		return false
 	}
-	return mentionsImmutableRejection(lower)
+	return mentionsImmutableRejection(lower) || isManifestPutRejection(lower)
+}
+
+// manifestPutStatusPattern matches the status line that containerd's registry pusher, which
+// BuildKit uses for `--push`, reports for an unexpected response: "unexpected status from PUT
+// request to <url>: <status>". The error text carries the HTTP status and the request URL but not
+// the registry's response body, so an ECR immutable-tag rejection can arrive without its message.
+var manifestPutStatusPattern = regexp.MustCompile(`unexpected status from put request to (\S+): (\d{3})\b`)
+
+// isManifestPutRejection reports whether text carries a rejected manifest PUT whose client-error
+// status registries use for immutable tags: 400 (ECR) or 409. The request URL must be a manifest
+// URL, so a failed blob upload is not a candidate, and authentication, authorization, missing
+// repository, rate limit, and server statuses (401, 403, 404, 429, 5xx) never match.
+//
+// The status alone does not prove the tag is immutable (a 400 can also mean an invalid manifest),
+// so a match is only a candidate: the caller must confirm every tag exists in the registry before
+// treating the push as published by another run.
+func isManifestPutRejection(text string) bool {
+	match := manifestPutStatusPattern.FindStringSubmatch(strings.ToLower(text))
+	if match == nil {
+		return false
+	}
+	status, err := strconv.Atoi(match[2])
+	if err != nil || (status != http.StatusBadRequest && status != http.StatusConflict) {
+		return false
+	}
+	parsed, err := url.Parse(match[1])
+	if err != nil {
+		return false
+	}
+	return strings.Contains(parsed.Path, "/manifests/")
 }
 
 // terminalBuildError returns the text from the last line starting with "ERROR:" to the end of the

@@ -1204,15 +1204,32 @@ func executeCustomCommand(
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
+		// Template data with the custom component resolved, built only when a freshness lookup needs it.
+		var preparedData map[string]any
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
 			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
 			// (command env, identity, step env), for the image references rendered with the invocation roots the
-			// step's own fields see (the copy in declared). The component data is not available at this point.
+			// step's own fields see (the copy in declared). The component data is resolved only when those
+			// templates cannot render without it, and the step then reuses it (preparedData).
 			stepVars.SetTemplateData(invocationTemplateData())
 			var envErr error
-			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWithFallback}
-			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, Env: freshnessEnv}); envErr != nil {
+			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
+			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, Env: freshnessEnv}
+			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+				freshnessOpts.LoadTemplateData = func() error {
+					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)
+					if loadErr != nil {
+						return loadErr
+					}
+					preparedData = invocationTemplateData()
+					preparedData["Component"] = componentConfig
+					stepVars.SetTemplateData(preparedData)
+					freshnessEnv.ComponentEnv = appendComponentEnvVars(nil, componentConfig)
+					return nil
+				}
+			}
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, freshnessOpts); envErr != nil {
 				exitOrRecordDependencyErr(cmd, envErr, "", "")
 				return
 			}
@@ -1245,9 +1262,13 @@ func executeCustomCommand(
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.
-		if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+		switch {
+		case preparedData != nil:
+			// The freshness lookup already resolved the component for this step.
+			data = preparedData
+		case commandConfig.Component != nil && commandConfig.Component.Type != "":
 			processCustomComponentType(&atmosConfig, commandConfig, argumentsData, flagsData, data, authManager)
-		} else if commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "" {
+		case commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "":
 			// Legacy: If the custom command defines 'component_config' section with 'component' and 'stack' attributes,
 			// process the component stack config and expose it in {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 			// Process Go templates in the command's 'component_config.component'.

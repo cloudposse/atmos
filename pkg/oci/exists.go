@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/docker/cli/cli/config"
@@ -72,7 +74,9 @@ func ImageExists(ctx context.Context, config *schema.AtmosConfiguration, referen
 //
 // DOCKER_CONFIG in env selects the config directory. Without it, a non-empty env still applies to
 // helpers of the default Docker config directory; when that directory has no config file the
-// default keychain (Podman auth files, then anonymous) answers. Without env, the default keychain
+// default keychain (Podman auth files, then anonymous) answers. When the config file exists but
+// yields no credentials, the result is anonymous: the default keychain is never consulted, because
+// it would rerun the same helper with the process environment. Without env, the default keychain
 // applies.
 func KeychainFromEnv(env map[string]string) authn.Keychain {
 	defer perf.Track(nil, "oci.KeychainFromEnv")()
@@ -125,11 +129,25 @@ func (k dockerConfigKeychain) Resolve(target authn.Resource) (authn.Authenticato
 	if err != nil {
 		return nil, err
 	}
-	if authenticator == authn.Anonymous && useDefaultDir {
-		// Nothing in the default Docker config: let the default keychain try Podman auth files.
+	if authenticator == authn.Anonymous && useDefaultDir && !dockerConfigFileExists(dir) {
+		// No Docker config file at all: let the default keychain try Podman auth files.
+		//
+		// The default keychain is used only in this case. When the config file exists, it has
+		// already been consulted with the supplied environment (including any credential helper
+		// it names), and the default keychain would reload the same file and run the helper with
+		// the process environment, which can return credentials the step environment did not
+		// select. In go-containerregistry the Podman lookup is reached only when no Docker config
+		// file exists. Remaining limitation: that Podman lookup reads REGISTRY_AUTH_FILE and
+		// XDG_RUNTIME_DIR from the process environment, not from the supplied one.
 		return authn.DefaultKeychain.Resolve(target)
 	}
 	return authenticator, nil
+}
+
+// dockerConfigFileExists reports whether dir holds a Docker config.json.
+func dockerConfigFileExists(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, config.ConfigFileName))
+	return err == nil && !info.IsDir()
 }
 
 // resolveFromConfig looks the repository, then its registry, up in file.

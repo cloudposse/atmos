@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 func TestIsImmutableTagRejection(t *testing.T) {
@@ -38,7 +40,19 @@ const buildxECRRejection = "ERROR: failed to build: failed to solve: failed to p
 
 // buildFailure wraps build output the way DockerRuntime.Build does.
 func buildFailure(output string) error {
-	return errors.New("container runtime operation failed: docker build failed: exit status 1: " + output)
+	return dockerBuildError(errors.New("exit status 1"), []byte(output))
+}
+
+const (
+	ecrManifestURL = "https://123455.dkr.ecr.us-east-2.amazonaws.com/v2/platform/core-backend/manifests/instance-abc"
+	ecrBlobURL     = "https://123455.dkr.ecr.us-east-2.amazonaws.com/v2/platform/core-backend/blobs/uploads/9d1c?digest=sha256%3Aabc"
+)
+
+// buildxStatusLine is the BuildKit terminal error for a rejected push that carries only the HTTP
+// status line from containerd's pusher, without the registry's message.
+func buildxStatusLine(method, url, status string) string {
+	return "ERROR: failed to solve: failed to push 123455.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-abc: " +
+		"unexpected status from " + method + " request to " + url + ": " + status + "\n"
 }
 
 func TestIsBuildPushRejection(t *testing.T) {
@@ -68,6 +82,54 @@ func TestIsBuildPushRejection(t *testing.T) {
 			assert.Equal(t, tt.want, IsBuildPushRejection(tt.err))
 		})
 	}
+}
+
+func TestIsBuildPushRejectionFirstOutputLine(t *testing.T) {
+	t.Parallel()
+
+	// With BUILDKIT_PROGRESS=quiet the terminal error is the first line of the captured output.
+	err := buildFailure(buildxECRRejection + "\n")
+	assert.True(t, IsBuildPushRejection(err))
+	assert.Contains(t, err.Error(), "exit status 1:\nERROR:")
+	assert.ErrorIs(t, err, errUtils.ErrContainerRuntimeOperation)
+}
+
+func TestIsBuildPushRejectionStatusLine(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{"manifest PUT 400", buildxStatusLine("PUT", ecrManifestURL, "400 Bad Request"), true},
+		{"manifest PUT 409", buildxStatusLine("PUT", ecrManifestURL, "409 Conflict"), true},
+		{"manifest PUT 400 after step output", "#12 pushing manifest 0.2s\n" + buildxStatusLine("PUT", ecrManifestURL, "400 Bad Request"), true},
+		{"manifest PUT 401", buildxStatusLine("PUT", ecrManifestURL, "401 Unauthorized"), false},
+		{"manifest PUT 403", buildxStatusLine("PUT", ecrManifestURL, "403 Forbidden"), false},
+		{"manifest PUT 404", buildxStatusLine("PUT", ecrManifestURL, "404 Not Found"), false},
+		{"manifest PUT 429", buildxStatusLine("PUT", ecrManifestURL, "429 Too Many Requests"), false},
+		{"manifest PUT 500", buildxStatusLine("PUT", ecrManifestURL, "500 Internal Server Error"), false},
+		{"blob upload PUT 400", buildxStatusLine("PUT", ecrBlobURL, "400 Bad Request"), false},
+		{"manifest GET 400", buildxStatusLine("GET", ecrManifestURL, "400 Bad Request"), false},
+		{"status line in step output, ordinary terminal failure", "#9 0.3 " + strings.TrimSpace(buildxStatusLine("PUT", ecrManifestURL, "400 Bad Request")) + "\nERROR: failed to solve: process \"/bin/sh -c x\" did not complete successfully: exit code: 2\n", false},
+		{"not a push failure", "ERROR: failed to solve: unexpected status from PUT request to " + ecrManifestURL + ": 400 Bad Request\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, IsBuildPushRejection(buildFailure(tt.out)))
+		})
+	}
+}
+
+func TestIsManifestPutRejection(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, isManifestPutRejection("unexpected status from PUT request to "+ecrManifestURL+": 400 Bad Request"))
+	assert.False(t, isManifestPutRejection("unexpected status from PUT request to "+ecrBlobURL+": 400 Bad Request"))
+	assert.False(t, isManifestPutRejection("unexpected status from PUT request to %zz/manifests/x: 400 Bad Request"))
+	assert.False(t, isManifestPutRejection("tag invalid: immutable already exists"))
 }
 
 func TestIsImmutableTagRejectionDockerPush(t *testing.T) {

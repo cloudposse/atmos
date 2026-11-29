@@ -158,7 +158,7 @@ func TestPrepareStepFreshness_UsesStepEnv(t *testing.T) {
 
 	t.Run("step DOCKER_CONFIG without identity reaches the registry env", func(t *testing.T) {
 		src := &fakeEnvSource{layers: stepLayers}
-		_, env, err := PrepareStepFreshness(context.Background(), images, StepFreshnessOptions{StepName: "s", Env: src})
+		_, env, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{StepName: "s", Env: src})
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{"A": "1", testDockerConfig: testStepDocker}, env)
 	})
@@ -172,28 +172,328 @@ func TestPrepareStepFreshness_UsesStepEnv(t *testing.T) {
 				return current, nil
 			},
 		)
-		_, env, err := PrepareStepFreshness(context.Background(), images, StepFreshnessOptions{AuthManager: m, Identity: "dev", StepName: "s", Env: &fakeEnvSource{layers: stepLayers}})
+		_, env, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{AuthManager: m, Identity: "dev", StepName: "s", Env: &fakeEnvSource{layers: stepLayers}})
 		require.NoError(t, err)
 		assert.Equal(t, testStepDocker, env[testDockerConfig])
 	})
 
 	t.Run("no env source and no identity stays ambient", func(t *testing.T) {
-		_, env, err := PrepareStepFreshness(context.Background(), images, StepFreshnessOptions{StepName: "s"})
+		_, env, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{StepName: "s"})
 		require.NoError(t, err)
 		assert.Nil(t, env)
 	})
 
 	t.Run("env is not computed for a step without images", func(t *testing.T) {
 		src := &fakeEnvSource{layers: stepLayers}
-		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Paths: []string{"out"}}, StepFreshnessOptions{StepName: "s", Env: src})
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Paths: []string{"out"}}, &StepFreshnessOptions{StepName: "s", Env: src})
 		require.NoError(t, err)
 		assert.Nil(t, env)
 		assert.Zero(t, src.called)
 	})
 
 	t.Run("an env that fails to render falls back to the ambient environment", func(t *testing.T) {
-		_, env, err := PrepareStepFreshness(context.Background(), images, StepFreshnessOptions{StepName: "s", Env: &fakeEnvSource{err: errEnvRender}})
+		_, env, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{StepName: "s", Env: &fakeEnvSource{err: errEnvRender}})
 		require.NoError(t, err)
 		assert.Nil(t, env)
 	})
+}
+
+// scopeResolver renders `{{ NAME }}` markers from the overlay, so a test sees the scope each value renders in.
+func scopeResolver(value string, overlay map[string]string) (string, error) {
+	if strings.Contains(value, "FAIL") {
+		return "", errEnvRender
+	}
+	out := value
+	for key, v := range overlay {
+		out = strings.ReplaceAll(out, "{{ "+key+" }}", v)
+	}
+	return out, nil
+}
+
+func TestRegistryEnvironment_Base(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a base without layers is returned for no identity", func(t *testing.T) {
+		got, err := RegistryEnvironment(ctx, nil, "", StepEnvLayers{Base: []string{"DOCKER_CONFIG=/global/docker", "A=1"}})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{testDockerConfig: "/global/docker", "A": "1"}, got)
+	})
+
+	t.Run("an empty but non-nil base is returned", func(t *testing.T) {
+		got, err := RegistryEnvironment(ctx, nil, "", StepEnvLayers{Base: []string{}})
+		require.NoError(t, err)
+		assert.NotNil(t, got)
+	})
+
+	t.Run("no base and no layers stays ambient", func(t *testing.T) {
+		got, err := RegistryEnvironment(ctx, nil, "", StepEnvLayers{})
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("a base with layers merges with layer precedence", func(t *testing.T) {
+		got, err := RegistryEnvironment(ctx, nil, "", StepEnvLayers{
+			Base:           []string{"DOCKER_CONFIG=/global/docker", "KEEP=base"},
+			BeforeIdentity: []map[string]string{{testDockerConfig: "/before"}},
+			AfterIdentity:  map[string]string{"AFTER": "x"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{testDockerConfig: "/before", "KEEP": "base", "AFTER": "x"}, got)
+	})
+
+	t.Run("a base without an auth manager is returned even with an identity", func(t *testing.T) {
+		got, err := RegistryEnvironment(ctx, nil, "dev", StepEnvLayers{Base: []string{"DOCKER_CONFIG=/global/docker"}})
+		require.NoError(t, err)
+		assert.Equal(t, "/global/docker", got[testDockerConfig])
+	})
+}
+
+func TestCommandStepEnv_SequentialRendering(t *testing.T) {
+	t.Run("a later entry sees an earlier one over the base", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv: []string{"CONFIG_DIR=/old"},
+			CommandEnv: []schema.CommandEnv{
+				{Key: "CONFIG_DIR", Value: "/new"},
+				{Key: testDockerConfig, Value: "{{ CONFIG_DIR }}"},
+			},
+			Resolve: scopeResolver,
+		}).Layers()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"CONFIG_DIR": "/new", testDockerConfig: "/new"}, layers.BeforeIdentity[0])
+	})
+
+	t.Run("declared order matters", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv: []string{"CONFIG_DIR=/old"},
+			CommandEnv: []schema.CommandEnv{
+				{Key: testDockerConfig, Value: "{{ CONFIG_DIR }}"},
+				{Key: "CONFIG_DIR", Value: "/new"},
+			},
+			Resolve: scopeResolver,
+		}).Layers()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"CONFIG_DIR": "/new", testDockerConfig: "/old"}, layers.BeforeIdentity[0], "an entry renders only against the entries before it")
+	})
+
+	t.Run("the step env sees the command env", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv:    []string{"CONFIG_DIR=/old"},
+			CommandEnv: []schema.CommandEnv{{Key: "CONFIG_DIR", Value: "/new"}},
+			StepEnv:    map[string]string{testDockerConfig: "{{ CONFIG_DIR }}/docker"},
+			Resolve:    scopeResolver,
+		}).Layers()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{testDockerConfig: "/new/docker"}, layers.AfterIdentity)
+	})
+
+	t.Run("a valueCommand entry leaves the scope unchanged", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv: []string{"CONFIG_DIR=/old"},
+			CommandEnv: []schema.CommandEnv{
+				{Key: "CONFIG_DIR", ValueCommand: "echo /new"},
+				{Key: testDockerConfig, Value: "{{ CONFIG_DIR }}"},
+			},
+			Resolve: scopeResolver,
+		}).Layers()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{testDockerConfig: "/old"}, layers.BeforeIdentity[0])
+	})
+
+	t.Run("the caller's inputs are not modified", func(t *testing.T) {
+		base := []string{"CONFIG_DIR=/old"}
+		commandEnv := []schema.CommandEnv{{Key: "CONFIG_DIR", Value: "/new"}, {Key: testDockerConfig, Value: "{{ CONFIG_DIR }}"}}
+		stepEnv := map[string]string{"S": "{{ CONFIG_DIR }}"}
+		componentEnv := []string{"CONFIG_DIR=/component"}
+		source := &CommandStepEnv{BaseEnv: base, ComponentEnv: componentEnv, CommandEnv: commandEnv, StepEnv: stepEnv, Resolve: scopeResolver}
+		layers, err := source.Layers()
+		require.NoError(t, err)
+
+		// Inputs to the source stay as given.
+		assert.Equal(t, []string{"CONFIG_DIR=/old"}, base)
+		assert.Equal(t, "{{ CONFIG_DIR }}", commandEnv[1].Value)
+		assert.Equal(t, map[string]string{"S": "{{ CONFIG_DIR }}"}, stepEnv)
+		assert.Equal(t, []string{"CONFIG_DIR=/component"}, componentEnv)
+
+		// Mutating the result does not reach the inputs.
+		layers.BeforeIdentity[0]["CONFIG_DIR"] = "mutated"
+		layers.AfterIdentity["S"] = "mutated"
+		layers.Base[0] = "CONFIG_DIR=mutated"
+		assert.Equal(t, []string{"CONFIG_DIR=/old"}, base)
+		assert.Equal(t, map[string]string{"S": "{{ CONFIG_DIR }}"}, stepEnv)
+
+		// A second call is not affected by the first one's scope.
+		again, err := source.Layers()
+		require.NoError(t, err)
+		assert.Equal(t, "/new", again.BeforeIdentity[0][testDockerConfig])
+		assert.Equal(t, "/new", again.AfterIdentity["S"])
+	})
+
+	t.Run("the component env reaches the executed environment but not the template scope", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv:      []string{"A=1"},
+			ComponentEnv: []string{"DOCKER_CONFIG=/component", "A=2"},
+			CommandEnv:   []schema.CommandEnv{{Key: "SEEN", Value: "{{ DOCKER_CONFIG }}"}},
+			Resolve:      scopeResolver,
+		}).Layers()
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"A=2", "DOCKER_CONFIG=/component"}, layers.Base)
+		assert.Equal(t, map[string]string{"SEEN": "{{ DOCKER_CONFIG }}"}, layers.BeforeIdentity[0])
+	})
+}
+
+func TestStepEnv_RenderFailureKeepsOtherLayers(t *testing.T) {
+	t.Run("command env", func(t *testing.T) {
+		layers, err := (&CommandStepEnv{
+			BaseEnv: []string{"BASE=1"},
+			CommandEnv: []schema.CommandEnv{
+				{Key: "BAD", Value: "FAIL"},
+				{Key: "GOOD", Value: "ok"},
+			},
+			StepEnv: map[string]string{"STEP": "s", "BADSTEP": "FAIL"},
+			Resolve: scopeResolver,
+		}).Layers()
+		require.ErrorIs(t, err, errEnvRender)
+		assert.Equal(t, []string{"BASE=1"}, layers.Base)
+		assert.Equal(t, []map[string]string{{"GOOD": "ok"}}, layers.BeforeIdentity)
+		assert.Equal(t, map[string]string{"STEP": "s"}, layers.AfterIdentity)
+	})
+
+	t.Run("workflow env", func(t *testing.T) {
+		layers, err := (&WorkflowStepEnv{
+			BaseEnv:       []string{"BASE=1"},
+			WorkflowEnv:   map[string]string{"BAD": "FAIL", "WF": "w"},
+			PersistentEnv: map[string]string{"P": "p"},
+			Step:          &schema.WorkflowStep{Env: map[string]string{"BADSTEP": "FAIL", "STEP": "s"}},
+			Resolve:       overlayResolver,
+		}).Layers()
+		require.ErrorIs(t, err, errEnvRender)
+		assert.Equal(t, []string{"BASE=1"}, layers.Base)
+		assert.Equal(t, []map[string]string{{"WF": "w"}, {"P": "p"}, {"STEP": "s"}}, layers.BeforeIdentity)
+	})
+}
+
+func TestWorkflowStepEnv_ScopeMatchesExecution(t *testing.T) {
+	// Workflow execution renders the workflow env and the step env against the base environment alone.
+	layers, err := (&WorkflowStepEnv{
+		BaseEnv:       []string{"X=base"},
+		WorkflowEnv:   map[string]string{"X": "workflow"},
+		PersistentEnv: map[string]string{"X": "persistent"},
+		Step:          &schema.WorkflowStep{Env: map[string]string{"Y": "{{ X }}"}},
+		Resolve:       scopeResolver,
+	}).Layers()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"Y": "base"}, layers.BeforeIdentity[2])
+}
+
+func TestPrepareStepFreshness_BaseAndLoadTemplateData(t *testing.T) {
+	images := &schema.Artifacts{Images: []string{"reg/app:{{ .Component.tag }}"}}
+
+	t.Run("a global base value reaches the lookup with no identity and no layers", func(t *testing.T) {
+		src := &fakeEnvSource{layers: StepEnvLayers{Base: []string{"DOCKER_CONFIG=/global/docker"}}}
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{StepName: "s", Env: src})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{testDockerConfig: "/global/docker"}, env)
+	})
+
+	t.Run("a render failure loads the data once and renders again", func(t *testing.T) {
+		loaded := 0
+		resolve := func(s string) (string, error) {
+			if loaded == 0 {
+				return "", errEnvRender
+			}
+			return strings.ReplaceAll(s, "{{ .Component.tag }}", "v9"), nil
+		}
+		src := &componentEnvSource{loaded: &loaded}
+		got, env, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          resolve,
+			Env:              src,
+			LoadTemplateData: func() error { loaded++; return nil },
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 1, loaded)
+		assert.Equal(t, []string{"reg/app:v9"}, got.Images)
+		assert.Equal(t, "/component/docker", env[testDockerConfig])
+		assert.Equal(t, "/global", env["GLOBAL"], "the base survives")
+		assert.Equal(t, []string{"reg/app:{{ .Component.tag }}"}, images.Images, "the declaration is not mutated")
+	})
+
+	t.Run("data is not loaded when everything renders", func(t *testing.T) {
+		loaded := 0
+		_, _, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(s string) (string, error) { return s, nil },
+			Env:              &fakeEnvSource{layers: StepEnvLayers{Base: []string{"A=1"}}},
+			LoadTemplateData: func() error { loaded++; return nil },
+		})
+		require.NoError(t, err)
+		assert.Zero(t, loaded)
+	})
+
+	t.Run("data is not loaded for a step without images", func(t *testing.T) {
+		loaded := 0
+		_, _, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Paths: []string{"out"}}, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(string) (string, error) { return "", errEnvRender },
+			Env:              &fakeEnvSource{err: errEnvRender},
+			LoadTemplateData: func() error { loaded++; return nil },
+		})
+		require.NoError(t, err)
+		assert.Zero(t, loaded)
+	})
+
+	t.Run("an env that still fails after loading keeps the base and the rendered layers", func(t *testing.T) {
+		loaded := 0
+		src := &fakeEnvSource{
+			layers: StepEnvLayers{Base: []string{"BASE=1"}, BeforeIdentity: []map[string]string{{"GOOD": "ok"}}},
+			err:    errEnvRender,
+		}
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(s string) (string, error) { return s, nil },
+			Env:              src,
+			LoadTemplateData: func() error { loaded++; return nil },
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 1, loaded, "loaded once, not once per failure")
+		assert.Equal(t, map[string]string{"BASE": "1", "GOOD": "ok"}, env, "the layers that rendered are kept")
+	})
+
+	t.Run("an env that fails without a loader keeps the base", func(t *testing.T) {
+		src := &fakeEnvSource{layers: StepEnvLayers{Base: []string{"BASE=1"}}, err: errEnvRender}
+		_, env, err := PrepareStepFreshness(context.Background(), &schema.Artifacts{Images: []string{"reg/app:v1"}}, &StepFreshnessOptions{StepName: "s", Env: src})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"BASE": "1"}, env)
+	})
+
+	t.Run("an image that fails after loading is an error", func(t *testing.T) {
+		_, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(string) (string, error) { return "", errEnvRender },
+			LoadTemplateData: func() error { return nil },
+		})
+		assert.ErrorIs(t, err, errEnvRender)
+	})
+
+	t.Run("a loader failure is returned", func(t *testing.T) {
+		errLoad := errors.New("load failed")
+		_, _, err := PrepareStepFreshness(context.Background(), images, &StepFreshnessOptions{
+			StepName:         "s",
+			Resolve:          func(string) (string, error) { return "", errEnvRender },
+			LoadTemplateData: func() error { return errLoad },
+		})
+		assert.ErrorIs(t, err, errLoad)
+	})
+}
+
+// componentEnvSource fails until the template data is loaded, then supplies the component env.
+type componentEnvSource struct {
+	loaded *int
+}
+
+func (c *componentEnvSource) Layers() (StepEnvLayers, error) {
+	if *c.loaded == 0 {
+		return StepEnvLayers{Base: []string{"GLOBAL=/global"}}, errEnvRender
+	}
+	return StepEnvLayers{Base: []string{"GLOBAL=/global"}, BeforeIdentity: []map[string]string{{testDockerConfig: "/component/docker"}}}, nil
 }

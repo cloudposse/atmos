@@ -1,12 +1,10 @@
 package cloudformation
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,9 +13,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/hooks"
-	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // changesetHookEvents are the four canonical changeset lifecycle events, in the
@@ -76,41 +72,42 @@ components:
 // markerHookName is the name of the fixture hook bound to the i-th changeset event.
 func markerHookName(i int) string { return fmt.Sprintf("marker-%d", i) }
 
-// captureHookPreviews routes the UI channel to a buffer for the test and returns it. The hook
-// dispatcher reports each hook a dry run would have fired on that channel.
-func captureHookPreviews(t *testing.T) *bytes.Buffer {
+// observeHookPreviews records every hook the dispatcher previews during the test. A dry run
+// previews each matching hook instead of executing it; observing the (name, kind, event) tuples
+// avoids parsing UI output, whose formatting varies with the terminal and CI environment (color
+// codes can split a preview line).
+func observeHookPreviews(t *testing.T) *[]hookPreview {
 	t.Helper()
-	var buf bytes.Buffer
-	ioCtx, err := iolib.NewContext(iolib.WithStreams(&bufferStreams{buf: &buf}))
-	require.NoError(t, err)
-	ui.InitFormatter(ioCtx)
-	t.Cleanup(func() {
-		restored, err := iolib.NewContext()
-		require.NoError(t, err)
-		ui.InitFormatter(restored)
+	var (
+		mu       sync.Mutex
+		observed []hookPreview
+	)
+	restore := hooks.SetPreviewObserver(func(name, kind string, event hooks.HookEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		observed = append(observed, hookPreview{name: name, kind: kind, event: event})
 	})
-	return &buf
+	t.Cleanup(restore)
+	return &observed
 }
 
-// bufferStreams is an io.Streams whose error and raw error streams write to buf.
-type bufferStreams struct{ buf *bytes.Buffer }
+// hookPreview is one previewed hook.
+type hookPreview struct {
+	name, kind string
+	event      hooks.HookEvent
+}
 
-func (s *bufferStreams) Input() io.Reader     { return strings.NewReader("") }
-func (s *bufferStreams) Output() io.Writer    { return io.Discard }
-func (s *bufferStreams) Error() io.Writer     { return s.buf }
-func (s *bufferStreams) RawOutput() io.Writer { return io.Discard }
-func (s *bufferStreams) RawError() io.Writer  { return s.buf }
-
-// previewedChangesetEvents returns the changeset events whose marker hook the dry run previewed.
-func previewedChangesetEvents(output string) []hooks.HookEvent {
-	var fired []hooks.HookEvent
-	for i, event := range changesetHookEvents {
-		line := fmt.Sprintf("Hook preview (not executed): %s (kind command, event %s)", markerHookName(i), event.Normalize())
-		if strings.Contains(output, line) {
-			fired = append(fired, event)
+// expectedPreviews returns the previews the fixture's marker hooks produce for the given events.
+func expectedPreviews(events []hooks.HookEvent) []hookPreview {
+	var want []hookPreview
+	for _, event := range events {
+		for i, declared := range changesetHookEvents {
+			if declared == event {
+				want = append(want, hookPreview{name: markerHookName(i), kind: "command", event: event})
+			}
 		}
 	}
-	return fired
+	return want
 }
 
 // The before/after changeset events must dispatch through runWithHooks for
@@ -145,12 +142,12 @@ func TestRunWithHooks_ChangesetEventsDispatch(t *testing.T) {
 			loadedConfig, err := cfg.InitCliConfig(info, true)
 			require.NoError(t, err)
 
-			previews := captureHookPreviews(t)
+			previews := observeHookPreviews(t)
 			ctx := &component.ExecutionContext{}
 			spec := &stackSpec{StackName: "vpc", TemplateBody: "AWSTemplateFormatVersion: '2010-09-09'"}
 			require.NoError(t, runWithHooks(ctx, &loadedConfig, &info, tt.operation, preparedStack{spec: spec}))
 
-			assert.Equal(t, tt.want, previewedChangesetEvents(previews.String()))
+			assert.Equal(t, expectedPreviews(tt.want), *previews)
 		})
 	}
 }
