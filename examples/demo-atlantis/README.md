@@ -21,10 +21,10 @@ From the Atmos repository, generate the Atlantis configuration and open `atlanti
 
 ```shell
 cd examples/demo-atlantis
-atmos atlantis build-all
+atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
 ```
 
-The example's `build-all` command runs `atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello`. The resulting project runs these steps from the repository root, where Atmos discovers `atmos.yaml`:
+The generator writes the Atlantis project for component `hello` in stack `demo`. Atlantis then runs these steps from the repository root, where Atmos discovers `atmos.yaml`:
 
 ```shell
 # On plan
@@ -43,7 +43,7 @@ Copy the contents of `examples/demo-atlantis/` into the root of a standalone Git
 From that root, generate the Atlantis configuration and commit it with the Atmos stack and component. The example's `.gitignore` excludes `atlantis.yaml`, so stage it explicitly:
 
 ```shell
-atmos atlantis build-all
+atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
 git add -- .gitignore atmos.yaml stacks/deploy/demo.yaml components/terraform/hello/main.tf
 git add -f -- atlantis.yaml
 git diff --cached

@@ -38,10 +38,10 @@ without maintaining a separate inventory by hand.
 
 <TryExample example="demo-atlantis">
 
-Generate an Atlantis repository configuration from the included project and configuration templates. No Atlantis server is needed for generation.
+Generate the Atlantis project for component `hello` in stack `demo`. You can inspect the resulting `atlantis.yaml` locally.
 
 ```shell
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1
+atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
 ```
 
 </TryExample>

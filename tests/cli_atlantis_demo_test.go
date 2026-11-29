@@ -28,7 +28,8 @@ func TestCLIAtlantisDemo(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "stacks", "deploy", "other.yaml"),
 		[]byte("vars: {stage: other}\ncomponents: {terraform: {hello: {}}}\n"), 0o600))
 
-	cmd := atmosRunner.CommandContext(t.Context(), "atlantis", "build-all")
+	cmd := atmosRunner.CommandContext(t.Context(), "atlantis", "generate", "repo-config",
+		"--config-template", "config-1", "--project-template", "project-1", "--stacks", "demo", "--components", "hello")
 	cmd.Dir = projectDir
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)

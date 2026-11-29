@@ -17,7 +17,10 @@ commands:
         title: "Atlantis calls Atmos to plan and apply"
         mode: steps
         defaults:
-          cast: !include cast-defaults.yaml .cast
+          cast:
+            width: 132
+            height: 36
+            rate: 12ms
           simulate: !include cast-defaults.yaml .simulate
         env: !include cast-defaults.yaml .env.recording
         show:
@@ -29,12 +32,12 @@ commands:
           - type: simulate
             text: "# generate the Atlantis project for component hello in stack demo"
           - type: simulate
-            text: &build_cmd atmos atlantis build-all
+            text: &generate_cmd atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
           - type: shell
-            name: build-all
+            name: generate
             duration: 450ms
             interval: 750ms
-            command: *build_cmd
+            command: *generate_cmd
           - type: simulate
             text: "# inspect the project and the Atmos commands Atlantis will run"
           - type: simulate
@@ -61,7 +64,7 @@ commands:
           plain = strip_ansi(text)
           assert_no_experimental(text)
           for needle in [
-              "atmos atlantis build-all",
+              "atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello",
               "name: demo-hello",
               "workflow: demo-hello",
               "components/terraform/hello/**/*.tf",

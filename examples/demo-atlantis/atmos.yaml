@@ -17,13 +17,7 @@ commands:
   - name: test
     description: Generate the example Atlantis project
     steps:
-      - atmos atlantis build-all
-  - name: atlantis
-    commands:
-      - name: build-all
-        description: Generate the Atlantis project for hello in demo
-        steps:
-          - atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
+      - atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks demo --components hello
 
 integrations:
   atlantis:

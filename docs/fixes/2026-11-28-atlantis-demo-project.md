@@ -4,7 +4,7 @@
 
 ## Summary
 
-Running `atmos atlantis build-all` generates one Atlantis project named `demo-hello`. Its workflow runs Atmos to plan and apply component `hello` in stack `demo`.
+The built-in `atmos atlantis generate repo-config` command generates one Atlantis project named `demo-hello` when scoped to the demo component and stack. Its workflow runs Atmos to plan and apply component `hello` in stack `demo`.
 
 ## Context
 
