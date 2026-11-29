@@ -1040,7 +1040,7 @@ func normalizeTaskMap(m map[string]any, task *Task, index int) (map[string]any, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode task steps at index %d: %w", index, err)
 	}
-	return normalizeReadyValue(m), nil
+	return normalizeExpectValue(normalizeReadyValue(m)), nil
 }
 
 // decodeTaskFields decodes ordinary fields and keeps validation failures local to the task.
@@ -1216,7 +1216,7 @@ func normalizeWorkflowStepMap(m map[string]any) (map[string]any, error) {
 		}
 		copied[taskMapKeySteps] = normalizedSteps
 	}
-	return normalizeReadyValue(copied), nil
+	return normalizeExpectValue(normalizeReadyValue(copied)), nil
 }
 
 func normalizeTaskPromptMap(m map[string]any, task *Task) (map[string]any, error) {

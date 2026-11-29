@@ -41,6 +41,19 @@ output = r.exit_code`, WithProcessRunner(runner))
 	assert.Equal(t, "0", result.Value)
 }
 
+func TestExecExpectAcceptsSinglePatternString(t *testing.T) {
+	t.Parallel()
+	runner := outputRunner(t, []string{"status: available\n"}, []int{0})
+	result, err := runSource(t, `r = exec.run(["aws"], expect={"stdout": "/^status: available$/", "stderr": "progress", "output": "available"})
+output = r.exit_code`, WithProcessRunner(runner))
+	require.NoError(t, err)
+	assert.Equal(t, "0", result.Value)
+
+	runner = outputRunner(t, []string{"status: creating\n"}, []int{0})
+	_, err = runSource(t, `exec.run(["aws"], expect={"stdout": "available"})`, WithProcessRunner(runner))
+	require.ErrorIs(t, err, errUtils.ErrExpectationNotMet)
+}
+
 func TestExecExpectMismatchFailsWithoutRetry(t *testing.T) {
 	t.Parallel()
 	runner := outputRunner(t, []string{"status: creating\n"}, []int{0})
@@ -106,7 +119,7 @@ func TestExecExpectArgumentValidation(t *testing.T) {
 	}{
 		{"not a dictionary", `["ready"]`, "expect must be a dictionary", nil},
 		{"unknown field", `{"stdot": ["ready"]}`, `unknown expect field "stdot"`, nil},
-		{"string instead of list", `{"output": "ready"}`, "invalid expect", nil},
+		{"number instead of pattern", `{"output": 5}`, "invalid expect", nil},
 		{"http field", `{"status": [200]}`, "invalid expect", errUtils.ErrExpectFieldUnsupported},
 		{"invalid pattern", `{"output": ["("]}`, "invalid expect", errUtils.ErrExpectInvalidPattern},
 	} {

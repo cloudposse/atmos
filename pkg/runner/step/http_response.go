@@ -118,8 +118,9 @@ func parseHTTPChecksum(step *schema.WorkflowStep, raw string) (hashfile.Checksum
 	return checksum, nil
 }
 
-// validateHTTPResponseFile checks the response_file, checksum, and expect combination. A templated
-// checksum is parsed when the step runs.
+// validateHTTPResponseFile checks the response_file, checksum, and expect combination. A checksum
+// that could be a template under any configured delimiters is parsed when the step runs, because
+// the step template delimiters are not known at validation time.
 func validateHTTPResponseFile(step *schema.WorkflowStep) error {
 	if step.Checksum != "" && step.ResponseFile == "" {
 		return errUtils.Build(errUtils.ErrHTTPStepChecksumRequiresFile).
@@ -134,7 +135,7 @@ func validateHTTPResponseFile(step *schema.WorkflowStep) error {
 			WithHint("Use `checksum` to verify the file, or drop `response_file` to match the body in memory").
 			Err()
 	}
-	if step.Checksum != "" && !strings.Contains(step.Checksum, "{{") {
+	if step.Checksum != "" && !scriptPathMayBeTemplated(step.Checksum) {
 		if _, err := parseHTTPChecksum(step, step.Checksum); err != nil {
 			return err
 		}

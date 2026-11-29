@@ -35,7 +35,8 @@ fs.mkdir(path, parents = False, mode = 0o700)
     <dt>`mode`</dt>
     <dd>
         (Optional) Permissions for created directories, as an integer from `0o000` through `0o777`. Defaults to
-        `0o700` (owner only). The operating system's umask applies.
+        `0o700` (owner only). The operating system's umask applies. The mode takes effect on Linux and macOS; on
+        Windows, access follows the ACL inherited from the parent directory.
     </dd>
 </dl>
 

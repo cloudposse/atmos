@@ -19,6 +19,11 @@ import (
 // was cancelled or its deadline elapsed.
 var ErrAcquire = errors.New("file lock acquisition failed")
 
+// ErrNonRegularLockFile indicates that the lock path names something other than a regular
+// file, such as a directory or a FIFO. Opening a FIFO with no writer would block forever, so
+// such paths are rejected before they are opened.
+var ErrNonRegularLockFile = errors.New("lock path is not a regular file")
+
 const (
 	retryDelay         = 10 * time.Millisecond
 	acquireErrorFormat = "%w: %w"
@@ -131,6 +136,9 @@ func (l *Lock) TryExclusive() (release func(), acquired bool, err error) {
 // and the new file is tried, so a granted lock always holds the file the path names now.
 func tryLockCurrentFile(path string) (*flock.Flock, bool, error) {
 	for {
+		if err := checkLockFileKind(path); err != nil {
+			return nil, false, err
+		}
 		fl := newFlock(path)
 		locked, err := fl.TryLock()
 		if err != nil || !locked {
@@ -197,6 +205,9 @@ func tryProcessLock(path string) (func(), bool) {
 // When the path no longer names the locked file, the lock is released and retried.
 func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Flock, error) {
 	for {
+		if err := checkLockFileKind(path); err != nil {
+			return nil, err
+		}
 		fl := newFlock(path)
 		var (
 			locked bool
@@ -228,6 +239,24 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, ctx.Err())
 		}
 	}
+}
+
+// checkLockFileKind rejects a lock path that names an existing non-regular file before it is
+// opened: the lock library opens the path for reading, which blocks on a FIFO with no writer
+// and silently succeeds on a directory. An absent path is accepted, so the lock file is created
+// as a regular file. Symlinks are followed, so a link to a regular lock file still works.
+func checkLockFileKind(path string) error {
+	info, err := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path; only its kind is inspected.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %w: %s (%s)", ErrAcquire, ErrNonRegularLockFile, path, info.Mode().Type())
+	}
+	return nil
 }
 
 // stillNamesLockedFile reports whether path still names the file fl holds locked. A held file

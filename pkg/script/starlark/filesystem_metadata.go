@@ -159,7 +159,13 @@ func (s *session) mkdtemp(t *starlark.Thread, b *starlark.Builtin, args starlark
 	if err != nil {
 		return nil, failWith(errUtils.ErrStarlark, err, "cannot create temporary directory: %s", err)
 	}
-	return starlark.String(path), nil
+	// A relative TMPDIR (or TMP/TEMP on Windows) yields a path relative to the process directory,
+	// which later fs calls would resolve against the script's working directory instead.
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, failWith(errUtils.ErrStarlark, err, "cannot resolve temporary directory %s: %s", path, err)
+	}
+	return starlark.String(absolute), nil
 }
 
 // remove does not follow a final symlink. Recursive deletion must be explicit;

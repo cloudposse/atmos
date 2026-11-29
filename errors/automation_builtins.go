@@ -27,6 +27,8 @@ var (
 	ErrFileLockHeld = errors.New("file is locked by another holder")
 	// ErrFileLockFailed identifies an fs.lock acquisition that failed for a reason other than contention.
 	ErrFileLockFailed = errors.New("cannot acquire file lock")
+	// ErrFileLockSymlinkLoop identifies an fs.lock path whose symlinks do not resolve to a file.
+	ErrFileLockSymlinkLoop = errors.New("too many levels of symbolic links")
 
 	// ErrBackgroundNotReady identifies a background process that did not become ready.
 	ErrBackgroundNotReady = errors.New("background process did not become ready")

@@ -1076,6 +1076,11 @@ func executeCustomCommand(
 	for wi := range commandConfig.Steps {
 		workflowSteps[wi] = commandConfig.Steps[wi].ToWorkflowStep()
 	}
+	// Custom commands run every step in the foreground: reject workflow-only fields first.
+	if err := workflowPkg.ValidateCustomCommandSteps(commandConfig.Name, workflowSteps); err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
+		return
+	}
 	if err := schema.ValidateWorkflowSteps(workflowSteps); err != nil {
 		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
 		return

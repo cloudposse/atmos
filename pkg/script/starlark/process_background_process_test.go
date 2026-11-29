@@ -57,8 +57,12 @@ func TestExecBackgroundCancelStopsOnlyTheStartedProcess(t *testing.T) {
 	unrelated := exec.Command(exe, "sleep")
 	unrelated.Env = append(os.Environ(), helperProcessEnv+"=1")
 	require.NoError(t, unrelated.Start())
-	exited := make(chan error, 1)
-	go func() { exited <- unrelated.Wait() }()
+	exited := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = unrelated.Wait()
+		close(exited)
+	}()
 	t.Cleanup(func() {
 		_ = unrelated.Process.Kill()
 		<-exited
@@ -70,8 +74,8 @@ h.cancel()`, helperStage(t, "serve", "ready")))
 	require.NoError(t, err)
 
 	select {
-	case err := <-exited:
-		t.Fatalf("cancel() stopped an unrelated process: %v", err)
+	case <-exited:
+		t.Fatalf("cancel() stopped an unrelated process: %v", waitErr)
 	case <-time.After(200 * time.Millisecond):
 	}
 }

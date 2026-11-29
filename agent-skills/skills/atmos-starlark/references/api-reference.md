@@ -77,7 +77,8 @@ more depth. If a name is not listed here, check that page before concluding it d
   (use `wait_ready(timeout=)`), `retry=`, `expect=`, or `output="viewport"`; a stdout-reading `ready` with
   `stdout_file`. Start failures surface at `wait_ready()` (when `ready` is set) or `wait()`.
 - `exec.pipeline(stages, working_directory=, env=, output="stream", check=True, timeout="", stdout_file="", stdin_file="", mode=None)`:
-  runs `stages` (a list of argv lists) connected by operating-system pipes in bounded memory. Result:
+  runs `stages` (a list of argv lists) connected by operating-system pipes; data passed between stages never enters Atmos memory, but Atmos keeps the last
+  stage's stdout (even with `output="stream"`) unless `stdout_file` is set, and always keeps every stage's stderr. Result:
   `stdout` (last stage), `stderr` (all stages), `exit_code` (last nonzero stage, like `pipefail`), `exit_codes`
   (every stage), and `data`. `check=True` fails naming the failed stages (0-based). `timeout` or cancellation kills
   and reaps every stage. No `retry` or `expect`: a pipeline that writes a file is not safe to repeat.
@@ -205,9 +206,9 @@ more depth. If a name is not listed here, check that page before concluding it d
   Paths resolve like `fs.read_file`; parent directories must exist. Default creation fails if the destination
   exists. Explicit overwrite atomically replaces contents and preserves existing permissions, rejecting symlink and nonregular destinations. Mode applies to new files,
   subject to operating system permission rules and umask.
-- `fs.mkdir(path, parents=False, mode=0o700)`: create a directory. `parents=True` creates missing parents and
+- `fs.mkdir(path, parents=False, mode=0o700)`: create a directory (the mode applies on Linux and macOS; on Windows access follows the parent directory's ACL). `parents=True` creates missing parents and
   succeeds when the directory exists (`mkdir -p`); never shell out to `mkdir`.
-- `fs.mkdtemp(prefix="atmos-", dir="")`: create a uniquely named owner-only directory and return its absolute path.
+- `fs.mkdtemp(prefix="atmos-", dir="")`: create a uniquely named directory and return its absolute path. It is owner-only (`0o700`) on Linux and macOS; on Windows access follows the parent directory's ACL.
 - `fs.remove(path, recursive=False)`: delete a file, symlink, or empty directory; `recursive=True` deletes a tree
   and succeeds when the path is missing (`rm -rf`). Empty paths and filesystem roots are rejected.
 - `fs.digest(path, algorithm="sha256")`: streams the file through `md5`, `sha1`, `sha256`, or `sha512` and returns

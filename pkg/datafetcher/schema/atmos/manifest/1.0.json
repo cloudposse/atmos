@@ -4450,32 +4450,60 @@
               "description": "Acceptable HTTP status codes (http step)."
             },
             "response": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the response body must match at least one (http step)."
+              "description": "A regex pattern or a list of regex patterns; the response body must match at least one (http step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             },
             "stdout": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the command's stdout must match at least one (shell step)."
+              "description": "A regex pattern or a list of regex patterns; the command's stdout must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             },
             "stderr": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the command's stderr must match at least one (shell step)."
+              "description": "A regex pattern or a list of regex patterns; the command's stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             },
             "output": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the command's stdout followed by stderr must match at least one (shell step)."
+              "description": "A regex pattern or a list of regex patterns; the command's stdout followed by stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
           }
         },

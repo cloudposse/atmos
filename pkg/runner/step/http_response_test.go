@@ -240,6 +240,10 @@ func TestHTTPHandler_ValidateResponseFile(t *testing.T) {
 		{"unknown algorithm", schema.WorkflowStep{ResponseFile: "out", Checksum: "crc32:abcd"}, []error{errUtils.ErrHTTPStepInvalidChecksum, errUtils.ErrFileDigestAlgorithm}},
 		{"expect.response with response_file", schema.WorkflowStep{ResponseFile: "out", Expect: &schema.Expect{Response: []string{"ok"}}}, []error{errUtils.ErrHTTPStepResponseFileExpect}},
 		{"templated checksum is checked at run time", schema.WorkflowStep{ResponseFile: "out", Checksum: "{{ .vars.sum }}"}, nil},
+		{"custom-delimiter checksum is checked at run time", schema.WorkflowStep{ResponseFile: "out", Checksum: "[[ .vars.sum ]]"}, nil},
+		{"other custom delimiters are checked at run time", schema.WorkflowStep{ResponseFile: "out", Checksum: "<% .vars.sum %>"}, nil},
+		{"template inside a literal prefix", schema.WorkflowStep{ResponseFile: "out", Checksum: "sha256:[[ .vars.sum ]]"}, nil},
+		{"literal checksum with a bad digest", schema.WorkflowStep{ResponseFile: "out", Checksum: "sha256:abc"}, []error{errUtils.ErrHTTPStepInvalidChecksum}},
 		{"expect.status with response_file", schema.WorkflowStep{ResponseFile: "out", Checksum: digest, Expect: &schema.Expect{Status: []int{200}}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -301,6 +305,21 @@ func TestHTTPHandler_TemplatedChecksumResolvedAtRunTime(t *testing.T) {
 	vars.Flags["sum"] = "bogus"
 	_, err = mustGetHTTPHandler(t).Execute(context.Background(), step, vars)
 	require.ErrorIs(t, err, errUtils.ErrHTTPStepInvalidChecksum)
+}
+
+func TestHTTPHandler_CustomDelimiterChecksumResolvedAtRunTime(t *testing.T) {
+	t.Parallel()
+	body := []byte("square")
+	vars := NewVariables()
+	vars.SetTemplateDelimiters(squareDelims)
+	vars.Flags["sum"] = sha256Checksum(body)
+	step := &schema.WorkflowStep{
+		Name: "t", Type: "http", URL: payloadServer(t, http.StatusOK, body, nil).URL,
+		ResponseFile: filepath.Join(t.TempDir(), "out"), Checksum: "[[ .flags.sum ]]",
+	}
+	require.NoError(t, mustGetHTTPHandler(t).Validate(step))
+	_, err := mustGetHTTPHandler(t).Execute(context.Background(), step, vars)
+	require.NoError(t, err)
 }
 
 func TestHTTPHandler_CheckFalseProbe(t *testing.T) {

@@ -3,6 +3,7 @@ package starlark
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -135,18 +136,21 @@ func lockPaths(value starlark.Value) ([]string, error) {
 	return paths, nil
 }
 
+// maxLockSymlinkHops bounds how many final-component symlinks canonicalLockPath follows, so a
+// symlink loop fails instead of spinning.
+const maxLockSymlinkHops = 40
+
 // canonicalLockPaths resolves each path, follows symlinks in the parent directory (the lock file
-// may not exist yet), removes duplicates, and sorts so every script acquires in the same order.
+// may not exist yet) and in the final component, removes duplicates, and sorts so every script
+// acquires in the same order.
 func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]string, error) {
 	seen := make(map[string]bool, len(paths))
 	result := make([]string, 0, len(paths))
 	for _, path := range paths {
-		resolved := s.filesystemPath(t, path)
-		dir, err := filepath.EvalSymlinks(filepath.Dir(resolved))
+		canonical, err := canonicalLockPath(s.filesystemPath(t, path))
 		if err != nil {
 			return nil, failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot resolve %s: %s", path, err)
 		}
-		canonical := filepath.Join(dir, filepath.Base(resolved))
 		if !seen[canonical] {
 			seen[canonical] = true
 			result = append(result, canonical)
@@ -154,6 +158,39 @@ func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]strin
 	}
 	sort.Strings(result)
 	return result, nil
+}
+
+// canonicalLockPath resolves symlinks in the parent directory and then in the final component,
+// so a lock file reached through a link and directly maps to one path. A final component that
+// does not exist stays valid: only its parent must resolve. A dangling link resolves to its
+// target, which the lock then creates.
+func canonicalLockPath(resolved string) (string, error) {
+	for range maxLockSymlinkHops {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(resolved))
+		if err != nil {
+			return "", err
+		}
+		canonical := filepath.Join(dir, filepath.Base(resolved))
+		if !isSymlink(canonical) {
+			// Absent, or not a link: the parent resolution is the canonical form.
+			return canonical, nil
+		}
+		target, err := os.Readlink(canonical)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		resolved = target
+	}
+	return "", errUtils.ErrFileLockSymlinkLoop
+}
+
+// isSymlink reports whether path exists and is a symbolic link. An absent path is not one.
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // acquireLocks takes every lock in order. On failure it releases what it already holds, in reverse.

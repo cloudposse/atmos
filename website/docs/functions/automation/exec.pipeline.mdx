@@ -3,7 +3,7 @@ title: "exec.pipeline"
 sidebar_position: 13
 sidebar_label: "exec.pipeline"
 sidebar_class_name: command
-description: Run programs connected by operating-system pipes, with bounded memory.
+description: Run programs connected by operating-system pipes, passing data between stages without Atmos memory.
 ---
 
 import Intro from '@site/src/components/Intro'
@@ -13,6 +13,10 @@ import Intro from '@site/src/components/Intro'
     standard input of the next through operating-system pipes, like `a | b | c` in a shell. The data flows between
     the processes without passing through Atmos memory, so it suits large streams such as database dumps.
 </Intro>
+
+Only the data passed between stages avoids Atmos memory. Atmos keeps the last stage's standard output in memory
+for the result, even with `output = "stream"`, unless you set `stdout_file`; set `stdout_file` whenever the final
+output can be large. Atmos always keeps the standard error of every stage in memory.
 
 ## Usage
 
@@ -51,7 +55,7 @@ exec.pipeline(stages, working_directory = ..., env = ..., output = "stream", che
     <dt>`stdout_file`</dt>
     <dd>
         (Optional) A path that receives the last stage's standard output instead of memory. The result's `stdout`
-        is then empty.
+        is then empty. Recommended when the final output can be large.
     </dd>
     <dt>`stdin_file`</dt>
     <dd>(Optional) A path whose contents become the first stage's standard input.</dd>

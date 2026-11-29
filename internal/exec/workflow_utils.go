@@ -903,6 +903,10 @@ func ExecuteWorkflow(
 				if err != nil {
 					break
 				}
+				if dryRun {
+					// A dry run does not run the command, so there is no output to check.
+					commandExpect = nil
+				}
 				switch {
 				case workflowPkg.StepContainerOverride(&step):
 					// One deadline bounds the whole step, retries and backoff included.

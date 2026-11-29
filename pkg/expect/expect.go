@@ -88,7 +88,7 @@ func compilePatterns(stream Stream, patterns []string) ([]*regexp.Regexp, error)
 	compiled := make([]*regexp.Regexp, 0, len(patterns))
 	for _, raw := range patterns {
 		source := stripSlashes(raw)
-		if source == "" {
+		if source == "" || strings.TrimSpace(raw) == "" {
 			return nil, errUtils.Build(errUtils.ErrExpectInvalidPattern).
 				WithExplanationf("`expect.%s` contains an empty pattern.", stream).
 				WithHint("Remove the empty entry, or write the text the command must print").
@@ -108,9 +108,11 @@ func compilePatterns(stream Stream, patterns []string) ([]*regexp.Regexp, error)
 	return compiled, nil
 }
 
-// stripSlashes removes a surrounding pair of `/`, so `/^ready$/` and `^ready$` are the same.
+// stripSlashes removes outer line terminators (such as the trailing newline of a YAML block
+// scalar) and then a surrounding pair of `/`, so `/^ready$/` and `^ready$` are the same. Spaces
+// and tabs are kept: they are literal parts of the pattern in both forms.
 func stripSlashes(pattern string) string {
-	pattern = strings.TrimSpace(pattern)
+	pattern = strings.Trim(pattern, "\r\n")
 	if len(pattern) >= 2 && strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
 		return pattern[1 : len(pattern)-1]
 	}

@@ -539,6 +539,8 @@ func decodeStepBackground(node *yaml.Node, async *bool, color *string) error {
 // decodeStringOrSlice decodes a YAML scalar into a single-element slice or a
 // sequence into a slice, so keys like `for:` accept `for: x` and `for: [x, y]`.
 func decodeStringOrSlice(node *yaml.Node, out *[]string) error {
+	// An alias decodes like the value its anchor names.
+	node = resolveYAMLAlias(node)
 	if node == nil {
 		return nil
 	}

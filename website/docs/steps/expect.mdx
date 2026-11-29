@@ -49,6 +49,8 @@ A [`shell`](/steps/type/shell) step accepts these fields:
 Atmos checks the output after the command exits with code 0, on the masked output. A command that exits nonzero fails with its own error.
 
 - Each pattern is a regular expression, optionally written between slashes (`/^ready$/`).
+- Spaces and tabs in a pattern are literal, with or without slashes, so `" ready "` only matches `ready` with a space on each side; only a trailing line break, such as the one a YAML block scalar adds, is ignored.
+- Each field takes a list of patterns or a single pattern string.
 - Patterns match in multiline mode, so `^` and `$` anchor at line boundaries.
 - Every list you set needs at least one matching pattern. With `stdout` and `stderr` both set, each list must match.
 - A step with `tty` or `interactive` captures no output, so it cannot set `expect`.

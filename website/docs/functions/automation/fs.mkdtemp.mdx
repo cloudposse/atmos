@@ -33,7 +33,8 @@ fs.mkdtemp(prefix = "atmos-", dir = "")
 
 ## Returns
 
-The absolute path of the new directory, as a string. The directory is readable and writable only by its owner.
+The absolute path of the new directory, as a string. On Linux and macOS the directory is
+readable and writable only by its owner (`0o700`); on Windows, access follows the ACL inherited from the parent directory.
 
 ## Examples
 

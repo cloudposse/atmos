@@ -38,9 +38,7 @@ func (r *StepReady) Expect() *Expect {
 // UnmarshalYAML decodes a pattern string or a mapping of streams to patterns. A stream accepts a
 // single pattern or a list. Any other key, such as the HTTP-only `status`, is rejected.
 func (r *StepReady) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind == yaml.AliasNode {
-		node = node.Alias
-	}
+	node = resolveYAMLAlias(node)
 	switch node.Kind {
 	case yaml.ScalarNode:
 		if node.Tag != "!!str" || strings.TrimSpace(node.Value) == "" {

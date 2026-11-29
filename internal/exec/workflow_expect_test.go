@@ -30,6 +30,11 @@ func workflowExpectStep(t *testing.T, counter string, expectSpec *schema.Expect,
 
 func runExpectWorkflow(t *testing.T, step *schema.WorkflowStep) error {
 	t.Helper()
+	return runExpectWorkflowMode(t, step, false)
+}
+
+func runExpectWorkflowMode(t *testing.T, step *schema.WorkflowStep, dryRun bool) error {
+	t.Helper()
 	ResetStepExecutorState()
 	t.Cleanup(ResetStepExecutorState)
 	tmpDir := t.TempDir()
@@ -38,7 +43,7 @@ func runExpectWorkflow(t *testing.T, step *schema.WorkflowStep) error {
 		"expect",
 		filepath.Join(tmpDir, "workflow.yaml"),
 		&schema.WorkflowDefinition{Steps: []schema.WorkflowStep{*step}},
-		false, "", "", "",
+		dryRun, "", "", "",
 	)
 }
 
@@ -89,6 +94,18 @@ func TestWorkflowShellStepExpect(t *testing.T) {
 		err := runExpectWorkflow(t, workflowExpectStep(t, counter, &schema.Expect{Stdout: []string{"("}}, retry))
 		require.ErrorIs(t, err, errUtils.ErrExpectInvalidPattern)
 		assert.NoFileExists(t, counter)
+	})
+
+	t.Run("dry run skips the expect check because nothing runs", func(t *testing.T) {
+		counter := filepath.Join(t.TempDir(), "count")
+		require.NoError(t, runExpectWorkflowMode(t, workflowExpectStep(t, counter, &schema.Expect{Stdout: []string{"^try-1$"}}, retry), true))
+		assert.NoFileExists(t, counter, "a dry run does not run the command")
+	})
+
+	t.Run("dry run still rejects an invalid pattern", func(t *testing.T) {
+		counter := filepath.Join(t.TempDir(), "count")
+		err := runExpectWorkflowMode(t, workflowExpectStep(t, counter, &schema.Expect{Stdout: []string{"("}}, nil), true)
+		require.ErrorIs(t, err, errUtils.ErrExpectInvalidPattern)
 	})
 
 	t.Run("http criteria on a shell step fail before the command runs", func(t *testing.T) {

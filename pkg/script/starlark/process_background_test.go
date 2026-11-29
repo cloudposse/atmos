@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,12 +22,16 @@ import (
 // serviceProbe records what a mocked background process observed.
 type serviceProbe struct {
 	cancelled atomic.Bool
+	started   chan struct{}
 	returned  chan struct{}
+	startOnce sync.Once
 	once      sync.Once
 	spec      atomic.Pointer[process.TaskSpec]
 }
 
-func newServiceProbe() *serviceProbe { return &serviceProbe{returned: make(chan struct{})} }
+func newServiceProbe() *serviceProbe {
+	return &serviceProbe{started: make(chan struct{}), returned: make(chan struct{})}
+}
 
 // serviceRunner returns a runner whose single run prints stdoutText, then blocks until its context
 // is cancelled, like kubectl port-forward. A process cancelled before it starts is never run, so
@@ -36,6 +41,7 @@ func serviceRunner(t *testing.T, stdoutText string, probe *serviceProbe) *MockRu
 	runner := NewMockRunner(gomock.NewController(t))
 	runner.EXPECT().Run(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, spec process.TaskSpec) process.Result {
 		probe.spec.Store(&spec)
+		probe.startOnce.Do(func() { close(probe.started) })
 		defer probe.once.Do(func() { close(probe.returned) })
 		_, _ = io.WriteString(spec.Streams.Stdout, stdoutText)
 		<-ctx.Done()
@@ -162,12 +168,24 @@ func TestExecBackgroundStartFailure(t *testing.T) {
 func TestExecBackgroundWaitReadyTimeout(t *testing.T) {
 	t.Parallel()
 	probe := newServiceProbe()
-	_, err := runSource(t, `exec.run(["server"], background=True, ready="never printed").wait_ready(timeout="20ms")`,
+	// The readiness pattern never matches. The generous timeout gives the worker time to enter the
+	// mocked run; teardown can still cancel a worker that has not started, which the mock allows.
+	_, err := runSource(t, `exec.run(["server"], background=True, ready="never printed").wait_ready(timeout="100ms")`,
 		WithProcessRunner(serviceRunner(t, "booting\n", probe)))
 	require.ErrorIs(t, err, errUtils.ErrBackgroundNotReady)
 	assert.Contains(t, err.Error(), "did not become ready")
-	// The process is still cancelled at script end.
-	assert.True(t, probe.cancelled.Load())
+	select {
+	case <-probe.started:
+		// The process is still cancelled at script end, which unblocks the mocked run.
+		select {
+		case <-probe.returned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the started process was not stopped at script end")
+		}
+		assert.True(t, probe.cancelled.Load())
+	default:
+		t.Log("the worker was cancelled before the mocked run started; nothing to assert on cancellation")
+	}
 }
 
 func TestExecBackgroundReadyForms(t *testing.T) {

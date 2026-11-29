@@ -27,9 +27,14 @@ type outputFile struct {
 	mode os.FileMode
 }
 
-// openOutputFile creates or truncates a stdout destination. An existing file gets the requested
-// permissions before it is truncated, so new output never lands in a file that others can read.
-// Symbolic links are refused, also when one replaces the file while it is opened.
+// afterOutputFileInspected runs between the path check and the open. Tests replace it to swap the
+// destination in that window, a race too narrow to reproduce on demand.
+var afterOutputFileInspected = func(string) {}
+
+// openOutputFile creates or truncates a stdout destination. The file is opened without
+// truncation, confirmed to be the regular file the path names, given the requested permissions
+// through its descriptor, and only then truncated, so new output never lands in a file that
+// others can read and a link swapped in after the check never has its target changed.
 func openOutputFile(spec *OutputFile) (*outputFile, error) {
 	mode := spec.Mode.Perm()
 	info, err := os.Lstat(spec.Path)
@@ -38,18 +43,91 @@ func openOutputFile(spec *OutputFile) (*outputFile, error) {
 		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdout_file %s is a symbolic link", spec.Path)
 	case err == nil && !info.Mode().IsRegular():
 		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdout_file %s is not a regular file", spec.Path)
-	case err == nil:
-		if err := os.Chmod(spec.Path, mode|ownerWrite); err != nil {
-			return nil, serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s: cannot set its permissions: %s", spec.Path, err)
-		}
-	case !errors.Is(err, fs.ErrNotExist):
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s cannot be inspected: %s", spec.Path, err)
 	}
-	file, err := os.OpenFile(spec.Path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|noFollowFlag, mode|ownerWrite)
+	afterOutputFileInspected(spec.Path)
+	file, err := openOutputDescriptor(spec.Path, mode)
 	if err != nil {
-		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s cannot be opened: %s", spec.Path, err)
+		return nil, err
+	}
+	if err := prepareOutputDescriptor(file, spec.Path, mode); err != nil {
+		_ = file.Close()
+		return nil, err
 	}
 	return &outputFile{file: file, mode: mode}, nil
+}
+
+// openOutputDescriptor opens the destination for writing without truncating it. A file left
+// read-only by an earlier run is made owner-writable through a read descriptor first, so a
+// retry can reopen it; the write descriptor must name that same file.
+func openOutputDescriptor(path string, mode os.FileMode) (*os.File, error) {
+	const flags = os.O_WRONLY | os.O_CREATE | noFollowFlag | nonBlockFlag
+	file, err := os.OpenFile(path, flags, mode|ownerWrite)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return file, openOutputError(path, err)
+	}
+	probe, probeErr := os.OpenFile(path, os.O_RDONLY|noFollowFlag|nonBlockFlag, 0)
+	if probeErr != nil {
+		return nil, openOutputError(path, err)
+	}
+	defer func() { _ = probe.Close() }()
+	if err := prepareOutputPermissions(probe, path, mode); err != nil {
+		return nil, err
+	}
+	file, err = os.OpenFile(path, flags, mode|ownerWrite)
+	if err != nil {
+		return nil, openOutputError(path, err)
+	}
+	if !sameOpenFile(file, probe) {
+		_ = file.Close()
+		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdout_file %s was replaced while it was opened", path)
+	}
+	return file, nil
+}
+
+func openOutputError(path string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s cannot be opened: %s", path, err)
+}
+
+// prepareOutputDescriptor checks the opened file, applies the permissions, and truncates it.
+func prepareOutputDescriptor(file *os.File, path string, mode os.FileMode) error {
+	if err := prepareOutputPermissions(file, path, mode); err != nil {
+		return err
+	}
+	if err := file.Truncate(0); err != nil {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s cannot be truncated: %s", path, err)
+	}
+	return nil
+}
+
+// prepareOutputPermissions confirms that file is the regular file path names, not a link target
+// or a special file swapped in after the path check, and sets its permissions via the descriptor.
+func prepareOutputPermissions(file *os.File, path string, mode os.FileMode) error {
+	opened, err := file.Stat()
+	if err != nil {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s cannot be inspected: %s", path, err)
+	}
+	if !opened.Mode().IsRegular() {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdout_file %s is not a regular file", path)
+	}
+	named, err := os.Lstat(path)
+	if err != nil || !os.SameFile(opened, named) {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s was replaced while it was opened", path)
+	}
+	if err := file.Chmod(mode | ownerWrite); err != nil {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdout_file %s: cannot set its permissions: %s", path, err)
+	}
+	return nil
+}
+
+func sameOpenFile(a, b *os.File) bool {
+	aInfo, aErr := a.Stat()
+	bInfo, bErr := b.Stat()
+	return aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo)
 }
 
 // close applies the requested permissions and closes the file.

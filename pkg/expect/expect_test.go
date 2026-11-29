@@ -36,6 +36,32 @@ func TestCompileRejectsInvalidAndEmptyPatterns(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrExpectInvalidPattern)
 	_, err = Compile(&schema.Expect{Stdout: []string{"//"}})
 	require.ErrorIs(t, err, errUtils.ErrExpectInvalidPattern)
+	for _, blank := range []string{"", "   ", "\t", "\n", " \r\n", "//\n"} {
+		_, err = Compile(&schema.Expect{Stdout: []string{blank}})
+		require.ErrorIs(t, err, errUtils.ErrExpectInvalidPattern, "%q", blank)
+	}
+}
+
+// TestPatternsKeepLiteralSpaces verifies that spaces and tabs are part of the pattern, while a
+// trailing line terminator (for example from a YAML block scalar) is not.
+func TestPatternsKeepLiteralSpaces(t *testing.T) {
+	tests := []struct {
+		pattern, stdout string
+		want            bool
+	}{
+		{" ready ", "ready", false},
+		{" ready ", "is ready now", true},
+		{"/ ready /", "ready", false},
+		{"/ ready /", "is ready now", true},
+		{"\tready", "ready", false},
+		{"^ready$\n", "ready\n", true},
+		{"/^ready$/\r\n", "ready\n", true},
+	}
+	for _, tc := range tests {
+		m, err := Compile(&schema.Expect{Stdout: []string{tc.pattern}})
+		require.NoError(t, err, "%q", tc.pattern)
+		assert.Equal(t, tc.want, m.Matches(tc.stdout, ""), "pattern %q against %q", tc.pattern, tc.stdout)
+	}
 }
 
 func TestMatchesLineAnchorsAndStreams(t *testing.T) {

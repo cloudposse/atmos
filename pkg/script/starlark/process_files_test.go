@@ -113,7 +113,6 @@ func TestExecStdoutFileReopenedOnRetry(t *testing.T) {
 }
 
 func TestExecStdoutFileRefusesLinksAndDirectories(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target.txt")
 	require.NoError(t, os.WriteFile(target, []byte("keep"), 0o600))
@@ -124,9 +123,9 @@ func TestExecStdoutFileRefusesLinksAndDirectories(t *testing.T) {
 	} else {
 		t.Logf("symbolic links unavailable: %v", err)
 	}
+	// The subtests run sequentially, so the target check below runs after every rejected call.
 	for name, dest := range destinations {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			// The runner has no expectations: the command must not start.
 			_, err := runSource(t, fmt.Sprintf(`exec.run(["tool"], stdout_file=%q)`, dest), WithProcessRunner(NewMockRunner(gomock.NewController(t))))
 			require.ErrorIs(t, err, errUtils.ErrProcessFileInvalid)

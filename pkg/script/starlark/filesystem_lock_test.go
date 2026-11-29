@@ -145,6 +145,44 @@ output = fs.lock(["x.lock", "./x.lock", "real/y.lock", "alias/y.lock"], lambda: 
 	requireLockFree(t, filepath.Join(real, "y.lock"))
 }
 
+// TestFSLockDeduplicatesFinalSymlink verifies that a lock file reached through a symlink and
+// directly is locked once. Locking it twice would self-deadlock with wait=True and report
+// contention without it.
+func TestFSLockDeduplicatesFinalSymlink(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	real := filepath.Join(dir, "real.lock")
+	require.NoError(t, os.WriteFile(real, nil, 0o600))
+	if err := os.Symlink(real, filepath.Join(dir, "alias.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// A dangling link to a lock file that does not exist yet must also resolve to its target.
+	if err := os.Symlink("later.lock", filepath.Join(dir, "pending.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, source := range []string{
+		`output = fs.lock(["alias.lock", "real.lock", "pending.lock", "later.lock"], lambda: "ok")`,
+		`output = fs.lock(["alias.lock", "real.lock", "pending.lock", "later.lock"], lambda: "ok", wait=True, timeout="2s")`,
+	} {
+		result, err := runLockScript(t.Context(), dir, source, nil)
+		require.NoError(t, err, source)
+		assert.Equal(t, "ok", result.Value)
+	}
+	requireLockFree(t, real)
+}
+
+func TestFSLockRejectsSymlinkLoop(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	if err := os.Symlink("b.lock", filepath.Join(dir, "a.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink("a.lock", filepath.Join(dir, "b.lock")))
+	_, err := runLockScript(t.Context(), dir, `fs.lock("a.lock", lambda: 1)`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	assert.ErrorIs(t, err, errUtils.ErrFileLockSymlinkLoop)
+}
+
 func TestFSLockWaitTimesOut(t *testing.T) {
 	t.Parallel()
 	dir := lockDir(t)

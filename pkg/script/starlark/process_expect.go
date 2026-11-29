@@ -22,10 +22,15 @@ func processExpect(thread *starlark.Thread, value starlark.Value, stdoutToFile b
 	if value == starlark.None {
 		return nil, nil
 	}
-	if _, ok := value.(*starlark.Dict); !ok {
+	dict, ok := value.(*starlark.Dict)
+	if !ok {
 		return nil, withHint(invalidArg("expect must be a dictionary, got %s", value.Type()), `Pass patterns per stream, e.g. expect={"output": ["/^ready$/"]}.`)
 	}
-	encoded, err := starlark.Call(thread, starjson.Module.Members["encode"], starlark.Tuple{value}, nil)
+	normalized, err := wrapSinglePatterns(dict)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := starlark.Call(thread, starjson.Module.Members["encode"], starlark.Tuple{normalized}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +51,33 @@ func processExpect(thread *starlark.Thread, value starlark.Value, stdoutToFile b
 	return matcher, nil
 }
 
+// wrapSinglePatterns returns a copy of expect where a single pattern string for stdout, stderr,
+// or output becomes a one-element list, matching the step `expect:` shorthand.
+func wrapSinglePatterns(dict *starlark.Dict) (*starlark.Dict, error) {
+	normalized := starlark.NewDict(dict.Len())
+	for _, item := range dict.Items() {
+		key, value := item[0], item[1]
+		if name, isString := key.(starlark.String); isString && isProcessExpectField(string(name)) {
+			if pattern, single := value.(starlark.String); single {
+				value = starlark.NewList([]starlark.Value{pattern})
+			}
+		}
+		if err := normalized.SetKey(key, value); err != nil {
+			return nil, err
+		}
+	}
+	return normalized, nil
+}
+
+func isProcessExpectField(name string) bool {
+	for _, field := range processExpectFields {
+		if name == field {
+			return true
+		}
+	}
+	return false
+}
+
 // expectDecodeError names an unknown expect key and lists the valid ones, without leaking the Go
 // type name of the strict decoder's message.
 func expectDecodeError(err error) error {
@@ -55,5 +87,5 @@ func expectDecodeError(err error) error {
 				"Valid expect fields: "+strings.Join(processExpectFields, ", ")+".")
 		}
 	}
-	return withHint(failWith(errUtils.ErrStarlarkInvalidArgument, err, "invalid expect: %s", err), "Each expect field is a list of patterns.")
+	return withHint(failWith(errUtils.ErrStarlarkInvalidArgument, err, "invalid expect: %s", err), "Each expect field is a pattern or a list of patterns.")
 }
