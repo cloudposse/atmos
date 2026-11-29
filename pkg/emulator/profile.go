@@ -113,6 +113,34 @@ func (e *Endpoint) URL(scheme string) string {
 	return fmt.Sprintf("%s://%s", scheme, e.hostPort(port))
 }
 
+const (
+	// The schemeHTTP scheme is what most emulators serve on their primary port.
+	schemeHTTP = "http"
+	// The schemeHTTPS scheme is for emulators that only accept TLS on their primary port.
+	schemeHTTPS = "https"
+)
+
+// Scheme returns the URL scheme the emulator serves on its primary port. A
+// Kubernetes emulator exposes the API server, which accepts TLS only; a plain
+// HTTP request to it is rejected. Every other target serves plain HTTP.
+func (e *Endpoint) Scheme() string {
+	defer perf.Track(nil, "emulator.Endpoint.Scheme")()
+
+	if e.Target == TargetKubernetes {
+		return schemeHTTPS
+	}
+	return schemeHTTP
+}
+
+// BaseURL builds the URL for the primary host port with the scheme the emulator
+// serves (see Scheme). Returns "" when no port is bound. Use it for anything shown
+// to the user or returned as the emulator's endpoint.
+func (e *Endpoint) BaseURL() string {
+	defer perf.Track(nil, "emulator.Endpoint.BaseURL")()
+
+	return e.URL(e.Scheme())
+}
+
 // Authority returns the live "host:port" (no scheme) for the primary host port,
 // or "" when no port is bound. Used by targets whose env vars want a bare
 // host:port (GCP emulator hosts, Azure endpoints, registries).
