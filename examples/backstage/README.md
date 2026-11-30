@@ -32,7 +32,8 @@ atmos backstage up
 atmos backstage status
 ```
 
-If your team publishes these images, see [Start with prebuilt images](docs/prebuilt-images.md).
+The [docs/](docs/) directory contains setup guides for this example. If your team publishes
+portal and runner images, see [Start Backstage with prebuilt images](docs/prebuilt-images.md).
 
 Once Backstage is healthy, run `atmos backstage open` or open
 [Backstage](http://localhost:3000) and enter as a guest.

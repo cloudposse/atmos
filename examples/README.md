@@ -27,10 +27,6 @@ use `--ref` to select another revision or a second positional argument to choose
 Atmos displays the example's README after copying. Some examples require additional tools or
 credentials, as described in their README.
 
-Some examples include a `docs/` directory alongside their README with short guides for optional tasks,
-such as [starting Backstage with prebuilt images](backstage/docs/prebuilt-images.md) or
-[layering configuration profiles](config-profiles/docs/layering-profiles.md).
-
 ## Demos
 
 We designed the demos to be basic examples showcasing functionality. Expect some redundancies and overlap since we reuse examples to demonstrate specific behaviors. Each demo focuses on one area to reduce complexity and make it easier to grasp the concepts.
