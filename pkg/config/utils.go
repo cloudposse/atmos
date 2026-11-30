@@ -80,12 +80,7 @@ func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) (
 				WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
 				Err()
 		}
-		for _, match := range matches {
-			if filepath.Ext(match) == ".hcl" && !manifest.IsHCL(match) {
-				continue
-			}
-			allMatches = append(allMatches, match)
-		}
+		allMatches = append(allMatches, manifest.FilterStackPaths(matches)...)
 	}
 
 	return allMatches, nil

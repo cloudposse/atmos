@@ -2,6 +2,7 @@ package exec
 
 import (
 	"fmt"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
@@ -82,4 +83,18 @@ func manifestSource(path string, uncached bool, options *StackLoadOptions) (stri
 	}
 	text, err := u.ConvertToYAML(docs[0].Config)
 	return text, docs[0].Positions, err
+}
+
+func trimStackSuffix(path string, suffixes ...string) string {
+	for _, suffix := range suffixes {
+		if name, ok := strings.CutSuffix(path, suffix); ok {
+			return name
+		}
+	}
+	return path
+}
+
+func localStackImportMatches(pattern string) ([]string, error) {
+	paths, err := u.GetGlobMatches(pattern)
+	return manifest.FilterStackPaths(paths), err
 }

@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -35,7 +36,7 @@ func matchesStackFilePattern(filePath, stackName string) bool {
 	defer perf.Track(nil, "config.matchesStackFilePattern")()
 
 	// Always include template files for normal operations (imports, etc.)
-	patterns := getStackFilePatterns(stackName, true)
+	patterns := append(getStackFilePatterns(stackName, true), stackName+manifest.HCLExtension)
 	for _, pattern := range patterns {
 		if strings.HasSuffix(filePath, pattern) {
 			return true

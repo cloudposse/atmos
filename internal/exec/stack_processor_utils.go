@@ -29,6 +29,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
@@ -279,20 +280,7 @@ func computeStackFileName(atmosConfig *schema.AtmosConfiguration, filePath strin
 	}
 
 	// Remove known stack/template suffixes (longest first to handle .yaml.tmpl correctly).
-	for _, suffix := range []string{
-		u.YamlTemplateExtension, // .yaml.tmpl
-		u.YmlTemplateExtension,  // .yml.tmpl
-		u.YamlFileExtension,     // .yaml
-		u.YmlFileExtension,      // .yml
-	} {
-		if strings.HasSuffix(rel, suffix) {
-			rel = strings.TrimSuffix(rel, suffix)
-
-			break
-		}
-	}
-
-	return rel
+	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension)
 }
 
 // buildLocalsResult builds an extractLocalsResult from raw config and resolved locals context.
@@ -672,14 +660,8 @@ func processYAMLConfigFilesWithOptions(
 				stackBasePath = filepath.Dir(p)
 			}
 
-			stackFileName := strings.TrimSuffix(
-				strings.TrimSuffix(
-					u.TrimBasePathFromPath(stackBasePath+"/", p),
-					u.DefaultStackConfigFileExtension,
-				),
-				".yml",
-			)
-
+			stackFileName := u.TrimBasePathFromPath(stackBasePath+"/", p)
+			stackFileName = trimStackSuffix(stackFileName, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
 			if input.multiple {
 				stackFileName += "#" + input.document.Name
 			}
@@ -1734,12 +1716,12 @@ func processYAMLConfigFileWithContextInternal(
 
 			// Find all import matches in the glob.
 			var err error
-			localMatches, err := u.GetGlobMatches(impWithExtPath)
+			localMatches, err := localStackImportMatches(impWithExtPath)
 			if err != nil || len(localMatches) == 0 {
 				// Retry (b/c we are using `doublestar` library and it sometimes has issues reading many files in a Docker container).
 				// TODO: review `doublestar` library.
 
-				localMatches, err = u.GetGlobMatches(impWithExtPath)
+				localMatches, err = localStackImportMatches(impWithExtPath)
 				if err != nil || len(localMatches) == 0 {
 					// The import was not found -> check if the import is a Go template; if not, return the error.
 					isGolangTemplate, err2 := IsGolangTemplate(atmosConfig, imp)

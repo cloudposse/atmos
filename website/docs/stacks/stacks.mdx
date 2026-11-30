@@ -16,9 +16,9 @@ Stack manifests configure your environments. YAML is the default format. They de
 
 ## Native HCL manifests
 
-To discover native Atmos HCL manifests, add an explicit pattern such as `"deploy/**/*.hcl"` to `stacks.included_paths`. Keep your existing YAML patterns when using both formats. A native manifest can import a YAML catalog, and a YAML manifest can import a single native HCL manifest.
+Native Atmos HCL stack manifests use the `*.atmos.hcl` suffix. To discover them, add an explicit pattern such as `"deploy/**/*.atmos.hcl"` to `stacks.included_paths`. Keep your existing YAML patterns when using both formats. A native manifest can import a YAML catalog, and a YAML manifest can import a single native HCL manifest.
 
-```hcl title="stacks/deploy/environments.hcl"
+```hcl title="stacks/deploy/environments.atmos.hcl"
 stack "dev" {
   import = ["catalog/search.yaml"]
   vars { stage = "dev" }

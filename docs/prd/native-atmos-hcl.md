@@ -11,7 +11,7 @@ Let a team author Atmos stacks in HCL while continuing to use its existing compo
 A team with a shared YAML catalog can declare two environments in one file:
 
 ```hcl
-# stacks/deploy/environments.hcl
+# stacks/deploy/environments.atmos.hcl
 stack "dev" {
   import = ["catalog/search.yaml"]
   vars { stage = "dev" }
@@ -23,7 +23,7 @@ stack "production" {
 }
 ```
 
-Add `"deploy/**/*.hcl"` to `stacks.included_paths` alongside the project's YAML patterns. The two blocks create distinct logical stacks. An operator can select `production` with `-s production` even though its file is named `environments.hcl`. This design carries forward named stacks, multiple declarations per file, and mixed-format imports from the [stack loader prototype](https://github.com/cloudposse/atmos/tree/6ef899855019b924ad09522a84f8a077881a25d6/pkg/stack/loader).
+Add `"deploy/**/*.atmos.hcl"` to `stacks.included_paths` alongside the project's YAML patterns. The two blocks create distinct logical stacks. An operator can select `production` with `-s production` even though its file is named `environments.atmos.hcl`. This design carries forward named stacks, multiple declarations per file, and mixed-format imports from the [stack loader prototype](https://github.com/cloudposse/atmos/tree/6ef899855019b924ad09522a84f8a077881a25d6/pkg/stack/loader).
 
 ## Loading and compatibility
 
@@ -31,7 +31,7 @@ Add `"deploy/**/*.hcl"` to `stacks.included_paths` alongside the project's YAML 
 - Accept one bare manifest body, one anonymous `stack` block, or one or more named stacks. When a file declares multiple stacks, require a distinct name for each. A local catalog import must resolve to one manifest.
 - Support YAML importing HCL and HCL importing YAML. Pass decoded imports, including provider URIs, through the existing resolver. A native `production` stack importing `tfdeploy://payments` with `deployment = "prod"` should resolve identically to the equivalent YAML import when Stack Adapter is enabled. [Terraform Stacks adapter PRD](terraform-stacks.md)
 - Keep parsing limited to HCL values and expressions evaluable without a variable or function context. Preserve source filenames and declaration positions for duplicate names, schema diagnostics, and import provenance.
-- Scope native discovery to configured stack paths. Reserve `*.tfdeploy.hcl`, `*.tfcomponent.hcl`, `*.tm.hcl`, `*.atmos.hcl`, and Terraform lock files for their respective consumers.
+- Scope native discovery to configured stack paths. Recognize only `*.atmos.hcl` as native HCL manifests, including when a discovery or local import glob matches other HCL files.
 
 ## Acceptance criteria
 
