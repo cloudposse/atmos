@@ -11,8 +11,26 @@ import Intro from '@site/src/components/Intro'
 import DocCardList from '@theme/DocCardList'
 
 <Intro>
-Stacks are YAML files that configure your environments. They define which components to deploy, with what settings, and how they relate to each other. This is where configuration lives—separate from your Terraform code.
+Stack manifests configure your environments. YAML is the default format. They define which components to deploy, with what settings, and how they relate to each other. This is where configuration lives—separate from your Terraform code.
 </Intro>
+
+## Native HCL manifests
+
+To discover native Atmos HCL manifests, add an explicit pattern such as `"deploy/**/*.hcl"` to `stacks.included_paths`. Keep your existing YAML patterns when using both formats. A native manifest can import a YAML catalog, and a YAML manifest can import a single native HCL manifest.
+
+```hcl title="stacks/deploy/environments.hcl"
+stack "dev" {
+  import = ["catalog/search.yaml"]
+  vars { stage = "dev" }
+}
+
+stack "prod" {
+  import = ["catalog/search.yaml"]
+  vars { stage = "prod" }
+}
+```
+
+Each named block declares a separate Atmos stack. A reusable catalog file can contain a single anonymous `stack` block or plain manifest sections. Use literal values for HCL attributes. With Stack Adapter enabled, a native manifest can also import a Terraform Stacks deployment through `tfdeploy://`. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks).
 
 ## Configuration Sections
 

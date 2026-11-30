@@ -1,8 +1,14 @@
 package exec
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
+
+	"github.com/zclconf/go-cty/cty/convert"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 
 	"github.com/santhosh-tekuri/jsonschema/v5"
 
@@ -116,4 +122,91 @@ func compiledManifestSchema(path string) (*jsonschema.Schema, error) {
 // joins the importing manifest, so they are components of the importing stack.
 func importConfigurationComponents(config *schema.AtmosConfiguration, uri string, declaration *schema.StackImport, loadOptions *StackLoadOptions) (map[string]any, bool, error) {
 	return configuration.ImportComponents(config, uri, declaration, loadOptions != nil && loadOptions.StaticOnly)
+}
+
+func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult) (map[string]any, error) {
+	settings, _ := result.ComponentSettings["configuration"].(map[string]any)
+	provider, _ := settings["provider"].(string)
+	bindings, ok := settings["stack_variable_inputs"].(map[string]any)
+	if !ok || opts.ComponentType != "terraform" || !config.SelectsConfigurationProvider(provider) {
+		return opts.GlobalVars, nil
+	}
+	inputs := make(map[string]any, len(bindings))
+	for key, raw := range bindings {
+		binding, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%w: invalid binding for %s", errUtils.ErrPluginInvalidConfig, key)
+		}
+		name, _ := binding["name"].(string)
+		value, found := lookupBindingValue(opts.GlobalVars, binding, name)
+		if !found {
+			if hasComponentVar(result, key) {
+				continue
+			}
+			return nil, fmt.Errorf("%w: missing stack variable %s for input %s", errUtils.ErrPluginInvalidConfig, name, key)
+		}
+		if typ, typed := binding["type"].(string); typed {
+			converted, err := convertBoundInput(value, typ)
+			if err != nil {
+				return nil, fmt.Errorf("%w: stack variable %s has the wrong type for %s", errUtils.ErrPluginInvalidConfig, name, key)
+			}
+			value = converted
+		}
+		inputs[key] = value
+	}
+	return inputs, nil
+}
+
+// Preserve deferred Atmos expressions until normal template and YAML evaluation.
+func convertBoundInput(value any, encodedType string) (any, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Contains(data, []byte("{{")) || bytes.Contains(data, []byte(`"!`)) {
+		return value, nil
+	}
+	wanted, err := ctyjson.UnmarshalType([]byte(encodedType))
+	if err != nil {
+		return nil, err
+	}
+	actual, err := ctyjson.ImpliedType(data)
+	if err != nil {
+		return nil, err
+	}
+	if actual.Equals(wanted) {
+		return value, nil
+	}
+	source, err := ctyjson.Unmarshal(data, actual)
+	if err != nil {
+		return nil, err
+	}
+	converted, err := convert.Convert(source, wanted)
+	if err != nil {
+		return nil, err
+	}
+	result, err := ctyjson.Marshal(converted, converted.Type())
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(result))
+	decoder.UseNumber()
+	var bound any
+	err = decoder.Decode(&bound)
+	return bound, err
+}
+
+func hasComponentVar(result *ComponentProcessorResult, key string) bool {
+	_, overridden := result.ComponentOverridesVars[key]
+	_, base := result.BaseComponentVars[key]
+	_, local := result.ComponentVars[key]
+	return overridden || base || local
+}
+
+func lookupBindingValue(vars, binding map[string]any, name string) (any, bool) {
+	if v, ok := vars[name]; ok {
+		return v, true
+	}
+	v, ok := binding["default"]
+	return v, ok
 }

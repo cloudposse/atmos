@@ -14,6 +14,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/store"
 	_ "github.com/cloudposse/atmos/pkg/store/providers" // Register the built-in store backends.
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -79,7 +80,12 @@ func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) (
 				WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
 				Err()
 		}
-		allMatches = append(allMatches, matches...)
+		for _, match := range matches {
+			if filepath.Ext(match) == ".hcl" && !manifest.IsHCL(match) {
+				continue
+			}
+			allMatches = append(allMatches, match)
+		}
 	}
 
 	return allMatches, nil

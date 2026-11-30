@@ -3,9 +3,13 @@ package configuration
 import (
 	"context"
 	"path/filepath"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component/terragruntexec"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
 )
@@ -97,8 +101,15 @@ func (s *Session) withoutImported(discovered *pluginv1.DiscoverComponentsRespons
 		return discovered
 	}
 	kept := &pluginv1.DiscoverComponentsResponse{Diagnostics: discovered.Diagnostics}
+	suppressed := map[string]bool{}
+	for source, unit := range s.imported {
+		if acceptsImportField(s.registry[unit.Provider], "deployment") {
+			canonical, _, _ := strings.Cut(source, "#")
+			suppressed[canonical] = true
+		}
+	}
 	for _, instance := range discovered.Components {
-		if s.imported[instance.Source] == nil {
+		if s.imported[instance.Source] == nil && !suppressed[instance.Source] {
 			kept.Components = append(kept.Components, instance)
 		}
 	}
@@ -135,6 +146,27 @@ func instanceConfig(instance *pluginv1.DiscoveredComponent, imported bool) (map[
 	config, err := adapter.DecodeObject(instance.Configuration)
 	if err != nil {
 		return nil, err
+	}
+	if raw, ok := config["component_output_inputs"]; ok {
+		delete(config, "component_output_inputs")
+		refs, valid := raw.(map[string]any)
+		if !valid {
+			return nil, errUtils.ErrPluginProtocol
+		}
+		vars, _ := config["vars"].(map[string]any)
+		if vars == nil {
+			vars = map[string]any{}
+			config["vars"] = vars
+		}
+		for input, ref := range refs {
+			fields, _ := ref.(map[string]any)
+			target, _ := fields["component"].(string)
+			output, _ := fields["output"].(string)
+			if !hclsyntax.ValidIdentifier(target) || !hclsyntax.ValidIdentifier(output) {
+				return nil, errUtils.ErrPluginProtocol
+			}
+			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output}.Encode()
+		}
 	}
 	settings, _ := config["settings"].(map[string]any)
 	if settings == nil {

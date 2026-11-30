@@ -1,0 +1,149 @@
+---
+title: Using Terraform Stacks HCL with Atmos
+sidebar_label: Terraform Stacks HCL
+sidebar_position: 9
+id: hcl-stacks
+slug: /components/terraform/hcl-stacks
+sidebar_group: component-library
+sidebar_parent: components/terraform/terraform
+description: Discover Terraform Stacks deployments, import HCL components into Atmos stacks, and configure per-component execution and state.
+---
+
+import Experimental from '@site/src/components/Experimental'
+import EmbedExample from '@site/src/components/EmbedExample'
+
+<Experimental />
+
+The Stack Adapter reads local Terraform Stacks configuration. Each `component` block in the directory's `*.tfcomponent.hcl` files selects one module. Each `deployment` in its `*.tfdeploy.hcl` files binds inputs for that set of components. Atmos gives each component its own address, working directory, and state within the selected Atmos stack.
+
+## Try the payments example
+
+Use an Atmos binary built from the same checkout as the plugin. From the repository root, build the local plugin, then list the instances in the example project.
+
+```shell
+atmos plugin build plugins/stack-adapter
+cd examples/hcl-stacks
+atmos list instances
+atmos describe component network -s sandbox
+```
+
+The example's `atmos.yaml` selects the local package and enables both import schemes. Adjust the package path and discovery paths for your project. Set `command` to the Terraform or OpenTofu binary you use for the underlying modules.
+
+```yaml
+base_path: .
+
+plugins:
+  packages:
+    stack-adapter:
+      path: ../../plugins/stack-adapter
+
+components:
+  terraform:
+    base_path: components/terraform
+    command: tofu
+    tfdeploy:
+      enabled: true
+      discovery:
+        enabled: true
+        included_paths: [payments/**]
+      managed_stacks:
+        production: state
+    tfcomponent:
+      enabled: true
+      managed_stacks:
+        sandbox: state
+
+stacks:
+  base_path: stacks
+  included_paths: ["*.yaml"]
+```
+
+## Discover deployments or import them by name
+
+The payments directory declares two components. The second takes an output of the first as a module input.
+
+```hcl title="payments/main.tfcomponent.hcl"
+variable "cidr" {
+  type = string
+}
+
+component "network" {
+  source    = "./modules/network"
+  providers = {}
+  inputs    = { cidr = var.cidr }
+}
+
+component "app" {
+  source    = "./modules/app"
+  providers = {}
+  inputs    = { network_cidr = component.network.cidr }
+}
+```
+
+```hcl title="payments/deploy.tfdeploy.hcl"
+deployment "prod" {
+  inputs = { cidr = "10.20.0.0/16" }
+}
+
+deployment "dev" {
+  inputs = { cidr = "10.10.0.0/16" }
+}
+```
+
+| Atmos stack | How it gets its components | Value of `network.vars.cidr` |
+| --- | --- | --- |
+| `dev` | Discovery uses the HCL deployment name. | `10.10.0.0/16` |
+| `production` | An explicit deployment import assigns `prod` to an Atmos stack named `production`. This claims the deployment so it appears once in inventory. | `10.20.0.0/16` |
+| `sandbox` | A component import binds `var.cidr` from the importing stack. | `10.30.0.0/16` |
+
+Both import schemes work with automatic discovery disabled. A `tfdeploy://` import selects one deployment. You can omit `deployment` when the directory declares exactly one. A `tfcomponent://` import reads the component configuration independently of any deployments.
+
+```yaml title="stacks/production.yaml"
+name: production
+import:
+  - path: tfdeploy://payments
+    deployment: prod
+```
+
+```yaml title="stacks/sandbox.yaml"
+name: sandbox
+vars:
+  cidr: 10.30.0.0/16
+import:
+  - tfcomponent://payments
+```
+
+Use the import object's `inputs` field to override deployment inputs. For a direct reference such as `cidr = var.cidr`, inherited Atmos variables fill missing bindings before the HCL variable default. Component-level Atmos `vars` can override a module input by its module argument name.
+
+## State ownership and dependencies
+
+Discovery alone grants inventory access. To run a component, configure `managed_stacks` under the provider that supplied it, keyed by the **final Atmos stack name**. In the example, `production` and `sandbox` use local state under `state/<stack>/<component>/`. The default workspace is the Atmos stack name. For a remote backend, replace the directory value with a mapping from each component name to its `backend_type` and `backend` settings. Give each component a distinct state destination.
+
+For a deployment already managed by HCP Terraform, leave its Atmos stack out of `managed_stacks` and continue running it in HCP. Importing HCL brings in declarations. It does not transfer state. Review backend paths and workspace selection before renaming a managed stack.
+
+In the example, `component.network.cidr` gives Atmos a dependency edge from `network` to `app` and an applied output to read. An explicit `depends_on` contributes ordering only. Apply both components on the first run so the output exists before Atmos prepares the consumer.
+
+```shell
+atmos terraform apply --all -s production
+atmos terraform output app -s production -- -raw received
+atmos terraform destroy --all -s production
+```
+
+The output should be `10.20.0.0/16`. A YAML component can also read the producer directly, for example with `!terraform.state network production .cidr`.
+
+## Limits and provider actions
+
+The adapter supports local module sources, literal inputs, direct variable and component-output references, simple local aliases, and static provider slots with flat configuration attributes. Remote modules as component sources, dynamic component expansion, nested Stacks, HCP identities and stores, deployment orchestration, and cross-Stack publication fall outside the supported subset. Discovery can also fail when evaluating inputs requires an HCP-only service.
+
+The adapter does not register module `action` blocks as custom commands. For an Atmos-managed component running Terraform 1.14 or newer with a provider that implements the action, you can define an ordinary Atmos custom command around a targeted Terraform invocation. For example, if a `search` module declares `action "aws_lambda_invoke" "reindex"`, this command previews that action in `dev`:
+
+```yaml title="atmos.yaml"
+commands:
+  - name: preview-reindex
+    steps:
+      - atmos terraform plan search -s dev -- -invoke=action.aws_lambda_invoke.reindex
+```
+
+Use `apply` to invoke the action. Native HCP Stack deployments support actions through resource lifecycle `action_trigger` blocks and do not accept direct CLI invocations. The example uses Terraform's action syntax and requires support from the selected engine and provider. See [Terraform action invocation](https://developer.hashicorp.com/terraform/language/invoke-actions) and [Atmos custom commands](/cli/configuration/commands).
+
+<EmbedExample example="hcl-stacks" showReadme={false} showCast={false} />

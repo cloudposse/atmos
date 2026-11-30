@@ -9,6 +9,11 @@ type ComponentConfigurationImportRuntime interface {
 	ImportComponents(context.Context, string) (components map[string]any, handled bool, err error)
 }
 
+// BoundComponentImportRuntime accepts per-import Stack input bindings and a deployment selector.
+type BoundComponentImportRuntime interface {
+	ImportWithBindings(context.Context, string, string, map[string]any) (map[string]any, bool, error)
+}
+
 // HasComponentConfiguration reports provider enablement without starting plugins.
 // An enabled provider may serve explicit imports with automatic discovery off.
 func (c *AtmosConfiguration) HasComponentConfiguration() bool {

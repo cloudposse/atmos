@@ -45,7 +45,7 @@ func IsTemplateFile(filePath string) bool {
 //
 //   - `./` and `../` import paths are relative to the importing file's directory;
 //     every other path is relative to stacksBasePath.
-//   - An import with no extension tries `.yaml`, `.yml`, `.yaml.tmpl`, `.yml.tmpl`
+//   - An import with no extension tries `.yaml`, `.yml`, `.yaml.tmpl`, `.yml.tmpl`, `.hcl`
 //     in that order and falls back to `.yaml`.
 //   - An import ending in `.yaml` or `.yml` is upgraded to the `.tmpl` sibling when
 //     that file exists.
@@ -70,7 +70,7 @@ func ResolveLocal(importPath, importingFile, stacksBasePath string) ([]string, e
 	}
 
 	rel := filepath.FromSlash(importPath)
-	matches, err := expandImportPattern(baseDir, withImportExtension(baseDir, rel))
+	matches, err := expandImportPattern(baseDir, WithImportExtension(baseDir, rel))
 	if err != nil {
 		return nil, fmt.Errorf("%w: import '%s' in file '%s': %w", errUtils.ErrStackImportNotFound, importPath, importingFile, err)
 	}
@@ -92,8 +92,9 @@ func localImportBaseDir(importPath, importingFile, stacksBasePath string) (strin
 	return stacksBasePath, nil
 }
 
-// withImportExtension applies the runtime's extension resolution to a relative import path.
-func withImportExtension(baseDir, rel string) string {
+// WithImportExtension applies the runtime's extension resolution to a relative import path.
+func WithImportExtension(baseDir, rel string) string {
+	defer perf.Track(nil, "imports.WithImportExtension")()
 	switch filepath.Ext(rel) {
 	case "":
 		for _, extension := range []string{
@@ -101,6 +102,7 @@ func withImportExtension(baseDir, rel string) string {
 			u.YmlFileExtension,
 			u.YamlTemplateExtension,
 			u.YmlTemplateExtension,
+			".hcl",
 		} {
 			if _, err := os.Stat(filepath.Join(baseDir, rel+extension)); err == nil {
 				return rel + extension

@@ -376,6 +376,8 @@
                   "path": {
                     "type": "string"
                   },
+                  "deployment": {"type": "string", "minLength": 1},
+                  "inputs": {"type": "object"},
                   "skip_templates_processing": {
                     "type": "boolean"
                   },
