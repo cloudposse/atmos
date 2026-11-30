@@ -18,13 +18,16 @@ import (
 // Static inspection rejects provider imports before entering a potentially effectful runtime.
 func ImportComponents(config *schema.AtmosConfiguration, uri string, declaration *schema.StackImport, staticOnly bool) (map[string]any, bool, error) {
 	defer perf.Track(nil, "configuration.ImportComponents")()
+	if declaration == nil {
+		declaration = &schema.StackImport{}
+	}
 	scheme, _, found := strings.Cut(uri, "://")
 	if config == nil {
 		return nil, false, nil
 	}
 	settings, configured := config.Components.Terraform.ConfigurationProviders[scheme]
 	if !found || !configured {
-		if declaration != nil && (declaration.Deployment != "" || declaration.Inputs != nil) {
+		if declaration.Deployment != "" || declaration.Inputs != nil {
 			return nil, true, fmt.Errorf("%w: deployment and inputs require a configured component import provider", errUtils.ErrInvalidImport)
 		}
 		return nil, false, nil
