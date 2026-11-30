@@ -954,7 +954,7 @@ import:
 func TestLoadStackAuthDefaults_HCLStacks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, IncludeStackAbsolutePaths: []string{filepath.Join(root, "envs.hcl")}}
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, IncludeStackAbsolutePaths: []string{filepath.Join(root, "envs.atmos.hcl")}}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "base.yaml"), []byte("auth:\n  identities:\n    team:\n      default: true\n"), 0o600))
 	for _, tc := range []struct {
 		second string
@@ -964,7 +964,7 @@ func TestLoadStackAuthDefaults_HCLStacks(t *testing.T) {
 		{`auth = { identities = { other = { default = true } } }`, false},
 	} {
 		source := "stack \"dev\" { import = [\"base\"] }\nstack \"prod\" { " + tc.second + " }"
-		require.NoError(t, os.WriteFile(filepath.Join(root, "envs.hcl"), []byte(source), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "envs.atmos.hcl"), []byte(source), 0o600))
 		defaults, err := LoadStackAuthDefaults(config)
 		require.NoError(t, err)
 		require.Equal(t, tc.agree, defaults["team"])

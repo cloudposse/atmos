@@ -3,6 +3,7 @@ package manifest
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -18,13 +19,25 @@ import (
 
 const nameKey = "name"
 
+// HCLExtension identifies a native Atmos HCL stack manifest.
+const HCLExtension = ".atmos.hcl"
+
 // IsHCL recognizes native stack manifests within configured stack paths.
 // Other HCL dialects belong to the component implementation or its plugins.
 func IsHCL(path string) bool {
 	defer perf.Track(nil, "manifest.IsHCL")()
-	return strings.HasSuffix(path, ".hcl") && !strings.HasSuffix(path, ".tfdeploy.hcl") &&
-		!strings.HasSuffix(path, ".tfcomponent.hcl") && !strings.HasSuffix(path, ".atmos.hcl") &&
-		!strings.HasSuffix(path, ".terraform.lock.hcl") && !strings.HasSuffix(path, ".tm.hcl")
+	return strings.HasSuffix(path, HCLExtension)
+}
+
+// FilterStackPaths skips HCL files owned by other tools in discovery and import globs.
+// Glob results may be cached and shared with other callers.
+func FilterStackPaths(paths []string) []string {
+	defer perf.Track(nil, "manifest.FilterStackPaths")()
+	foreign := func(path string) bool { return strings.HasSuffix(path, ".hcl") && !IsHCL(path) }
+	if !slices.ContainsFunc(paths, foreign) {
+		return paths
+	}
+	return slices.DeleteFunc(slices.Clone(paths), foreign)
 }
 
 // Document is one logical stack or an imported catalog in a physical manifest.

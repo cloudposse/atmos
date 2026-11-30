@@ -212,6 +212,7 @@ func TestImportThatMatchesNothingFails(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = session.ImportComponents(t.Context(), "terragrunt://empty")
 	require.ErrorIs(t, err, errUtils.ErrConfigurationImportEmpty)
+	require.ErrorContains(t, err, "terragrunt://empty")
 }
 
 func TestImportValidationAndCancellation(t *testing.T) {

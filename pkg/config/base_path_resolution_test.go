@@ -881,12 +881,12 @@ func TestFindAllStackConfigsInPaths_GenuineGlobError(t *testing.T) {
 		"a genuine glob syntax error must not be reported as ErrNoStackManifestsFound")
 }
 
-func TestStackDiscoverySkipsTerramateHCL(t *testing.T) {
+func TestStackDiscoverySelectsOnlyAtmosHCL(t *testing.T) {
 	root := t.TempDir()
-	for _, file := range []string{"stack.tm.hcl", "settings.tm.hcl", "production.hcl"} {
+	for _, file := range []string{"stack.tm.hcl", "terragrunt.hcl", ".terraform.lock.hcl", "main.tfcomponent.hcl", "deploy.tfdeploy.hcl", "production.hcl", "production.atmos.hcl"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, file), []byte("stack {}"), 0o600))
 	}
 	got, err := resolveStackGlobMatches(&schema.AtmosConfiguration{}, filepath.Join(root, "*.hcl"))
 	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(root, "production.hcl")}, got)
+	require.Equal(t, []string{filepath.Join(root, "production.atmos.hcl")}, got)
 }

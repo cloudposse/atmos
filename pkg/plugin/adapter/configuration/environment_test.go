@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
+	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -69,4 +70,17 @@ func TestDiscoveredDependenciesKeepProviderSettings(t *testing.T) {
 	network := plain["live"]["components"].(map[string]any)["terraform"].(map[string]any)["network"].(map[string]any)["dependencies"].(map[string]any)
 	require.Equal(t, []any{"root.hcl"}, network["files"])
 	require.NotContains(t, network, "tools")
+}
+
+func TestDiscoveredLiteralSources(t *testing.T) {
+	t.Parallel()
+	app := unit(t, "app")
+	app.Sources = []*pluginv1.ComponentSource{
+		{Kind: pluginv1.ComponentSource_FILE, Path: "env[1]"},
+		{Kind: pluginv1.ComponentSource_GLOB, Path: "env[1]"},
+		{Kind: pluginv1.ComponentSource_DIRECTORY, Path: "dirs/[prod]"},
+	}
+	deps := instanceDependencies(app, false)
+	require.Equal(t, []any{map[string]any{"literal": "env[1]"}, "env[1]"}, deps["files"])
+	require.Equal(t, []any{map[string]any{"literal": "dirs/[prod]"}}, deps["folders"])
 }
