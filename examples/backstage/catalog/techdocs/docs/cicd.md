@@ -35,7 +35,7 @@ job status remains available without these API features.
 
 The deployment repository is seeded once. Existing repositories keep their reviewed
 configuration: copy these changes into a branch of that repository and review/merge
-it to adopt the new workflow; running `portal up` does not overwrite it.
+it to adopt the new workflow; running `backstage up` does not overwrite it.
 
 ## Inspect a run
 

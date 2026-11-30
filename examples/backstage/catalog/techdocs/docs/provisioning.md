@@ -23,5 +23,5 @@ CI keeps Terraform state in the runner's mounted local state directory, separate
 from the manual host runner. Use one execution path for a service; do not alternate
 CI and manual apply against different state files.
 
-`atmos portal down` resets the entire demo, including the repository, buckets,
+`atmos backstage down` resets the entire demo, including the repository, buckets,
 runner registration, and Terraform state. It is not a per-service destroy command.
