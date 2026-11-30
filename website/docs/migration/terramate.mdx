@@ -16,6 +16,18 @@ import TabItem from '@theme/TabItem'
 Terramate and Atmos solve a similar problem—managing Terraform/OpenTofu at scale with DRY, multi-environment configuration. The biggest conceptual difference is code generation: Terramate typically generates each stack's Terraform module-calling code from templates, while Atmos treats Terraform root modules as static, reusable code and only generates thin boilerplate (backend, provider files) around them. This guide will help you understand the differences and migrate your infrastructure.
 </Intro>
 
+## Discover existing Terramate stacks
+
+With the [Terramate plugin](/plugins/official#terramate) installed, enable `components.terraform.terramate.enabled` in `atmos.yaml`. Import a directory containing `stack.tm.hcl` into an Atmos stack:
+
+```yaml title="stacks/production.yaml"
+name: production
+import:
+  - terramate://live/prod/vpc
+```
+
+Inspect it with `atmos describe component vpc -s production`. For automatic inventory, enable `components.terraform.terramate.discovery.enabled` and set its `included_paths` to the project-relative paths to scan. The plugin uses Terramate’s Go configuration loader for `.tm.hcl` and `.tm` files. Path filters select stack directories. Continue using Terramate for code generation, execution, state access, and dependency ordering.
+
 ## Key Differences at a Glance
 
 | Concept | Terramate | Atmos |
