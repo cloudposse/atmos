@@ -31,4 +31,6 @@ atmos describe config --profile developer --profile ci --query .logs.level
 
 The developer profile sets the log level to `Debug`. Adding the CI profile
 changes it to `Info` because the last profile wins for overlapping settings.
-[Layer two profiles](docs/layering-profiles.md) to see how reversing their order changes the result.
+
+The [docs/](docs/) directory includes a [profile layering walkthrough](docs/layering-profiles.md)
+that shows how reversing the profile order changes the result.
