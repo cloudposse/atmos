@@ -45,6 +45,12 @@ Standalone scripts get the same features. [`cli.command`](/functions/automation/
 `long_description`, `examples`, `experimental`, and `deprecated`, and [`cli.flag`](/functions/automation/cli.flag)
 accepts `internal` and `deprecated` next to its existing `env` binding.
 
+Required inputs that can be picked from a list are now asked for in an interactive terminal. When a required
+flag or argument with [`values`](/cli/configuration/commands/flags#prompting-for-missing-values), or one that
+provides a stack or component, is missing, Atmos shows a picker titled with the input's description and a hint
+for skipping the prompt next time. Standalone scripts do the same for `cli.arg` and `cli.flag` declarations with
+`choices`. In CI and other non-interactive runs, a missing input still fails right away.
+
 ## How to Use It
 
 ```yaml

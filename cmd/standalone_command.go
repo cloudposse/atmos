@@ -99,7 +99,11 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, run s
 		standalone.LabelListFlags(cmd.Flags())
 		return script.CommandInput{Help: true}, cmd.Help()
 	}
-	input, err := collectStandaloneInput(cmd, parser, spec, argv)
+	prompted, err := promptForMissingStandaloneInputs(cmd, spec)
+	if err != nil {
+		return script.CommandInput{}, err
+	}
+	input, err := collectStandaloneInput(cmd, parser, spec, argv, prompted)
 	if err != nil {
 		return script.CommandInput{}, standalone.NewUsageError(cmd, invoked, err)
 	}
@@ -124,7 +128,8 @@ func useDecimalIntegers(cmd *cobra.Command, definitions []flags.Flag) {
 
 // collectStandaloneInput validates the parsed command line and gathers argument and flag values.
 // Every failure here is caused by the user's input rather than by the script.
-func collectStandaloneInput(cmd *cobra.Command, parser *flags.StandardParser, spec *script.CommandSpec, argv []string) (script.CommandInput, error) {
+// The prompted values are missing positional arguments the user chose interactively.
+func collectStandaloneInput(cmd *cobra.Command, parser *flags.StandardParser, spec *script.CommandSpec, argv, prompted []string) (script.CommandInput, error) {
 	defer perf.Track(nil, "cmd.collectStandaloneInput")()
 
 	if err := standalone.CheckBoolPositional(cmd.Flags(), argv); err != nil {
@@ -132,7 +137,7 @@ func collectStandaloneInput(cmd *cobra.Command, parser *flags.StandardParser, sp
 	}
 	// Here -- ends script flag parsing. It does not introduce arguments for an
 	// external tool, so validate every remaining positional value.
-	positional := cmd.Flags().Args()
+	positional := append(append([]string(nil), cmd.Flags().Args()...), prompted...)
 	if err := standalone.ValidatePositionals(spec.Args, positional); err != nil {
 		return script.CommandInput{}, err
 	}

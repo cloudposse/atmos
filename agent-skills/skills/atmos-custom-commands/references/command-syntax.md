@@ -311,6 +311,15 @@ atmos mycommand -d                     # dry-run=true
 atmos mycommand --auto-approve=false   # auto-approve=false (explicit override)
 ```
 
+### Prompting for Missing Required Inputs
+
+In an interactive terminal, a required argument or flag left unset by the command line and `env`
+is asked for when it can be picked from a list: `values:`, `provides: stack`, or
+`provides: component` (with `component.type`). Precedence: command line > `env` > prompt. Nothing is
+asked when any missing required input cannot be picked from a list, outside a TTY or CI, with
+`--interactive=false`, or when the command runs as a dependency. The prompt title is the input's
+`description` (else `Choose <name>`); cancel exits 130.
+
 ### Flag Defaults
 
 String, boolean, and integer flags support defaults. An `int` flag is an integer in templates

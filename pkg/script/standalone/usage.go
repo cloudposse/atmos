@@ -188,8 +188,12 @@ func DescribeArguments(cmd *cobra.Command, specs []*flags.PositionalArgSpec) {
 	var lines []string
 	for index, spec := range specs {
 		line := "  " + labels[index]
-		if spec.Description != "" {
-			line += strings.Repeat(" ", width-len(labels[index])+2) + spec.Description
+		text := spec.Description
+		if len(spec.ValidValues) > 0 {
+			text = strings.TrimSpace(text + " (one of: " + strings.Join(spec.ValidValues, ", ") + ")")
+		}
+		if text != "" {
+			line += strings.Repeat(" ", width-len(labels[index])+2) + text
 		}
 		lines = append(lines, line)
 	}

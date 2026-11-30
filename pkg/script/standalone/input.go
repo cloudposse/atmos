@@ -120,6 +120,11 @@ func ValidatePositionals(specs []*flags.PositionalArgSpec, positional []string) 
 		if spec.Required && index >= len(positional) {
 			return fmt.Errorf("%w: missing required argument `<%s>`", errUtils.ErrScriptUsage, spec.Name)
 		}
+		if index < len(positional) {
+			if err := flags.ValidateValue("<"+spec.Name+">", positional[index], spec.ValidValues, flags.ValueKindArgument); err != nil {
+				return err
+			}
+		}
 	}
 	if len(positional) <= len(specs) {
 		return nil

@@ -71,7 +71,9 @@ cli.flag(
         (Optional) A list or tuple of allowed strings. Choices apply to `string` and `string_list` flags. A value
         outside the list stops the program with an error that names the valid values. A declared `default` must be
         one of the choices, otherwise `cli.flag` fails when the script is loaded. An empty value typed on the command
-        line (`--stage=`) is checked against the choices like any other value.
+        line (`--stage=`) is checked against the choices like any other value. A required flag with choices that is
+        missing is asked for with a picker in an interactive terminal. See
+        [Prompting for missing values](/functions/automation/cli.command#prompting-for-missing-values).
     </dd>
 
     <dt>`env`</dt>

@@ -365,6 +365,14 @@ func preCustomCommand(
 		return
 	}
 
+	// Ask for missing required arguments and flags that can be chosen from a list, before the
+	// checks below and Cobra's own required-flag check reject them.
+	args, err := promptForMissingCustomInputs(cmd, commandConfig, args)
+	if err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "")
+		return
+	}
+
 	// checking for zero arguments in config
 	if len(commandConfig.Arguments) == 0 {
 		if len(commandConfig.Steps) > 0 {
@@ -640,7 +648,16 @@ func customCommandArgsValidator(commandConfig *schema.Command) cobra.PositionalA
 		}
 	}
 
-	return pkgFlags.SeparatorAwareValidator(cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments)))
+	exact := cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments))
+	atMost := cobra.MaximumNArgs(len(commandConfig.Arguments))
+	return pkgFlags.SeparatorAwareValidator(func(cmd *cobra.Command, args []string) error {
+		// Missing required arguments that can all be chosen interactively are left to the prompt
+		// in PreRun; otherwise the count check reports them now.
+		if len(args) < requiredNoDefaultCount && customArgumentsCanBePrompted(cmd, commandConfig, len(args)) {
+			return atMost(cmd, args)
+		}
+		return exact(cmd, args)
+	})
 }
 
 // validateCustomCommandFlags checks for duplicate flags and type conflicts

@@ -126,12 +126,18 @@ cli.command(
   `steps.parallel` task, fails. It is unavailable in script steps (workflows, custom
   commands, hooks); use `ctx.flags` and `ctx.arguments` there.
 
-`cli.arg(name, description=, required=True)`:
+`cli.arg(name, description=, required=True, choices=)`:
 
 - Names must start with a letter and contain only letters, digits, `_`, and `-`.
 - Argument names must be unique ignoring case, and required arguments must come before
   optional ones.
 - A missing optional argument is `None` in the `args` dict.
+- `choices` restricts the value (usage error otherwise) and shows `(one of: ...)` in help.
+
+Missing required inputs with `choices` (args and flags) are asked for with a picker in an
+interactive terminal, before `validate`/`run`: command line > flag `env` > prompt. Nothing is asked
+when any missing required input lacks `choices`, outside a TTY, or for stdin scripts. The prompt
+title is the `description` (else `Choose <name>`); cancel exits 130.
 
 `cli.flag(name, type="string", default=, shorthand=, description=, required=False, choices=, env=, internal=False, deprecated=)`:
 

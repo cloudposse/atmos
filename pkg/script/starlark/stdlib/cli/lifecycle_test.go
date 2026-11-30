@@ -75,3 +75,26 @@ func TestCommandRejectsNonStringExamples(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
 	assert.Contains(t, err.Error(), "examples must be a list of strings")
 }
+
+func TestArgumentDeclaresChoices(t *testing.T) {
+	t.Parallel()
+	var spec script.CommandSpec
+	var events []string
+	_, err := executeCLI(`cli.command(run=lambda args, flags: None,
+    args=[cli.arg("tier", description="Tier", choices=["web", "api"]), cli.arg("note", required=False)])`, captureSpec(&spec), &events)
+	require.NoError(t, err)
+
+	require.Len(t, spec.Args, 2)
+	assert.Equal(t, []string{"web", "api"}, spec.Args[0].ValidValues)
+	assert.Nil(t, spec.Args[1].ValidValues, "an argument without choices accepts any value")
+}
+
+func TestArgumentRejectsNonStringChoices(t *testing.T) {
+	t.Parallel()
+	var spec script.CommandSpec
+	var events []string
+	_, err := executeCLI(`cli.arg("tier", choices=[1])`, captureSpec(&spec), &events)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
+	assert.Contains(t, err.Error(), `choices for "tier" must be a list of strings`)
+}

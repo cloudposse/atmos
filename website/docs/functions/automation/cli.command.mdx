@@ -145,6 +145,38 @@ Top-level code in the script still runs before `cli.command`, and any code after
 `--help` request ends the script at the `cli.command` call, so the code after it is skipped as well. Keep work with
 side effects inside `run`, so that `--help` and rejected input do not trigger it.
 
+## Prompting for missing values
+
+When a required argument or flag that declares `choices` is missing, and the terminal is interactive, the program
+asks for it before `validate` and `run` are called:
+
+```python
+cli.command(
+    run = main,
+    args = [cli.arg("tier", description = "Tier to deploy", choices = ["web", "api"])],
+    flags = [cli.flag("region", description = "Region to deploy to", required = True,
+                      choices = ["east", "west"], env = "DEPLOY_REGION")],
+)
+```
+
+```text
+$ ./deploy.star
+┃ Tier to deploy
+┃ Pass it as the first argument to skip this prompt · esc to cancel
+┃ > web
+┃   api
+```
+
+- The question is the input's `description`, or `Choose <name>` when it has none. The line under it says how to
+  skip the prompt next time.
+- The command line wins, then a flag's `env` binding, then the prompt. Arguments are asked for first, then flags.
+- The program asks only when every missing required input has `choices`. Otherwise it stops right away with the
+  usual usage error.
+- Without an interactive terminal, such as in CI or when the script is read from standard input, nothing is asked
+  and a missing input is a usage error as before.
+- Pressing `esc` or `ctrl+c` cancels and stops the program with exit status 130, like an interrupt, before
+  `validate` or `run` is called.
+
 ## Errors
 
 Errors that your own code raises, such as `fail()`, including `fail()` inside `validate`, or a runtime error, are reported

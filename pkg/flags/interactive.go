@@ -111,49 +111,7 @@ func SetFormRunnerForTest(fn func(*huh.Form) error) (restore func()) {
 func PromptForValue(name, title string, options []string) (string, error) {
 	defer perf.Track(nil, "flags.PromptForValue")()
 
-	if !isInteractive() {
-		return "", errUtils.ErrInteractiveModeNotAvailable
-	}
-
-	if len(options) == 0 {
-		return "", fmt.Errorf("%w: %s", errUtils.ErrNoOptionsAvailable, name)
-	}
-
-	var choice string
-
-	// Create custom keymap that adds ESC to quit keys.
-	keyMap := huh.NewDefaultKeyMap()
-	keyMap.Quit = key.NewBinding(
-		key.WithKeys("ctrl+c", "esc"),
-		key.WithHelp("ctrl+c/esc", "quit"),
-	)
-
-	// Use Form with Group (like auth identity selector) for better cursor behavior.
-	// This approach lets the cursor move through the list instead of scrolling the list.
-	form := huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Title(title).
-				Description("Press ctrl+c or esc to cancel").
-				Options(huh.NewOptions(options...)...).
-				Value(&choice),
-		),
-	).WithKeyMap(keyMap).WithTheme(uiutils.NewAtmosHuhTheme())
-
-	// Run form.
-	if err := runForm(form); err != nil {
-		// Check if user aborted (Ctrl+C, ESC, etc.).
-		if errors.Is(err, huh.ErrUserAborted) {
-			ui.Warning("Selection cancelled")
-			return "", errUtils.ErrUserAborted
-		}
-		return "", fmt.Errorf("prompt failed: %w", err)
-	}
-
-	// Show what was selected for terminal history visibility.
-	ui.Infof("Selected %s `%s`", name, choice)
-
-	return choice, nil
+	return PromptForChoice(ChoicePrompt{Name: name, Title: title, Hint: defaultChoiceHint, Options: options})
 }
 
 // PromptForMultipleValues shows an interactive Huh multi-select with the given

@@ -59,12 +59,21 @@ func (d *declaration) Hash() (uint32, error) {
 
 func argument(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	spec := &flags.PositionalArgSpec{Required: true}
+	var choices starlark.Value = starlark.Tuple{}
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-		"name", &spec.Name, "description?", &spec.Description, "required?", &spec.Required); err != nil {
+		"name", &spec.Name, "description?", &spec.Description, "required?", &spec.Required,
+		"choices?", &choices); err != nil {
 		return nil, err
 	}
 	if !inputName.MatchString(spec.Name) {
 		return nil, convert.InvalidArgument("cli.arg: invalid name %q", spec.Name)
+	}
+	values, err := stringSequence(choices)
+	if err != nil {
+		return nil, convert.ArgumentCause(err, "cli.arg: choices for %q must be a list of strings", spec.Name)
+	}
+	if len(values) > 0 {
+		spec.ValidValues = values
 	}
 	return &declaration{argument: spec}, nil
 }

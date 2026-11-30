@@ -330,17 +330,44 @@ $ atmos deploy --environment=typo
 Error: invalid value for flag: invalid value "typo" for flag --environment (valid values: dev, staging, prod)
 ```
 
-If the flag is also `required` and left unset in an interactive terminal, Atmos prompts with a picker built from `values` instead of erroring — the same behavior built-in commands already use for a missing required flag:
+If the flag is also `required` and left unset, Atmos can ask for it. See [Prompting for Missing Values](#prompting-for-missing-values).
 
-```shell
-$ atmos deploy
-? Choose environment
-  dev
-  staging
-> prod
+## Prompting for Missing Values
+
+A required flag or argument that the command line and `env` leave unset is asked for in an interactive terminal when there is something to pick from:
+
+- `values:` offers those values.
+- `provides: stack` offers the project's stacks.
+- `provides: component` offers the components of the command's [`component`](/cli/configuration/commands/component) type.
+
+```yaml
+commands:
+  - name: deploy
+    flags:
+      - name: environment
+        description: Environment to deploy to
+        required: true
+        values: [dev, staging, prod]
+        env: DEPLOY_ENV
+    steps:
+      - atmos terraform apply app -s {{ .Flags.environment }} -auto-approve
 ```
 
-In a non-interactive environment (CI, no TTY, or `--interactive` disabled), a missing required flag still falls through to the normal "required flag not set" error — the picker never blocks an unattended run.
+```text
+$ atmos deploy
+┃ Environment to deploy to
+┃ Pass --environment or set DEPLOY_ENV to skip this prompt · esc to cancel
+┃ > dev
+┃   staging
+┃   prod
+```
+
+- The question is the flag's `description`, or `Choose <name>` when it has none. The line under it says how to skip the prompt next time.
+- The command line wins, then `env`, then the prompt. Missing arguments are asked for first, in order, then flags.
+- Atmos asks only when every missing required input can be picked from a list. If any cannot, such as a required flag without `values`, the command fails right away with the usual "required" error instead of asking for the others first.
+- Without an interactive terminal (CI, piped input, or `--interactive=false`), nothing is asked and a missing required input fails as before. Prompts never block an unattended run.
+- A command that runs as a [dependency](/cli/configuration/commands/dependencies) of another command never prompts.
+- Press `esc` or `ctrl+c` to cancel. The command stops without running and exits with status 130, like an interrupt.
 
 ## Internal and Deprecated Flags
 
