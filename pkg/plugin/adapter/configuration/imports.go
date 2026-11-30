@@ -190,10 +190,7 @@ func (s *Session) resolveImport(ctx context.Context, template *pluginv1.Discover
 		return nil, err
 	}
 	if len(discovered.Components) == 0 {
-		return nil, errUtils.Build(errUtils.ErrConfigurationImportEmpty).
-			WithContext("import", key).
-			WithHint("Point the import at a directory below which a `terragrunt.hcl` with a `terraform { source = ... }` block or a `terragrunt.stack.hcl` exists, or at one of those files").
-			Err()
+		return nil, emptyProviderImport(key, request.Provider)
 	}
 	names := make(map[string]*pluginv1.DiscoveredComponent, len(discovered.Components))
 	for _, instance := range discovered.Components {
@@ -317,4 +314,13 @@ func importBindings(provider Provider, deployment string, inputs map[string]any)
 		bindings["inputs"] = inputs
 	}
 	return bindings, nil
+}
+
+// emptyProviderImport gives the remedy for the provider that owns the import scheme.
+func emptyProviderImport(uri, provider string) error {
+	hint := fmt.Sprintf("Point the import at a configuration that declares components for the %s provider.", provider)
+	if provider == "terragrunt" {
+		hint = "Point the import at a terragrunt.hcl with a Terraform source, a terragrunt.stack.hcl, or a directory containing those files."
+	}
+	return errUtils.Build(fmt.Errorf("%w: %s", errUtils.ErrConfigurationImportEmpty, uri)).WithContext("import", uri).WithHint(hint).Err()
 }

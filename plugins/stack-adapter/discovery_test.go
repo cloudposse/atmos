@@ -112,8 +112,8 @@ func TestStateOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &pb.ComponentRequest{ProviderConfiguration: cfg, RootDirectory: t.TempDir(), Address: &pb.ComponentAddress{Stack: "prod", Component: "app"}}
-	if _, err := state(r); err == nil {
-		t.Fatal("unowned deployment has state")
+	if _, err := state(r); err == nil || err.Error() != `stack "prod" is discovery-only; configure managed_stacks only for Atmos-owned infrastructure` {
+		t.Fatalf("unexpected ownership diagnostic: %v", err)
 	}
 	cfg, err = component.Encode(cty.ObjectVal(map[string]cty.Value{"managed_stacks": cty.ObjectVal(map[string]cty.Value{"prod": cty.StringVal("state")})}))
 	if err != nil {
@@ -169,8 +169,8 @@ func TestProviderBinding(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(module, "main.tf"), []byte(strings.ReplaceAll(requirement, "3.7", "4.0")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil); err == nil {
-		t.Fatal("expected conflicting constraint")
+	if _, err = stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil); err == nil || !strings.Contains(err.Error(), "module must enforce the Stack version constraint for random") {
+		t.Fatalf("unexpected version diagnostic: %v", err)
 	}
 }
 

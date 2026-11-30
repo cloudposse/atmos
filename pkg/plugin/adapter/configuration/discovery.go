@@ -12,6 +12,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const (
@@ -191,7 +192,12 @@ func instanceDependencies(instance *pluginv1.DiscoveredComponent, imported bool)
 		if source.Kind == pluginv1.ComponentSource_DIRECTORY {
 			field = "folders"
 		}
-		deps[field] = append(deps[field].([]any), source.Path)
+		var entry any = source.Path
+		// A plain path is already exact unless its spelling is also a glob.
+		if (source.Kind == pluginv1.ComponentSource_FILE || source.Kind == pluginv1.ComponentSource_DIRECTORY) && schema.HasDependencyGlob(source.Path) {
+			entry = map[string]any{"literal": source.Path}
+		}
+		deps[field] = append(deps[field].([]any), entry)
 	}
 	for _, dependency := range instance.Dependencies {
 		target := map[string]any{"name": dependency.Target.Component, "kind": dependency.Target.ComponentType}

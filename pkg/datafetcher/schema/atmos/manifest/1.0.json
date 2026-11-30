@@ -2608,9 +2608,20 @@
       ],
       "additionalProperties": false
     },
+    "dependency_path": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": { "literal": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
     "dependencies_files": {
       "title": "dependencies_files",
-      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Each entry is a file path string. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
+      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2618,16 +2629,13 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "File path (relative to the repository root). Changes to this file mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
     "dependencies_folders": {
       "title": "dependencies_folders",
-      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Each entry is a folder path string. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
+      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2635,10 +2643,7 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "Folder path (relative to the repository root). Changes to any file under this folder mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },

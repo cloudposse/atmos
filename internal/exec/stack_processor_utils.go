@@ -1655,7 +1655,7 @@ func processYAMLConfigFileWithContextInternal(
 			if importErr != nil {
 				return nil, nil, importErr
 			}
-			if err := configurationadapter.MergeImportUnitSources(relativeFilePath, importedUnitSources, configurationadapter.ImportUnitSources(fragment)); err != nil {
+			if err := configurationadapter.MergeImportUnitSources(fmt.Sprintf("%s, import %s", relativeFilePath, imp), importedUnitSources, configurationadapter.ImportUnitSources(fragment)); err != nil {
 				return nil, nil, err
 			}
 			unitFragments = append(unitFragments, fragment)
