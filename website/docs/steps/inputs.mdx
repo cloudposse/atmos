@@ -30,8 +30,52 @@ With no explicit [`when`](/steps#conditional-execution), declaring `inputs`/`art
 
 <dl>
   <dt>`sources`</dt>
-  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`).</dd>
+  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`). Only files count toward the checksum, so the directories a recursive pattern such as `src/**` walks through are left out. Each pattern can use [templates](#templated-paths).</dd>
 </dl>
+
+## Templated paths
+
+Each `sources` pattern supports the same templates as the step's other fields and sees the same variables as the step's `command`, rendered with the same template delimiters. Atmos renders the patterns first and then matches files, so a template can select the input a run builds from:
+
+```yaml
+commands:
+  - name: build
+    arguments:
+      - name: target
+    flags:
+      - name: variant
+        type: string
+    steps:
+      - name: compile
+        type: shell
+        command: make build TARGET={{ .Arguments.target }} VARIANT={{ .Flags.variant }}
+        inputs:
+          sources:
+            - "builds/{{ .Arguments.target }}/**"   # Positional argument.
+            - "configs/{{ .Flags.variant }}.yaml"   # Flag value.
+            - "{{ .env.BUILD_DIR }}/src/**"         # Environment variable.
+```
+
+Running `atmos build api --variant=dev` tracks `builds/api/**` and `configs/dev.yaml`. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
+
+The variables match what each runner exposes to `command`:
+
+<dl>
+  <dt>Custom commands</dt>
+  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`), which holds the process environment and the command-level `env` values that are plain text. Component data such as `.Component` is resolved only after the step is selected to run, so freshness patterns use the values above.</dd>
+
+  <dt>Workflows</dt>
+  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`; and `.steps.<name>` results of earlier steps.</dd>
+
+  <dt>Hooks</dt>
+  <dd>The same data every other field of a hook step renders with, including `.env.<NAME>` from the hook's `env`.</dd>
+</dl>
+
+A template that fails to render stops the run with an error naming the step, the field, and the pattern. A rendered pattern that still contains the opening template delimiter fails the same way, so a template is never matched as literal text.
+
+## Patterns that match no files
+
+A checksum over zero files never changes. When the `sources` patterns of a step together match no files, Atmos treats `checksum.changed` and `timestamp.changed` as `true`, runs the step on every invocation, and logs a warning that names the step and its patterns. Fix the patterns, or create the files they point at, to restore skipping. Steps that declare only [`artifacts`](/steps/artifacts) keep their usual behavior: they skip once every artifact exists.
 
 ## Facts exposed to `when`
 

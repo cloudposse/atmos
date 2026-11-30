@@ -3,6 +3,7 @@ package freshness
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -49,9 +50,10 @@ func (defaultGlobber) Glob(baseDir, pattern string) ([]string, error) {
 	return matches, nil
 }
 
-// globAll resolves every pattern against baseDir via g, returning the combined, sorted-by-
-// caller-if-needed match list. Duplicate matches (two patterns matching the same file) are
-// deduplicated.
+// globAll resolves every sources pattern against baseDir via g, returning the combined,
+// sorted-by-caller-if-needed match list. Duplicate matches (two patterns matching the same file)
+// are deduplicated. Directories are left out: a recursive pattern such as `src/**` also matches
+// the directories it walks, and only file content determines a sources checksum.
 func globAll(g Globber, baseDir string, patterns []string) ([]string, error) {
 	seen := make(map[string]struct{})
 	var all []string
@@ -62,6 +64,9 @@ func globAll(g Globber, baseDir string, patterns []string) ([]string, error) {
 		}
 		for _, m := range matches {
 			if _, ok := seen[m]; ok {
+				continue
+			}
+			if info, statErr := os.Stat(m); statErr == nil && info.IsDir() {
 				continue
 			}
 			seen[m] = struct{}{}

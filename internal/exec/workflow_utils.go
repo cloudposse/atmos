@@ -639,6 +639,12 @@ func ExecuteWorkflow(
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+			envLayers := workflowFreshnessEnvParams{workflowEnv: workflowDefinition.Env, persistentEnv: persistentEnv, baseEnv: baseEnv}
+			rendered, renderErr := renderWorkflowFreshnessDeclarations(&step, envLayers, declared)
+			if renderErr != nil {
+				return renderErr
+			}
+			declared = rendered
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -1185,7 +1191,7 @@ func ExecuteWorkflow(
 			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
 			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
 			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
+			if recErr := freshnessChecker.RecordSuccess(declared.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
 				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
 			}
 		}

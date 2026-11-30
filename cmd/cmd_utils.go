@@ -1186,6 +1186,17 @@ func executeCustomCommand(
 			}
 		}
 
+		// Prepare template data. Built ahead of the when: check so templated inputs.sources and
+		// artifacts.paths render with the same Arguments/Flags/env data the step's command uses.
+		data := map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+
 		conditionCtx := customCommandConditionContext(customCommandConditionParams{
 			commandConfig: commandConfig,
 			step:          &step,
@@ -1198,6 +1209,14 @@ func executeCustomCommand(
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+			stepVars.SetTemplateData(data)
+			renderer := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), stepVars.UntemplatedValues(commandConditionEnv))
+			rendered, renderErr := renderer.Apply(declared)
+			if renderErr != nil {
+				exitOrRecordDependencyErr(cmd, renderErr, "", "")
+				return
+			}
+			declared = rendered
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -1218,16 +1237,6 @@ func executeCustomCommand(
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
 			continue
-		}
-
-		// Prepare template data
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
 		}
 
 		// If the custom command defines 'component' section with a custom component type,
@@ -1752,7 +1761,7 @@ func executeCustomCommand(
 			// fatal: it must not fail an otherwise-successful step. Gated on Artifacts too (not
 			// just Inputs): an artifacts-only step still needs a recorded (empty) sources hash,
 			// or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, stepFreshnessName(step.Name, i)); recErr != nil {
+			if recErr := freshnessChecker.RecordSuccess(declared.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, stepFreshnessName(step.Name, i)); recErr != nil {
 				log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
 			}
 		}

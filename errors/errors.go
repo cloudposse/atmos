@@ -66,6 +66,7 @@ var (
 	ErrInvalidTemplateSettings               = errors.New("invalid template settings")
 	ErrTemplateEvaluation                    = errors.New("template evaluation failed")
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
+	ErrFreshnessPathTemplate                 = errors.New("failed to render a step freshness path template")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent
 	ErrInvalidCastPlayback                   = errors.New("invalid cast playback group")
