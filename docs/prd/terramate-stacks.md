@@ -26,7 +26,7 @@ The component is now addressable as `vpc -s production`. Explicit imports work w
 
 Expose the directory and declared static `name`, `description`, `id`, and `tags` under `settings.terramate`. Also expose tags as `metadata.tags` for Atmos filtering. Terramate handles project parsing and imports. Inventory does not run generators or scripts. Reject execution and state access for these instances.
 
-Any future execution proposal must establish how Atmos verifies generated files and selects the existing backend and workspace. An imported stack name alone cannot establish state ownership. Orchestration also requires distinct handling for ordering (`before` and `after`), run selection (`wants` and `wanted_by`), and change detection (`watch`). None of these declarations identifies an output to read. [Terramate stack configuration](https://terramate.io/docs/cli/stacks/configuration) · [Code generation](https://terramate.io/docs/cli/code-generation)
+Any future execution proposal must establish how Atmos verifies generated files and selects the existing backend and workspace. An imported stack name alone cannot establish state ownership. Orchestration also requires distinct handling for ordering (`before` and `after`), run selection (`wants` and `wanted_by`), and change detection (`watch` maps to Atmos `dependencies.files`). None of these declarations identifies an output to read. [Terramate stack configuration](https://terramate.io/docs/cli/stacks/configuration) · [Code generation](https://terramate.io/docs/cli/code-generation)
 
 ## Acceptance criteria
 

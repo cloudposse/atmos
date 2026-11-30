@@ -134,7 +134,19 @@ func instance(stack *config.Stack, dir, binary string) (*pb.DiscoveredComponent,
 	if strings.Contains(strings.ToLower(filepath.Base(binary)), "tofu") {
 		engine = "opentofu"
 	}
-	return &pb.DiscoveredComponent{Provider: "terramate", Engine: engine, Source: dir, Address: &pb.ComponentAddress{Stack: parent, Component: name, ComponentType: "terraform"}, Configuration: configuration, Sources: []*pb.ComponentSource{{Kind: pb.ComponentSource_DIRECTORY, Path: dir}}}, nil
+	// Terramate has resolved each watch entry to a slash-prefixed project path.
+	sources := []*pb.ComponentSource{{Kind: pb.ComponentSource_DIRECTORY, Path: dir}}
+	for _, watched := range stack.Watch {
+		sources = append(sources, &pb.ComponentSource{
+			Kind: pb.ComponentSource_FILE,
+			Path: strings.TrimPrefix(watched.String(), "/"),
+		})
+	}
+	return &pb.DiscoveredComponent{
+		Provider: "terramate", Engine: engine, Source: dir,
+		Address:       &pb.ComponentAddress{Stack: parent, Component: name, ComponentType: "terraform"},
+		Configuration: configuration, Sources: sources,
+	}, nil
 }
 
 const inventoryOnly = "Terramate components support inventory only; execution and state access are unavailable"

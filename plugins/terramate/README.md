@@ -29,4 +29,6 @@ import:
 
 Run `atmos describe component vpc -s production` to inspect its Terramate name, directory, ID, description and tags under `settings.terramate`. Tags also populate `metadata.tags`. Explicit imports work with automatic discovery disabled. The native loader validates the project before directory filtering, so configuration errors elsewhere can surface during an import.
 
+Atmos maps Terramate `stack.watch` entries to `dependencies.files` for both discovered and imported stacks. For example, `watch = ["/shared/network.yaml"]` makes a change to that project-relative file mark the component affected. A path without a leading slash is relative to the Terramate stack directory.
+
 The initial release covers inventory. Continue using the Terramate workflow for code generation, dependency ordering and deployment. Atmos rejects plan, apply and state lookups for these components. Importing a directory leaves its existing backend and workspace under their current ownership.

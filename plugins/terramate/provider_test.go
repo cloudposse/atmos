@@ -68,6 +68,43 @@ func TestInventory(t *testing.T) {
 	}
 }
 
+func TestWatchedFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "live", "vpc")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const manifest = `stack { watch = ["../defaults.json", "/shared/network.yaml"] }`
+	if err := os.WriteFile(filepath.Join(dir, "stack.tm.hcl"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, imports := range [][]string{nil, {"terramate://live/vpc"}} {
+		result, err := (&provider{}).Discover(t.Context(), &pb.DiscoverComponentsRequest{RootDirectory: root, Imports: imports})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Components) != 1 {
+			t.Fatal(result)
+		}
+		sources := result.Components[0].Sources
+		want := map[string]pb.ComponentSource_Kind{
+			"live/vpc":            pb.ComponentSource_DIRECTORY,
+			"live/defaults.json":  pb.ComponentSource_FILE,
+			"shared/network.yaml": pb.ComponentSource_FILE,
+		}
+		for _, source := range sources {
+			if kind, ok := want[source.Path]; !ok || source.Kind != kind {
+				t.Fatalf("unexpected source %v", source)
+			}
+			delete(want, source.Path)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing sources %v", want)
+		}
+	}
+}
+
 func TestInventoryOnly(t *testing.T) {
 	t.Parallel()
 	p := &provider{}
