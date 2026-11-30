@@ -39,9 +39,7 @@ it to adopt the new workflow; running `backstage up` does not overwrite it.
 
 ## Inspect a run
 
-Open the repository's **Actions** page to see queued, running, successful, and failed
-jobs. Expand the Atmos step for validation, Terraform output, and catalog registration.
-The Backstage CI/CD tab links to these real jobs; it is not a simulated build dashboard.
+[Follow a service request through CI](inspect-a-run.md) to find the plan and deploy logs.
 
 ## Beyond the demo
 

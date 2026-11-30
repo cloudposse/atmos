@@ -32,6 +32,8 @@ atmos backstage up
 atmos backstage status
 ```
 
+If your team publishes these images, see [Start with prebuilt images](docs/prebuilt-images.md).
+
 Once Backstage is healthy, run `atmos backstage open` or open
 [Backstage](http://localhost:3000) and enter as a guest.
 
@@ -46,6 +48,9 @@ Once Backstage is healthy, run `atmos backstage open` or open
     Follow its progress in [Gitea Actions](http://localhost:3001/atmos/deployments/actions).
 5. Open **Catalog → orders** in Backstage. The service links to its stack
     in Git and lists `orders-bucket` as a dependency.
+
+For the job logs, see [Follow a service request through CI](catalog/techdocs/docs/inspect-a-run.md).
+To run Terraform locally for a new service, see [Manual provisioning](catalog/techdocs/docs/manual-provisioning.md).
 
 To explore stack configuration without provisioning a bucket, select
 **Create → Inspect an Atmos stack** and compare `dev` with `prod`.
