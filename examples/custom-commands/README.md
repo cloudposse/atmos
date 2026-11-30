@@ -27,11 +27,12 @@ atmos --help
 ```
 
 Compare `hello` and `greet` in `atmos.yaml` to see how a shell step accepts
-a positional argument. To try a command that collects input interactively,
-run the deployment wizard in a terminal:
+a positional argument. A space in a command name creates a subcommand. For
+example, `name: deploy wizard` registers the interactive wizard under `deploy`.
 
 ```shell
-atmos deploy-wizard
+atmos deploy --help
+atmos deploy wizard
 ```
 
 Its prompts and confirmation steps are in `.atmos.d/interactive.yaml`.
