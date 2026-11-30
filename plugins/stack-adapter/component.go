@@ -96,6 +96,10 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 				fallback := vars.GetAttr(attr.Name)
 				if fallback.IsKnown() {
 					binding["default"] = fallback
+					origin := s.variables[attr.Name].Body.Attributes["default"].Expr.Range()
+					binding["default_origin"] = cty.ObjectVal(map[string]cty.Value{
+						"file": cty.StringVal(origin.Filename), "line": cty.NumberIntVal(int64(origin.Start.Line)),
+					})
 				}
 				bindings[input] = cty.ObjectVal(binding)
 				return nil

@@ -62,6 +62,13 @@ components:
     if json.decode(fs.read_file(file))["resources"]:
         fail("destroy left resources in app state")
 
+    uri = "tfcomponent://payments/modules/network"
+    fs.write_file(root + "/stacks/empty.yaml", json.encode({"name": "empty", "import": [uri]}))
+    empty = atmos.run(["validate", "stacks"], working_directory=root, output="capture", check=False)
+    diagnostic = empty.stdout + empty.stderr
+    if empty.exit_code == 0 or uri not in diagnostic or "tfcomponent provider" not in diagnostic or "terragrunt.hcl" in diagnostic:
+        fail("unexpected empty catalog diagnostic: " + diagnostic)
+
 def main():
     engines = [engine for engine in ["terraform", "tofu"] if exec.which(engine)]
     if not engines:
