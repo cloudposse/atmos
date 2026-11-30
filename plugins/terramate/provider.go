@@ -14,7 +14,6 @@ import (
 	"github.com/terramate-io/terramate/config"
 	"github.com/zclconf/go-cty/cty"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type provider struct {
@@ -149,12 +148,19 @@ func instance(stack *config.Stack, dir, binary string) (*pb.DiscoveredComponent,
 	}, nil
 }
 
-const inventoryOnly = "Terramate components support inventory only; execution and state access are unavailable"
-
-func (*provider) Prepare(context.Context, *pb.ComponentRequest) (*pb.PrepareComponentResponse, error) {
-	return nil, status.Error(codes.FailedPrecondition, inventoryOnly)
+func inventoryOnlyError(request *pb.ComponentRequest, operation string) error {
+	address := request.GetAddress()
+	return component.NewFailure("inventory_only", "Terramate components support inventory only").
+		Unit(address.GetStack(), address.GetComponent()).
+		Operation(operation).
+		Hint("Use your Terramate workflow to run Terraform or OpenTofu and read its state.").
+		Err(codes.FailedPrecondition)
 }
 
-func (*provider) Resolve(context.Context, *pb.ComponentRequest) (*pb.ResolveComponentStateResponse, error) {
-	return nil, status.Error(codes.FailedPrecondition, inventoryOnly)
+func (*provider) Prepare(_ context.Context, request *pb.ComponentRequest) (*pb.PrepareComponentResponse, error) {
+	return nil, inventoryOnlyError(request, "prepare")
+}
+
+func (*provider) Resolve(_ context.Context, request *pb.ComponentRequest) (*pb.ResolveComponentStateResponse, error) {
+	return nil, inventoryOnlyError(request, "resolve state")
 }

@@ -2,3 +2,6 @@ version: 1
 steps:
   - type: shell
     command: go test ./...
+  - name: affected-watches
+    type: script
+    source: scripts/affected.star

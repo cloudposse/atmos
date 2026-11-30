@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cloudposse/atmos/sdk/component"
@@ -53,18 +54,21 @@ func TestInventory(t *testing.T) {
 	if err != nil || len(r.GetComponents()) != 1 || r.Components[0].Source != "live/dev/vpc" {
 		t.Fatalf("import: %v %v", r, err)
 	}
-	for _, uri := range []string{"terramate://live/empty", "terramate://../outside"} {
+	for uri, want := range map[string]string{
+		"terramate://live/empty": "no Terramate stack in live/empty",
+		"terramate://../outside": "invalid Terramate stack import",
+	} {
 		req.Imports = []string{uri}
-		if _, err = p.Discover(context.Background(), req); err == nil {
-			t.Fatalf("accepted %s", uri)
+		if _, err = p.Discover(t.Context(), req); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("discover %q: want %q, got %v", uri, want, err)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "live/dev/vpc/duplicate.tm"), []byte("stack {}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	req.Imports = nil
-	if _, err = p.Discover(context.Background(), req); err == nil {
-		t.Fatal("accepted duplicate stack block")
+	if _, err = p.Discover(t.Context(), req); err == nil || !strings.Contains(err.Error(), "duplicated stack blocks") {
+		t.Fatalf("expected duplicate stack diagnostic, got %v", err)
 	}
 }
 
@@ -108,9 +112,17 @@ func TestWatchedFiles(t *testing.T) {
 func TestInventoryOnly(t *testing.T) {
 	t.Parallel()
 	p := &provider{}
-	_, prepare := p.Prepare(context.Background(), &pb.ComponentRequest{})
-	_, state := p.Resolve(context.Background(), &pb.ComponentRequest{})
-	if status.Code(prepare) != codes.FailedPrecondition || status.Code(state) != codes.FailedPrecondition {
-		t.Fatalf("prepare %v, state %v", prepare, state)
+	request := &pb.ComponentRequest{Address: &pb.ComponentAddress{Stack: "production", Component: "vpc"}}
+	_, prepareErr := p.Prepare(t.Context(), request)
+	_, stateErr := p.Resolve(t.Context(), request)
+	for operation, err := range map[string]error{"prepare": prepareErr, "resolve state": stateErr} {
+		detail, ok := component.FailureDetail(err)
+		if status.Code(err) != codes.FailedPrecondition || !ok {
+			t.Fatalf("%s: expected structured failed precondition, got %v", operation, err)
+		}
+		if detail.Code != "inventory_only" || detail.Operation != operation || detail.Unit != "vpc" || detail.Stack != "production" ||
+			!strings.Contains(detail.Summary, "inventory only") || len(detail.Hints) == 0 {
+			t.Fatalf("%s: unexpected diagnostic %v", operation, detail)
+		}
 	}
 }

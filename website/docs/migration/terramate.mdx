@@ -395,7 +395,7 @@ If you're familiar with Terramate, the sections below translate what you already
 
 ## Function Mapping
 
-Terramate exposes `tm_*` HCL functions, resolved entirely at `terramate generate` time. Atmos moves the same workflows to Go templates (Sprig/Gomplate) or YAML functions.
+Terramate evaluates `tm_*` functions when it evaluates the enclosing expression. During Atmos discovery, Terramate’s loader evaluates stack attributes such as `name = tm_upper("network")` and exposes the result as `settings.terramate.name`. Generator expressions are evaluated by `terramate generate`. When rewriting a stack as a native Atmos manifest, use Atmos templates or YAML functions for the corresponding computations.
 
 | Terramate Function | Atmos Equivalent | Notes |
 |---------------------|-------------------|-------|
