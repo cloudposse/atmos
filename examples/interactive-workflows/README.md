@@ -15,8 +15,8 @@ related_docs:
 
 # Interactive workflows
 
-Run the deployment wizard in a terminal. Choose an environment, enter deployment
-notes, and review the summary. Selecting production adds a confirmation step.
+Run the deployment wizard in a terminal. Choose an environment, confirm the selection,
+enter deployment notes, and review the summary. Every environment prompts for confirmation.
 
 ```shell
 atmos init examples/interactive-workflows
