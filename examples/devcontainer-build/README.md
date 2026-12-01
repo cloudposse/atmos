@@ -32,3 +32,8 @@ After editing the image configuration, rebuild and open a new shell:
 ```shell
 atmos devcontainer shell geodesic --replace
 ```
+
+## Guides
+
+- [Configure the devcontainer build](docs/configure-the-build.md)
+- [Customize and rebuild the image](docs/customize-the-image.md)

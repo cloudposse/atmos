@@ -70,3 +70,10 @@ Use `atmos backstage logs` to inspect the running portal. When you are finished,
 run `atmos backstage down` from the example directory. This deletes the demo’s
 local Git repository, buckets, CI state, and Terraform state. The next
 `atmos backstage up` starts a fresh demo using the cached images.
+
+## Guides
+
+- [Customize the portal](docs/customize-the-portal.md)
+- [Trace a service request to Git](docs/service-request-delivery.md)
+- [Test a local Atmos change in the runner](docs/development-runner.md)
+- [Inspect the Backstage test suites](docs/integration-tests.md)

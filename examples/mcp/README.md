@@ -37,3 +37,10 @@ the billing server:
 atmos auth login
 atmos ai ask --mcp aws-billing "What did we spend on EC2 last month?"
 ```
+
+## Guides
+
+- [Choose an AWS MCP server](docs/server-routing.md)
+- [Export the servers to an editor](docs/export-to-an-editor.md)
+- [Read documentation and billing results](docs/documentation-and-billing.md)
+- [Read security and IAM results](docs/security-and-iam.md)

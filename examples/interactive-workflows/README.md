@@ -34,3 +34,8 @@ atmos workflow select-components -f interactive
 # Display the environments in a table.
 atmos workflow show-environments -f interactive
 ```
+
+## Guides
+
+- [Pass workflow results between steps](docs/step-results.md)
+- [Choose workflow steps and output modes](docs/workflow-output.md)

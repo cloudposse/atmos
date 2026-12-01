@@ -33,3 +33,8 @@ the files generated for development.
 atmos terraform generate files demo -s prod --dry-run
 atmos terraform generate files demo -s dev --clean
 ```
+
+## Guides
+
+- [Choose a generated file format](docs/content-types.md)
+- [Trace stack values into generated files](docs/template-values.md)

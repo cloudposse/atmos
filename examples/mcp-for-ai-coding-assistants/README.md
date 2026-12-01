@@ -56,3 +56,8 @@ Gemini CLI reads MCP servers from `.gemini/settings.json` (project) or
 # Per-project
 atmos mcp export --output .gemini/settings.json
 ```
+
+## Guides
+
+- [Inspect an exported MCP server](docs/exported-configuration.md)
+- [Choose tools for an assistant session](docs/choose-tools.md)

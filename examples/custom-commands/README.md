@@ -37,3 +37,8 @@ atmos deploy wizard
 
 Its prompts and confirmation steps are in `.atmos.d/interactive.yaml`.
 See `.atmos.d/advanced.yaml` for flags, working directories, and nested commands.
+
+## Guides
+
+- [Pass arguments and flags to steps](docs/arguments-flags-and-environment.md)
+- [Collect input with custom commands](docs/interactive-commands.md)

@@ -34,3 +34,8 @@ changes it to `Info` because the last profile wins for overlapping settings.
 
 The [docs/](docs/) directory includes a [profile layering walkthrough](docs/layering-profiles.md)
 that shows how reversing the profile order changes the result.
+
+## Guides
+
+- [Create and find a profile](docs/manage-profiles.md)
+- [Compare workstation and CI settings](docs/workstation-and-ci.md)
