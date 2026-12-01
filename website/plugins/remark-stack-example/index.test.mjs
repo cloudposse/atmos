@@ -36,6 +36,23 @@ test('the YAML source produces native component blocks and namespaced calls', as
   assert.match(String(mdx), /StackExample/);
 });
 
+test('explicit YAML core scalar tags preserve resolved types', async () => {
+  const yaml = 'vars: {version: !!str 1.0, replicas: !!int 0x10, ratio: !!float 1.25, enabled: !!bool false, value: !!null null}';
+  const hcl = (await convert(yaml)).attributes[1].value;
+  for (const fragment of ['version = "1.0"', 'replicas = 16', 'ratio = 1.25', 'enabled = false', 'value = null']) {
+    assert.ok(hcl.includes(fragment), hcl);
+  }
+});
+
+test('component groups can include external definitions alongside inline components', async () => {
+  const yaml = 'components: {terraform: {app: !include ./app.yaml, network: {vars: {cidr: "10.0.0.0/8"}}}, helmfile: {dns: {}}}';
+  const hcl = (await convert(yaml)).attributes[1].value;
+  assert.match(hcl, /terraform = \{/);
+  assert.ok(hcl.includes('"app" = atmos::include("./app.yaml")'), hcl);
+  assert.ok(hcl.includes('"network" = {'), hcl);
+  assert.ok(hcl.includes('component "dns" {'), hcl);
+});
+
 test('only opted-in examples are converted and unsupported input fails the build', async () => {
   assert.equal((await convert('a: !foreign x', '')).type, 'code');
   await assert.rejects(convert('vars: {a: !foreign x}'), /Unsupported stack example tag/);

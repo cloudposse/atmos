@@ -31,3 +31,15 @@ func TestDependencyPathLiteralAndPattern(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(data, &roundtrip))
 	require.Equal(t, deps.Files, roundtrip)
 }
+
+func TestDependencyPathDecoderErrors(t *testing.T) {
+	var path DependencyPath
+	var syntaxError *json.SyntaxError
+	err := path.UnmarshalJSON([]byte("{"))
+	require.ErrorIs(t, err, ErrInvalidDependencyPath)
+	require.ErrorAs(t, err, &syntaxError)
+	var node yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("!!int invalid"), &node))
+	require.ErrorIs(t, path.UnmarshalYAML(node.Content[0]), ErrInvalidDependencyPath)
+	require.ErrorIs(t, path.UnmarshalMapstructure(map[string]any{"literal": ""}), ErrInvalidDependencyPath)
+}

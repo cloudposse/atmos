@@ -52,7 +52,7 @@ func DecodeHCL(path, source string) ([]Document, error) {
 	defer perf.Track(nil, "manifest.DecodeHCL")()
 	file, diags := hclsyntax.ParseConfig([]byte(source), path, hcl.InitialPos)
 	if diags.HasErrors() {
-		return nil, diags
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, diags)
 	}
 	return decodeStackDocuments(file.Body.(*hclsyntax.Body))
 }
@@ -177,15 +177,15 @@ func plainValue(expr hclsyntax.Expression) (any, error) {
 				diag.Detail += " Use an Atmos call as the entire value of a field or list element so it can be resolved during stack processing."
 			}
 		}
-		return nil, diags
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, diags)
 	}
 	data, err := ctyjson.Marshal(v, v.Type())
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", expr.Range(), err)
+		return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, expr.Range(), err)
 	}
 	var value any
 	if err := yaml.Unmarshal(data, &value); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, expr.Range(), err)
 	}
 	return value, nil
 }

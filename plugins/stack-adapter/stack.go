@@ -10,29 +10,41 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hashicorp/hcl/v2/ext/typeexpr"
-	"github.com/zclconf/go-cty/cty/convert"
-
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 )
 
 type stack struct {
-	digest       string
-	required     map[string]*hclsyntax.Attribute
-	providers    map[string]*hclsyntax.Block
-	inheritable  map[string]bool
-	locals       map[string]*hclsyntax.Attribute
-	restrictions []string
-	components   map[string]*hclsyntax.Block
-	deployments  map[string]*hclsyntax.Block
-	variables    map[string]*hclsyntax.Block
-	files        []string
+	origins                dependencyOrigins
+	engine                 string
+	typeConstraints        map[string]string
+	deploymentRestrictions map[string][]string
+	digest                 string
+	required               map[string]*hclsyntax.Attribute
+	providers              map[string]*hclsyntax.Block
+	inheritable            map[string]bool
+	locals                 map[string]*hclsyntax.Attribute
+	restrictions           []string
+	components             map[string]*hclsyntax.Block
+	deployments            map[string]*hclsyntax.Block
+	variables              map[string]*hclsyntax.Block
+	files                  []string
 }
 
 func loadStack(project fs.FS, dir string, catalog bool) (*stack, error) {
-	s := &stack{required: map[string]*hclsyntax.Attribute{}, providers: map[string]*hclsyntax.Block{}, locals: map[string]*hclsyntax.Attribute{}, components: map[string]*hclsyntax.Block{}, deployments: map[string]*hclsyntax.Block{}, variables: map[string]*hclsyntax.Block{}}
+	s := &stack{
+		typeConstraints:        map[string]string{},
+		deploymentRestrictions: map[string][]string{},
+		required:               map[string]*hclsyntax.Attribute{},
+		providers:              map[string]*hclsyntax.Block{},
+		locals:                 map[string]*hclsyntax.Attribute{},
+		components:             map[string]*hclsyntax.Block{},
+		deployments:            map[string]*hclsyntax.Block{},
+		variables:              map[string]*hclsyntax.Block{},
+	}
 	digest := sha256.New()
 	entries, err := fs.ReadDir(project, dir)
 	if err != nil {
@@ -105,11 +117,6 @@ func loadStack(project fs.FS, dir string, catalog bool) (*stack, error) {
 			case deployment && b.Type == "deployment":
 				blocks = s.deployments
 				allowed = []string{"inputs", "deployment_group", "destroy", "import"}
-				for _, attr := range []string{"deployment_group", "destroy", "import"} {
-					if a := b.Body.Attributes[attr]; a != nil {
-						s.restrictions = append(s.restrictions, fmt.Sprintf("%s: %s requires HCP Terraform", a.NameRange, attr))
-					}
-				}
 			case !deployment && b.Type == "component":
 				blocks = s.components
 				allowed = []string{"source", "inputs", "providers", "depends_on"}
@@ -133,6 +140,18 @@ func loadStack(project fs.FS, dir string, catalog bool) (*stack, error) {
 					return nil, fmt.Errorf("%s: unsupported %s attribute %q", a.NameRange, b.Type, key)
 				}
 			}
+			if b.Type == "deployment" {
+				for _, attr := range []string{"deployment_group", "destroy", "import"} {
+					if a := b.Body.Attributes[attr]; a != nil {
+						s.deploymentRestrictions[b.Labels[0]] = append(s.deploymentRestrictions[b.Labels[0]], fmt.Sprintf("%s: %s requires HCP Terraform", a.NameRange, attr))
+					}
+				}
+			}
+			if b.Type == "variable" {
+				if a := b.Body.Attributes["type"]; a != nil {
+					s.typeConstraints[b.Labels[0]] = string(a.Expr.Range().SliceBytes(src))
+				}
+			}
 			blocks[b.Labels[0]] = b
 		}
 	}
@@ -145,7 +164,7 @@ func (s *stack) bind(deployment string, overrides map[string]cty.Value) (cty.Val
 	if b := s.deployments[deployment]; b != nil {
 		if a := b.Body.Attributes["inputs"]; a != nil {
 			var ctx *hcl.EvalContext
-			if len(s.restrictions) > 0 {
+			if len(s.restrictions) > 0 || len(s.deploymentRestrictions[deployment]) > 0 {
 				ctx = &hcl.EvalContext{Variables: map[string]cty.Value{"identity_token": cty.DynamicVal, "store": cty.DynamicVal, "upstream_input": cty.DynamicVal}}
 			}
 			v, d := a.Expr.Value(ctx)
@@ -187,11 +206,15 @@ func (s *stack) bind(deployment string, overrides map[string]cty.Value) (cty.Val
 	}
 	for k, b := range s.variables {
 		if a := b.Body.Attributes["type"]; a != nil {
-			typ, d := typeexpr.TypeConstraint(a.Expr)
+			typ, defaults, d := typeexpr.TypeConstraintWithDefaults(a.Expr)
 			if d.HasErrors() {
 				return cty.NilVal, d
 			}
-			converted, err := convert.Convert(vars[k], typ)
+			value := vars[k]
+			if defaults != nil {
+				value = defaults.Apply(value)
+			}
+			converted, err := convert.Convert(value, typ)
 			if err != nil {
 				return cty.NilVal, fmt.Errorf("%s: invalid value for %s: %w", a.Range(), k, err)
 			}

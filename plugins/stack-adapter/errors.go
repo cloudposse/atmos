@@ -11,6 +11,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+var (
+	errDependencyCycle     = errors.New("component dependency cycle")
+	errInvalidProviderSlot = errors.New("invalid provider slot")
+)
+
 // Preserve author locations and diagnostics across the SDK process boundary.
 func operationError(err error, operation string, address *pb.ComponentAddress) error {
 	if err == nil {

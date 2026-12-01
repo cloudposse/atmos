@@ -70,14 +70,14 @@ func decodeObject(v *hclsyntax.ObjectConsExpr) (map[string]any, error) {
 	for _, item := range v.Items {
 		key, diags := item.KeyExpr.Value(pureContext)
 		if diags.HasErrors() {
-			return nil, diags
+			return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, diags)
 		}
 		if key.IsNull() {
 			return nil, fmt.Errorf("%w: %s: object key cannot be null", errUtils.ErrInvalidStackManifest, item.KeyExpr.Range())
 		}
 		key, err := convert.Convert(key, cty.String)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", item.KeyExpr.Range(), err)
+			return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, item.KeyExpr.Range(), err)
 		}
 		value, err := decodeExpression(item.ValueExpr)
 		if err != nil {
@@ -102,7 +102,7 @@ func taggedCall(name string, call *hclsyntax.FunctionCallExpr) (*yaml.Node, erro
 			return nil, err
 		}
 		if err := nodes[i].Encode(value); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, arg.Range(), err)
 		}
 	}
 	return tagArguments(name, call, nodes)
@@ -133,7 +133,7 @@ func tagArguments(name string, call *hclsyntax.FunctionCallExpr, nodes []yaml.No
 // A single string carries the full YAML tag payload. For positional arguments,
 // preserve token boundaries using the quoting rules of pkg/function/parser.
 func quoteArgument(text string) string {
-	if text == "" || strings.IndexFunc(text, unicode.IsSpace) >= 0 || strings.ContainsAny(text, "\"'") {
+	if text == "" || strings.IndexFunc(text, unicode.IsSpace) >= 0 || strings.ContainsAny(text, "\"'|") {
 		return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 	}
 	return text

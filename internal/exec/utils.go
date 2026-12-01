@@ -1292,6 +1292,12 @@ func processStacks(
 		}
 	}
 
+	if processTemplates && !processYamlFunctions {
+		if err := applyResolvedInputTypes(&configAndStacksInfo, nil); err != nil {
+			return configAndStacksInfo, err
+		}
+	}
+
 	// Literal restoration is independent of evaluation flags and happens only after
 	// all evaluators have finished. Refresh section views even when evaluation is disabled.
 	configAndStacksInfo.ComponentSection = literalsource.RestoreMap(configAndStacksInfo.ComponentSection)

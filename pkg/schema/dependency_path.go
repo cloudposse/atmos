@@ -3,6 +3,7 @@ package schema
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -21,7 +22,8 @@ func HasDependencyGlob(path string) bool {
 	return strings.ContainsAny(filepath.ToSlash(path), `*?[]{}\`)
 }
 
-var errDependencyPath = errors.New("expected a path string or an object containing a literal path")
+// ErrInvalidDependencyPath identifies malformed dependency path specifications.
+var ErrInvalidDependencyPath = errors.New("expected a path string or an object containing a literal path")
 
 func (p *DependencyPath) UnmarshalMapstructure(input any) error {
 	switch v := input.(type) {
@@ -32,11 +34,11 @@ func (p *DependencyPath) UnmarshalMapstructure(input any) error {
 	case map[string]any:
 		path, ok := v["literal"].(string)
 		if len(v) != 1 || !ok || path == "" {
-			return errDependencyPath
+			return ErrInvalidDependencyPath
 		}
 		*p = DependencyPath{Path: path, Literal: true}
 	default:
-		return errDependencyPath
+		return ErrInvalidDependencyPath
 	}
 	return nil
 }
@@ -44,7 +46,7 @@ func (p *DependencyPath) UnmarshalMapstructure(input any) error {
 func (p *DependencyPath) UnmarshalYAML(node *yaml.Node) error {
 	var v any
 	if err := node.Decode(&v); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidDependencyPath, err)
 	}
 	return p.UnmarshalMapstructure(v)
 }
@@ -52,7 +54,7 @@ func (p *DependencyPath) UnmarshalYAML(node *yaml.Node) error {
 func (p *DependencyPath) UnmarshalJSON(data []byte) error {
 	var v any
 	if err := json.Unmarshal(data, &v); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidDependencyPath, err)
 	}
 	return p.UnmarshalMapstructure(v)
 }

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/cloudposse/atmos/sdk/component"
 	pb "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 )
 
@@ -101,7 +105,7 @@ func TestCycleFailsWithoutState(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := (&provider{}).Discover(t.Context(), &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: "tfdeploy"})
-	if err == nil || !strings.Contains(err.Error(), "app -> network -> app") {
+	if err == nil || !strings.Contains(err.Error(), "app -> network -> app") || !strings.Contains(err.Error(), "src/network.tfcomponent.hcl:4,") {
 		t.Fatal(err)
 	}
 }
@@ -143,7 +147,7 @@ func TestProviderBinding(t *testing.T) {
 }
  component "rng" {
  source="./rng"
- providers={random=provider.random.primary}
+ providers={random.replica=provider.random.primary}
  inputs={}
  }`
 	if err := os.WriteFile(filepath.Join(root, "src/providers.tfcomponent.hcl"), []byte(extra), 0o600); err != nil {
@@ -153,7 +157,7 @@ func TestProviderBinding(t *testing.T) {
 	if err := os.MkdirAll(module, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requirement := "terraform {\n required_providers {\n random={source=\"hashicorp/random\",version=\"~> 3.7\"}\n }\n}"
+	requirement := "terraform {\n required_providers {\n random={source=\"registry.terraform.io/hashicorp/random\",version=\"= 3.7.2\"}\n }\n}"
 	if err := os.WriteFile(filepath.Join(module, "main.tf"), []byte(requirement), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +167,7 @@ func TestProviderBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	file, err := stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil)
-	if err != nil || !strings.Contains(string(file), `provider "random"`) {
+	if err != nil || !strings.Contains(string(file), `provider "random"`) || !strings.Contains(string(file), `alias = "replica"`) {
 		t.Fatalf("provider file: %s %v", file, err)
 	}
 	if err := os.WriteFile(filepath.Join(module, "main.tf"), []byte(strings.ReplaceAll(requirement, "3.7", "4.0")), 0o600); err != nil {
@@ -214,5 +218,157 @@ func TestExplicitRemoteStateIdentity(t *testing.T) {
 	}
 	if identity.BackendType != "s3" || identity.Workspace != "production" || !config.RawEquals(backend) {
 		t.Fatal(identity)
+	}
+}
+
+func TestProviderSlotNames(t *testing.T) {
+	for _, tc := range []struct{ key, want string }{
+		{"random", "random"},
+		{"random.replica", "random.replica"},
+		{`"random.replica"`, "random.replica"},
+		{"random.replica.extra", ""},
+		{`random["replica"]`, ""},
+		{`"random."`, ""},
+	} {
+		expr, diags := hclsyntax.ParseExpression([]byte("{"+tc.key+"=1}"), "test.tfcomponent.hcl", hcl.InitialPos)
+		if diags.HasErrors() {
+			t.Fatal(diags)
+		}
+		pairs, diags := hcl.ExprMap(expr)
+		if diags.HasErrors() {
+			t.Fatal(diags)
+		}
+		got, err := providerSlot(pairs[0].Key)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("slot %s = %q, %v", tc.key, got, err)
+		}
+	}
+}
+
+func TestProviderRequirements(t *testing.T) {
+	for _, tc := range []struct {
+		module, stack string
+		want          bool
+	}{
+		{"= 3.7.2", "~> 3.7", true},
+		{"~> 3.7", "= 3.7.2", false},
+		{">= 3.8, < 3.9", "~> 3.7", true},
+		{">= 3.8, <= 4", "~> 3.7", false},
+		{">= 3.8, < 3.9", "~> 3.7, != 3.8.2", false},
+		{"= 3.8.2-alpha", "~> 3.7", false},
+		{"= 3.8.2-alpha", "= 3.8.2-alpha", true},
+		{"= 3.7.2, != 3.7.2", "~> 3.7", false},
+	} {
+		if got := enforcesVersion([]string{tc.module}, tc.stack); got != tc.want {
+			t.Errorf("%q enforces %q = %v", tc.module, tc.stack, got)
+		}
+	}
+	for _, tc := range []struct {
+		engine, address string
+		want            bool
+	}{
+		{"terraform", "registry.terraform.io/hashicorp/random", true},
+		{"opentofu", "registry.terraform.io/hashicorp/random", false},
+		{"opentofu", "registry.opentofu.org/hashicorp/random", true},
+		{"terraform", "registry.example.org/hashicorp/random", false},
+	} {
+		if got := sameProvider("hashicorp/random", tc.address, tc.engine); got != tc.want {
+			t.Errorf("%s %s = %v", tc.engine, tc.address, got)
+		}
+	}
+}
+
+type discoveryTestFS struct{ fs.FS }
+
+func (f discoveryTestFS) Open(name string) (fs.File, error) {
+	if name == "node_modules" {
+		return nil, fs.ErrPermission
+	}
+	return f.FS.Open(name)
+}
+
+func TestScopedDiscoverySkipsUnrelatedTrees(t *testing.T) {
+	project := discoveryTestFS{fstest.MapFS{
+		"infrastructure/stacks/prod.tfdeploy.hcl": {},
+		"node_modules/other/test.tfdeploy.hcl":    {},
+	}}
+	r := &pb.DiscoverComponentsRequest{IncludePaths: []string{"infrastructure/**"}}
+	dirs, err := discoverDirectories(t.Context(), project, r, ".tfdeploy.hcl")
+	if err != nil || len(dirs) != 1 || !dirs["infrastructure/stacks"] {
+		t.Fatalf("dirs %v, error %v", dirs, err)
+	}
+}
+
+func TestDeploymentRestrictionsStayLocal(t *testing.T) {
+	root := fixture(t)
+	content := "deployment \"dev\" {destroy=true}\ndeployment \"prod\" {}\n"
+	if err := os.WriteFile(filepath.Join(root, "src", "env.tfdeploy.hcl"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found, err := discover(t.Context(), &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: "tfdeploy"})
+	if err != nil || len(found.GetComponents()) != 4 {
+		t.Fatalf("inventory: %v, %v", found, err)
+	}
+	for _, u := range found.Components {
+		cfg, err := component.Decode(u.Configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restricted := cfg.GetAttr("settings").GetAttr("configuration").Type().HasAttribute("execution_restriction")
+		if restricted != (u.Address.Stack == "dev") {
+			t.Errorf("%s/%s restricted = %v", u.Address.Stack, u.Address.Component, restricted)
+		}
+	}
+}
+
+func TestOptionalObjectDefaults(t *testing.T) {
+	root := fixture(t)
+	content := `variable "config" {
+ type=object({region=optional(string,"us-east-1")})
+ default={}
+}
+component "network" {
+ source="./network"
+ inputs={config=var.config}
+}`
+	if err := os.WriteFile(filepath.Join(root, "src", "network.tfcomponent.hcl"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: "tfcomponent", Imports: []string{"tfcomponent://src"}}
+	found, err := discover(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := component.Decode(found.Components[1].Configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := cfg.GetAttr("settings").GetAttr("configuration").GetAttr("stack_variable_inputs").GetAttr("config")
+	if binding.GetAttr("default").GetAttr("region").AsString() != "us-east-1" || !strings.Contains(binding.GetAttr("type_constraint").AsString(), "us-east-1") {
+		t.Fatal(binding)
+	}
+	for _, region := range []string{"", "us-west-2"} {
+		input := cty.EmptyObjectVal
+		expected := "us-east-1"
+		if region != "" {
+			input = cty.ObjectVal(map[string]cty.Value{"region": cty.StringVal(region)})
+			expected = region
+		}
+		encoded, err := component.Encode(cty.ObjectVal(map[string]cty.Value{"inputs": cty.ObjectVal(map[string]cty.Value{"config": input})}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Operation = &pb.ComponentOperation{Options: map[string]*pb.ComponentValue{"import_bindings": encoded}}
+		found, err := discover(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := component.Decode(found.Components[1].Configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.GetAttr("vars").GetAttr("config").GetAttr("region").AsString(); got != expected {
+			t.Errorf("region = %q, want %q", got, expected)
+		}
 	}
 }

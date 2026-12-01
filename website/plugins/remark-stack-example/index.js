@@ -10,16 +10,19 @@ function stringExpr(text) {
   return quote(text.replace(/([$%])\{/g, '$1$1{'));
 }
 
+// These YAML core tags already have primitive values representable in HCL.
+const coreScalarTags = new Set(['str', 'bool', 'int', 'float', 'null'].map(type => 'tag:yaml.org,2002:' + type));
+
 function keyName(key) {
-  if (!isScalar(key) || typeof key.value !== 'string' || key.tag) {
-    throw new Error('Stack examples require untagged string keys');
+  if (!isScalar(key) || typeof key.value !== 'string' || (key.tag && key.tag !== 'tag:yaml.org,2002:str')) {
+    throw new Error('Stack examples require string keys');
   }
   return key.value;
 }
 
 function expression(node, indent, functions, tagged = true) {
   const child = indent + '  ';
-  if (tagged && node?.tag) {
+  if (tagged && node?.tag && !(isScalar(node) && coreScalarTags.has(node.tag))) {
     const name = node.tag.slice(1);
     if (!functions.has(name)) throw new Error('Unsupported stack example tag: ' + node.tag);
     let args;
@@ -65,6 +68,10 @@ function body(map, indent, level, functions) {
     if (isMap(value) && !value.tag && ['root', 'components', 'group', 'component'].includes(level)) {
       const next = component ? 'component' : level === 'components' ? 'group' :
         level === 'root' && name === 'components' ? 'components' : 'fields';
+      // Tagged component entries need expression syntax, including !include.
+      if (next === 'group' && value.items.some(({value: entry}) => !isMap(entry) || entry.tag)) {
+        return indent + name + ' = ' + expression(value, indent, functions);
+      }
       // Fields with arbitrary keys are rendered as an object expression.
       if (next !== 'fields' || value.items.every(({key}) => /^[A-Za-z_][\w-]*$/.test(keyName(key)))) {
         return indent + label + ' {\n' + body(value, indent + '  ', next, functions) + '\n' + indent + '}';

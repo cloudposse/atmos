@@ -1,10 +1,14 @@
 package manifest
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/parser"
 )
 
 func TestHCLDeclarationPositions(t *testing.T) {
@@ -66,5 +70,16 @@ func TestHCLFunctionErrors(t *testing.T) {
 	for _, expr := range []string{`atmos::unknown()`, `file("secret")`, `upper(atmos::env("REGION"))`, `atmos::env(["REGION"])`, `atmos::append("item")`} {
 		_, err := DecodeHCL("bad.atmos.hcl", "vars { x = "+expr+" }")
 		require.ErrorContains(t, err, "bad.atmos.hcl:1")
+		require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	}
+}
+
+func TestHCLEnvPositionalDefaults(t *testing.T) {
+	for _, value := range []string{"first\nsecond", "a|b", "a'b\r\nc"} {
+		docs, err := DecodeHCL("env.atmos.hcl", "setting = atmos::env(\"SETTING\", "+strconv.Quote(value)+")")
+		require.NoError(t, err)
+		args, err := parser.ParseEnv(docs[0].Config["setting"].(*yaml.Node).Value)
+		require.NoError(t, err)
+		require.Equal(t, value, args.Default)
 	}
 }

@@ -51,6 +51,7 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 	defer root.Close()
 	project := root.FS()
 	out := &pb.DiscoverComponentsResponse{}
+	origins := dependencyOrigins{}
 	catalog := r.Provider == "tfcomponent"
 	if !catalog && r.Provider != "tfdeploy" {
 		return nil, fmt.Errorf("unknown provider %q", r.Provider)
@@ -75,6 +76,8 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 		if err != nil {
 			return nil, err
 		}
+		s.engine = engine(r.GetInvocation().GetEnvironment())
+		s.origins = origins
 		names := slices.Sorted(maps.Keys(s.deployments))
 		if catalog {
 			names = []string{"catalog"}
@@ -99,12 +102,12 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 				if encoded := r.GetOperation().GetOptions()["import_bindings"]; encoded != nil && len(overrides) > 0 {
 					unit.Source += fmt.Sprintf("#%x", sha256.Sum256(encoded.Msgpack))
 				}
-				unit.Engine = engine(r.GetInvocation().GetEnvironment())
+				unit.Engine = s.engine
 				out.Components = append(out.Components, unit)
 			}
 		}
 	}
-	if err := validateGraph(out.Components); err != nil {
+	if err := validateGraph(out.Components, origins); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -150,6 +153,7 @@ func discoverDirectories(ctx context.Context, project fs.FS, r *pb.DiscoverCompo
 			dirs[dir] = true
 		}
 	} else if suffix != "" {
+		prefixes := discoveryPrefixes(r.IncludePaths)
 		err := fs.WalkDir(project, ".", func(file string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -158,7 +162,7 @@ func discoverDirectories(ctx context.Context, project fs.FS, r *pb.DiscoverCompo
 				return err
 			}
 			if d.IsDir() {
-				if file != "." && strings.HasPrefix(d.Name(), ".") {
+				if file != "." && (strings.HasPrefix(d.Name(), ".") || !withinDiscoveryPrefixes(file, prefixes)) {
 					return fs.SkipDir
 				}
 				return nil
@@ -188,4 +192,30 @@ func discoveryFileSelected(r *pb.DiscoverComponentsRequest, file string) (bool, 
 		return true, nil
 	}
 	return matches(r.IncludePaths, file)
+}
+
+// A literal prefix lets WalkDir skip unrelated subtrees before opening them.
+// Keeping WalkDir rooted at "." preserves its hidden-directory and symlink rules.
+func discoveryPrefixes(patterns []string) []string {
+	var prefixes []string
+	for _, pattern := range patterns {
+		base, _ := doublestar.SplitPattern(pattern)
+		if !strings.ContainsAny(pattern, "*?[{\\") {
+			base = pattern
+		}
+		if base == "." || !fs.ValidPath(base) || !doublestar.ValidatePattern(pattern) {
+			return nil
+		}
+		prefixes = append(prefixes, base)
+	}
+	return prefixes
+}
+
+func withinDiscoveryPrefixes(dir string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if p == dir || strings.HasPrefix(p, dir+"/") || strings.HasPrefix(dir, p+"/") {
+			return true
+		}
+	}
+	return len(prefixes) == 0
 }
