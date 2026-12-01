@@ -6,6 +6,7 @@ sidebar_class_name: hidden
 description: Advanced stack configuration techniques
 id: stacks
 slug: /stacks
+stackExamples: auto
 ---
 import Intro from '@site/src/components/Intro'
 import DocCardList from '@theme/DocCardList'
@@ -44,7 +45,7 @@ Each named block declares a separate Atmos stack. A reusable catalog file can co
 
 Prefix Atmos functions with `atmos::` and replace each dot in the YAML tag name with `::`. Hyphens are preserved, as in `atmos::repo-root()`. Both formats use the same stack function handlers, so imports, overrides, state lookups, and skipped functions follow the same rules.
 
-```yaml stack-example
+```yaml
 components:
   terraform:
     app:

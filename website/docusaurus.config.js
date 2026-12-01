@@ -664,9 +664,10 @@ const config = {
                     remarkPlugins: [remarkGithubAdmonitions, remarkStackExample],
                     rehypePlugins: [rehypeDtIds],
                 },
+                pages: {remarkPlugins: [remarkStackExample]},
                 blog: {
                     routeBasePath: 'changelog',
-                    remarkPlugins: [remarkGithubAdmonitions],
+                    remarkPlugins: [remarkGithubAdmonitions, remarkStackExample],
                     showReadingTime: true,
                     postsPerPage: 'ALL',
                     blogSidebarCount: 'ALL',

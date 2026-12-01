@@ -1,7 +1,7 @@
 # YAML and HCL stack examples
 
-Use `yaml stack-example` as the info string on a stack manifest code fence. The docs build generates a native HCL tab
-from the YAML and keeps the selected format across examples. Write ordinary
-YAML function tags in the source. For example, `!env AWS_REGION` renders as
-`atmos::env("AWS_REGION")` in the HCL tab. Use ordinary code fences for CLI
-configuration, Terraform modules, and examples that need YAML anchors or aliases.
+A YAML fence titled with a stack manifest path, such as `title="stacks/catalog/network.yaml"`, gets YAML and HCL tabs automatically. The selected tab carries across examples. The HCL tab shows the corresponding `.atmos.hcl` filename and translates Atmos tags such as `!env AWS_REGION` to `atmos::env("AWS_REGION")`.
+
+Set `stackExamples: auto` in a page's frontmatter to also convert untitled YAML fences containing component definitions. A fragment containing only `vars` or `settings` needs a stack filename or an explicit `yaml stack-example` fence.
+
+Use `yaml no-stack-example` to keep a particular fence in YAML. Existing tab groups keep their authored content. Automatic detection keeps the original fence when conversion fails or the example uses YAML anchors, aliases, or raw Go template directives. An explicit `stack-example` reports unsupported input as a build error.

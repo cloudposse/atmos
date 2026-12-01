@@ -1,5 +1,5 @@
 // Build the alternate example at compile time. Tags are read as data, never executed.
-const { parseDocument, isMap, isSeq, isScalar } = require('yaml');
+const { parseDocument, isMap, isSeq, isScalar, isAlias, visit: visitYaml } = require('yaml');
 
 function quote(text) {
   return JSON.stringify(text).replace(/\\\\|\\b|\\f/g, escape =>
@@ -75,26 +75,63 @@ function body(map, indent, level, functions) {
   }).join('\n');
 }
 
+// A stack component group maps component names to their configuration. CLI
+// configuration also has components.terraform, but its values include settings
+// such as base_path and command.
+function hasComponentDefinitions(root) {
+  if (!isMap(root) || ['base_path', 'stacks', 'plugins', 'toolchain'].some(key => root.has(key))) return false;
+  const groups = root.get('components', true);
+  const componentFields = ['vars', 'env', 'metadata', 'settings', 'backend', 'dependencies', 'hooks', 'providers'];
+  return isMap(groups) && groups.items.some(({value: group}) =>
+    isMap(group) && group.items.every(({value}) => isMap(value)) &&
+    group.items.some(({value}) => componentFields.some(key => value.has(key))));
+}
+
+function convertFence(node, auto, functions, file) {
+  const meta = node.meta ?? '';
+  const titleMatch = /(?:^|\s)title=(["'])(.*?)\1(?=\s|$)/.exec(meta);
+  const title = titleMatch?.[2];
+  const flags = meta.replace(titleMatch?.[0] ?? '', '').trim().split(/\s+/).filter(Boolean);
+  const explicit = flags.includes('stack-example');
+  if (flags.includes('no-stack-example')) return node;
+  const stackPath = /(?:^|\/)stacks\/(?:[^/]+\/)*[^/]+\.ya?ml$/i.test(title ?? '') &&
+    !/(?:^|\/)(?:workflows\/|atmos\.ya?ml$)/i.test(title);
+  if (!explicit && !stackPath && (!auto || title)) return node;
+  // Preserve authored presentation such as line ranges on its original fence.
+  if (!explicit && flags.length) return node;
+
+  try {
+    const document = parseDocument(node.value, { intAsBigInt: true });
+    if (document.errors.length) throw document.errors[0];
+    if (!explicit && !stackPath && !hasComponentDefinitions(document.contents)) return node;
+    if (/^\s*{{/m.test(node.value)) throw new Error('Raw Go template directives require a YAML example');
+    visitYaml(document, (_, item) => {
+      if (item?.anchor || isAlias(item)) throw new Error('YAML anchors and aliases require a YAML example');
+    });
+    const hcl = body(document.contents, '', 'root', functions);
+    const props = {yaml: node.value, hcl};
+    if (title) props.title = title;
+    return {
+      type: 'mdxJsxFlowElement', name: 'StackExample', children: [],
+      attributes: Object.entries(props).map(([name, value]) => ({ type: 'mdxJsxAttribute', name, value })),
+    };
+  } catch (error) {
+    if (explicit) file.fail(error.message, node);
+    return node;
+  }
+}
+
 module.exports = function remarkStackExample() {
   return async (tree, file) => {
     const { stackFunctionNames } = await import('../../src/components/YamlFunctionAvailability/availability.mjs');
+    const auto = file.data?.frontMatter?.stackExamples === 'auto';
     function visit(parent) {
       for (const [i, node] of (parent.children ?? []).entries()) {
-        if (node.type !== 'code' || !['yaml', 'yml'].includes(node.lang) || !node.meta?.split(/\s+/).includes('stack-example')) {
+        if (['Tabs', 'TabItem', 'StackExample'].includes(node.name)) continue;
+        if (node.type === 'code' && ['yaml', 'yml'].includes(node.lang)) {
+          parent.children[i] = convertFence(node, auto, stackFunctionNames, file);
+        } else {
           visit(node);
-          continue;
-        }
-        try {
-          const document = parseDocument(node.value, { intAsBigInt: true });
-          if (document.errors.length) throw document.errors[0];
-          const hcl = body(document.contents, '', 'root', stackFunctionNames);
-          parent.children[i] = {
-            type: 'mdxJsxFlowElement', name: 'StackExample', children: [],
-            attributes: Object.entries({yaml: node.value, hcl}).map(([name, value]) =>
-              ({ type: 'mdxJsxAttribute', name, value })),
-          };
-        } catch (error) {
-          file.fail(error.message, node);
         }
       }
     }

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { parseDocument } from 'yaml';
 import { compile } from '@mdx-js/mdx';
 import plugin from './index.js';
 
-async function convert(yaml, meta = 'stack-example') {
+async function convert(yaml, meta = 'stack-example', auto = false) {
   const tree = { children: [{ type: 'code', lang: 'yaml', meta, value: yaml }] };
-  await plugin()(tree, { fail(message) { throw new Error(message); } });
+  await plugin()(tree, { data: {frontMatter: auto ? {stackExamples: 'auto'} : {}}, fail(message) { throw new Error(message); } });
   return tree.children[0];
 }
 
@@ -39,4 +41,47 @@ test('only opted-in examples are converted and unsupported input fails the build
   await assert.rejects(convert('vars: {a: !foreign x}'), /Unsupported stack example tag/);
   await assert.rejects(convert('vars: ['), /flow sequence/i);
   await assert.rejects(convert('vars: {a: !env [X]}'), /Unsupported collection/);
+});
+
+test('stack filename detection preserves the title and respects exceptions', async () => {
+  const yaml = 'vars: {stage: dev}';
+  const meta = 'title="stacks/catalog/network.yml"';
+  const result = await convert(yaml, meta);
+  assert.equal(result.name, 'StackExample');
+  assert.equal(result.attributes.find(a => a.name === 'title').value, 'stacks/catalog/network.yml');
+  for (const excluded of [
+    meta + ' no-stack-example', meta + ' {2}', 'title="atmos.yaml"',
+    'title="other/stacks.txt"', 'title="stacks/workflows/demo.yaml"', 'title="stacks/demo.yaml.tmpl"',
+  ]) assert.equal((await convert(yaml, excluded, true)).type, 'code');
+});
+
+test('automatic detection falls back to the original source for unsupported YAML', async () => {
+  for (const yaml of [
+    'vars: &defaults {a: b}', 'vars: {a: &x value, b: *x}', 'vars: !foreign x',
+    'vars: [', '{{ if .enabled }}\nvars: {}\n{{ end }}',
+  ]) {
+    const result = await convert(yaml, 'title="stacks/dev.yaml"');
+    assert.equal(result.type, 'code');
+    assert.equal(result.value, yaml);
+    await assert.rejects(convert(yaml));
+  }
+});
+
+test('page detection requires component definitions and skips existing tab groups', async () => {
+  const yaml = 'components: {terraform: {app: {vars: {stage: dev}}}}';
+  assert.equal((await convert(yaml, '', true)).name, 'StackExample');
+  assert.equal((await convert(yaml, '')).type, 'code');
+  for (const source of ['vars: {a: b}', 'settings: {a: b}', 'components: {terraform: {base_path: modules}}', 'components: {terraform: {init: {flags: []}}}']) {
+    assert.equal((await convert(source, '', true)).type, 'code');
+  }
+  const tabbed = '<Tabs>\n<TabItem value="yaml">\n\n```yaml title="stacks/dev.yaml"\n' + yaml + '\n```\n\n</TabItem>\n</Tabs>';
+  assert.doesNotMatch(String(await compile(tabbed, {remarkPlugins:[plugin]})), /StackExample/);
+});
+
+test('the unmarked stack overview example compiles using Docusaurus frontmatter', async () => {
+  const source = await readFile(new URL('../../docs/stacks/stacks.mdx', import.meta.url), 'utf8');
+  const [, header, content] = source.split(/^---$/m);
+  const frontMatter = parseDocument(header).toJS();
+  const result = await compile({value: content, data: {frontMatter}}, {remarkPlugins: [plugin]});
+  assert.match(String(result), /atmos::terraform::state/);
 });
