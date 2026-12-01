@@ -16,5 +16,18 @@ atmos backstage apply --service orders
 ```
 
 Open **Catalog → orders** to see the registered service and its bucket.
-Before restoring CI for new requests, cancel any queued deploy for this merge.
-Re-enable the workflow and run `atmos container up backstage-runner -s local`.
+
+## Update a manually managed service
+
+The local Terraform state owns this bucket for the rest of the walkthrough.
+Keep the Gitea workflow disabled and the runner stopped. A change to the
+service stack or the shared bucket component can select the service for CI,
+where a separate state would plan to create the bucket again.
+
+For later changes, review and merge the PR in Gitea, then repeat the manual
+plan and apply above from the same example directory. For a shared component
+change, repeat those commands for each affected manually managed service.
+
+To return to CI, finish the walkthrough and reset the entire demo with
+`atmos backstage down`. This deletes all demo services, buckets, repository
+history, and state. Run `atmos backstage up` to start a fresh CI-managed demo.
