@@ -1,6 +1,15 @@
+---
+title: Terraform Stacks HCL in Atmos
+related_docs:
+  - label: Terraform Stacks HCL
+    url: /components/terraform/hcl-stacks
+  - label: Stack Configuration
+    url: /stacks
+---
+
 # Terraform Stacks HCL in Atmos
 
-This example uses one [component configuration](payments/main.tfcomponent.hcl) in three Atmos stacks. The `network` component publishes a CIDR, and `app` consumes it through `component.network.cidr`. Both modules use the built-in `terraform_data` resource and run locally without cloud credentials.
+This example uses one [component configuration](payments/main.tfcomponent.hcl) in three [Atmos stacks](https://atmos.tools/stacks). The `network` component publishes a CIDR, and `app` consumes it through `component.network.cidr`. Both modules use the built-in `terraform_data` resource and run locally without cloud credentials.
 
 | Atmos stack | How Atmos constructs it | Network CIDR |
 | --- | --- | --- |

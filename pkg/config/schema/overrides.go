@@ -132,6 +132,15 @@ func applyOverrides(r *jsonschema.Reflector, root *jsonschema.Schema) {
 	overrideComponentConfigurations(r, root)
 	applyPolymorphicOverrides(root)
 	allowYamlFunctions(root)
+	// DependencyPath's custom decoder accepts only a pattern string or a
+	// single literal key with a nonempty path. Replace its reflected internal
+	// fields after the generic pass so an explicit literal cannot be null.
+	literal := jsonschema.NewProperties()
+	literal.Set("literal", &jsonschema.Schema{Type: typeString, MinLength: new(uint64(1))})
+	root.Definitions["DependencyPath"] = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+		{Type: typeString},
+		{Type: typeObject, Properties: literal, AdditionalProperties: jsonschema.FalseSchema},
+	}}
 	// Artifact trusted keys are decoded strictly and do not use the generic
 	// string-to-slice coercion that other configuration fields support.
 	if def := root.Definitions["ArtifactVerificationConfig"]; def != nil {
