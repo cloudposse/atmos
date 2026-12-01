@@ -27,7 +27,7 @@ import: [tfcomponent://payments]
             "tfdeploy": {"enabled": True, "discovery": {"enabled": True}, "managed_stacks": {"production": "state"}},
             "tfcomponent": {"enabled": True},
         }},
-        "stacks": {"base_path": "stacks", "included_paths": ["*.yaml"]},
+        "stacks": {"base_path": "stacks", "included_paths": ["*.yaml", "*.atmos.hcl"]},
         "plugins": {"packages": {"stack-adapter": {"path": package}}},
     }))
     rows = json.decode(run(root, ["list", "instances", "--format=json"]))
@@ -56,6 +56,36 @@ components:
     lookup = json.decode(run(root, ["describe", "component", "consumer", "-s", "reader", "--format=json"]))["vars"]
     if lookup != {"state_value": "10.20.0.0/16", "output_value": "10.20.0.0/16"}:
         fail("YAML consumers resolved incorrect state: " + str(lookup))
+    # An overridden call in an imported catalog must never read the missing component.
+    fs.mkdir(root + "/stacks/catalog", parents=True)
+    fs.write_file(root + "/stacks/catalog/reader.atmos.hcl", """components {
+  terraform {
+    component "consumer" {
+      vars { state_value = atmos::terraform::state("missing", "production", ".cidr") }
+    }
+  }
+}
+""")
+    fs.write_file(root + "/stacks/hcl-reader.atmos.hcl", """stack "hcl-reader" {
+  import = ["catalog/reader.atmos.hcl"]
+  components {
+    terraform {
+      component "consumer" {
+        vars {
+          state_value = atmos::terraform::state("network", "production", ".cidr")
+          output_value = atmos::terraform::output("network", "production", "cidr")
+        }
+      }
+    }
+  }
+}
+""")
+    result = atmos.run(["describe", "component", "consumer", "-s", "hcl-reader", "--format=json"], working_directory=root, output="capture", check=False)
+    if result.exit_code:
+        fail("HCL reader failed: " + result.stderr + result.stdout)
+    hcl_lookup = json.decode(result.stdout)["vars"]
+    if hcl_lookup != lookup:
+        fail("HCL and YAML consumers resolved different state: " + str(hcl_lookup))
     run(root, ["terraform", "plan", "--all", "-s", "production", "--", "-detailed-exitcode"])
     run(root, ["terraform", "destroy", "--all", "-s", "production", "--", "-auto-approve"])
 

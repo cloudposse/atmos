@@ -30,7 +30,7 @@ Add `"deploy/**/*.atmos.hcl"` to `stacks.included_paths` alongside the project's
 - Decode attributes and nested blocks into the existing Atmos manifest structure. For example, a `component "search"` block under `components { terraform { … } }` contributes `components.terraform.search`.
 - Accept one bare manifest body, one anonymous `stack` block, or one or more named stacks. When a file declares multiple stacks, require a distinct name for each. A local catalog import must resolve to one manifest.
 - Support YAML importing HCL and HCL importing YAML. Pass decoded imports, including provider URIs, through the existing resolver. A native `production` stack importing `tfdeploy://payments` with `deployment = "prod"` should resolve identically to the equivalent YAML import when Stack Adapter is enabled. [Terraform Stacks adapter PRD](terraform-stacks.md)
-- Keep parsing limited to HCL values and expressions evaluable without a variable or function context. Preserve source filenames and declaration positions for duplicate names, schema diagnostics, and import provenance.
+- Evaluate documented pure HCL functions during parsing. Carry `atmos::` calls into the existing stack evaluation pipeline as native tagged values. Preserve source filenames and declaration positions for duplicate names, schema diagnostics, and import provenance.
 - Scope native discovery to configured stack paths. Recognize only `*.atmos.hcl` as native HCL manifests, including when a discovery or local import glob matches other HCL files.
 
 ## Acceptance criteria

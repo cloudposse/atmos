@@ -103,7 +103,7 @@ func decodeDocument(body *hclsyntax.Body) (Document, error) {
 func decodeBody(body *hclsyntax.Body, parent string, positions u.PositionMap, componentGroup bool) (map[string]any, error) {
 	result := make(map[string]any)
 	for key, attr := range body.Attributes {
-		value, err := decodeAttribute(attr)
+		value, err := decodeExpression(attr.Expr)
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +141,7 @@ func recordValuePositions(positions u.PositionMap, path string, expr hclsyntax.E
 		}
 	case *hclsyntax.ObjectConsExpr:
 		for _, item := range value.Items {
-			key, diags := item.KeyExpr.Value(nil)
+			key, diags := item.KeyExpr.Value(pureContext)
 			if !diags.HasErrors() && key.Type() == cty.String && !key.IsNull() {
 				recordValuePositions(positions, u.AppendJSONPathKey(path, key.AsString()), item.ValueExpr)
 			}
@@ -168,14 +168,20 @@ func decodeStackBlock(block *hclsyntax.Block) (Document, error) {
 	return doc, nil
 }
 
-func decodeAttribute(attr *hclsyntax.Attribute) (any, error) {
-	v, diags := attr.Expr.Value(nil)
+func plainValue(expr hclsyntax.Expression) (any, error) {
+	v, diags := expr.Value(pureContext)
 	if diags.HasErrors() {
+		for _, diag := range diags {
+			call, ok := hcl.DiagnosticExtra[hclsyntax.FunctionCallUnknownDiagExtra](diag)
+			if ok && strings.HasPrefix(call.CalledFunctionNamespace(), "atmos::") {
+				diag.Detail += " Use an Atmos call as the entire value of a field or list element so it can be resolved during stack processing."
+			}
+		}
 		return nil, diags
 	}
 	data, err := ctyjson.Marshal(v, v.Type())
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", attr.Range(), err)
+		return nil, fmt.Errorf("%s: %w", expr.Range(), err)
 	}
 	var value any
 	if err := yaml.Unmarshal(data, &value); err != nil {

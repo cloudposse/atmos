@@ -44,5 +44,5 @@ To try it, replace the YAML manifest with `stacks/production.atmos.hcl` and add
 `"*.atmos.hcl"` to `stacks.included_paths`. A single file can define several named
 `stack` blocks. Each is an independent Atmos stack. Imports of local HCL
 catalog files select a single manifest. Use a single stack block or a bare
-manifest body in each imported catalog file. Attributes accept literal HCL
-values and expressions evaluable without variables or functions.
+manifest body in each imported catalog file. Attributes support pure expressions such as `join("-", ["payments", "api"])`
+and Atmos functions such as `atmos::env("AWS_REGION")`.

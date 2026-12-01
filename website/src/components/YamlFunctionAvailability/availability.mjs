@@ -97,3 +97,9 @@ export function availabilityMarkdown(name) {
     'See [YAML function scope](/functions/yaml/scope) for field restrictions, import timing, and native tags versus quoted strings.',
   ].filter(Boolean).join('\n\n') + '\n';
 }
+
+// AWS function documentation uses hyphenated slugs for underscored YAML tag names.
+export const stackFunctionNames = new Set([
+  ...Object.keys(functions).map(name => name.startsWith('aws.') ? name.replaceAll('-', '_') : name),
+  'cel',
+]);
