@@ -166,7 +166,7 @@ func mergeEnv(base []string, overlay map[string]string) []string {
 		return base
 	}
 
-	merged := make([]string, 0, len(base)+len(overlay))
+	merged := make([]string, 0, max(len(base), len(overlay)))
 	for _, entry := range base {
 		key, _, found := strings.Cut(entry, "=")
 		if found {

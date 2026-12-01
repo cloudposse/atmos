@@ -202,7 +202,7 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 // ComponentEnvSection values override os.Environ() values for the same key.
 func mergeOsEnvironWithSection(osEnviron []string, envSection map[string]any) []string {
 	// Start with os.Environ() as base.
-	result := make([]string, 0, len(osEnviron)+len(envSection))
+	result := make([]string, 0, max(len(osEnviron), len(envSection)))
 	result = append(result, osEnviron...)
 
 	// Append ComponentEnvSection entries (override os.Environ() via last-occurrence-wins).
