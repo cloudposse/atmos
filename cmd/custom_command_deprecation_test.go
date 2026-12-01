@@ -57,9 +57,9 @@ func TestCustomCommandDeprecationNoticesGoToUIStream(t *testing.T) {
 			resetCustomFlags(cmd)
 			require.NoError(t, cmd.ParseFlags(tc.args))
 			stderr := captureUIStderr(t, func() {
-				fromEnv, err := applyCustomFlagEnvironment(cmd, &commands[0])
+				fromEnv, err := applyCustomFlagEnvironment(cmd)
 				require.NoError(t, err)
-				warnDeprecatedCustomInputs(cmd, &commands[0], fromEnv)
+				warnDeprecatedCustomInputs(cmd, fromEnv)
 			})
 			for _, want := range tc.want {
 				assert.Contains(t, stderr, want)
@@ -82,7 +82,7 @@ func TestCustomFlagEnvironmentValueOutsideValuesNamesVariable(t *testing.T) {
 	t.Setenv("ENV_VALUES_TIER", "db")
 	require.NoError(t, cmd.ParseFlags(nil))
 
-	_, err := applyCustomFlagEnvironment(cmd, &commands[0])
+	_, err := applyCustomFlagEnvironment(cmd)
 	require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue)
 	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "ENV_VALUES_TIER")
 	assert.False(t, cmd.Flag("tier").Changed, "a rejected env value is not applied")

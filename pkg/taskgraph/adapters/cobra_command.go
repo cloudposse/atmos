@@ -227,6 +227,15 @@ func dispatchCustomCommand(ctx context.Context, target *cobra.Command, ref *task
 	if target.PreRun != nil {
 		target.PreRun(target, ref.Args)
 	}
+	// PreRun records failures (an unparsable env value, a cancelled prompt) into the sink and
+	// returns, as Cobra's PreRun cannot return an error. Stop before Run so the dependency's
+	// steps never run with partly populated flags.
+	sink.mu.Lock()
+	preRunErr := sink.err
+	sink.mu.Unlock()
+	if preRunErr != nil {
+		return preRunErr
+	}
 	target.Run(target, ref.Args)
 
 	sink.mu.Lock()

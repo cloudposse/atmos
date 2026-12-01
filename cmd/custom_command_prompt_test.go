@@ -22,6 +22,10 @@ type promptRecorder struct {
 
 func stubCustomPrompts(t *testing.T, interactive bool, stacks []string) *promptRecorder {
 	t.Helper()
+	// Clear the fixtures' env bindings so an inherited value cannot skip a prompt a test expects.
+	// A test that needs a value sets it after this call.
+	t.Setenv("PR_ENV", "")
+	t.Setenv("DEPLOY_REGION", "")
 	rec := &promptRecorder{answer: func(p pkgFlags.ChoicePrompt) (string, error) { return p.Options[len(p.Options)-1], nil }}
 	origInteractive, origChoose, origConfig := inputPromptsInteractive, chooseInput, customCommandPromptConfig
 	inputPromptsInteractive = func() bool { return interactive }
@@ -185,4 +189,17 @@ func TestCustomInputPromptable(t *testing.T) {
 	assert.True(t, customInputPromptable(withComponent, nil, semanticTypeComponent))
 	assert.False(t, customInputPromptable(without, nil, semanticTypeComponent), "a component needs the command's component type")
 	assert.False(t, customInputPromptable(withComponent, nil, ""), "nothing to choose from")
+}
+
+func TestCustomCommandNoPromptWhenAnyInputHasNoOptions(t *testing.T) {
+	rec := stubCustomPrompts(t, true, nil)
+	commands := promptTestCommands()
+	cmd := registerMetadataTestCommands(t, commands, "pr-deploy")
+	resetCustomFlags(cmd)
+	t.Setenv("PR_ENV", "")
+
+	args, err := promptForMissingCustomInputs(cmd, &commands[0], nil)
+	require.NoError(t, err)
+	assert.Empty(t, args)
+	assert.Empty(t, rec.prompts, "with no stacks to list, nothing is asked, not even the arguments that have values")
 }

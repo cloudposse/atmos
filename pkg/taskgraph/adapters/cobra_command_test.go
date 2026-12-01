@@ -269,3 +269,20 @@ func TestCustomCommandDependencyOptions_ReturnsAllFourOptions(t *testing.T) {
 	opts := CustomCommandDependencyOptions(&schema.AtmosConfiguration{}, root, isCustomForTest)
 	assert.Len(t, opts, 4, "must wire command runner, command lookup, workflow runner, and workflow lookup")
 }
+
+// TestCustomCommandRunner_PreRunFailureStopsBeforeRun verifies that an error a dependency's
+// PreRun records (such as an unparsable env value) stops the dispatch before Run, so the
+// dependency's steps never run with partly populated flags.
+func TestCustomCommandRunner_PreRunFailureStopsBeforeRun(t *testing.T) {
+	root := newFakeRoot()
+	errPreRun := errors.New("env value rejected")
+	var ran bool
+	target := markCustom(&cobra.Command{Use: "build"})
+	target.PreRun = func(cmd *cobra.Command, _ []string) { RecordDependencyError(cmd, errPreRun) }
+	target.Run = func(*cobra.Command, []string) { ran = true }
+	root.AddCommand(target)
+
+	err := CustomCommandRunner(root, isCustomForTest)(context.Background(), taskgraph.Ref{Kind: taskgraph.KindCommand, Name: "build"})
+	require.ErrorIs(t, err, errPreRun)
+	assert.False(t, ran, "Run must not start after PreRun recorded a failure")
+}

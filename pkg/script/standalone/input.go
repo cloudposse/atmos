@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -121,7 +122,7 @@ func ValidatePositionals(specs []*flags.PositionalArgSpec, positional []string) 
 			return fmt.Errorf("%w: missing required argument `<%s>`", errUtils.ErrScriptUsage, spec.Name)
 		}
 		if index < len(positional) {
-			if err := flags.ValidateValue("<"+spec.Name+">", positional[index], spec.ValidValues, flags.ValueKindArgument); err != nil {
+			if err := validatePositionalChoice(spec, positional[index]); err != nil {
 				return err
 			}
 		}
@@ -134,4 +135,15 @@ func ValidatePositionals(specs []*flags.PositionalArgSpec, positional []string) 
 		return fmt.Errorf("%w: unexpected argument %q, this script takes no positional arguments", errUtils.ErrScriptUsage, extra)
 	}
 	return fmt.Errorf("%w: unexpected argument %q, this script takes at most %d positional argument(s)", errUtils.ErrScriptUsage, extra, len(specs))
+}
+
+// validatePositionalChoice checks a supplied positional value against the argument's choices.
+// An explicitly supplied empty value counts as a value too, so it is accepted only when the
+// choices include it. Arguments without choices accept any value.
+func validatePositionalChoice(spec *flags.PositionalArgSpec, value string) error {
+	if len(spec.ValidValues) == 0 || slices.Contains(spec.ValidValues, value) {
+		return nil
+	}
+	return fmt.Errorf("%w: invalid value %q for argument <%s> (valid values: %s)",
+		errUtils.ErrInvalidFlagValue, value, spec.Name, strings.Join(spec.ValidValues, ", "))
 }

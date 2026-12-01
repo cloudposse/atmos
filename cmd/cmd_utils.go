@@ -595,12 +595,12 @@ func createCustomCommand(
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
 			// Runs before Cobra checks required flags, so an env value satisfies `required`.
-			fromEnv, err := applyCustomFlagEnvironment(cmd, commandConfig)
+			fromEnv, err := applyCustomFlagEnvironment(cmd)
 			if err != nil {
 				exitOrRecordDependencyErr(cmd, err, "", "")
 				return
 			}
-			warnDeprecatedCustomInputs(cmd, commandConfig, fromEnv)
+			warnDeprecatedCustomInputs(cmd, fromEnv)
 			preCustomCommand(cmd, args, parentCommand, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {

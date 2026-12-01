@@ -63,6 +63,23 @@ intended (dependency runs stay quiet), so it is now documented instead of change
   and `pkg/ai/tools/atmos/list_commands_experimental_test.go`, plus updated assertions in
   `cmd/custom_command_metadata_test.go`.
 
+Review of the change on PR #3793 found seven more problems, fixed here too:
+
+- `cmd/custom_command_metadata.go`: a flag's `env`, `values`, deprecation message, and owning command are now
+  recorded as annotations on the flag itself. A child custom command shares its parent's flag objects, so it
+  applies an inherited flag's `env` binding, `values:` check, and deprecation notice. Before, a required parent
+  flag failed on the child path even when its variable was set.
+- `pkg/taskgraph/adapters/cobra_command.go`: a dependency run stops before `Run` when its `PreRun` recorded a
+  failure, such as an unparsable `env` value. Before, the dependency's steps ran with partly populated flags.
+- `pkg/script/starlark/errors.go`: when a host refusal and a failing deferred call happen together, the cleanup
+  failure stays in the error chain and the message instead of being dropped.
+- `cmd/custom_command_prompt.go`: every option list is resolved before the first prompt, so an input with
+  nothing to choose from fails before the user answers the others.
+- `pkg/script/standalone/input.go`: an explicitly supplied empty argument is checked against its `choices`.
+- `cmd/standalone_command_prompt.go`: a chosen `string_list` value containing a comma or quote is encoded as one
+  CSV field, so it stays one list element.
+- Prompt tests clear the fixtures' `env` variables, so an inherited value cannot skip an expected prompt.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -82,6 +99,9 @@ intended (dependency runs stay quiet), so it is now documented instead of change
 - `atmos lint --changed`: 0 issues.
 - `cd website && npm run build`: succeeded. It reports the same 141 broken anchors as before this change, on
   pages this change does not touch.
+- Review fixes: regression tests for each item, plus an end-to-end run where `DEPLOY_STACK=dev atmos deploy app`
+  satisfies the parent's required `--stack` on the child path and `DEPLOY_STACK=` still reports it missing. The
+  prompt tests pass with `DEPLOY_REGION=east PR_ENV=prod` set in the environment.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/csv"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -83,7 +87,7 @@ func promptStandaloneFlags(cmd *cobra.Command, missing []flags.Flag) error {
 		if err != nil {
 			return &script.HostRefusal{Err: promptCancelled(err)}
 		}
-		if err := cmd.Flags().Set(flag.GetName(), value); err != nil {
+		if err := cmd.Flags().Set(flag.GetName(), promptedFlagValue(flag, value)); err != nil {
 			return err
 		}
 	}
@@ -124,4 +128,19 @@ func standaloneFlagChoices(flag flags.Flag) []string {
 		return choices.GetValidValues()
 	}
 	return nil
+}
+
+// promptedFlagValue encodes a chosen value for the flag's parser. A list flag parses its value as
+// CSV, so a choice that contains a comma or a quote is written as one quoted CSV field and stays
+// one list element. Other flags take the choice as is.
+func promptedFlagValue(flag flags.Flag, value string) string {
+	if _, ok := flag.(*flags.StringSliceFlag); !ok {
+		return value
+	}
+	var buf bytes.Buffer
+	writer := csv.NewWriter(&buf)
+	// Writing to a bytes.Buffer cannot fail.
+	_ = writer.Write([]string{value})
+	writer.Flush()
+	return strings.TrimSuffix(buf.String(), "\n")
 }

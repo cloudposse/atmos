@@ -99,6 +99,16 @@ func TestStandaloneCommandArgumentChoices(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrScriptUsage, "a value outside the choices is a usage error")
 	assert.Contains(t, err.Error(), `invalid value "db" for argument <tier> (valid values: web, api)`)
 
+	_, err = parseChoiceSpec(t, choiceSpec(), "")
+	require.ErrorIs(t, err, errUtils.ErrScriptUsage, "an explicit empty value is checked against the choices too")
+	assert.Contains(t, err.Error(), `invalid value "" for argument <tier>`)
+
+	spec := choiceSpec()
+	spec.Args[0].ValidValues = append(spec.Args[0].ValidValues, "")
+	input, err := parseChoiceSpec(t, spec, "")
+	require.NoError(t, err, "an empty value is accepted when the choices include it")
+	assert.Equal(t, "", input.Args["tier"])
+
 	var stdout bytes.Buffer
 	_, err = standaloneCommandParser(&script.File{Path: "deploy.star", Args: []string{"--help"}}, &stdout)(t.Context(), *choiceSpec())
 	require.NoError(t, err)
@@ -113,4 +123,21 @@ func TestStandaloneCommandDisabledExperimentalRefusesBeforePrompting(t *testing.
 	_, err := standaloneCommandParser(&script.File{Path: "deploy.star"}, &stdout, withExperimentalMode(experimentalModeDisable))(t.Context(), *spec)
 	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled)
 	assert.Empty(t, rec.prompts, "a disabled program never asks for input it will not use")
+}
+
+func TestStandaloneCommandPromptKeepsListChoiceWhole(t *testing.T) {
+	stubCustomPrompts(t, true, nil)
+	spec := &script.CommandSpec{
+		Name: "zones",
+		Flags: []flags.Flag{&flags.StringSliceFlag{
+			Name: "zone", Required: true, ValidValues: []string{"us,east", `say "hi"`},
+		}},
+	}
+	for _, choice := range spec.Flags[0].(*flags.StringSliceFlag).ValidValues {
+		rec := stubCustomPrompts(t, true, nil)
+		rec.answer = func(flags.ChoicePrompt) (string, error) { return choice, nil }
+		input, err := parseChoiceSpec(t, spec)
+		require.NoError(t, err, choice)
+		assert.Equal(t, []string{choice}, input.Flags["zone"], "a chosen list value stays one element")
+	}
 }

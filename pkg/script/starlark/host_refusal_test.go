@@ -2,6 +2,7 @@ package starlark
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,4 +26,17 @@ func TestScriptErrorStillWrapsScriptFailures(t *testing.T) {
 	err := scriptError(context.Background(), errUtils.ErrExperimentalDisabled, "")
 
 	assert.ErrorIs(t, err, errUtils.ErrStarlark, "only a HostRefusal skips the script-failure wrapping")
+}
+
+func TestScriptErrorKeepsDeferredFailuresWithHostRefusal(t *testing.T) {
+	refusal := errUtils.Build(errUtils.ErrExperimentalDisabled).Err()
+	errCleanup := errors.New("cleanup exploded")
+
+	combined := combineDeferred(&script.HostRefusal{Err: refusal}, []error{errCleanup})
+	err := scriptError(context.Background(), combined, "")
+
+	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled, "the refusal stays the primary error")
+	require.ErrorIs(t, err, errCleanup, "a failed cleanup is not lost")
+	assert.NotErrorIs(t, err, errUtils.ErrStarlark, "still not reported as a script failure")
+	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "Deferred calls also failed")
 }

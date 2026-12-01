@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -163,7 +164,6 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		},
 	}
 	envCmd := registerMetadataTestCommands(t, commands, "md-env")
-	config := &commands[0]
 
 	assert.Contains(t, envCmd.PersistentFlags().Lookup("stack").Usage, "[env: MD_ENV_STACK]", "help names the variable")
 	assert.NotContains(t, envCmd.PersistentFlags().Lookup("region").Usage, "[env:")
@@ -178,9 +178,9 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		t.Setenv("MD_ENV_DUMP", "true")
 		t.Setenv("MD_ENV_COUNT", "010")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		fromEnv, err := applyCustomFlagEnvironment(envCmd, config)
+		fromEnv, err := applyCustomFlagEnvironment(envCmd)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]bool{"stack": true, "dump": true, "count": true}, fromEnv)
+		assert.Equal(t, map[string]string{"stack": "MD_ENV_STACK", "dump": "MD_ENV_DUMP", "count": "MD_ENV_COUNT"}, fromEnv)
 		require.NoError(t, envCmd.ValidateRequiredFlags(), "an env value satisfies required")
 
 		assert.Equal(t, "from-env", envCmd.Flag("stack").Value.String())
@@ -193,9 +193,9 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		reset()
 		t.Setenv("MD_ENV_STACK", "from-env")
 		require.NoError(t, envCmd.ParseFlags([]string{"--stack", "from-cli"}))
-		fromEnv, err := applyCustomFlagEnvironment(envCmd, config)
+		fromEnv, err := applyCustomFlagEnvironment(envCmd)
 		require.NoError(t, err)
-		assert.False(t, fromEnv["stack"])
+		assert.Empty(t, fromEnv["stack"])
 		assert.Equal(t, "from-cli", envCmd.Flag("stack").Value.String())
 	})
 
@@ -203,7 +203,7 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		reset()
 		t.Setenv("MD_ENV_STACK", "")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		_, err := applyCustomFlagEnvironment(envCmd, config)
+		_, err := applyCustomFlagEnvironment(envCmd)
 		require.NoError(t, err)
 		assert.False(t, envCmd.Flag("stack").Changed)
 		assert.Error(t, envCmd.ValidateRequiredFlags(), "a required flag with an empty env value is still missing")
@@ -214,7 +214,7 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		t.Setenv("MD_ENV_STACK", "ok")
 		t.Setenv("MD_ENV_DUMP", "maybe")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		_, err := applyCustomFlagEnvironment(envCmd, config)
+		_, err := applyCustomFlagEnvironment(envCmd)
 		require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue)
 		assert.Contains(t, err.Error(), "invalid value for flag")
 	})
@@ -226,4 +226,40 @@ func resetCustomFlags(cmd *cobra.Command) {
 		_ = f.Value.Set(f.DefValue)
 		f.Changed = false
 	})
+}
+
+func TestCustomCommand_InheritedFlagEnvironment(t *testing.T) {
+	commands := []schema.Command{{
+		Name: "md-parent",
+		Flags: []schema.CommandFlag{
+			{Name: "region", Required: true, Env: "MD_PARENT_REGION", Values: []string{"east", "west"}},
+			{Name: "zone", Env: "MD_PARENT_ZONE", Deprecated: "use --region instead"},
+		},
+		Commands: []schema.Command{{Name: "md-child", Steps: schema.Tasks{{Type: "shell", Command: "true"}}}},
+	}}
+	parent := registerMetadataTestCommands(t, commands, "md-parent")
+	child := findSubcommand(parent, "md-child")
+	require.NotNil(t, child)
+	resetCustomFlags(parent)
+
+	t.Setenv("MD_PARENT_REGION", "west")
+	t.Setenv("MD_PARENT_ZONE", "a")
+	require.NoError(t, child.ParseFlags(nil))
+
+	fromEnv, err := applyCustomFlagEnvironment(child)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"region": "MD_PARENT_REGION", "zone": "MD_PARENT_ZONE"}, fromEnv)
+	assert.Equal(t, "west", child.Flag("region").Value.String(), "a child applies its parent's env bindings")
+	require.NoError(t, child.ValidateRequiredFlags(), "the parent's required flag is satisfied by its env value on the child path")
+
+	if runtime.GOOS != "windows" {
+		stderr := captureUIStderr(t, func() { warnDeprecatedCustomInputs(child, fromEnv) })
+		assert.Contains(t, stderr, "Flag --zone (set by MD_PARENT_ZONE) has been deprecated, use --region instead")
+	}
+
+	resetCustomFlags(parent)
+	t.Setenv("MD_PARENT_REGION", "north")
+	require.NoError(t, child.ParseFlags(nil))
+	_, err = applyCustomFlagEnvironment(child)
+	require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue, "the parent's values still apply")
 }

@@ -102,14 +102,14 @@ func promptForMissingCustomInputs(cmd *cobra.Command, commandConfig *schema.Comm
 	}
 
 	prompter := &customInputPrompter{cmd: cmd, commandConfig: commandConfig, config: customCommandPromptConfig()}
-	filled, ok, err := prompter.arguments(args, missingArgs)
-	if err != nil || !ok {
-		return args, err
+	// Resolve every option list before the first prompt, so an input with nothing to choose from
+	// (such as a stack prompt in a project without stacks) fails right away instead of after the
+	// user has answered the others.
+	plan, ok := prompter.plan(missingArgs, missingFlags)
+	if !ok {
+		return args, nil
 	}
-	if err := prompter.flags(missingFlags); err != nil {
-		return filled, err
-	}
-	return filled, nil
+	return prompter.ask(args, plan)
 }
 
 // allCustomInputsPromptable reports whether every missing argument and flag can be chosen from a list.
@@ -136,70 +136,74 @@ type customInputPrompter struct {
 	stacksMap     map[string]any
 }
 
-// arguments fills args up to the last missing required argument, asking for each missing one and
-// giving the optional arguments in between their defaults. It reports false when an argument has
-// nothing to choose from, leaving the usual missing-argument error to the caller.
-func (p *customInputPrompter) arguments(args []string, missing []int) ([]string, bool, error) {
-	if len(missing) == 0 {
-		return args, true, nil
-	}
-	filled := append([]string(nil), args...)
-	isMissing := make(map[int]bool, len(missing))
-	for _, i := range missing {
-		isMissing[i] = true
-	}
-	last := missing[len(missing)-1]
-	for i := len(args); i <= last; i++ {
-		arg := &p.commandConfig.Arguments[i]
-		if !isMissing[i] {
-			filled = append(filled, arg.Default)
-			continue
-		}
-		value, ok, err := p.choose(arg.Name, arg.Values, arg.EffectiveProvides(),
-			pkgFlags.ChoiceTitle(arg.Description, arg.Name), pkgFlags.ArgumentSkipHint(i))
-		if err != nil || !ok {
-			return args, false, err
-		}
-		filled = append(filled, value)
-	}
-	return filled, true, nil
+// pendingChoice is one prompt to show: for the argument at argIndex, or for flagName.
+type pendingChoice struct {
+	prompt   pkgFlags.ChoicePrompt
+	argIndex int
+	flagName string
 }
 
-// flags asks for each missing flag and sets it, which satisfies `required`. A flag with nothing
-// to choose from stays unset, so Cobra reports it as missing.
-func (p *customInputPrompter) flags(missing []*schema.CommandFlag) error {
-	for _, flag := range missing {
+// plan builds the prompts for the missing arguments, in order, then the missing flags, with
+// their options resolved. It reports false when any of them has nothing to choose from.
+func (p *customInputPrompter) plan(missingArgs []int, missingFlags []*schema.CommandFlag) ([]pendingChoice, bool) {
+	plan := make([]pendingChoice, 0, len(missingArgs)+len(missingFlags))
+	for _, i := range missingArgs {
+		arg := &p.commandConfig.Arguments[i]
+		options := p.options(arg.Values, arg.EffectiveProvides())
+		if len(options) == 0 {
+			return nil, false
+		}
+		plan = append(plan, pendingChoice{argIndex: i, prompt: pkgFlags.ChoicePrompt{
+			Name: arg.Name, Title: pkgFlags.ChoiceTitle(arg.Description, arg.Name),
+			Hint: pkgFlags.ArgumentSkipHint(i), Options: options,
+		}})
+	}
+	for _, flag := range missingFlags {
+		options := p.options(flag.Values, flag.EffectiveProvides())
+		if len(options) == 0 {
+			return nil, false
+		}
 		description := flag.Description
 		if description == "" {
 			description = flag.Usage
 		}
-		value, ok, err := p.choose(flag.Name, flag.Values, flag.EffectiveProvides(),
-			pkgFlags.ChoiceTitle(description, flag.Name), pkgFlags.FlagSkipHint(flag.Name, flag.Shorthand, flag.Env))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-		if err := p.cmd.PersistentFlags().Set(flag.Name, value); err != nil {
-			return err
-		}
+		plan = append(plan, pendingChoice{argIndex: -1, flagName: flag.Name, prompt: pkgFlags.ChoicePrompt{
+			Name: flag.Name, Title: pkgFlags.ChoiceTitle(description, flag.Name),
+			Hint: pkgFlags.FlagSkipHint(flag.Name, flag.Shorthand, flag.Env), Options: options,
+		}})
 	}
-	return nil
+	return plan, true
 }
 
-// choose shows one selector. It reports false, without an error, when there is nothing to choose
-// from, such as a stack prompt in a project with no stacks.
-func (p *customInputPrompter) choose(name string, values []string, provides, title, hint string) (string, bool, error) {
-	options := p.options(values, provides)
-	if len(options) == 0 {
-		return "", false, nil
+// ask shows each planned prompt. A chosen flag is set, which satisfies `required`. Chosen
+// arguments fill args up to the last missing one, and the optional arguments in between get
+// their defaults. A cancelled prompt stops without filling anything in.
+func (p *customInputPrompter) ask(args []string, plan []pendingChoice) ([]string, error) {
+	chosen := map[int]string{}
+	last := -1
+	for _, choice := range plan {
+		value, err := chooseInput(choice.prompt)
+		if err != nil {
+			return args, promptCancelled(err)
+		}
+		if choice.flagName != "" {
+			if err := p.cmd.PersistentFlags().Set(choice.flagName, value); err != nil {
+				return args, err
+			}
+			continue
+		}
+		chosen[choice.argIndex] = value
+		last = max(last, choice.argIndex)
 	}
-	value, err := chooseInput(pkgFlags.ChoicePrompt{Name: name, Title: title, Hint: hint, Options: options})
-	if err != nil {
-		return "", false, promptCancelled(err)
+	filled := append([]string(nil), args...)
+	for i := len(args); i <= last; i++ {
+		if value, ok := chosen[i]; ok {
+			filled = append(filled, value)
+			continue
+		}
+		filled = append(filled, p.commandConfig.Arguments[i].Default)
 	}
-	return value, true, nil
+	return filled, nil
 }
 
 // promptCancelled gives a cancelled prompt the exit status of Ctrl-C, as other Atmos selectors do.
