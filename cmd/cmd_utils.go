@@ -189,7 +189,8 @@ func processCustomCommandsWithWorkingDirectory(
 				// unusable, so it must not abort startup for every other command, including
 				// `--help`. Warn, and register a stub that reports the same error when the user
 				// invokes this command by name. Flag-name conflicts with built-in flags stay fatal.
-				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) {
+				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) ||
+					errors.Is(err, errUtils.ErrCustomCommandFlagConflict) {
 					stub := registerInvalidCustomCommand(parentCommand, commandConfig, err)
 					if err := processCustomCommandsWithWorkingDirectory(atmosConfig, commandConfig.Commands, stub, commandConfig.WorkingDirectory); err != nil {
 						return err
@@ -594,10 +595,12 @@ func createCustomCommand(
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
 			// Runs before Cobra checks required flags, so an env value satisfies `required`.
-			if err := applyCustomFlagEnvironment(cmd, commandConfig); err != nil {
+			fromEnv, err := applyCustomFlagEnvironment(cmd, commandConfig)
+			if err != nil {
 				exitOrRecordDependencyErr(cmd, err, "", "")
 				return
 			}
+			warnDeprecatedCustomInputs(cmd, commandConfig, fromEnv)
 			preCustomCommand(cmd, args, parentCommand, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {

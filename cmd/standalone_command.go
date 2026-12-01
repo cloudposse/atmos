@@ -99,6 +99,11 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, run s
 		standalone.LabelListFlags(cmd.Flags())
 		return script.CommandInput{Help: true}, cmd.Help()
 	}
+	// The deprecation notice and settings.experimental come before any prompt, so a disabled
+	// program never asks for input it will not use.
+	if err := startStandaloneRun(cmd, spec, invoked, run.options); err != nil {
+		return script.CommandInput{}, err
+	}
 	prompted, err := promptForMissingStandaloneInputs(cmd, spec)
 	if err != nil {
 		return script.CommandInput{}, err
@@ -107,9 +112,7 @@ func parseStandaloneCommand(ctx context.Context, spec *script.CommandSpec, run s
 	if err != nil {
 		return script.CommandInput{}, standalone.NewUsageError(cmd, invoked, err)
 	}
-	if err := startStandaloneRun(cmd, spec, invoked, run.options); err != nil {
-		return script.CommandInput{}, err
-	}
+	warnDeprecatedStandaloneFlags(cmd, spec)
 	// A validate callback may reject input the parser accepted; present that like any usage error.
 	input.Usage = func(cause error) error { return standalone.NewUsageError(cmd, invoked, cause) }
 	return input, nil

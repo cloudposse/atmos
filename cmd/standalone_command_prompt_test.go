@@ -104,3 +104,13 @@ func TestStandaloneCommandArgumentChoices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout.String(), "<tier>  Tier to deploy (one of: web, api)")
 }
+
+func TestStandaloneCommandDisabledExperimentalRefusesBeforePrompting(t *testing.T) {
+	rec := stubCustomPrompts(t, true, nil)
+	spec := choiceSpec()
+	spec.Experimental = true
+	var stdout bytes.Buffer
+	_, err := standaloneCommandParser(&script.File{Path: "deploy.star"}, &stdout, withExperimentalMode(experimentalModeDisable))(t.Context(), *spec)
+	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled)
+	assert.Empty(t, rec.prompts, "a disabled program never asks for input it will not use")
+}

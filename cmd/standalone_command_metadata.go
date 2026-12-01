@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -39,7 +38,6 @@ func applyStandaloneCommandMetadata(cmd *cobra.Command, spec *script.CommandSpec
 		cmd.Long = spec.LongDescription
 	}
 	cmd.Example = indentStandaloneExamples(customCommandExamples(spec.Examples))
-	cmd.Deprecated = spec.Deprecated
 	if spec.Experimental {
 		if cmd.Annotations == nil {
 			cmd.Annotations = map[string]string{}
@@ -73,24 +71,16 @@ func indentStandaloneExamples(examples string) string {
 	return strings.Join(lines, "\n")
 }
 
-// markStandaloneFlags hides internal flags and marks deprecated flags. The pflag parser prints a
-// deprecated flag's notice to the flag set's output, so that output is pointed at the UI stream:
-// the program's stdout is its data channel and must stay pipeable.
+// markStandaloneFlags hides internal and deprecated flags from help. A deprecated flag is only
+// hidden here; warnDeprecatedStandaloneFlags prints its notice through the UI stream when it is
+// used, since the program's stdout is its data channel and must stay pipeable.
 func markStandaloneFlags(cmd *cobra.Command, status map[string]script.FlagStatus) error {
 	defer perf.Track(nil, "cmd.markStandaloneFlags")()
 
-	if len(status) > 0 {
-		cmd.Flags().SetOutput(uiWriter{})
-	}
 	for _, name := range sortedFlagNames(status) {
 		state := status[name]
-		if state.Internal {
+		if state.Internal || state.Deprecated != "" {
 			if err := cmd.Flags().MarkHidden(name); err != nil {
-				return err
-			}
-		}
-		if state.Deprecated != "" {
-			if err := cmd.Flags().MarkDeprecated(name, state.Deprecated); err != nil {
 				return err
 			}
 		}
@@ -98,15 +88,35 @@ func markStandaloneFlags(cmd *cobra.Command, status map[string]script.FlagStatus
 	return nil
 }
 
+// warnDeprecatedStandaloneFlags prints a warning for each deprecated flag the user set, on the
+// command line, through a prompt, or through its env binding.
+func warnDeprecatedStandaloneFlags(cmd *cobra.Command, spec *script.CommandSpec) {
+	defer perf.Track(nil, "cmd.warnDeprecatedStandaloneFlags")()
+
+	for _, flag := range spec.Flags {
+		message := spec.FlagStatus[flag.GetName()].Deprecated
+		if message == "" {
+			continue
+		}
+		if cmd.Flags().Changed(flag.GetName()) {
+			ui.Warningf("Flag --%s has been deprecated, %s", flag.GetName(), message)
+			continue
+		}
+		if source, _, found := standaloneFlagEnvironment(flag); found {
+			ui.Warningf("Flag --%s (set by %s) has been deprecated, %s", flag.GetName(), source, message)
+		}
+	}
+}
+
 // startStandaloneRun prints the program's deprecation notice, with the same wording Atmos uses for
-// commands, and applies settings.experimental to a program declared experimental. It runs only
-// for a real run, never for --help. A refusal is the host's, not the script's, so it is reported
-// without a traceback.
+// commands, and applies settings.experimental to a program declared experimental. It runs for a
+// real run before any input is prompted for, never for --help. A refusal is the host's, not the
+// script's, so it is reported without a traceback.
 func startStandaloneRun(cmd *cobra.Command, spec *script.CommandSpec, invoked string, options standaloneParserOptions) error {
 	defer perf.Track(nil, "cmd.startStandaloneRun")()
 
 	if spec.Deprecated != "" {
-		ui.Writeln(fmt.Sprintf("Command %q is deprecated, %s", spec.Name, spec.Deprecated))
+		ui.Warningf("Command %q is deprecated, %s", spec.Name, spec.Deprecated)
 	}
 	if !spec.Experimental {
 		return nil
@@ -116,15 +126,6 @@ func startStandaloneRun(cmd *cobra.Command, spec *script.CommandSpec, invoked st
 		return &script.HostRefusal{Err: err}
 	}
 	return nil
-}
-
-// uiWriter writes to the UI stream (stderr), where status notices belong.
-type uiWriter struct{}
-
-// Write sends p to the UI stream.
-func (uiWriter) Write(p []byte) (int, error) {
-	ui.Write(string(p))
-	return len(p), nil
 }
 
 // sortedFlagNames returns the flag names of status in a stable order, so notices print predictably.

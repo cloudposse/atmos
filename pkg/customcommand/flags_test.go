@@ -120,3 +120,27 @@ func TestValidateFlagNamesTheFlagWithAWrongTypedDefault(t *testing.T) {
 	assert.Contains(t, err.Error(), "replicas")
 	assert.Contains(t, cerrors.GetAllHints(err)[0], "default:")
 }
+
+func TestValidateFlagLifecycleConflicts(t *testing.T) {
+	tests := []struct {
+		name    string
+		flag    schema.CommandFlag
+		wantErr bool
+	}{
+		{name: "required and deprecated", flag: schema.CommandFlag{Name: "env", Required: true, Deprecated: "use --stack"}, wantErr: true},
+		{name: "required and internal without env", flag: schema.CommandFlag{Name: "mode", Required: true, Internal: true}, wantErr: true},
+		{name: "required and internal with env", flag: schema.CommandFlag{Name: "mode", Required: true, Internal: true, Env: "MODE"}},
+		{name: "optional and deprecated", flag: schema.CommandFlag{Name: "env", Deprecated: "use --stack"}},
+		{name: "optional and internal", flag: schema.CommandFlag{Name: "mode", Internal: true}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateFlag("deploy", &tc.flag)
+			if !tc.wantErr {
+				assert.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, errUtils.ErrCustomCommandFlagConflict)
+		})
+	}
+}

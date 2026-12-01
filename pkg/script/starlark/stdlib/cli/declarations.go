@@ -103,6 +103,12 @@ func flag(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	if o.required && o.value != starlark.None {
 		return nil, convert.InvalidArgument("cli.flag: required flags cannot have a default")
 	}
+	if o.required && o.status.Deprecated != "" {
+		return nil, convert.InvalidArgument("cli.flag: %q cannot be both required and deprecated; make it optional and read its replacement as a fallback", o.name)
+	}
+	if o.required && o.status.Internal && o.env == "" {
+		return nil, convert.InvalidArgument("cli.flag: %q cannot be both required and internal without an env binding to supply the value", o.name)
+	}
 	native, err := o.native()
 	if err != nil {
 		return nil, err

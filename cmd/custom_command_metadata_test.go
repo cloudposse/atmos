@@ -65,7 +65,8 @@ func TestCustomCommand_HelpAndLifecycleMetadata(t *testing.T) {
 	assert.Equal(t, "Deploy a component", deployCmd.Short)
 	assert.Equal(t, "Deploy a component to a stack.\n\nRuns plan, then apply.", deployCmd.Long)
 	assert.Equal(t, "# Deploy the VPC to dev.\natmos md-deploy vpc -s dev\n\natmos md-deploy eks -s prod", deployCmd.Example)
-	assert.Equal(t, "use `atmos deploy` instead", deployCmd.Deprecated)
+	assert.Empty(t, deployCmd.Deprecated, "Cobra's Deprecated would print the notice to stdout")
+	assert.Equal(t, "use `atmos deploy` instead", deployCmd.Annotations[annotationDeprecated])
 	assert.False(t, deployCmd.IsAvailableCommand(), "a deprecated command must be excluded from help listings")
 
 	assert.True(t, isExperimentalCommand(deployCmd), "experimental: true must set the experimental annotation")
@@ -89,7 +90,7 @@ func TestCustomCommand_MetadataDefaults(t *testing.T) {
 
 	assert.Equal(t, "Plain command", plainCmd.Long, "help falls back to description without long_description")
 	assert.Empty(t, plainCmd.Example)
-	assert.Empty(t, plainCmd.Deprecated)
+	assert.Empty(t, plainCmd.Annotations[annotationDeprecated])
 	assert.True(t, plainCmd.IsAvailableCommand())
 	assert.False(t, isExperimentalCommand(plainCmd))
 	assert.Empty(t, findExperimentalParent(plainCmd))
@@ -116,7 +117,7 @@ func TestCustomCommand_FlagInternalAndDeprecated(t *testing.T) {
 
 	envName := flagsCmd.PersistentFlags().Lookup("env-name")
 	require.NotNil(t, envName)
-	assert.Equal(t, "use --stack instead", envName.Deprecated)
+	assert.Empty(t, envName.Deprecated, "pflag's Deprecated would print the notice itself")
 	assert.True(t, envName.Hidden, "a deprecated flag is excluded from help")
 
 	region := flagsCmd.PersistentFlags().Lookup("region")
@@ -177,7 +178,9 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		t.Setenv("MD_ENV_DUMP", "true")
 		t.Setenv("MD_ENV_COUNT", "010")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		fromEnv, err := applyCustomFlagEnvironment(envCmd, config)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"stack": true, "dump": true, "count": true}, fromEnv)
 		require.NoError(t, envCmd.ValidateRequiredFlags(), "an env value satisfies required")
 
 		assert.Equal(t, "from-env", envCmd.Flag("stack").Value.String())
@@ -190,7 +193,9 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		reset()
 		t.Setenv("MD_ENV_STACK", "from-env")
 		require.NoError(t, envCmd.ParseFlags([]string{"--stack", "from-cli"}))
-		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		fromEnv, err := applyCustomFlagEnvironment(envCmd, config)
+		require.NoError(t, err)
+		assert.False(t, fromEnv["stack"])
 		assert.Equal(t, "from-cli", envCmd.Flag("stack").Value.String())
 	})
 
@@ -198,7 +203,8 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		reset()
 		t.Setenv("MD_ENV_STACK", "")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		require.NoError(t, applyCustomFlagEnvironment(envCmd, config))
+		_, err := applyCustomFlagEnvironment(envCmd, config)
+		require.NoError(t, err)
 		assert.False(t, envCmd.Flag("stack").Changed)
 		assert.Error(t, envCmd.ValidateRequiredFlags(), "a required flag with an empty env value is still missing")
 	})
@@ -208,7 +214,7 @@ func TestCustomCommand_FlagEnvironment(t *testing.T) {
 		t.Setenv("MD_ENV_STACK", "ok")
 		t.Setenv("MD_ENV_DUMP", "maybe")
 		require.NoError(t, envCmd.ParseFlags(nil))
-		err := applyCustomFlagEnvironment(envCmd, config)
+		_, err := applyCustomFlagEnvironment(envCmd, config)
 		require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue)
 		assert.Contains(t, err.Error(), "invalid value for flag")
 	})

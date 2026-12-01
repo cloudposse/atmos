@@ -151,7 +151,8 @@ title is the `description` (else `Choose <name>`); cancel exits 130.
 - `env` binds an environment variable used when the flag is not given on the command line.
 - `internal=True` hides the flag from `--help`; it still works, including through `env`.
 - `deprecated="use --x instead"` hides the flag from `--help` and prints `Flag --<name> has been deprecated, ...` to
-  stderr when used. Its value is not copied to the replacement flag; read both (`flags["x"] or flags["old"]`).
+  stderr when used (also when set through `env`). `required=True` cannot be combined with `deprecated`, nor with
+  `internal` unless `env` is set. Its value is not copied to the replacement flag; read both (`flags["x"] or flags["old"]`).
 
 ## Parsing behavior to know
 

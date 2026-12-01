@@ -88,15 +88,17 @@ cli.flag(
     <dt>`internal`</dt>
     <dd>
         (Optional) Defaults to `False`. Set it to `True` to leave the flag out of `--help`. The flag still works on the
-        command line and through its `env` binding, which suits debugging switches.
+        command line and through its `env` binding, which suits debugging switches. A required flag can be internal
+        only when it has an `env` binding to supply the value.
     </dd>
 
     <dt>`deprecated`</dt>
     <dd>
         (Optional) A message that marks the flag deprecated, such as `use --stack instead`. The flag still works, but
         it is left out of `--help`, and using it prints `Flag --<name> has been deprecated, <message>` to standard
-        error. Marking a flag deprecated does not copy its value to the flag that replaces it, so read both in your
-        entry function, for example `flags["stack"] or flags["environment"]`.
+        error. Setting it through its `env` binding prints the notice too, naming the variable. Marking a flag
+        deprecated does not copy its value to the flag that replaces it, so read both in your entry function, for
+        example `flags["stack"] or flags["environment"]`. A flag cannot be both `required` and `deprecated`.
     </dd>
 </dl>
 

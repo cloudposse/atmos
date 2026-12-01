@@ -397,3 +397,9 @@ Flag --environment has been deprecated, use --stack instead
 ```
 
 Marking a flag deprecated does not copy its value to the flag that replaces it. The step reads `{{ or .Flags.stack .Flags.environment }}` so that `--environment` keeps working, while `--stack` wins when both are set.
+
+- The notice is a warning on standard error, so the command's own output stays pipeable. A deprecated flag set through its `env` variable gets a notice too, naming the variable: `Flag --environment (set by DEPLOY_ENV) has been deprecated, use --stack instead`.
+- A flag cannot be both `required` and `deprecated`, since every run would have to use the flag that is going away. Make it optional and read its replacement as a fallback, as above.
+- A flag can be both `required` and `internal` only when it has an `env` variable to supply the value. Otherwise every run would need a flag that help never shows.
+
+Atmos reports a conflicting combination when you run the command, and the rest of your commands keep working.

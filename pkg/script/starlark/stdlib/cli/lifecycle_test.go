@@ -98,3 +98,27 @@ func TestArgumentRejectsNonStringChoices(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
 	assert.Contains(t, err.Error(), `choices for "tier" must be a list of strings`)
 }
+
+func TestFlagRejectsContradictoryLifecycle(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		source string
+		want   string
+	}{
+		{source: `cli.flag("env", required=True, deprecated="use --stack")`, want: "cannot be both required and deprecated"},
+		{source: `cli.flag("mode", required=True, internal=True)`, want: "cannot be both required and internal"},
+	}
+	for _, tc := range tests {
+		var spec script.CommandSpec
+		var events []string
+		_, err := executeCLI(tc.source, captureSpec(&spec), &events)
+		require.Error(t, err, tc.source)
+		assert.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
+		assert.Contains(t, err.Error(), tc.want)
+	}
+
+	var spec script.CommandSpec
+	var events []string
+	_, err := executeCLI(`cli.flag("mode", required=True, internal=True, env="MODE")`, captureSpec(&spec), &events)
+	assert.NoError(t, err, "an env binding can supply a required internal flag")
+}

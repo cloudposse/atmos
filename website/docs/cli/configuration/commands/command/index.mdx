@@ -151,7 +151,7 @@ commands:
       - atmos terraform apply {{ .Arguments.component }} -s {{ .Flags.stack }} -auto-approve
 ```
 
-`atmos --help` lists the command as `deploy [EXPERIMENTAL]`. With the default `settings.experimental: warn-daily`, running `atmos deploy` prints an experimental notice once a day. With `settings.experimental: disable`, it fails with `experimental command is disabled`. Subcommands under an experimental command are experimental too.
+`atmos --help` lists the command as `deploy [EXPERIMENTAL]`. With the default `settings.experimental: warn-daily`, running `atmos deploy` prints an experimental notice once a day. With `settings.experimental: disable`, it fails with `experimental command is disabled`. Subcommands under an experimental command are experimental too. The check applies to commands you run directly. A command that runs as a [dependency](/cli/configuration/commands/dependencies) of another command runs without an experimental notice or check.
 
 ## Deprecated Commands
 
@@ -186,6 +186,8 @@ commands:
 $ atmos apply-component vpc -s plat-ue2-dev
 Command "apply-component" is deprecated, use `atmos deploy` instead
 ```
+
+The notice is a warning on standard error, so the command's output stays pipeable. It is also printed when the deprecated command runs as a [dependency](/cli/configuration/commands/dependencies) of another command.
 
 To keep an old name working without a separate command, add it to [`aliases`](#aliases) instead. Aliases do not print a message.
 
