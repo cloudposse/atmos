@@ -10,7 +10,7 @@ related_docs:
 
 # MCP for AI coding assistants
 
-Share the MCP server definitions in `atmos.yaml` with your coding assistant.
+Share the [MCP server definitions](https://atmos.tools/cli/configuration/mcp) in `atmos.yaml` with your coding assistant.
 The public AWS documentation servers work without AWS credentials. For
 account-specific servers, configure the SSO start URL, permission set, and
 account ID in `atmos.yaml`, then run `atmos auth login`.

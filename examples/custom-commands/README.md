@@ -16,7 +16,7 @@ related_docs:
 
 # Custom commands
 
-Define commands in `atmos.yaml` to expose project scripts through the Atmos CLI.
+Define [custom commands](https://atmos.tools/cli/configuration/commands) in `atmos.yaml` to expose project scripts through the Atmos CLI.
 
 ```shell
 atmos init examples/custom-commands

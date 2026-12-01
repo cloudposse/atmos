@@ -17,7 +17,7 @@ related_docs:
 
 # Config profiles
 
-Use the same base configuration locally and in CI. Each directory under
+Use [config profiles](https://atmos.tools/cli/configuration/profiles) to share a base configuration locally and in CI. Each directory under
 `profiles/` contains overrides for the settings in `atmos.yaml`.
 
 ```shell

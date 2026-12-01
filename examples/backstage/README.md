@@ -16,7 +16,8 @@ related_docs:
 # Backstage with Atmos and local Git
 
 Request an S3 bucket from a Backstage form and follow it from pull request to
-service catalog. Gitea hosts the infrastructure repository and runs CI. Floci
+service catalog. Atmos runs Backstage as a [container component](https://atmos.tools/stacks/components/container).
+Gitea hosts the infrastructure repository and runs CI. Floci
 provides a local S3 endpoint. No cloud account or GitHub token is required.
 
 ## Start the portal

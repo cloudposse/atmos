@@ -13,7 +13,7 @@ related_docs:
 
 # Build a Geodesic devcontainer
 
-With Podman running, launch a shell in the example’s custom Geodesic image.
+With Podman running, launch a [devcontainer shell](https://atmos.tools/cli/commands/devcontainer/) in the example’s custom Geodesic image.
 The Dockerfile installs Atmos and the container mounts the project at `/workspace`.
 
 ```shell

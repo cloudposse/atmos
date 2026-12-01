@@ -15,7 +15,7 @@ related_docs:
 
 # Interactive workflows
 
-Run the deployment wizard in a terminal. Choose an environment, confirm the selection,
+Run the deployment [workflow](https://atmos.tools/workflows) in a terminal. Choose an environment, confirm the selection,
 enter deployment notes, and review the summary. Every environment prompts for confirmation.
 
 ```shell

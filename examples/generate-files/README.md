@@ -13,7 +13,7 @@ related_docs:
 
 # Generate Terraform files
 
-The `generate` section in `stacks/catalog/demo.yaml` defines a Terraform component.
+The [`generate` section](https://atmos.tools/stacks/generate) in `stacks/catalog/demo.yaml` defines a Terraform component.
 The `dev` and `prod` stacks supply environment-specific values.
 
 ```shell
