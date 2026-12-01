@@ -21,24 +21,29 @@ func TestLockDoesNotBlockOnFIFO(t *testing.T) {
 	require.NoError(t, syscall.Mkfifo(path, 0o600))
 	lock := New(path)
 
-	done := make(chan error, 2)
-	go func() {
-		_, _, err := lock.TryExclusive()
-		done <- err
-	}()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_, err := lock.Exclusive(ctx)
-		done <- err
-	}()
-	for range 2 {
+	// The two attempts run one after the other: run together, one would see the other's
+	// in-process entry and report contention instead of reaching the lock path.
+	attempts := map[string]func() error{
+		"TryExclusive": func() error {
+			_, _, err := lock.TryExclusive()
+			return err
+		},
+		"Exclusive": func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			_, err := lock.Exclusive(ctx)
+			return err
+		},
+	}
+	for _, name := range []string{"TryExclusive", "Exclusive"} {
+		done := make(chan error, 1)
+		go func() { done <- attempts[name]() }()
 		select {
 		case err := <-done:
-			require.ErrorIs(t, err, ErrAcquire)
-			assert.ErrorIs(t, err, ErrNonRegularLockFile)
+			require.ErrorIs(t, err, ErrAcquire, name)
+			assert.ErrorIs(t, err, ErrNonRegularLockFile, name)
 		case <-time.After(5 * time.Second):
-			t.Fatal("locking a FIFO lock path blocked")
+			t.Fatalf("%s blocked on a FIFO lock path", name)
 		}
 	}
 }
