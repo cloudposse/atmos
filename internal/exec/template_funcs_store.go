@@ -81,6 +81,22 @@ func deferredStoreCacheKey(ac *schema.AtmosConfiguration, info *schema.ConfigAnd
 	return fmt.Sprintf("%x:%x", backendValue.Pointer(), sha256.Sum256(encoded)), true
 }
 
+// identityAwareStoreCacheKey returns the storeFuncSyncMap key for an identity-aware store:
+// the store instance (pointer) and the identity it is currently bound to, so a value read
+// under one identity is never returned under another. It reports false when the store is
+// not pointer-backed or cannot report its bound identity.
+func identityAwareStoreCacheKey(backend store.Store, slug string) (string, bool) {
+	identified, ok := backend.(interface{ IdentityName() string })
+	if !ok {
+		return "", false
+	}
+	backendValue := reflect.ValueOf(backend)
+	if backendValue.Kind() != reflect.Pointer || backendValue.IsNil() {
+		return "", false
+	}
+	return fmt.Sprintf("%x|%s|%s", backendValue.Pointer(), identified.IdentityName(), slug), true
+}
+
 func storeFunc(
 	atmosConfig *schema.AtmosConfiguration,
 	storeName string,
@@ -100,15 +116,21 @@ func storeFunc(
 	if backend == nil {
 		return nil, fmt.Errorf("%w: %s\nstore '%s' not found", errUtils.ErrInvalidTemplateFunc, functionName, storeName)
 	}
-	// Identity-aware stores must resolve within the current binding, never the legacy
-	// process-wide value cache shared with other authenticated invocations.
+	// Identity-aware stores must resolve within the current binding, never a value cached
+	// under another identity. Key their cache entries by the store instance and its bound
+	// identity; stores that cannot report their binding are not cached.
 	_, identityAware := backend.(store.IdentityAwareStore)
+	cacheKey, cacheable := slug, true
+	if identityAware {
+		cacheKey, cacheable = identityAwareStoreCacheKey(backend, slug)
+	}
 
 	// If the result for the component in the stack already exists in the cache, return it
-	existing, found := storeFuncSyncMap.Load(slug)
-	if found && existing != nil && !identityAware {
-		log.Debug("Cache hit for template function", "function", functionName, "result", existing)
-		return existing, nil
+	if cacheable {
+		if existing, found := storeFuncSyncMap.Load(cacheKey); found && existing != nil {
+			log.Debug("Cache hit for template function", "function", functionName, "result", existing)
+			return existing, nil
+		}
 	}
 
 	// Retrieve the value while authentication binding and the complete read share a lock.
@@ -120,9 +142,14 @@ func storeFunc(
 		value = nil
 	}
 
-	// Cache only values that cannot inherit another invocation's identity.
-	if !identityAware {
-		storeFuncSyncMap.Store(slug, value)
+	// Cache an identity-aware value only if the binding did not change during the read
+	// and the read returned a value, so a later call can still retry.
+	if identityAware {
+		afterKey, stillCacheable := identityAwareStoreCacheKey(backend, slug)
+		cacheable = cacheable && stillCacheable && afterKey == cacheKey && value != nil
+	}
+	if cacheable {
+		storeFuncSyncMap.Store(cacheKey, value)
 	}
 
 	log.Debug("Executed template function", "function", functionName, "result", value)
