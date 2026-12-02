@@ -63,10 +63,12 @@ components:
 
 ### Stack-Level and Component-Type-Level Configuration
 
-A stack manifest can also set `auth` at the top level, which applies to every component in the stack, or in a
-component-type section (`terraform`, `helmfile`, `packer`, `ansible`, `kubernetes`, `helm`, `aws/cloudformation`),
-which applies to every component of that type. This lets each stack name its own account identity, for example
-when one `atmos terraform deploy --all` run spans stacks in different AWS accounts:
+A stack manifest can also set `auth` at the top level or in a component-type section. Top-level `auth` is merged
+into every component of the built-in types `terraform`, `helmfile`, `packer`, `ansible`, `kubernetes`, `helm` and
+`aws/cloudformation`; a component-type section (for example `terraform:`) applies to every component of that type.
+`container` and `emulator` components do not inherit stack-level `auth`; set `auth` on those components directly.
+This lets each stack name its own account identity, for example when one `atmos terraform deploy --all` run spans
+stacks in different AWS accounts:
 
 ```yaml
 # stacks/orgs/acme/prod.yaml

@@ -155,3 +155,85 @@ func defaultIdentities(t *testing.T, section map[string]any) []string {
 	sort.Strings(defaults)
 	return defaults
 }
+
+// TestStackAuthDoesNotReachContainerComponents pins the documented scope of stack-level `auth`: it is merged into the
+// built-in component types only. `container` components go through the custom-type pass-through, which merges global
+// vars, settings and env but not `auth`, so they keep only their own `auth` block.
+func TestStackAuthDoesNotReachContainerComponents(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "stacks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "components", "terraform", "vpc"), 0o755))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(`base_path: "."
+components:
+  terraform:
+    base_path: components/terraform
+stacks:
+  base_path: stacks
+  included_paths: ["*"]
+  name_template: "{{ .vars.stage }}"
+auth:
+  identities:
+    org-admin:
+      kind: aws/user
+    local-admin:
+      kind: aws/user
+`), 0o600))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stacks", "dev.yaml"), []byte(`vars:
+  stage: dev
+auth:
+  identities:
+    org-admin:
+      default: true
+components:
+  terraform:
+    vpc:
+      metadata:
+        component: vpc
+  container:
+    db:
+      image: postgres:16
+    cache:
+      image: redis:7
+      auth:
+        identities:
+          local-admin:
+            default: true
+`), 0o600))
+
+	t.Chdir(dir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
+	ClearJsonSchemaCache()
+	t.Cleanup(ClearJsonSchemaCache)
+
+	ac, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	require.NoError(t, ValidateStacks(&ac))
+
+	stacksMap, _, _, err := FindStacksMap(&ac, false)
+	require.NoError(t, err)
+	stackSection, ok := stacksMap["dev"].(map[string]any)
+	require.True(t, ok, "stack 'dev' should be processed")
+	components, ok := stackSection[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "stack should have components")
+
+	// Prerequisite: the built-in type inherits the stack default.
+	terraformComponents, ok := components[cfg.TerraformSectionName].(map[string]any)
+	require.True(t, ok)
+	vpc, ok := terraformComponents["vpc"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []string{"org-admin"}, defaultIdentities(t, vpc))
+
+	containerComponents, ok := components[cfg.ContainerSectionName].(map[string]any)
+	require.True(t, ok, "stack should have container components")
+
+	db, ok := containerComponents["db"].(map[string]any)
+	require.True(t, ok)
+	_, hasAuth := db[cfg.AuthSectionName]
+	assert.False(t, hasAuth, "a container component must not inherit stack-level auth")
+
+	cache, ok := containerComponents["cache"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []string{"local-admin"}, defaultIdentities(t, cache), "a container component keeps its own auth")
+}

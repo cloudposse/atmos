@@ -51,7 +51,10 @@ accounts, where each stack file names its own account identity as the stack defa
   from `knownSchemaGaps` (the map is now empty) and added `ansible_component_manifest` to
   `componentManifestDefs`. `TestSchemaCoversAllSections` now requires both sections to stay modeled.
 - `website/docs/stacks/auth.mdx`: added a "Stack-Level and Component-Type-Level Configuration" section with the
-  issue's example, and a "Default Identity Precedence" heading that states all three levels.
+  issue's example, and a "Default Identity Precedence" heading that states all three levels. The section states
+  the actual scope of stack-level `auth`: it is merged into the seven built-in component types only. `container`
+  and `emulator` components go through the custom-type pass-through, which merges global vars, settings and env
+  but not `auth`, so they use only their own `auth` block. The `component_auth` schema description says the same.
 - `agent-skills/skills/atmos-schemas/`: corrected the outdated `component_auth` snippet and added `ansible` and
   stack-level `auth` to the schema overview.
 
@@ -87,6 +90,9 @@ silently. For example, a non-boolean `default` reports
   (`TestSectionDefaultIdentitySupersedesStackDefault`): the same manifest passes `ValidateStacks`, a section
   default supersedes the stack default (Terraform, Helmfile, Ansible), a component default supersedes the section
   default, and a type without a section default keeps the stack default (Packer).
+  `TestStackAuthDoesNotReachContainerComponents` pins the documented scope: a Terraform component inherits the
+  stack default, a container component without `auth` gets no `auth` section, and a container component keeps
+  its own `auth`.
 - `go test ./pkg/datafetcher/...` passes, including `TestSchemaCoversAllSections` with an empty
   `knownSchemaGaps`.
 - `go test ./pkg/doctor/... ./cmd/stack/... ./pkg/auth/...` and the `internal/exec` validate, stack-processor,
