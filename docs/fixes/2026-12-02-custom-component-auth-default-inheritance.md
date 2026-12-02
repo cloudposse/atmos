@@ -54,7 +54,7 @@ Found while addressing review feedback on #3807.
 - `resolveCustomComponentInheritance` calls it right before the final base/component merge. Because the function
   resolves each base recursively, multi-level chains apply the rule at every level.
 - Identity names are case-insensitive (`resolveGlobalIdentityKey` falls back to a lowercased lookup), so before
-  clearing inherited defaults `alignIdentitySpellings` renames the component's identities to the inherited spelling
+  clearing inherited defaults `auth.AlignIdentitySpellings` renames the component's identities to the inherited spelling
   when they match case-insensitively. Without it, a base `admin: {default: true}` and a component
   `ADMIN: {default: true}` would resolve to `admin: {default: false}` next to `ADMIN: {default: true}`;
   `normalizeComponentIdentityDefaultMarkers` then collapses both onto the canonical key in map-iteration order, so
@@ -68,6 +68,10 @@ Found while addressing review feedback on #3807.
   identity is the default when any variant marks it `default: true`. Each layer therefore carries one spelling per
   identity before inherited defaults are cleared, and normalization never chooses between conflicting markers by map
   order. The component's own variants are collapsed even when no base contributes `auth`.
+- The spelling policy lives in `pkg/auth/identity_spellings.go` (`AlignIdentitySpellings`, with the unexported
+  `collapseIdentityVariants` reusing `combineCanonicalIdentityEntries`), beside `ClearSupersededAuthDefaults` and
+  `MergeComponentAuthConfig`. `internal/exec/stack_processor_custom_auth.go` keeps only the inheritance-ordering
+  adapters `clearSupersededInheritedAuthDefaults` and `alignBaseAuthSpellings`.
 - `pkg/auth/config_helpers.go`: `normalizeComponentIdentityDefaultMarkers`, used by `MergeComponentAuthConfig` for
   every component type, iterated the component's identities in map order and wrote each entry under its canonical
   global name, so a single layer that selected one identity under two spellings with conflicting markers
@@ -97,11 +101,6 @@ Behavior is unchanged when the component declares no default of its own: an inhe
   - `TestCustomComponentCaseVariantDefault_MergeWithGlobalAuth`: runs the resolved auth through
     `auth.MergeComponentAuthConfig` with a global default `operator`; the component's `ADMIN` default must be the one
     that survives. Before the spelling alignment it resolved to `operator` (the component's selection was lost).
-  - `TestAlignIdentitySpellings`: renaming to the inherited spelling, variants collapsing before renaming, exact
-    inherited spellings kept, deterministic inherited spellings, no-op cases returning the input unchanged, and no
-    mutation of the input.
-  - `TestCollapseIdentityVariants`: smallest spelling kept, fields combined in sorted order, default when any
-    variant marks it, no default marker added when none exists, non-map variants, and no-op cases.
   - `TestResolveCustomComponentInheritance_MultipleBasesCaseVariants` (repeated 50 times): the child selects the
     second base's spelling, a later base overrides an earlier one across spellings, and a base with two spellings
     collapses before merging.
@@ -117,11 +116,17 @@ Behavior is unchanged when the component declares no default of its own: an inhe
     combined with a full entry keeps the default. Before the change the conflicting cases failed intermittently.
   - `TestNormalizeComponentIdentityDefaultMarkers_CaseVariants`: the combining rule at the normalization step,
     including field merging, non-map entries, distinct identities, and no input mutation.
-  - `normalizeComponentIdentityDefaultMarkers` and `combineCanonicalIdentityEntries` have 100% statement coverage
-    from the `pkg/auth` tests.
+- New `pkg/auth/identity_spellings_test.go` (moved from `internal/exec` with the implementation):
+  - `TestAlignIdentitySpellings`: renaming to the inherited spelling, variants collapsing before renaming, exact
+    inherited spellings kept, deterministic inherited spellings, no-op cases returning the input unchanged, and no
+    mutation of the input.
+  - `TestCollapseIdentityVariants`: smallest spelling kept, fields combined in sorted order, default when any
+    variant marks it, no default marker added when none exists, non-map variants, and no-op cases.
+- Every function in `pkg/auth/identity_spellings.go`, plus `normalizeComponentIdentityDefaultMarkers` and
+  `combineCanonicalIdentityEntries`, has 100% statement coverage from the `pkg/auth` tests.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
   "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
-- Every function in `internal/exec/stack_processor_custom_auth.go` has 100% statement coverage from these tests.
+- Both adapters in `internal/exec/stack_processor_custom_auth.go` have 100% statement coverage from the `internal/exec` tests.
 - `go test ./internal/exec -run 'Custom|Container|Emulator|Inherit|Auth|StackProcessor|ProcessStack|Describe'` and
   `go test ./pkg/component/... ./pkg/config/... ./pkg/auth/...` pass.
 - `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.
