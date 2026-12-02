@@ -118,4 +118,6 @@ silently. For example, a non-boolean `default` reports
   (`resolveCustomComponentInheritance`, used by `container` and `emulator` components) deep-merges a base's
   `auth` with `m.Merge` and does not run `auth.ClearSupersededAuthDefaults`. A child that declares its own
   `default: true` identity keeps the base's default as well (two defaults), while a Terraform child in the same
-  situation clears the base default. Not changed here; the decision on fixing it or tracking it is pending.
+  situation clears the base default. Fixed separately in
+  [#3809](https://github.com/cloudposse/atmos/pull/3809), which applies `auth.ClearSupersededAuthDefaults` to
+  custom-type inheritance so the documented "exactly one default survives" rule holds for these components too.
