@@ -1,12 +1,10 @@
 package terraform
 
 import (
-	"bytes"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/pkg/ansi"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -56,8 +54,8 @@ This ensures that the changes defined in your Terraform configuration are applie
 			return err
 		}
 
-		// Parse base terraform options.
-		opts, err := ParseTerraformRunOptions(v)
+		// Parse base terraform options with command context for UI flag detection.
+		opts, err := ParseTerraformRunOptions(v, cmd)
 		if err != nil {
 			return err
 		}
@@ -69,20 +67,12 @@ This ensures that the changes defined in your Terraform configuration are applie
 		// When CI mode is enabled, capture terraform deploy stdout for CI hooks
 		// (summary, comments, outputs). The output is tee'd: terminal still
 		// receives it in real time, and the buffer collects a copy.
-		ciMode, _ := cmd.Flags().GetBool("ci")
-		if !ciMode {
-			ciMode = v.GetBool("ci")
-		}
-		if !ciMode {
-			ciMode = ci.IsCI()
-		}
+		ciMode := ci.ModeEnabled(cmd)
 
-		var shellOpts []e.ShellCommandOption
-		var stdoutBuf, stderrBuf bytes.Buffer
-		if ciMode {
-			shellOpts = append(shellOpts, e.WithStdoutCapture(&stdoutBuf))
-			shellOpts = append(shellOpts, e.WithStderrCapture(&stderrBuf))
-		}
+		// The exec-metadata parser receives the resolved component name when it
+		// runs (a path-style argument is only resolved later), so only the stack is
+		// passed here.
+		shellOpts, stdoutBuf, stderrBuf := terraformCaptureShellOpts(v.GetString("stack"))
 
 		err = terraformRunWithOptions(terraformCmd, cmd, args, opts, shellOpts...)
 
@@ -148,4 +138,8 @@ func init() {
 
 	// Attach to parent terraform command.
 	terraformCmd.AddCommand(deployCmd)
+	internal.RegisterCommandMetadata(
+		deployCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/deploy"),
+	)
 }

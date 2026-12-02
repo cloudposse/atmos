@@ -1,6 +1,8 @@
 package flags
 
 import (
+	"os"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -17,6 +19,10 @@ const (
 
 	// PagerFlagName is the flag name for the pager selector.
 	pagerFlagName = "pager"
+
+	// ExplainEnvVar is the environment binding of the global --explain flag. A nested Atmos
+	// process reads it, so a parent started with --explain makes its children explain too.
+	ExplainEnvVar = "ATMOS_EXPLAIN"
 )
 
 // ParseGlobalFlags extracts all global flags from Viper with proper precedence.
@@ -39,12 +45,14 @@ func ParseGlobalFlags(cmd *cobra.Command, v *viper.Viper) global.Flags {
 		// Working directory and path configuration.
 		Chdir:      v.GetString("chdir"),
 		BasePath:   v.GetString("base-path"),
-		Config:     v.GetStringSlice("config"),
-		ConfigPath: v.GetStringSlice("config-path"),
+		Config:     stringSliceFromViperOrEnv(v, "config", "ATMOS_CONFIG"),
+		ConfigPath: stringSliceFromViperOrEnv(v, "config-path", "ATMOS_CONFIG_PATH"),
 
 		// Logging configuration.
+		Explain:   v.GetBool("explain"),
 		LogsLevel: v.GetString("logs-level"),
 		LogsFile:  v.GetString("logs-file"),
+		LogsColor: v.GetBool("logs-color"),
 		NoColor:   v.GetBool("no-color"),
 
 		// Terminal and I/O configuration.
@@ -79,7 +87,10 @@ func ParseGlobalFlags(cmd *cobra.Command, v *viper.Viper) global.Flags {
 
 		// System configuration.
 		RedirectStderr: v.GetString("redirect-stderr"),
+		Links:          v.GetString("links"),
 		Version:        v.GetBool("version"),
+		Docs:           v.GetString("docs"),
+		Example:        v.GetBool("example"),
 
 		// Settings overrides.
 		SettingsListMergeStrategy: v.GetString("settings-list-merge-strategy"),
@@ -87,6 +98,24 @@ func ParseGlobalFlags(cmd *cobra.Command, v *viper.Viper) global.Flags {
 		// Edition pin.
 		Edition: v.GetString("edition"),
 	}
+}
+
+// stringSliceFromViperOrEnv reads a StringSlice flag from Viper, correcting for Viper's
+// comma-splitting quirk (see cfg.FixViperEnvStringSliceQuirk) when the value came from one of
+// the given environment variables rather than the CLI flag itself. CLI-flag-sourced values are
+// already parsed correctly by pflag/Cobra and must not be re-split.
+//
+// This is currently scoped to "config"/"config-path" (cloudposse/atmos#2867/#2868); other
+// StringSlice+EnvVar flags (e.g. "skill"/ATMOS_SKILL) share the same latent Viper quirk but are
+// deliberately left as a known follow-up rather than fixed here.
+func stringSliceFromViperOrEnv(v *viper.Viper, key string, envVars ...string) []string {
+	values := v.GetStringSlice(key)
+	for _, envVar := range envVars {
+		if _, ok := os.LookupEnv(envVar); ok {
+			return cfg.FixViperEnvStringSliceQuirk(values)
+		}
+	}
+	return values
 }
 
 func lookupCommandFlag(cmd *cobra.Command, name string) (*pflag.Flag, bool) {
@@ -192,8 +221,8 @@ func parseCastFlag(cmd *cobra.Command, v *viper.Viper) string {
 	if changed {
 		return flag.Value.String()
 	}
-	if v.IsSet(cfg.CastFlagName) {
-		return v.GetString(cfg.CastFlagName)
+	if v.IsSet(cfg.CastFlagViperKey) {
+		return v.GetString(cfg.CastFlagViperKey)
 	}
 	return ""
 }
@@ -292,6 +321,8 @@ func registerWorkingDirectoryFlags(registry *FlagRegistry) {
 func registerLoggingFlags(registry *FlagRegistry) {
 	defer perf.Track(nil, "flags.registerLoggingFlags")()
 
+	registry.Register(&BoolFlag{Name: "explain", Default: false, Description: "Explain policy decisions on stderr without changing execution", EnvVars: []string{ExplainEnvVar}})
+
 	registry.Register(&StringFlag{
 		Name:        "logs-level",
 		Shorthand:   "",
@@ -306,6 +337,13 @@ func registerLoggingFlags(registry *FlagRegistry) {
 		Default:     "/dev/stderr",
 		Description: "File to write logs to",
 		EnvVars:     []string{"ATMOS_LOGS_FILE"},
+	})
+
+	registry.Register(&BoolFlag{
+		Name:        "logs-color",
+		Default:     true,
+		Description: "Enable log color when available",
+		EnvVars:     []string{"ATMOS_LOGS_COLOR"},
 	})
 
 	registry.Register(&BoolFlag{
@@ -350,6 +388,23 @@ func registerAuthenticationFlags(registry *FlagRegistry) {
 		NoOptDefVal:             cfg.CastFlagAutoValue,
 		NoOptDefValNoSpaceValue: true,
 		EnvVars:                 []string{cfg.CastEnvVarName},
+	})
+
+	// Profile flag with NoOptDefVal for interactive selection, mirroring identity above.
+	// This registration is what preprocessNoOptDefValFlags (cmd/root.go) uses to rewrite
+	// ambiguous space-separated syntax ("--profile name" -> "--profile=name") before Cobra
+	// parses args. Without it, once the real --profile flag (registered separately by
+	// GlobalOptionsBuilder in global_builder.go) has NoOptDefVal set, "--profile name" would
+	// become ambiguous to pflag: the bare flag would consume the sentinel and "name" would be
+	// left as a stray positional argument. See preprocessNoOptDefValFlags in flag_parser.go for
+	// the pflag #134/#321, cobra #1962 background on why this preprocessing step exists at all.
+	registry.Register(&StringSliceFlag{
+		Name:        "profile",
+		Shorthand:   "",
+		Default:     []string{},
+		Description: "Activate configuration profiles (comma-separated or repeated flag)",
+		EnvVars:     []string{"ATMOS_PROFILE"},
+		NoOptDefVal: cfg.ProfileFlagSelectValue,
 	})
 }
 
@@ -432,6 +487,14 @@ func registerTerminalFlags(registry *FlagRegistry) {
 		Default:     "",
 		Description: "Redirect stderr to file",
 		EnvVars:     []string{"ATMOS_REDIRECT_STDERR"},
+	})
+
+	registry.Register(&StringFlag{
+		Name:        "links",
+		Shorthand:   "",
+		Default:     "",
+		Description: "How long URLs (such as sign-in links) are shown: auto, osc8, clipboard, or raw",
+		EnvVars:     []string{"ATMOS_TERMINAL_LINKS"},
 	})
 }
 

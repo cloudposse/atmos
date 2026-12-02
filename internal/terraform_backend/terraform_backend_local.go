@@ -9,8 +9,10 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	componentpath "github.com/cloudposse/atmos/pkg/component"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	provSource "github.com/cloudposse/atmos/pkg/provisioner/source"
 	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -33,6 +35,10 @@ func ReadTerraformBackendLocal(
 
 	workspace := GetTerraformWorkspace(componentSections)
 	componentPath := resolveLocalBackendComponentPath(atmosConfig, componentSections)
+	componentPath, err := resolveSourceLocalBackendPath(atmosConfig, componentSections, componentPath)
+	if err != nil {
+		return nil, err
+	}
 
 	var tfStateFilePath string
 	if backendPath := configuredLocalBackendPath(componentSections); backendPath != "" {
@@ -67,6 +73,20 @@ func ReadTerraformBackendLocal(
 	}
 
 	return content, nil
+}
+
+// resolveSourceLocalBackendPath shares source target and nested-module placement with execution.
+func resolveSourceLocalBackendPath(config *schema.AtmosConfiguration, sections *map[string]any, fallback string) (string, error) {
+	if !provSource.HasSource(*sections) || !provWorkdir.IsWorkdirEnabled(*sections) {
+		return fallback, nil
+	}
+	target, err := provSource.ResolveTarget(config, "terraform", getAtmosComponentInstanceFromSections(sections), *sections)
+	if err != nil {
+		return "", err
+	}
+	metadata, _ := (*sections)["metadata"].(map[string]any)
+	subpath, _ := metadata["component"].(string)
+	return componentpath.ResolveWorkdirSubpath(subpath, target.Dir)
 }
 
 func configuredLocalBackendPath(sections *map[string]any) string {
@@ -115,39 +135,24 @@ func resolveLocalBackendComponentPath(
 		}
 	}
 	// Workdir-enabled component: derive the canonical path using the same
-	// formula the provisioner uses. Absolutize for CWD-independence (mirrors
-	// config.go:extractComponentPath lines 176-180).
+	// formula the provisioner uses.
 	if provWorkdir.IsWorkdirEnabled(*sections) {
 		stack := getAtmosStackFromSections(sections)
 		component := getAtmosComponentInstanceFromSections(sections)
 		if stack != "" && component != "" {
-			workdirPath := provWorkdir.BuildPath(
+			// BuildPath itself now rejects a derived path that escapes BasePath (component
+			// and stack names both come from user-controlled YAML; a value containing ../
+			// sequences could otherwise escape BasePath via filepath.Join's implicit
+			// Clean()), so fall through to the static path below on that error rather than
+			// surfacing it here.
+			workdirPath, err := provWorkdir.BuildPath(
 				atmosConfig.BasePath, "terraform", component, stack, *sections,
 			)
-			if !filepath.IsAbs(workdirPath) {
-				if abs, absErr := filepath.Abs(workdirPath); absErr == nil {
-					workdirPath = abs
-				}
+			if err == nil {
+				return workdirPath
 			}
-			// Containment guard: reject derived paths that escape the project directory.
-			// atmos_component and atmos_stack come from user-controlled YAML; a value
-			// containing ../ sequences (e.g. "../../../../etc/evil") could otherwise
-			// escape BasePath via filepath.Join resolution.
-			// Note: symlinks are not resolved — same best-effort scope as the fast path above.
-			absBase, errBase := filepath.Abs(atmosConfig.BasePath)
-			if errBase == nil {
-				sep := string(filepath.Separator)
-				if strings.HasPrefix(workdirPath, absBase+sep) || workdirPath == absBase {
-					return workdirPath
-				}
-				log.Debug("Derived workdir path escapes project directory; falling through to static path",
-					"derived_path", workdirPath, "base_path", atmosConfig.BasePath)
-			} else {
-				// Cannot absolutize BasePath for containment check; fall through to the
-				// static path rather than returning an unverified derived path.
-				log.Debug("Could not absolutize BasePath; falling through to static path",
-					"derived_path", workdirPath, "base_path", atmosConfig.BasePath)
-			}
+			log.Debug("Derived workdir path escapes project directory; falling through to static path",
+				"base_path", atmosConfig.BasePath, "error", err)
 		}
 	}
 	// Default: static components/terraform/<component> path.

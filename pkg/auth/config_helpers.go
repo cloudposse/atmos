@@ -7,12 +7,15 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/merge"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// CopyGlobalAuthConfig creates a deep copy of global auth config.
-// Copies all fields: providers, identities, logs, keyring, and identity case map.
+// CopyGlobalAuthConfig creates an independent copy of global auth configuration.
+// Mutable integration and console settings are cloned so component-level merges
+// cannot mutate the caller's global configuration.
 func CopyGlobalAuthConfig(globalAuth *schema.AuthConfig) *schema.AuthConfig {
 	if globalAuth == nil {
 		return &schema.AuthConfig{}
@@ -48,6 +51,21 @@ func CopyGlobalAuthConfig(globalAuth *schema.AuthConfig) *schema.AuthConfig {
 		}
 	}
 
+	if globalAuth.Console != nil {
+		config.Console = &schema.AuthConsoleConfig{}
+		if globalAuth.Console.Isolated != nil {
+			isolated := *globalAuth.Console.Isolated
+			config.Console.Isolated = &isolated
+		}
+	}
+
+	if globalAuth.Integrations != nil {
+		config.Integrations = make(map[string]schema.Integration, len(globalAuth.Integrations))
+		for name, integration := range globalAuth.Integrations {
+			config.Integrations[name] = copyIntegration(integration)
+		}
+	}
+
 	if globalAuth.IdentityCaseMap != nil {
 		config.IdentityCaseMap = make(map[string]string, len(globalAuth.IdentityCaseMap))
 		for k, v := range globalAuth.IdentityCaseMap {
@@ -56,6 +74,46 @@ func CopyGlobalAuthConfig(globalAuth *schema.AuthConfig) *schema.AuthConfig {
 	}
 
 	return config
+}
+
+// copyIntegration clones an integration and all of its mutable nested configuration.
+func copyIntegration(integration schema.Integration) schema.Integration {
+	result := schema.Integration{Kind: integration.Kind}
+
+	if integration.Via != nil {
+		via := *integration.Via
+		result.Via = &via
+	}
+
+	if integration.Spec != nil {
+		spec := *integration.Spec
+		if integration.Spec.AutoProvision != nil {
+			autoProvision := *integration.Spec.AutoProvision
+			spec.AutoProvision = &autoProvision
+		}
+		if integration.Spec.Registry != nil {
+			registry := *integration.Spec.Registry
+			spec.Registry = &registry
+		}
+		if integration.Spec.Cluster != nil {
+			cluster := *integration.Spec.Cluster
+			if integration.Spec.Cluster.Kubeconfig != nil {
+				kubeconfig := *integration.Spec.Cluster.Kubeconfig
+				cluster.Kubeconfig = &kubeconfig
+			}
+			spec.Cluster = &cluster
+		}
+		if integration.Spec.Repos != nil {
+			spec.Repos = append([]string(nil), integration.Spec.Repos...)
+		}
+		if integration.Spec.RevokeOnExit != nil {
+			revokeOnExit := *integration.Spec.RevokeOnExit
+			spec.RevokeOnExit = &revokeOnExit
+		}
+		result.Spec = &spec
+	}
+
+	return result
 }
 
 // AuthConfigToMap converts AuthConfig struct to map[string]any for deep merging.
@@ -125,6 +183,14 @@ func MergeComponentAuthConfig(
 	var finalAuthConfig schema.AuthConfig
 	if err := mapstructure.Decode(mergedMap, &finalAuthConfig); err != nil {
 		return nil, fmt.Errorf("%w: auth config map to struct: %w", errUtils.ErrDecode, err)
+	}
+
+	// RealmSource is runtime metadata with no serialized field, so it is lost in the map round
+	// trip. Restore it so credential stores can tell an explicit realm from the auto-derived one.
+	// A realm the component itself sets is explicit.
+	finalAuthConfig.RealmSource = workingGlobalAuth.RealmSource
+	if v, ok := normalizedComponentAuth["realm"].(string); ok && v != "" {
+		finalAuthConfig.RealmSource = realm.SourceConfig
 	}
 
 	// Rebuild IdentityCaseMap to include both global and component identities.
@@ -335,4 +401,65 @@ func clearExistingIdentityDefaults(authConfig *schema.AuthConfig) {
 			authConfig.Identities[name] = identity
 		}
 	}
+}
+
+// Raw auth-layer keys shared by the default-identity helpers.
+const (
+	authLayerIdentitiesKey = "identities"
+	authLayerDefaultKey    = "default"
+)
+
+// ClearSupersededAuthDefaults applies "more specific wins" to `default: true`
+// identity markers across raw auth layers ordered from least to most specific
+// (for example stack-level, base component, component, overrides). When a layer
+// marks an identity as default, every less specific layer's `default: true`
+// markers are replaced with `default: false`, so a single default survives the
+// deep merge instead of both silently surviving and leaving the choice ambiguous.
+//
+// Layers are never mutated: layers that need changes are returned as copies, and
+// the others are returned as-is. A layer's own markers are never cleared by itself.
+func ClearSupersededAuthDefaults(layers []map[string]any) []map[string]any {
+	defer perf.Track(nil, "auth.ClearSupersededAuthDefaults")()
+
+	result := make([]map[string]any, len(layers))
+	copy(result, layers)
+	// Walk from the most specific layer down, remembering whether a more specific layer declares a default.
+	superseded := false
+	for i := len(layers) - 1; i >= 0; i-- {
+		if superseded {
+			result[i] = withoutDefaultMarkers(layers[i])
+		}
+		if componentAuthHasDefault(layers[i]) {
+			superseded = true
+		}
+	}
+	return result
+}
+
+// withoutDefaultMarkers returns a copy of an auth layer whose `default: true` identity markers are false.
+func withoutDefaultMarkers(layer map[string]any) map[string]any {
+	identities, ok := layer[authLayerIdentitiesKey].(map[string]any)
+	if !ok || !componentAuthHasDefault(layer) {
+		return layer
+	}
+	clearedIdentities := make(map[string]any, len(identities))
+	for name, raw := range identities {
+		clearedIdentities[name] = raw
+		entry, isMap := raw.(map[string]any)
+		if !isMap || entry[authLayerDefaultKey] != true {
+			continue
+		}
+		cleared := make(map[string]any, len(entry))
+		for key, value := range entry {
+			cleared[key] = value
+		}
+		cleared[authLayerDefaultKey] = false
+		clearedIdentities[name] = cleared
+	}
+	cleared := make(map[string]any, len(layer))
+	for key, value := range layer {
+		cleared[key] = value
+	}
+	cleared[authLayerIdentitiesKey] = clearedIdentities
+	return cleared
 }

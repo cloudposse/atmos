@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
@@ -51,9 +52,15 @@ var prohibitedEnvVarPrefixes = []string{
 // 3. Component's env section.
 func (s *defaultEnvironmentSetup) SetupEnvironment(config *ComponentConfig, authContext *schema.AuthContext) (map[string]string, error) {
 	defer perf.Track(nil, "output.defaultEnvironmentSetup.SetupEnvironment")()
+	return setupOutputEnvironment(config, authContext, true)
+}
 
-	// Get all environment variables from parent process (excluding prohibited vars).
-	environMap := envpkg.EnvironToMapFiltered(prohibitedEnvVars, prohibitedEnvVarPrefixes)
+// setupOutputEnvironment keeps Terraform runner filtering separate from plugin evaluation.
+func setupOutputEnvironment(config *ComponentConfig, authContext *schema.AuthContext, runner bool) (map[string]string, error) {
+	environMap := evaluationBaseEnvironment(config.BaseEnvironment)
+	if runner {
+		environMap = outputBaseEnvironment(config.BaseEnvironment)
+	}
 
 	// Add auth-based environment variables if authContext is provided.
 	if authContext != nil && authContext.AWS != nil {
@@ -79,15 +86,11 @@ func (s *defaultEnvironmentSetup) SetupEnvironment(config *ComponentConfig, auth
 		}
 	}
 
-	// Add/override environment variables from the component's env section.
-	if len(config.Env) > 0 {
-		log.Debug(
-			"Adding environment variables from component",
-			"source", "env section",
-			"count", len(config.Env),
-		)
-		for k, v := range config.Env {
-			environMap[k] = fmt.Sprintf("%v", v)
+	if runner {
+		mergeOutputComponentEnvironment(environMap, config.Env)
+	} else {
+		for key, value := range config.Env {
+			environMap[key] = fmt.Sprint(value)
 		}
 	}
 
@@ -95,9 +98,11 @@ func (s *defaultEnvironmentSetup) SetupEnvironment(config *ComponentConfig, auth
 	// vars as TF_VAR_* so the internal `terraform init` (run while resolving
 	// !terraform.output) can satisfy init-time variable dependencies — e.g. a
 	// module whose `version`/`source` is bound to var.foo. The main terraform
-	// path passes -var-file on init for this; the output executor runs init via
-	// the terraform-exec library, which cannot pass a var-file to init, so vars
-	// are forwarded through the environment instead. See issue #1412.
+	// path passes -var-file on init for this; terraform-exec cannot pass a var-file
+	// to init, so vars are forwarded through the environment instead. Note that
+	// terraform-exec also refuses TF_VAR_* in SetEnv (issue #3231), so the executor
+	// hands these entries to the init subprocess only (see withVarsInit) and strips
+	// them from the environment given to the terraform-exec runner. See issue #1412.
 	if config.PassVars && len(config.Vars) > 0 {
 		addTerraformVarsToEnv(environMap, config.Vars)
 	}
@@ -107,6 +112,19 @@ func (s *defaultEnvironmentSetup) SetupEnvironment(config *ComponentConfig, auth
 		"count", len(environMap),
 	)
 	return environMap, nil
+}
+
+func evaluationBaseEnvironment(base []string) map[string]string {
+	if base == nil {
+		base = os.Environ()
+	}
+	environment := make(map[string]string, len(base))
+	for _, entry := range base {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			environment[key] = value
+		}
+	}
+	return environment
 }
 
 // configurePluginCache applies the shared provider-cache policy to an internal
@@ -180,4 +198,47 @@ func encodeTerraformVarValue(value any) string {
 		return fmt.Sprintf("%v", value)
 	}
 	return string(encoded)
+}
+
+// outputBaseEnvironment preserves an explicit empty environment and filters runner-owned settings.
+func outputBaseEnvironment(base []string) map[string]string {
+	if base == nil {
+		return envpkg.EnvironToMapFiltered(prohibitedEnvVars, prohibitedEnvVarPrefixes)
+	}
+	environment := make(map[string]string)
+	for _, entry := range base {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			environment[key] = value
+		}
+	}
+	for _, key := range prohibitedEnvVars {
+		delete(environment, key)
+	}
+	for key := range environment {
+		for _, prefix := range prohibitedEnvVarPrefixes {
+			if strings.HasPrefix(key, prefix) {
+				delete(environment, key)
+			}
+		}
+	}
+	return environment
+}
+
+// mergeOutputComponentEnvironment preserves component overrides while excluding CLI arguments.
+func mergeOutputComponentEnvironment(environMap map[string]string, environment map[string]any) {
+	// Add/override environment variables from the component's env section.
+	if len(environment) > 0 {
+		log.Debug(
+			"Adding environment variables from component",
+			"source", "env section",
+			"count", len(environment),
+		)
+		for k, v := range environment {
+			// Terraform-exec owns CLI arguments for its internal output command.
+			if k == "TF_CLI_ARGS" || strings.HasPrefix(k, "TF_CLI_ARGS_") {
+				continue
+			}
+			environMap[k] = fmt.Sprintf("%v", v)
+		}
+	}
 }

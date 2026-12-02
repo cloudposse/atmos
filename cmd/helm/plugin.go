@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -59,6 +60,10 @@ func init() {
 
 	pluginCmd.AddCommand(listCmd)
 	pluginCmd.AddCommand(installCmd)
+	internal.RegisterCommandMetadata(
+		pluginCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/helm/plugin"),
+	)
 	helmCmd.AddCommand(pluginCmd)
 }
 
@@ -69,7 +74,7 @@ func runPluginList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	installed, err := newHelmPluginLister(helmBin).ListInstalled(context.Background())
+	installed, err := newHelmPluginLister(helmBin).ListInstalled(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -115,7 +120,7 @@ func runPluginInstall(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if _, err := ensureHelmPluginsForComponent(context.Background(), helmBin, specs); err != nil {
+	if _, err := ensureHelmPluginsForComponent(cmd.Context(), helmBin, specs); err != nil {
 		return err
 	}
 	ui.Success("Helm plugins are installed")

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -17,13 +18,55 @@ type Func func() error
 // Executor handles the retry logic.
 type Executor struct {
 	config schema.RetryConfig
+	clock  Clock
+}
+
+// Clock supplies retry time and waits; tests can advance time without sleeping.
+type Clock interface {
+	Now() time.Time
+	After(time.Duration) <-chan time.Time
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time                         { return time.Now() }
+func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// Option configures a retry executor.
+type Option func(*Executor)
+
+// WithClock replaces the retry clock. Implementations must support concurrent use.
+func WithClock(clock Clock) Option {
+	return func(e *Executor) {
+		if clock != nil {
+			e.clock = clock
+		}
+	}
 }
 
 // New creates a new retry executor with the given config.
-func New(config schema.RetryConfig) *Executor {
-	return &Executor{
-		config: config,
+//
+//nolint:gocritic // Preserve the existing value-based configuration API.
+func New(config schema.RetryConfig, opts ...Option) *Executor {
+	// An empty policy has the same meaning as an omitted policy. A partially
+	// configured policy still supports unlimited attempts when its limit is omitted.
+	if emptyConfig(&config) {
+		config = DefaultConfig()
 	}
+	e := &Executor{
+		config: config,
+		clock:  wallClock{},
+	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
+}
+
+func emptyConfig(config *schema.RetryConfig) bool {
+	return config.MaxAttempts == nil && config.BackoffStrategy == "" &&
+		config.InitialDelay == nil && config.MaxDelay == nil && config.RandomJitter == nil &&
+		config.Multiplier == nil && config.MaxElapsedTime == nil && len(config.Conditions) == 0
 }
 
 // Execute runs the function with retry logic.
@@ -118,7 +161,7 @@ func validateJitter(val *float64) error {
 // ExecuteWithPredicate runs the function with retry logic, using the predicate to determine
 // if an error should trigger a retry.
 func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetry func(error) bool) error {
-	startTime := time.Now()
+	startTime := e.clock.Now()
 
 	// Determine effective max attempts (nil = unlimited, use MaxInt)
 	maxAttempts := math.MaxInt
@@ -127,8 +170,11 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 	}
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Check if we've exceeded max elapsed time (only if MaxElapsedTime is set)
-		if e.config.MaxElapsedTime != nil && time.Since(startTime) > *e.config.MaxElapsedTime {
+		if e.config.MaxElapsedTime != nil && e.clock.Now().Sub(startTime) > *e.config.MaxElapsedTime {
 			return MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}
 		}
 
@@ -148,17 +194,37 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 		}
 
 		// Calculate delay for next attempt
-		delay := e.calculateDelay(attempt)
+		delay, delayErr := e.nextDelay(attempt, startTime, err)
+		if delayErr != nil {
+			return delayErr
+		}
 
-		// Wait for the calculated delay or until context is cancelled
+		// Start the timer before announcing backoff so observers can synchronize cancellation.
+		wait := e.clock.After(delay)
+		log.Debug("Entering retry backoff", "attempt", attempt, "delay", delay)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("context cancelled during retry: %w", ctx.Err())
-		case <-time.After(delay):
+		case <-wait:
 			// Continue to next attempt
 		}
 	}
 	return UnexpectedError
+}
+
+// nextDelay applies a server cooldown after the configured cap and jitter.
+// Refuse to retry early when that minimum cannot fit the remaining budget.
+func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.Duration, error) {
+	delay := e.calculateDelay(attempt)
+	var retryAfter interface{ RetryAfter() time.Duration }
+	if !errors.As(err, &retryAfter) {
+		return delay, nil
+	}
+	delay = max(delay, retryAfter.RetryAfter())
+	if e.config.MaxElapsedTime != nil && delay >= *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
+		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
+	}
+	return delay, nil
 }
 
 const jitterFlipChance = 0.5

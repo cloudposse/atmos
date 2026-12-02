@@ -201,6 +201,15 @@ func (f *BoolFlag) GetNoOptDefValConsumesNextArg() bool {
 	return false
 }
 
+// IsBool reports that this flag is boolean. It satisfies the optional
+// preprocess.BoolFlagInfo interface so "--flag true|false" can be rewritten to
+// "--flag=true|false" before Cobra parses the arguments.
+func (f *BoolFlag) IsBool() bool {
+	defer perf.Track(nil, "flags.BoolFlag.IsBool")()
+
+	return true
+}
+
 // GetEnvVars implements Flag.
 func (f *BoolFlag) GetEnvVars() []string {
 	defer perf.Track(nil, "flags.BoolFlag.GetEnvVars")()
@@ -297,13 +306,24 @@ func (f *IntFlag) GetCompletionFunc() func(*cobra.Command, []string, string) ([]
 //
 //	--config file1.yaml,file2.yaml
 type StringSliceFlag struct {
-	Name           string
-	Shorthand      string
-	Default        []string
-	Description    string
-	Required       bool
-	EnvVars        []string // Environment variables to bind.
-	CompletionFunc func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
+	Name                    string
+	Shorthand               string
+	Default                 []string
+	Description             string
+	Required                bool
+	NoOptDefVal             string // Value when flag used without argument (sentinel pattern, e.g. --profile picker).
+	NoOptDefValNoSpaceValue bool
+	EnvVars                 []string // Environment variables to bind.
+	ValidValues             []string // Valid values for each element of this flag (enforced during validation).
+	CompletionFunc          func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
+}
+
+// StringArrayFlag represents a repeatable string flag whose individual values
+// must remain untouched. Unlike StringSliceFlag, values containing commas are
+// not split by pflag. This is required by consumers such as Helm's --set,
+// where commas are part of the flag grammar.
+type StringArrayFlag struct {
+	StringSliceFlag
 }
 
 // GetName implements Flag.
@@ -345,14 +365,14 @@ func (f *StringSliceFlag) IsRequired() bool {
 func (f *StringSliceFlag) GetNoOptDefVal() string {
 	defer perf.Track(nil, "flags.StringSliceFlag.GetNoOptDefVal")()
 
-	return "" // StringSlice flags don't use NoOptDefVal.
+	return f.NoOptDefVal
 }
 
 // GetNoOptDefValConsumesNextArg implements Flag.
 func (f *StringSliceFlag) GetNoOptDefValConsumesNextArg() bool {
 	defer perf.Track(nil, "flags.StringSliceFlag.GetNoOptDefValConsumesNextArg")()
 
-	return false
+	return !f.NoOptDefValNoSpaceValue
 }
 
 // GetEnvVars implements Flag.
@@ -360,6 +380,14 @@ func (f *StringSliceFlag) GetEnvVars() []string {
 	defer perf.Track(nil, "flags.StringSliceFlag.GetEnvVars")()
 
 	return f.EnvVars
+}
+
+// GetValidValues returns the list of valid values for each element of this flag.
+// Returns nil if no validation is needed.
+func (f *StringSliceFlag) GetValidValues() []string {
+	defer perf.Track(nil, "flags.StringSliceFlag.GetValidValues")()
+
+	return f.ValidValues
 }
 
 // GetCompletionFunc implements Flag.

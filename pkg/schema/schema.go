@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/cloudposse/atmos/pkg/config/casemap"
 	"github.com/cloudposse/atmos/pkg/profiler"
@@ -15,6 +17,16 @@ import (
 )
 
 type AtmosSectionMapType = map[string]any
+
+// DeferredEvaluationContext holds invocation-local evaluated values, independently
+// of the authentication implementation. The resolver identifies the invocation.
+type DeferredEvaluationContext struct {
+	Manager        any
+	Values         sync.Map
+	StoreValues    sync.Map
+	StoreFlights   singleflight.Group
+	TargetSections sync.Map
+}
 
 // DescribeSettings contains settings for the describe command output.
 type DescribeSettings struct {
@@ -100,6 +112,27 @@ type ConfigMetadata struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
+	// ComponentConfigurations belongs to this invocation and is never serialized.
+	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
+	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.
+	ComponentProviderOptions map[string]map[string]ComponentProviderOption `yaml:"-" json:"-" mapstructure:"-"`
+
+	Scaffold *ScaffoldConfiguration `yaml:"scaffold,omitempty" json:"scaffold,omitempty" mapstructure:"scaffold"`
+	// ScaffoldConfigLoaded distinguishes an empty effective catalog from a
+	// configuration constructed by a caller that still needs catalog discovery.
+	ScaffoldConfigLoaded bool          `yaml:"-" json:"-" mapstructure:"-"`
+	Plugins              PluginsConfig `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
+	// PreserveStackLiterals is set only on a stack loader copy, including its nested includes.
+	PreserveStackLiterals bool `yaml:"-" json:"-" mapstructure:"-"`
+	// DeferStackIncludes preserves include expressions during static inspection without reading their sources.
+	DeferStackIncludes bool `yaml:"-" json:"-" mapstructure:"-"`
+	// AuthManager carries the same invocation-local manager passed by the caller.
+	// Like ConfigAndStacksInfo.AuthManager, any avoids the auth/schema import cycle.
+	AuthManager any `yaml:"-" json:"-" mapstructure:"-"`
+	// DeferredEvaluation is owned by pkg/stack/deferred, not the authentication resolver.
+	DeferredEvaluation *DeferredEvaluationContext `yaml:"-" json:"-" mapstructure:"-"`
+	// ListEvaluationPaths carries the fields consumed by this list invocation.
+	ListEvaluationPaths           [][]string         `yaml:"-" json:"-" mapstructure:"-"`
 	BasePath                      string             `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
 	BasePathSource                string             `yaml:"-" json:"-" mapstructure:"-"`                                       // "runtime" if from env var/CLI/provider, "" if from config file.
 	Edition                       string             `yaml:"edition,omitempty" json:"edition,omitempty" mapstructure:"edition"` // Date anchor ("YYYY", "YYYY-MM", or "YYYY-MM-DD") that pins defaults to how they stood on that date.
@@ -132,6 +165,10 @@ type AtmosConfiguration struct {
 	AnsibleDirAbsolutePath        string             `yaml:"ansibleDirAbsolutePath,omitempty" json:"ansibleDirAbsolutePath,omitempty" mapstructure:"ansibleDirAbsolutePath"`
 	KubernetesDirAbsolutePath     string             `yaml:"kubernetesDirAbsolutePath,omitempty" json:"kubernetesDirAbsolutePath,omitempty" mapstructure:"kubernetesDirAbsolutePath"`
 	HelmDirAbsolutePath           string             `yaml:"helmDirAbsolutePath,omitempty" json:"helmDirAbsolutePath,omitempty" mapstructure:"helmDirAbsolutePath"`
+	ContainerDirAbsolutePath      string             `yaml:"containerDirAbsolutePath,omitempty" json:"containerDirAbsolutePath,omitempty" mapstructure:"containerDirAbsolutePath"`
+	CloudFormationDirAbsolutePath string             `yaml:"cloudFormationDirAbsolutePath,omitempty" json:"cloudFormationDirAbsolutePath,omitempty" mapstructure:"cloudFormationDirAbsolutePath"`
+	VendorDirAbsolutePath         string             `yaml:"vendorDirAbsolutePath,omitempty" json:"vendorDirAbsolutePath,omitempty" mapstructure:"vendorDirAbsolutePath"`
+	WorkflowsDirAbsolutePath      string             `yaml:"workflowsDirAbsolutePath,omitempty" json:"workflowsDirAbsolutePath,omitempty" mapstructure:"workflowsDirAbsolutePath"`
 	StackConfigFilesRelativePaths []string           `yaml:"stackConfigFilesRelativePaths,omitempty" json:"stackConfigFilesRelativePaths,omitempty" mapstructure:"stackConfigFilesRelativePaths"`
 	StackConfigFilesAbsolutePaths []string           `yaml:"stackConfigFilesAbsolutePaths,omitempty" json:"stackConfigFilesAbsolutePaths,omitempty" mapstructure:"stackConfigFilesAbsolutePaths"`
 	StackType                     string             `yaml:"stackType,omitempty" json:"StackType,omitempty" mapstructure:"stackType"`
@@ -145,22 +182,40 @@ type AtmosConfiguration struct {
 	// SecretsAuth carries the auth-context resolver and effective default identity for cloud-KMS
 	// SOPS providers (sops/aws-kms, sops/gcp-kms, sops/azure-kv). It is transient (never serialized)
 	// and populated alongside the store auth resolver in the `atmos secret` and terraform code paths.
-	SecretsAuth     *store.SecretsAuthContext `yaml:"-" json:"-" mapstructure:"-"`
-	CliConfigPath   string                    `yaml:"cli_config_path" json:"cli_config_path,omitempty" mapstructure:"cli_config_path"`
-	Import          []string                  `yaml:"import" json:"import" mapstructure:"import"`
-	Docs            Docs                      `yaml:"docs,omitempty" json:"docs,omitempty" mapstructure:"docs"`
-	Auth            AuthConfig                `yaml:"auth,omitempty" json:"auth,omitempty" mapstructure:"auth"`
-	Container       ContainerConfig           `yaml:"container,omitempty" json:"container,omitempty" mapstructure:"container"`
-	Compositions    map[string]Composition    `yaml:"compositions,omitempty" json:"compositions,omitempty" mapstructure:"compositions"`
-	Env             map[string]string         `yaml:"env,omitempty" json:"env,omitempty" mapstructure:"-"` // mapstructure:"-" avoids collision with Command.Env []CommandEnv.
-	CaseMaps        *casemap.CaseMaps         `yaml:"-" json:"-" mapstructure:"-"`                         // Stores original case for YAML map keys (Viper lowercases them).
-	Profiler        profiler.Config           `yaml:"profiler,omitempty" json:"profiler,omitempty" mapstructure:"profiler"`
-	TrackProvenance bool                      `yaml:"track_provenance,omitempty" json:"track_provenance,omitempty" mapstructure:"track_provenance"`
-	Toolchain       Toolchain                 `yaml:"toolchain,omitempty" json:"toolchain,omitempty" mapstructure:"toolchain"`
-	Git             GitConfig                 `yaml:"git,omitempty" json:"git,omitempty" mapstructure:"git"`
-	Devcontainer    map[string]any            `yaml:"devcontainer,omitempty" json:"devcontainer,omitempty" mapstructure:"devcontainer"`
-	Profiles        ProfilesConfig            `yaml:"profiles,omitempty" json:"profiles,omitempty" mapstructure:"profiles"`
-	Metadata        ConfigMetadata            `yaml:"metadata,omitempty" json:"metadata,omitempty" mapstructure:"metadata"`
+	SecretsAuth   *store.SecretsAuthContext `yaml:"-" json:"-" mapstructure:"-"`
+	CliConfigPath string                    `yaml:"cli_config_path" json:"cli_config_path,omitempty" mapstructure:"cli_config_path"`
+	// BasePathConfigDir is the directory of the --config/--config-path source that declared
+	// (or, absent any declaration, the first source that contributed) base_path, used to resolve
+	// a relative (dot-prefixed or empty) base_path correctly when multiple --config files or
+	// --config-path directories are given. CliConfigPath itself becomes a ";"-joined multi-directory
+	// string in that case, which is not a valid single directory to join a relative path against.
+	// Transient, populated during LoadConfig, never serialized.
+	BasePathConfigDir string `yaml:"-" json:"-" mapstructure:"-"`
+	// ProfilesBasePathConfigDir is the directory of the --config file that declared
+	// profiles.base_path, used to resolve a relative profiles.base_path correctly when multiple
+	// --config files are given (cloudposse/atmos#2867: previously always resolved against the
+	// FIRST --config file's directory regardless of which file actually declared it). Transient,
+	// populated during LoadConfig, never serialized.
+	ProfilesBasePathConfigDir string `yaml:"-" json:"-" mapstructure:"-"`
+	// ActiveProfiles lists the profiles LoadConfig applied (--profile, ATMOS_PROFILE, or
+	// profiles.default), exactly as typed, without duplicates, in activation order. Transient,
+	// populated during LoadConfig, never serialized.
+	ActiveProfiles  []string               `yaml:"-" json:"-" mapstructure:"-"`
+	Import          ConfigImports          `yaml:"import" json:"import" mapstructure:"import"`
+	Docs            Docs                   `yaml:"docs,omitempty" json:"docs,omitempty" mapstructure:"docs"`
+	Auth            AuthConfig             `yaml:"auth,omitempty" json:"auth,omitempty" mapstructure:"auth"`
+	Container       ContainerConfig        `yaml:"container,omitempty" json:"container,omitempty" mapstructure:"container"`
+	Compositions    map[string]Composition `yaml:"compositions,omitempty" json:"compositions,omitempty" mapstructure:"compositions"`
+	Env             map[string]string      `yaml:"env,omitempty" json:"env,omitempty" mapstructure:"-"` // mapstructure:"-" avoids collision with Command.Env []CommandEnv.
+	CaseMaps        *casemap.CaseMaps      `yaml:"-" json:"-" mapstructure:"-"`                         // Stores original case for YAML map keys (Viper lowercases them).
+	Profiler        profiler.Config        `yaml:"profiler,omitempty" json:"profiler,omitempty" mapstructure:"profiler"`
+	TrackProvenance bool                   `yaml:"track_provenance,omitempty" json:"track_provenance,omitempty" mapstructure:"track_provenance"`
+	Toolchain       Toolchain              `yaml:"toolchain,omitempty" json:"toolchain,omitempty" mapstructure:"toolchain"`
+	Git             GitConfig              `yaml:"git,omitempty" json:"git,omitempty" mapstructure:"git"`
+	Init            InitConfig             `yaml:"init,omitempty" json:"init,omitempty" mapstructure:"init"`
+	Devcontainer    map[string]any         `yaml:"devcontainer,omitempty" json:"devcontainer,omitempty" mapstructure:"devcontainer"`
+	Profiles        ProfilesConfig         `yaml:"profiles,omitempty" json:"profiles,omitempty" mapstructure:"profiles"`
+	Metadata        ConfigMetadata         `yaml:"metadata,omitempty" json:"metadata,omitempty" mapstructure:"metadata"`
 	// List holds command-specific list configurations (list.components, list.instances, list.stacks).
 	List TopLevelListConfig `yaml:"list,omitempty" json:"list,omitempty" mapstructure:"list"`
 	CI   CIConfig           `yaml:"ci,omitempty" json:"ci,omitempty" mapstructure:"ci"`
@@ -172,11 +227,21 @@ type AtmosConfiguration struct {
 	MCP MCPSettings `yaml:"mcp,omitempty" json:"mcp,omitempty" mapstructure:"mcp"`
 	// LSP settings.
 	LSP LSPSettings `yaml:"lsp,omitempty" json:"lsp,omitempty" mapstructure:"lsp"`
+	// Artifacts configures artifact repositories and signature verification policy.
+	Artifacts ArtifactConfig `yaml:"artifacts,omitempty" json:"artifacts,omitempty" mapstructure:"artifacts"`
 }
 
 // CastConfig configures Atmos cast recording behavior.
 type CastConfig struct {
 	Recording *CastRecordingConfig `yaml:"recording,omitempty" json:"recording,omitempty" mapstructure:"recording"`
+	Session   *CastSessionConfig   `yaml:"session,omitempty" json:"session,omitempty" mapstructure:"session"`
+}
+
+// CastSessionConfig configures defaults for session-mode cast recordings.
+type CastSessionConfig struct {
+	// ShellInit is the default shell initialization for session-mode casts: "clean" (default),
+	// "user", or a path to an rc file. A cast step's own shell_init field takes precedence.
+	ShellInit string `yaml:"shell_init,omitempty" json:"shell_init,omitempty" mapstructure:"shell_init"`
 }
 
 // CastRecordingConfig configures automatic cast recording options.
@@ -220,6 +285,17 @@ func (m *AtmosConfiguration) SetSchemaRegistry(key string, registry SchemaRegist
 		m.Schemas = make(map[string]any)
 	}
 	m.Schemas[key] = registry
+}
+
+// SetResourcePath stores a ResourcePath under the given key, lazily initializing the
+// Schemas map when it is nil. Like SetSchemaRegistry, it exists so flag and environment
+// variable overrides of the `jsonschema`, `opa` and `cue` base paths do not panic with
+// "assignment to entry in nil map" when the loaded `atmos.yaml` has no `schemas:` section.
+func (m *AtmosConfiguration) SetResourcePath(key string, resourcePath ResourcePath) {
+	if m.Schemas == nil {
+		m.Schemas = make(map[string]any)
+	}
+	m.Schemas[key] = resourcePath
 }
 
 func (m *AtmosConfiguration) GetResourcePath(key string) ResourcePath {
@@ -384,10 +460,18 @@ type Toolchain struct {
 	LockFile        string                    `yaml:"lock_file,omitempty" json:"lock_file,omitempty" mapstructure:"lock_file"`
 	UseToolVersions bool                      `yaml:"use_tool_versions" json:"use_tool_versions" mapstructure:"use_tool_versions"`
 	UseLockFile     bool                      `yaml:"use_lock_file" json:"use_lock_file" mapstructure:"use_lock_file"`
+	FrozenLockFile  bool                      `yaml:"frozen_lock_file" json:"frozen_lock_file" mapstructure:"frozen_lock_file"`
 	Verification    *ToolchainVerification    `yaml:"verification,omitempty" json:"verification,omitempty" mapstructure:"verification"`
 	Registries      []ToolchainRegistry       `yaml:"registries,omitempty" json:"registries,omitempty" mapstructure:"registries"`
 	Aliases         map[string]string         `yaml:"aliases,omitempty" json:"aliases,omitempty" mapstructure:"aliases"`
 	Proxies         map[string]ToolchainProxy `yaml:"proxies,omitempty" json:"proxies,omitempty" mapstructure:"proxies"`
+	// Install controls which tools Atmos installs automatically when a command, workflow,
+	// hook, or component run needs them: `never` installs nothing, `declared` installs only
+	// explicit `dependencies.tools` (and, for workflows, every `.tool-versions` tool), `auto`
+	// (default since 2026-10-09; a project pinned to an earlier edition gets `declared`
+	// restored) also installs a component's own executable when `.tool-versions` pins it, and
+	// `always` installs every `.tool-versions` tool for every run.
+	Install ToolchainInstall `yaml:"install,omitempty" json:"install,omitempty" mapstructure:"install" jsonschema:"enum=,enum=never,enum=declared,enum=auto,enum=always"`
 }
 
 // ToolchainProxy exposes a toolchain binary under a command name. The tool is
@@ -430,6 +514,17 @@ type Terminal struct {
 	Mask               MaskSettings       `yaml:"mask,omitempty" json:"mask,omitempty" mapstructure:"mask"`
 	Theme              string             `yaml:"theme,omitempty" json:"theme,omitempty" mapstructure:"theme"`
 	Help               HelpSettings       `yaml:"help,omitempty" json:"help,omitempty" mapstructure:"help"`
+	// Links selects how a URL the user opens by hand (such as an AWS sign-in
+	// link too long for a dialog box) is delivered: `auto` (default) uses a
+	// clickable OSC 8 hyperlink when the terminal is known to support one and
+	// the raw URL otherwise, `osc8` always uses the hyperlink, `clipboard`
+	// copies the URL to the clipboard, and `raw` always prints the full URL.
+	// Overridden by ATMOS_TERMINAL_LINKS and --links. In `auto` mode,
+	// FORCE_HYPERLINK=1 or FORCE_HYPERLINK=0 overrides terminal detection.
+	// When stderr is not a terminal (piped, redirected, or in CI), every mode,
+	// including `osc8` and `clipboard`, prints the raw URL. On a terminal, a
+	// `clipboard` copy can still fail; Atmos then prints the raw URL as well.
+	Links string `yaml:"links,omitempty" json:"links,omitempty" mapstructure:"links" jsonschema:"enum=,enum=auto,enum=osc8,enum=clipboard,enum=raw"`
 }
 
 // HelpSettings controls how `--help` output is rendered.
@@ -497,11 +592,12 @@ type AtmosYAMLSettings struct {
 }
 
 type AtmosSettings struct {
+	Functions         FunctionSettings  `yaml:"functions,omitempty" json:"functions,omitempty" mapstructure:"functions"`
 	ListMergeStrategy string            `yaml:"list_merge_strategy" json:"list_merge_strategy" mapstructure:"list_merge_strategy"`
 	Terminal          Terminal          `yaml:"terminal,omitempty" json:"terminal,omitempty" mapstructure:"terminal"`
 	YAML              AtmosYAMLSettings `yaml:"yaml,omitempty" json:"yaml,omitempty" mapstructure:"yaml"`
 	// Experimental controls how experimental features are handled.
-	// Values: "silence" (no output), "disable" (disabled), "warn" (default), "error" (exit).
+	// Values: "silence" (no output), "disable" (disabled), "warn", "warn-daily" (default, once per feature every 24 hours), "error" (exit).
 	Experimental string `yaml:"experimental" json:"experimental" mapstructure:"experimental"`
 	// Deprecated: this was moved to top-level Atmos config
 	Docs                 Docs             `yaml:"docs,omitempty" json:"docs,omitempty" mapstructure:"docs" jsonschema_extras:"deprecated=true,x-atmos-replacement=docs"`
@@ -524,6 +620,8 @@ type AtmosSettings struct {
 	Telemetry TelemetrySettings `yaml:"telemetry,omitempty" json:"telemetry,omitempty" mapstructure:"telemetry"`
 	// Provision contains global defaults for provisioning.
 	Provision ProvisionSettings `yaml:"provision,omitempty" json:"provision,omitempty" mapstructure:"provision"`
+	// Metrics controls local command-execution resource-usage display.
+	Metrics MetricsSettings `yaml:"metrics,omitempty" json:"metrics,omitempty" mapstructure:"metrics"`
 }
 
 // TelemetrySettings contains configuration for telemetry collection.
@@ -535,8 +633,12 @@ type TelemetrySettings struct {
 }
 
 // ProvisionSettings contains global defaults for provisioning.
+//
+// A global default for workdir provisioning is NOT configured here. It belongs in the stack
+// configuration under the toolchain section (`terraform.provision`, `helmfile.provision`, etc.),
+// consistent with global `vars`, `metadata`, and `secrets`. Component-level `provision` values
+// override that stack-level default. See #3197.
 type ProvisionSettings struct {
-	Workdir ProvisionWorkdirSettings `yaml:"workdir,omitempty" json:"workdir,omitempty" mapstructure:"workdir"`
 	// Default is the name of the target used by apply/deploy when no --target is given.
 	Default string `yaml:"default,omitempty" json:"default,omitempty" mapstructure:"default"`
 	// Targets maps target names to delivery destinations for rendered artifacts.
@@ -549,6 +651,8 @@ type ProvisionSettings struct {
 type ProvisionTarget struct {
 	// Kind selects the target provisioner (e.g. "git", "kubernetes").
 	Kind string `yaml:"kind" json:"kind" mapstructure:"kind"`
+	// Packaging names the aws/s3 target used to package a CloudFormation deployment template.
+	Packaging string `yaml:"packaging,omitempty" json:"packaging,omitempty" mapstructure:"packaging"`
 	// Repository references a top-level git.repositories.<name> (git kind).
 	Repository string `yaml:"repository,omitempty" json:"repository,omitempty" mapstructure:"repository"`
 	// Path is the destination path inside the deployment repository (git kind, supports templates).
@@ -557,8 +661,27 @@ type ProvisionTarget struct {
 	Auth ProvisionTargetAuth `yaml:"auth,omitempty" json:"auth,omitempty" mapstructure:"auth"`
 	// Commit controls the commit message and signing for the delivery (git kind).
 	Commit ProvisionTargetCommit `yaml:"commit,omitempty" json:"commit,omitempty" mapstructure:"commit"`
-	// PullRequest configures pull-request publishing (git kind; not yet supported by the cli provider).
+	// PullRequest publishes the delivery on a feature branch and opens/updates a pull request (git kind).
 	PullRequest ProvisionTargetPullRequest `yaml:"pull_request,omitempty" json:"pull_request,omitempty" mapstructure:"pull_request"`
+	// Bucket is the destination S3 bucket for packaged template/asset uploads (aws/s3 kind).
+	Bucket string `yaml:"bucket,omitempty" json:"bucket,omitempty" mapstructure:"bucket"`
+	// Prefix is the destination key prefix within Bucket (aws/s3 kind).
+	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty" mapstructure:"prefix"`
+	// Region is the bucket's region (aws/s3 kind). Required: it builds the
+	// https:// TemplateURL CreateChangeSet needs for a packaged template, and
+	// unlike the CloudFormation client's own region resolution there is no
+	// reliable way to recover it after the S3 upload has already happened.
+	Region string `yaml:"region,omitempty" json:"region,omitempty" mapstructure:"region"`
+	// Accounts are the target AWS account IDs for stack instances (aws/stackset kind, self-managed permissions).
+	Accounts []string `yaml:"accounts,omitempty" json:"accounts,omitempty" mapstructure:"accounts"`
+	// Regions are the target AWS regions for stack instances (aws/stackset kind).
+	Regions []string `yaml:"regions,omitempty" json:"regions,omitempty" mapstructure:"regions"`
+	// PermissionModel is "SELF_MANAGED" (default) or "SERVICE_MANAGED" (aws/stackset kind).
+	PermissionModel string `yaml:"permission_model,omitempty" json:"permission_model,omitempty" mapstructure:"permission_model"`
+	// AdministrationRoleArn is the IAM role CloudFormation assumes to create/manage the StackSet (aws/stackset kind, self-managed permissions).
+	AdministrationRoleArn string `yaml:"administration_role_arn,omitempty" json:"administration_role_arn,omitempty" mapstructure:"administration_role_arn"`
+	// ExecutionRoleName is the IAM role name CloudFormation assumes in each target account (aws/stackset kind, self-managed permissions).
+	ExecutionRoleName string `yaml:"execution_role_name,omitempty" json:"execution_role_name,omitempty" mapstructure:"execution_role_name"`
 }
 
 // ProvisionTargetAuth selects the Atmos Auth identity for a delivery.
@@ -575,18 +698,25 @@ type ProvisionTargetCommit struct {
 }
 
 // ProvisionTargetPullRequest configures pull-request publishing for a git delivery.
+// The base is the repository's branch (else the remote default branch) and the forge
+// (GitHub or Azure DevOps) is detected from the repository URI.
 type ProvisionTargetPullRequest struct {
-	// Enabled requests pull-request publishing (not yet supported by the cli provider).
+	// Enabled commits to a head branch and opens/updates a pull request instead of pushing to the base branch.
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-}
-
-// ProvisionWorkdirSettings contains default settings for workdir provisioning.
-type ProvisionWorkdirSettings struct {
-	// Enabled sets the default enabled state for workdir provisioning.
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	// TTL is the default time-to-live for workdirs (e.g., "7d", "24h", "weekly").
-	// Workdirs not accessed within this duration can be cleaned up.
-	TTL string `yaml:"ttl,omitempty" json:"ttl,omitempty" mapstructure:"ttl"`
+	// Branch is the head branch name. Default: atmos/<target>/<stack>/<component>.
+	Branch string `yaml:"branch,omitempty" json:"branch,omitempty" mapstructure:"branch"`
+	// Title is the pull request title (supports templates).
+	Title string `yaml:"title,omitempty" json:"title,omitempty" mapstructure:"title"`
+	// Body is the pull request markdown body (supports templates).
+	Body string `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`
+	// Labels are applied to the pull request.
+	Labels []string `yaml:"labels,omitempty" json:"labels,omitempty" mapstructure:"labels"`
+	// Draft opens the pull request as a draft.
+	Draft bool `yaml:"draft,omitempty" json:"draft,omitempty" mapstructure:"draft"`
+	// Reviewers are requested on the pull request.
+	Reviewers []string `yaml:"reviewers,omitempty" json:"reviewers,omitempty" mapstructure:"reviewers"`
+	// Assignees are assigned to the pull request (not supported by Azure DevOps).
+	Assignees []string `yaml:"assignees,omitempty" json:"assignees,omitempty" mapstructure:"assignees"`
 }
 
 type Docs struct {
@@ -624,9 +754,10 @@ type TemplatesSettingsGomplateDatasource struct {
 }
 
 type TemplatesSettingsGomplate struct {
-	Enabled     bool                                           `yaml:"enabled" json:"enabled" mapstructure:"enabled"`
-	Timeout     int                                            `yaml:"timeout" json:"timeout" mapstructure:"timeout"`
-	Datasources map[string]TemplatesSettingsGomplateDatasource `yaml:"datasources" json:"datasources" mapstructure:"datasources"`
+	Enabled      bool                                           `yaml:"enabled" json:"enabled" mapstructure:"enabled"`
+	Experimental *bool                                          `yaml:"experimental,omitempty" json:"experimental,omitempty" mapstructure:"experimental,omitempty"`
+	Timeout      int                                            `yaml:"timeout" json:"timeout" mapstructure:"timeout"`
+	Datasources  map[string]TemplatesSettingsGomplateDatasource `yaml:"datasources" json:"datasources" mapstructure:"datasources"`
 }
 
 // SourceSettings holds global source configuration defaults for JIT-vendored components.
@@ -638,11 +769,14 @@ type SourceSettings struct {
 }
 
 type Terraform struct {
+	// ConfigurationProviders contains opt-in configuration formats such as Terragrunt.
+	ConfigurationProviders map[string]ComponentConfiguration `yaml:",inline" json:"-" mapstructure:",remain"`
+
 	BasePath                string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
 	ApplyAutoApprove        bool   `yaml:"apply_auto_approve" json:"apply_auto_approve" mapstructure:"apply_auto_approve"`
 	AppendUserAgent         string `yaml:"append_user_agent" json:"append_user_agent" mapstructure:"append_user_agent"`
 	DeployRunInit           bool   `yaml:"deploy_run_init" json:"deploy_run_init" mapstructure:"deploy_run_init"`
-	InitRunReconfigure      bool   `yaml:"init_run_reconfigure" json:"init_run_reconfigure" mapstructure:"init_run_reconfigure"`
+	InitRunReconfigure      bool   `yaml:"init_run_reconfigure" json:"init_run_reconfigure" mapstructure:"init_run_reconfigure" jsonschema_extras:"deprecated=true,x-atmos-replacement=components.terraform.init.reconfigure (false maps to never; true maps to auto)"`
 	AutoGenerateBackendFile bool   `yaml:"auto_generate_backend_file" json:"auto_generate_backend_file" mapstructure:"auto_generate_backend_file"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
 	// (e.g., .tf, .json, .yaml) during Terraform operations when set to true.
@@ -652,7 +786,12 @@ type Terraform struct {
 	Command           string        `yaml:"command" json:"command" mapstructure:"command"`
 	Shell             ShellConfig   `yaml:"shell" json:"shell" mapstructure:"shell"`
 	Init              TerraformInit `yaml:"init" json:"init" mapstructure:"init"`
-	Plan              TerraformPlan `yaml:"plan" json:"plan" mapstructure:"plan"`
+	// Mocks configures how `--use-mocks` resolves Terraform state/output lookups against a
+	// component's literal `mocks` map.
+	Mocks TerraformMocks `yaml:"mocks,omitempty" json:"mocks,omitempty" mapstructure:"mocks"`
+	Plan  TerraformPlan  `yaml:"plan" json:"plan" mapstructure:"plan"`
+	// PlanDiff configures exclusions shared by plan-diff and deployment plan verification.
+	PlanDiff TerraformPlanDiff `yaml:"plan_diff,omitempty" json:"plan_diff,omitempty" mapstructure:"plan_diff"`
 	// Lint configures the built-in `atmos terraform lint` command.
 	// A configured config path is used when a component does not provide its own
 	// .tflint.hcl file.
@@ -664,7 +803,8 @@ type Terraform struct {
 	PluginCache bool `yaml:"plugin_cache" json:"plugin_cache" mapstructure:"plugin_cache"`
 	// PluginCacheDir is an optional custom path for the plugin cache.
 	// If empty and PluginCache is true, uses XDG cache: ~/.cache/atmos/terraform/plugins.
-	PluginCacheDir string `yaml:"plugin_cache_dir,omitempty" json:"plugin_cache_dir,omitempty" mapstructure:"plugin_cache_dir"`
+	PluginCacheDir string      `yaml:"plugin_cache_dir,omitempty" json:"plugin_cache_dir,omitempty" mapstructure:"plugin_cache_dir"`
+	UI             TerraformUI `yaml:"ui" json:"ui" mapstructure:"ui"`
 	// AutoProvisionWorkdirForOutputs controls whether Atmos automatically provisions
 	// JIT working directories before running terraform output.
 	// When true (default), output fetching transparently provisions the workdir
@@ -689,6 +829,62 @@ type Terraform struct {
 	// `providers lock` that keeps .terraform.lock.hcl complete across platforms.
 	// Empty defaults to the current host platform.
 	Platforms []string `yaml:"platforms,omitempty" json:"platforms,omitempty" mapstructure:"platforms"`
+	// Flags holds fleet-wide default values for terraform CLI execution flags
+	// (e.g. -lock-timeout, -parallelism). Overridable per stack via the
+	// root-level `terraform: flags:` block, and per component via a
+	// component's own `flags:` block. An explicit CLI-typed compat flag
+	// (e.g. `-lock-timeout=5m` typed on the command line) always wins.
+	Flags TerraformFlags `yaml:"flags,omitempty" json:"flags,omitempty" mapstructure:"flags"`
+}
+
+// TerraformFlags holds default values for terraform CLI execution flags
+// (lock/concurrency/output tuning). Settable globally under
+// components.terraform.flags in atmos.yaml, per stack under a root-level
+// terraform.flags block, and per component under a component's flags block
+// (field-level override, highest-precedence layer below an explicit
+// CLI-typed compat flag).
+//
+// Lock and Refresh are *bool (not bool) because terraform's own default for
+// both is true — a plain bool can't distinguish "not configured" from
+// "explicitly set to false" and would silently inject -lock=false /
+// -refresh=false for everyone who never touched the setting. Parallelism is
+// *int for the same reason (terraform's default is 10, not 0).
+// CompactWarnings' terraform default is already false, so a plain bool is
+// unambiguous.
+type TerraformFlags struct {
+	// LockTimeout is the default value for terraform's -lock-timeout flag
+	// (e.g. "30s", "5m"). Empty means unset — terraform's own 0s default
+	// applies. Validated with time.ParseDuration at injection time.
+	LockTimeout string `yaml:"lock_timeout,omitempty" json:"lock_timeout,omitempty" mapstructure:"lock_timeout"`
+	// Lock is the default value for terraform's -lock flag. nil means unset.
+	Lock *bool `yaml:"lock,omitempty" json:"lock,omitempty" mapstructure:"lock"`
+	// Parallelism is the default value for terraform's -parallelism flag. nil means unset.
+	Parallelism *int `yaml:"parallelism,omitempty" json:"parallelism,omitempty" mapstructure:"parallelism"`
+	// Refresh is the default value for terraform's -refresh flag. nil means unset.
+	// Not applied to `apply <planfile>` — terraform rejects -refresh when
+	// applying a saved plan.
+	Refresh *bool `yaml:"refresh,omitempty" json:"refresh,omitempty" mapstructure:"refresh"`
+	// CompactWarnings is the default value for terraform's -compact-warnings flag.
+	CompactWarnings bool `yaml:"compact_warnings,omitempty" json:"compact_warnings,omitempty" mapstructure:"compact_warnings"`
+}
+
+// TerraformUI contains streaming UI configuration.
+type TerraformUI struct {
+	// Enabled enables the streaming TUI mode for plan/apply/destroy/init/refresh commands.
+	// When enabled, terraform output is streamed in real-time with a progress display.
+	Enabled bool `yaml:"enabled" json:"enabled" mapstructure:"enabled"`
+
+	// Compact controls line padding between resource branches.
+	// true (default) = no blank lines, false = add blank lines for readability.
+	Compact *bool `yaml:"compact" json:"compact" mapstructure:"compact"`
+
+	// ShowAttributeBar controls the vertical "quote" line for attribute content.
+	// true = show ┃ bar alongside attributes, false (default) = clean indentation only.
+	ShowAttributeBar *bool `yaml:"show_attribute_bar" json:"show_attribute_bar" mapstructure:"show_attribute_bar"`
+
+	// MaxLines controls collapsing large JSON values in attribute rendering.
+	// 0 (default) = show all lines like Terraform, >0 = collapse after N lines.
+	MaxLines int `yaml:"max_lines" json:"max_lines" mapstructure:"max_lines" jsonschema:"minimum=0"`
 }
 
 // TerraformLint configures TFLint for Terraform components. Config may be an
@@ -777,8 +973,213 @@ type TerraformCI struct {
 	ExitCodes map[int]bool `yaml:"exit_codes,omitempty" json:"exit_codes,omitempty" mapstructure:"exit_codes"`
 }
 
+// TerraformInit configures the `terraform init` that Atmos runs before other
+// terraform subcommands (and while resolving !terraform.output).
 type TerraformInit struct {
 	PassVars bool `yaml:"pass_vars" json:"pass_vars" mapstructure:"pass_vars"`
+	// Mode controls whether Atmos runs `terraform init` before a subcommand:
+	// `auto` (default since 2026-09-12; a project pinned to an earlier edition gets `always`
+	// restored) skips it when the init fingerprint recorded after the last successful init is
+	// unchanged, `always` runs it on every invocation, and `never` never runs it (the same as
+	// `--skip-init`).
+	Mode TerraformInitMode `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode"`
+	// Reconfigure controls when `-reconfigure` is added to `terraform init`:
+	// `auto` (default) adds it only when the backend configuration changed since
+	// the last init, `always` adds it on every init, and `never` never adds it.
+	// Takes precedence over the deprecated `init_run_reconfigure`. Unlike Mode/Upgrade, this
+	// default is NOT edition-pin-protected (see EffectiveInitReconfigure's doc comment): its
+	// legacy-boolean fallback makes the standard journal mechanism unsafe to apply here.
+	Reconfigure TerraformInitReconfigure `yaml:"reconfigure,omitempty" json:"reconfigure,omitempty" mapstructure:"reconfigure"`
+	// Upgrade controls when `-upgrade` is added to `terraform init`: `auto` (default since
+	// 2026-09-12; a project pinned to an earlier edition gets `never` restored) adds it only
+	// when terraform/tofu reports that an upgrade is required, `always` adds it on every init,
+	// and `never` never adds it.
+	Upgrade TerraformInitUpgrade `yaml:"upgrade,omitempty" json:"upgrade,omitempty" mapstructure:"upgrade"`
+}
+
+// TerraformMocks configures component mock resolution for `--use-mocks`.
+type TerraformMocks struct {
+	// Mode controls how `--use-mocks` resolves a lookup: `fallback` (default since 2026-10-01;
+	// a project pinned to an earlier edition gets `always` restored) uses the real value when
+	// it exists and the component mock only when the state is not provisioned or the output is
+	// missing, and `always` resolves every lookup from the mocks without reading real state.
+	Mode TerraformMocksMode `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode" jsonschema:"enum=,enum=fallback,enum=always"`
+}
+
+// TerraformMocksMode controls how component mocks are resolved when `--use-mocks` is set.
+type TerraformMocksMode string
+
+const (
+	// TerraformMocksModeFallback uses real state when it exists and mocks only on a recoverable miss.
+	TerraformMocksModeFallback TerraformMocksMode = "fallback"
+	// TerraformMocksModeAlways resolves every lookup from mocks and never reads real state.
+	TerraformMocksModeAlways TerraformMocksMode = "always"
+)
+
+// IsValid reports whether the mode is empty (unset) or one of the known values.
+func (m TerraformMocksMode) IsValid() bool {
+	switch m {
+	case "", TerraformMocksModeFallback, TerraformMocksModeAlways:
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveMocksMode returns the configured mocks mode, defaulting to fallback when unset.
+//
+// For any config loaded through LoadConfig, "unset" is resolved by Viper's defaults layer
+// (pkg/config/load.go's setDefaultConfiguration sets "fallback") before this method ever sees
+// it, with a project pinned to an edition before 2026-10-01 getting "always" restored instead
+// (see pkg/edition/journal.go). The literal "fallback" below only matters for a Terraform
+// struct built directly in Go, bypassing config loading entirely.
+func (t *Terraform) EffectiveMocksMode() TerraformMocksMode {
+	if t.Mocks.Mode == "" {
+		return TerraformMocksModeFallback
+	}
+	return t.Mocks.Mode
+}
+
+// TerraformInitMode controls whether Atmos runs `terraform init` before a subcommand.
+type TerraformInitMode string
+
+const (
+	// TerraformInitModeAuto runs init only when the recorded init fingerprint is stale or missing.
+	TerraformInitModeAuto TerraformInitMode = "auto"
+	// TerraformInitModeAlways runs init before every subcommand.
+	TerraformInitModeAlways TerraformInitMode = "always"
+	// TerraformInitModeNever never runs init implicitly.
+	TerraformInitModeNever TerraformInitMode = "never"
+)
+
+// IsValid reports whether the mode is empty (unset) or one of the known values.
+func (m TerraformInitMode) IsValid() bool {
+	switch m {
+	case "", TerraformInitModeAuto, TerraformInitModeAlways, TerraformInitModeNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// TerraformInitReconfigure controls when `-reconfigure` is passed to `terraform init`.
+type TerraformInitReconfigure string
+
+const (
+	// TerraformInitReconfigureAuto adds -reconfigure only when the backend configuration changed.
+	TerraformInitReconfigureAuto TerraformInitReconfigure = "auto"
+	// TerraformInitReconfigureAlways adds -reconfigure to every init.
+	TerraformInitReconfigureAlways TerraformInitReconfigure = "always"
+	// TerraformInitReconfigureNever never adds -reconfigure.
+	TerraformInitReconfigureNever TerraformInitReconfigure = "never"
+)
+
+// IsValid reports whether the value is empty (unset) or one of the known values.
+func (r TerraformInitReconfigure) IsValid() bool {
+	switch r {
+	case "", TerraformInitReconfigureAuto, TerraformInitReconfigureAlways, TerraformInitReconfigureNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// TerraformInitUpgrade controls when `-upgrade` is passed to `terraform init`.
+type TerraformInitUpgrade string
+
+const (
+	// TerraformInitUpgradeAuto adds -upgrade only when terraform/tofu reports it is required.
+	TerraformInitUpgradeAuto TerraformInitUpgrade = "auto"
+	// TerraformInitUpgradeAlways adds -upgrade to every init.
+	TerraformInitUpgradeAlways TerraformInitUpgrade = "always"
+	// TerraformInitUpgradeNever never adds -upgrade.
+	TerraformInitUpgradeNever TerraformInitUpgrade = "never"
+)
+
+// IsValid reports whether the value is empty (unset) or one of the known values.
+func (u TerraformInitUpgrade) IsValid() bool {
+	switch u {
+	case "", TerraformInitUpgradeAuto, TerraformInitUpgradeAlways, TerraformInitUpgradeNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveInitMode returns the configured init mode, defaulting to auto when unset.
+//
+// For any config loaded through LoadConfig, "unset" is resolved by Viper's defaults layer
+// (pkg/config/load.go's setDefaultConfiguration sets "auto") before this method ever sees it,
+// with a project pinned to an edition before 2026-09-12 getting "always" restored instead --
+// byte-for-byte the unconditional-init behavior Atmos always had before this key existed (see
+// pkg/edition/journal.go and docs/prd/editions.md's Roadmap). The literal "auto" fallback below
+// only matters for a Terraform struct built directly in Go, bypassing config loading entirely.
+func (t *Terraform) EffectiveInitMode() TerraformInitMode {
+	if t.Init.Mode == "" {
+		return TerraformInitModeAuto
+	}
+	return t.Init.Mode
+}
+
+// EffectiveInitReconfigure resolves the reconfigure policy: an explicit
+// `init.reconfigure` wins; otherwise the deprecated `init_run_reconfigure: false`
+// maps to never, and anything else (including the legacy default true) maps to auto.
+//
+// Unlike EffectiveInitMode/EffectiveInitUpgrade, this default is deliberately NOT given a Viper
+// SetDefault in pkg/config/load.go, nor a literal default in pkg/config/default.go's
+// defaultCliConfig (used only when no atmos.yaml is found at all), so it stays
+// edition-pin-unaware: t.Init.Reconfigure must remain genuinely empty ("") when the user hasn't
+// set it explicitly, or this method's legacy fallback below (deprecated init_run_reconfigure)
+// would never run, silently breaking init_run_reconfigure: false's "never" mapping for any
+// project that set it. The
+// init_run_reconfigure: true -> auto reinterpretation this creates for anyone who never
+// migrates is a real, undocumented-by-editions default-behavior change -- it's the
+// KindBehavior gap tracked in docs/prd/editions.md's Roadmap (reinterpreting what an existing
+// stored value means, not changing a default the journal can overlay), not something this
+// method can route around given the legacy field it must keep honoring.
+func (t *Terraform) EffectiveInitReconfigure() TerraformInitReconfigure {
+	if t.Init.Reconfigure != "" {
+		return t.Init.Reconfigure
+	}
+	if !t.InitRunReconfigure {
+		return TerraformInitReconfigureNever
+	}
+	return TerraformInitReconfigureAuto
+}
+
+// OverrideInitRunReconfigure applies the deprecated boolean `init_run_reconfigure` from a source
+// that outranks configuration -- the ATMOS_COMPONENTS_TERRAFORM_INIT_RUN_RECONFIGURE environment
+// variable or the --init-run-reconfigure flag (CLI > ENV > config). It records the legacy field and
+// also sets the effective policy (false maps to never, true to auto, the same mapping as
+// EffectiveInitReconfigure) so the override beats an explicit `init.reconfigure` from configuration.
+//
+// Callers must apply the newer init.reconfigure env var / flag AFTER this one at the same
+// precedence level so the newer, explicit setting wins when both are given.
+func (t *Terraform) OverrideInitRunReconfigure(value bool) {
+	t.InitRunReconfigure = value
+	if value {
+		t.Init.Reconfigure = TerraformInitReconfigureAuto
+		return
+	}
+	t.Init.Reconfigure = TerraformInitReconfigureNever
+}
+
+// EffectiveInitUpgrade returns the configured upgrade policy, defaulting to auto when unset.
+//
+// For any config loaded through LoadConfig, "unset" is resolved by Viper's defaults layer
+// (pkg/config/load.go's setDefaultConfiguration sets "auto") before this method ever sees it,
+// with a project pinned to an edition before 2026-09-12 getting "never" restored instead (see
+// pkg/edition/journal.go and docs/prd/editions.md's Roadmap for why this key -- unlike
+// init.mode/init.reconfigure, which only make an already-unconditional prior behavior conditional
+// -- needed a journal entry despite being a brand-new key: Atmos never passed -upgrade
+// automatically before this setting existed, so an unpinned/pre-release project must not inherit
+// the new automatic behavior without having agreed to it). The literal "auto" fallback below only
+// matters for a Terraform struct built directly in Go, bypassing config loading entirely.
+func (t *Terraform) EffectiveInitUpgrade() TerraformInitUpgrade {
+	if t.Init.Upgrade == "" {
+		return TerraformInitUpgradeAuto
+	}
+	return t.Init.Upgrade
 }
 
 type TerraformPlan struct {
@@ -786,11 +1187,14 @@ type TerraformPlan struct {
 }
 
 // PlanfilesConfig contains configuration for planfile storage backends.
+//
+// The storage key layout is intentionally not configurable: stored plans are always keyed
+// `{stack}/{component}/{sha}.tfplan.tar`. Listing (S3 prefix queries), source-tree
+// references (`tree-` keys), and the `atmos terraform planfile` commands all rely on that shape.
 type PlanfilesConfig struct {
-	Default    string                       `yaml:"default" json:"default" mapstructure:"default"`
-	Priority   []string                     `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`
-	KeyPattern string                       `yaml:"key_pattern,omitempty" json:"key_pattern,omitempty" mapstructure:"key_pattern"`
-	Stores     map[string]PlanfileStoreSpec `yaml:"stores,omitempty" json:"stores,omitempty" mapstructure:"stores"`
+	Default  string                       `yaml:"default" json:"default" mapstructure:"default"`
+	Priority []string                     `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`
+	Stores   map[string]PlanfileStoreSpec `yaml:"stores,omitempty" json:"stores,omitempty" mapstructure:"stores"`
 	// Verify controls drift verification of the stored planfile on `deploy`.
 	// One of: fail | warn | off. Empty means unset (defaults to fail under CI
 	// when planfile storage is configured, otherwise off).
@@ -833,6 +1237,13 @@ func (m PlanfileVerifyMode) IsValid() bool {
 type PlanfileStoreSpec struct {
 	Type    string         `yaml:"type" json:"type" mapstructure:"type"`
 	Options map[string]any `yaml:"options,omitempty" json:"options,omitempty" mapstructure:"options"`
+	// Identity optionally names the Atmos auth identity the store uses to
+	// authenticate (resolved via `auth.identities`), independent of the
+	// component's active identity. When empty, the store inherits the
+	// component's identity (the prior behavior). This lets a multi-cloud setup
+	// store planfiles in, say, an AWS S3 bucket while the component itself
+	// authenticates with a non-AWS identity.
+	Identity string `yaml:"identity,omitempty" json:"identity,omitempty" mapstructure:"identity"`
 }
 
 type ShellConfig struct {
@@ -844,6 +1255,29 @@ type ShellConfig struct {
 // fully completed.
 type TerraformPlanCIResultHandler interface {
 	HandleTerraformPlanCIResults(TerraformPlanCIResultSet) error
+}
+
+// TerraformPlanCIBeforeHandler receives the resolved, filtered node list for
+// one graph-backed Terraform run before the scheduler starts, so CI can
+// create one real pending check-run per component up front — the before-side
+// counterpart to TerraformPlanCIResultHandler.
+type TerraformPlanCIBeforeHandler interface {
+	HandleTerraformPlanCIBefore(TerraformPlanCIPendingSet) error
+}
+
+// TerraformPlanCIPendingSet contains the resolved node list for one
+// graph-backed Terraform run before execution starts.
+type TerraformPlanCIPendingSet struct {
+	Command string
+	Nodes   []TerraformPlanCIPendingNode
+}
+
+// TerraformPlanCIPendingNode identifies one component about to run.
+// Deliberately carries no result data since nothing has executed yet.
+type TerraformPlanCIPendingNode struct {
+	NodeID    string
+	Stack     string
+	Component string
 }
 
 // ComponentNodeHooks fires per-component lifecycle hooks (user-defined
@@ -891,6 +1325,20 @@ type ComponentNodeHooksWithOutput interface {
 	AfterWithWriters(ctx context.Context, info *ConfigAndStacksInfo, output string, execErr error, writers ComponentNodeHookWriters) error
 }
 
+// ComponentNodeHooksWithPreparation supports before-hooks that need the actual
+// execution directory. Terraform calls BeforePrepared after source/workdir
+// provisioning, before running Terraform (including implicit init). Test hooks
+// run before authentication to bootstrap fixtures; other commands run them after
+// authentication and config generation. Implementations defer their hooks from Before
+// to this callback. A failure prevents the Terraform command from running.
+type ComponentNodeHooksWithPreparation interface {
+	ComponentNodeHooks
+	// NeedsPreAuth reports whether test fixtures must run before authentication.
+	// A test component without user hooks keeps normal authenticated provisioning.
+	NeedsPreAuth(atmosConfig *AtmosConfiguration, info *ConfigAndStacksInfo) (bool, error)
+	BeforePrepared(ctx context.Context, atmosConfig *AtmosConfiguration, info *ConfigAndStacksInfo, writers ComponentNodeHookWriters) error
+}
+
 // TerraformPlanCIResultSet contains deterministic per-node Terraform results
 // for CI rendering.
 type TerraformPlanCIResultSet struct {
@@ -910,6 +1358,29 @@ type TerraformPlanCIResult struct {
 	ExitCode   int
 	Output     string
 	LogFiles   map[string]string
+	StartedAt  time.Time
+	FinishedAt time.Time
+	DurationMS int64
+	Error      string
+}
+
+// HelmCIResultSet contains deterministic per-node Helm results for one
+// graph-backed plan or apply run.
+type HelmCIResultSet struct {
+	Command string
+	Results []HelmCIResult
+}
+
+// HelmCIResult contains the execution outcome and structured Helm summary for
+// one component in a graph-backed run.
+type HelmCIResult struct {
+	NodeID     string
+	Stack      string
+	Component  string
+	Status     string
+	Processed  bool
+	ExitCode   int
+	Summary    map[string]any
 	StartedAt  time.Time
 	FinishedAt time.Time
 	DurationMS int64
@@ -941,6 +1412,34 @@ type KubernetesObjectCIResult struct {
 	Diff string
 }
 
+// CloudFormationCIResult contains the compact result data rendered into native CI
+// job summaries for one CloudFormation component command.
+type CloudFormationCIResult struct {
+	Stack           string
+	Component       string
+	Command         string
+	StackName       string
+	ExitCode        int
+	Error           string
+	ChangeSetName   string
+	ResourceChanges int
+	DriftStatus     string
+	DriftedCount    int
+	// FailOnDrift records that `drift detect` ran with --fail-on-drift, so the
+	// summary's reproduce command can include it.
+	FailOnDrift bool
+	// NoOp is true when the changeset reported no changes (diff/apply).
+	NoOp bool
+	// HasChanges is true when a diff/apply changeset contains changes. It is
+	// false when the changeset was a no-op or the operation produced none.
+	HasChanges bool
+	// StackStatus is the final stack status the operation observed (delete), when known.
+	StackStatus string
+	// Outputs holds the deployed stack's Outputs after apply, already masked for NoEcho
+	// dependencies (the same values the `output` verb presents).
+	Outputs map[string]string
+}
+
 // CIConfig contains CI/CD integration configuration.
 // Uses provider-agnostic naming to support GitHub Actions, GitLab CI, and other providers.
 type CIConfig struct {
@@ -954,9 +1453,12 @@ type CIConfig struct {
 	Templates   CITemplatesConfig   `yaml:"templates,omitempty" json:"templates,omitempty" mapstructure:"templates"`
 	Cache       CICacheConfig       `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache"`
 	Groups      CIGroupsConfig      `yaml:"groups,omitempty" json:"groups,omitempty" mapstructure:"groups"`
-	// AllowUnsafeForkExecution opts out of the fork-checkout safety gate that
-	// refuses to clone untrusted fork content under pull_request_target and
-	// workflow_run events. Leave false unless a fork-facing workflow has a
+	// AllowUnsafeForkExecution opts out of both fork safety gates for
+	// pull_request_target and workflow_run events: the clone gate that refuses
+	// to check out untrusted fork content, and the posting gate that holds
+	// comments, commit statuses, environment and path exports, and SARIF
+	// uploads for a fork pull request. ATMOS_ALLOW_UNSAFE_FORK_EXECUTION sets
+	// the same switch. Leave false unless a fork-facing workflow has a
 	// documented reason to bypass it. See
 	// docs/prd/native-ci/framework/fork-pr-trust-gate.md.
 	AllowUnsafeForkExecution bool `yaml:"allow_unsafe_fork_execution,omitempty" json:"allow_unsafe_fork_execution,omitempty" mapstructure:"allow_unsafe_fork_execution"`
@@ -1101,11 +1603,11 @@ type CIChecksStatusesConfig struct {
 // GitHub: PR comments, GitLab: MR notes.
 //
 // Enabled is *bool so callers can distinguish "unset" (nil, default applies)
-// from explicit false. Default is true when omitted; see `isCommentsEnabled`.
+// from explicit false. Comments are opt-in: nil is treated as false (disabled);
+// see `ci.CommentsEnabled`.
 type CICommentsConfig struct {
 	Enabled  *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
 	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior"` // create, update, upsert
-	Template string `yaml:"template,omitempty" json:"template,omitempty" mapstructure:"template"`
 }
 
 // CITemplatesConfig configures CI summary templates per component type.
@@ -1125,6 +1627,15 @@ type CITemplatesConfig struct {
 	// Helmfile contains template overrides for helmfile commands.
 	// Keys are command names (e.g., "diff", "apply"), values are template file paths.
 	Helmfile map[string]string `yaml:"helmfile,omitempty" json:"helmfile,omitempty" mapstructure:"helmfile"`
+
+	// Container maps a container operation name (`image`) to a template file name under base_path.
+	Container map[string]string `yaml:"container,omitempty" json:"container,omitempty" mapstructure:"container"`
+
+	// Artifacts maps an artifact operation name (`summary` for the whole report frame, or an action
+	// such as `publish`, `pull`, `copy`, `delete`, `sign`, `verify`, `inspect`, `show`, `list`, or
+	// `search` for one operation's section) to a template file name under base_path. A configured
+	// file that does not exist is an error; the built-in template is used only when the key is unset.
+	Artifacts map[string]string `yaml:"artifacts,omitempty" json:"artifacts,omitempty" mapstructure:"artifacts"`
 }
 
 type Helmfile struct {
@@ -1221,14 +1732,57 @@ type Helm struct {
 	Repositories []HelmRepository `yaml:"repositories,omitempty" json:"repositories,omitempty" mapstructure:"repositories"`
 }
 
+// StackPolicy references a CloudFormation stack policy document.
+type StackPolicy struct {
+	// File is the path to the stack policy JSON document, relative to the component's base path.
+	File string `yaml:"file,omitempty" json:"file,omitempty" mapstructure:"file"`
+	// Body is an inline stack policy document, either a JSON string or a map serialized to JSON.
+	// It is mutually exclusive with File and needs no component directory.
+	Body any `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body" jsonschema:"oneof_type=string;object"`
+}
+
+// AwsCloudFormation defines configuration for native aws/cloudformation components.
+// CloudFormation components deploy a stack-scoped CloudFormation stack directly through the
+// AWS SDK for Go v2, with no external binary/toolchain dependency.
+type AwsCloudFormation struct {
+	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	// Template is the path to the CloudFormation template, relative to the component's base path.
+	Template string `yaml:"template,omitempty" json:"template,omitempty" mapstructure:"template"`
+	// StackName is the explicit CloudFormation stack name (no legacy name-pattern interpolation).
+	StackName string `yaml:"stack_name,omitempty" json:"stack_name,omitempty" mapstructure:"stack_name"`
+	// Parameters are CloudFormation template parameters, normalized at the API boundary
+	// (scalars stringified, lists comma-joined for List<Type>/CommaDelimitedList).
+	Parameters map[string]any `yaml:"parameters,omitempty" json:"parameters,omitempty" mapstructure:"parameters"`
+	// Capabilities are the acknowledged IAM capabilities (e.g. CAPABILITY_IAM, CAPABILITY_NAMED_IAM).
+	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities,omitempty" mapstructure:"capabilities"`
+	// Tags are applied to the CloudFormation stack.
+	Tags map[string]string `yaml:"tags,omitempty" json:"tags,omitempty" mapstructure:"tags"`
+	// StackPolicy protects specific resources from update during UpdateStack.
+	StackPolicy *StackPolicy `yaml:"stack_policy,omitempty" json:"stack_policy,omitempty" mapstructure:"stack_policy"`
+	// RoleArn is the IAM role CloudFormation assumes to deploy the stack.
+	RoleArn string `yaml:"role_arn,omitempty" json:"role_arn,omitempty" mapstructure:"role_arn"`
+	// NotificationArns are SNS topic ARNs CloudFormation publishes stack events to.
+	NotificationArns []string `yaml:"notification_arns,omitempty" json:"notification_arns,omitempty" mapstructure:"notification_arns"`
+	// DisableRollback prevents automatic rollback on stack creation failure.
+	DisableRollback bool `yaml:"disable_rollback,omitempty" json:"disable_rollback,omitempty" mapstructure:"disable_rollback"`
+	// TerminationProtection prevents the stack from being deleted; must be explicitly disabled before delete.
+	TerminationProtection bool `yaml:"termination_protection,omitempty" json:"termination_protection,omitempty" mapstructure:"termination_protection"`
+	// TimeoutInMinutes bounds how long stack creation may run before CloudFormation rolls back.
+	TimeoutInMinutes int `yaml:"timeout_in_minutes,omitempty" json:"timeout_in_minutes,omitempty" mapstructure:"timeout_in_minutes"`
+	// Source holds global source configuration defaults for JIT-vendored components.
+	Source *SourceSettings `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
+}
+
 type Components struct {
 	// Built-in component types (legacy - will migrate to plugin model in future phases).
-	Terraform  Terraform  `yaml:"terraform" json:"terraform" mapstructure:"terraform"`
-	Helmfile   Helmfile   `yaml:"helmfile" json:"helmfile" mapstructure:"helmfile"`
-	Packer     Packer     `yaml:"packer" json:"packer" mapstructure:"packer"`
-	Ansible    Ansible    `yaml:"ansible" json:"ansible" mapstructure:"ansible"`
-	Kubernetes Kubernetes `yaml:"kubernetes" json:"kubernetes" mapstructure:"kubernetes"`
-	Helm       Helm       `yaml:"helm" json:"helm" mapstructure:"helm"`
+	Terraform      Terraform                 `yaml:"terraform" json:"terraform" mapstructure:"terraform"`
+	Helmfile       Helmfile                  `yaml:"helmfile" json:"helmfile" mapstructure:"helmfile"`
+	Packer         Packer                    `yaml:"packer" json:"packer" mapstructure:"packer"`
+	Ansible        Ansible                   `yaml:"ansible" json:"ansible" mapstructure:"ansible"`
+	Kubernetes     Kubernetes                `yaml:"kubernetes" json:"kubernetes" mapstructure:"kubernetes"`
+	Helm           Helm                      `yaml:"helm" json:"helm" mapstructure:"helm"`
+	Container      ContainerComponentsConfig `yaml:"container,omitempty" json:"container,omitempty" mapstructure:"container"`
+	CloudFormation AwsCloudFormation         `yaml:"aws/cloudformation" json:"aws/cloudformation" mapstructure:"aws/cloudformation"`
 
 	// List configuration for component listing.
 	List ListConfig `yaml:"list,omitempty" json:"list,omitempty" mapstructure:"list"`
@@ -1245,6 +1799,19 @@ type Components struct {
 //
 // Returns the configuration and true if found, nil and false otherwise.
 func (c *Components) GetComponentConfig(componentType string) (any, bool) {
+	if config, ok := c.builtinComponentConfig(componentType); ok {
+		return config, true
+	}
+
+	// Check plugin types.
+	if config, ok := c.Plugins[componentType]; ok {
+		return config, true
+	}
+	return nil, false
+}
+
+// builtinComponentConfig returns the type-safe configuration for built-in component types.
+func (c *Components) builtinComponentConfig(componentType string) (any, bool) {
 	switch componentType {
 	case "terraform":
 		return c.Terraform, true
@@ -1258,11 +1825,11 @@ func (c *Components) GetComponentConfig(componentType string) (any, bool) {
 		return c.Kubernetes, true
 	case "helm":
 		return c.Helm, true
+	case "container":
+		return c.Container, true
+	case "aws/cloudformation":
+		return c.CloudFormation, true
 	default:
-		// Check plugin types.
-		if config, ok := c.Plugins[componentType]; ok {
-			return config, true
-		}
 		return nil, false
 	}
 }
@@ -1313,6 +1880,7 @@ type Workflows struct {
 }
 
 type Logs struct {
+	Color *bool  `yaml:"color,omitempty" json:"color,omitempty" mapstructure:"color"`
 	File  string `yaml:"file" json:"file" mapstructure:"file"`
 	Level string `yaml:"level" json:"level" mapstructure:"level"`
 }
@@ -1368,9 +1936,9 @@ type TerraformDocsReadmeSettings struct {
 	Source        string `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
 	Enabled       bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
 	Format        string `yaml:"format,omitempty" json:"format,omitempty" mapstructure:"format"`
-	ShowProviders bool   `yaml:"show_providers,omitempty" json:"show_providers,omitempty" mapstructure:"show_providers"`
-	ShowInputs    bool   `yaml:"show_inputs,omitempty" json:"show_inputs,omitempty" mapstructure:"show_inputs"`
-	ShowOutputs   bool   `yaml:"show_outputs,omitempty" json:"show_outputs,omitempty" mapstructure:"show_outputs"`
+	ShowProviders *bool  `yaml:"show_providers,omitempty" json:"show_providers,omitempty" mapstructure:"show_providers"`
+	ShowInputs    *bool  `yaml:"show_inputs,omitempty" json:"show_inputs,omitempty" mapstructure:"show_inputs"`
+	ShowOutputs   *bool  `yaml:"show_outputs,omitempty" json:"show_outputs,omitempty" mapstructure:"show_outputs"`
 	SortBy        string `yaml:"sort_by,omitempty" json:"sort_by,omitempty" mapstructure:"sort_by"`
 	HideEmpty     bool   `yaml:"hide_empty,omitempty" json:"hide_empty,omitempty" mapstructure:"hide_empty"`
 	IndentLevel   int    `yaml:"indent_level,omitempty" json:"indent_level,omitempty" mapstructure:"indent_level"`
@@ -1382,30 +1950,41 @@ type DocsGenerate struct {
 	Template  string                      `yaml:"template,omitempty" json:"template,omitempty" mapstructure:"template"`
 	Output    string                      `yaml:"output,omitempty" json:"output,omitempty" mapstructure:"output"`
 	Terraform TerraformDocsReadmeSettings `yaml:"terraform,omitempty" json:"terraform,omitempty" mapstructure:"terraform"`
+	// Hooks declares lifecycle hooks (before.docs.generate / after.docs.generate) for this doc type.
+	// The map is decoded into hook definitions by pkg/hooks, which schema cannot import.
+	Hooks map[string]any `yaml:"hooks,omitempty" json:"hooks,omitempty" mapstructure:"hooks"`
 }
 
 type ArgsAndFlagsInfo struct {
-	AdditionalArgsAndFlags    []string
-	SubCommand                string
-	SubCommand2               string
-	ComponentFromArg          string
-	GlobalOptions             []string
-	TerraformCommand          string
-	TerraformDir              string
-	HelmfileCommand           string
-	HelmfileDir               string
-	PackerCommand             string
-	PackerDir                 string
-	AnsibleCommand            string
-	AnsibleDir                string
-	ConfigDir                 string
-	StacksDir                 string
-	WorkflowsDir              string
-	BasePath                  string
-	VendorBasePath            string
-	DeployRunInit             string
-	InitRunReconfigure        string
-	InitPassVars              string
+	ComponentCommand       string
+	AdditionalArgsAndFlags []string
+	SubCommand             string
+	SubCommand2            string
+	ComponentFromArg       string
+	GlobalOptions          []string
+	TerraformCommand       string
+	TerraformDir           string
+	HelmfileCommand        string
+	HelmfileDir            string
+	PackerCommand          string
+	PackerDir              string
+	AnsibleCommand         string
+	AnsibleDir             string
+	ConfigDir              string
+	StacksDir              string
+	WorkflowsDir           string
+	BasePath               string
+	VendorBasePath         string
+	DeployRunInit          string
+	InitRunReconfigure     string
+	InitPassVars           string
+	// InitMode overrides components.terraform.init.mode from atmos.yaml (auto, always, never).
+	InitMode string
+	// InitReconfigure overrides components.terraform.init.reconfigure from atmos.yaml
+	// (auto, always, never); supersedes the deprecated InitRunReconfigure.
+	InitReconfigure string
+	// InitUpgrade overrides components.terraform.init.upgrade from atmos.yaml (auto, always, never).
+	InitUpgrade               string
 	PlanSkipPlanfile          string
 	AutoGenerateBackendFile   string
 	AppendUserAgent           string
@@ -1422,6 +2001,7 @@ type ArgsAndFlagsInfo struct {
 	RedirectStdErr            string
 	LogsLevel                 string
 	LogsFile                  string
+	LogsColor                 string
 	SettingsListMergeStrategy string
 	Query                     string
 	Affected                  bool
@@ -1450,6 +2030,10 @@ type AuthContext struct {
 
 	// GCP holds GCP credentials if a GCP identity is active.
 	GCP *GCPAuthContext `json:"gcp,omitempty" yaml:"gcp,omitempty" mapstructure:"gcp"`
+
+	// Environment holds native environment/v1 credentials for in-process consumers.
+	// Values remain invocation-scoped and are never exposed by whoami.
+	Environment map[string]string `json:"environment,omitempty" yaml:"environment,omitempty" mapstructure:"environment"`
 
 	// Future: Add other cloud providers as needed
 	// GitHub *GitHubAuthContext `json:"github,omitempty" yaml:"github,omitempty"`
@@ -1531,7 +2115,7 @@ type GCPAuthContext struct {
 	// ServiceAccountEmail is the service account being used (when impersonating).
 	ServiceAccountEmail string `json:"service_account_email,omitempty" yaml:"service_account_email,omitempty" mapstructure:"service_account_email"`
 	// AccessToken is the OAuth2 access token.
-	//nolint:gosec // This runtime context intentionally carries a token for SDK authentication.
+	// This runtime context intentionally carries a token for SDK authentication.
 	AccessToken string `json:"access_token,omitempty" yaml:"access_token,omitempty" mapstructure:"access_token"`
 	// TokenExpiry is when the token expires.
 	TokenExpiry time.Time `json:"token_expiry,omitempty" yaml:"token_expiry,omitempty" mapstructure:"token_expiry"`
@@ -1554,12 +2138,17 @@ type GCPAuthContext struct {
 }
 
 type ConfigAndStacksInfo struct {
-	StackFromArg                  string
-	Stack                         string
-	StackFile                     string
-	StackManifestName             string // Stack-level 'name' override from manifest (highest precedence).
-	ComponentType                 string
-	ComponentFromArg              string
+	StackFromArg      string
+	Stack             string
+	StackFile         string
+	StackManifestName string // Stack-level 'name' override from manifest (highest precedence).
+	ComponentType     string
+	ComponentFromArg  string
+	// ComponentPrompted records whether ComponentFromArg was filled in via an
+	// interactive prompt rather than supplied on the command line.
+	ComponentPrompted bool
+	// StackPrompted is the Stack equivalent of ComponentPrompted.
+	StackPrompted                 bool
 	Component                     string
 	ComponentFolderPrefix         string
 	ComponentFolderPrefixReplaced string
@@ -1567,18 +2156,25 @@ type ConfigAndStacksInfo struct {
 	BaseComponent                 string
 	FinalComponent                string
 	Command                       string
-	SubCommand                    string
-	SubCommand2                   string
-	StackSection                  AtmosSectionMapType
-	ComponentSection              AtmosSectionMapType
-	ComponentVarsSection          AtmosSectionMapType
-	ComponentSettingsSection      AtmosSectionMapType
-	ComponentOverridesSection     AtmosSectionMapType
-	ComponentProvidersSection     AtmosSectionMapType
-	ComponentHooksSection         AtmosSectionMapType
-	ComponentEnvSection           AtmosSectionMapType
-	ComponentAuthSection          AtmosSectionMapType
-	ComponentEnvList              []string
+	// ComponentCommand is the per-invocation executable override from --command.
+	ComponentCommand          string
+	SubCommand                string
+	SubCommand2               string
+	StackSection              AtmosSectionMapType
+	ComponentSection          AtmosSectionMapType
+	ComponentVarsSection      AtmosSectionMapType
+	ComponentSettingsSection  AtmosSectionMapType
+	ComponentOverridesSection AtmosSectionMapType
+	ComponentProvidersSection AtmosSectionMapType
+	ComponentHooksSection     AtmosSectionMapType
+	ComponentEnvSection       AtmosSectionMapType
+	ComponentAuthSection      AtmosSectionMapType
+	ComponentEnvList          []string
+	// SourceAuthorization is an invocation-only header for a resolved registry archive.
+	SourceAuthorization *SourceAuthorization `json:"-" yaml:"-" mapstructure:"-"`
+	// IAMSession is the invocation-only AWS session of a role the component configuration assumed.
+	// In-process source downloads use it so they run as the same principal as the component's commands.
+	IAMSession map[string]string `json:"-" yaml:"-" mapstructure:"-"`
 	// TerraformSecretVarKeys holds the set of top-level keys in ComponentVarsSection
 	// whose value contains a resolved secret (detected via the masker). These variables
 	// are excluded from the on-disk Terraform varfile and injected at runtime as
@@ -1587,11 +2183,22 @@ type ConfigAndStacksInfo struct {
 	// before auth credentials are registered) to keep the varfile-write and env-assembly
 	// steps consistent.
 	TerraformSecretVarKeys map[string]bool
+	// PreparedSensitiveInputKeys preserves plugin sensitivity even for empty input values.
+	PreparedSensitiveInputKeys map[string]bool
+	// TerraformSecretVarKeysComputed reports that TerraformSecretVarKeys was computed for the current
+	// ComponentVarsSection. An empty TerraformSecretVarKeys alone cannot tell "no secret inputs" from
+	// "not classified yet", and consumers that expose inputs must treat the latter as secret.
+	TerraformSecretVarKeysComputed bool
+	// ConfigurationSensitiveInputKeys retains provider-declared sensitivity independently of masking.
+	ConfigurationSensitiveInputKeys map[string]bool
 	// SanitizedEnv holds the sanitized process environment from auth.
 	// When set, subprocess execution uses this instead of re-reading os.Environ(),
 	// which would reintroduce problematic vars (e.g., IRSA credentials on EKS pods).
 	SanitizedEnv            []string
 	ComponentBackendSection AtmosSectionMapType
+	// BackendFileGeneration is the prepared component's invocation-local choice.
+	// Nil retains the project-wide auto_generate_backend_file default.
+	BackendFileGeneration *bool `json:"-" yaml:"-" mapstructure:"-"`
 	// ComponentRetrySection holds the per-component `retry:` block parsed from stack
 	// manifests. When non-nil and `Conditions` is populated, each subprocess invocation
 	// in the terraform execution pipeline (init, workspace, main) is retried independently
@@ -1612,44 +2219,81 @@ type ConfigAndStacksInfo struct {
 	//   - Type assertions are used at usage sites to recover type safety
 	AuthManager  any
 	AuthDisabled bool
+	// EvaluationPaths limits list value evaluation; nil evaluates every field.
+	EvaluationPaths [][]string
+	// DeferredMergeContexts holds the per-section deferred-merge contexts recovered from the
+	// FindStacksMap cache for this component, keyed by section name (vars, settings, env, auth,
+	// providers, required_providers, hooks, test, generate). A later, per-invocation stage
+	// resolves the deferred YAML functions they hold (!template, !terraform.output, !labels,
+	// etc.) with a real processor and deep-merges the result against any concrete override at
+	// the same path.
+	//
+	// Type is 'any' (concretely internal/exec.ComponentDeferredContexts) for the same reason as
+	// AuthManager above: pkg/merge imports pkg/schema, so a concretely-typed field naming an
+	// internal/exec or pkg/merge type here would risk an import cycle. Type-assert at usage sites.
+	DeferredMergeContexts any
 	// SecretsMaskOnly indicates an inspection command (describe/list) is resolving YAML
 	// functions with masking enabled. When true, the `!secret` resolver returns the mask
 	// replacement WITHOUT retrieving from the backend (no credentials required). Value-
 	// producing commands (secret get/pull/push, terraform plan/apply/output) leave this false.
 	SecretsMaskOnly      bool
 	ComponentBackendType string
+	// Flags holds the fully resolved terraform CLI execution flags for this
+	// component (merged: atmos.yaml global default < stack-level
+	// `terraform: flags:` < component's own `flags:` block). An explicit
+	// CLI-typed compat flag in AdditionalArgsAndFlags still wins over this
+	// at injection time.
+	Flags TerraformFlags
 	// RequiredVersion is the Terraform version constraint (e.g., ">= 1.10.1").
 	// This is extracted from terraform.required_version or components.terraform.<name>.required_version.
 	RequiredVersion string
 	// RequiredProviders maps provider names to their configuration.
 	// Example: {"aws": {"source": "hashicorp/aws", "version": "~> 5.0"}}.
 	// This is extracted from terraform.required_providers or components.terraform.<name>.required_providers.
-	RequiredProviders       map[string]map[string]any
-	AdditionalArgsAndFlags  []string
-	GlobalOptions           []string
-	BasePath                string
-	VendorBasePathFlag      string
-	TerraformCommand        string
-	TerraformDir            string
-	HelmfileCommand         string
-	HelmfileDir             string
-	PackerCommand           string
-	PackerDir               string
-	AnsibleCommand          string
-	AnsibleDir              string
-	ConfigDir               string
-	StacksDir               string
-	WorkflowsDir            string
-	Context                 Context
-	ContextPrefix           string
-	DeployRunInit           string
-	InitRunReconfigure      string
-	InitPassVars            string
+	RequiredProviders      map[string]map[string]any
+	AdditionalArgsAndFlags []string
+	GlobalOptions          []string
+	BasePath               string
+	VendorBasePathFlag     string
+	TerraformCommand       string
+	TerraformDir           string
+	HelmfileCommand        string
+	HelmfileDir            string
+	PackerCommand          string
+	PackerDir              string
+	AnsibleCommand         string
+	AnsibleDir             string
+	ConfigDir              string
+	StacksDir              string
+	WorkflowsDir           string
+	Context                Context
+	ContextPrefix          string
+	DeployRunInit          string
+	InitRunReconfigure     string
+	InitPassVars           string
+	// InitMode overrides components.terraform.init.mode from atmos.yaml (auto, always, never).
+	InitMode string
+	// InitReconfigure overrides components.terraform.init.reconfigure from atmos.yaml
+	// (auto, always, never); supersedes the deprecated InitRunReconfigure.
+	InitReconfigure string
+	// InitUpgrade overrides components.terraform.init.upgrade from atmos.yaml (auto, always, never).
+	InitUpgrade             string
 	PlanSkipPlanfile        string
 	AutoGenerateBackendFile string
 	UseTerraformPlan        bool
 	PlanFile                string
 	StoredPlanFile          string
+	// ConfigurationPlanImplicit retains implicit selection after restoration fills PlanFile.
+	ConfigurationPlanImplicit bool `yaml:"-" json:"-" mapstructure:"-"`
+	// ConfigurationPlanWorkdirExact reports that the working directory of the restored saved plan
+	// matched the reviewed digest byte for byte during this invocation, so its variable file is the
+	// reviewed one. A directory accepted only as a verified rebuild never sets it: the rebuild digest
+	// leaves the variable files out.
+	ConfigurationPlanWorkdirExact bool `yaml:"-" json:"-" mapstructure:"-"`
+	// ConfigurationPlanVarfile holds the bytes of that variable file as they were read around the
+	// digest comparison. A hook binds these bytes, never a later read of the file, so what it consumes is
+	// what the verification covered.
+	ConfigurationPlanVarfile []byte `yaml:"-" json:"-" mapstructure:"-"`
 	// VerifyPlanMode carries the explicit CLI planfile-verify override for `deploy`
 	// (--verify-plan => fail, --verify-plan=false => off; empty when the flag is unset).
 	// It is resolved against config + CI mode via planfile.ResolveVerifyMode at the
@@ -1676,6 +2320,7 @@ type ConfigAndStacksInfo struct {
 	RedirectStdErr            string
 	LogsLevel                 string
 	LogsFile                  string
+	LogsColor                 string
 	SettingsListMergeStrategy string
 	Query                     string
 	AtmosConfigFilesFromArg   []string
@@ -1684,7 +2329,10 @@ type ConfigAndStacksInfo struct {
 	ProcessFunctions          bool
 	// UseMocks resolves Terraform state/output YAML functions from the referenced
 	// component's literal `mocks` map instead of remote Terraform state.
-	UseMocks   bool
+	UseMocks bool
+	// MocksMode overrides components.terraform.mocks.mode from atmos.yaml (fallback, always)
+	// for this run; set by `--use-mocks=fallback|always`.
+	MocksMode  string
 	Skip       []string
 	CliArgs    []string
 	Affected   bool
@@ -1710,16 +2358,21 @@ type ConfigAndStacksInfo struct {
 	TerraformPlanHideNoChanges bool
 	TerraformPlanSummaryFile   string
 	Identity                   string
-	ClusterName                string // EKS cluster name from --cluster-name flag.
-	NeedsPathResolution        bool   // True if ComponentFromArg is a path that needs resolution.
+	// RequestedIdentity preserves the CLI/environment choice before authentication
+	// stores an auto-selected identity. Nil means Identity has not been rewritten.
+	RequestedIdentity *string
+	// ComponentProviderOptions are the configuration provider options set on the command line or in
+	// the environment, by provider section. Unset options are absent.
+	ComponentProviderOptions map[string]map[string]ComponentProviderOption
+	ClusterName              string // EKS cluster name from --cluster-name flag.
+	NeedsPathResolution      bool   // True if ComponentFromArg is a path that needs resolution.
+	UIEnabled                bool   // Enable streaming UI mode for terraform commands.
+	UIFlagExplicitlySet      bool   // Whether --ui flag was explicitly set (vs. config/default).
 
-	// NodeHooks fires per-component lifecycle hooks (user hooks + CI hooks,
-	// before and after) for each component in a multi-component/bulk
-	// Terraform run, or around Helmfile's single-component execution. Nil
-	// means no per-component hooks are wired for this run (e.g.
-	// single-component Terraform invocations, which run hooks directly via
-	// cmd/terraform's PreRunE/PostRunE instead, since they don't go through
-	// a per-node dispatch loop).
+	// NodeHooks fires lifecycle hooks around each component in bulk Terraform
+	// and single-component Helmfile runs. Single-component Terraform commands
+	// that need a prepared workdir also use its optional BeforePrepared callback;
+	// their after-hooks remain owned by the command's success/error handlers.
 	NodeHooks ComponentNodeHooks
 
 	// TerraformPlanCIResultHandler is called once after a graph-backed
@@ -1727,6 +2380,13 @@ type ConfigAndStacksInfo struct {
 	// centralizes CI output writes for concurrent execution so GitHub
 	// summary/output files are not written by worker goroutines.
 	TerraformPlanCIResultHandler TerraformPlanCIResultHandler
+
+	// TerraformPlanCIBeforeHandler is called once, right before the scheduler
+	// starts a graph-backed multi-component Terraform plan/apply/destroy run,
+	// with the resolved and filtered node list — the before-side counterpart
+	// to TerraformPlanCIResultHandler, letting CI create real per-component
+	// pending statuses up front instead of one component-less status.
+	TerraformPlanCIBeforeHandler TerraformPlanCIBeforeHandler
 
 	// RCCleanup, when non-nil, removes the temporary Terraform CLI config file
 	// (TF_CLI_CONFIG_FILE) generated for this run. It is registered during env
@@ -1746,6 +2406,61 @@ type ConfigAndStacksInfo struct {
 	// pre-set TerraformCache and does not start, verify, or close its own. Used by
 	// `atmos terraform cache mirror` to share one proxy across components.
 	TerraformCacheExternal bool `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ExecMetadataDetailedExitCodeAdded is set by buildPlanSubcommandArgs when
+	// -detailed-exitcode was added to a `plan` invocation specifically because
+	// exec-metadata capture required it (FR-006e), not because the user
+	// explicitly passed --upload-status. executeMainTerraformCommand consults
+	// this to decide whether to locally neutralize a resulting exit code 2
+	// ("changes detected") for Atmos's own returned status, without touching
+	// atmosConfig.CI.Enabled or mapCIExitCode's own gate (research.md Decision
+	// 36). Transient runtime state — not serialized.
+	ExecMetadataDetailedExitCodeAdded bool `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ExecMetadataRawExitCode is the terraform/tofu subprocess's own exit code
+	// for the main plan/apply/deploy invocation, captured by
+	// executeMainTerraformCommand before CI-mode's mapCIExitCode remapping (and
+	// before this feature's own local exit-2 neutralization) is applied.
+	// Threaded up to captureExecMetadataSync so TerraformExecData.exit_code
+	// (FR-006e) reports the real, unmasked subprocess outcome even when
+	// Atmos's own returned error is remapped/neutralized. Transient runtime
+	// state — not serialized.
+	ExecMetadataRawExitCode int `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ExecMetadataRawOutput is the main plan/apply/deploy subprocess's own
+	// combined stdout+stderr, captured by executeCommandPipeline scoped to
+	// only that invocation — not the combined init+workspace-select+main
+	// buffer other consumers (e.g. CI job-summary hooks) use. Threaded up to
+	// captureExecMetadataSync so the exec-metadata parser sees only the real
+	// plan/apply's own output (FR-006f, research.md Decision 32). Transient
+	// runtime state — not serialized.
+	ExecMetadataRawOutput string `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ComponentExecution holds hooks and extra arguments that a configuration provider
+	// evaluated for this component. The Terraform pipeline applies them per phase
+	// (implicit init and the requested command match independently). Transient
+	// runtime state — not serialized.
+	ComponentExecution *ComponentExecution `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ExecMetadataRawMetrics holds a *process.ProcessMetrics (pkg/metrics/process)
+	// combining the main plan/apply/deploy subprocess tree's resource usage with
+	// atmos's own self-usage, captured by executeMainTerraformCommand. Typed as
+	// `any` rather than *process.ProcessMetrics to avoid an import cycle
+	// (pkg/metrics/process imports pkg/schema for the settings gate on its own
+	// display helpers); callers type-assert back to *process.ProcessMetrics.
+	// Threaded up to captureExecMetadataSync so TerraformExecData.metrics
+	// reflects the subprocess tree, not just atmos's own usage. Transient
+	// runtime state — not serialized.
+	ExecMetadataRawMetrics any `yaml:"-" json:"-" mapstructure:"-"`
+
+	// InitSkipped records that the implicit terraform init was skipped this
+	// invocation because the init fingerprint was up to date.
+	InitSkipped bool `yaml:"-" json:"-" mapstructure:"-"`
+
+	// StackLocalsSection holds the stack manifest's file-level locals that apply to this
+	// component's type. Component locals live in ComponentSection; the Starlark context
+	// layers them over these. Transient runtime state — not serialized.
+	StackLocalsSection map[string]any `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // GetComponentEnvSection returns the component's env section map.
@@ -1885,6 +2600,7 @@ type BaseComponentConfig struct {
 	BaseComponentPlugins                   any
 	BaseComponentRender                    AtmosSectionMapType
 	BaseComponentHelm                      AtmosSectionMapType
+	BaseComponentCloudFormation            AtmosSectionMapType
 	FinalBaseComponentName                 string
 	BaseComponentCommand                   string
 	BaseComponentBackendType               string
@@ -1893,10 +2609,16 @@ type BaseComponentConfig struct {
 	BaseComponentRemoteStateBackendSection AtmosSectionMapType
 	BaseComponentSourceSection             AtmosSectionMapType
 	BaseComponentProvisionSection          AtmosSectionMapType
+	// BaseComponentFlags holds the terraform CLI execution flag defaults inherited
+	// from base components (metadata.inherits / top-level `component`).
+	BaseComponentFlags AtmosSectionMapType
 	// BaseComponentRetry holds the raw retry configuration inherited from base components.
 	// It is deep-merged with the child component's retry block by mergeComponentConfigurations.
 	BaseComponentRetry        AtmosSectionMapType
 	ComponentInheritanceChain []string
+	// BaseComponentUnsetSections names the sections a base component sets to `!unset`.
+	// The stack-level (global) layer of these sections is dropped in the final merge.
+	BaseComponentUnsetSections []string
 }
 
 // Stack imports (`import` section)
@@ -1915,12 +2637,21 @@ type ImportsSettings struct {
 }
 
 type StackImport struct {
+	// SourceIndex is the original zero-based position in the manifest's import list.
+	// It preserves source locations when conditional imports are filtered out.
+	SourceIndex                 int                 `yaml:"-" json:"-" mapstructure:"-"`
 	Path                        string              `yaml:"path" json:"path" mapstructure:"path"`
 	Context                     AtmosSectionMapType `yaml:"context" json:"context" mapstructure:"context"`
 	SkipTemplatesProcessing     bool                `yaml:"skip_templates_processing,omitempty" json:"skip_templates_processing,omitempty" mapstructure:"skip_templates_processing"`
 	IgnoreMissingTemplateValues bool                `yaml:"ignore_missing_template_values,omitempty" json:"ignore_missing_template_values,omitempty" mapstructure:"ignore_missing_template_values"`
 	SkipIfMissing               bool                `yaml:"skip_if_missing,omitempty" json:"skip_if_missing,omitempty" mapstructure:"skip_if_missing"`
 	NestedImports               string              `yaml:"nested_imports,omitempty" json:"nested_imports,omitempty" mapstructure:"nested_imports"`
+	// When is an optional condition (`ci`, `local`, `always`, `never`, or a CEL expression) gating
+	// whether this import is processed at all. An unset condition always imports. It is evaluated
+	// while the stack manifest is read, against runtime facts: CI detection and the process
+	// environment (the CEL `env` map), plus literal native labels and tags from the current import
+	// scope (the CEL `labels` map and `tags` list). Stack metadata is unavailable to `atmos.yaml` imports.
+	When Condition `yaml:"when,omitempty" json:"when,omitempty" mapstructure:"when"`
 	// TTL is the cache duration for the cloned source repo of a remote (git) import.
 	// When set, the cloned source is reused across Atmos invocations until it expires,
 	// so a warm cache (e.g. GitHub Actions cache of the imports cache dir) skips the
@@ -1949,6 +2680,10 @@ type Dependent struct {
 	Dependents           []Dependent         `yaml:"dependents" json:"dependents" mapstructure:"dependents"`
 	IncludedInDependents bool                `yaml:"included_in_dependents" json:"included_in_dependents" mapstructure:"included_in_dependents"`
 	Settings             AtmosSectionMapType `yaml:"settings" json:"settings" mapstructure:"settings"`
+	// Metadata is the dependent component's `metadata` section. It is only populated by
+	// `describe affected --include-dependents` so the `--tags` / `--labels` selectors can be applied to
+	// dependents, and is never serialized.
+	Metadata AtmosSectionMapType `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // Settings
@@ -2037,6 +2772,8 @@ type ComponentManifest struct {
 }
 
 type Vendor struct {
+	// MaxConcurrency bounds concurrent preparation and update checks; earlier editions restore one worker.
+	MaxConcurrency int `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" mapstructure:"max_concurrency" jsonschema:"minimum=1"`
 	// Path to vendor configuration file or directory containing vendor files.
 	// If a directory is specified, all .yaml files in the directory will be processed in lexicographical order.
 	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`

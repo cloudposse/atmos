@@ -56,6 +56,18 @@ func TestRunEphemeralContainer_SuccessCleanupAlways(t *testing.T) {
 	assert.Equal(t, 0, result.ExitCode)
 }
 
+func TestBuildEphemeralCreateConfig_PassesThroughNetworks(t *testing.T) {
+	networks := []NetworkAttachment{{Name: "atmos-dev", Aliases: []string{"dev-api"}}}
+
+	got := buildEphemeralCreateConfig(&EphemeralConfig{
+		Name:     "test",
+		Image:    "alpine:latest",
+		Networks: networks,
+	})
+
+	assert.Equal(t, networks, got.Networks)
+}
+
 func TestRunEphemeralContainer_PullMissingRetriesCreate(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -362,6 +374,19 @@ func TestBuildEphemeralPreviewAllOptions(t *testing.T) {
 	assert.Contains(t, preview, "--mount type=bind,source=/repo,target=/work,readonly")
 	assert.Contains(t, preview, "-p 8080:80/tcp")
 	assert.Contains(t, preview, "--network=host alpine:latest /bin/sh -lc echo ok")
+}
+
+func TestBuildEphemeralPreviewKeepsBindAddress(t *testing.T) {
+	preview := BuildEphemeralPreview("docker", &EphemeralConfig{
+		Image: "alpine:latest",
+		Ports: []PortBinding{
+			{Bind: "127.0.0.1", HostPort: 3000, ContainerPort: 3000, Protocol: "tcp"},
+			{Bind: "::1", ContainerPort: 4000, Protocol: "tcp"},
+		},
+	})
+
+	assert.Contains(t, preview, "-p 127.0.0.1:3000:3000/tcp")
+	assert.Contains(t, preview, "-p [::1]::4000/tcp")
 }
 
 func TestBuildImagePreviews(t *testing.T) {

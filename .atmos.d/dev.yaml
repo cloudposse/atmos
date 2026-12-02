@@ -2,55 +2,72 @@ commands:
   - name: dev
     description: Development workflow commands for Atmos development
     commands:
-      - name: setup
-        description: Set up local development environment
+      - name: quality
+        description: Refresh or read the quality gate for one pull request
+        working_directory: !repo-root .
+        commands:
+          - name: refresh
+            description: Request a trusted main-branch quality refresh for one PR (does not rerun CI)
+            arguments:
+              - name: pr
+                description: Positive pull request number in cloudposse/atmos
+                required: true
+            steps:
+              - type: script
+                interpreter: starlark
+                script: |
+                  number = ctx.arguments["pr"]
+                  if int(number) <= 0 or str(int(number)) != number:
+                      fail("PR number must be a positive decimal integer")
+                  exec.run(["gh", "workflow", "run", "quality-report.yml", "--repo", "cloudposse/atmos", "--ref", "main", "-f", "pr_number=" + number])
+                  ui.info("Quality refresh requested for PR #" + number + ". Read its result with atmos dev quality status " + number + ".")
+
+          - name: status
+            description: Print the PR's quality snapshot as JSON (run from a trusted checkout)
+            arguments:
+              - name: pr
+                description: Positive pull request number in cloudposse/atmos
+                required: true
+            steps:
+              - type: script
+                interpreter: starlark
+                script: |
+                  number = ctx.arguments["pr"]
+                  if int(number) <= 0 or str(int(number)) != number:
+                      fail("PR number must be a positive decimal integer")
+                  exec.run(["go", "tool", "mage", "quality:status", "cloudposse/atmos", number])
+
+      - name: checks-build
+        description: Build Atmos with native Git sandbox support outside commit time
+        working_directory: !repo-root .
         steps:
-          - |
-            echo "Setting up Atmos development environment..."
+          - type: script
+            interpreter: starlark
+            script: |
+              exec.run(["go", "build", "-o", "build/", "."], env = {"CGO_ENABLED": "0"})
 
-            echo "1. Installing Go dependencies..."
-            go mod download
-
-            echo "2. Installing pre-commit and golangci-lint..."
-            if ! command -v pre-commit >/dev/null 2>&1; then
-              if command -v brew >/dev/null 2>&1; then
-                echo "Installing pre-commit via Homebrew..."
-                brew install pre-commit
-              elif command -v apt-get >/dev/null 2>&1; then
-                echo "Installing pre-commit via apt..."
-                sudo apt-get update && sudo apt-get install -y pre-commit
-              else
-                echo "Installing pre-commit via pip..."
-                pip install --user pre-commit || pip install pre-commit
-              fi
-            else
-              echo "pre-commit is already installed: $(pre-commit --version)"
-            fi
-
-            if ! command -v golangci-lint >/dev/null 2>&1; then
-              if command -v brew >/dev/null 2>&1; then
-                echo "Installing golangci-lint via Homebrew..."
-                brew install golangci-lint
-              else
-                echo "Installing golangci-lint via curl..."
-                curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b "$(go env GOPATH)/bin"
-              fi
-            else
-              echo "golangci-lint is already installed: $(golangci-lint --version)"
-            fi
-
-            echo "3. Installing pre-commit hooks..."
-            pre-commit install
-
-            echo "4. Installing Go tools..."
-            go install mvdan.cc/gofumpt@latest
-
-            echo "Development environment setup complete."
-            echo ""
-            echo "Run 'atmos check staged' to check staged files (read-only)"
-            echo "Run 'atmos check pr' to check PR changes (read-only)"
-            echo "Run 'atmos format staged' to auto-format staged files"
-            echo "Run 'atmos format pr' to auto-format PR changes"
+      - name: setup
+        description: Prepare pinned check tools and install the Atmos Git hook
+        working_directory: !repo-root .
+        steps:
+          - type: atmos
+            command: build deps
+          - type: atmos
+            command: dev checks-build
+          - type: script
+            interpreter: starlark
+            script: |
+              gobin = fs.resolve("build/check-tools")
+              exec.run(["go", "install", "mvdan.cc/gofumpt@v0.9.1"], env = {"GOBIN": gobin})
+              exec.run(["go", "install", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.5.0"], env = {"GOBIN": gobin})
+              exec.run(["go", "install", "github.com/zricethezav/gitleaks/v8@v8.30.1"], env = {"GOBIN": gobin})
+              suffix = ".exe" if exec.run(["go", "env", "GOOS"], output = "capture").stdout.strip() == "windows" else ""
+              version = exec.run(["go", "env", "GOVERSION"], output = "capture").stdout.strip()
+              exec.run([gobin + "/golangci-lint" + suffix, "custom"], env = {"GOFLAGS": "-buildvcs=false", "GOTOOLCHAIN": version})
+              binary = "build/atmos.exe" if fs.exists("build/atmos.exe") else "build/atmos"
+              exec.run([fs.resolve(binary), "git", "hooks", "install", "pre-commit"])
+              ui.success("Atmos Git hook installed with pinned tools in " + gobin + ".")
+              ui.info("Use atmos check staged for read-only checks or atmos format staged to apply fixes.")
 
       - name: build
         description: Build the Atmos binary
@@ -71,6 +88,12 @@ commands:
             tofu: v1.11.6
         working_directory: !repo-root .
         steps:
+          - type: script
+            interpreter: starlark
+            script: |
+              if os.getenv("ATMOS_DEV_SHELL") == "1":
+                  fail("Already in an Atmos development shell. Run `exit` to leave it before starting another.")
+              ui.info("Entering the **development shell**, with `build/` first on `PATH`.\nRun `exit` to return.")
           - type: exec
             command: |
               set -eu
@@ -130,6 +153,46 @@ commands:
       - name: generate
         description: Generate development artifacts
         commands:
+          - name: proto
+            description: Regenerate matching Go plugin protocol bindings for the CLI and SDK
+            working_directory: !repo-root .
+            env: *go_auto_env
+            dependencies:
+              tools:
+                protocolbuffers/protobuf: v36.2
+                mvdan/gofumpt: v0.10.0
+            steps:
+              - type: shell
+                command: |
+                  set -eu
+                  # Go generators are pinned too; protoc-gen-go-grpc has no
+                  # downloadable release binary for the toolchain installer.
+                  proto_tools="$(mktemp -d)"
+                  trap 'rm -rf "$proto_tools"' EXIT
+                  export GOBIN="$proto_tools"
+                  export PATH="$GOBIN:$PATH"
+                  go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+                  go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.1
+                  for target in sdk/proto pkg/plugin/proto; do
+                    module="github.com/cloudposse/atmos/$target"
+                    protoc -I proto \
+                      --go_out="$target" --go_opt=paths=source_relative \
+                      --go_opt=Matmos/api/v1/api.proto="$module/atmos/api/v1" \
+                      --go_opt=Matmos/plugin/v1/plugin.proto="$module/atmos/plugin/v1" \
+                      --go-grpc_out="$target" --go-grpc_opt=paths=source_relative \
+                      --go-grpc_opt=Matmos/api/v1/api.proto="$module/atmos/api/v1" \
+                      --go-grpc_opt=Matmos/plugin/v1/plugin.proto="$module/atmos/plugin/v1" \
+                      proto/atmos/api/v1/api.proto proto/atmos/plugin/v1/plugin.proto
+                    # Declaration regrouping needs a second pass to reach the
+                    # formatter's stable output for generated protobuf code.
+                    for pass in 1 2; do
+                      gofumpt -w "$target/atmos/api/v1/"*.go "$target/atmos/plugin/v1/"*.go
+                    done
+                  done
+              - type: toast
+                level: success
+                content: CLI and SDK plugin protocol bindings regenerated.
+
           - name: notices
             description: Regenerate NOTICE from Go dependency licenses
             working_directory: !repo-root .
@@ -137,7 +200,7 @@ commands:
             steps:
               - type: spin
                 title: Generating NOTICE from Go dependency licenses
-                command: ./scripts/generate-notice.sh
+                command: go tool mage notice:generate
                 timeout: 10m
               - type: toast
                 level: success
@@ -198,7 +261,7 @@ commands:
               # go run . builds the whole atmos binary graph, which pulls in cgo-linked
               # hardware-security-key deps (e.g. github.com/bearsh/hid) that need system
               # libudev headers most CI runners don't have. atmos itself always builds
-              # with CGO disabled (see .goreleaser.yml, scripts/build-atmos.sh), so match
+              # with CGO disabled (see .goreleaser.yml, magefiles/build.go), so match
               # that here too.
               CGO_ENABLED: "0"
               SCHEMA_OUTPUT: website/static/schemas/atmos/atmos-manifest/1.0/atmos-manifest.json

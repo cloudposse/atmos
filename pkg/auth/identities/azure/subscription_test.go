@@ -14,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -226,10 +227,20 @@ func TestSubscriptionIdentity_GetProviderName(t *testing.T) {
 }
 
 func TestSubscriptionIdentity_PostAuthenticate(t *testing.T) {
-	// Sandbox HOME so credential files land under a temp dir.
+	// Sandbox HOME so credential files land under a temp dir. pkg/config/homedir
+	// caches the resolved home directory across calls; without resetting it and
+	// disabling the cache, a prior test's cached (real) HOME can outlive this
+	// t.Setenv, so SetupFiles writes credentials.json somewhere other than
+	// tmpHome and the os.Stat check below finds nothing there. See docs/fixes.
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
 	t.Setenv("USERPROFILE", tmpHome)
+	homedir.Reset()
+	homedir.DisableCache = true
+	t.Cleanup(func() {
+		homedir.Reset()
+		homedir.DisableCache = false
+	})
 
 	identity := &subscriptionIdentity{
 		name:           "azure-test",
@@ -281,11 +292,15 @@ func TestSubscriptionIdentity_Authenticate_PreservesAllProviderFields(t *testing
 	// silently dropping newly added fields (AuthMethod, HomeAccountID) — which
 	// disabled the Azure CLI write-back gating and re-broke az for guest users.
 	// Populate every field via reflection so any future field is covered
-	// automatically without updating this test.
+	// automatically without updating this test. Unexported fields are runtime-only
+	// (never persisted or minted by a provider), so they are not part of the contract.
 	base := &types.AzureCredentials{}
 	bv := reflect.ValueOf(base).Elem()
 	for idx := 0; idx < bv.NumField(); idx++ {
 		f := bv.Field(idx)
+		if !bv.Type().Field(idx).IsExported() {
+			continue
+		}
 		switch f.Kind() {
 		case reflect.String:
 			f.SetString(bv.Type().Field(idx).Name + "-sentinel")
@@ -310,6 +325,9 @@ func TestSubscriptionIdentity_Authenticate_PreservesAllProviderFields(t *testing
 	rv := reflect.ValueOf(creds).Elem()
 	for idx := 0; idx < rv.NumField(); idx++ {
 		field := rv.Type().Field(idx)
+		if !field.IsExported() {
+			continue
+		}
 		switch field.Name {
 		case "SubscriptionID":
 			assert.Equal(t, "identity-sub", creds.SubscriptionID, "identity subscription must override the provider's")
@@ -349,6 +367,8 @@ func TestSubscriptionIdentity_Authenticate(t *testing.T) {
 				GraphAPIExpiration: now.Add(1 * time.Hour).Format(time.RFC3339),
 				KeyVaultToken:      "keyvault-token",
 				KeyVaultExpiration: now.Add(1 * time.Hour).Format(time.RFC3339),
+				AKSToken:           "aks-token",
+				AKSTokenExpiration: now.Add(1 * time.Hour).Format(time.RFC3339),
 			},
 			expectError: false,
 		},
@@ -466,6 +486,8 @@ func TestSubscriptionIdentity_Authenticate(t *testing.T) {
 			assert.Equal(t, baseCreds.TenantID, azureCreds.TenantID)
 			assert.Equal(t, baseCreds.GraphAPIToken, azureCreds.GraphAPIToken)
 			assert.Equal(t, baseCreds.KeyVaultToken, azureCreds.KeyVaultToken)
+			assert.Equal(t, baseCreds.AKSToken, azureCreds.AKSToken)
+			assert.Equal(t, baseCreds.AKSTokenExpiration, azureCreds.AKSTokenExpiration)
 
 			// Verify OIDC fields are preserved.
 			assert.Equal(t, baseCreds.ClientID, azureCreds.ClientID)

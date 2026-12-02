@@ -11,6 +11,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	ci "github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
@@ -28,7 +29,7 @@ import (
 func (p *Plugin) onBeforePlan(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.onBeforePlan")()
 
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.createCheckRun(ctx); err != nil {
 			logCheckRunError("CI check run creation skipped", err)
 		}
@@ -43,9 +44,16 @@ func (p *Plugin) onAfterPlan(ctx *plugin.HookContext) error {
 
 	result := p.parseOutputWithError(ctx)
 
+	// Annotations -- warn-only. Inline `::warning` per Terraform warning
+	// diagnostic. Emitted first so it survives the fatal planfile-upload path
+	// below, and any other later failure in this hook.
+	if ci.AnnotationsEnabled(ctx.Config) {
+		p.emitPlanWarningAnnotations(ctx, result)
+	}
+
 	// Summary -- warn-only.
 	var renderedSummary string
-	if isSummaryEnabled(ctx.Config) {
+	if ci.SummaryEnabled(ctx.Config) {
 		var err error
 		renderedSummary, err = p.writeSummary(ctx, result)
 		if err != nil {
@@ -54,7 +62,7 @@ func (p *Plugin) onAfterPlan(ctx *plugin.HookContext) error {
 	}
 
 	// Output -- warn-only.
-	if isOutputEnabled(ctx.Config) {
+	if ci.OutputEnabled(ctx.Config) {
 		if err := p.writeOutputs(ctx, result, renderedSummary); err != nil {
 			log.Warn("CI output failed", "error", err)
 		}
@@ -69,7 +77,7 @@ func (p *Plugin) onAfterPlan(ctx *plugin.HookContext) error {
 	}
 
 	// Check -- warn-only.
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.updateCheckRun(ctx, result); err != nil {
 			logCheckRunError("CI check run update skipped", err)
 		}
@@ -77,7 +85,7 @@ func (p *Plugin) onAfterPlan(ctx *plugin.HookContext) error {
 
 	// PR comment -- warn-only. Reuses the summary already rendered above
 	// to honor user template overrides in ci.templates.terraform.plan.
-	if isCommentsEnabled(ctx.Config) {
+	if ci.CommentsEnabled(ctx.Config) {
 		if err := p.postComment(ctx, renderedSummary); err != nil {
 			logCommentError("CI PR comment skipped", err)
 		}
@@ -86,12 +94,12 @@ func (p *Plugin) onAfterPlan(ctx *plugin.HookContext) error {
 	return nil
 }
 
-// onBeforeApply handles the before.terraform.apply event.
+// onBeforeApply handles the before.terraform.apply and before.terraform.destroy events.
 // Creates a check run with in_progress status.
 func (p *Plugin) onBeforeApply(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.onBeforeApply")()
 
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.createCheckRun(ctx); err != nil {
 			logCheckRunError("CI check run creation skipped", err)
 		}
@@ -99,16 +107,23 @@ func (p *Plugin) onBeforeApply(ctx *plugin.HookContext) error {
 	return nil
 }
 
-// onAfterApply handles the after.terraform.apply event.
+// onAfterApply handles the after.terraform.apply and after.terraform.destroy events.
 // Writes summary, outputs, and updates check run.
 func (p *Plugin) onAfterApply(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.onAfterApply")()
 
 	result := p.parseOutputWithError(ctx)
 
+	// Annotations -- warn-only. Inline `::warning` per Terraform warning
+	// diagnostic. Emitted first, ahead of summary/output/check, so it
+	// survives any later failure in this hook.
+	if ci.AnnotationsEnabled(ctx.Config) {
+		p.emitPlanWarningAnnotations(ctx, result)
+	}
+
 	// Summary -- warn-only.
 	var renderedSummary string
-	if isSummaryEnabled(ctx.Config) {
+	if ci.SummaryEnabled(ctx.Config) {
 		var err error
 		renderedSummary, err = p.writeSummary(ctx, result)
 		if err != nil {
@@ -117,14 +132,14 @@ func (p *Plugin) onAfterApply(ctx *plugin.HookContext) error {
 	}
 
 	// Output -- warn-only.
-	if isOutputEnabled(ctx.Config) {
+	if ci.OutputEnabled(ctx.Config) {
 		if err := p.writeOutputs(ctx, result, renderedSummary); err != nil {
 			log.Warn("CI output failed", "error", err)
 		}
 	}
 
 	// Check -- warn-only.
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.updateCheckRun(ctx, result); err != nil {
 			logCheckRunError("CI check run update skipped", err)
 		}
@@ -138,7 +153,7 @@ func (p *Plugin) onAfterApply(ctx *plugin.HookContext) error {
 func (p *Plugin) onBeforeTest(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.onBeforeTest")()
 
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.createCheckRun(ctx); err != nil {
 			logCheckRunError("CI check run creation skipped", err)
 		}
@@ -154,9 +169,16 @@ func (p *Plugin) onAfterTest(ctx *plugin.HookContext) error {
 
 	result := p.parseOutputWithError(ctx)
 
+	// Annotations -- warn-only. Inline `::error file:line` per failing
+	// assertion. Emitted first, ahead of summary/output/check, so it survives
+	// any later failure in this hook.
+	if ci.AnnotationsEnabled(ctx.Config) {
+		p.emitTestAnnotations(ctx, result)
+	}
+
 	// Summary -- warn-only.
 	var renderedSummary string
-	if isSummaryEnabled(ctx.Config) {
+	if ci.SummaryEnabled(ctx.Config) {
 		var err error
 		renderedSummary, err = p.writeSummary(ctx, result)
 		if err != nil {
@@ -165,20 +187,15 @@ func (p *Plugin) onAfterTest(ctx *plugin.HookContext) error {
 	}
 
 	// Output -- warn-only. Also write a JUnit report (file + `junit_report` path).
-	if isOutputEnabled(ctx.Config) {
+	if ci.OutputEnabled(ctx.Config) {
 		if err := p.writeOutputs(ctx, result, renderedSummary); err != nil {
 			log.Warn("CI output failed", "error", err)
 		}
 		p.writeJUnitReport(ctx, result)
 	}
 
-	// Annotations -- warn-only. Inline `::error file:line` per failing assertion.
-	if isAnnotationsEnabled(ctx.Config) {
-		p.emitTestAnnotations(ctx, result)
-	}
-
 	// Check -- warn-only.
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.updateCheckRun(ctx, result); err != nil {
 			logCheckRunError("CI check run update skipped", err)
 		}
@@ -190,12 +207,13 @@ func (p *Plugin) onAfterTest(ctx *plugin.HookContext) error {
 // onBeforeDeploy handles the before.terraform.deploy event.
 // Downloads planfile from storage with stored prefix for verification.
 // Download is warn-only: deploy can proceed without a stored planfile.
-// The --verify-plan gate in RunE checks if the stored file exists on disk.
+// The verify gate checks if the stored file exists on disk: in RunE for a
+// single-component deploy, and in the per-node Before hook for bulk deploys.
 func (p *Plugin) onBeforeDeploy(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.onBeforeDeploy")()
 
 	// Create check run if enabled.
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.createCheckRun(ctx); err != nil {
 			logCheckRunError("CI check run creation skipped", err)
 		}
@@ -235,9 +253,16 @@ func (p *Plugin) onAfterDeploy(ctx *plugin.HookContext) error {
 
 	result := p.parseOutputWithError(ctx)
 
+	// Annotations -- warn-only. Inline `::warning` per Terraform warning
+	// diagnostic. Emitted first, ahead of summary/output/check, so it
+	// survives any later failure in this hook.
+	if ci.AnnotationsEnabled(ctx.Config) {
+		p.emitPlanWarningAnnotations(ctx, result)
+	}
+
 	// Summary -- warn-only.
 	var renderedSummary string
-	if isSummaryEnabled(ctx.Config) {
+	if ci.SummaryEnabled(ctx.Config) {
 		var err error
 		renderedSummary, err = p.writeSummary(ctx, result)
 		if err != nil {
@@ -246,7 +271,7 @@ func (p *Plugin) onAfterDeploy(ctx *plugin.HookContext) error {
 	}
 
 	// Output -- warn-only.
-	if isOutputEnabled(ctx.Config) {
+	if ci.OutputEnabled(ctx.Config) {
 		if err := p.writeOutputs(ctx, result, renderedSummary); err != nil {
 			log.Warn("CI output failed", "error", err)
 		}
@@ -255,7 +280,7 @@ func (p *Plugin) onAfterDeploy(ctx *plugin.HookContext) error {
 	// Check -- warn-only.
 	// Restore original command so check run name matches the one from onBeforeDeploy.
 	ctx.Command = originalCommand
-	if isCheckEnabled(ctx.Config) {
+	if ci.ChecksEnabled(ctx.Config) {
 		if err := p.updateCheckRun(ctx, result); err != nil {
 			logCheckRunError("CI check run update skipped", err)
 		}
@@ -278,6 +303,14 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 		return nil
 	}
 
+	// A failed lookup must not leave an older run's plan available to the deploy
+	// gate, which checks this well-known path on disk (including reused runners).
+	storedPlanPath := filepath.Join(filepath.Dir(planfilePath), planfile.StoredPlanPrefix+planfile.PlanFilename)
+	ctx.Info.StoredPlanFile = ""
+	if err := os.Remove(storedPlanPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("%w: cannot clear previous stored plan: %w", errUtils.ErrPlanfileDownloadFailed, err)
+	}
+
 	key, err := p.getArtifactKey(ctx.Info, ctx.CICtx)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
@@ -296,7 +329,7 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 			WithExplanation("Invalid planfile store type").Err()
 	}
 
-	results, _, err := store.Download(context.Background(), key)
+	results, key, err := p.downloadStoredPlanfile(ctx, store, key)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
 			WithExplanation("Failed to download planfile from store").
@@ -310,8 +343,6 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 
 	// Always write with stored prefix so terraform can generate a fresh plan
 	// at the canonical path for comparison during verification.
-	dir := filepath.Dir(planfilePath)
-	storedPlanPath := filepath.Join(dir, planfile.StoredPlanPrefix+planfile.PlanFilename)
 
 	if err := planfile.WritePlanfileResultsForVerification(results, storedPlanPath, planfilePath); err != nil {
 		return err
@@ -398,11 +429,7 @@ func (p *Plugin) parseOutputWithError(ctx *plugin.HookContext) *plugin.OutputRes
 func (p *Plugin) writeSummary(ctx *plugin.HookContext, result *plugin.OutputResult) (string, error) {
 	defer perf.Track(ctx.Config, "terraform.Plugin.writeSummary")()
 
-	// Get template name - prefer config override, fall back to command name.
-	templateName := ctx.Command
-	if ctx.Config != nil && ctx.Config.CI.Summary.Template != "" {
-		templateName = ctx.Config.CI.Summary.Template
-	}
+	templateName := summaryTemplateName(ctx)
 
 	if templateName == "" {
 		return "", nil
@@ -414,28 +441,9 @@ func (p *Plugin) writeSummary(ctx *plugin.HookContext, result *plugin.OutputResu
 		return "", nil
 	}
 
-	// Build template context.
-	tmplCtx, err := p.buildTemplateContext(ctx.Info, ctx.CICtx, ctx.Output, ctx.Command, result)
+	rendered, err := p.renderSummary(ctx, result)
 	if err != nil {
-		return "", errUtils.Build(errUtils.ErrTemplateEvaluation).
-			WithCause(err).
-			WithExplanation("Failed to build template context").
-			Err()
-	}
-
-	// Load and render template.
-	rendered, err := ctx.TemplateLoader.LoadAndRender(
-		"terraform",
-		templateName,
-		defaultTemplates,
-		tmplCtx,
-	)
-	if err != nil {
-		return "", errUtils.Build(errUtils.ErrTemplateEvaluation).
-			WithCause(err).
-			WithExplanation("Failed to render template").
-			WithContext("template", templateName).
-			Err()
+		return "", err
 	}
 
 	// Write to job summary.
@@ -561,6 +569,16 @@ func (p *Plugin) uploadPlanfile(ctx *plugin.HookContext) error {
 		files = append(files, planfile.FileEntry{Name: planfile.LockFilename, Data: lf, Size: -1})
 	}
 
+	// Include the plan record when the component keeps one, so another runner can verify and apply the plan.
+	entry, closer, err := planfile.OpenBinding(planfilePath)
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close()
+		files = append(files, entry)
+	}
+
 	metadata := p.buildPlanfileMetadata(ctx)
 	if err := metadata.Validate(); err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileUploadFailed).WithCause(err).
@@ -574,58 +592,21 @@ func (p *Plugin) uploadPlanfile(ctx *plugin.HookContext) error {
 	}
 
 	logArtifactOperation("Uploaded", key, store.Name(), "", ctx.Info)
+	p.uploadPlanfileTreeAlias(ctx, store, metadata)
 	return nil
 }
 
-// downloadPlanfile downloads a planfile from the configured storage backend.
-func (p *Plugin) downloadPlanfile(ctx *plugin.HookContext) error {
-	defer perf.Track(ctx.Config, "terraform.Plugin.downloadPlanfile")()
-
-	planfilePath := ctx.Info.PlanFile
-	if planfilePath == "" {
-		planfilePath = p.resolveArtifactPath(ctx)
+// requireResolvedComponent guards against creating or updating a status for an
+// unresolved target. A status is always about a specific component in a
+// specific stack; a bulk (--affected/--all) invocation's global before-hook
+// fires before components are resolved, and must never advertise a status
+// that nothing can later update.
+func requireResolvedComponent(ctx *plugin.HookContext) error {
+	if ctx.Info == nil || ctx.Info.ComponentFromArg == "" || ctx.Info.Stack == "" {
+		return errUtils.Build(errUtils.ErrCICheckRunMissingComponent).
+			WithContext("command", ctx.Command).
+			Err()
 	}
-	if planfilePath == "" {
-		log.Debug("No planfile path specified, skipping download")
-		return nil
-	}
-
-	key, err := p.getArtifactKey(ctx.Info, ctx.CICtx)
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to generate artifact key for planfile download").Err()
-	}
-
-	storeAny, err := ctx.CreatePlanfileStore()
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to create planfile store").Err()
-	}
-
-	store, ok := storeAny.(planfile.Store)
-	if !ok {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).
-			WithExplanation("Invalid planfile store type").Err()
-	}
-
-	results, _, err := store.Download(context.Background(), key)
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to download planfile from store").
-			WithContext("key", key).WithContext("store", store.Name()).Err()
-	}
-	defer func() {
-		for _, r := range results {
-			r.Data.Close()
-		}
-	}()
-
-	// Write downloaded files to disk using the shared helper.
-	if err := planfile.WritePlanfileResults(results, planfilePath); err != nil {
-		return err
-	}
-	logArtifactOperation("Downloaded", key, store.Name(), planfilePath, ctx.Info)
-
 	return nil
 }
 
@@ -633,31 +614,34 @@ func (p *Plugin) downloadPlanfile(ctx *plugin.HookContext) error {
 func (p *Plugin) createCheckRun(ctx *plugin.HookContext) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.createCheckRun")()
 
+	if err := requireResolvedComponent(ctx); err != nil {
+		return err
+	}
+
 	prefix := getContextPrefix(ctx.Config)
-	name := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg)
-
-	opts := &provider.CreateCheckRunOptions{
-		Name:       name,
-		Status:     provider.CheckRunStateInProgress,
-		Title:      fmt.Sprintf("%s in progress...", ctx.Command),
-		DetailsURL: getGitHubActionsRunURL(),
+	name, err := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg)
+	if err != nil {
+		return errUtils.Build(errUtils.ErrCICheckRunMissingComponent).WithCause(err).Err()
 	}
 
-	if ctx.CICtx != nil {
-		opts.Owner = ctx.CICtx.RepoOwner
-		opts.Repo = ctx.CICtx.RepoName
-		opts.SHA = ctx.CICtx.SHA
-	}
-
-	checkRun, err := ctx.Provider.CreateCheckRun(context.Background(), opts)
+	rc, err := reporterFor(ctx).Check(context.Background(), ci.CheckRequest{
+		Name:        name,
+		State:       provider.CheckRunStateInProgress,
+		Description: fmt.Sprintf("%s in progress...", ctx.Command),
+		URL:         runURL(ctx),
+	})
 	if err != nil {
 		return errUtils.Build(errUtils.ErrCICheckRunCreateFailed).
 			WithCause(err).
-			WithContext("name", name).
+			WithContext(logKeyName, name).
 			Err()
 	}
+	noteHeld(rc, "the commit status", logKeyName, name)
+	if rc.Gate == ci.FeatureForkGate || rc.Check == nil {
+		return nil
+	}
 
-	log.Debug("Created commit status", "name", name, "id", checkRun.ID)
+	log.Debug("Created commit status", logKeyName, name, "id", rc.Check.ID)
 	return nil
 }
 
@@ -666,35 +650,37 @@ func (p *Plugin) createCheckRun(ctx *plugin.HookContext) error {
 func (p *Plugin) updateCheckRun(ctx *plugin.HookContext, result *plugin.OutputResult) error {
 	defer perf.Track(ctx.Config, "terraform.Plugin.updateCheckRun")()
 
+	if err := requireResolvedComponent(ctx); err != nil {
+		return err
+	}
+
 	prefix := getContextPrefix(ctx.Config)
-	name := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg)
+	name, err := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg)
+	if err != nil {
+		return errUtils.Build(errUtils.ErrCICheckRunMissingComponent).WithCause(err).Err()
+	}
 	status, _ := resolveCheckResult(ctx)
 
 	// Update component-level status.
 	statusesCfg := getChecksStatuses(ctx.Config)
 	if isStatusEnabled(statusesCfg.Component) {
-		opts := &provider.UpdateCheckRunOptions{
-			Name:       name,
-			Status:     status,
-			Title:      buildStatusDescription(ctx.Command, result),
-			DetailsURL: getGitHubActionsRunURL(),
-		}
-
-		if ctx.CICtx != nil {
-			opts.Owner = ctx.CICtx.RepoOwner
-			opts.Repo = ctx.CICtx.RepoName
-			opts.SHA = ctx.CICtx.SHA
-		}
-
-		_, err := ctx.Provider.UpdateCheckRun(context.Background(), opts)
+		rc, err := reporterFor(ctx).UpdateCheck(context.Background(), ci.CheckRequest{
+			Name:        name,
+			State:       status,
+			Description: buildStatusDescription(ctx.Command, result),
+			URL:         runURL(ctx),
+		})
 		if err != nil {
 			return errUtils.Build(errUtils.ErrCICheckRunUpdateFailed).
 				WithCause(err).
-				WithContext("name", name).
+				WithContext(logKeyName, name).
 				Err()
 		}
 
-		log.Debug("Updated commit status", "name", name, "status", status)
+		noteHeld(rc, "the commit status update", logKeyName, name)
+		if rc.Gate != ci.FeatureForkGate {
+			log.Debug("Updated commit status", logKeyName, name, "status", status)
+		}
 	}
 
 	// Create per-operation statuses (only when counts > 0).
@@ -732,25 +718,24 @@ func (p *Plugin) createPerOperationStatuses(ctx *plugin.HookContext, result *plu
 			continue
 		}
 
-		opName := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg, op.operation)
-		opts := &provider.CreateCheckRunOptions{
-			Name:       opName,
-			Status:     provider.CheckRunStateSuccess,
-			Title:      formatResourceCount(op.count),
-			DetailsURL: getGitHubActionsRunURL(),
-		}
-
-		if ctx.CICtx != nil {
-			opts.Owner = ctx.CICtx.RepoOwner
-			opts.Repo = ctx.CICtx.RepoName
-			opts.SHA = ctx.CICtx.SHA
-		}
-
-		_, err := ctx.Provider.CreateCheckRun(context.Background(), opts)
+		opName, err := provider.FormatStatusContext(prefix, ctx.Command, ctx.Info.Stack, ctx.Info.ComponentFromArg, op.operation)
 		if err != nil {
-			log.Warn("CI per-operation status creation skipped", "name", opName, "error", err)
-		} else {
-			log.Debug("Created per-operation status", "name", opName, "count", op.count)
+			log.Warn("CI per-operation status context invalid; skipping", "operation", op.operation, "error", err)
+			continue
+		}
+		rc, err := reporterFor(ctx).Check(context.Background(), ci.CheckRequest{
+			Name:        opName,
+			State:       provider.CheckRunStateSuccess,
+			Description: formatResourceCount(op.count),
+			URL:         runURL(ctx),
+		})
+		switch {
+		case err != nil:
+			logOperationStatusError(opName, err)
+		case rc.Gate == ci.FeatureForkGate:
+			noteHeld(rc, "the per-operation status", logKeyName, opName)
+		default:
+			log.Debug("Created per-operation status", logKeyName, opName, "count", op.count)
 		}
 	}
 }
@@ -850,40 +835,6 @@ func (p *Plugin) buildPlanfileMetadata(ctx *plugin.HookContext) *planfile.Metada
 
 // isActionEnabled helpers.
 
-// isSummaryEnabled checks if summary action is enabled in config.
-func isSummaryEnabled(cfg *schema.AtmosConfiguration) bool {
-	if cfg == nil {
-		return true
-	}
-	if cfg.CI.Summary.Enabled == nil {
-		return true
-	}
-	return *cfg.CI.Summary.Enabled
-}
-
-// isOutputEnabled checks if output action is enabled in config.
-func isOutputEnabled(cfg *schema.AtmosConfiguration) bool {
-	if cfg == nil {
-		return true
-	}
-	if cfg.CI.Output.Enabled == nil {
-		return true
-	}
-	return *cfg.CI.Output.Enabled
-}
-
-// isAnnotationsEnabled checks if inline CI annotations are enabled. Defaults to
-// true (nil) under ci.enabled, mirroring the scanner-hook behavior.
-func isAnnotationsEnabled(cfg *schema.AtmosConfiguration) bool {
-	if cfg == nil {
-		return true
-	}
-	if cfg.CI.Annotations.Enabled == nil {
-		return true
-	}
-	return *cfg.CI.Annotations.Enabled
-}
-
 // isPlanfileStorageEnabled checks if planfile storage is configured.
 // Returns true only when explicit planfile stores are defined
 // (via default store, priority list, or named stores).
@@ -895,30 +846,6 @@ func isPlanfileStorageEnabled(cfg *schema.AtmosConfiguration) bool {
 	}
 	pf := cfg.Components.Terraform.Planfiles
 	return pf.Default != "" || len(pf.Priority) > 0 || len(pf.Stores) > 0
-}
-
-// isCheckEnabled checks if check action is enabled in config.
-func isCheckEnabled(cfg *schema.AtmosConfiguration) bool {
-	if cfg == nil {
-		return false
-	}
-	if cfg.CI.Checks.Enabled == nil {
-		return false
-	}
-	return *cfg.CI.Checks.Enabled
-}
-
-// isCommentsEnabled returns whether PR comment posting is enabled. Nil means
-// "unset" and defaults to false so that upgrading installations don't start
-// posting comments until the feature is explicitly opted into.
-func isCommentsEnabled(cfg *schema.AtmosConfiguration) bool {
-	if cfg == nil {
-		return false
-	}
-	if cfg.CI.Comments.Enabled == nil {
-		return false
-	}
-	return *cfg.CI.Comments.Enabled
 }
 
 // filterVariables filters a map of variables to only include those in the allowed list.
@@ -996,6 +923,9 @@ func buildTerraformTestStatusDescription(testData *plugin.TerraformTestOutputDat
 	if len(testData.CleanupFailures) > 0 {
 		parts = append(parts, fmt.Sprintf("%d cleanup failed", len(testData.CleanupFailures)))
 	}
+	if testData.BackfillTruncated {
+		parts = append(parts, "parser output incomplete")
+	}
 	return strings.Join(parts, ", ")
 }
 
@@ -1031,26 +961,33 @@ func formatResourceCount(count int) string {
 	return fmt.Sprintf("%d resources", count)
 }
 
-// getGitHubActionsRunURL constructs the GitHub Actions run URL from environment variables.
-func getGitHubActionsRunURL() string {
-	serverURL := os.Getenv("GITHUB_SERVER_URL")
-	repo := os.Getenv("GITHUB_REPOSITORY")
-	runID := os.Getenv("GITHUB_RUN_ID")
-
-	if serverURL == "" || repo == "" || runID == "" {
+// runURL returns the CI run URL carried by the hook context's CI context.
+// It returns an empty string when the hook context or its CI context is nil
+// (buildHookContext leaves CICtx nil when the CI context cannot be resolved)
+// or when the provider cannot determine a run URL.
+func runURL(hookCtx *plugin.HookContext) string {
+	if hookCtx == nil || hookCtx.CICtx == nil {
 		return ""
 	}
-
-	return serverURL + "/" + repo + "/actions/runs/" + runID
+	return hookCtx.CICtx.RunURL
 }
 
 // logCheckRunError logs check run errors at an appropriate level.
-// Token-related errors (missing GITHUB_TOKEN) are logged at Debug level since
-// they indicate a configuration gap rather than a runtime failure.
+// Configuration gaps (a missing GitHub or Gitea token, or no usable Gitea API URL;
+// see configurationGapReason) are logged at Debug level since
+// they indicate a configuration gap rather than a runtime failure. A missing
+// component is expected and routine for bulk (--affected/--all) invocations'
+// global before-hook, which fires before components are resolved — the
+// before-aggregate hook creates the real per-component pending statuses
+// instead, so this is not a warning-worthy condition.
 // Other errors are logged at Warn level.
 func logCheckRunError(msg string, err error) {
-	if errors.Is(err, errUtils.ErrGitHubTokenNotFound) {
-		log.Debug(msg, "reason", "GITHUB_TOKEN not set")
+	if reason, ok := configurationGapReason(err); ok {
+		log.Debug(msg, "reason", reason)
+		return
+	}
+	if errors.Is(err, errUtils.ErrCICheckRunMissingComponent) {
+		log.Debug(msg, "reason", "component not yet resolved")
 		return
 	}
 	log.Warn(msg, "error", err)

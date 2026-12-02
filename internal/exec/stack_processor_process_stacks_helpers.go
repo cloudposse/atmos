@@ -1,6 +1,8 @@
 package exec
 
 import (
+	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -32,8 +34,11 @@ type ComponentProcessorOptions struct {
 	GlobalSecrets      map[string]any
 	GlobalDependencies map[string]any
 	GlobalMetadata     map[string]any
-	GlobalCommand      string
-	AtmosGlobalAuthMap map[string]any // Pre-converted atmosConfig.Auth to prevent race conditions
+	// GlobalComponentRetry holds the stack-manifest-root `retry:` block, the lowest
+	// precedence layer in the retry merge (global -> base -> component -> overrides).
+	GlobalComponentRetry map[string]any
+	GlobalCommand        string
+	AtmosGlobalAuthMap   map[string]any // Pre-converted atmosConfig.Auth to prevent race conditions.
 
 	// Terraform-specific options.
 	TerraformProviders              map[string]any
@@ -41,6 +46,7 @@ type ComponentProcessorOptions struct {
 	TerraformRequiredVersion        string
 	GlobalAndTerraformHooks         map[string]any
 	GlobalAndTerraformGenerate      map[string]any
+	GlobalAndTerraformFlags         map[string]any
 	GlobalBackendType               string
 	GlobalBackendSection            map[string]any
 	GlobalRemoteStateBackendType    string
@@ -54,6 +60,17 @@ type ComponentProcessorOptions struct {
 	GlobalKubernetesManifests any
 	GlobalKubernetesRender    map[string]any
 	GlobalKubernetesValidate  any
+
+	// Helm-specific global defaults (lowest precedence in the final merge).
+	// GlobalHelmLifecycle contains stack-level native Helm lifecycle defaults.
+	GlobalHelmLifecycle map[string]any
+
+	// CloudFormation region and timeout defaults are normalized per scope before inheritance.
+	GlobalCloudFormationDefaults map[string]any
+	TypeCloudFormationDefaults   map[string]any
+
+	// GlobalPlugins holds component-type Helm CLI plugin defaults (helm.plugins or helmfile.plugins).
+	GlobalPlugins any
 
 	// Atmos configuration.
 	AtmosConfig *schema.AtmosConfiguration
@@ -75,9 +92,15 @@ type ComponentProcessorResult struct {
 	// ComponentPlugins holds the Helm CLI plugins list (helm/helmfile components).
 	ComponentPlugins any
 	ComponentRender  map[string]any
-	// ComponentHelm holds native Helm component fields (chart, values, values_files,
-	// repositories, version, repository, namespace, name, render) as a single bag.
-	ComponentHelm              map[string]any
+	// ComponentHelm holds native Helm chart and release-lifecycle fields as a single bag.
+	ComponentHelm map[string]any
+	// ComponentOverridesHelm holds native Helm fields from the component overrides block.
+	ComponentOverridesHelm map[string]any
+	// ComponentCloudFormation holds native aws/cloudformation component fields
+	// (template, parameters, capabilities, tags, stack_policy, role_arn,
+	// notification_arns, disable_rollback, termination_protection,
+	// timeout_in_minutes, stack_name) as a single bag.
+	ComponentCloudFormation    map[string]any
 	ComponentOverrides         map[string]any
 	ComponentOverridesVars     map[string]any
 	ComponentOverridesSettings map[string]any
@@ -101,9 +124,12 @@ type ComponentProcessorResult struct {
 	BaseComponentPlugins any
 	BaseComponentRender  map[string]any
 	// BaseComponentHelm holds the inherited native Helm fields from base components.
-	BaseComponentHelm         map[string]any
-	ComponentInheritanceChain []string
-	BaseComponents            []string
+	BaseComponentHelm map[string]any
+	// BaseComponentCloudFormation holds the inherited native aws/cloudformation
+	// fields from base components.
+	BaseComponentCloudFormation map[string]any
+	ComponentInheritanceChain   []string
+	BaseComponents              []string
 
 	// Terraform-specific fields.
 	ComponentProviders         map[string]any
@@ -129,6 +155,9 @@ type ComponentProcessorResult struct {
 	ComponentOverridesRequiredVersion      string
 	ComponentOverridesHooks                map[string]any
 	ComponentOverridesGenerate             map[string]any
+	ComponentFlags                         map[string]any
+	ComponentOverridesFlags                map[string]any
+	BaseComponentFlags                     map[string]any
 	BaseComponentProviders                 map[string]any
 	BaseComponentRequiredProviders         map[string]any
 	BaseComponentRequiredVersion           string
@@ -143,6 +172,9 @@ type ComponentProcessorResult struct {
 	ComponentSourceSection                 map[string]any
 	BaseComponentSourceSection             map[string]any
 	BaseComponentProvisionSection          map[string]any
+	// ComponentOverridesProvision holds the provision section from the component's
+	// `overrides:` block, which wins over both base and concrete component provision config.
+	ComponentOverridesProvision map[string]any
 	// ComponentRetry holds the raw retry configuration from the concrete component
 	// (decoded to a typed *schema.RetryConfig only after deep-merge with base + overrides).
 	ComponentRetry map[string]any
@@ -152,6 +184,11 @@ type ComponentProcessorResult struct {
 	// BaseComponentRetry holds the retry configuration inherited from base components
 	// (deep-merged across the full inheritance chain by ProcessBaseComponentConfig).
 	BaseComponentRetry map[string]any
+	// ComponentUnsetSections, ComponentOverridesUnsetSections and BaseComponentUnsetSections
+	// name the sections set to `!unset` at the component, overrides and base component layers.
+	ComponentUnsetSections          []string
+	ComponentOverridesUnsetSections []string
+	BaseComponentUnsetSections      []string
 }
 
 // processComponent processes a component extracting common configuration sections.
@@ -164,6 +201,13 @@ func processComponent(opts *ComponentProcessorOptions) (*ComponentProcessorResul
 		ComponentEnv:      make(map[string]any, componentSmallMapCapacity),
 		ComponentMetadata: make(map[string]any, componentSettingsCapacity),
 		BaseComponents:    []string{},
+	}
+
+	// CloudFormation components render inline templates instead of generating files.
+	if opts.ComponentType == cfg.CloudFormationComponentType {
+		if err := cfnmanifest.RejectComponentGenerate(opts.StackName, opts.Component, opts.ComponentMap); err != nil {
+			return nil, err
+		}
 	}
 
 	// Extract component sections.

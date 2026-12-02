@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -157,11 +160,13 @@ func TestGetHooks_WithRealComponent(t *testing.T) {
 	// Change to test directory so atmos finds the config
 	t.Chdir(absTestDir)
 
-	atmosConfig := &schema.AtmosConfiguration{}
 	info := &schema.ConfigAndStacksInfo{
 		ComponentFromArg: "vpc",
 		Stack:            "acme-dev-test",
 	}
+	loadedConfig, err := cfg.InitCliConfig(*info, true)
+	require.NoError(t, err)
+	atmosConfig := &loadedConfig
 
 	hooks, err := GetHooks(atmosConfig, info)
 
@@ -239,11 +244,13 @@ vars:
 
 	t.Chdir(tempDir)
 
-	atmosConfig := &schema.AtmosConfiguration{}
 	info := &schema.ConfigAndStacksInfo{
 		ComponentFromArg: "vpc",
 		Stack:            "acme-dev-test",
 	}
+	loadedConfig, err := cfg.InitCliConfig(*info, true)
+	require.NoError(t, err)
+	atmosConfig := &loadedConfig
 
 	hooks, err := GetHooks(atmosConfig, info)
 	require.NoError(t, err)
@@ -275,14 +282,15 @@ func TestRunAll_RendersStoreHookExecutionFields(t *testing.T) {
 			t.Chdir(tempDir)
 
 			mockStore := NewMockStore()
-			atmosConfig := &schema.AtmosConfiguration{
-				Stores: store.StoreRegistry{
-					"staging": mockStore,
-				},
-			}
 			info := &schema.ConfigAndStacksInfo{
 				ComponentFromArg: "component",
 				Stack:            "acme-dev-test",
+			}
+			loadedConfig, err := cfg.InitCliConfig(*info, true)
+			require.NoError(t, err)
+			atmosConfig := &loadedConfig
+			atmosConfig.Stores = store.StoreRegistry{
+				"staging": mockStore,
 			}
 
 			hooks, err := GetHooks(atmosConfig, info)
@@ -304,11 +312,14 @@ func TestRunAll_DoesNotRenderNonMatchingStoreHookExecutionFields(t *testing.T) {
 	tempDir := setupStoreHookTemplateFixture(t, `!template "{{"`)
 	t.Chdir(tempDir)
 
-	atmosConfig := &schema.AtmosConfiguration{Stores: make(store.StoreRegistry)}
 	info := &schema.ConfigAndStacksInfo{
 		ComponentFromArg: "component",
 		Stack:            "acme-dev-test",
 	}
+	loadedConfig, err := cfg.InitCliConfig(*info, true)
+	require.NoError(t, err)
+	atmosConfig := &loadedConfig
+	atmosConfig.Stores = make(store.StoreRegistry)
 
 	hooks, err := GetHooks(atmosConfig, info)
 	require.NoError(t, err)
@@ -392,7 +403,7 @@ func TestProcessHookExecutionValueBranches(t *testing.T) {
 	atmosConfig := &schema.AtmosConfiguration{}
 
 	t.Run("processes slices from yaml template functions", func(t *testing.T) {
-		result, err := processHookExecutionValue(atmosConfig, `!template ["{{ .settings.context.project_id }}", "static"]`, info)
+		result, err := processHookExecutionValue(atmosConfig, (yamlsource.Source{Tag: "!template", Argument: `["{{ .settings.context.project_id }}", "static"]`}).Encode(), info)
 		require.NoError(t, err)
 		assert.Equal(t, []any{"my-project", "static"}, result)
 	})
@@ -400,7 +411,7 @@ func TestProcessHookExecutionValueBranches(t *testing.T) {
 	t.Run("processes any maps and non-string keys", func(t *testing.T) {
 		result, err := processHookExecutionValue(atmosConfig, map[any]any{
 			`{{ .settings.context.project_id }}`: `{{ .settings.context.project_id }}`,
-			42:                                   `!template "{{ .settings.context.project_id }}"`,
+			42:                                   (yamlsource.Source{Tag: "!template", Argument: `"{{ .settings.context.project_id }}"`}).Encode(),
 		}, info)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]any{
@@ -607,9 +618,11 @@ components:
 
 	t.Run("on_failure fail propagates the error", func(t *testing.T) {
 		info := newFixture(t, "fail")
-		err := RunPerComponentHooks(&RunPerComponentHooksOptions{
+		loadedConfig, err := cfg.InitCliConfig(*info, true)
+		require.NoError(t, err)
+		err = RunPerComponentHooks(&RunPerComponentHooksOptions{
 			Event:       AfterTerraformApply,
-			AtmosConfig: &schema.AtmosConfiguration{},
+			AtmosConfig: &loadedConfig,
 			Info:        info,
 			Outcome:     Outcome{Status: RunSuccess},
 		})
@@ -618,9 +631,11 @@ components:
 
 	t.Run("on_failure warn resolves to nil", func(t *testing.T) {
 		info := newFixture(t, "warn")
-		err := RunPerComponentHooks(&RunPerComponentHooksOptions{
+		loadedConfig, err := cfg.InitCliConfig(*info, true)
+		require.NoError(t, err)
+		err = RunPerComponentHooks(&RunPerComponentHooksOptions{
 			Event:       AfterTerraformApply,
-			AtmosConfig: &schema.AtmosConfiguration{},
+			AtmosConfig: &loadedConfig,
 			Info:        info,
 			Outcome:     Outcome{Status: RunSuccess},
 		})
@@ -629,9 +644,11 @@ components:
 
 	t.Run("on_failure ignore resolves to nil", func(t *testing.T) {
 		info := newFixture(t, "ignore")
-		err := RunPerComponentHooks(&RunPerComponentHooksOptions{
+		loadedConfig, err := cfg.InitCliConfig(*info, true)
+		require.NoError(t, err)
+		err = RunPerComponentHooks(&RunPerComponentHooksOptions{
 			Event:       AfterTerraformApply,
-			AtmosConfig: &schema.AtmosConfiguration{},
+			AtmosConfig: &loadedConfig,
 			Info:        info,
 			Outcome:     Outcome{Status: RunSuccess},
 		})
@@ -1430,51 +1447,6 @@ func TestRunCIHooks_CIEnabledIsHardKillSwitch(t *testing.T) {
 	}
 }
 
-// TestRunCIHooks_LocalRunSkipsExperimentalGate verifies that local runs do not
-// hit the experimental CI gate unless CI mode is explicitly forced.
-func TestRunCIHooks_LocalRunSkipsExperimentalGate(t *testing.T) {
-	// Disable all registered CI providers for the duration of this test so the
-	// first subtest's ci.IsCI() check returns false regardless of the host
-	// environment (e.g., when this suite runs under GitHub Actions itself).
-	// Without this isolation, the github provider's Detect() would see
-	// GITHUB_ACTIONS=true and cause the non-force branch to fall through to
-	// the experimental gate, failing the test.
-	backup := testSaveAndClearRegistry()
-	defer testRestoreRegistry(backup)
-
-	config := &schema.AtmosConfiguration{
-		CI: schema.CIConfig{Enabled: true},
-		Settings: schema.AtmosSettings{
-			Experimental: "disable",
-		},
-	}
-	info := &schema.ConfigAndStacksInfo{
-		Stack:            "test-stack",
-		ComponentFromArg: "test-component",
-	}
-
-	t.Run("local run without force skips CI hooks before experimental gate", func(t *testing.T) {
-		err := RunCIHooks(&RunCIHooksOptions{
-			Event:       "before.terraform.plan",
-			AtmosConfig: config,
-			Info:        info,
-			ForceCIMode: false,
-		})
-		assert.NoError(t, err)
-	})
-
-	t.Run("forced CI mode still evaluates the experimental gate", func(t *testing.T) {
-		err := RunCIHooks(&RunCIHooksOptions{
-			Event:       "before.terraform.plan",
-			AtmosConfig: config,
-			Info:        info,
-			ForceCIMode: true,
-		})
-		assert.Error(t, err)
-		assert.True(t, errors.Is(err, errUtils.ErrExperimentalDisabled), "expected %v, got %v", errUtils.ErrExperimentalDisabled, err)
-	})
-}
-
 // TestRunCIHooks_ForwardsErrorAndExitCode verifies that RunCIHooksOptions
 // fields (CommandError, ExitCode) flow through to ci.Execute when CI is
 // enabled. We trigger a clean early exit inside ci.Execute by using an
@@ -1531,7 +1503,7 @@ func TestRunCIHooks_ForwardsErrorAndExitCode(t *testing.T) {
 }
 
 // TestRunCIHooks_NilAtmosConfig verifies RunCIHooks does not panic when
-// AtmosConfig is nil — ci.enabled and experimental checks are skipped and
+// AtmosConfig is nil — the ci.enabled check is skipped and
 // the call still completes cleanly (ci.Execute returns nil with no platform
 // detected).
 func TestRunCIHooks_NilAtmosConfig(t *testing.T) {
@@ -1544,86 +1516,37 @@ func TestRunCIHooks_NilAtmosConfig(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestRunCIHooks_ExperimentalDisableReturnsError verifies RunCIHooks
-// short-circuits with an experimental-disabled error when CI is enabled
-// in atmos.yaml but settings.experimental is set to "disable".
-func TestRunCIHooks_ExperimentalDisableReturnsError(t *testing.T) {
-	config := &schema.AtmosConfiguration{
-		CI:       schema.CIConfig{Enabled: true},
-		Settings: schema.AtmosSettings{Experimental: "disable"},
-	}
-
-	err := RunCIHooks(&RunCIHooksOptions{
-		Event:        "after.terraform.plan",
-		AtmosConfig:  config,
-		Info:         &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc"},
-		ForceCIMode:  true,
-		CommandError: errUtils.ExitCodeError{Code: 1},
-		ExitCode:     1,
-	})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrExperimentalDisabled),
-		"expected ErrExperimentalDisabled, got %v", err)
-}
-
-// TestCheckExperimental verifies that checkExperimental gates CI hooks
-// based on settings.experimental, mirroring the command-level behavior.
-func TestCheckExperimental(t *testing.T) {
+// Exercise matching through preflight and the real command engine: a matching
+// event must execute its command, while an unrelated hook must remain untouched.
+func TestRunAllCloudFormationLifecycleEvents(t *testing.T) {
 	tests := []struct {
-		name        string
-		mode        string
-		expectErr   bool
-		expectedErr error
+		event      HookEvent
+		configured string
 	}{
-		{
-			name:      "empty defaults to warn (no error)",
-			mode:      "",
-			expectErr: false,
-		},
-		{
-			name:      "silence allows CI hooks",
-			mode:      "silence",
-			expectErr: false,
-		},
-		{
-			name:      "warn allows CI hooks",
-			mode:      "warn",
-			expectErr: false,
-		},
-		{
-			name:        "disable blocks CI hooks",
-			mode:        "disable",
-			expectErr:   true,
-			expectedErr: errUtils.ErrExperimentalDisabled,
-		},
-		{
-			name:        "error blocks CI hooks",
-			mode:        "error",
-			expectErr:   true,
-			expectedErr: errUtils.ErrExperimentalRequiresIn,
-		},
-		{
-			name:      "unknown mode treated as warn",
-			mode:      "unknown-value",
-			expectErr: false,
-		},
+		{BeforeAwsCloudFormationDriftDetect, string(BeforeAwsCloudFormationDriftDetect)},
+		{AfterAwsCloudFormationDriftDetect, string(AfterAwsCloudFormationDriftDetect)},
+		{BeforeAwsCloudFormationDriftDescribe, string(BeforeAwsCloudFormationDriftDescribe)},
+		{AfterAwsCloudFormationDriftDescribe, string(AfterAwsCloudFormationDriftDescribe)},
+		{BeforeAwsCloudFormationChangesetCreate, string(BeforeAwsCloudFormationChangesetCreate)},
+		{AfterAwsCloudFormationChangesetCreate, string(AfterAwsCloudFormationChangesetCreate)},
+		{BeforeAwsCloudFormationChangesetExecute, string(BeforeAwsCloudFormationChangesetExecute)},
+		{AfterAwsCloudFormationChangesetExecute, string(AfterAwsCloudFormationChangesetExecute)},
+		{BeforeAwsCloudFormationDiff, "before-aws/cloudformation-plan"},
+		{AfterAwsCloudFormationDiff, "after.aws/cloudformation.plan"},
+		{BeforeAwsCloudFormationApply, "before-aws/cloudformation-deploy"},
+		{AfterAwsCloudFormationApply, "after.aws/cloudformation.deploy"},
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			config := &schema.AtmosConfiguration{
-				Settings: schema.AtmosSettings{
-					Experimental: tc.mode,
-				},
-			}
-
-			err := checkExperimental(config)
-			if tc.expectErr {
-				assert.Error(t, err)
-				assert.True(t, errors.Is(err, tc.expectedErr), "expected %v, got %v", tc.expectedErr, err)
-			} else {
-				assert.NoError(t, err)
-			}
+	for _, tt := range tests {
+		t.Run(tt.configured, func(t *testing.T) {
+			var output bytes.Buffer
+			config := &schema.AtmosConfiguration{}
+			info := &schema.ConfigAndStacksInfo{ComponentType: cfg.CloudFormationComponentType, ComponentFromArg: "app", Stack: "dev"}
+			h := &Hooks{config: config, info: info, stdout: &output, items: map[string]Hook{
+				"marker":    {Kind: "command", Events: []string{tt.configured}, Command: testExePath(t), OnFailure: "fail", Env: map[string]string{"_ATMOS_TEST_ECHO_STDOUT": "1", "_ATMOS_TEST_STDOUT_BODY": "lifecycle marker"}},
+				"unrelated": {Kind: "command", Events: []string{string(AfterTerraformApply)}, Command: "must-not-resolve-an-unrelated-command", OnFailure: "fail"},
+			}}
+			require.NoError(t, h.RunAll(tt.event, config, info, nil, nil))
+			assert.Equal(t, "lifecycle marker", output.String())
 		})
 	}
 }

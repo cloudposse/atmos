@@ -15,12 +15,15 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/skills/marketplace"
+	"github.com/cloudposse/atmos/pkg/ai/skills/source"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/list/column"
 	listformat "github.com/cloudposse/atmos/pkg/list/format"
 	"github.com/cloudposse/atmos/pkg/list/output"
 	"github.com/cloudposse/atmos/pkg/list/renderer"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/version"
 )
 
@@ -55,16 +58,19 @@ var listUsageMarkdown string
 // listEntry is the merged view of a skill: a catalog entry, an installed skill,
 // or both. It powers the available-vs-installed listing.
 type listEntry struct {
-	name          string
-	displayName   string
-	description   string
-	version       string
-	source        string
-	displaySource string
-	category      string
-	available     bool                        // True when part of the bundled catalog.
-	installed     bool                        // True when installed locally.
-	skill         *marketplace.InstalledSkill // Non-nil when installed.
+	sourceStatus    *source.Status
+	name            string
+	displayName     string
+	description     string
+	version         string
+	catalogVersion  string // Catalog's current version; only set for catalog-tracked entries, used to detect updateAvailable.
+	source          string
+	displaySource   string
+	category        string
+	available       bool                        // True when part of the bundled catalog.
+	installed       bool                        // True when installed locally.
+	updateAvailable bool                        // True when an installed catalog skill's version differs from the catalog's current version.
+	skill           *marketplace.InstalledSkill // Non-nil when installed.
 }
 
 // listCmd represents the 'atmos ai skill list' command.
@@ -107,6 +113,15 @@ var listCmd = &cobra.Command{
 			return err
 		}
 
+		config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+		if err != nil {
+			return err
+		}
+		engine, err := source.New(&config)
+		if err != nil {
+			return err
+		}
+		entries = appendSourceListEntries(cmd.Context(), entries, engine)
 		return renderSkillList(entries, installedOnly, detailed, outputFormat)
 	},
 }
@@ -156,20 +171,25 @@ func buildListEntries(installer *marketplace.Installer) ([]listEntry, error) {
 	for _, c := range catalog {
 		seen[c.Name] = true
 		e := listEntry{
-			name:          c.Name,
-			displayName:   c.DisplayName,
-			description:   c.Description,
-			version:       c.Version,
-			source:        c.Source,
-			displaySource: sourceBuiltIn,
-			category:      c.Category,
-			available:     true,
+			name:           c.Name,
+			displayName:    c.DisplayName,
+			description:    c.Description,
+			version:        c.Version,
+			catalogVersion: c.Version,
+			source:         c.Source,
+			displaySource:  sourceBuiltIn,
+			category:       c.Category,
+			available:      true,
 		}
 		if s, ok := byName[c.Name]; ok {
 			e.installed = true
 			e.version = s.Version
 			e.source = s.Source
 			e.skill = s
+			// Same rule `atmos ai skill update` uses to decide whether to
+			// reinstall, so the "update available" indicator here always
+			// agrees with what update would actually do.
+			e.updateAvailable = marketplace.SkillVersionOutdated(s.Version, c.Version)
 		}
 		entries = append(entries, e)
 	}
@@ -304,6 +324,9 @@ func skillListColumns() []column.Config {
 		{Name: "Source", Value: "{{ .source }}"},
 		{Name: "State", Value: "{{ .state }}"},
 		{Name: "Category", Value: "{{ .category }}"},
+		{Name: "Scope", Value: "{{ .scope }}"},
+		{Name: "Track", Value: "{{ .track }}"},
+		{Name: "Destination", Value: "{{ .destination }}"},
 	}
 }
 
@@ -320,12 +343,18 @@ func skillListRows(entries []listEntry) []map[string]any {
 			"source":        e.displaySource,
 			"state":         entryState(&e),
 			"category":      e.category,
+			"scope":         sourceStatusField(&e, "scope"),
+			"track":         sourceStatusField(&e, "track"),
+			"destination":   sourceStatusField(&e, "path"),
 		})
 	}
 	return rows
 }
 
 func entryState(e *listEntry) string {
+	if e.sourceStatus != nil {
+		return e.sourceStatus.Status
+	}
 	if !e.installed {
 		return "available"
 	}
@@ -335,7 +364,11 @@ func entryState(e *listEntry) string {
 		status = "disabled"
 	}
 
-	return fmt.Sprintf("installed, %s (%s)", status, versionLabel(e.version))
+	state := fmt.Sprintf("installed, %s (%s)", status, versionLabel(e.version))
+	if e.updateAvailable {
+		state += " (update available)"
+	}
+	return state
 }
 
 func entryType(e *listEntry) string {
@@ -350,6 +383,16 @@ func versionLabel(version string) string {
 		return version
 	}
 	return "v" + version
+}
+
+// versionWithUpdateNote appends a note pointing at the catalog's current version
+// when e.updateAvailable, so the detailed view surfaces the same signal as the
+// summary table's "(update available)" state suffix.
+func versionWithUpdateNote(e *listEntry) string {
+	if !e.updateAvailable {
+		return e.version
+	}
+	return fmt.Sprintf("%s (update available: %s)", e.version, e.catalogVersion)
 }
 
 func legend() string {
@@ -385,9 +428,15 @@ func writeEntryDetail(b *strings.Builder, e *listEntry) {
 	b.WriteString("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
 
 	writeDetailField(b, "Name", e.name)
-	writeDetailField(b, "Version", e.version)
+	writeDetailField(b, "Version", versionWithUpdateNote(e))
 	writeDetailField(b, "Source", e.source)
 	writeDetailField(b, "Type", entryType(e))
+	if e.sourceStatus != nil {
+		writeDetailField(b, "State", e.sourceStatus.Status)
+		writeDetailField(b, "Scope", e.sourceStatus.Scope)
+		writeDetailField(b, "Track", e.sourceStatus.Track)
+		writeDetailField(b, "Destination", e.sourceStatus.Path)
+	}
 	if e.description != "" {
 		writeDetailField(b, "Description", e.description)
 	}
@@ -418,6 +467,9 @@ func writeInstalledEntryDetail(b *strings.Builder, skill *marketplace.InstalledS
 	writeDetailField(b, "Installed", formatTime(skill.InstalledAt))
 	writeDetailField(b, "Last Updated", formatTime(skill.UpdatedAt))
 	writeDetailField(b, "Location", skill.Path)
+	if skill.MinAtmosVersion != "" {
+		writeDetailField(b, "Min Atmos", skill.MinAtmosVersion)
+	}
 }
 
 func writeSkillListOutput(content string) error {
@@ -459,4 +511,19 @@ func formatTime(t time.Time) string {
 		// More than a week ago, show date.
 		return strings.TrimSpace(t.Format("Jan 2, 2006"))
 	}
+}
+
+func sourceStatusField(e *listEntry, field string) string {
+	if e.sourceStatus == nil {
+		return ""
+	}
+	switch field {
+	case "scope":
+		return e.sourceStatus.Scope
+	case "track":
+		return e.sourceStatus.Track
+	case "path":
+		return e.sourceStatus.Path
+	}
+	return ""
 }

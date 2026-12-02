@@ -67,6 +67,8 @@ func snapshotPath(t *testing.T) string {
 // value additionally requires a matching journal entry in pkg/edition. This
 // makes an unjournaled default change un-mergeable.
 func TestDefaultConfigurationSnapshot(t *testing.T) {
+	t.Parallel()
+
 	current := flattenDefaults(t)
 	require.Positive(t, len(current), "setDefaultConfiguration produced no defaults; the guardrail is misconfigured")
 
@@ -107,7 +109,7 @@ func TestDefaultConfigurationSnapshot(t *testing.T) {
 		entry, journaled := journalByKey[key]
 		if !journaled {
 			assert.Fail(t, "default changed without a journal entry",
-				"key %s changed from %s to %s. Changing a shipped default requires BOTH: (1) a dated entry in pkg/edition/journal.go with Old/New matching this change, and (2) snapshot regeneration with %s=true.",
+				"key %s changed from %s to %s. Changing a shipped default requires BOTH: (1) a dated entry in pkg/edition/journal.yaml with Old/New matching this change, and (2) snapshot regeneration with %s=true.",
 				key, snapshotValue, currentValue, regenerateSnapshotEnvVar)
 			continue
 		}
@@ -177,6 +179,8 @@ func canonicalYAMLValue(value any) string {
 }
 
 func TestValidateSnapshotRegeneration(t *testing.T) {
+	t.Parallel()
+
 	snapshot := map[string]string{"settings.example.enabled": "false"}
 	current := map[string]string{"settings.example.enabled": "true"}
 	matchingJournal := map[string]edition.Entry{
@@ -184,12 +188,15 @@ func TestValidateSnapshotRegeneration(t *testing.T) {
 	}
 
 	t.Run("accepts a matching journal entry", func(t *testing.T) {
+		t.Parallel()
 		assert.Empty(t, validateSnapshotRegeneration(snapshot, current, matchingJournal))
 	})
 	t.Run("rejects an unjournaled changed default", func(t *testing.T) {
+		t.Parallel()
 		assert.Contains(t, strings.Join(validateSnapshotRegeneration(snapshot, current, nil), "\n"), "without a journal entry")
 	})
 	t.Run("rejects a journal entry with the wrong old value", func(t *testing.T) {
+		t.Parallel()
 		journal := map[string]edition.Entry{
 			"settings.example.enabled": {Old: true, New: true},
 		}
@@ -209,7 +216,7 @@ func regenerateSnapshot(t *testing.T, path string, current map[string]string) {
 	builder.WriteString("# Snapshot of setDefaultConfiguration (pkg/config/load.go), the editions guardrail baseline.\n")
 	builder.WriteString("# Do not edit by hand. Regenerate with:\n")
 	builder.WriteString("#   " + regenerateSnapshotEnvVar + "=true go test ./pkg/config -run TestDefaultConfigurationSnapshot\n")
-	builder.WriteString("# Changing an existing value here requires a journal entry in pkg/edition/journal.go.\n")
+	builder.WriteString("# Changing an existing value here requires a journal entry in pkg/edition/journal.yaml.\n")
 	for _, key := range keys {
 		builder.WriteString(key + ": " + current[key] + "\n")
 	}

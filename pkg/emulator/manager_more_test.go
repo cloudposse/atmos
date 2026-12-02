@@ -106,7 +106,7 @@ func TestManager_Up_CreatesAndStartsContainer(t *testing.T) {
 
 func TestManager_Up_GitHubJobContainerAttachesCurrentNetworkAlias(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "true")
-	t.Setenv(envEmulatorUseCurrentContainerNetwork, "")
+	t.Setenv("ATMOS_EMULATOR_USE_CURRENT_CONTAINER_NETWORK", "")
 	restore := stubEndpointHostDetection(t, true, "")
 	defer restore()
 
@@ -512,4 +512,12 @@ func TestNewManagerNoRecovery_SkipsRecoveryDetection(t *testing.T) {
 	require.ErrorIs(t, err, errRuntimeBoom)
 	assert.True(t, noRecoveryCalled, "expected detectRuntimeWithPreference to be invoked")
 	assert.False(t, recoveryCalled, "Podman auto-recovery must never be invoked when noRecovery is set")
+}
+
+func TestPortBindings_HostInterface(t *testing.T) {
+	t.Parallel()
+
+	ports, err := portBindings([]schema.ContainerPort{{Host: "127.0.0.1:0", Container: 4566}})
+	require.NoError(t, err)
+	require.Equal(t, []container.PortBinding{{Bind: "127.0.0.1", ContainerPort: 4566, Protocol: "tcp"}}, ports)
 }

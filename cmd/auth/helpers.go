@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/lipgloss/table"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -98,35 +97,12 @@ func displayAuthSuccess(whoami *authTypes.WhoamiInfo) {
 		expiresStr := whoami.Expiration.Format("2006-01-02 15:04:05 MST")
 		duration := formatDuration(time.Until(*whoami.Expiration))
 		// Style duration with darker gray.
-		durationStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#808080"))
+		durationStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetCurrentColorScheme().TextMuted))
 		expiresStr = fmt.Sprintf("%s %s", expiresStr, durationStyle.Render(fmt.Sprintf("(%s)", duration)))
 		rows = append(rows, []string{"Expires", expiresStr})
 	}
 
-	// Create minimal charmbracelet table.
-	// Note: Padding variation across platforms was causing snapshot test failures.
-	// The table auto-sizes columns but the final width varied (Linux: 40 chars, macOS: 45 chars).
-	// Removed `.Width()` constraint as it was causing word-wrapping issues.
-	t := table.New().
-		Rows(rows...).
-		BorderTop(false).
-		BorderBottom(false).
-		BorderLeft(false).
-		BorderRight(false).
-		BorderRow(false).
-		BorderColumn(false).
-		StyleFunc(func(row, col int) lipgloss.Style {
-			if col == 0 {
-				// Key column - use cyan color.
-				return lipgloss.NewStyle().
-					Foreground(lipgloss.Color(theme.ColorCyan)).
-					Padding(0, 1, 0, 2)
-			}
-			// Value column - default color with padding.
-			return lipgloss.NewStyle().Padding(0, 1)
-		})
-
-	ui.Writef("%s\n\n", t)
+	ui.Writef("%s\n\n", theme.CreateDetailTable(rows))
 }
 
 // handleHelpRequest handles help request for auth commands.
@@ -134,13 +110,29 @@ func displayAuthSuccess(whoami *authTypes.WhoamiInfo) {
 //
 //nolint:revive // deep-exit is intentional for help handling
 func handleHelpRequest(cmd *cobra.Command, args []string) {
+	if helpRequested(cmd, args) {
+		_ = cmd.Help()
+		os.Exit(0)
+	}
+}
+
+// helpRequested reports whether args ask for Atmos help. Only args before the
+// `--` separator are considered: everything after it belongs to the downstream
+// command, so `atmos auth exec -- df -h` runs `df -h` instead of showing help.
+// Cobra strips `--` from args and records its position in ArgsLenAtDash, so the
+// args are truncated there; the literal `--` check still covers callers whose
+// args were not parsed by Cobra.
+func helpRequested(cmd *cobra.Command, args []string) bool {
+	if dash := cmd.ArgsLenAtDash(); dash >= 0 && dash <= len(args) {
+		args = args[:dash]
+	}
 	for _, arg := range args {
 		if arg == "--" {
-			return // Stop scanning at separator — remaining args belong to downstream command.
+			return false // Stop scanning at separator — remaining args belong to downstream command.
 		}
 		if arg == "--help" || arg == "-h" {
-			_ = cmd.Help()
-			os.Exit(0)
+			return true
 		}
 	}
+	return false
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,13 +30,13 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
-	ioLayer "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/process"
-	"github.com/cloudposse/atmos/pkg/retry"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/taskgraph"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -53,6 +54,9 @@ const workflowTemplatePasses = 3
 // bgRunIDLen is the length of the short per-run id used to scope background container
 // instance names when no explicit `--stack` is given.
 const bgRunIDLen = 8
+
+// logKeyStep is the structured-log field key used for a workflow step's identity.
+const logKeyStep = "step"
 
 // Local errors not in shared package (workflow-specific internal errors).
 var (
@@ -80,6 +84,8 @@ type workflowStepErrorContext struct {
 	Command          string
 	CommandType      string
 	FinalStack       string
+	// Interpreter is the interpreter of a `type: script` step, which has no command string.
+	Interpreter string
 }
 
 // buildWorkflowStepError builds an error with resume hints when a workflow step fails.
@@ -116,18 +122,27 @@ func buildWorkflowStepError(err error, ctx *workflowStepErrorContext) error {
 	}
 
 	// Build error with context about the failed command.
-	// Use fmt.Errorf with %w to wrap the underlying error while adding ErrWorkflowStepFailed to the chain.
-	// This preserves both the error sentinel for errors.Is() checks and the underlying error's exit code.
-	wrappedErr := fmt.Errorf("%w: %w", errUtils.ErrWorkflowStepFailed, err)
-
-	// Now build the error with explanation and hints using the wrapped error.
-	// This preserves the error chain while adding formatted context.
+	// Use WithCause (not a manual fmt.Errorf("%w: %w", ...) dual-wrap) so hints
+	// and safe-details attached deep inside err (e.g. by a step handler's own
+	// errUtils.Build(...).WithHint(...).WithContext(...)) survive rendering.
+	// cockroachdb/errors' hint/safe-detail extraction walks the chain via
+	// UnwrapOnce and treats a Go 1.20 multi-error (the Unwrap() []error a dual
+	// %w produces) as an opaque leaf node, so wrapping first and calling
+	// errUtils.Build after would silently drop everything below that node.
+	// WithCause extracts hints/context from err eagerly, before any wrapping,
+	// so they end up on this builder regardless. errors.Is() against both
+	// ErrWorkflowStepFailed and the original err still holds (WithCause's
+	// contract), and the underlying error's exit code is still read from err
+	// directly below.
+	//
 	// Commands are wrapped in code fences for proper formatting and copy-paste.
 	// Single quotes are used for shell safety (step names and stacks can contain spaces).
-	builder := errUtils.Build(wrappedErr).
+	builder := errUtils.Build(errUtils.ErrWorkflowStepFailed).
+		WithCause(err).
 		WithTitle("Workflow Error").
-		WithExplanationf("The following command failed to execute:\n\n```shell\n%s\n```", failedCmd).
 		WithHintf("To resume the workflow from this step, run:\n\n```shell\n%s\n```", resumeCommand)
+
+	builder = withFailedStepExplanation(builder, failedCmd, ctx)
 
 	// Extract exit code from the underlying error if available.
 	if exitCode := errUtils.GetExitCode(err); exitCode != 0 {
@@ -135,6 +150,22 @@ func buildWorkflowStepError(err error, ctx *workflowStepErrorContext) error {
 	}
 
 	return builder.Err()
+}
+
+// withFailedStepExplanation says which step failed. Script steps carry no command string, so they
+// are described by name and interpreter; any other step with no command gets no explanation rather
+// than an empty code block.
+func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string, ctx *workflowStepErrorContext) *errUtils.ErrorBuilder {
+	switch {
+	case failedCmd != "":
+		return builder.WithExplanationf("The following command failed to execute:\n\n```shell\n%s\n```", failedCmd)
+	case ctx.CommandType == schema.TaskTypeScript && strings.TrimSpace(ctx.Interpreter) != "":
+		return builder.WithExplanationf("The script step `%s` (interpreter: `%s`) failed to execute.", ctx.StepName, strings.TrimSpace(ctx.Interpreter))
+	case ctx.CommandType == schema.TaskTypeScript:
+		return builder.WithExplanationf("The script step `%s` failed to execute.", ctx.StepName)
+	default:
+		return builder
+	}
 }
 
 // prepareStepEnvironment prepares environment variables for a workflow step.
@@ -159,7 +190,7 @@ func prepareStepEnvironment(
 	// Later layers take precedence, so a current step's env can override a value
 	// established by an earlier env step.
 	// This ensures duplicate keys are resolved before adding to the environment.
-	mergedEnv := make(map[string]string, len(workflowEnvMap)+len(persistentEnvMap)+len(stepEnvMap))
+	mergedEnv := make(map[string]string, len(workflowEnvMap))
 	for k, v := range workflowEnvMap {
 		mergedEnv[k] = v
 	}
@@ -189,7 +220,7 @@ func prepareStepEnvironment(
 		return nil, errUtils.Build(errUtils.ErrAuthManager).
 			WithExplanation("auth manager is not initialized").
 			WithContext("identity", stepIdentity).
-			WithContext("step", stepName).
+			WithContext(logKeyStep, stepName).
 			Err()
 	}
 
@@ -205,7 +236,8 @@ func prepareStepEnvironment(
 			if errors.Is(err, errUtils.ErrUserAborted) {
 				return nil, errUtils.ErrUserAborted
 			}
-			return nil, fmt.Errorf("%w for identity %q in step %q: %w", errUtils.ErrAuthenticationFailed, stepIdentity, stepName, err)
+			// Scope with the identity first so it is never lost (the manager's own scope is deduplicated).
+			return nil, errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", stepIdentity), "step %q", stepName)
 		}
 	}
 
@@ -217,7 +249,7 @@ func prepareStepEnvironment(
 	}
 	stepEnv = authEnv
 
-	log.Debug("Prepared environment with identity", "identity", stepIdentity, "step", stepName)
+	log.Debug("Prepared environment with identity", "identity", stepIdentity, logKeyStep, stepName)
 	return stepEnv, nil
 }
 
@@ -257,7 +289,7 @@ func mergeWorkflowPath(overridePath string, toolchainPath string) string {
 		commonSuffix++
 	}
 
-	merged := make([]string, 0, len(overrideEntries)+len(toolchainEntries)-commonSuffix)
+	merged := make([]string, 0, len(overrideEntries))
 	merged = append(merged, overrideEntries[:len(overrideEntries)-commonSuffix]...)
 	merged = append(merged, toolchainEntries[:len(toolchainEntries)-commonSuffix]...)
 	merged = append(merged, overrideEntries[len(overrideEntries)-commonSuffix:]...)
@@ -318,9 +350,22 @@ func checkAndMergeDefaultIdentity(atmosConfig *schema.AtmosConfiguration) bool {
 	return false
 }
 
+// workflowCommandFilters carries optional, out-of-band ExecuteWorkflow invocation parameters
+// that don't warrant their own required arguments: tags/labels filtering, and (see
+// dependenciesResolved) whether this invocation is itself a dependency dispatch.
 type workflowCommandFilters struct {
 	tags   []string
 	labels string
+	// dependenciesResolved marks this ExecuteWorkflow call as already running inside another
+	// workflow's dependency graph (see WorkflowRunner), so ExecuteWorkflow must skip resolving
+	// and running its OWN dependencies.workflows/dependencies.commands again. Without this, a
+	// workflow depended on by another workflow would have its dependency graph built and
+	// executed twice: once by the parent's taskgraph.Run (which already discovers and runs the
+	// full transitive closure through WorkflowLookup), and again here, redundantly -- and a
+	// cycle reachable only through this workflow's own dependencies would be checked against a
+	// second, independent graph the parent's cycle detection never sees, rather than being
+	// caught once, up front, as part of the parent's single full-closure graph build.
+	dependenciesResolved bool
 }
 
 // ExecuteWorkflow executes an Atmos workflow.
@@ -362,8 +407,16 @@ func ExecuteWorkflow(
 	// behave identically in both. Flags are protected so a flag value containing
 	// template markers is not re-evaluated on later passes (mirrors cmd_utils).
 	workflowVars := stepExecutorState.Variables()
+	// Artifact steps record into one CI report that is written after the workflow ends, even on failure.
+	defer workflowVars.UseArtifactReport(&atmosConfig)()
+	// Step templates honor templates.settings.delimiters for projects on the
+	// templates.step_delimiters edition behavior; earlier pins keep "{{ }}".
+	if err := workflowVars.ApplyTemplateDelimiters(&atmosConfig); err != nil {
+		return err
+	}
+	stepDelims := workflowVars.TemplateDelimiters()
 	workflowVars.SetTemplateRenderer(func(name, input string, data any) (string, error) {
-		return ProcessTmpl(&atmosConfig, name, input, data, false)
+		return ProcessStepTmpl(&atmosConfig, name, input, data, stepDelims)
 	})
 	workflowVars.SetTemplatePasses(workflowTemplatePasses)
 	workflowVars.ProtectTemplateRoots("Flags", "flags")
@@ -419,13 +472,24 @@ func ExecuteWorkflow(
 	// Validate exec steps before executing anything: an exec step replaces
 	// the Atmos process, so it must be the final step and must not set
 	// supervisor-only fields (tty, interactive, retry, timeout, output).
-	if err := schema.ValidateWorkflowSteps(workflowDefinition.Steps); err != nil {
+	validationErr := schema.ValidateWorkflowSteps(workflowDefinition.Steps)
+	if validationErr == nil {
+		// The workflow-level `output` is the default mode of every step, so it must name a real mode.
+		validationErr = schema.ValidateRenderedOutputMode(fmt.Sprintf("workflow %q", workflow), workflowDefinition.Output)
+	}
+	if err := validationErr; err != nil {
 		return errUtils.Build(err).
 			WithTitle(WorkflowErrTitle).
 			WithHint("Check workflow step type, nested steps, needs dependencies, and control-step output/fail configuration").
 			WithContext("workflow", workflow).
 			WithExitCode(1).
 			Err()
+	}
+
+	// Reject embedded interpreters (Starlark) under an enabled container up front, so the
+	// failure is reported before any earlier step has already run.
+	if err := workflowPkg.ValidateEmbeddedInterpreters(fmt.Sprintf("Workflow `%s`", workflow), workflowDefinition, workflowPkg.WithEmbeddedDelimiters(stepDelims)); err != nil {
+		return err
 	}
 
 	log.Debug("Executing workflow", "workflow", workflow, "path", workflowPath)
@@ -471,9 +535,20 @@ func ExecuteWorkflow(
 		if err := schema.ValidateStepCondition(step.When); err != nil {
 			return err
 		}
-		runs, err := step.When.EvaluateWithImplicitSuccessE(workflowPkg.BuildConditionContext(workflow, workflowDefinition, step, commandLineStack, workflowDefinition.Env))
-		if err != nil {
-			return err
+		// A step whose effective `when:` references a freshness fact can't be decided here: no
+		// freshness.Checker has run yet, so those facts are all zero-value (always "unchanged"),
+		// even on a step's very first-ever run. Treat it as possibly-runnable instead of skipping
+		// it via `continue`, matching cmd.executeCustomCommand's identical fix for the same
+		// empty-Context short-circuit.
+		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
+		effective := freshness.EffectiveWhen(step.When, declared)
+		runs := freshness.MentionsAnyFreshnessFact(effective)
+		if !runs {
+			var err error
+			runs, err = step.When.EvaluateWithImplicitSuccessE(workflowPkg.BuildConditionContext(workflow, workflowDefinition, step, commandLineStack, workflowDefinition.Env))
+			if err != nil {
+				return err
+			}
 		}
 		if !runs {
 			continue
@@ -499,11 +574,35 @@ func ExecuteWorkflow(
 		}
 	}
 
+	// Resolve and run dependencies.commands/dependencies.workflows before any of this
+	// workflow's own steps, concurrently by default via pkg/taskgraph's DAG scheduler. Skipped
+	// when this workflow is itself being invoked as someone else's dependency (see
+	// workflowCommandFilters.dependenciesResolved) -- the caller's taskgraph run already
+	// discovered and satisfied these as part of its own full-transitive-closure graph.
+	if direct := taskgraph.RefsFromDependencies(workflowDefinition.Dependencies.OrEmpty()); len(direct) > 0 && !commandFilters.dependenciesResolved {
+		if err := taskgraph.Run(
+			context.Background(), direct,
+			taskgraph.WithWorkflowRunner(WorkflowRunner(&atmosConfig, workflowPath, dryRun, commandLineIdentity)),
+			taskgraph.WithWorkflowLookup(WorkflowLookup(&atmosConfig, workflowPath)),
+			taskgraph.WithCommandRunner(commandRunnerViaSubprocess(&atmosConfig)),
+			taskgraph.WithCommandLookup(CommandLookup(&atmosConfig)),
+		); err != nil {
+			return err
+		}
+	}
+
 	// Construct base environment once: system env + global env + toolchain PATH.
 	// This is reused for all steps, with workflow/step env vars merged on top per step.
 	baseEnv := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
 	baseEnv = append(baseEnv, tenv.EnvVars()...)
 	persistentEnv := make(map[string]string)
+
+	// Freshness checker for steps' `inputs:` (sources/generates/check), shared across all
+	// steps in this workflow run. State persists under a project-relative directory so it
+	// composes with ci.cache.includes: for cross-CI-run persistence.
+	freshnessChecker := freshness.NewChecker()
+	freshnessStateDir := freshness.StateDir(atmosConfig.BasePath)
+	freshnessScope := "workflow:" + workflowPath + ":" + workflow
 
 	// Initialize show renderer for header/flags display.
 	showRenderer := workflowPkg.NewShowRenderer()
@@ -521,14 +620,36 @@ func ExecuteWorkflow(
 	var workflowErr error
 	conditionStatus := schema.ConditionPredicateSuccess
 	for stepIdx, step := range steps {
+		// Resolved ahead of the when: check (rather than where it's used further below) since
+		// the freshness checker needs it to resolve inputs.sources/artifacts.paths relative to
+		// the step's own working directory, not process CWD.
+		stepWorkDir := workflowPkg.CalculateWorkingDirectory(workflowDefinition, &step, atmosConfig.BasePath)
+		if stepWorkDir == "" {
+			stepWorkDir = "."
+		}
+
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
 		conditionContext.Status = conditionStatus
-		runs, err := step.When.EvaluateWithImplicitSuccessE(conditionContext)
+		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
+		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
+		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
+			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
+			if factsErr != nil {
+				return factsErr
+			}
+			conditionContext.ChecksumChanged = facts.ChecksumChanged
+			conditionContext.TimestampChanged = facts.TimestampChanged
+			conditionContext.PreconditionsSuccess = facts.PreconditionsSuccess
+			conditionContext.Sources = facts.Sources
+			conditionContext.Artifacts = facts.Artifacts
+		}
+		runs, err := effectiveWhen.EvaluateWithImplicitSuccessE(conditionContext)
 		if err != nil {
 			return err
 		}
 		if !runs {
-			log.Debug("Skipping workflow step, `when` condition did not match", "step", step.Name)
+			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
 			continue
 		}
 		// Render step label with optional count prefix and progress bar.
@@ -569,7 +690,7 @@ func ExecuteWorkflow(
 			stepIdentity = commandLineIdentity
 		}
 
-		log.Debug("Executing workflow step", "step", stepIdx, "name", step.Name, "command", command)
+		log.Debug("Executing workflow step", logKeyStep, stepIdx, "name", step.Name, "command", command)
 
 		if commandType == "" {
 			commandType = "atmos"
@@ -578,7 +699,9 @@ func ExecuteWorkflow(
 		// Resolve step-variable templates in workflow/step env values (parity with
 		// custom command steps) so a value like `X: "{{ .steps.select.value }}"`
 		// is populated before it reaches the subprocess.
-		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(workflowDefinition.Env, step.Env, baseEnv)
+		// Env values written with !literal are used exactly as written and never rendered.
+		renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
+		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(workflowDefinition.Env, renderStepEnv, baseEnv)
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err
@@ -587,12 +710,22 @@ func ExecuteWorkflow(
 			}
 			conditionStatus = schema.ConditionPredicateFailure
 			continue
+		}
+		if len(literalStepEnv) > 0 {
+			if resolvedStepEnv == nil {
+				resolvedStepEnv = make(map[string]string, len(literalStepEnv))
+			}
+			maps.Copy(resolvedStepEnv, literalStepEnv)
 		}
 
 		// Prepare environment variables: start with baseEnv (system + global + toolchain).
 		// Then merge workflow-level, persistent env-step, and step-level env vars.
 		// If identity is specified, also authenticate and add credentials.
-		stepEnv, err := prepareStepEnvironment(baseEnv, stepIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
+		environmentIdentity := stepIdentity
+		if commandType == "publish" {
+			environmentIdentity = "" // Publishing authenticates only after target and dry-run validation.
+		}
+		stepEnv, err := prepareStepEnvironment(baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err
@@ -602,10 +735,7 @@ func ExecuteWorkflow(
 			conditionStatus = schema.ConditionPredicateFailure
 			continue
 		}
-		workDir := workflowPkg.CalculateWorkingDirectory(workflowDefinition, &step, atmosConfig.BasePath)
-		if workDir == "" {
-			workDir = "."
-		}
+		workDir := stepWorkDir
 
 		// Clear progress line and re-render as permanent record before step execution.
 		// This ensures progress line appears as header, then step output below it.
@@ -625,13 +755,9 @@ func ExecuteWorkflow(
 			commandType != schema.TaskTypeParallel &&
 			commandType != schema.TaskTypeMatrix &&
 			!stepPkg.IsExtendedStepType(commandType) {
-			return errUtils.Build(errUtils.ErrInvalidWorkflowStepType).
+			return stepPkg.UnsupportedStepTypeBuilder(fmt.Sprintf("workflow `%s`", workflow), step.Name, commandType).
 				WithTitle(WorkflowErrTitle).
-				WithExplanationf("Workflow `%s` step `%s` uses unsupported type `%s`.", workflow, step.Name, commandType).
 				WithContext("workflow", workflow).
-				WithContext("step", step.Name).
-				WithHintf("Step type '%s' is not supported", commandType).
-				WithHint("Each step must specify a valid type: 'atmos', 'shell', 'script', 'exec', or an interactive type like 'input', 'confirm', 'choose'").
 				WithExitCode(1).
 				Err()
 		}
@@ -640,7 +766,8 @@ func ExecuteWorkflow(
 		// {{ .flags.* }}) in inline command-bearing steps (shell/atmos/exec) so a
 		// value captured by an earlier step reaches the command — parity with
 		// custom command steps.
-		if workflowCommandSupportsTemplating(commandType) {
+		// A command written with !literal is used exactly as written.
+		if workflowCommandSupportsTemplating(commandType) && !step.IsLiteral("command") {
 			resolvedCommand, resolveErr := resolveWorkflowStepCommand(command, stepEnv)
 			if resolveErr != nil {
 				// errors.Join ignores a nil left operand, so this both starts and
@@ -663,7 +790,34 @@ func ExecuteWorkflow(
 		runCommandStep := func(run func(stdout, stderr io.Writer) error) error {
 			var runErr error
 			commandResult, runErr = stepPkg.ExecuteCommandResult(step.Name, run)
-			return runErr
+			return stepPkg.WithStepOutput(runErr, commandResult)
+		}
+		// One option set for every extended-step call below so toolchain PATH and the
+		// auth manager are never dropped on any dispatch path.
+		extendedOpts := extendedStepOptions{
+			Identity:      stepIdentity,
+			DryRun:        dryRun,
+			FinalStack:    finalStack,
+			AtmosConfig:   &atmosConfig,
+			ToolchainPATH: tenv.PATH(),
+			AuthManager:   authManager,
+		}
+		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
+		// shell, atmos, container, and script steps all resolve them the same way.
+		stepVars := func() *stepPkg.Variables {
+			return prepareExtendedStepExecutor(workflowDefinition, stepEnv, extendedOpts)
+		}
+		// Render a templated `output:` once, up front, so every command path (shell, atmos,
+		// container, script) reads the same mode; an unknown rendered mode fails the step instead of
+		// silently running with the default.
+		var outputVars *stepPkg.Variables
+		if stepDelims.Contains(step.Output) {
+			outputVars = stepVars()
+		}
+		if outputErr := stepPkg.ApplyStepOutputMode(&step, outputVars); outputErr != nil {
+			workflowErr = errors.Join(workflowErr, outputErr)
+			conditionStatus = schema.ConditionPredicateFailure
+			continue
 		}
 		executeStep := func() error {
 			// Background steps (start/wait/wait-all/cancel) are coordinated by the
@@ -731,9 +885,10 @@ func ExecuteWorkflow(
 				commandName := fmt.Sprintf("%s-step-%d", workflow, stepIdx)
 				switch {
 				case workflowPkg.StepContainerOverride(&step):
-					err = retry.Do(context.Background(), step.Retry, func() error {
+					// One deadline bounds the whole step, retries and backoff included.
+					err = stepPkg.RunWithStepRetry(context.Background(), &step, stepVars(), func(stepCtx context.Context) error {
 						return runCommandStep(func(stdout, stderr io.Writer) error {
-							return workflowPkg.RunStepContainerOverride(context.Background(), &workflowPkg.ContainerStepParams{
+							return workflowPkg.RunStepContainerOverride(stepCtx, &workflowPkg.ContainerStepParams{
 								Workflow:      workflow,
 								WorkflowPath:  workflowPath,
 								BasePath:      atmosConfig.BasePath,
@@ -763,9 +918,9 @@ func ExecuteWorkflow(
 							break
 						}
 					}
-					err = retry.Do(context.Background(), step.Retry, func() error {
+					err = stepPkg.RunWithStepRetry(context.Background(), &step, stepVars(), func(stepCtx context.Context) error {
 						return runCommandStep(func(stdout, stderr io.Writer) error {
-							return activeContainer.ExecShell(context.Background(), &workflowPkg.ContainerStepParams{
+							return activeContainer.ExecShell(stepCtx, &workflowPkg.ContainerStepParams{
 								Step:          &step,
 								WorkflowDef:   workflowDefinition,
 								HostWorkDir:   workDir,
@@ -777,25 +932,26 @@ func ExecuteWorkflow(
 						})
 					})
 				default:
-					err = retry.Do(context.Background(), step.Retry, func() error {
-						return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
-							return process.RunShellStep(context.Background(), &process.ShellSessionSpec{
-								Command:     command,
-								Name:        commandName,
-								Dir:         workDir,
-								Env:         stepEnv,
-								TTY:         step.Tty,
-								Interactive: step.Interactive,
-								DryRun:      dryRun,
-							}, func() error {
-								return ExecuteShellWithWriters(&ExecuteShellSpec{
-									Command: command,
-									Name:    commandName,
-									Dir:     workDir,
-									EnvVars: stepEnv,
-									DryRun:  dryRun,
-									Stdout:  io.MultiWriter(ioLayer.MaskWriter(os.Stdout), stdoutCapture),
-									Stderr:  io.MultiWriter(ioLayer.MaskWriter(os.Stderr), stderrCapture),
+					// The step's timeout cancels the shell command through the context.
+					err = stepPkg.RunWithStepDeadline(context.Background(), &step, stepVars(), func(shellCtx context.Context) error {
+						return stepPkg.RetryWithConditions(shellCtx, step.Retry, func() error {
+							return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
+								return process.RunShellStep(shellCtx, &process.ShellSessionSpec{
+									Command:     command,
+									Name:        commandName,
+									Dir:         workDir,
+									Env:         stepEnv,
+									TTY:         step.Tty,
+									Interactive: step.Interactive,
+									DryRun:      dryRun,
+								}, func() error {
+									writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
+									_, _, runErr := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
+										return executeShellMasked(&ExecuteShellSpec{
+											Context: shellCtx, Command: command, Name: commandName, Dir: workDir, EnvVars: writer.ChildEnvironment(stepEnv), DryRun: dryRun,
+										}, stdout, stderr, stdoutCapture, stderrCapture)
+									})
+									return runErr
 								})
 							})
 						})
@@ -806,6 +962,8 @@ func ExecuteWorkflow(
 				// Validated earlier to be the final step; no retry wrapper (the
 				// process is replaced, so a retry could never run).
 				stepPkg.RenderCommand(&step, workflowDefinition, command)
+				// A successful replacement skips the deferred flush, so write the artifact report first.
+				workflowVars.FlushArtifactReport()
 				err = process.ReplaceShellSession(&process.ExecSpec{
 					Command: command,
 					Name:    fmt.Sprintf("%s-step-%d", workflow, stepIdx),
@@ -837,40 +995,52 @@ func ExecuteWorkflow(
 				stepPkg.RenderCommand(&step, workflowDefinition, displayCmd)
 
 				ui.Infof("Executing command: `atmos %s`", command)
-				err = retry.Do(context.Background(), step.Retry, func() error {
-					return runCommandStep(func(stdout, stderr io.Writer) error {
-						return ExecuteShellCommand(
-							atmosConfig,
-							"atmos",
-							args,
-							".",
-							stepEnv,
-							dryRun,
-							"",
-							WithStdoutCapture(stdout),
-							WithStderrCapture(stderr),
-						)
+				// The step's timeout cancels the atmos subprocess through the context.
+				err = stepPkg.RunWithStepDeadline(context.Background(), &step, stepVars(), func(atmosCtx context.Context) error {
+					return stepPkg.RetryWithConditions(atmosCtx, step.Retry, func() error {
+						return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
+							writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
+							_, _, runErr := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
+								return ExecuteShellCommand(
+									atmosConfig, "atmos", args, ".", stepEnv, dryRun, "",
+									WithProcessContext(atmosCtx), WithStdoutCapture(stdoutCapture), WithStderrCapture(stderrCapture),
+									WithProcessStreams(process.Streams{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}),
+								)
+							})
+							return writer.MarkNestedAtmosFailure(runErr)
+						})
 					})
 				})
 			default:
 				// Check if this is an extended step type (input, confirm, choose, etc.).
 				if !stepPkg.IsExtendedStepType(commandType) {
-					return errUtils.Build(errUtils.ErrInvalidWorkflowStepType).
+					return stepPkg.UnsupportedStepTypeBuilder(fmt.Sprintf("workflow `%s`", workflow), step.Name, commandType).
 						WithTitle(WorkflowErrTitle).
-						WithExplanationf("Workflow `%s` step `%s` uses unsupported type `%s`.", workflow, step.Name, commandType).
 						WithContext("workflow", workflow).
-						WithContext("step", step.Name).
-						WithHintf("Step type '%s' is not supported", commandType).
-						WithHint("Each step must specify a valid type: 'atmos', 'shell', 'script', 'exec', or an interactive type like 'input', 'confirm', 'choose'").
 						WithExitCode(1).
 						Err()
 				}
 				if commandType == schema.TaskTypeScript {
+					// A script that runs a source file becomes an inline body, so the container
+					// paths below receive its text.
+					if err = stepPkg.MaterializeScriptSource(&step, workDir, func(value string) (string, error) {
+						return resolveWorkflowStepCommand(value, stepEnv)
+					}); err != nil {
+						break
+					}
+					// Container checks and the container command must see the effective
+					// interpreter, not a raw template that could hide an embedded one.
+					if err = workflowPkg.RenderScriptInterpreter(&step, func(value string) (string, error) {
+						return resolveWorkflowStepCommand(value, stepEnv)
+					}, workflowPkg.WithEmbeddedDelimiters(stepDelims)); err != nil {
+						break
+					}
 					stepPkg.RenderCommand(&step, workflowDefinition, process.FormatScriptDisplay(step.Interpreter, step.Script))
 					switch {
 					case workflowPkg.StepContainerOverride(&step):
-						err = retry.Do(context.Background(), step.Retry, func() error {
-							return workflowPkg.RunStepContainerOverride(context.Background(), &workflowPkg.ContainerStepParams{
+						// One deadline bounds the whole step, retries and backoff included.
+						err = stepPkg.RunWithStepRetry(context.Background(), &step, stepVars(), func(stepCtx context.Context) error {
+							return workflowPkg.RunStepContainerOverride(stepCtx, &workflowPkg.ContainerStepParams{
 								Workflow:     workflow,
 								WorkflowPath: workflowPath,
 								BasePath:     atmosConfig.BasePath,
@@ -897,8 +1067,8 @@ func ExecuteWorkflow(
 								break
 							}
 						}
-						err = retry.Do(context.Background(), step.Retry, func() error {
-							return activeContainer.ExecShell(context.Background(), &workflowPkg.ContainerStepParams{
+						err = stepPkg.RunWithStepRetry(context.Background(), &step, stepVars(), func(stepCtx context.Context) error {
+							return activeContainer.ExecShell(stepCtx, &workflowPkg.ContainerStepParams{
 								Step:        &step,
 								WorkflowDef: workflowDefinition,
 								HostWorkDir: workDir,
@@ -907,21 +1077,24 @@ func ExecuteWorkflow(
 							})
 						})
 					default:
-						err = executeExtendedStep(context.Background(), &steps[stepIdx], workflowDefinition, stepEnv, extendedStepOptions{
-							DryRun:      dryRun,
-							FinalStack:  finalStack,
-							AtmosConfig: &atmosConfig,
+						// The script step handler does not retry itself, so honor `retry:` here
+						// exactly like custom commands (cmd/cmd_utils.go) and the container paths above.
+						// The step's timeout bounds the whole step, retries included; the handler's own
+						// deadline then nests inside it.
+						err = stepPkg.RunWithStepRetry(context.Background(), &steps[stepIdx], stepVars(), func(stepCtx context.Context) error {
+							return executeExtendedStep(stepCtx, &steps[stepIdx], workflowDefinition, stepEnv, extendedOpts)
 						})
 					}
 					break
 				}
-				err = executeExtendedStep(context.Background(), &steps[stepIdx], workflowDefinition, stepEnv, extendedStepOptions{
-					DryRun:        dryRun,
-					FinalStack:    finalStack,
-					AtmosConfig:   &atmosConfig,
-					ToolchainPATH: tenv.PATH(),
-					AuthManager:   authManager,
-				})
+				if stepPkg.WrapperRetriesStep(commandType) {
+					// The handler leaves `retry:` to this wrapper; it keeps the operation identity stable between attempts.
+					err = stepPkg.RetryWithConditions(context.Background(), steps[stepIdx].Retry, func() error {
+						return executeExtendedStep(context.Background(), &steps[stepIdx], workflowDefinition, stepEnv, extendedOpts)
+					})
+					break
+				}
+				err = executeExtendedStep(context.Background(), &steps[stepIdx], workflowDefinition, stepEnv, extendedOpts)
 			}
 			if err != nil {
 				return err
@@ -944,25 +1117,56 @@ func ExecuteWorkflow(
 			stepErr := err
 			if !errors.Is(err, errUtils.ErrInvalidWorkflowStepType) {
 				stepErr = buildWorkflowStepError(err, &workflowStepErrorContext{
-					WorkflowPath:     workflowPath,
-					WorkflowBasePath: atmosConfig.Workflows.BasePath,
+					WorkflowPath: workflowPath,
+					// Must be the SAME anchor workflowPath was actually joined against
+					// (workflow.go), not the raw, always-relative atmosConfig.Workflows.BasePath
+					// -- otherwise the TrimPrefix below in buildWorkflowStepError silently fails
+					// to strip it whenever workflowPath ends up absolute (e.g. via the
+					// precomputed WorkflowsDirAbsolutePath), leaving the resume-command hint
+					// showing a garbled path instead of the plain workflow file name.
+					WorkflowBasePath: getWorkflowsDirToUse(&atmosConfig),
 					Workflow:         workflow,
 					StepName:         step.Name,
 					Command:          command,
 					CommandType:      commandType,
 					FinalStack:       finalStack,
+					Interpreter:      step.Interpreter,
 				})
 			}
+
+			// A `continue:` condition that matches this step's own failure forgives it:
+			// subsequent steps still run and the overall workflow status is unaffected,
+			// mirroring GitHub Actions' continue-on-error. Malformed `continue:` CEL is a
+			// hard failure, never silently forgiven.
+			continueCtx := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
+			continueCtx.Status = schema.ConditionPredicateFailure
+			forgiven, continueErr := step.Continue.EvaluateContinueE(continueCtx)
+			if continueErr != nil {
+				return fmt.Errorf("%w: %w", errUtils.ErrInvalidContinueCondition, continueErr)
+			}
+			if forgiven {
+				log.Warn("Workflow step failed but 'continue' matched; continuing", "workflow", workflow, logKeyStep, step.Name, "error", stepErr)
+				continue
+			}
+
 			if workflowErr == nil {
 				workflowErr = stepErr
 			} else {
 				workflowErr = errors.Join(workflowErr, stepErr)
 			}
 			conditionStatus = schema.ConditionPredicateFailure
-			continue
+		} else if step.Inputs != nil || step.Artifacts != nil {
+			// Record the new sources checksum only after a successful Execute() -- a failed
+			// step must never falsely mark itself up to date. Recording failure itself is
+			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
+			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
+			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
+			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
+				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
+			}
 		}
 
-		if commandType == "env" && (step.Export == nil || *step.Export) {
+		if err == nil && commandType == "env" && (step.Export == nil || *step.Export) {
 			for key := range step.Vars {
 				if value, ok := workflowVars.Env[key]; ok {
 					persistentEnv[key] = value
@@ -981,9 +1185,31 @@ func ExecuteWorkflow(
 
 // stepExecutorState holds persistent state for extended step execution within a workflow.
 // This allows step results to be passed between steps for variable templating.
+//
+// KNOWN LIMITATION: this is a single process-wide global, but dependencies.workflows (see
+// taskgraph.Run at this file's ExecuteWorkflow call site) can dispatch multiple sibling
+// workflow-kind dependency nodes CONCURRENTLY when they share no edge between them. Two such
+// ExecuteWorkflow calls running at once both reset/read/write this same global, which can mix
+// template results across the concurrently-running workflows. A real per-invocation fix means
+// threading a *stepPkg.StepExecutor as an explicit parameter through ExecuteWorkflow and every
+// helper that currently reads this global directly (executeExtendedStep,
+// workflow_command_templating.go's resolvers, workflow_control_adapter.go's TemplateData/
+// StoreResult callbacks) instead of reaching for the package-level var -- removing the global
+// entirely. A quick mutex around this var is NOT a safe substitute: wrapping ExecuteWorkflow's
+// whole body deadlocks on a multi-level dependency chain (a dependency dispatched while holding
+// the lock recursively calls taskgraph.Run for ITS OWN siblings, whose dispatch goroutines then
+// block forever trying to acquire the same non-reentrant lock the parent is holding), and a
+// narrower lock/unlock/relock around just the dependency-resolution call leaves a stale-pointer
+// race window (a captured `workflowVars := stepExecutorState.Variables()` reference can diverge
+// from what the global points to after a concurrent sibling's reset, so some of a workflow's own
+// step code reads the old instance while other code re-reads the global and gets a different
+// one). Command-kind dependencies do not have this problem: dependencies.commands dispatches
+// in-process against Cobra's own per-command flag/context state (see
+// pkg/taskgraph/adapters/cobra_command.go), not this shared executor.
 var stepExecutorState *stepPkg.StepExecutor
 
 type extendedStepOptions struct {
+	Identity      string
 	DryRun        bool
 	FinalStack    string
 	AtmosConfig   *schema.AtmosConfiguration
@@ -993,6 +1219,36 @@ type extendedStepOptions struct {
 
 // executeExtendedStep runs an extended step type (input, confirm, choose, etc.).
 func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep, workflow *schema.WorkflowDefinition, envVars []string, opts extendedStepOptions) error {
+	prepareExtendedStepExecutor(workflow, envVars, opts)
+
+	// Execute the step.
+	stepCopy := *workflowStep
+	if stepCopy.Type == "publish" && opts.Identity != "" {
+		stepCopy.Identity = opts.Identity
+	}
+	stepCopy.DryRun = opts.DryRun
+	stepCopy.Stack = opts.FinalStack
+	// Extended step types (archive, file, junit, workdir, container, ...) resolve
+	// their own relative fields against step.WorkingDirectory only; unlike the
+	// shell/exec/atmos dispatch path above, they never see the workflow-level
+	// working_directory default. Fall back to it here (base_path-anchored, same
+	// as the shell path) so a workflow-level default actually applies to every
+	// step type, matching its documented "default working directory for all
+	// steps" behavior instead of silently falling back to the process cwd.
+	if strings.TrimSpace(stepCopy.WorkingDirectory) == "" && opts.AtmosConfig != nil {
+		if workDir := workflowPkg.CalculateWorkingDirectory(workflow, &stepCopy, opts.AtmosConfig.BasePath); workDir != "" {
+			stepCopy.WorkingDirectory = workDir
+		}
+	}
+	_, err := stepExecutorState.Execute(ctx, &stepCopy)
+	return err
+}
+
+// prepareExtendedStepExecutor initializes or reuses the shared step executor and loads the
+// workflow context, scanner context, step environment, and stack flag the step will run with.
+// It is idempotent, so callers that need the executor's variables before executeExtendedStep
+// (to render a templated `timeout:`) can call it first.
+func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []string, opts extendedStepOptions) *stepPkg.Variables {
 	// Initialize or reuse step executor.
 	if stepExecutorState == nil {
 		stepExecutorState = stepPkg.NewStepExecutor()
@@ -1012,13 +1268,7 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 	// Always set (or clear) the stack flag so a stackless step does not
 	// inherit a stale value from a prior step in the same workflow.
 	stepExecutorState.SetFlag("stack", opts.FinalStack)
-
-	// Execute the step.
-	stepCopy := *workflowStep
-	stepCopy.DryRun = opts.DryRun
-	stepCopy.Stack = opts.FinalStack
-	_, err := stepExecutorState.Execute(ctx, &stepCopy)
-	return err
+	return stepExecutorState.Variables()
 }
 
 func configureStepScannerContext(vars *stepPkg.Variables, atmosConfig *schema.AtmosConfiguration, toolchainPATH string, authManager auth.AuthManager) {
@@ -1027,6 +1277,7 @@ func configureStepScannerContext(vars *stepPkg.Variables, atmosConfig *schema.At
 	}
 	vars.SetAtmosConfig(atmosConfig)
 	vars.SetToolchainPATH(toolchainPATH)
+	vars.SetScriptComponentInfoResolver(ScriptComponentInfoResolver(atmosConfig, authManager))
 	vars.SetComponentInfoResolver(func(_ context.Context, component, stack, componentType string) (*schema.ConfigAndStacksInfo, error) {
 		info := schema.ConfigAndStacksInfo{
 			ComponentFromArg: component,
@@ -1098,23 +1349,29 @@ func ExecuteDescribeWorkflows(
 		return nil, nil, nil, errUtils.ErrWorkflowBasePathNotConfigured
 	}
 
-	// If `workflows.base_path` is a relative path, join it with `stacks.base_path`
+	// If `workflows.base_path` is a relative path, resolve it via getWorkflowsDirToUse
+	// (prefers the precomputed WorkflowsDirAbsolutePath over the raw, possibly still-relative
+	// atmosConfig.BasePath -- same bug shape cloudposse/atmos#2864 fixed for the top-level
+	// base_path itself).
 	var workflowsDir string
 	if u.IsPathAbsolute(atmosConfig.Workflows.BasePath) {
 		workflowsDir = atmosConfig.Workflows.BasePath
 	} else {
-		workflowsDir = filepath.Join(atmosConfig.BasePath, atmosConfig.Workflows.BasePath)
+		workflowsDir = getWorkflowsDirToUse(&atmosConfig)
 	}
 
 	isDirectory, err := u.IsDirectory(workflowsDir)
 	if err != nil || !isDirectory {
-		return nil, nil, nil, fmt.Errorf("the workflow directory '%s' does not exist. Review 'workflows.base_path' in 'atmos.yaml'", workflowsDir)
+		return nil, nil, nil, fmt.Errorf("%w: '%s'. Review 'workflows.base_path' in 'atmos.yaml'",
+			errUtils.ErrWorkflowDirectoryDoesNotExist, displayPath(workflowsDir))
 	}
 
 	files, err := u.GetAllYamlFilesInDir(workflowsDir)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("error reading the directory '%s' defined in 'workflows.base_path' in 'atmos.yaml': %v",
-			atmosConfig.Workflows.BasePath, err)
+		// Report workflowsDir (the directory actually searched), not the raw, possibly-relative
+		// atmosConfig.Workflows.BasePath, which can silently differ from where Atmos looked.
+		return nil, nil, nil, fmt.Errorf("%w: '%s' defined in 'workflows.base_path' in 'atmos.yaml': %w",
+			errUtils.ErrReadDirectory, displayPath(workflowsDir), err)
 	}
 
 	for _, f := range files {
@@ -1122,7 +1379,7 @@ func ExecuteDescribeWorkflows(
 		if u.IsPathAbsolute(atmosConfig.Workflows.BasePath) {
 			workflowPath = filepath.Join(atmosConfig.Workflows.BasePath, f)
 		} else {
-			workflowPath = filepath.Join(atmosConfig.BasePath, atmosConfig.Workflows.BasePath, f)
+			workflowPath = filepath.Join(getWorkflowsDirToUse(&atmosConfig), f)
 		}
 
 		fileContent, err := os.ReadFile(workflowPath)
@@ -1132,7 +1389,7 @@ func ExecuteDescribeWorkflows(
 			continue
 		}
 
-		workflowManifest, err := u.UnmarshalYAML[schema.WorkflowManifest](string(fileContent))
+		workflowManifest, err := workflowPkg.LoadManifest(&atmosConfig, workflowPath, fileContent)
 		if err != nil {
 			// Skip files that can't be parsed as YAML.
 			log.Warn("Skipping invalid workflow file", "file", f, "error", err)

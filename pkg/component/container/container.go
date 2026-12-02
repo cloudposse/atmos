@@ -38,19 +38,15 @@ func (p *ContainerComponentProvider) GetGroup() string {
 	return "Containers"
 }
 
-// GetBasePath returns the base directory path for container components.
+// GetBasePath returns the configured base path for container components, or
+// the default when unset.
 func (p *ContainerComponentProvider) GetBasePath(atmosConfig *schema.AtmosConfiguration) string {
 	defer perf.Track(atmosConfig, "container.GetBasePath")()
 
-	if atmosConfig == nil {
-		return DefaultConfig().BasePath
+	if atmosConfig == nil || atmosConfig.Components.Container.BasePath == "" {
+		return defaultBasePath
 	}
-	if raw, ok := atmosConfig.Components.GetComponentConfig(cfg.ContainerComponentType); ok {
-		if config, err := parseConfig(raw); err == nil && config.BasePath != "" {
-			return config.BasePath
-		}
-	}
-	return DefaultConfig().BasePath
+	return atmosConfig.Components.Container.BasePath
 }
 
 // ListComponents discovers all container components in a stack.
@@ -152,26 +148,28 @@ var verbExecutors = map[string]verbExecutor{
 func (p *ContainerComponentProvider) Execute(execCtx *component.ExecutionContext) error {
 	defer perf.Track(execCtx.AtmosConfig, "container.Execute")()
 
+	execCtx.ConfigAndStacksInfo.SubCommand = execCtx.SubCommand
+
 	if shouldRunBulk(execCtx.SubCommand, &execCtx.ConfigAndStacksInfo) {
-		return ExecuteBulk(context.Background(), &execCtx.ConfigAndStacksInfo, execCtx.SubCommand)
+		return ExecuteBulk(execCtx.GoContext(), &execCtx.ConfigAndStacksInfo, execCtx.SubCommand)
 	}
 
 	// `logs` has its own single/multi + follow handling driven by --follow/--tail.
 	if execCtx.SubCommand == "logs" {
-		return ExecuteLogsWithOptions(context.Background(), &execCtx.ConfigAndStacksInfo, logsOptionsFrom(execCtx.Flags))
+		return ExecuteLogsWithOptions(execCtx.GoContext(), &execCtx.ConfigAndStacksInfo, logsOptionsFrom(execCtx.Flags))
 	}
 
 	// `ps` with no component lists every container component's running state
 	// (like `list`); with a component it shows that one's detail.
 	if execCtx.SubCommand == "ps" && execCtx.ConfigAndStacksInfo.ComponentFromArg == "" {
-		return ExecuteList(context.Background(), &execCtx.ConfigAndStacksInfo)
+		return ExecuteList(execCtx.GoContext(), &execCtx.ConfigAndStacksInfo)
 	}
 
 	exec, ok := verbExecutors[execCtx.SubCommand]
 	if !ok {
 		return fmt.Errorf("%w: unknown container subcommand %q", errUtils.ErrComponentExecutionFailed, execCtx.SubCommand)
 	}
-	return exec(context.Background(), &execCtx.ConfigAndStacksInfo, execCtx.Args)
+	return exec(execCtx.GoContext(), &execCtx.ConfigAndStacksInfo, execCtx.Args)
 }
 
 // GenerateArtifacts is a no-op for container components (no generated files).

@@ -12,9 +12,19 @@ const (
 // MCPSettings contains configuration for the MCP (Model Context Protocol) server
 // and external MCP server connections.
 type MCPSettings struct {
-	Enabled bool                       `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
+	// Enabled controls whether Atmos can run as an MCP server (default: false).
+	Enabled *bool                      `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
 	Servers map[string]MCPServerConfig `yaml:"servers,omitempty" json:"servers,omitempty" mapstructure:"servers"`
 	Routing MCPRoutingConfig           `yaml:"routing,omitempty" json:"routing,omitempty" mapstructure:"routing"`
+}
+
+// IsEnabled returns true if Atmos can run as an MCP server (defaults to false
+// when not explicitly set).
+func (s MCPSettings) IsEnabled() bool {
+	if s.Enabled == nil {
+		return false
+	}
+	return *s.Enabled
 }
 
 // MCPRoutingConfig configures the two-pass routing that selects which MCP servers
@@ -53,6 +63,12 @@ type MCPServerConfig struct {
 	Timeout     string `yaml:"timeout,omitempty" json:"timeout,omitempty" mapstructure:"timeout"`
 	// Identity is the Atmos Auth identity (from the auth section) for credential injection.
 	Identity string `yaml:"identity,omitempty" json:"identity,omitempty" mapstructure:"identity"`
+	// Optional marks a server that may be absent in some consumer contexts. When true and the
+	// server's Identity cannot be resolved in the active auth context, the server is skipped
+	// with a warning instead of failing. This is meant for shared `mcp.servers` config consumed
+	// across repositories, where a server's identity is not defined in every consumer's profiles.
+	// Defaults to false (a server whose identity cannot be resolved is an error).
+	Optional bool `yaml:"optional,omitempty" json:"optional,omitempty" mapstructure:"optional"`
 	// Cwd is the working directory a stdio server subprocess should be launched from.
 	// Used for user-scoped (global) client installs, where the client config isn't
 	// colocated with the Atmos project, so the server needs an explicit cwd.

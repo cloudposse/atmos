@@ -203,7 +203,7 @@ func SetEnvironmentVariables(authContext *schema.AuthContext, stackInfo *schema.
 // This should be called from PostAuthenticate to ensure CLI compatibility.
 // The cloudEnvName selects the Azure cloud environment ("public", "usgovernment", "china").
 // If empty, defaults to "public".
-func UpdateAzureCLIFiles(creds types.ICredentials, tenantID, subscriptionID, cloudEnvName string) error {
+func UpdateAzureCLIFiles(creds types.ICredentials, tenantID, subscriptionID, cloudEnvName, realm string) error {
 	azureCreds, ok := creds.(*types.AzureCredentials)
 	if !ok {
 		return nil // Not Azure credentials, nothing to do.
@@ -239,7 +239,12 @@ func UpdateAzureCLIFiles(creds types.ICredentials, tenantID, subscriptionID, clo
 	cloudEnv := GetCloudEnvironment(cloudEnvName)
 
 	// Update MSAL token cache with management, Graph API, and KeyVault tokens.
-	updateMSALCacheFromCreds(home, azureCreds, userOID, tenantID, cloudEnv)
+	updateMSALCacheFromCreds(&msalCredsContext{
+		Home:     home,
+		UserOID:  userOID,
+		TenantID: tenantID,
+		Realm:    realm,
+	}, azureCreds, cloudEnv)
 
 	// Update azureProfile.json.
 	if err := updateAzureProfile(home, ProfileUpdateParams{
@@ -253,36 +258,51 @@ func UpdateAzureCLIFiles(creds types.ICredentials, tenantID, subscriptionID, clo
 		// Non-fatal.
 	}
 
-	// For service principal auth, also update service_principal_entries.json.
-	// This allows Azure CLI commands to work with OIDC tokens during the CI workflow.
-	if azureCreds.IsServicePrincipal && azureCreds.ClientID != "" && azureCreds.FederatedToken != "" {
-		if err := updateServicePrincipalEntries(home, azureCreds.ClientID, tenantID, azureCreds.FederatedToken); err != nil {
-			log.Debug("Failed to update service principal entries", "error", err)
-			// Non-fatal.
-		}
-	}
+	maybeUpdateServicePrincipalEntries(home, tenantID, azureCreds)
 
 	return nil
 }
 
+// maybeUpdateServicePrincipalEntries updates service_principal_entries.json for
+// service principal auth. This allows Azure CLI commands to work with OIDC
+// tokens during the CI workflow. Non-fatal on failure.
+func maybeUpdateServicePrincipalEntries(home, tenantID string, azureCreds *types.AzureCredentials) {
+	if !azureCreds.IsServicePrincipal || azureCreds.ClientID == "" || azureCreds.FederatedToken == "" {
+		return
+	}
+	if err := updateServicePrincipalEntries(home, azureCreds.ClientID, tenantID, azureCreds.FederatedToken); err != nil {
+		log.Debug("Failed to update service principal entries", "error", err)
+	}
+}
+
+// The msalCredsContext struct carries the cache-location and account context
+// for updateMSALCacheFromCreds.
+type msalCredsContext struct {
+	Home     string
+	UserOID  string
+	TenantID string
+	Realm    string
+}
+
 // updateMSALCacheFromCreds updates the MSAL token cache using Azure credentials and cloud environment.
-func updateMSALCacheFromCreds(home string, azureCreds *types.AzureCredentials, userOID, tenantID string, cloudEnv *CloudEnvironment) {
+func updateMSALCacheFromCreds(ctx *msalCredsContext, azureCreds *types.AzureCredentials, cloudEnv *CloudEnvironment) {
 	if err := updateMSALCache(&msalCacheUpdate{
-		Home:               home,
+		Home:               ctx.Home,
 		AccessToken:        azureCreds.AccessToken,
 		Expiration:         azureCreds.Expiration,
 		GraphToken:         azureCreds.GraphAPIToken,
 		GraphExpiration:    azureCreds.GraphAPIExpiration,
 		KeyVaultToken:      azureCreds.KeyVaultToken,
 		KeyVaultExpiration: azureCreds.KeyVaultExpiration,
-		UserOID:            userOID,
-		TenantID:           tenantID,
+		UserOID:            ctx.UserOID,
+		TenantID:           ctx.TenantID,
 		AuthMethod:         azureCreds.AuthMethod,
 		HomeAccountID:      azureCreds.HomeAccountID,
 		ClientID:           azureCreds.ClientID,
 		IsServicePrincipal: azureCreds.IsServicePrincipal,
 		LoginEndpoint:      cloudEnv.LoginEndpoint,
-		ManagementScope:    cloudEnv.ManagementScope,
+		ManagementScope:    strings.Join(append([]string{cloudEnv.ManagementScope}, cloudEnv.LegacyManagementScopes...), " "),
+		Realm:              ctx.Realm,
 		GraphAPIScope:      cloudEnv.GraphAPIScope,
 		KeyVaultScope:      cloudEnv.KeyVaultScope,
 	}); err != nil {
@@ -305,6 +325,8 @@ type msalCacheUpdate struct {
 	// AuthMethod is the AzureCredentials.AuthMethod that minted these tokens;
 	// selects the MSAL cache account_source label.
 	AuthMethod string
+	// Realm is the Atmos credential-isolation realm (source of refresh tokens).
+	Realm string
 	// HomeAccountID is MSAL's "{home-oid}.{home-tenant-id}" for the authenticated
 	// account, when the provider received it from MSAL. For guest (B2B) users this
 	// differs from "{UserOID}.{TenantID}" and MUST be used for the cache Account
@@ -330,30 +352,23 @@ type msalCacheUpdate struct {
 func updateMSALCache(params *msalCacheUpdate) error {
 	msalCachePath := filepath.Join(params.Home, ".azure", "msal_token_cache.json")
 
-	// Load existing cache or create new one.
-	cache, err := loadMSALCache(msalCachePath)
-	if err != nil {
-		return err
-	}
+	// Load, populate, and write the cache under one msal-extensions compatible lock.
+	return UpdateAzureCLIMSALCache(msalCachePath, func(cache map[string]interface{}) error {
+		// Initialize cache sections and populate with tokens.
+		sections := initializeCacheSections(cache)
 
-	// Initialize cache sections and populate with tokens.
-	sections := initializeCacheSections(cache)
-
-	if params.IsServicePrincipal {
-		// Service principal uses different MSAL cache format.
-		addServicePrincipalTokens(sections, params)
-	} else {
-		// User authentication uses standard format.
-		addUserAccountAndTokens(sections, params)
-	}
-
-	// Write updated cache.
-	updatedData, err := json.MarshalIndent(cache, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal MSAL cache: %w", err)
-	}
-
-	return writeMSALCacheToFile(msalCachePath, updatedData)
+		if params.IsServicePrincipal {
+			// Service principal uses different MSAL cache format.
+			addServicePrincipalTokens(sections, params)
+		} else {
+			// User authentication uses standard format.
+			addUserAccountAndTokens(sections, params)
+			// Copy refresh tokens from the Atmos realm cache so az can self-mint
+			// any audience and survive access-token expiry.
+			CopyAtmosRefreshTokensInto(cache, params.Home, params.Realm, params.HomeAccountID)
+		}
+		return nil
+	})
 }
 
 // msalCacheSections holds all MSAL cache sections.
@@ -539,41 +554,6 @@ func addOptionalTokens(accessTokenSection map[string]interface{}, params *msalCa
 	}
 }
 
-// loadMSALCache loads existing MSAL cache from file or creates a new empty cache.
-func loadMSALCache(msalCachePath string) (map[string]interface{}, error) {
-	data, err := os.ReadFile(msalCachePath)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("failed to read MSAL cache: %w", err)
-		}
-		return make(map[string]interface{}), nil
-	}
-
-	var cache map[string]interface{}
-	if err := json.Unmarshal(data, &cache); err != nil {
-		return nil, fmt.Errorf("failed to parse MSAL cache: %w", err)
-	}
-
-	return cache, nil
-}
-
-// writeMSALCacheToFile writes MSAL cache data to file with locking.
-func writeMSALCacheToFile(msalCachePath string, data []byte) error {
-	// Ensure .azure directory exists.
-	azureDir := filepath.Dir(msalCachePath)
-	if err := os.MkdirAll(azureDir, DirPermissions); err != nil {
-		return fmt.Errorf("failed to create .azure directory: %w", err)
-	}
-
-	return withFileLock(context.Background(), msalCachePath, func() error {
-		if err := os.WriteFile(msalCachePath, data, FilePermissions); err != nil {
-			return fmt.Errorf("failed to write MSAL cache: %w", err)
-		}
-		log.Debug("Updated Azure CLI MSAL token cache", "path", msalCachePath)
-		return nil
-	})
-}
-
 // tokenCacheParams holds parameters for adding a token to MSAL cache.
 type tokenCacheParams struct {
 	Token         string
@@ -673,11 +653,17 @@ func updateAzureProfile(home string, params ProfileUpdateParams) error {
 
 // UpdateSubscriptionsInProfile updates the subscriptions array in an Azure profile.
 // It sets the specified subscription as default and marks all others as not default.
+// Without a subscription ID there is nothing to make default, so the existing entries
+// (including the user's own `az account set` default) are returned unchanged.
 func UpdateSubscriptionsInProfile(profile map[string]interface{}, params ProfileUpdateParams) []interface{} {
 	// Get subscriptions array.
 	subscriptionsRaw, ok := profile["subscriptions"].([]interface{})
 	if !ok {
 		subscriptionsRaw = []interface{}{}
+	}
+
+	if params.SubscriptionID == "" {
+		return subscriptionsRaw
 	}
 
 	// Determine user type based on authentication method.

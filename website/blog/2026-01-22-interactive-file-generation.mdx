@@ -6,9 +6,11 @@ authors: [osterman]
 tags: [feature, dx]
 ---
 
-File generation now features interactive component and stack selection, plus cross-provisioner support for helmfile and packer. Run `atmos terraform generate files` without arguments and get an intuitive selector.
+File generation now features interactive component and stack selection, plus cross-provisioner support for helmfile and packer. Run [`atmos terraform generate files`](/cli/commands/terraform/generate/files) without arguments and get an intuitive selector.
 
 <!--truncate-->
+
+import TryExample from '@site/src/components/TryExample';
 
 ## What Changed
 
@@ -103,6 +105,20 @@ atmos terraform generate files vpc -s ue2-dev --interactive=false
 # Via environment variable
 export ATMOS_INTERACTIVE=false
 ```
+
+For usage and configuration, see [Generate Terraform Files](/stacks/generate).
+
+## Try it out
+
+<TryExample example="generate-files">
+
+Preview the generated files without writing them.
+
+```shell
+atmos terraform generate files demo -s dev --dry-run
+```
+
+</TryExample>
 
 ## Get Involved
 

@@ -15,6 +15,8 @@ separate tool just to produce one correctly-named file.
 
 <!--truncate-->
 
+import TryExample from '@site/src/components/TryExample';
+
 ## The Problem
 
 Delivering rendered Kubernetes manifests to a Git deployment repository (the source Argo CD
@@ -80,6 +82,20 @@ The real Kustomize overlay then includes the generated file as a remote componen
 Terraform-derived value flows through on every deploy without anyone touching the overlay by
 hand. See [Generating a Kustomize component for GitOps](/stacks/components/kubernetes#generating-a-kustomize-component-for-gitops)
 for the full walkthrough.
+
+For usage and configuration, see [atmos kubernetes render](/cli/commands/kubernetes/render).
+
+## Try it out
+
+<TryExample example="kustomize">
+
+Install Docker or Podman, kubectl, and Kustomize before following the local Kubernetes walkthrough.
+
+```shell
+atmos validate stacks
+```
+
+</TryExample>
 
 ## Get Involved
 

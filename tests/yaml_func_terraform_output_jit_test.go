@@ -19,7 +19,7 @@ import (
 // provision.workdir.enabled: true before running terraform init.
 //
 // The test asserts that the workdir is created by the auto-provision step.
-// terraform output may return empty results if no state exists — that is
+// Terraform output may return empty results if no state exists — that is
 // expected and acceptable; the key assertion is that auto-provision fired.
 //
 // Regression test for https://github.com/cloudposse/atmos/issues/2167.
@@ -42,7 +42,7 @@ func TestTerraformOutputJITWorkdir(t *testing.T) {
 	// Use filepath.Abs after t.Chdir so the path is CWD-independent.
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	workdirPath := filepath.Join(cwd, ".workdir", "terraform", "test-producer")
+	workdirPath := filepath.Join(cwd, ".workdir", "terraform", "test-producer-486d7adf")
 	_, statErr := os.Stat(workdirPath)
 	require.True(t, os.IsNotExist(statErr), "workdir should not exist before test runs")
 

@@ -380,6 +380,61 @@ func TestFormatter_RenderMarkdown(t *testing.T) {
 	}
 }
 
+// TestFormatter_Markdown_ToolVersionSpecsNotLinkified reproduces a bug where
+// "tool@version" specs (common in command help/usage examples, e.g.
+// "atmos toolchain exec terraform@1.5.0") were auto-linked as mailto: links by
+// glamour's default GFM Linkify extension, and -- once that was suppressed --
+// silently dropped or reordered because the plain-text replacement wasn't
+// anchored to its original source position. The rendered output must contain
+// the tool@version spec, verbatim and in its original position, with no
+// "mailto:" text anywhere.
+func TestFormatter_Markdown_ToolVersionSpecsNotLinkified(t *testing.T) {
+	ioCtx := createTestIOContext()
+	term := terminal.New()
+	f := NewFormatter(ioCtx, term)
+
+	tests := []struct {
+		name     string
+		input    string
+		precedes string // substring that must appear, and appear first.
+		spec     string // the tool@version spec that must appear, verbatim, after precedes.
+	}{
+		{
+			name:     "bare tool@version",
+			input:    "atmos toolchain exec terraform@1.5.0 -- version",
+			precedes: "exec",
+			spec:     "terraform@1.5.0",
+		},
+		{
+			name:     "owner/repo@version",
+			input:    "atmos toolchain install hashicorp/terraform@1.5.0",
+			precedes: "install",
+			spec:     "hashicorp/terraform@1.5.0",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := f.Markdown(tt.input)
+			if err != nil {
+				t.Fatalf("Markdown() error = %v", err)
+			}
+			if strings.Contains(got, "mailto:") {
+				t.Errorf("Markdown() must not linkify tool@version specs, got %q", got)
+			}
+			if !strings.Contains(got, tt.spec) {
+				t.Errorf("Markdown() dropped the tool@version spec, got %q", got)
+			}
+			// Word order must be preserved: tt.precedes must still precede the
+			// tool@version spec, not be reordered around it.
+			idxPrecedes, idxSpec := strings.Index(got, tt.precedes), strings.Index(got, tt.spec)
+			if idxPrecedes == -1 || idxSpec == -1 || idxPrecedes > idxSpec {
+				t.Errorf("Markdown() reordered content, got %q", got)
+			}
+		})
+	}
+}
+
 func TestFormatter_Markdown_MaxWidth(t *testing.T) {
 	// Test that Markdown doesn't fail with markdown content
 	// This test ensures the method handles content correctly
@@ -491,6 +546,10 @@ func (m *mockTerminal) IsPiped(stream terminal.Stream) bool {
 }
 
 func (m *mockTerminal) ColorProfile() terminal.ColorProfile {
+	return m.profile
+}
+
+func (m *mockTerminal) ColorProfileFor(stream terminal.Stream) terminal.ColorProfile {
 	return m.profile
 }
 
@@ -973,7 +1032,7 @@ func TestFormatter_FormatToast_EdgeCases(t *testing.T) {
 			name:     "special characters in message",
 			icon:     "⚠",
 			message:  "Warning: special chars\n\t- Tab character\n  - Spaces",
-			expected: "⚠ Warning: special chars\n  - Tab character\n  \n  Spaces\n", // Glamour normalizes whitespace, adds paragraph break
+			expected: "⚠ Warning: special chars\n  - Tab character\n  \n    • Spaces\n", // Keep the list marker and indent after the paragraph break.
 		},
 		{
 			name:     "unicode in message",
@@ -2512,4 +2571,38 @@ func TestFormatInline_FallbackBehavior(t *testing.T) {
 			t.Errorf("FormatInline() = %q, want %q (unchanged)", result, input)
 		}
 	})
+}
+
+func TestFormatter_PlainMarkdownMargins(t *testing.T) {
+	f := NewFormatter(createTestIOContext(), createMockTerminal(terminal.ColorNone))
+	for _, render := range []func(string) (string, error){f.Markdown, f.MarkdownNoWrap} {
+		got, err := render("# Heading\n\n**Details**\n\n```\ncommand\n```")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "# Heading\n\n**Details**\n\n command"; strings.Trim(got, "\n") != want {
+			t.Errorf("plain markdown margins changed: got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestFormatter_Markdown_PreservesTrailingStyledText(t *testing.T) {
+	f := NewFormatter(createTestIOContext(), createMockTerminal(terminal.ColorTrue))
+	for _, tc := range []struct{ name, source, visible string }{
+		{"masked text", "the value is <MASKED>", "the value is"},
+		{"trailing space", "visible text ", "visible text"},
+		{"inline HTML", "keep this <span></span>", "keep this"},
+		{"code span", "the value is `<MASKED>`", "the value is <MASKED>"},
+		{"code block", "```\n<MASKED>\n```", "<MASKED>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := f.Markdown(tc.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if visible := ansi.Strip(rendered); !strings.Contains(visible, tc.visible) {
+				t.Errorf("Markdown(%q) = %q, want text %q", tc.source, visible, tc.visible)
+			}
+		})
+	}
 }

@@ -3,7 +3,6 @@ package exec
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -28,6 +27,22 @@ func getBasePathToUse(atmosConfig *schema.AtmosConfiguration) string {
 		return atmosConfig.BasePathAbsolute
 	}
 	return atmosConfig.BasePath
+}
+
+// getWorkflowsDirToUse returns the appropriate workflows directory for file resolution. It
+// prefers the precomputed WorkflowsDirAbsolutePath (set by AtmosConfigAbsolutePaths, the same
+// mechanism cloudposse/atmos#2864 uses for the top-level base_path), falling back to joining
+// the raw BasePath/Workflows.BasePath for callers that construct an AtmosConfiguration by hand
+// without running it through AtmosConfigAbsolutePaths first (e.g. tests).
+func getWorkflowsDirToUse(atmosConfig *schema.AtmosConfiguration) string {
+	if atmosConfig.WorkflowsDirAbsolutePath != "" {
+		return atmosConfig.WorkflowsDirAbsolutePath
+	}
+	// u.JoinPath (unlike filepath.Join) returns an already-absolute Workflows.BasePath as-is
+	// instead of nesting it under BasePath. getBasePathToUse (not raw atmosConfig.BasePath)
+	// keeps this consistent with the same relative/absolute handling getVendorDirToUse and every
+	// other BasePath-anchored resolution in this file already applies.
+	return u.JoinPath(getBasePathToUse(atmosConfig), atmosConfig.Workflows.BasePath)
 }
 
 // enableProvenanceForRichOutput sets atmosConfig.TrackProvenance when the
@@ -259,11 +274,11 @@ func validateComponentInternal(
 		switch schemaType {
 		case "jsonschema":
 			{
-				filePath = filepath.Join(basePathToUse, atmosConfig.GetResourcePath("jsonschema").BasePath, schemaPath)
+				filePath = u.JoinPath(u.JoinPath(basePathToUse, atmosConfig.GetResourcePath("jsonschema").BasePath), schemaPath)
 			}
 		case "opa":
 			{
-				filePath = filepath.Join(basePathToUse, atmosConfig.GetResourcePath("opa").BasePath, schemaPath)
+				filePath = u.JoinPath(u.JoinPath(basePathToUse, atmosConfig.GetResourcePath("opa").BasePath), schemaPath)
 			}
 		}
 
@@ -294,7 +309,7 @@ func validateComponentInternal(
 	case "opa":
 		{
 			basePathToUse := getBasePathToUse(atmosConfig)
-			modulePathsAbsolute, err := u.JoinPaths(filepath.Join(basePathToUse, atmosConfig.GetResourcePath("opa").BasePath), modulePaths)
+			modulePathsAbsolute, err := u.JoinPaths(u.JoinPath(basePathToUse, atmosConfig.GetResourcePath("opa").BasePath), modulePaths)
 			if err != nil {
 				return false, err
 			}

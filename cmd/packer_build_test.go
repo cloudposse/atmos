@@ -19,9 +19,9 @@ import (
 func TestPackerBuildCmd(t *testing.T) {
 	_ = NewTestKit(t)
 
-	skipIfPackerNotInstalled(t)
+	requirePacker(t)
 
-	workDir := "../tests/fixtures/scenarios/packer"
+	workDir := packerFixtureWorkDir(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
 	log.SetLevel(log.WarnLevel)
@@ -105,9 +105,9 @@ func TestPackerBuildCmd(t *testing.T) {
 func TestPackerBuildCmdInvalidComponent(t *testing.T) {
 	_ = NewTestKit(t)
 
-	skipIfPackerNotInstalled(t)
+	requirePacker(t)
 
-	workDir := "../tests/fixtures/scenarios/packer"
+	workDir := packerFixtureWorkDir(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
 	log.SetLevel(log.WarnLevel)
@@ -148,9 +148,9 @@ func TestPackerBuildCmdInvalidComponent(t *testing.T) {
 func TestPackerBuildCmdMissingStack(t *testing.T) {
 	_ = NewTestKit(t)
 
-	skipIfPackerNotInstalled(t)
+	requirePacker(t)
 
-	workDir := "../tests/fixtures/scenarios/packer"
+	workDir := packerFixtureWorkDir(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
 	log.SetLevel(log.WarnLevel)
@@ -167,9 +167,9 @@ func TestPackerBuildCmdMissingStack(t *testing.T) {
 func TestPackerBuildCmdWithDirectoryTemplate(t *testing.T) {
 	_ = NewTestKit(t)
 
-	skipIfPackerNotInstalled(t)
+	requirePacker(t)
 
-	workDir := "../tests/fixtures/scenarios/packer"
+	workDir := packerFixtureWorkDir(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
 	log.SetLevel(log.WarnLevel)

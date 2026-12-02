@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/container"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // validateRunAction checks the configuration of a `run` container step.
@@ -43,7 +43,7 @@ func (h *ContainerHandler) executeRun(ctx context.Context, step *schema.Workflow
 	runtimeName := strings.TrimSpace(run.Provider)
 	if step.DryRun {
 		preview := container.BuildEphemeralPreview(runtimeName, config)
-		ui.Writeln(preview)
+		vars.UI().Writeln(preview)
 		return NewStepResult(preview).WithMetadata(exitCodeMetadata, 0), nil
 	}
 
@@ -53,13 +53,17 @@ func (h *ContainerHandler) executeRun(ctx context.Context, step *schema.Workflow
 	}
 	applyRuntimeEnv(runtime, vars)
 
+	if err := attachRunNetwork(ctx, runtime, config, step, vars); err != nil {
+		return nil, err
+	}
+
 	result, err := container.RunEphemeralContainer(ctx, runtime, config)
 	if result == nil {
 		return nil, err
 	}
 
 	if !step.Tty && !step.Interactive {
-		h.writeOutput(step, workflow, result.Stdout, result.Stderr)
+		h.writeOutput(step, workflow, result.Stdout, result.Stderr, vars.OutputWriters)
 	}
 
 	stepResult := NewStepResult(result.Stdout).
@@ -144,7 +148,10 @@ func (h *ContainerHandler) buildRunConfig(ctx context.Context, step *schema.Work
 	}
 	mounts = append(mounts, credentialFileMounts(env)...)
 
-	ports := convertContainerPorts(run.Ports)
+	ports, err := convertContainerPorts(run.Ports)
+	if err != nil {
+		return nil, run, err
+	}
 
 	return &container.EphemeralConfig{
 		Name:              containerStepName(step.Name),
@@ -161,6 +168,8 @@ func (h *ContainerHandler) buildRunConfig(ctx context.Context, step *schema.Work
 		PullPolicy:        run.Pull,
 		CleanupPolicy:     run.Cleanup,
 		Host:              runtimeHost(run.Runtime),
+		Restart:           container.RestartPolicyFromStep(&run),
+		HealthCheck:       container.HealthCheckFromStep(&run),
 		TTY:               step.Tty,
 		Interactive:       step.Interactive,
 		Labels: map[string]string{
@@ -173,6 +182,37 @@ func (h *ContainerHandler) buildRunConfig(ctx context.Context, step *schema.Work
 func (h *ContainerHandler) buildConfig(ctx context.Context, step *schema.WorkflowStep, vars *Variables) (*container.EphemeralConfig, error) {
 	config, _, err := h.buildRunConfig(ctx, step, vars)
 	return config, err
+}
+
+// resolveContainerStepStack resolves the stack a `type: container, action: run`
+// step's ephemeral container should join for shared networking: the step's own
+// `stack:` override, falling back to the workflow's --stack flag/ATMOS_STACK env
+// (the same precedence pkg/runner/step's other stack-aware step types use, e.g.
+// resolveStoreStack), and finally "" -- a step with no stack context in scope
+// gets no network attachment, the same as it always has, rather than guessing.
+func resolveContainerStepStack(step *schema.WorkflowStep, vars *Variables) (string, error) {
+	stack := step.Stack
+	if stack == "" {
+		stack = vars.Flags["stack"]
+	}
+	if stack == "" {
+		stack = vars.Env["ATMOS_STACK"]
+	}
+	if stack == "" {
+		return "", nil
+	}
+	return vars.Resolve(stack)
+}
+
+// containerStepIdentity is the network alias identity for a container step,
+// defaulting to "step" like containerStepName so an unnamed step still gets a
+// usable (if generic) alias.
+func containerStepIdentity(stepName string) string {
+	name := strings.TrimSpace(stepName)
+	if name == "" {
+		return "step"
+	}
+	return name
 }
 
 // effectiveRunStep resolves the run configuration from the step's `with:` block
@@ -209,7 +249,8 @@ func runtimeHost(rt *schema.ContainerRuntimeConfig) bool {
 func resolveWorkDir(vars *Variables, step *schema.WorkflowStep) (string, error) {
 	workDir := step.WorkingDirectory
 	if workDir != "" {
-		resolved, err := vars.Resolve(workDir)
+		// A working_directory written with !literal is used exactly as written.
+		resolved, err := vars.ResolveStepField(step, "working_directory", workDir)
 		if err != nil {
 			return "", fmt.Errorf("step '%s': failed to resolve working_directory: %w", step.Name, err)
 		}
@@ -236,7 +277,7 @@ func resolveContainerEnv(vars *Variables, step *schema.WorkflowStep) ([]string, 
 	if len(step.Env) == 0 {
 		return nil, nil
 	}
-	resolvedEnv, err := vars.ResolveEnvMap(step.Env)
+	resolvedEnv, err := vars.ResolveStepEnvMap(step, step.Env)
 	if err != nil {
 		return nil, fmt.Errorf("step '%s': %w", step.Name, err)
 	}
@@ -268,20 +309,8 @@ func convertContainerMounts(vars *Variables, mounts []schema.ContainerMount) ([]
 	return result, nil
 }
 
-func convertContainerPorts(ports []schema.ContainerPort) []container.PortBinding {
-	result := make([]container.PortBinding, 0, len(ports))
-	for _, port := range ports {
-		protocol := port.Protocol
-		if protocol == "" {
-			protocol = "tcp"
-		}
-		result = append(result, container.PortBinding{
-			HostPort:      port.Host,
-			ContainerPort: port.Container,
-			Protocol:      protocol,
-		})
-	}
-	return result
+func convertContainerPorts(ports []schema.ContainerPort) ([]container.PortBinding, error) {
+	return container.PortBindingsFromSchema(ports)
 }
 
 func defaultMountType(mountType string) string {
@@ -347,4 +376,16 @@ func credentialFileMounts(env []string) []container.Mount {
 		})
 	}
 	return mounts
+}
+
+// attachRunNetwork preserves an explicit network override when adding the stack network.
+func attachRunNetwork(ctx context.Context, runtime container.Runtime, config *container.EphemeralConfig, step *schema.WorkflowStep, vars *Variables) error {
+	stack, err := resolveContainerStepStack(step, vars)
+	if err != nil {
+		return fmt.Errorf("%w: step %q: %w", errUtils.ErrContainerStepResolveStack, step.Name, err)
+	}
+	if stack != "" && !container.HasExplicitNetworkOverride(config.RunArgs) {
+		container.AttachSharedNetwork(ctx, runtime, &config.Networks, stack, containerStepIdentity(step.Name))
+	}
+	return nil
 }

@@ -13,6 +13,8 @@ Previously, locals were defined but not integrated into the template processing 
 
 <!--truncate-->
 
+import TryExample from '@site/src/components/TryExample';
+
 ## The Problem
 
 When using file-scoped locals as documented, templates referencing locals were not being resolved:
@@ -32,7 +34,7 @@ components:
         stage: "{{ .locals.environment }}"
 ```
 
-Running `atmos describe component` showed raw template strings instead of resolved values:
+Running [`atmos describe component`](/cli/commands/describe/component) showed raw template strings instead of resolved values:
 
 ```yaml
 # Before fix - templates not resolved
@@ -121,7 +123,7 @@ terraform:
 - **locals** - Global locals defined at root level of the stack file
 - **terraform/helmfile/packer** - Section-specific locals nested under `{ locals: }` (only shown if defined)
 
-The output is in direct stack manifest format - it can be redirected to a file and used as valid YAML (e.g., `atmos describe locals -s dev --file locals.yaml`).
+The output is in direct stack manifest format - it can be redirected to a file and used as valid YAML (e.g., [`atmos describe locals -s dev --file locals.yaml`](/cli/commands/describe/locals)).
 
 ### Section-Specific Locals
 
@@ -238,7 +240,7 @@ components:
 
 ### Component-Level Locals Inheritance
 
-Component-level locals support inheritance from base components via `metadata.inherits` or `component` attribute, similar to how `vars` work:
+Component-level locals support inheritance from base components via [`metadata.inherits`](/stacks/components/component-metadata#inherits) or `component` attribute, similar to how `vars` work:
 
 ```yaml
 components:
@@ -297,6 +299,18 @@ atmos describe locals -s prod
 # Verify locals are resolving correctly in component output
 atmos describe component myapp -s prod --format yaml
 ```
+
+## Try it out
+
+<TryExample example="locals">
+
+Inspect the file-scoped locals resolved for the development stack.
+
+```shell
+atmos describe locals -s dev
+```
+
+</TryExample>
 
 ## References
 

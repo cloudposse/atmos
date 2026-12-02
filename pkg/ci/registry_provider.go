@@ -47,12 +47,14 @@ func Detect() provider.Provider {
 	providersMu.RLock()
 	defer providersMu.RUnlock()
 
+	// Detect() now runs on every command startup via the CI/Pro status banner, so a
+	// per-provider "not detected" line for every registered provider would be
+	// permanent log noise at every level, on every command, everywhere. Only the
+	// positive "detected" outcome is worth logging.
 	for _, p := range providers {
 		if p.Detect() {
 			log.Debug("CI provider detected", "provider", p.Name())
 			return p
-		} else {
-			log.Debug("CI provider not detected", "provider", p.Name())
 		}
 	}
 	return nil
@@ -67,6 +69,29 @@ func DetectOrError() (provider.Provider, error) {
 		return nil, errUtils.ErrCIProviderNotDetected
 	}
 	return p, nil
+}
+
+// GenericProviderName is the registry name of the generic provider: the local renderer on a
+// workstation and the fallback for unknown CI under --ci. Callers compare provider names
+// against it instead of importing the provider package, which would register it as a side effect.
+const GenericProviderName = "generic"
+
+// ResolveProvider returns the detected CI provider, or the generic provider when none
+// is detected. Unlike Detect, it never returns nil once generic is registered: generic is
+// the local renderer on a workstation and the fallback for unknown CI under --ci.
+func ResolveProvider() provider.Provider {
+	defer perf.Track(nil, "ci.ResolveProvider")()
+
+	if p := Detect(); p != nil {
+		return p
+	}
+
+	generic, err := Get(GenericProviderName)
+	if err != nil {
+		log.Debug("No CI platform detected and generic provider is not registered", "error", err)
+		return nil
+	}
+	return generic
 }
 
 // List returns all registered provider names.

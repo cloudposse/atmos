@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -36,12 +37,16 @@ func init() {
 		flags.WithBoolFlag("force", "f", false, "Overwrite an existing value without confirmation"),
 	)
 	setParser.RegisterFlags(setCmd)
+	internal.RegisterCommandMetadata(
+		setCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/secret/set"),
+	)
 }
 
 func runSecretSet(cmd *cobra.Command, args []string) error {
 	defer perf.Track(nil, "secret.runSecretSet")()
 
-	scope, err := parseScope(cmd, args)
+	scope, err := parseScopeForName(cmd, args, setNameFromArgs(args), "set")
 	if err != nil {
 		return err
 	}
@@ -54,6 +59,29 @@ func runSecretSet(cmd *cobra.Command, args []string) error {
 	target, err := resolveSetName(svc, args)
 	if err != nil {
 		return err
+	}
+
+	force, _ := cmd.Flags().GetBool("force")
+	if !force {
+		for _, st := range svc.Status(true) {
+			if st.Declaration.Name != target.name {
+				continue
+			}
+			if st.Err != nil {
+				return st.Err
+			}
+			if st.Initialized {
+				confirmed, confirmErr := confirmActionFn(fmt.Sprintf("Secret `%s` is already set. Update (rotate) it?", target.name))
+				if confirmErr != nil {
+					return confirmErr
+				}
+				if !confirmed {
+					ui.Warning("Aborted")
+					return nil
+				}
+			}
+			break
+		}
 	}
 
 	useStdin, _ := cmd.Flags().GetBool("stdin")
@@ -84,6 +112,16 @@ func setSuccessMessage(svc secretService, scope secretScope, name string) string
 	}
 }
 
+// setNameFromArgs returns the secret name of a positional NAME[=VALUE] argument, or an empty string
+// when there is none (or it is malformed, which resolveSetName reports after the scope is known).
+func setNameFromArgs(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	name, _, _ := strings.Cut(args[0], "=")
+	return strings.TrimSpace(name)
+}
+
 // setTarget is the resolved secret name and any inline value parsed for `secret set`.
 type setTarget struct {
 	name     string
@@ -96,13 +134,7 @@ type setTarget struct {
 // TTY, and falls back to the standard "NAME required" error in non-interactive contexts.
 func resolveSetName(svc secretService, args []string) (setTarget, error) {
 	if len(args) > 0 {
-		name, value, hasValue := strings.Cut(args[0], "=")
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return setTarget{}, errUtils.Build(errUtils.ErrRequiredFlagNotProvided).
-				WithExplanation("secret NAME is required").Err()
-		}
-		return setTarget{name: name, value: value, hasValue: hasValue}, nil
+		return setTargetFromArg(args[0])
 	}
 
 	names := declaredNames(svc)
@@ -116,6 +148,16 @@ func resolveSetName(svc secretService, args []string) (setTarget, error) {
 		return setTarget{}, promptErr
 	}
 	return setTarget{name: chosen}, nil
+}
+
+func setTargetFromArg(arg string) (setTarget, error) {
+	name, value, hasValue := strings.Cut(arg, "=")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return setTarget{}, errUtils.Build(errUtils.ErrRequiredFlagNotProvided).
+			WithExplanation("secret NAME is required").Err()
+	}
+	return setTarget{name: name, value: value, hasValue: hasValue}, nil
 }
 
 // declaredNames returns the sorted declared secret names for the service's scope.

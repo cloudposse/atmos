@@ -2,7 +2,9 @@ package exec
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -10,11 +12,72 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
+// evalSymlinksBestEffort resolves symlinks in path even when the full path
+// does not exist, by resolving the deepest existing ancestor and re-appending
+// the non-existent remainder. The plain filepath.EvalSymlinks errors on
+// missing paths, and unused helmfile/packer default dirs routinely do not exist.
+func evalSymlinksBestEffort(path string) string {
+	return filesystem.EvalSymlinksBestEffort(path)
+}
+
+// rebaseOnePathOntoWorktree maps one absolute config path from the local repo
+// onto the BASE worktree checkout.
+//
+// Both sides are symlink-normalized before computing the relative path: the
+// repo root typically comes from git (symlink-resolved) while config paths
+// derive from the CWD as the shell reported it (logical, unresolved), and
+// mixing the two forms makes filepath.Rel produce a `..`-climbing path.
+// Joined onto the worktree, that path either lands on a nonexistent dir (the
+// BASE scan finds no stack manifests and EVERY component is reported as
+// affected) or clamps at the filesystem root and lands back on the HEAD repo
+// (BASE == HEAD and NOTHING is reported as affected). Both are silent, so a
+// path that still escapes after normalization is a hard error — it cannot be
+// represented inside the BASE checkout.
+func rebaseOnePathOntoWorktree(localRepoAbs, currentAbs, worktreePath string) (string, error) {
+	rel, err := filepath.Rel(evalSymlinksBestEffort(localRepoAbs), evalSymlinksBestEffort(currentAbs))
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf(
+			"%w: config path %q is outside the repository root %q and cannot be located in the BASE checkout %q",
+			errUtils.ErrGitPathEscapesWorktree, currentAbs, localRepoAbs, worktreePath,
+		)
+	}
+	return filepath.Join(worktreePath, rel), nil
+}
+
+// rebaseConfigPathsOntoWorktree points atmosConfig's absolute paths at the
+// BASE worktree checkout, preserving each path's location relative to the
+// repository root. The caller saves and restores the original values.
+func rebaseConfigPathsOntoWorktree(atmosConfig *schema.AtmosConfiguration, localRepoAbs, worktreePath string) error {
+	targets := []struct {
+		current string
+		set     func(string)
+	}{
+		{atmosConfig.BasePathAbsolute, func(p string) { atmosConfig.BasePath = p; atmosConfig.BasePathAbsolute = p }},
+		{atmosConfig.StacksBaseAbsolutePath, func(p string) { atmosConfig.StacksBaseAbsolutePath = p }},
+		{atmosConfig.TerraformDirAbsolutePath, func(p string) { atmosConfig.TerraformDirAbsolutePath = p }},
+		{atmosConfig.HelmfileDirAbsolutePath, func(p string) { atmosConfig.HelmfileDirAbsolutePath = p }},
+		{atmosConfig.PackerDirAbsolutePath, func(p string) { atmosConfig.PackerDirAbsolutePath = p }},
+	}
+	for _, target := range targets {
+		rebased, err := rebaseOnePathOntoWorktree(localRepoAbs, target.current, worktreePath)
+		if err != nil {
+			return err
+		}
+		target.set(rebased)
+	}
+	return nil
+}
+
+// executeDescribeAffected describes the stacks at HEAD and at the BASE checkout and returns the affected components along with both repository heads.
 func executeDescribeAffected(
 	atmosConfig *schema.AtmosConfiguration,
 	localRepoFileSystemPath string,
@@ -27,11 +90,14 @@ func executeDescribeAffected(
 	processTemplates bool,
 	processYamlFunctions bool,
 	skip []string,
-	excludeLocked bool,
+	filter AffectedFilter,
 	authManager auth.AuthManager,
 	authDisabled bool,
 	errOptions DescribeStacksErrorOptions,
 ) ([]schema.Affected, *plumbing.Reference, *plumbing.Reference, error) {
+	if err := enforceAffectedPolicies(atmosConfig, localRepo, remoteRepo, localRepoFileSystemPath, remoteRepoFileSystemPath); err != nil {
+		return nil, nil, nil, err
+	}
 	localRepoHead, err := localRepo.Head()
 	if err != nil {
 		return nil, nil, nil, err
@@ -74,6 +140,7 @@ func executeDescribeAffected(
 	}
 
 	// Save current paths before modification.
+	currentConfigurations := atmosConfig.ComponentConfigurations
 	currentBasePath := atmosConfig.BasePath
 	currentBasePathAbsolute := atmosConfig.BasePathAbsolute
 	currentStacksBaseAbsolutePath := atmosConfig.StacksBaseAbsolutePath
@@ -82,40 +149,36 @@ func executeDescribeAffected(
 	currentStacksPackerDirAbsolutePath := atmosConfig.PackerDirAbsolutePath
 	currentStacksStackConfigFilesAbsolutePaths := atmosConfig.StackConfigFilesAbsolutePaths
 
-	// Compute the relative paths from the git repo root to the current absolute paths.
-	// This handles the case where atmos is run from a subdirectory (e.g., -C examples/demo-stacks).
-	// We need to preserve the subdirectory path when constructing remote paths.
-	baseRelPath, err := filepath.Rel(localRepoFileSystemPathAbs, currentBasePathAbsolute)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	stacksRelPath, err := filepath.Rel(localRepoFileSystemPathAbs, currentStacksBaseAbsolutePath)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	terraformRelPath, err := filepath.Rel(localRepoFileSystemPathAbs, currentStacksTerraformDirAbsolutePath)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	helmfileRelPath, err := filepath.Rel(localRepoFileSystemPathAbs, currentStacksHelmfileDirAbsolutePath)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	packerRelPath, err := filepath.Rel(localRepoFileSystemPathAbs, currentStacksPackerDirAbsolutePath)
-	if err != nil {
+	// Guarantee atmosConfig's original paths are restored on every return path (including
+	// early errors from re-basing or BASE stack processing below), not just the success
+	// path. Without this, an error return would leave atmosConfig pointing at the BASE
+	// worktree's paths, which are deleted once the worktree is torn down by the caller.
+	// This is redundant with (but does not replace) the explicit restore further below,
+	// which must run before findAffected is called with the original (HEAD) paths.
+	defer func() {
+		atmosConfig.ComponentConfigurations = currentConfigurations
+		atmosConfig.BasePath = currentBasePath
+		atmosConfig.BasePathAbsolute = currentBasePathAbsolute
+		atmosConfig.StacksBaseAbsolutePath = currentStacksBaseAbsolutePath
+		atmosConfig.TerraformDirAbsolutePath = currentStacksTerraformDirAbsolutePath
+		atmosConfig.HelmfileDirAbsolutePath = currentStacksHelmfileDirAbsolutePath
+		atmosConfig.PackerDirAbsolutePath = currentStacksPackerDirAbsolutePath
+		atmosConfig.StackConfigFilesAbsolutePaths = currentStacksStackConfigFilesAbsolutePaths
+	}()
+
+	// Re-base the config's absolute paths onto the BASE checkout, preserving
+	// each path's location relative to the repo root. This handles the case
+	// where atmos is run from a subdirectory (e.g., -C examples/demo-stacks).
+	// BasePath and BasePathAbsolute must be updated so that !include can
+	// resolve files relative to the base path in the remote repo (fix for
+	// GitHub issue #2090).
+	if err := rebaseConfigPathsOntoWorktree(atmosConfig, localRepoFileSystemPathAbs, remoteRepoFileSystemPath); err != nil {
 		return nil, nil, nil, err
 	}
 
-	// Update paths to point to the remote repo dir using the computed relative paths.
-	// BasePath and BasePathAbsolute must be updated so that !include can resolve files
-	// relative to the base path in the remote repo (fix for GitHub issue #2090).
-	remoteBasePath := filepath.Join(remoteRepoFileSystemPath, baseRelPath)
-	atmosConfig.BasePath = remoteBasePath
-	atmosConfig.BasePathAbsolute = remoteBasePath
-	atmosConfig.StacksBaseAbsolutePath = filepath.Join(remoteRepoFileSystemPath, stacksRelPath)
-	atmosConfig.TerraformDirAbsolutePath = filepath.Join(remoteRepoFileSystemPath, terraformRelPath)
-	atmosConfig.HelmfileDirAbsolutePath = filepath.Join(remoteRepoFileSystemPath, helmfileRelPath)
-	atmosConfig.PackerDirAbsolutePath = filepath.Join(remoteRepoFileSystemPath, packerRelPath)
+	if err := rebaseConfigurationDiscovery(atmosConfig); err != nil {
+		return nil, nil, nil, err
+	}
 
 	// Re-scan the BASE (remote) directory for stack config files.
 	// This is necessary to detect deleted stacks - files that exist in BASE but not in HEAD.
@@ -129,8 +192,8 @@ func executeDescribeAffected(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	remoteStackConfigFilesAbsolutePaths, _, _, err := cfg.FindAllStackConfigsInPathsForStack(
-		*atmosConfig,
+	remoteStackFiles, err := cfg.FindAllStackConfigsInPathsForStack(
+		atmosConfig,
 		stack, // Apply the same stack filter if provided.
 		remoteIncludeStackAbsPaths,
 		remoteExcludeStackAbsPaths,
@@ -143,14 +206,17 @@ func executeDescribeAffected(
 		}
 		// No stack manifests found in BASE (e.g. greenfield branch introducing Atmos for the first time,
 		// or BASE branch uses a different stack structure). Treat BASE as empty: all HEAD stacks are new.
-		log.Warn(
-			"No Atmos stack manifests found in BASE; treating BASE as empty (all HEAD components will be reported as affected)",
-			"hint", "This is expected for greenfield branches or when the base branch does not yet use Atmos",
-			"error", err,
-		)
-		remoteStackConfigFilesAbsolutePaths = []string{}
+		// A provider-only project can still have a complete BASE inventory.
+		if atmosConfig.ComponentConfigurations == nil {
+			log.Warn(
+				"No Atmos stack manifests found in BASE; treating BASE as empty (all HEAD components will be reported as affected)",
+				"hint", "This is expected for greenfield branches or when the base branch does not yet use Atmos",
+				"error", err,
+			)
+		}
+		remoteStackFiles.AbsolutePaths = []string{}
 	}
-	atmosConfig.StackConfigFilesAbsolutePaths = remoteStackConfigFilesAbsolutePaths
+	atmosConfig.StackConfigFilesAbsolutePaths = remoteStackFiles.AbsolutePaths
 
 	remoteStacks, err := ExecuteDescribeStacksWithOptions(
 		atmosConfig,
@@ -184,6 +250,7 @@ func executeDescribeAffected(
 	}
 
 	// Restore atmosConfig.
+	atmosConfig.ComponentConfigurations = currentConfigurations
 	atmosConfig.BasePath = currentBasePath
 	atmosConfig.BasePathAbsolute = currentBasePathAbsolute
 	atmosConfig.StacksBaseAbsolutePath = currentStacksBaseAbsolutePath
@@ -253,7 +320,7 @@ func executeDescribeAffected(
 		includeSpaceliftAdminStacks,
 		includeSettings,
 		stack,
-		excludeLocked,
+		filter,
 		localRepoFileSystemPathAbs,
 	)
 	if err != nil {
@@ -275,7 +342,7 @@ func findAffected(
 	includeSpaceliftAdminStacks bool,
 	includeSettings bool,
 	stackToFilter string,
-	excludeLocked bool,
+	filter AffectedFilter,
 	gitRepoRoot string,
 ) ([]schema.Affected, error) {
 	// Use parallel implementation for significant performance improvement (40-60% faster).
@@ -287,7 +354,7 @@ func findAffected(
 		includeSpaceliftAdminStacks,
 		includeSettings,
 		stackToFilter,
-		excludeLocked,
+		filter,
 		gitRepoRoot,
 	)
 }

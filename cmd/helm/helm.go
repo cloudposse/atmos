@@ -16,16 +16,31 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/lifecycle"
 	"github.com/cloudposse/atmos/pkg/tags"
 )
 
 const (
-	flagOutput   = "output"
-	flagAll      = "all"
-	flagAffected = "affected"
+	flagOutput      = "output"
+	flagAll         = "all"
+	flagAffected    = "affected"
+	flagWait        = "wait"
+	flagLabels      = "labels"
+	flagKubeVersion = "kube-version"
+	flagAPIVersions = "api-versions"
 	// The valueTrue const is the string representation of a set boolean flag.
-	valueTrue = "true"
+	valueTrue      = "true"
+	helmValuesName = "values"
 )
+
+var helmValueOverrideFlags = []string{
+	helmValuesName,
+	"set",
+	"set-string",
+	"set-file",
+	"set-json",
+	"set-literal",
+}
 
 var helmParser *flags.StandardParser
 
@@ -44,29 +59,50 @@ var helmCmd = &cobra.Command{
 	},
 }
 
+const lifecycleComponentKind = "helm"
+
 func init() {
-	helmParser = flags.NewStandardParser(flags.WithCommonFlags())
+	planHandler := lifecycle.NativeHandler(lifecycleComponentKind, "plan")
+	planHandler.HookEvents = []string{"before.helm.diff", "after.helm.diff"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.PlanEvent, planHandler)
+	deployHandler := lifecycle.NativeHandler(lifecycleComponentKind, "deploy")
+	deployHandler.HookEvents = []string{"before.helm.deploy", "after.helm.deploy"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.Deploy, deployHandler)
+	destroyHandler := lifecycle.NativeHandler(lifecycleComponentKind, "destroy")
+	destroyHandler.HookEvents = []string{"before.helm.delete", "after.helm.delete"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.Destroy, destroyHandler)
+
+	helmParser = flags.NewStandardParser(flags.WithStackFlag(), flags.WithDryRunFlag())
 	helmParser.RegisterPersistentFlags(helmCmd)
 
 	if err := helmParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
 	}
 
-	helmCmd.AddCommand(newOperationCommand("template", "Render Helm chart manifests"))
+	templateCmd := newOperationCommand("template", "Render Helm chart manifests")
+	templateCmd.Aliases = []string{"render"}
+	helmCmd.AddCommand(templateCmd)
 	helmCmd.AddCommand(newOperationCommand("diff", "Show changes a Helm apply would make"))
 	helmCmd.AddCommand(newOperationCommand("plan", "Preview changes a Helm apply would make"))
+	helmCmd.AddCommand(newOperationCommand(helmValuesName, "Show resolved Helm values as formatted YAML"))
 	helmCmd.AddCommand(newOperationCommand("apply", "Install or upgrade a Helm release"))
 	helmCmd.AddCommand(newOperationCommand("deploy", "Deploy a Helm release"))
 	helmCmd.AddCommand(newOperationCommand("delete", "Uninstall a Helm release"))
 	helmCmd.AddCommand(newRepoCommand())
 
-	internal.Register(&CommandProvider{})
+	internal.Register(
+		&CommandProvider{},
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/helm/usage"),
+		internal.WithExample("examples/helm", "Helm"),
+	)
 }
 
 // CommandProvider registers the helm command with the command registry.
 type CommandProvider struct{}
 
-func (p *CommandProvider) GetCommand() *cobra.Command { return helmCmd }
+func (p *CommandProvider) GetCommand() *cobra.Command {
+	return helmCmd
+}
 
 func (p *CommandProvider) GetName() string { return "helm" }
 
@@ -88,7 +124,7 @@ func newOperationCommand(name, short string) *cobra.Command {
 		Use:   name + " [component]",
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			parsed, err := parser.Parse(context.Background(), args)
+			parsed, err := parser.Parse(cmd.Context(), args)
 			if err != nil {
 				return err
 			}
@@ -97,6 +133,9 @@ func newOperationCommand(name, short string) *cobra.Command {
 	}
 
 	options := operationFlagOptions(name)
+	if name == "delete" {
+		cmd.Aliases = append(cmd.Aliases, "destroy")
+	}
 	options = append(options, flags.WithConditionalPositionalArgPrompt(
 		"component",
 		"Choose a Helm component",
@@ -117,7 +156,14 @@ func newOperationCommand(name, short string) *cobra.Command {
 	parser.SetPositionalArgs(specs, validateOperationArgs, usage)
 	parser.RegisterFlags(cmd)
 	cmd.ValidArgsFunction = componentArgCompletion
+	if name == helmValuesName {
+		cmd.Example = "  atmos helm values monitoring -s plat-ue2-dev --set image.tag=2026.09.09"
+	}
 
+	internal.RegisterCommandMetadata(
+		cmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/helm/"+name),
+	)
 	return cmd
 }
 
@@ -137,7 +183,15 @@ func operationFlagOptions(name string) []flags.Option {
 		flags.WithStringFlag("ssh-key-password", "", "", "Password for the SSH private key used to clone the target ref for affected detection."),
 		flags.WithBoolFlag("clone-target-ref", "", false, "Clone the target ref instead of checking it out in the current repository for affected detection."),
 		flags.WithStringSliceFlag("tags", "", nil, "Filter by tags (comma-separated, matches any): --tags=production,tier-1"),
-		flags.WithStringFlag("labels", "", "", "Filter by labels (comma-separated key=value or key:value pairs, matches all): --labels=cost-center=platform,compliance=sox"),
+		flags.WithStringArrayFlag(flagLabels, "", nil, "Filter by labels (comma-separated key=value or key:value pairs within an occurrence, and/or repeated, matches all): --labels=cost-center=platform,compliance=sox or --labels cost-center=platform --labels compliance=sox"),
+	}
+	if name == helmValuesName {
+		// Values produces one pipeable YAML document, so unlike lifecycle
+		// operations it intentionally accepts one component at a time.
+		options = []flags.Option{flags.WithStackFlag()}
+	}
+	if name != helmValuesName {
+		options = append([]flags.Option{flags.WithStringFlag("namespace", "n", "", "Override the component's target Kubernetes namespace.")}, options...)
 	}
 
 	if name == "template" {
@@ -148,11 +202,51 @@ func operationFlagOptions(name string) []flags.Option {
 			flags.WithBoolFlag("split", "", false, "Write one rendered manifest file per object. Requires --output-dir."),
 		)
 	}
+	if operationSupportsValueOverrides(name) {
+		options = append(
+			options,
+			flags.WithStringArrayFlag(helmValuesName, "f", nil, "Specify values in a YAML file or URL (can specify multiple)."),
+			flags.WithStringArrayFlag("set", "", nil, "Set values on the command line (can specify multiple)."),
+			flags.WithStringArrayFlag("set-string", "", nil, "Set STRING values on the command line (can specify multiple)."),
+			flags.WithStringArrayFlag("set-file", "", nil, "Set values from files on the command line (can specify multiple)."),
+			flags.WithStringArrayFlag("set-json", "", nil, "Set JSON values on the command line (can specify multiple)."),
+			flags.WithStringArrayFlag("set-literal", "", nil, "Set literal STRING values on the command line (can specify multiple)."),
+		)
+	}
+	if name != "delete" && name != helmValuesName {
+		options = append(
+			options,
+			flags.WithBoolFlag("dependency-update", "", false, "Update missing chart dependencies before rendering or applying."),
+			flags.WithStringFlag(flagKubeVersion, "", "", "Kubernetes version for .Capabilities.KubeVersion in client-side renders (template, diff, external targets)."),
+			flags.WithStringSliceFlag(flagAPIVersions, "", nil, "Kubernetes API versions for .Capabilities.APIVersions in client-side renders (comma-separated or repeated)."),
+		)
+	}
 
 	if name == "apply" || name == "deploy" {
 		options = append(
 			options,
 			flags.WithStringFlag("target", "", "", "Provision target to deliver to (e.g. a git deployment repository). Defaults to provision.default, otherwise the cluster."),
+			flags.WithStringFlag("on-failure", "", "", "Failure action for the selected operation: uninstall or keep for install; rollback or keep for upgrade."),
+			flags.WithBoolFlag("cleanup-on-failure", "", false, "Remove resources newly created during a failed upgrade."),
+			flags.WithStringFlag(flagWait, "", "", "Wait strategy: watcher, hookOnly, or legacy. A bare --wait selects watcher; deprecated true/false map to watcher/hookOnly."),
+			flags.WithNoOptDefVal(flagWait, "watcher"),
+			flags.WithBoolFlag("wait-for-jobs", "", false, "Wait for Jobs in the release manifest."),
+			flags.WithStringFlag("timeout", "", "", "Helm release-operation timeout (for example, 10m)."),
+			flags.WithIntFlag("history-max", "", cfg.HelmDefaultMaxHistory, "Maximum release revisions to retain; 0 means unlimited."),
+			flags.WithBoolFlag("no-hooks", "", false, "Disable Helm chart hooks."),
+			flags.WithBoolFlag("skip-crds", "", false, "Do not install chart CRDs on first install."),
+			flags.WithStringFlag("server-side-apply", "", "", "Apply method: auto, true, or false. A bare --server-side-apply selects true. Omit to use the Helm default."),
+			flags.WithNoOptDefVal("server-side-apply", valueTrue),
+			flags.WithBoolFlag("force-conflicts", "", false, "Resolve server-side apply field-ownership conflicts by overwriting the contested fields and becoming their sole manager (opt-in)."),
+		)
+	}
+	if name == "delete" {
+		options = append(
+			options,
+			flags.WithStringFlag(flagWait, "", "", "Wait strategy: watcher, hookOnly, or legacy. A bare --wait selects watcher; deprecated true/false map to watcher/hookOnly."),
+			flags.WithNoOptDefVal(flagWait, "watcher"),
+			flags.WithStringFlag("timeout", "", "", "Helm uninstall timeout (for example, 10m)."),
+			flags.WithBoolFlag("no-hooks", "", false, "Disable Helm chart hooks."),
 		)
 	}
 
@@ -168,6 +262,15 @@ func operationFlagOptions(name string) []flags.Option {
 	return options
 }
 
+func operationSupportsValueOverrides(name string) bool {
+	switch name {
+	case "template", "diff", "plan", helmValuesName, "apply", "deploy":
+		return true
+	default:
+		return false
+	}
+}
+
 func validateOperationArgs(cmd *cobra.Command, args []string) error {
 	all, _ := cmd.Flags().GetBool(flagAll)
 	affected, _ := cmd.Flags().GetBool(flagAffected)
@@ -176,11 +279,11 @@ func validateOperationArgs(cmd *cobra.Command, args []string) error {
 	}
 
 	tagsFlag, _ := cmd.Flags().GetStringSlice("tags")
-	labelsFlag, _ := cmd.Flags().GetString("labels")
+	labelsFlag, _ := cmd.Flags().GetStringArray(flagLabels)
 	if _, err := tags.ParseLabelsFlag(labelsFlag); err != nil {
 		return err
 	}
-	hasTagsOrLabels := len(tagsFlag) > 0 || labelsFlag != ""
+	hasTagsOrLabels := len(tagsFlag) > 0 || len(labelsFlag) > 0
 
 	if all || affected || hasTagsOrLabels {
 		return validateSelectionFlags(cmd, args)
@@ -195,8 +298,8 @@ func hasSelectionFlags(cmd *cobra.Command) bool {
 	all, _ := cmd.Flags().GetBool(flagAll)
 	affected, _ := cmd.Flags().GetBool(flagAffected)
 	tagsFlag, _ := cmd.Flags().GetStringSlice("tags")
-	labelsFlag, _ := cmd.Flags().GetString("labels")
-	return all || affected || len(tagsFlag) > 0 || labelsFlag != ""
+	labelsFlag, _ := cmd.Flags().GetStringArray(flagLabels)
+	return all || affected || len(tagsFlag) > 0 || len(labelsFlag) > 0
 }
 
 // componentArgCompletion returns names for native Helm components, optionally
@@ -241,6 +344,7 @@ func runOperation(cmd *cobra.Command, subCommand string, args []string) error {
 	provider := component.MustGetProvider(cfg.HelmComponentType)
 
 	return provider.Execute(&component.ExecutionContext{
+		Context:             cmd.Context(),
 		ComponentType:       cfg.HelmComponentType,
 		Component:           info.ComponentFromArg,
 		Stack:               info.Stack,
@@ -278,7 +382,75 @@ func getOperationFlags(cmd *cobra.Command) map[string]any {
 	if splitFlag := cmd.Flag("split"); splitFlag != nil {
 		result["split"] = splitFlag.Value.String() == valueTrue
 	}
+	if flag := cmd.Flag("namespace"); flag != nil && flag.Changed {
+		result["namespace"] = flag.Value.String()
+	}
+	if flag := cmd.Flag("dependency-update"); flag != nil && flag.Changed {
+		result[cfg.HelmDependencyUpdateSectionName] = flag.Value.String() == valueTrue
+	}
+	for _, name := range helmValueOverrideFlags {
+		if flag := cmd.Flag(name); flag != nil && flag.Changed {
+			if values, err := cmd.Flags().GetStringArray(name); err == nil {
+				result[name] = values
+			}
+		}
+	}
+	addLifecycleOperationFlags(cmd, result)
+	addCapabilityFlags(cmd, result)
 	return result
+}
+
+// addCapabilityFlags forwards explicitly set --kube-version and --api-versions.
+func addCapabilityFlags(cmd *cobra.Command, result map[string]any) {
+	if flag := cmd.Flag(flagKubeVersion); flag != nil && flag.Changed {
+		result[cfg.HelmKubeVersionSectionName] = flag.Value.String()
+	}
+	if flag := cmd.Flag(flagAPIVersions); flag != nil && flag.Changed {
+		if values, err := cmd.Flags().GetStringSlice(flagAPIVersions); err == nil {
+			result[cfg.HelmAPIVersionsSectionName] = values
+		}
+	}
+}
+
+func addLifecycleOperationFlags(cmd *cobra.Command, result map[string]any) {
+	boolFlags := map[string]string{
+		"wait-for-jobs":      cfg.HelmWaitJobsSectionName,
+		"cleanup-on-failure": cfg.HelmCleanupOnFailureSectionName,
+		"force-conflicts":    cfg.HelmForceConflictsSectionName,
+	}
+	if flag := cmd.Flag("on-failure"); flag != nil && flag.Changed {
+		result[cfg.HelmOnFailureSectionName] = flag.Value.String()
+	}
+	for flagName, fieldName := range boolFlags {
+		if flag := cmd.Flag(flagName); flag != nil && flag.Changed {
+			result[fieldName] = flag.Value.String() == valueTrue
+		}
+	}
+	if flag := cmd.Flag("no-hooks"); flag != nil && flag.Changed {
+		result[cfg.HelmChartHooksSectionName] = flag.Value.String() != valueTrue
+	}
+	if flag := cmd.Flag("skip-crds"); flag != nil && flag.Changed {
+		if flag.Value.String() == valueTrue {
+			result[cfg.HelmCRDsSectionName] = "skip"
+		} else {
+			result[cfg.HelmCRDsSectionName] = "create"
+		}
+	}
+	stringFlags := map[string]string{
+		flagWait:            cfg.HelmWaitStrategySectionName,
+		"timeout":           cfg.HelmTimeoutSectionName,
+		"server-side-apply": cfg.HelmServerSideApplySectionName,
+	}
+	for flagName, fieldName := range stringFlags {
+		if flag := cmd.Flag(flagName); flag != nil && flag.Changed {
+			result[fieldName] = flag.Value.String()
+		}
+	}
+	if flag := cmd.Flag("history-max"); flag != nil && flag.Changed {
+		if value, err := strconv.Atoi(flag.Value.String()); err == nil {
+			result[cfg.HelmHistoryMaxSectionName] = value
+		}
+	}
 }
 
 func buildConfigAndStacksInfo(cmd *cobra.Command) schema.ConfigAndStacksInfo {
@@ -310,9 +482,9 @@ func buildConfigAndStacksInfo(cmd *cobra.Command) schema.ConfigAndStacksInfo {
 	if tagsSlice, err := cmd.Flags().GetStringSlice("tags"); err == nil {
 		info.Tags = tags.ParseTagsFlag(strings.Join(tagsSlice, ","))
 	}
-	if labelsFlag := cmd.Flag("labels"); labelsFlag != nil {
+	if labelsSlice, err := cmd.Flags().GetStringArray(flagLabels); err == nil {
 		// Error ignored: validateOperationArgs already rejected malformed --labels before RunE.
-		info.Labels, _ = tags.ParseLabelsFlag(labelsFlag.Value.String())
+		info.Labels, _ = tags.ParseLabelsFlag(labelsSlice)
 	}
 
 	return info

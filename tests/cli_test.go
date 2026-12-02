@@ -13,16 +13,19 @@ import (
 	"path/filepath" // For resolving absolute paths
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/creack/pty"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/hexops/gotextdiff"
 	"github.com/hexops/gotextdiff/myers"
 	"github.com/hexops/gotextdiff/span"
@@ -30,6 +33,7 @@ import (
 	"github.com/otiai10/copy"
 	"github.com/sergi/go-diff/diffmatchpatch"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/term"
 
@@ -37,10 +41,15 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	atmosansi "github.com/cloudposse/atmos/pkg/ansi"
 	"github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/github"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 	"github.com/cloudposse/atmos/tests/testhelpers"
+	"github.com/cloudposse/atmos/tests/testhelpers/gitconfigenv"
+	"github.com/cloudposse/atmos/tests/testhelpers/gitmirror"
+	"github.com/cloudposse/atmos/tests/testhelpers/httpmock"
 )
 
 // Command-line flag for regenerating snapshots.
@@ -53,7 +62,12 @@ var (
 	atmosRunner         *testhelpers.AtmosRunner // Global runner for executing Atmos with coverage support (lazy initialized)
 	atmosRunnerOnce     sync.Once
 	atmosRunnerErr      error
-	coverDir            string // GOCOVERDIR environment variable value.
+	coverDir            string            // GOCOVERDIR environment variable value.
+	gitMirrorRoot       string            // Root of the local git mirror built in TestMain (see gitmirror).
+	gitMirrorServer     *gitmirror.Server // HTTP server serving the mirror over git's smart-HTTP protocol (see gitmirror.Serve).
+	gitMirrorConfigPath string            // Temp file holding the GIT_CONFIG_GLOBAL insteadOf rules for the mirror (see gitmirror.WriteGitConfig).
+	gitMirrorTokens     []string          // Every token already registered with gitMirrorServer and covered by gitMirrorConfigPath (see TestMain); runCLICommandTest diffs a test case's effective tokens against this to detect a fixture-defined token the process-wide config doesn't cover.
+	githubMockClose     func()            // Closes the process-wide httpmock GitHub facade built in TestMain.
 	sandboxRegistry     = make(map[string]*testhelpers.SandboxEnvironment)
 	sandboxMutex        sync.RWMutex
 )
@@ -152,6 +166,8 @@ func cleanupSandboxes() {
 	}
 }
 
+// UnmarshalYAML accepts a plain pattern, a `!not`-tagged pattern, or the `{not: pattern}` map
+// form that tests/test-cases/schema.json documents; the last two negate the match.
 func (m *MatchPattern) UnmarshalYAML(value *yaml.Node) error {
 	switch value.Tag {
 	case "!!str": // Regular string
@@ -159,6 +175,16 @@ func (m *MatchPattern) UnmarshalYAML(value *yaml.Node) error {
 		m.Negate = false
 	case "!not": // Negated pattern
 		m.Pattern = value.Value
+		m.Negate = true
+	case "!!map": // Negated pattern in the schema's map form: {not: pattern}
+		if len(value.Content) != 2 || value.Content[0].Value != "not" {
+			return fmt.Errorf("unsupported pattern map at line %d: expected a single `not` key", value.Line)
+		}
+		pattern := value.Content[1]
+		if pattern.Tag != "!!str" {
+			return fmt.Errorf("unsupported pattern map at line %d: `not` must be a string, got %s", value.Line, pattern.Tag)
+		}
+		m.Pattern = pattern.Value
 		m.Negate = true
 	default:
 		return fmt.Errorf("unsupported tag %q", value.Tag)
@@ -235,9 +261,24 @@ func loadTestSuite(filePath string) (*TestSuite, error) {
 			// Set TTY-specific environment variables
 			testCase.Env["TERM"] = "xterm-256color" // Simulates terminal support
 		}
+
+		// Expand ${VAR}/$VAR references against the current process environment. Test-case
+		// YAML only supports static string values otherwise, so a case that needs a value
+		// TestMain computed at runtime (e.g. ATMOS_TEST_GITHUB_MOCK_URL, the dynamic port of
+		// the process-wide httpmock GitHub facade) can only reference it this way.
+		expandTestCaseEnv(testCase.Env)
 	}
 
 	return &suite, nil
+}
+
+// expandTestCaseEnv expands ${VAR} and $VAR references in every value of env, in place,
+// against the current process environment (os.ExpandEnv). A reference to an unset variable
+// expands to the empty string, matching os.ExpandEnv's own documented behavior.
+func expandTestCaseEnv(env map[string]string) {
+	for key, value := range env {
+		env[key] = os.ExpandEnv(value)
+	}
 }
 
 func init() {
@@ -540,6 +581,20 @@ func sanitizeOutput(output string, opts ...sanitizeOption) (string, error) {
 	anonymousGitHubAccessLogRegex := regexp.MustCompile(`(?m)^.*No GitHub token resolved; using anonymous \(unauthenticated\) GitHub access \(subject to rate limits\)[^\n]*\n?`)
 	result = anonymousGitHubAccessLogRegex.ReplaceAllString(result, "")
 
+	// 16a. Drop the resource-usage summary line settings.metrics.enabled prints locally
+	// ("Completed <component> (<stack>) in ..." after each terraform plan/apply/deploy,
+	// "Total for this invocation in ..." once at the end of the whole invocation). Wall
+	// time, CPU time, and peak memory are inherently non-deterministic across
+	// runs/runners, so this line can never be part of a stable golden snapshot — strip
+	// it entirely, matching the whole-line-strip pattern already used above for other
+	// environment-dependent log lines. Anchored to ui.Info's literal "▶ " icon prefix
+	// (pkg/ui/interfaces.go: Info renders "▶ {text}") so this can only match Atmos's own
+	// summary line, never coincidental text in Terraform's own console output — the
+	// middle of the label (component/stack name) is intentionally not matched literally
+	// since internal/exec/terraform_execute_helpers_exec.go embeds it dynamically.
+	resourceMetricsSummaryLogRegex := regexp.MustCompile(`(?m)^▶ (?:Completed|Total).* in \S+ \| CPU: [^\n]*\n?`)
+	result = resourceMetricsSummaryLogRegex.ReplaceAllString(result, "")
+
 	// 16. Apply custom replacements if provided.
 	// These are test-specific patterns that don't need to be part of the global sanitization.
 	// IMPORTANT: This must run LAST so it can override any built-in sanitization results.
@@ -610,7 +665,6 @@ func sanitizeTestName(name string) string {
 	return name
 }
 
-// Drop any lines matched by the ignore patterns so they do not affect the comparison.
 // stripTrailingWhitespace removes trailing whitespace from each line.
 func stripTrailingWhitespace(input string) string {
 	lines := strings.Split(input, "\n")
@@ -653,14 +707,12 @@ func applyIgnorePatterns(input string, patterns []string) string {
 // - This matches real terminal behavior where users see everything in one stream.
 //
 // For tests that need separate stderr/stdout streams, use non-TTY execution instead.
-func simulateTtyCommand(t *testing.T, cmd *exec.Cmd, input string) (string, error) {
+func simulateTtyCommand(cmd *exec.Cmd, input string) (string, error) {
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
-		return "", fmt.Errorf("failed to start TTY: %v", err)
+		return "", fmt.Errorf("failed to start TTY: %w", err)
 	}
 	defer func() { _ = ptmx.Close() }()
-
-	// t.Logf("PTY Fd: %d, IsTerminal: %v", ptmx.Fd(), term.IsTerminal(int(ptmx.Fd())))
 
 	if input != "" {
 		go func() {
@@ -677,19 +729,19 @@ func simulateTtyCommand(t *testing.T, cmd *exec.Cmd, input string) (string, erro
 		done <- ptyError(err) // Wrap the error handling
 	}()
 
-	err = cmd.Wait()
-	if err != nil {
-		logger.Info("Command execution error", "err", err)
+	waitErr := cmd.Wait()
+	if waitErr != nil {
+		logger.Info("Command execution error", "err", waitErr)
 	}
 
 	if readErr := <-done; readErr != nil {
-		return "", fmt.Errorf("failed to read PTY output: %v", readErr)
+		return "", fmt.Errorf("failed to read PTY output: %w", readErr)
 	}
 
 	output := buffer.String()
-	// t.Logf("Captured Output:\n%s", output)
 
-	return output, nil
+	// Return the wait error so exit codes can be captured.
+	return output, waitErr
 }
 
 // Linux kernel return EIO when attempting to read from a master pseudo
@@ -697,7 +749,8 @@ func simulateTtyCommand(t *testing.T, cmd *exec.Cmd, input string) (string, erro
 // See https://github.com/creack/pty/issues/21
 // See https://github.com/owenthereal/upterm/pull/11
 func ptyError(err error) error {
-	if pathErr, ok := err.(*os.PathError); !ok || pathErr.Err != syscall.EIO {
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || !errors.Is(pathErr.Err, syscall.EIO) {
 		return err
 	}
 	return nil
@@ -709,7 +762,7 @@ func loadTestSuites(testCasesDir string) (*TestSuite, error) {
 
 	entries, err := os.ReadDir(testCasesDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read test-cases directory: %v", err)
+		return nil, fmt.Errorf("failed to read test-cases directory: %w", err)
 	}
 
 	for _, entry := range entries {
@@ -717,7 +770,7 @@ func loadTestSuites(testCasesDir string) (*TestSuite, error) {
 			filePath := filepath.Join(testCasesDir, entry.Name())
 			suite, err := loadTestSuite(filePath)
 			if err != nil {
-				return nil, fmt.Errorf("failed to load %s: %v", filePath, err)
+				return nil, fmt.Errorf("failed to load %s: %w", filePath, err)
 			}
 			mergedSuite.Tests = append(mergedSuite.Tests, suite.Tests...)
 		}
@@ -744,6 +797,9 @@ func validateAtmosBinary(repoRoot string) (string, string) {
 
 // Entry point for tests to parse flags and handle setup/teardown.
 func TestMain(m *testing.M) {
+	if runJITEngineHelper() {
+		os.Exit(0)
+	}
 	// Parse flags first to get -v status
 	flag.Parse()
 
@@ -817,7 +873,124 @@ func TestMain(m *testing.M) {
 	// instead of depending on host-installed binaries. Only missing tools are
 	// installed; best-effort, so failures leave per-test preconditions to skip
 	// the affected tests.
-	testhelpers.ProvisionToolchain(logger, testhelpers.DefaultTools)
+	testhelpers.ProvisionToolchain(logger, testhelpers.DefaultTools())
+
+	// Build a local git mirror of examples/ and serve it over git's real smart-HTTP protocol (the
+	// same transport a real git host uses), redirecting github.com/cloudposse/atmos.git fetches to
+	// it via a GIT_CONFIG_GLOBAL insteadOf file, so the acceptance suite never depends on live
+	// GitHub connectivity for the vendor/import fixtures that reference
+	// github.com/cloudposse/atmos.git//examples/... (tests/test-cases/vendor-test.yaml,
+	// demo-globs.yaml, demo-vendoring.yaml) -- while atmos itself stays unaware of the mirror and
+	// runs the exact same token-injection/GIT_CONFIG-detection code path it would against a real
+	// host (see pkg/downloader/custom_git_detector.go). Unconditional -- not gated behind
+	// ATMOS_TEST_OFFLINE or any other flag -- otherwise PR shards keep hitting GitHub.
+	var mirrorErr error
+	gitMirrorRoot, mirrorErr = os.MkdirTemp("", "atmos-git-mirror-*") //nolint:lintroller // no *testing.T in TestMain; cleaned up below.
+	if mirrorErr != nil {
+		logger.Fatal("failed to create git mirror temp dir", mirrorErr)
+	}
+	if mirrorErr = gitmirror.Build(gitMirrorRoot); mirrorErr != nil {
+		logger.Fatal("failed to build local git mirror", mirrorErr)
+	}
+
+	// AllowAnonymous: cloudposse/atmos is public on real GitHub, so an anonymous HTTPS clone of it
+	// succeeds there with no credentials at all. Some fixtures rely on exactly that -- a source
+	// already spelled with an explicit forced getter, e.g. "git::https://github.com/...", never
+	// reaches CustomGitDetector.Detect (go-getter only calls registered Detectors when a source has
+	// no forced-getter prefix), so atmos never gets a chance to inject a token for it regardless of
+	// what credentials are available. Rejecting anonymous requests here would fail those fixtures
+	// in a way a real clone of this public repository never would.
+	gitMirrorServer, mirrorErr = gitmirror.Serve(gitMirrorRoot, gitmirror.AllowAnonymous())
+	if mirrorErr != nil {
+		logger.Fatal("failed to start local git mirror server", mirrorErr)
+	}
+
+	// Register every token atmos could actually inject, so the harness never manufactures a
+	// credential of its own: any ambient GITHUB_TOKEN/ATMOS_GITHUB_TOKEN/ATMOS_PRO_GITHUB_TOKEN
+	// (a real developer/CI token also authenticates against the mirror -- needed for
+	// atmos_vendor_pull, which mixes a git mirror source with a live ghcr.io OCI source and keeps
+	// its github_token precondition), plus the `gh auth token` value -- mirroring
+	// pkg/downloader/custom_git_detector.go's resolveToken fallback order exactly, so atmos runs
+	// its real production code path against the mirror instead of an injected value it would
+	// never actually choose. With no ambient token and no authenticated `gh` CLI, atmos injects
+	// nothing and git matches the anonymous rule instead, which the mirror accepts (see
+	// AllowAnonymous() above) -- the same "no credentials" path an anonymous clone of this public
+	// repo takes in production.
+	for _, envVar := range []string{"GITHUB_TOKEN", "ATMOS_GITHUB_TOKEN", "ATMOS_PRO_GITHUB_TOKEN"} {
+		if token := os.Getenv(envVar); token != "" {
+			gitMirrorTokens = append(gitMirrorTokens, token)
+		}
+	}
+	if token := github.GetGitHubTokenFromCLI(); token != "" {
+		gitMirrorTokens = append(gitMirrorTokens, token)
+	}
+	for _, token := range gitMirrorTokens {
+		gitMirrorServer.RegisterToken(token)
+		// Mask the same base64("x-access-token:"+token) byte sequence a git-over-HTTP request via
+		// the CustomGitDetector-injected URL carries as a Basic-Auth header -- a different byte
+		// sequence than plain GITHUB_TOKEN or base64(GITHUB_TOKEN), which pkg/io's masker already
+		// auto-registers (mirrors the extraheader registration in runCLICommandTest for the same
+		// reasoning).
+		iolib.RegisterSecret("x-access-token:" + token)
+	}
+
+	gitConfigFile, mirrorErr := os.CreateTemp("", "atmos-git-mirror-gitconfig-*")
+	if mirrorErr != nil {
+		logger.Fatal("failed to create git mirror gitconfig temp file", mirrorErr)
+	}
+	gitMirrorConfigPath = gitConfigFile.Name()
+	gitConfigFile.Close()
+	if mirrorErr = gitmirror.WriteGitConfig(gitMirrorConfigPath, gitMirrorServer.URL(), gitMirrorTokens); mirrorErr != nil {
+		logger.Fatal("failed to write git mirror gitconfig", mirrorErr)
+	}
+	// GIT_CONFIG_GLOBAL replaces git's normal global config lookup (~/.gitconfig or
+	// $XDG_CONFIG_HOME/git/config) outright, so this also isolates every git invocation in the
+	// suite from the developer's real global gitconfig -- the same reason runCLICommandTest points
+	// HOME at a temp dir per test.
+	os.Setenv("GIT_CONFIG_GLOBAL", gitMirrorConfigPath) //nolint:lintroller // Set before m.Run(); no *testing.T available in TestMain; must persist process-wide for every subtest.
+	logger.Info("serving local git mirror for cloudposse/atmos", "url", gitMirrorServer.URL())
+
+	// Start one process-wide httpmock GitHub facade and export its URL as
+	// ATMOS_TEST_GITHUB_MOCK_URL, so individual test-cases can opt in to routing GitHub/
+	// toolchain/aqua-registry traffic at it (e.g. tests/test-cases/atmos-include-yaml-function.yaml
+	// sets env: {GITHUB_SERVER_URL: "${ATMOS_TEST_GITHUB_MOCK_URL}", ...}, expanded by
+	// expandTestCaseEnv). Deliberately NOT the five GITHUB_SERVER_URL/GITHUB_API_URL/
+	// ATMOS_TOOLCHAIN_* routing vars themselves: those stay opt-in per test case so
+	// testhelpers.ProvisionToolchain's real toolchain bootstrap above and the live_github
+	// canaries are unaffected.
+	var githubMock *httpmock.GitHubMockServer
+	githubMock, githubMockClose = httpmock.NewGitHubMockServerStandalone()
+	os.Setenv("ATMOS_TEST_GITHUB_MOCK_URL", githubMock.URL()) //nolint:lintroller // Set before m.Run(); no *testing.T available in TestMain; must persist process-wide for every subtest.
+
+	// Serve checked-in remote inputs over HTTP so include and docs tests exercise downloads
+	// without depending on GitHub availability or the CI token's remaining rate limit.
+	for _, fixturePath := range []string{
+		"tests/fixtures/scenarios/stack-templates-2/stacks/deploy/nonprod.yaml",
+		"README.yaml",
+	} {
+		content, readErr := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(fixturePath)))
+		if readErr != nil {
+			logger.Error("failed to read raw-fetch fixture", "path", fixturePath, "error", readErr)
+			githubMockClose()
+			errUtils.Exit(1)
+		}
+		githubMock.RegisterRawFile("cloudposse", "atmos", "main", fixturePath, string(content))
+	}
+
+	// Keep toolchain info snapshots independent of upstream releases and API quotas.
+	// Register each release once, alongside its Aqua metadata, to avoid duplicate rows.
+	for _, tool := range []struct{ owner, repo, tag, prefix string }{
+		{"replicatedhq", "replicated", "v0.124.1", "v"},
+		{"junegunn", "fzf", "v0.67.0", "v"},
+		{"jqlang", "jq", "jq-1.8.1", "jq-"},
+	} {
+		githubMock.RegisterAquaTool(&httpmock.AquaTool{
+			Owner: tool.owner, Repo: tool.repo, VersionPrefix: tool.prefix,
+		})
+		githubMock.RegisterRelease(tool.owner, tool.repo, httpmock.ReleaseSpec{
+			TagName: tool.tag,
+		})
+	}
 
 	// Auto-start the Floci cloud emulators for the opt-in Floci E2E tests. This is a
 	// no-op unless ATMOS_TEST_FLOCI=true and the FLOCI_* endpoint env vars are unset,
@@ -845,23 +1018,71 @@ func TestMain(m *testing.M) {
 		atmosRunner.Cleanup()
 	}
 
+	// Clean up the local git mirror server and its temp files. Log a debug-level summary of how
+	// many requests authenticated first -- run with ATMOS_TEST_DEBUG=1 to inspect which git
+	// operations against the mirror carried real Basic-Auth credentials, without adding a
+	// permanent per-test assertion that would couple this package to one specific test case's
+	// git traffic. Because the server AllowAnonymous()es (see above), most requests here
+	// legitimately show authenticated="": git's HTTP client never sends URL-embedded credentials
+	// unless challenged with a 401, and an anonymous request to this public repo mirror always
+	// succeeds immediately -- exactly as a real anonymous clone of the public cloudposse/atmos
+	// repo would. The gitmirror package's own TestServer_CloneWithToken (AllowAnonymous off)
+	// is the test that proves the authentication mechanism itself works end-to-end.
+	if gitMirrorServer != nil {
+		requests := gitMirrorServer.Requests()
+		authenticated := 0
+		users := map[string]struct{}{}
+		for _, req := range requests {
+			if req.User != "" {
+				authenticated++
+				users[req.User] = struct{}{}
+			}
+		}
+		usernames := make([]string, 0, len(users))
+		for user := range users {
+			usernames = append(usernames, user)
+		}
+		logger.Debug("git mirror request summary", "total", len(requests), "authenticated", authenticated, "authenticated_as", usernames)
+		for i, req := range requests {
+			logger.Debug("git mirror request", "i", i, "method", req.Method, "path", req.Path, "user", req.User)
+		}
+		gitMirrorServer.Close()
+	}
+	if gitMirrorConfigPath != "" {
+		os.Remove(gitMirrorConfigPath)
+	}
+	if gitMirrorRoot != "" {
+		os.RemoveAll(gitMirrorRoot)
+	}
+
+	// Close the process-wide httpmock GitHub facade.
+	if githubMockClose != nil {
+		githubMockClose()
+	}
+
 	errUtils.Exit(exitCode)
 }
 
 // checkPreconditions checks if all required preconditions for a test are met.
-// If any precondition is not met, the test is skipped with an appropriate message.
+// Invalid combinations fail before checks run; unmet preconditions skip the test.
 func checkPreconditions(t *testing.T, preconditions []string) {
 	t.Helper()
 
+	if err := validateLiveGitHubPreconditions(preconditions); err != nil {
+		t.Fatal(err)
+	}
+
 	// Map of precondition names to their check functions
 	preconditionChecks := map[string]func(*testing.T){
-		"github_token":      RequireOCIAuthentication,
-		"aws_credentials":   RequireAWSCredentials,
-		"terraform":         RequireTerraform,
-		"tofu":              RequireTofu,
-		"terraform_or_tofu": RequireTerraformOrTofu,
-		"packer":            RequirePacker,
-		"helmfile":          RequireHelmfile,
+		"github_token":              RequireOCIAuthentication,
+		"aws_credentials":           RequireAWSCredentials,
+		"terraform":                 RequireTerraform,
+		"tofu":                      RequireTofu,
+		"terraform_or_tofu":         RequireTerraformOrTofu,
+		"packer":                    RequirePacker,
+		"helmfile":                  RequireHelmfile,
+		"live_github":               func(t *testing.T) { RequireLiveGitHub(t) },
+		"live_github_authenticated": func(t *testing.T) { RequireLiveGitHubAuthenticated(t) },
 	}
 
 	// Check each precondition
@@ -872,6 +1093,87 @@ func checkPreconditions(t *testing.T, preconditions []string) {
 		}
 		checkFunc(t)
 	}
+}
+
+// validateLiveGitHubPreconditions rejects contradictory authentication modes before network checks.
+func validateLiveGitHubPreconditions(preconditions []string) error {
+	if hasPrecondition(preconditions, "live_github") && hasPrecondition(preconditions, "live_github_authenticated") {
+		return errors.New(`preconditions "live_github" and "live_github_authenticated" are mutually exclusive`)
+	}
+	return nil
+}
+
+// hasPrecondition reports whether name is present in preconditions.
+func hasPrecondition(preconditions []string, name string) bool {
+	for _, p := range preconditions {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+// scrubGitHubAuth defeats every source of GitHub authentication for a genuinely unauthenticated
+// live-GitHub canary (the "live_github" precondition, as opposed to "live_github_authenticated",
+// which keeps its token): it blanks the token environment variables atmos's git/HTTP clients
+// read, and points GH_CONFIG_DIR at an empty temp directory so the `gh auth token` CLI fallback
+// (pkg/downloader/custom_git_detector.go resolveToken) can't silently supply one either. Removing
+// the mirror's insteadOf rules from GIT_CONFIG_* happens separately, in runCLICommandTest's
+// GIT_CONFIG_COUNT block, since "live_github_authenticated" needs that too but must not call this
+// function (it keeps its token).
+func scrubGitHubAuth(t *testing.T, tc *TestCase) {
+	t.Helper()
+
+	if tc.Env == nil {
+		tc.Env = make(map[string]string)
+	}
+	for _, key := range []string{"GITHUB_TOKEN", "ATMOS_GITHUB_TOKEN", "ATMOS_PRO_GITHUB_TOKEN", "GH_TOKEN"} {
+		tc.Env[key] = ""
+	}
+	tc.Env["GH_CONFIG_DIR"] = t.TempDir()
+}
+
+// homeFilesToCopy returns the dotfiles runCLICommandTest copies from the real HOME into a test
+// case's isolated temp HOME. An unauthenticated "live_github" case never copies .netrc: git's HTTP
+// transport (libcurl) reads $HOME/.netrc when present, which would silently authenticate an
+// otherwise-unauthenticated case if the host machine or CI runner has one configured (e.g. via
+// `gh auth login`). .gitconfig/.ssh are still copied for that case -- GIT_CONFIG_GLOBAL is already
+// pointed at an empty file for live-GitHub cases (see runCLICommandTest), so the effective global
+// gitconfig is unaffected either way.
+func homeFilesToCopy(liveGitHub bool) []string {
+	if liveGitHub {
+		return []string{".gitconfig", ".ssh"}
+	}
+	return []string{".gitconfig", ".ssh", ".netrc"} // Expand list if needed.
+}
+
+// requireNetrcFreeHome skips unauthenticated canaries when HOME cannot be isolated safely.
+func requireNetrcFreeHome(t *testing.T, homeDir string) {
+	t.Helper()
+
+	if homeDir == "" {
+		t.Skip("live_github requires a known HOME without .netrc")
+	}
+	_, err := os.Lstat(filepath.Join(homeDir, ".netrc"))
+	if err == nil {
+		t.Skip("live_github requires an isolated HOME when the runner has a .netrc")
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cannot verify live_github HOME has no .netrc: %v", err)
+	}
+}
+
+// emptyGitConfigFile creates an empty gitconfig in a per-test temp dir and returns its path, for
+// use as GIT_CONFIG_GLOBAL when a test must run git WITHOUT the mirror rewrite rules TestMain
+// exports process-wide (see the live_github preconditions and tests/live_github_canary_test.go).
+func emptyGitConfigFile(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("failed to create empty gitconfig %s: %v", path, err)
+	}
+	return path
 }
 
 // prepareAtmosCommand prepares an atmos command with coverage support if enabled.
@@ -901,7 +1203,55 @@ func ensureAtmosRunner(t *testing.T) {
 	}
 }
 
-func runCLICommandTest(t *testing.T, tc TestCase) {
+// ensureGitMirrorCoversFixtureTokens extends the process-wide git mirror config (see
+// gitMirrorConfigPath, written once in TestMain) with a test-scoped one when tc's effective
+// GitHub tokens (see effectiveGitHubTokens) include one the mirror doesn't already have an
+// insteadOf rule for -- typically a fixture that sets GITHUB_TOKEN/ATMOS_GITHUB_TOKEN/
+// ATMOS_PRO_GITHUB_TOKEN in its own tc.Env to a literal test string rather than the ambient
+// process's real token. Registers the new token(s) with gitMirrorServer, writes a fresh mirror
+// config covering every effective token for this test, and points tc.Env["GIT_CONFIG_GLOBAL"] at
+// it -- leaving the TestMain-wide file (and every other, unaffected test case) untouched.
+func ensureGitMirrorCoversFixtureTokens(t *testing.T, tc *TestCase) {
+	t.Helper()
+
+	effectiveTokens := effectiveGitHubTokens(tc.Env, os.Getenv)
+
+	known := make(map[string]struct{}, len(gitMirrorTokens))
+	for _, tok := range gitMirrorTokens {
+		known[tok] = struct{}{}
+	}
+
+	var hasNewToken bool
+	for _, tok := range effectiveTokens {
+		if _, ok := known[tok]; !ok {
+			hasNewToken = true
+			break
+		}
+	}
+	if !hasNewToken {
+		return
+	}
+
+	for _, tok := range effectiveTokens {
+		if _, ok := known[tok]; ok {
+			continue
+		}
+		gitMirrorServer.RegisterToken(tok)
+		// Mirrors the same base64("x-access-token:"+token) registration TestMain does for every
+		// ambient token it registers, for the same reason: this is a different byte sequence than
+		// plain GITHUB_TOKEN or base64(GITHUB_TOKEN), which pkg/io's masker already auto-registers.
+		iolib.RegisterSecret("x-access-token:" + tok)
+	}
+
+	mirrorConfigPath := filepath.Join(t.TempDir(), "gitconfig")
+	if err := gitmirror.WriteGitConfig(mirrorConfigPath, gitMirrorServer.URL(), effectiveTokens); err != nil {
+		t.Fatalf("failed to write test-scoped git mirror config: %v", err)
+	}
+	tc.Env["GIT_CONFIG_GLOBAL"] = mirrorConfigPath
+}
+
+func runCLICommandTest(t *testing.T, testCase *TestCase) {
+	tc := *testCase // Keep per-run field changes local to this execution.
 	// Skip long tests in short mode
 	if testing.Short() && tc.Short != nil && !*tc.Short {
 		t.Skipf("Skipping long-running test in short mode (use 'go test' without -short to run)")
@@ -909,6 +1259,16 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 
 	// Check preconditions before running the test
 	checkPreconditions(t, tc.Preconditions)
+
+	// A "live_github" test case must reach the real github.com, unauthenticated, instead of the
+	// acceptance suite's local git mirror (TestMain's gitmirror rules) or any ambient GitHub
+	// credential; "live_github_authenticated" keeps the token but still must not be redirected to
+	// the mirror. See scrubGitHubAuth and the GIT_CONFIG_* block below.
+	liveGitHub := hasPrecondition(tc.Preconditions, "live_github")
+	liveGitHubAuthenticated := hasPrecondition(tc.Preconditions, "live_github_authenticated")
+	if liveGitHub {
+		scrubGitHubAuth(t, &tc)
+	}
 
 	// Initialize AtmosRunner early, before any directory changes, so it can build from the git repo
 	if tc.Command == "atmos" {
@@ -919,23 +1279,17 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 	// to prevent any single test from consuming the entire test budget.
 	const defaultTestTimeout = 10 * time.Minute
 
-	var ctx context.Context
-	var cancel context.CancelFunc
-
+	timeout := defaultTestTimeout
 	if tc.Expect.Timeout != "" {
-		// Parse the timeout from the Expectation
-		timeout, err := parseTimeout(tc.Expect.Timeout)
+		parsed, err := parseTimeout(tc.Expect.Timeout)
 		if err != nil {
 			t.Fatalf("Failed to parse timeout for test %s: %v", tc.Name, err)
 		}
-		if timeout > 0 {
-			ctx, cancel = context.WithTimeout(context.Background(), timeout)
-		} else {
-			ctx, cancel = context.WithTimeout(context.Background(), defaultTestTimeout)
+		if parsed > 0 {
+			timeout = parsed
 		}
-	} else {
-		ctx, cancel = context.WithTimeout(context.Background(), defaultTestTimeout)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	// Create a temporary HOME directory for the test case that's clean
@@ -968,6 +1322,22 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 		tc.Env["GIT_TERMINAL_PROMPT"] = "0"
 	}
 
+	// A test case's own tc.Env can define GITHUB_TOKEN/ATMOS_GITHUB_TOKEN/ATMOS_PRO_GITHUB_TOKEN
+	// (e.g. a fixture asserting on the CustomGitDetector code path with a literal test string).
+	// The mirror config TestMain wrote only has insteadOf rules for the ambient process's own
+	// tokens, so atmos injecting a fixture-only token into a GitHub URL would match neither those
+	// rules nor the anonymous rule and silently fall through to a live GitHub clone. Extend the
+	// mirror config for this test only when that gap exists; skip entirely if the test case
+	// already sets its own GIT_CONFIG_GLOBAL (it wants an unmirrored config on purpose).
+	if !envHasKey(tc.Env, "GIT_CONFIG_GLOBAL") {
+		ensureGitMirrorCoversFixtureTokens(t, &tc)
+	}
+	// Whatever proxy the host exports, the loopback mirror must be exempt from it so the
+	// Basic-Auth header on mirrored clones never leaves the machine (see ensureNoProxyForMirror).
+	if gitMirrorServer != nil {
+		ensureNoProxyForMirror(tc.Env, os.Getenv, gitMirrorServer.URL())
+	}
+
 	// Configure git for non-interactive use via GIT_CONFIG_* env vars (Git 2.31+).
 	// macOS ships with credential.helper=osxkeychain in the system-level git config
 	// (/Library/Developer/CommandLineTools/.../gitconfig). This is NOT in ~/.gitconfig,
@@ -976,129 +1346,99 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 	//   - On CI (headless): hangs forever because there's no UI for Keychain
 	//   - Locally on macOS: shows a Keychain popup asking permission
 	// We fix this by disabling credential.helper and injecting GITHUB_TOKEN directly.
-	if _, exists := tc.Env["GIT_CONFIG_COUNT"]; !exists {
+	//
+	// This must APPEND to, not overwrite, any GIT_CONFIG_* entries a test case sets of its own:
+	// git's GIT_CONFIG_COUNT/KEY_n/VALUE_n protocol is positional, so writing our own COUNT=1|2
+	// here would silently discard slots another producer already claimed. (The git mirror's own
+	// insteadOf rules live in a GIT_CONFIG_GLOBAL file set once in TestMain, not in this
+	// per-test env-based protocol -- see gitmirror.WriteGitConfig.)
+	//
+	// Build entries unconditionally: a test case that already set GIT_CONFIG_COUNT in tc.Env
+	// still needs credential.helper disabled and, when applicable, the token header injected --
+	// the merge below preserves whatever is already present instead of overwriting it, so the
+	// case's own entries are preserved (they take precedence over the ambient process
+	// environment via envBase below).
+	entries := []gitconfigenv.GitConfigEntry{
+		// Disable credential helper (prevents osxkeychain hangs/popups).
+		{Key: "credential.helper", Value: ""},
+	}
+	// A "live_github" canary must not have a token injected even if the host/CI environment
+	// happens to export GITHUB_TOKEN: scrubGitHubAuth already blanked it in tc.Env above, but
+	// that only takes effect once t.Setenv runs below -- os.Getenv here still sees the real
+	// ambient value, so the check is skipped outright for this case.
+	if !liveGitHub {
+		// Only the ambient process token goes into the extraheader: it authenticates git's fetches
+		// from LIVE github.com (e.g. OpenTofu/Terraform module sources such as terraform-null-label)
+		// and is real on a developer machine or CI runner. A fixture-defined GITHUB_TOKEN is a fake
+		// (e.g. "test-token-for-ci"); sending it as basic auth makes GitHub answer 401 and git then
+		// fails with "could not read Username". Fixture tokens only matter for atmos's own
+		// x-access-token URL injection, which ensureGitMirrorCoversFixtureTokens above routes to the
+		// local mirror instead.
 		if githubToken := os.Getenv("GITHUB_TOKEN"); githubToken != "" {
-			// Disable credential helper (prevents osxkeychain hangs/popups) and inject token.
-			basicAuth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + githubToken))
-			tc.Env["GIT_CONFIG_COUNT"] = "2"
-			tc.Env["GIT_CONFIG_KEY_0"] = "credential.helper"
-			tc.Env["GIT_CONFIG_VALUE_0"] = ""
-			tc.Env["GIT_CONFIG_KEY_1"] = "http.https://github.com/.extraheader"
-			tc.Env["GIT_CONFIG_VALUE_1"] = "AUTHORIZATION: basic " + basicAuth
-		} else {
-			// No token available — just disable the credential helper to prevent hangs/popups.
-			tc.Env["GIT_CONFIG_COUNT"] = "1"
-			tc.Env["GIT_CONFIG_KEY_0"] = "credential.helper"
-			tc.Env["GIT_CONFIG_VALUE_0"] = ""
+			// Inject token directly instead of relying on a credential helper.
+			gitBasicAuthCredential := "x-access-token:" + githubToken
+			basicAuth := base64.StdEncoding.EncodeToString([]byte(gitBasicAuthCredential))
+			// pkg/io's masker auto-registers plain GITHUB_TOKEN and base64(GITHUB_TOKEN), but
+			// the extraheader value below embeds base64("x-access-token:"+GITHUB_TOKEN) -- a
+			// different byte sequence the prefix changes the encoding of, so it needs its own
+			// registration or redactAndCapDiagOutput can't catch it in captured child output.
+			iolib.RegisterSecret(gitBasicAuthCredential)
+			entries = append(entries, gitconfigenv.GitConfigEntry{
+				Key:   "http.https://github.com/.extraheader",
+				Value: "AUTHORIZATION: basic " + basicAuth,
+			})
 		}
 	}
+	// envBase layers tc.Env's own GIT_CONFIG_* entries (if any) on top of the ambient process
+	// environment, so the merge reads and preserves them instead of only seeing os.Environ().
+	envBase := os.Environ()
+	for key, value := range tc.Env {
+		envBase = append(envBase, key+"="+value)
+	}
+	existingEntries := gitconfigenv.ReadEntries(envBase)
+	if liveGitHub || liveGitHubAuthenticated {
+		// A live-GitHub canary must ignore any url.*.insteadOf redirect rule inherited from the
+		// host/CI environment (e.g. a developer's own git mirror setup) so it always reaches
+		// real, live github.com.
+		existingEntries = gitconfigenv.Without(existingEntries, gitconfigenv.IsInsteadOfEntry)
+	}
+	if liveGitHub || liveGitHubAuthenticated {
+		// A live-GitHub canary must also ignore any inherited GitHub authorization extraheader:
+		// git sends every repeated http.extraHeader value it is given, so an unauthenticated
+		// canary that kept one would silently run authenticated, and an authenticated canary that
+		// kept one alongside the token injected below would send both -- letting an inherited
+		// Authorization header hijack, or collide with, the canary's own credentials.
+		existingEntries = gitconfigenv.Without(existingEntries, gitconfigenv.IsExtraHeaderEntry)
+	}
+	gitconfigenv.AppendEntries(tc.Env, existingEntries, entries...)
 
-	if runtime.GOOS == "darwin" && isCIEnvironment() {
-		// For some reason the empty HOME directory causes issues on macOS in GitHub Actions
-		// Copying over the `.gitconfig` was not enough to fix the issue
-		logger.Info("skipping empty home dir on macOS in CI", "GOOS", runtime.GOOS)
-	} else {
-		// Set environment variables for the test case
-		tc.Env["HOME"] = tempDir
-		tc.Env["XDG_CONFIG_HOME"] = filepath.Join(tempDir, ".config")
-		tc.Env["XDG_DATA_HOME"] = filepath.Join(tempDir, ".local", "share")
-		// Copy some files to the temporary HOME directory
-		originalHome := os.Getenv("HOME")
-		filesToCopy := []string{".gitconfig", ".ssh", ".netrc"} // Expand list if needed
-		for _, file := range filesToCopy {
-			src := filepath.Join(originalHome, file)
-			dest := filepath.Join(tempDir, file)
-
-			if _, err := os.Stat(src); err == nil { // Check if the file/directory exists
-				// t.Logf("Copying %s to %s\n", src, dest)
-				// Skip socket files (e.g., SSH agent sockets) that cannot be copied.
-				copyOpts := copy.Options{
-					Skip: func(info os.FileInfo, src, dest string) (bool, error) {
-						return info.Mode()&os.ModeSocket != 0, nil
-					},
-				}
-				if err := copy.Copy(src, dest, copyOpts); err != nil {
-					t.Fatalf("Failed to copy %s to test folder: %v", src, err)
-				}
-			}
-		}
+	if liveGitHub || liveGitHubAuthenticated {
+		// A live-GitHub canary must reach the real github.com, not the local git mirror. TestMain
+		// delivers the mirror's url.*.insteadOf rules through GIT_CONFIG_GLOBAL
+		// (tests/testhelpers/gitmirror.WriteGitConfig), so point this case's GIT_CONFIG_GLOBAL at an
+		// empty file instead: git then sees no rewrite rules at all, and atmos -- which never reads
+		// that variable -- behaves exactly as it does for any other case.
+		tc.Env["GIT_CONFIG_GLOBAL"] = emptyGitConfigFile(t)
+		// A system-level git config (e.g. /etc/gitconfig) could still carry an insteadOf redirect
+		// or an authenticating extraHeader; disable it too so the canary's isolation contract does
+		// not depend on the host's system config being empty.
+		tc.Env["GIT_CONFIG_NOSYSTEM"] = "true"
+		// GIT_CONFIG_PARAMETERS is git's command-scope channel, read independently of the
+		// GIT_CONFIG_COUNT protocol; blank it so an inherited value cannot restore a filtered
+		// insteadOf rewrite, extraheader, or credential helper for a live case.
+		tc.Env["GIT_CONFIG_PARAMETERS"] = ""
+		// git's trace machinery normally redacts Authorization headers, but that only holds if
+		// GIT_TRACE_REDACT is not explicitly disabled. An inherited GIT_TRACE_REDACT=0 (e.g. from
+		// a developer's shell or a CI runner debugging git) would otherwise let git tracing print
+		// the extraheader injected above -- including the authenticated canary's real token --
+		// straight into captured test output. Force redaction on for both live-GitHub variants so
+		// the canary's isolation contract never depends on the host's ambient trace settings.
+		tc.Env["GIT_TRACE_REDACT"] = "true"
 	}
 
-	// Change to the specified working directory
-	if tc.Workdir != "" {
-		absoluteWorkdir, err := filepath.Abs(tc.Workdir)
-		if err != nil {
-			t.Fatalf("failed to resolve absolute path of workdir %q: %v", tc.Workdir, err)
-		}
-		t.Chdir(absoluteWorkdir)
+	setupTestHome(t, &tc, tempDir, liveGitHub)
 
-		// Setup sandbox environment if enabled
-		var sandboxEnv *testhelpers.SandboxEnvironment
-		switch v := tc.Sandbox.(type) {
-		case bool:
-			if v {
-				// Boolean true = isolated sandbox for this test only
-				logger.Info("Setting up isolated sandbox", "test", tc.Name, "workdir", absoluteWorkdir)
-				sandboxEnv = createIsolatedSandbox(t, absoluteWorkdir)
-				// Clean up immediately after test
-				defer func() {
-					logger.Debug("Cleaning up isolated sandbox", "tempdir", sandboxEnv.TempDir)
-					sandboxEnv.Cleanup()
-				}()
-			}
-		case string:
-			if v != "" {
-				// Named sandbox = shared across related tests
-				logger.Info("Using named sandbox", "test", tc.Name, "name", v, "workdir", absoluteWorkdir)
-				sandboxEnv = getOrCreateNamedSandbox(t, v, absoluteWorkdir)
-				// Cleanup handled by TestMain
-			}
-		}
-
-		// Add sandbox environment variables to override component paths
-		if sandboxEnv != nil {
-			if tc.Env == nil {
-				tc.Env = make(map[string]string)
-			}
-			for k, v := range sandboxEnv.GetEnvironmentVariables() {
-				logger.Debug("Setting sandbox env var", "key", k, "value", v)
-				tc.Env[k] = v
-			}
-		}
-
-		// Clean the directory if enabled
-		if tc.Clean {
-			logger.Info("Cleaning directory", "workdir", tc.Workdir)
-			if err := cleanDirectory(t, absoluteWorkdir); err != nil {
-				t.Fatalf("Failed to clean directory %q: %v", tc.Workdir, err)
-			}
-		}
-
-		// Set ATMOS_CLI_CONFIG_PATH to ensure test isolation.
-		// This forces Atmos to use the workdir's atmos.yaml instead of searching
-		// up the directory tree or using ~/.config/atmos/atmos.yaml.
-		// BUT: Skip this for tests that use --chdir/-C, since they need to test
-		// config loading in the target directory.
-		usesChdirFlag := false
-		for _, arg := range tc.Args {
-			if arg == "--chdir" || arg == "-C" || strings.HasPrefix(arg, "--chdir=") {
-				usesChdirFlag = true
-				break
-			}
-		}
-		if !usesChdirFlag {
-			atmosConfigPath := filepath.Join(absoluteWorkdir, "atmos.yaml")
-			if _, err := os.Stat(atmosConfigPath); err == nil {
-				if tc.Env == nil {
-					tc.Env = make(map[string]string)
-				}
-				tc.Env["ATMOS_CLI_CONFIG_PATH"] = absoluteWorkdir
-				logger.Debug("Setting ATMOS_CLI_CONFIG_PATH for test isolation", "path", absoluteWorkdir)
-			}
-		} else {
-			logger.Debug("Skipping ATMOS_CLI_CONFIG_PATH for --chdir test")
-		}
-	}
+	setupTestWorkdir(t, &tc)
 
 	// Include the system PATH in the test environment
 	tc.Env["PATH"] = os.Getenv("PATH")
@@ -1143,6 +1483,15 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 		// command's documented fallback unless a test explicitly exercises
 		// COLUMNS (for example, the toolchain table tests below).
 		tc.Env["COLUMNS"] = ""
+	}
+
+	// Keep snapshots independent of daily-warning cache state. Test cases can opt
+	// into warn-daily or clear the override to exercise configuration defaults.
+	if _, exists := tc.Env["ATMOS_EXPERIMENTAL"]; !exists {
+		tc.Env["ATMOS_EXPERIMENTAL"] = "warn"
+	}
+	if _, exists := tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"]; !exists {
+		tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"] = ""
 	}
 
 	// Standardize the terraform binary on OpenTofu for the whole suite so the
@@ -1285,79 +1634,36 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 	var stdout, stderr bytes.Buffer
 	var exitCode int
 
+	var commandErr error
 	if tc.Tty {
-		// Run the command in TTY mode
-		ptyOutput, err := simulateTtyCommand(t, cmd, "")
-
-		// Check if the context timeout was exceeded
-		if ctx.Err() == context.DeadlineExceeded {
-			t.Errorf("Reason: Test timed out after %s", tc.Expect.Timeout)
-			t.Errorf("Captured stdout:\n%s", stdout.String())
-			t.Errorf("Captured stderr:\n%s", stderr.String())
-			return
-		}
-
-		if err != nil {
-			// Check if the error is an ExitError
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				// Capture the actual exit code
-				exitCode = exitErr.ExitCode()
-
-				if exitCode < 0 {
-					// Negative exit code indicates interruption by a signal
-					t.Errorf("TTY Command interrupted by signal: %s, Signal: %d, Error: %v", tc.Command, -exitCode, err)
-				}
-			} else {
-				// Handle other types of errors
-				t.Fatalf("Failed to simulate TTY command: %v", err)
-			}
-		}
-		stdout.WriteString(ptyOutput)
+		var output string
+		output, commandErr = simulateTtyCommand(cmd, "")
+		stdout.WriteString(output)
 	} else {
-		// Run the command in non-TTY mode
-
-		// Attach stdout and stderr buffers for non-TTY execution
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
-
-		err := cmd.Run()
-		if ctx.Err() == context.DeadlineExceeded {
-			// Handle the timeout case first
-			t.Errorf("Reason: Test timed out after %s", tc.Expect.Timeout)
-			t.Errorf("Captured stdout:\n%s", stdout.String())
-			t.Errorf("Captured stderr:\n%s", stderr.String())
-			return
+		commandErr = cmd.Run()
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Errorf("Reason: Test timed out after %s", tc.Expect.Timeout)
+		dumpCapturedOutput(t, &stdout, &stderr)
+		return
+	}
+	if commandErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(commandErr, &exitErr) {
+			t.Fatalf("Failed to run command: %v", commandErr)
 		}
-
-		if err != nil {
-			// Handle other command execution errors
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				// Capture the actual exit code
-				exitCode = exitErr.ExitCode()
-
-				if exitCode < 0 {
-					// Negative exit code indicates termination by a signal
-					t.Errorf("Non-TTY Command terminated by signal: %s, Signal: %d, Error: %v", tc.Command, -exitCode, err)
-				}
-			} else {
-				// Handle other non-exec-related errors
-				t.Fatalf("Failed to run command; Error: %v", err)
-			}
-		} else {
-			// Successful command execution
-			exitCode = 0
+		exitCode = exitErr.ExitCode()
+		if exitCode < 0 {
+			t.Errorf("Command interrupted by signal: %s, Error: %v", tc.Command, commandErr)
 		}
 	}
 
 	// Validate outputs
 	if !verifyExitCode(t, tc.Expect.ExitCode, exitCode) {
 		t.Errorf("Description: %s", tc.Description)
-		if stdout.Len() > 0 {
-			t.Errorf("Captured stdout:\n%s", stdout.String())
-		}
-		if stderr.Len() > 0 {
-			t.Errorf("Captured stderr:\n%s", stderr.String())
-		}
+		dumpCapturedOutput(t, &stdout, &stderr)
 	}
 
 	// Validate output based on TTY mode
@@ -1374,6 +1680,7 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 	// Validate file existence
 	if !verifyFileExists(t, tc.Expect.FileExists) {
 		t.Errorf("Description: %s", tc.Description)
+		dumpCapturedOutput(t, &stdout, &stderr)
 	}
 
 	// Validate file not existence
@@ -1387,7 +1694,7 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 	}
 
 	// Validate snapshots
-	if !verifySnapshot(t, tc, stdout.String(), stderr.String(), *regenerateSnapshots) {
+	if !verifySnapshot(t, &tc, stdout.String(), stderr.String(), *regenerateSnapshots) {
 		t.Errorf("Description: %s", tc.Description)
 	}
 }
@@ -1395,7 +1702,7 @@ func runCLICommandTest(t *testing.T, tc TestCase) {
 func removeCacheFile() error {
 	cacheFilePath, err := config.GetCacheFilePath()
 	if err != nil {
-		return nil
+		return err
 	}
 
 	if _, err := os.Stat(cacheFilePath); os.IsNotExist(err) {
@@ -1419,6 +1726,12 @@ func TestCLICommands(t *testing.T) {
 		t.Fatalf("Failed to load test suites: %v", err)
 	}
 
+	shard, shardCount := testShard(t)
+	var workdirShard map[string]int
+	if shardCount > 1 {
+		workdirShard = assignWorkdirsToShards(testSuite.Tests, shardCount)
+	}
+
 	for _, tc := range testSuite.Tests {
 		if !tc.Enabled {
 			logger.Warn("Skipping disabled test", "test", tc.Name)
@@ -1431,11 +1744,98 @@ func TestCLICommands(t *testing.T) {
 			continue
 		}
 
+		// Skip cases not assigned to this shard. Filtering happens outside t.Run so
+		// unselected cases don't show up as noise in per-shard CI logs/results.
+		if shardCount > 1 && workdirShard[tc.Workdir] != shard {
+			continue
+		}
+
 		// Run tests
 		t.Run(tc.Name, func(t *testing.T) {
-			runCLICommandTest(t, tc)
+			runCLICommandTest(t, &tc)
 		})
 	}
+}
+
+// testShard reads ATMOS_TEST_SHARD (1-based) and ATMOS_TEST_SHARD_COUNT from the
+// environment so CI can split TestCLICommands' cases across parallel jobs. Both
+// unset (the local dev default) disables sharding: every case runs, unchanged
+// from historical behavior.
+func testShard(t *testing.T) (shard, shardCount int) {
+	t.Helper()
+
+	shardCountStr := os.Getenv("ATMOS_TEST_SHARD_COUNT")
+	if shardCountStr == "" {
+		return 0, 1
+	}
+
+	shardCount, err := strconv.Atoi(shardCountStr)
+	if err != nil || shardCount < 1 {
+		t.Fatalf("invalid ATMOS_TEST_SHARD_COUNT %q: must be a positive integer", shardCountStr)
+	}
+
+	shardStr := os.Getenv("ATMOS_TEST_SHARD")
+	shard, err = strconv.Atoi(shardStr)
+	if err != nil || shard < 1 || shard > shardCount {
+		t.Fatalf("invalid ATMOS_TEST_SHARD %q: must be an integer between 1 and ATMOS_TEST_SHARD_COUNT (%d)", shardStr, shardCount)
+	}
+
+	return shard, shardCount
+}
+
+// assignWorkdirsToShards deterministically assigns every distinct test-case
+// workdir to a 1-based shard index in [1, shardCount], and returns the
+// resulting workdir -> shard map.
+//
+// Sharding by workdir (rather than by individual test name) keeps every test
+// case for a given fixture directory in the same shard: several test-case
+// YAML files rely on cases within the same workdir running together, in their
+// original relative order, within one process - e.g.
+// tests/test-cases/auth-mock.yaml's "atmos auth login --identity mock-identity-2"
+// populates an in-memory (ATMOS_KEYRING_TYPE=memory) keyring that a later
+// "atmos auth list" case in the same file reads back. Splitting cases like
+// these across separate shard processes silently breaks that dependency -
+// sharding by name alone did exactly that and produced deterministic,
+// reproducible failures on whichever shard happened to land the dependent
+// case without its prerequisite.
+//
+// Grouping by workdir alone would badly imbalance shards (some fixtures have
+// far more cases than others), so this assigns workdirs to shards via a
+// longest-processing-time-first greedy bin-pack: workdirs are sorted by case
+// count descending (ties broken alphabetically for determinism), then each is
+// assigned to whichever shard currently holds the fewest cases. Every shard
+// process computes this independently from the same (deterministically
+// ordered) input, so they agree on the assignment without coordination.
+func assignWorkdirsToShards(tests []TestCase, shardCount int) map[string]int {
+	counts := make(map[string]int)
+	for i := range tests {
+		counts[tests[i].Workdir]++
+	}
+
+	workdirs := make([]string, 0, len(counts))
+	for wd := range counts {
+		workdirs = append(workdirs, wd)
+	}
+	sort.Slice(workdirs, func(i, j int) bool {
+		if counts[workdirs[i]] != counts[workdirs[j]] {
+			return counts[workdirs[i]] > counts[workdirs[j]]
+		}
+		return workdirs[i] < workdirs[j]
+	})
+
+	load := make([]int, shardCount+1) // 1-indexed; load[0] unused.
+	assignment := make(map[string]int, len(workdirs))
+	for _, wd := range workdirs {
+		best := 1
+		for s := 2; s <= shardCount; s++ {
+			if load[s] < load[best] {
+				best = s
+			}
+		}
+		assignment[wd] = best
+		load[best] += counts[wd]
+	}
+	return assignment
 }
 
 func verifyOS(t *testing.T, osPatterns []MatchPattern) bool {
@@ -1496,6 +1896,45 @@ func verifyOutput(t *testing.T, outputType, output string, patterns []MatchPatte
 		}
 	}
 	return success
+}
+
+// maxDiagOutputLen caps diagnostic output written to the test log. Child processes run under
+// test inherit secrets such as GITHUB_TOKEN (see the Env setup above), so uncapped output could
+// also flood CI logs if a command misbehaves and prints unbounded data.
+const maxDiagOutputLen = 8192
+
+// diagTruncationSuffix marks diagnostic output that ran over maxDiagOutputLen. Its length is
+// reserved out of maxDiagOutputLen so the combined result never exceeds the configured cap.
+const diagTruncationSuffix = "...[truncated]"
+
+// redactAndCapDiagOutput masks known secrets (e.g. GITHUB_TOKEN, forwarded to every child
+// process under test) out of diagnostic output and truncates it to maxDiagOutputLen before it's
+// written to the test log, so a failing command that prints its environment can't leak a token
+// into CI logs.
+func redactAndCapDiagOutput(s string) string {
+	masked := iolib.MaskString(s)
+	if len(masked) <= maxDiagOutputLen {
+		return masked
+	}
+	limit := maxDiagOutputLen - len(diagTruncationSuffix)
+	for limit > 0 && !utf8.RuneStart(masked[limit]) {
+		limit--
+	}
+	return masked[:limit] + diagTruncationSuffix
+}
+
+// dumpCapturedOutput prints the command's captured stdout/stderr into the test log. A
+// file_exists failure with an exit code that matched expectations (e.g. a vendor pull that
+// silently drops files for one source while reporting overall success) would otherwise leave
+// no trace of what the command itself printed, forcing a manual re-fetch of the raw CI log to
+// diagnose -- this makes that output part of the test failure itself.
+func dumpCapturedOutput(t *testing.T, stdout, stderr *bytes.Buffer) {
+	if stdout.Len() > 0 {
+		t.Errorf("Captured stdout:\n%s", redactAndCapDiagOutput(stdout.String()))
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("Captured stderr:\n%s", redactAndCapDiagOutput(stderr.String()))
+	}
 }
 
 func verifyFileExists(t *testing.T, files []string) bool {
@@ -1601,7 +2040,8 @@ func verifyJSONFormat(t *testing.T, output string) bool {
 	if err != nil {
 		t.Logf("JSON validation failed: %v", err)
 		// Try to provide context about where the error occurred.
-		if syntaxErr, ok := err.(*json.SyntaxError); ok {
+		var syntaxErr *json.SyntaxError
+		if errors.As(err, &syntaxErr) {
 			offset := syntaxErr.Offset
 			// Show a snippet around the error location.
 			start := max(0, int(offset)-50)
@@ -1882,6 +2322,94 @@ func TestUnwrapMarkdownProseLinesPreservesSemanticBoundaries(t *testing.T) {
 	}
 }
 
+// TestRedactAndCapDiagOutput covers redactAndCapDiagOutput's secret-masking and length-capping
+// behavior in isolation from the CLI test harness that normally calls it.
+func TestRedactAndCapDiagOutput(t *testing.T) {
+	tests := []struct {
+		name           string
+		secret         string // if set, registered as GITHUB_TOKEN (via a fresh masker) before the call.
+		registerSecret string // if set, registered directly via iolib.RegisterSecret before the call.
+		input          string
+		check          func(t *testing.T, got string)
+	}{
+		{
+			name:  "empty input",
+			input: "",
+			check: func(t *testing.T, got string) {
+				assert.Empty(t, got)
+			},
+		},
+		{
+			name:  "below limit is unchanged",
+			input: "plain output\nno secrets here\n",
+			check: func(t *testing.T, got string) {
+				assert.Equal(t, "plain output\nno secrets here\n", got)
+			},
+		},
+		{
+			name:   "registered secret is redacted",
+			secret: "ghp_test-secret-token-value",
+			input:  "before ghp_test-secret-token-value after",
+			check: func(t *testing.T, got string) {
+				assert.NotContains(t, got, "ghp_test-secret-token-value")
+				assert.Contains(t, got, iolib.MaskReplacement)
+			},
+		},
+		{
+			// Regression: GIT_CONFIG_VALUE_1 embeds base64("x-access-token:"+GITHUB_TOKEN), a
+			// different byte sequence than base64(GITHUB_TOKEN) alone -- the plain GITHUB_TOKEN
+			// registration (previous case) does not catch it without registering the full
+			// composite credential too.
+			name:           "registered git basic-auth credential is redacted",
+			registerSecret: "x-access-token:ghp_test-secret-token-value",
+			input: "before " + base64.StdEncoding.EncodeToString(
+				[]byte("x-access-token:ghp_test-secret-token-value"),
+			) + " after",
+			check: func(t *testing.T, got string) {
+				assert.NotContains(t, got, "ghp_test-secret-token-value")
+				assert.Contains(t, got, iolib.MaskReplacement)
+			},
+		},
+		{
+			name:  "above limit is truncated to exactly maxDiagOutputLen",
+			input: strings.Repeat("a", maxDiagOutputLen*2),
+			check: func(t *testing.T, got string) {
+				assert.Len(t, got, maxDiagOutputLen)
+				assert.True(t, strings.HasSuffix(got, diagTruncationSuffix))
+			},
+		},
+		{
+			// A 3-byte rune repeated means the naive cut point (maxDiagOutputLen -
+			// len(diagTruncationSuffix)) does not land on a rune boundary, forcing the
+			// backup-to-a-valid-boundary logic to actually engage.
+			name:  "truncation never splits a multibyte rune",
+			input: strings.Repeat("日", maxDiagOutputLen),
+			check: func(t *testing.T, got string) {
+				assert.LessOrEqual(t, len(got), maxDiagOutputLen)
+				assert.True(t, utf8.ValidString(got), "truncated output must remain valid UTF-8")
+				assert.True(t, strings.HasSuffix(got, diagTruncationSuffix))
+				kept := strings.TrimSuffix(got, diagTruncationSuffix)
+				assert.Zero(t, len(kept)%3, "kept portion should end on a full rune boundary")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.secret != "" {
+				t.Setenv("GITHUB_TOKEN", tt.secret)
+				iolib.Reset()
+				t.Cleanup(iolib.Reset)
+			}
+			if tt.registerSecret != "" {
+				iolib.RegisterSecret(tt.registerSecret)
+				t.Cleanup(iolib.Reset)
+			}
+			tt.check(t, redactAndCapDiagOutput(tt.input))
+		})
+	}
+}
+
 // Generate a unified diff using gotextdiff.
 func generateUnifiedDiff(actual, expected string) string {
 	edits := myers.ComputeEdits(span.URIFromPath("actual"), expected, actual)
@@ -1926,14 +2454,14 @@ func colorizeDiffWithThreshold(actual, expected string, threshold int) string {
 		case diffmatchpatch.DiffInsert, diffmatchpatch.DiffDelete:
 			if len(text) < threshold {
 				// For short diffs, highlight entire line
-				sb.WriteString(fmt.Sprintf("\033[1m\033[33m%s\033[0m", text))
+				fmt.Fprintf(&sb, "\033[1m\033[33m%s\033[0m", text)
 			} else {
 				// For long diffs, highlight at word/character level
 				color := "\033[32m" // Insert: green
 				if diff.Type == diffmatchpatch.DiffDelete {
 					color = "\033[31m" // Delete: red
 				}
-				sb.WriteString(fmt.Sprintf("%s%s\033[0m", color, text))
+				fmt.Fprintf(&sb, "%s%s\033[0m", color, text)
 			}
 		case diffmatchpatch.DiffEqual:
 			sb.WriteString(text)
@@ -2008,7 +2536,7 @@ func verifyTestOutputs(t *testing.T, tc *TestCase, stdout, stderr string) {
 	}
 }
 
-func verifySnapshot(t *testing.T, tc TestCase, stdoutOutput, stderrOutput string, regenerate bool) bool {
+func verifySnapshot(t *testing.T, tc *TestCase, stdoutOutput, stderrOutput string, regenerate bool) bool {
 	if !tc.Snapshot {
 		return true
 	}
@@ -2039,7 +2567,7 @@ func verifySnapshot(t *testing.T, tc TestCase, stdoutOutput, stderrOutput string
 	// TTY mode: combined output in single .tty.golden file
 	if tc.Tty {
 		// In TTY mode, stdout contains the combined output (from PTY)
-		return verifyTTYSnapshot(t, &tc, ttyPath, stdoutOutput, regenerate)
+		return verifyTTYSnapshot(t, tc, ttyPath, stdoutOutput, regenerate)
 	}
 
 	// Non-TTY mode: separate stdout and stderr snapshots
@@ -2096,7 +2624,7 @@ $ go test -run=%q -regenerate-snapshots`, stderrPath, t.Name())
 	return true
 }
 
-// Clean up untracked files in the working directory.
+// Clean up untracked and gitignored files in the working directory.
 func cleanDirectory(t *testing.T, workdir string) error {
 	// Find the root of the Git repository
 	repoRoot, err := findGitRepoRoot(workdir)
@@ -2131,14 +2659,92 @@ func cleanDirectory(t *testing.T, workdir string) error {
 			fullPath := filepath.Join(repoRoot, file)
 			if strings.HasPrefix(fullPath, workdirPrefix) || fullPath == workdir {
 				t.Logf("Removing untracked file: %q", fullPath)
-				if err := os.RemoveAll(fullPath); err != nil {
+				if err := removeTestOutput(fullPath); err != nil {
 					return fmt.Errorf("failed to remove %q: %w", fullPath, err)
 				}
 			}
 		}
 	}
 
+	// worktree.Status() mirrors plain `git status`: it never reports a
+	// gitignored path, even as Untracked, so it's blind to test fixtures
+	// whose own output directory is gitignored (e.g. a scaffold template
+	// with `source: "."` writing its target under a gitignored `generated/`
+	// next to it -- see tests/fixtures/scenarios/scaffold-matrix-freetext).
+	// Without this pass, `clean: true` silently leaves such directories in
+	// place between runs, letting a self-referential scaffold source
+	// accumulate its own prior output across every local `atmos test`
+	// invocation.
+	if err := removeIgnoredEntries(t, repo, repoRoot, workdir); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// removeIgnoredEntries removes entries directly under workdir that Git does
+// not track and that worktree.Status() does not surface (i.e. gitignored
+// paths). It uses the repository index -- not gitignore pattern matching --
+// as the source of truth for what's tracked, so it never deletes a
+// directory that still holds tracked content.
+func removeIgnoredEntries(t *testing.T, repo *git.Repository, repoRoot, workdir string) error {
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return fmt.Errorf("failed to read git index: %w", err)
+	}
+	tracked := make(map[string]bool, len(idx.Entries))
+	for _, e := range idx.Entries {
+		tracked[e.Name] = true
+	}
+
+	entries, err := os.ReadDir(workdir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to read workdir %q: %w", workdir, err)
+	}
+
+	for _, entry := range entries {
+		// The ".git" directory is never present in the index -- git never tracks
+		// its own metadata directory -- so without this guard it would be
+		// mistaken for a gitignored entry and deleted wholesale whenever workdir
+		// is the repository root, destroying the repository's history.
+		if entry.Name() == ".git" {
+			continue
+		}
+
+		fullPath := filepath.Join(workdir, entry.Name())
+		relPath, err := filepath.Rel(repoRoot, fullPath)
+		if err != nil {
+			return fmt.Errorf("failed to compute relative path for %q: %w", fullPath, err)
+		}
+		relPath = filepath.ToSlash(relPath)
+
+		if tracked[relPath] || hasTrackedDescendant(tracked, relPath) {
+			continue
+		}
+
+		t.Logf("Removing gitignored entry: %q", fullPath)
+		if err := removeTestOutput(fullPath); err != nil {
+			return fmt.Errorf("failed to remove %q: %w", fullPath, err)
+		}
+	}
+
+	return nil
+}
+
+// hasTrackedDescendant reports whether any tracked index path is nested
+// under relPath, meaning relPath is a directory that still holds tracked
+// content and must not be removed wholesale.
+func hasTrackedDescendant(tracked map[string]bool, relPath string) bool {
+	prefix := relPath + "/"
+	for trackedPath := range tracked {
+		if strings.HasPrefix(trackedPath, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // findGitRepo finds the Git repository root.
@@ -2183,4 +2789,180 @@ expect:
 	if err != nil {
 		t.Fatalf("Failed to unmarshal YAML: %v", err)
 	}
+}
+
+// TestRemoveIgnoredEntriesPreservesGitDir guards against a regression where
+// removeIgnoredEntries, when called with workdir equal to the repository
+// root, would treat ".git" as a gitignored entry (it's never in the git
+// index) and delete it wholesale -- destroying the repository's history.
+// It also verifies the fix didn't disable cleanup altogether: a genuinely
+// untracked/gitignored file alongside ".git" must still be removed.
+func TestRemoveIgnoredEntriesPreservesGitDir(t *testing.T) {
+	repoRoot := t.TempDir()
+
+	repo, err := git.PlainInit(repoRoot, false)
+	require.NoError(t, err)
+
+	// Write and commit a tracked file so the index and HEAD exist.
+	trackedPath := filepath.Join(repoRoot, "tracked.txt")
+	require.NoError(t, os.WriteFile(trackedPath, []byte("tracked content\n"), 0o600))
+
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	_, err = worktree.Add("tracked.txt")
+	require.NoError(t, err)
+
+	_, err = worktree.Commit("initial commit", &git.CommitOptions{
+		Author: &object.Signature{
+			Name:  "Test",
+			Email: "test@example.com",
+			When:  time.Unix(1_000_000, 0),
+		},
+	})
+	require.NoError(t, err)
+
+	// Add an untracked file directly under the repo root. It's not in the
+	// git index, so removeIgnoredEntries should treat it like a gitignored
+	// entry and remove it.
+	untrackedPath := filepath.Join(repoRoot, "untracked.txt")
+	require.NoError(t, os.WriteFile(untrackedPath, []byte("untracked content\n"), 0o600))
+
+	err = removeIgnoredEntries(t, repo, repoRoot, repoRoot)
+	require.NoError(t, err)
+
+	assert.DirExists(t, filepath.Join(repoRoot, ".git"), "removeIgnoredEntries must never delete the .git directory")
+	assert.FileExists(t, trackedPath, "tracked files must be left untouched")
+	assert.NoFileExists(t, untrackedPath, "untracked/gitignored entries must still be removed")
+}
+
+func setupTestHome(t *testing.T, tc *TestCase, tempDir string, liveGitHub bool) {
+	t.Helper()
+	if runtime.GOOS == "darwin" && isCIEnvironment() {
+		if liveGitHub {
+			homeDir := os.Getenv("HOME")
+			if override, ok := tc.Env["HOME"]; ok {
+				homeDir = override
+			}
+			requireNetrcFreeHome(t, homeDir)
+		}
+		// For some reason the empty HOME directory causes issues on macOS in GitHub Actions
+		// Copying over the `.gitconfig` was not enough to fix the issue.
+		// A "live_github" case can only keep this HOME after the .netrc guard above passes.
+		logger.Info("skipping empty home dir on macOS in CI", "GOOS", runtime.GOOS)
+		return
+	}
+	// Set environment variables for the test case
+	tc.Env["HOME"] = tempDir
+	tc.Env["XDG_CONFIG_HOME"] = filepath.Join(tempDir, ".config")
+	tc.Env["XDG_DATA_HOME"] = filepath.Join(tempDir, ".local", "share")
+	// Copy some files to the temporary HOME directory
+	originalHome := os.Getenv("HOME")
+	for _, file := range homeFilesToCopy(liveGitHub) {
+		src := filepath.Join(originalHome, file)
+		dest := filepath.Join(tempDir, file)
+
+		if _, err := os.Stat(src); err == nil { // Check if the file/directory exists
+			// Skip socket files (e.g., SSH agent sockets) that cannot be copied.
+			copyOpts := copy.Options{
+				Skip: func(info os.FileInfo, src, dest string) (bool, error) {
+					return info.Mode()&os.ModeSocket != 0, nil
+				},
+			}
+			if err := copy.Copy(src, dest, copyOpts); err != nil {
+				t.Fatalf("Failed to copy %s to test folder: %v", src, err)
+			}
+		}
+	}
+}
+
+func setupTestWorkdir(t *testing.T, tc *TestCase) {
+	t.Helper()
+	if tc.Workdir == "" {
+		return
+	}
+
+	absoluteWorkdir, err := filepath.Abs(tc.Workdir)
+	if err != nil {
+		t.Fatalf("failed to resolve absolute path of workdir %q: %v", tc.Workdir, err)
+	}
+	t.Chdir(absoluteWorkdir)
+
+	setupTestSandbox(t, tc, absoluteWorkdir)
+
+	// Clean the directory if enabled
+	if tc.Clean {
+		logger.Info("Cleaning directory", "workdir", tc.Workdir)
+		if err := cleanDirectory(t, absoluteWorkdir); err != nil {
+			t.Fatalf("Failed to clean directory %q: %v", tc.Workdir, err)
+		}
+	}
+
+	setupTestConfigPath(tc, absoluteWorkdir)
+}
+
+func setupTestSandbox(t *testing.T, tc *TestCase, absoluteWorkdir string) {
+	t.Helper()
+
+	// Setup sandbox environment if enabled
+	var sandboxEnv *testhelpers.SandboxEnvironment
+	switch v := tc.Sandbox.(type) {
+	case bool:
+		if v {
+			// Boolean true = isolated sandbox for this test only
+			logger.Info("Setting up isolated sandbox", "test", tc.Name, "workdir", absoluteWorkdir)
+			sandboxEnv = createIsolatedSandbox(t, absoluteWorkdir)
+			// Clean up immediately after test
+			t.Cleanup(func() {
+				logger.Debug("Cleaning up isolated sandbox", "tempdir", sandboxEnv.TempDir)
+				sandboxEnv.Cleanup()
+			})
+		}
+	case string:
+		if v != "" {
+			// Named sandbox = shared across related tests
+			logger.Info("Using named sandbox", "test", tc.Name, "name", v, "workdir", absoluteWorkdir)
+			sandboxEnv = getOrCreateNamedSandbox(t, v, absoluteWorkdir)
+			// Cleanup handled by TestMain
+		}
+	}
+
+	// Add sandbox environment variables to override component paths
+	if sandboxEnv != nil {
+		if tc.Env == nil {
+			tc.Env = make(map[string]string)
+		}
+		for k, v := range sandboxEnv.GetEnvironmentVariables() {
+			logger.Debug("Setting sandbox env var", "key", k, "value", v)
+			tc.Env[k] = v
+		}
+	}
+}
+
+func setupTestConfigPath(tc *TestCase, absoluteWorkdir string) {
+	// Set ATMOS_CLI_CONFIG_PATH to ensure test isolation.
+	// This forces Atmos to use the workdir's atmos.yaml instead of searching
+	// up the directory tree or using ~/.config/atmos/atmos.yaml.
+	// BUT: Skip this for tests that use --chdir/-C, since they need to test
+	// config loading in the target directory.
+	usesChdirFlag := false
+	for _, arg := range tc.Args {
+		if arg == "--chdir" || arg == "-C" || strings.HasPrefix(arg, "--chdir=") {
+			usesChdirFlag = true
+			break
+		}
+	}
+	if usesChdirFlag {
+		logger.Debug("Skipping ATMOS_CLI_CONFIG_PATH for --chdir test")
+		return
+	}
+	atmosConfigPath := filepath.Join(absoluteWorkdir, "atmos.yaml")
+	if _, err := os.Stat(atmosConfigPath); err != nil {
+		return
+	}
+	if tc.Env == nil {
+		tc.Env = make(map[string]string)
+	}
+	tc.Env["ATMOS_CLI_CONFIG_PATH"] = absoluteWorkdir
+	logger.Debug("Setting ATMOS_CLI_CONFIG_PATH for test isolation", "path", absoluteWorkdir)
 }

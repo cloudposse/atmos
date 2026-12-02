@@ -2,8 +2,11 @@ package source
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,7 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	atmosansi "github.com/cloudposse/atmos/pkg/ansi"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/provisioner"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -217,7 +222,7 @@ func TestDetermineSourceTargetDirectory_WorkdirUsesAtmosComponent(t *testing.T) 
 	)
 	require.NoError(t, err)
 	assert.True(t, isWorkdir)
-	expected := filepath.Join(tempDir, workdir.WorkdirPath, "terraform", "demo-dev-demo-cluster-codepipeline-iac")
+	expected := filepath.Join(tempDir, workdir.WorkdirPath, "terraform", "demo-dev-demo-cluster-codepipeline-iac-9d3a9da4")
 	assert.Equal(t, expected, targetDir)
 }
 
@@ -243,8 +248,37 @@ func TestDetermineSourceTargetDirectory_WorkdirFallsBackToComponent(t *testing.T
 	)
 	require.NoError(t, err)
 	assert.True(t, isWorkdir)
-	expected := filepath.Join(tempDir, workdir.WorkdirPath, "terraform", "dev-vpc")
+	expected := filepath.Join(tempDir, workdir.WorkdirPath, "terraform", "dev-vpc-bb03116d")
 	assert.Equal(t, expected, targetDir)
+}
+
+// TestDetermineSourceTargetDirectory_WorkdirPathTraversalPropagates verifies that when
+// atmos_stack contains enough "../" segments to escape BasePath, the errUtils.ErrPathTraversal
+// returned by workdir.BuildPath propagates through determineSourceTargetDirectory as
+// ("", false, err) instead of being silently swallowed or resolving outside BasePath.
+func TestDetermineSourceTargetDirectory_WorkdirPathTraversalPropagates(t *testing.T) {
+	tempDir := t.TempDir()
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: tempDir,
+	}
+
+	componentConfig := map[string]any{
+		// Enough "../" segments to escape any plausible t.TempDir() nesting depth.
+		"atmos_stack": "../../../../../../../../evil",
+		"provision": map[string]any{
+			"workdir": map[string]any{
+				"enabled": true,
+			},
+		},
+	}
+
+	targetDir, isWorkdir, err := determineSourceTargetDirectory(
+		atmosConfig, "terraform", "vpc", componentConfig,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrPathTraversal)
+	assert.False(t, isWorkdir)
+	assert.Empty(t, targetDir)
 }
 
 func TestNeedsProvisioning(t *testing.T) {
@@ -507,7 +541,7 @@ func TestDetermineSourceTargetDirectory(t *testing.T) {
 					},
 				},
 			},
-			expectedDir:     "/base/.workdir/terraform/dev-us-east-1-vpc",
+			expectedDir:     "/base/.workdir/terraform/dev-us-east-1-vpc-3c49c90a",
 			expectedWorkdir: true,
 			expectError:     false,
 		},
@@ -554,7 +588,7 @@ func TestDetermineSourceTargetDirectory(t *testing.T) {
 					},
 				},
 			},
-			expectedDir:     ".workdir/terraform/dev-vpc",
+			expectedDir:     ".workdir/terraform/dev-vpc-bb03116d",
 			expectedWorkdir: true,
 			expectError:     false,
 		},
@@ -780,6 +814,77 @@ func TestIsLocalSource(t *testing.T) {
 			assert.Equal(t, tt.expected, result, "isLocalSource(%q) should return %v", tt.uri, tt.expected)
 		})
 	}
+}
+
+// TestIsLocalSourceGHESSCPStyle verifies that an SCP-style Git URI naming the configured
+// GitHub Enterprise Server host is classified as remote, even though it has no "://"
+// separator and the GHES host isn't in the literal remoteIndicators list.
+func TestIsLocalSourceGHESSCPStyle(t *testing.T) {
+	t.Setenv("GITHUB_SERVER_URL", "https://ghe.example.com")
+
+	tests := []struct {
+		name     string
+		uri      string
+		expected bool
+		reason   string
+	}{
+		{
+			name:     "configured GHES host",
+			uri:      "git@ghe.example.com:org/repo.git",
+			expected: false,
+			reason:   "SCP-style URI naming the configured GHES host should be classified as remote",
+		},
+		{
+			name:     "unconfigured host",
+			uri:      "git@other.example.com:org/repo.git",
+			expected: true,
+			reason:   "SCP-style URI naming an unconfigured host should not be treated as the GHES host",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, isLocalSource(tt.uri), tt.reason)
+		})
+	}
+}
+
+// TestIsLocalSourceGHESSCPStyleSingleLabelHost pins CodeRabbit thread PRRT_kwDOEW4XoM6h6mmo: a
+// single-label GHES host (e.g. GITHUB_SERVER_URL=https://ghe) must still be recognized via its
+// SCP-style remote, even though scpStyleHostPattern no longer requires a dot in the host.
+func TestIsLocalSourceGHESSCPStyleSingleLabelHost(t *testing.T) {
+	t.Setenv("GITHUB_SERVER_URL", "https://ghe")
+
+	assert.False(t, isLocalSource("git@ghe:org/repo.git"),
+		"SCP-style URI naming the configured single-label GHES host should be classified as remote")
+	assert.True(t, isLocalSource("git@other:org/repo.git"),
+		"SCP-style URI naming an unrelated single-label host should remain local/unchanged")
+}
+
+// TestIsLocalSourceGHESSCPStyleUserlessDottedHost pins CodeRabbit thread PRRT_kwDOEW4XoM6h7p3R: a
+// userless SCP-style URI naming a dotted GHES host (e.g. "ghe.example.com:org/repo.git", no
+// "user@" prefix) must be recognized as remote, matching pkg/vendor's scpURLPattern and
+// rewriteSCPURL's SCP detection, both of which allow a userless dotted host.
+func TestIsLocalSourceGHESSCPStyleUserlessDottedHost(t *testing.T) {
+	t.Setenv("GITHUB_SERVER_URL", "https://ghe.example.com")
+
+	assert.False(t, isLocalSource("ghe.example.com:org/repo.git"),
+		"userless SCP-style URI naming a dotted, configured GHES host should be classified as remote")
+	assert.True(t, isLocalSource("other.example.com:org/repo.git"),
+		"userless SCP-style URI naming an unconfigured dotted host should not be treated as the GHES host")
+}
+
+// TestIsLocalSourceGHESSCPStyleUserlessSingleLabelHostStaysLocal pins CodeRabbit thread
+// PRRT_kwDOEW4XoM6h7p3R: a userless, single-label host (e.g. "dir:file") is genuinely ambiguous
+// with a local relative path, so it must still require the "user@" prefix to be treated as
+// remote -- relaxing the dotted-host case must not also relax the single-label case.
+func TestIsLocalSourceGHESSCPStyleUserlessSingleLabelHostStaysLocal(t *testing.T) {
+	t.Setenv("GITHUB_SERVER_URL", "https://ghe")
+
+	assert.True(t, isLocalSource("ghe:org/repo.git"),
+		"userless SCP-style URI naming a single-label configured GHES host must still require user@ to be treated as remote")
+	assert.True(t, isLocalSource("dir:file"),
+		"a colon-separated relative path must remain local")
 }
 
 // Tests for checkMetadataChanges with various version scenarios.
@@ -1268,6 +1373,12 @@ func TestApplyGlobalTTLDefault(t *testing.T) {
 			expectedTTL: "7d",
 		},
 		{
+			name:          "cloudformation without source defaults",
+			componentType: "aws/cloudformation",
+			atmosConfig:   &schema.AtmosConfiguration{},
+			expectedTTL:   "",
+		},
+		{
 			name:          "per-component TTL takes precedence over global",
 			sourceTTL:     "0s",
 			componentType: "terraform",
@@ -1367,42 +1478,47 @@ func TestWriteWorkdirMetadata_PreservesContentHash(t *testing.T) {
 // before.terraform.init hook), wiping out varfiles and backend configs written between
 // the two calls and causing the subprocess to fail with "file does not exist" errors.
 func TestAutoProvisionSource_InvocationGuard_PreventsDoubleProvisioning(t *testing.T) {
-	// The guard is checked before any provisioning when invocationDoneKey is set.
-	// A component config with a valid source but the done-key present should return nil
-	// immediately without touching the filesystem.
-	componentConfig := map[string]any{
-		"component":   "null-label",
-		"atmos_stack": "demo",
-		"source": map[string]any{
-			"uri":     "github.com/cloudposse/terraform-null-label.git//",
-			"version": "0.25.0",
-			"ttl":     "0s",
-		},
-		"provision": map[string]any{
-			"workdir": map[string]any{
-				"enabled": true,
-			},
-		},
-		// Simulate that this invocation already ran AutoProvisionSource once.
-		invocationDoneKey: struct{}{},
-	}
+	sourceDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.tf"), []byte("# v1"), 0o644))
+	component := map[string]any{"component": "example", "atmos_stack": "dev", "source": map[string]any{"uri": sourceDir, "ttl": "0s"}, "provision": map[string]any{"workdir": map[string]any{"enabled": true}}}
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	require.NoError(t, AutoProvisionSource(t.Context(), config, "terraform", component, nil, provisioner.OutputWriters{}))
+	target, err := ResolveTarget(config, "terraform", "example", component)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.tf"), []byte("# v2"), 0o644))
+	require.NoError(t, AutoProvisionSource(t.Context(), config, "terraform", component, nil, provisioner.OutputWriters{}))
+	contents, err := os.ReadFile(filepath.Join(target.Dir, "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "# v1", string(contents))
+}
 
-	// Use a real atmosConfig with base path pointing to a temp dir.
-	// The function should return nil without ever trying to resolve a target dir
-	// or call VendorSource (which would require network access).
-	tmpDir := t.TempDir()
-	atmosConfig := &schema.AtmosConfiguration{
-		BasePath: tmpDir,
-		Components: schema.Components{
-			Terraform: schema.Terraform{
-				BasePath: "components/terraform",
-			},
-		},
-	}
+// TestAutoProvisionSource_InvocationGuard_RechecksTargetOwner verifies the marker is reused only while
+// the workdir still holds this selector's provisioning. When another selector has since re-vendored the
+// target, the marker no longer applies and the source is provisioned again.
+func TestAutoProvisionSource_InvocationGuard_RechecksTargetOwner(t *testing.T) {
+	sourceDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.tf"), []byte("# v1"), 0o644))
+	component := map[string]any{"component": "example", "atmos_stack": "dev", "source": map[string]any{"uri": sourceDir, "ttl": "0s"}, "provision": map[string]any{"workdir": map[string]any{"enabled": true}}}
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	require.NoError(t, AutoProvisionSource(t.Context(), config, "terraform", component, nil, provisioner.OutputWriters{}))
+	target, err := ResolveTarget(config, "terraform", "example", component)
+	require.NoError(t, err)
 
-	ctx := t.Context()
-	err := AutoProvisionSource(ctx, atmosConfig, "terraform", componentConfig, nil)
-	require.NoError(t, err, "second AutoProvisionSource call with invocationDoneKey set should be a no-op")
+	// Another selector re-vendors the same target.
+	metadata, err := workdir.ReadMetadata(target.Dir)
+	require.NoError(t, err)
+	metadata.Stack = "prod"
+	require.NoError(t, workdir.WriteMetadata(target.Dir, metadata))
+	require.False(t, markerTargetMatches(target, "dev", &schema.VendorComponentSource{Uri: sourceDir}))
+
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.tf"), []byte("# v2"), 0o644))
+	require.NoError(t, AutoProvisionSource(t.Context(), config, "terraform", component, nil, provisioner.OutputWriters{}))
+	contents, err := os.ReadFile(filepath.Join(target.Dir, "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "# v2", string(contents))
+	metadata, err = workdir.ReadMetadata(target.Dir)
+	require.NoError(t, err)
+	assert.Equal(t, "dev", metadata.Stack)
 }
 
 // TestAutoProvisionSource_InvocationGuard_SetAfterProvisioning verifies that the
@@ -1410,26 +1526,19 @@ func TestAutoProvisionSource_InvocationGuard_PreventsDoubleProvisioning(t *testi
 // (cache still valid). This ensures the before.terraform.init hook will be a no-op.
 func TestAutoProvisionSource_InvocationGuard_SetAfterProvisioning(t *testing.T) {
 	tmpDir := t.TempDir()
-
-	// Create a workdir with valid metadata so needsProvisioning returns false
-	// (TTL not expired, version unchanged).
-	workdirPath := filepath.Join(tmpDir, ".workdir", "terraform", "demo-null-label")
-	require.NoError(t, os.MkdirAll(workdirPath, 0o755))
-	// Place a dummy file so isNonEmptyDir returns true.
-	require.NoError(t, os.WriteFile(filepath.Join(workdirPath, "main.tf"), []byte("# test"), 0o644))
-	// Write metadata matching the source spec so TTL check is the only gate.
-	meta := &workdir.WorkdirMetadata{
-		SourceURI:     "github.com/cloudposse/terraform-null-label.git//",
-		SourceVersion: "0.25.0",
-		UpdatedAt:     time.Now(), // Fresh — 1h TTL not expired.
-	}
-	require.NoError(t, workdir.WriteMetadata(workdirPath, meta))
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	sourceURI := server.URL + "/source.tar.gz"
 
 	componentConfig := map[string]any{
 		"component":   "null-label",
 		"atmos_stack": "demo",
 		"source": map[string]any{
-			"uri":     "github.com/cloudposse/terraform-null-label.git//",
+			"uri":     sourceURI,
 			"version": "0.25.0",
 			"ttl":     "1h",
 		},
@@ -1440,6 +1549,21 @@ func TestAutoProvisionSource_InvocationGuard_SetAfterProvisioning(t *testing.T) 
 		},
 	}
 
+	// Seed the actual hash-suffixed workdir used by the provisioner. A legacy
+	// hardcoded path silently misses the cache and downloads the source instead.
+	workdirPath, err := workdir.BuildPath(tmpDir, "terraform", "null-label", "demo", componentConfig)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(workdirPath, 0o755))
+	fixturePath := filepath.Join(workdirPath, "main.tf")
+	fixtureContents := []byte("# cached source must be preserved\n")
+	require.NoError(t, os.WriteFile(fixturePath, fixtureContents, 0o644))
+	meta := &workdir.WorkdirMetadata{
+		SourceURI:     sourceURI,
+		SourceVersion: "0.25.0",
+		UpdatedAt:     time.Now(), // Fresh — 1h TTL not expired.
+	}
+	require.NoError(t, workdir.WriteMetadata(workdirPath, meta))
+
 	atmosConfig := &schema.AtmosConfiguration{
 		BasePath: tmpDir,
 		Components: schema.Components{
@@ -1449,13 +1573,16 @@ func TestAutoProvisionSource_InvocationGuard_SetAfterProvisioning(t *testing.T) 
 		},
 	}
 
-	ctx := t.Context()
-	err := AutoProvisionSource(ctx, atmosConfig, "terraform", componentConfig, nil)
+	err = AutoProvisionSource(t.Context(), atmosConfig, "terraform", componentConfig, nil, provisioner.OutputWriters{})
 	require.NoError(t, err)
-
-	// The guard marker must now be present in componentConfig.
-	_, done := componentConfig[invocationDoneKey]
-	assert.True(t, done, "invocationDoneKey should be set in componentConfig after a skipped provision")
+	assert.Zero(t, requests.Load(), "a cache hit must not fetch the source")
+	contents, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	assert.Equal(t, fixtureContents, contents)
+	assert.Equal(t, workdirPath, componentConfig[workdir.WorkdirPathKey])
+	assert.NotContains(t, componentConfig, workdir.WorkdirReprovisionedKey)
+	assert.Contains(t, componentConfig, invocationDoneKey,
+		"invocationDoneKey should be set after a skipped provision")
 }
 
 func TestAutoProvisionSource_SuppressesUIForWorkdirOutputLookup(t *testing.T) {
@@ -1471,6 +1598,7 @@ func TestAutoProvisionSource_SuppressesUIForWorkdirOutputLookup(t *testing.T) {
 	var uiOutput bytes.Buffer
 	restoreUI := iolib.PushUIWriter(&uiOutput)
 	t.Cleanup(restoreUI)
+	var componentOutput bytes.Buffer
 
 	atmosConfig := &schema.AtmosConfiguration{BasePath: tempDir}
 	componentConfig := map[string]any{
@@ -1486,9 +1614,11 @@ func TestAutoProvisionSource_SuppressesUIForWorkdirOutputLookup(t *testing.T) {
 		},
 	}
 
-	err = AutoProvisionSource(workdir.WithOutputSuppressed(t.Context()), atmosConfig, "terraform", componentConfig, nil)
+	ctx := workdir.WithOutputSuppressed(t.Context())
+	err = AutoProvisionSource(ctx, atmosConfig, "terraform", componentConfig, nil, provisioner.OutputWriters{Stderr: &componentOutput})
 	require.NoError(t, err)
 	assert.Empty(t, uiOutput.String())
+	assert.Contains(t, atmosansi.Strip(componentOutput.String()), "Auto-provisioned source to")
 }
 
 // TestAutoProvisionSource_FailedProvisioningCleansUpCreatedTargetDir verifies
@@ -1508,7 +1638,7 @@ func TestAutoProvisionSource_FailedProvisioningCleansUpCreatedTargetDir(t *testi
 		},
 	}
 
-	err := AutoProvisionSource(t.Context(), atmosConfig, "terraform", componentConfig, nil)
+	err := AutoProvisionSource(t.Context(), atmosConfig, "terraform", componentConfig, nil, provisioner.OutputWriters{})
 	require.Error(t, err, "provisioning from a nonexistent source must fail")
 
 	assert.NoDirExists(t, filepath.Join(tmpDir, "app"),
@@ -1533,7 +1663,7 @@ func TestAutoProvisionSource_FailedProvisioningKeepsPreexistingTargetDir(t *test
 		},
 	}
 
-	err := AutoProvisionSource(t.Context(), atmosConfig, "terraform", componentConfig, nil)
+	err := AutoProvisionSource(t.Context(), atmosConfig, "terraform", componentConfig, nil, provisioner.OutputWriters{})
 	require.Error(t, err, "provisioning from a nonexistent source must fail")
 
 	assert.DirExists(t, targetDir,

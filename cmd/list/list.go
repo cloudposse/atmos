@@ -8,10 +8,15 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 )
 
+const listCommandName = "list"
+
+// stackCommandName is the parent command that hosts the stack list and instances aliases.
+const stackCommandName = "stack"
+
 // listCmd commands list stacks and components.
 // Args validator is auto-applied by the command registry for parent commands with subcommands.
 var listCmd = &cobra.Command{
-	Use:                "list",
+	Use:                listCommandName,
 	Short:              "List available stacks and components",
 	Long:               `Display a list of all available stacks and components defined in your project.`,
 	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
@@ -20,15 +25,16 @@ var listCmd = &cobra.Command{
 func init() {
 	// Add --identity flag to all list commands to enable authentication
 	// when processing YAML template functions (!terraform.state, !terraform.output).
-	// This follows the same pattern as the describe commands.
 	//
-	// NOTE: NoOptDefVal is NOT used here to avoid Cobra parsing issues with commands
-	// that have positional arguments. When NoOptDefVal is set and a space-separated value
-	// is used (--identity value), Cobra misinterprets the value as a subcommand/positional arg.
+	// Uses the shared flags.WithIdentityFlag() builder (rather than a hand-rolled
+	// PersistentFlags().StringP()) so bare --identity triggers the interactive selector like
+	// every other Atmos command. Space-separated values on subcommands with positional args
+	// are normalized to `--identity=value` by the generic NoOptDefVal preprocessor in
+	// cmd/root.go before Cobra parses.
 	//
 	// The ATMOS_IDENTITY environment variable binding is handled centrally by the global
 	// flag registry in pkg/flags/global_builder.go, so no explicit viper.BindEnv is needed here.
-	listCmd.PersistentFlags().StringP("identity", "i", "", "Specify the identity to authenticate with")
+	flags.NewStandardParser(flags.WithIdentityFlag()).RegisterPersistentFlags(listCmd)
 
 	// Attach all subcommands
 	listCmd.AddCommand(affectedCmd)
@@ -48,7 +54,16 @@ func init() {
 	listCmd.AddCommand(sourcesCmd)
 
 	// Register with registry
-	internal.Register(&ListCommandProvider{})
+	internal.Register(
+		&ListCommandProvider{},
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/list/usage"),
+		internal.WithExample("examples/demo-stacks", "Stacks"),
+	)
+	// The stack aliases have their own documentation pages.
+	internal.RegisterAliasMetadata(stackCommandName, listCommandName,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/stack/stack-list"))
+	internal.RegisterAliasMetadata(stackCommandName, "instances",
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/stack/stack-instances"))
 }
 
 // ListCommandProvider implements the CommandProvider interface.
@@ -59,7 +74,7 @@ func (l *ListCommandProvider) GetCommand() *cobra.Command {
 }
 
 func (l *ListCommandProvider) GetName() string {
-	return "list"
+	return listCommandName
 }
 
 func (l *ListCommandProvider) GetGroup() string {
@@ -81,12 +96,14 @@ func (l *ListCommandProvider) GetCompatibilityFlags() map[string]compat.Compatib
 // GetAliases returns command aliases for list subcommands.
 // Creates "atmos vendor list" as an alias for "atmos list vendor".
 // Creates "atmos workflow list" as an alias for "atmos list workflows".
+// Creates "atmos stack list" as an alias for "atmos list stacks".
+// Creates "atmos stack instances" as an alias for "atmos list instances".
 func (l *ListCommandProvider) GetAliases() []internal.CommandAlias {
 	return []internal.CommandAlias{
 		{
 			Subcommand:    "vendor",
 			ParentCommand: "vendor",
-			Name:          "list",
+			Name:          listCommandName,
 			Short:         "List all vendor configurations (alias for 'atmos list vendor')",
 			Long:          `List Atmos vendor configurations including component and vendor manifests with support for filtering, custom column selection, sorting, and multiple output formats. This is an alias for "atmos list vendor".`,
 			Example:       "atmos vendor list\natmos vendor list --format json",
@@ -94,10 +111,26 @@ func (l *ListCommandProvider) GetAliases() []internal.CommandAlias {
 		{
 			Subcommand:    "workflows",
 			ParentCommand: "workflow",
-			Name:          "list",
+			Name:          listCommandName,
 			Short:         "List all Atmos workflows (alias for 'atmos list workflows')",
 			Long:          `List Atmos workflows with support for filtering by file, custom column selection, sorting, and multiple output formats. This is an alias for "atmos list workflows".`,
 			Example:       "atmos workflow list\natmos workflow list --format json",
+		},
+		{
+			Subcommand:    "stacks",
+			ParentCommand: stackCommandName,
+			Name:          listCommandName,
+			Short:         "List Atmos stacks (alias for 'atmos list stacks')",
+			Long:          `List Atmos stacks with filtering, sorting, and multiple output formats. This is an alias for "atmos list stacks".`,
+			Example:       "atmos stack list\natmos stack list --component vpc --format json",
+		},
+		{
+			Subcommand:    "instances",
+			ParentCommand: stackCommandName,
+			Name:          "instances",
+			Short:         "List component instances (alias for 'atmos list instances')",
+			Long:          `List component instances across Atmos stacks with filtering, sorting, and multiple output formats. This is an alias for "atmos list instances".`,
+			Example:       "atmos stack instances\natmos stack instances --stack prod --format json",
 		},
 	}
 }

@@ -1,8 +1,6 @@
 
 👽 test linux/amd64
 
-[EXPERIMENTAL]
-
 A standalone tool to install CLI binaries using registry metadata.
 
 USAGE
@@ -15,6 +13,7 @@ USAGE
 BUILT-IN COMMANDS
 
       add                 Add tools to .tool-versions file
+      aliases             List built-in and configured tool aliases
       clean               Clean tools and cache directories
       du                  Show disk space usage for installed tools
       env                 Export PATH entries for installed tools in shell-specific format
@@ -23,12 +22,14 @@ BUILT-IN COMMANDS
       info                Show information about a tool
       install             Install CLI binaries from the registry
       list                List configured tools and their installation status
+      lock                Generate or refresh toolchain.lock.yaml without reinstalling tools
       path                Print PATH entries for installed tools (alias for 'toolchain env')
       registry [command]  Manage toolchain registries
       remove              Remove a tool or version from .tool-versions file
       search              Search for tools (alias to 'registry search')
       set                 Set default version for a tool
       uninstall           Uninstall a tool or all tools from .tool-versions
+      update              Update tools to their newest available version
       which               Show path to installed tool binary
 
 FLAGS
@@ -44,3 +45,5 @@ FLAGS
 Use atmos toolchain [command] --help for more information about a command.
 
 Use --help=usage for examples or --help=all for all flags and full help.
+
+  Documentation: https://atmos.tools/cli/commands/toolchain/usage

@@ -12,6 +12,10 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
+// templateOpenDelim is the default Go-template opening delimiter, used as a cheap pre-check
+// before parsing: a string containing none of it cannot possibly hold a template action.
+const templateOpenDelim = "{{"
+
 // FieldRef represents a reference to a field in a template (e.g., .locals.foo).
 type FieldRef struct {
 	Path []string // e.g., ["locals", "foo"] for .locals.foo
@@ -31,7 +35,7 @@ func ExtractFieldRefs(templateStr string) ([]FieldRef, error) {
 	defer perf.Track(nil, "template.ExtractFieldRefs")()
 
 	// Quick check - if no template delimiters, no refs possible.
-	if !strings.Contains(templateStr, "{{") {
+	if !strings.Contains(templateStr, templateOpenDelim) {
 		return nil, nil
 	}
 
@@ -86,15 +90,36 @@ func ExtractFieldRefsByPrefix(templateStr string, prefix string) ([]string, erro
 	return result, nil
 }
 
+// branchOf returns the shared branch (pipeline, body and else body) of an
+// if, range or with node.
+func branchOf(node parse.Node) (*parse.BranchNode, bool) {
+	switch n := node.(type) {
+	case *parse.IfNode:
+		return &n.BranchNode, true
+	case *parse.RangeNode:
+		return &n.BranchNode, true
+	case *parse.WithNode:
+		return &n.BranchNode, true
+	}
+	return nil, false
+}
+
 // walkAST traverses all nodes in a template AST, calling fn for each node.
 // This handles all Go template node types including conditionals, ranges,
 // with blocks, and nested templates.
 func walkAST(node parse.Node, fn func(parse.Node)) {
-	if node == nil {
+	// Parse trees hold typed-nil pointers for absent parts, such as the else
+	// list of an `if` without `else` or the pipe of `{{ template "x" }}`.
+	if node == nil || isNilNode(node) {
 		return
 	}
 
 	fn(node)
+
+	if branch, ok := branchOf(node); ok {
+		walkBranchNode(branch.Pipe, branch.List, branch.ElseList, fn)
+		return
+	}
 
 	switch n := node.(type) {
 	case *parse.ListNode:
@@ -109,17 +134,14 @@ func walkAST(node parse.Node, fn func(parse.Node)) {
 	case *parse.CommandNode:
 		walkCommandNode(n, fn)
 
-	case *parse.IfNode:
-		walkBranchNode(n.Pipe, n.List, n.ElseList, fn)
-
-	case *parse.RangeNode:
-		walkBranchNode(n.Pipe, n.List, n.ElseList, fn)
-
-	case *parse.WithNode:
-		walkBranchNode(n.Pipe, n.List, n.ElseList, fn)
-
 	case *parse.TemplateNode:
 		walkAST(n.Pipe, fn)
+
+	case *parse.ChainNode:
+		// A chain is a field access on an expression, e.g. `(ds "cfg").name`
+		// or `atmos.Component "x" "y"`; the expression itself may contain
+		// function calls and field references.
+		walkAST(n.Node, fn)
 	}
 }
 
@@ -156,6 +178,12 @@ func walkCommandNode(n *parse.CommandNode, fn func(parse.Node)) {
 	}
 }
 
+// isNilNode reports whether node is a typed-nil pointer.
+func isNilNode(node parse.Node) bool {
+	value := reflect.ValueOf(node)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
 // walkBranchNode traverses branch nodes (if/range/with) with pipe, list, and else-list.
 func walkBranchNode(pipe *parse.PipeNode, list, elseList *parse.ListNode, fn func(parse.Node)) {
 	walkAST(pipe, fn)
@@ -168,13 +196,34 @@ func fieldKey(ident []string) string {
 	return strings.Join(ident, ".")
 }
 
+// WalkNodes calls fn for every node in every template associated with tmpl
+// (including tmpl itself, and any template declared inside it with `define`),
+// descending into pipelines, branches and chained expressions such as
+// `(ds "cfg").name`. It exists so packages
+// outside this one can run their own analysis passes (for example, a
+// deprecation lint) over a parsed template without duplicating the AST
+// traversal.
+func WalkNodes(tmpl *template.Template, fn func(parse.Node)) {
+	defer perf.Track(nil, "template.WalkNodes")()
+
+	if tmpl == nil {
+		return
+	}
+	for _, t := range tmpl.Templates() {
+		if t.Tree == nil || t.Root == nil {
+			continue
+		}
+		walkAST(t.Root, fn)
+	}
+}
+
 // HasTemplateActions checks if a string contains Go template actions.
 // This is a more robust version that uses AST parsing instead of simple string matching.
 func HasTemplateActions(str string) (bool, error) {
 	defer perf.Track(nil, "template.HasTemplateActions")()
 
 	// Quick check - if no template delimiters, no actions possible.
-	if !strings.Contains(str, "{{") {
+	if !strings.Contains(str, templateOpenDelim) {
 		return false, nil
 	}
 
@@ -231,7 +280,7 @@ func ExtractAllFieldRefsByPrefix(templateStr string, prefix string) ([]string, e
 func ExtractPlainFieldRef(templateStr string) (FieldRef, bool, error) {
 	defer perf.Track(nil, "template.ExtractPlainFieldRef")()
 
-	if !strings.Contains(templateStr, "{{") {
+	if !strings.Contains(templateStr, templateOpenDelim) {
 		return FieldRef{}, false, nil
 	}
 
@@ -248,6 +297,8 @@ func ExtractPlainFieldRef(templateStr string) (FieldRef, bool, error) {
 	return ref, ok, nil
 }
 
+// Returns the template's only action node when the template consists of
+// exactly one action surrounded by nothing but whitespace.
 func singlePlainAction(tmpl *template.Template) (*parse.ActionNode, bool) {
 	if tmpl.Tree == nil || tmpl.Root == nil {
 		return nil, false
@@ -271,6 +322,8 @@ func singlePlainAction(tmpl *template.Template) (*parse.ActionNode, bool) {
 	return action, action != nil
 }
 
+// Extracts the field reference from an action that is a single, undecorated
+// field access such as .a.b with no pipeline or arguments.
 func fieldRefFromAction(action *parse.ActionNode) (FieldRef, bool) {
 	if action.Pipe == nil || len(action.Pipe.Decl) != 0 || len(action.Pipe.Cmds) != 1 {
 		return FieldRef{}, false
@@ -289,6 +342,76 @@ func fieldRefFromAction(action *parse.ActionNode) (FieldRef, bool) {
 	return FieldRef{Path: field.Ident}, true
 }
 
+// HasDynamicScope reports whether a template contains a `range` or `with` action, either of
+// which rebinds "." to something other than the template's root data for the body it encloses.
+// Field references found inside such a body (e.g. `.name` inside
+// `{{ range .vars.list }}{{ .name }}{{ end }}`) are NOT relative to the template's root, so a
+// caller using ExtractFieldRefs to statically determine which root-level fields a template
+// touches (see pkg/list/column.RequiredSections) must treat any template containing dynamic
+// scope as unresolvable rather than misattributing those inner references to the root.
+func HasDynamicScope(templateStr string) (bool, error) {
+	defer perf.Track(nil, "template.HasDynamicScope")()
+
+	if !strings.Contains(templateStr, templateOpenDelim) {
+		return false, nil
+	}
+
+	tmpl, err := template.New("").Parse(templateStr)
+	if err != nil {
+		return false, err
+	}
+
+	tree := tmpl.Tree
+	if tree == nil || tree.Root == nil {
+		return false, nil
+	}
+
+	dynamic := false
+	walkAST(tree.Root, func(node parse.Node) {
+		switch node.(type) {
+		case *parse.RangeNode, *parse.WithNode:
+			dynamic = true
+		}
+	})
+
+	return dynamic, nil
+}
+
+// HasRootReference reports whether a template contains a bare "." action (*parse.DotNode) --
+// e.g. "{{ . }}" or "{{ printf "%v" . }}" -- which accesses the entire root data value rather
+// than a specific named field. ExtractFieldRefs only records *parse.FieldNode matches, so a
+// template consisting solely of "{{ . }}" yields zero field references even though it exposes
+// every field of the root, including ones no FieldNode ever names. Callers like
+// pkg/list/column.RequiredSections that statically enumerate which root-level fields a template
+// touches must treat any such reference as unresolvable rather than silently recording it as
+// touching nothing.
+func HasRootReference(templateStr string) (bool, error) {
+	defer perf.Track(nil, "template.HasRootReference")()
+
+	if !strings.Contains(templateStr, templateOpenDelim) {
+		return false, nil
+	}
+
+	tmpl, err := template.New("").Parse(templateStr)
+	if err != nil {
+		return false, err
+	}
+
+	tree := tmpl.Tree
+	if tree == nil || tree.Root == nil {
+		return false, nil
+	}
+
+	root := false
+	walkAST(tree.Root, func(node parse.Node) {
+		if _, ok := node.(*parse.DotNode); ok {
+			root = true
+		}
+	})
+
+	return root, nil
+}
+
 // LookupFieldPath resolves a field path against map-like data.
 func LookupFieldPath(data any, path []string) (any, bool) {
 	defer perf.Track(nil, "template.LookupFieldPath")()
@@ -304,6 +427,7 @@ func LookupFieldPath(data any, path []string) (any, bool) {
 	return current, true
 }
 
+// Reads key from a map[string]any or any string-keyed map.
 func lookupMapValue(data any, key string) (any, bool) {
 	if data == nil {
 		return nil, false

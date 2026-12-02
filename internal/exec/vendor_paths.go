@@ -9,6 +9,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
 // Path resolution for vendoring. Three questions get answered here, and they have different answers
@@ -21,11 +22,27 @@ import (
 // Sources are anchored per manifest so an imported manifest stays self-contained; targets are
 // anchored to a single root so splitting a manifest into imports never moves vendored artifacts.
 
+// getVendorDirToUse returns the appropriate vendor directory for file resolution. It prefers
+// the precomputed VendorDirAbsolutePath (set by AtmosConfigAbsolutePaths, the same mechanism
+// cloudposse/atmos#2864 uses for the top-level base_path), falling back to joining the raw
+// BasePath/Vendor.BasePath for callers that construct an AtmosConfiguration by hand without
+// running it through AtmosConfigAbsolutePaths first (e.g. tests). Mirrors getWorkflowsDirToUse
+// and getBasePathToUse (validate_component.go).
+func getVendorDirToUse(atmosConfig *schema.AtmosConfiguration) string {
+	if atmosConfig.VendorDirAbsolutePath != "" {
+		return atmosConfig.VendorDirAbsolutePath
+	}
+	// u.JoinPath (unlike filepath.Join) returns an already-absolute Vendor.BasePath as-is
+	// instead of nesting it under BasePath. getBasePathToUse (not raw atmosConfig.BasePath)
+	// keeps this consistent with getWorkflowsDirToUse's identical fallback.
+	return u.JoinPath(getBasePathToUse(atmosConfig), atmosConfig.Vendor.BasePath)
+}
+
 // Helper function to resolve the vendor config file path.
 func resolveVendorConfigFilePath(atmosConfig *schema.AtmosConfiguration, vendorConfigFile string, checkGlobalConfig bool) string {
 	if checkGlobalConfig && atmosConfig.Vendor.BasePath != "" {
 		if !filepath.IsAbs(atmosConfig.Vendor.BasePath) {
-			return filepath.Join(atmosConfig.BasePath, atmosConfig.Vendor.BasePath)
+			return getVendorDirToUse(atmosConfig)
 		}
 		return atmosConfig.Vendor.BasePath
 	}
@@ -33,7 +50,7 @@ func resolveVendorConfigFilePath(atmosConfig *schema.AtmosConfiguration, vendorC
 	// Search for the vendor config file
 	foundVendorConfigFile, fileExists := u.SearchConfigFile(vendorConfigFile)
 	if !fileExists {
-		pathToVendorConfig := filepath.Join(atmosConfig.BasePath, vendorConfigFile)
+		pathToVendorConfig := filepath.Join(getBasePathToUse(atmosConfig), vendorConfigFile)
 		foundVendorConfigFile, fileExists = u.SearchConfigFile(pathToVendorConfig)
 		if !fileExists {
 			return "" // File does not exist, but this is not an error
@@ -57,19 +74,26 @@ func resolveVendorConfigFilePath(atmosConfig *schema.AtmosConfiguration, vendorC
 func resolveVendorTargetBasePath(atmosConfig *schema.AtmosConfiguration, vendorConfigFileName string) string {
 	vendorConfigFilePath := filepath.Dir(vendorConfigFileName)
 
-	if atmosConfig == nil || atmosConfig.Vendor.BasePath == "" || atmosConfig.BasePath == "" {
+	if atmosConfig == nil || atmosConfig.Vendor.BasePath == "" {
 		return vendorConfigFilePath
 	}
 
-	if atmosConfig.BasePath != vendorConfigFilePath {
+	// Prefer the precomputed absolute base path: atmosConfig.BasePath keeps the value as written,
+	// which may be relative to the config file rather than to the working directory.
+	basePath := getBasePathToUse(atmosConfig)
+	if basePath == "" {
+		return vendorConfigFilePath
+	}
+
+	if basePath != vendorConfigFilePath {
 		log.Debug("Resolving relative vendor targets against the Atmos base path",
 			"vendor_config_file", vendorConfigFileName,
 			"vendor_base_path", atmosConfig.Vendor.BasePath,
-			"base_path", atmosConfig.BasePath,
+			"base_path", basePath,
 		)
 	}
 
-	return atmosConfig.BasePath
+	return basePath
 }
 
 // resolveVendorSourceBasePath returns the directory a relative local `source` is resolved against:
@@ -133,9 +157,12 @@ func determineSourceType(uri *string, sourceBasePath string) (bool, bool, bool, 
 	}
 	if parsedURL.Scheme != "" {
 		if parsedURL.Scheme == "file" {
-			trimmedPath := strings.TrimPrefix(filepath.ToSlash(parsedURL.Path), "/")
-			*uri = filepath.Clean(trimmedPath)
+			*uri, _ = vendor.ResolveFileURIPath(*uri)
+			if !filepath.IsAbs(*uri) {
+				*uri = filepath.Join(sourceBasePath, *uri)
+			}
 			useLocalFileSystem = true
+			sourceIsLocalFile = u.FileExists(*uri)
 		}
 	}
 
