@@ -1,5 +1,7 @@
 package store
 
+import "context"
+
 // Store defines the common interface for all store implementations.
 //
 //go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_store.go -package=store
@@ -10,6 +12,41 @@ type Store interface {
 	Get(stack string, component string, key string) (any, error)
 	// GetKey retrieves a value directly by key without stack or component context.
 	GetKey(key string) (any, error)
+}
+
+// RawStore is an optional capability for stores that decode structured values in Get.
+// `!secret ... | raw` uses this capability so an opaque JSON, PEM, or other textual secret is
+// returned byte-for-byte. Bare `!secret` and `!secret ... | path` continue to use Get and
+// preserve the store's structured-value contract.
+type RawStore interface {
+	Store
+	// GetRaw retrieves the original secret text without structured decoding.
+	GetRaw(stack string, component string, key string) (string, error)
+}
+
+// FieldStore is an optional capability for stores that hold structured documents. It selects one
+// exact top-level field without applying the store's default scalar decoding convention.
+type FieldStore interface {
+	Store
+	// GetField retrieves a named field from a stack/component/key document.
+	GetField(stack, component, key, field string) (any, error)
+	// GetKeyField retrieves a named field from a document addressed directly by key.
+	GetKeyField(key, field string) (any, error)
+}
+
+// ContextStore optionally cancels a store read while retaining ownership of
+// authentication cleanup. Existing Store implementations remain compatible.
+type ContextStore interface {
+	Store
+	GetContext(context.Context, string, string, string) (any, error)
+	GetKeyContext(context.Context, string) (any, error)
+}
+
+// ContextFieldStore is the context-aware exact-field counterpart to FieldStore.
+type ContextFieldStore interface {
+	FieldStore
+	GetFieldContext(context.Context, string, string, string, string) (any, error)
+	GetKeyFieldContext(context.Context, string, string) (any, error)
 }
 
 // DeletableStore extends Store with the ability to remove a value. Backends that support

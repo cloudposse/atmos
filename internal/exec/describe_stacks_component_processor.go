@@ -12,13 +12,17 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
+	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/deferred"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	iolib "github.com/cloudposse/atmos/pkg/io"
-	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
@@ -72,6 +76,7 @@ type describeStacksProcessor struct {
 	components           []string
 	sections             []string
 	componentTypes       []string
+	staticOnly           bool
 	processTemplates     bool
 	processYamlFunctions bool
 	authDisabled         bool
@@ -107,15 +112,58 @@ type describeStacksProcessor struct {
 	// nil and reported here instead of aborting the whole describe-stacks call. See
 	// ProcessCustomYamlTagsLenient and ExecuteDescribeStacksWithOptions.
 	onWarning func(DegradationWarning)
+	// degradeAuthErrors mirrors onWarning's lenient/strict split specifically for
+	// resolveComponentAuthManager's own construction failures. withDegradation defaults this
+	// to true (matching the original, single-flag list/describe --error-mode=warn behavior);
+	// withStrictAuth flips it back to false for callers (the Terraform --all/--query preflight)
+	// that want YAML-function values to degrade but a component's own unresolvable identity to
+	// stay fatal.
+	degradeAuthErrors bool
+	// deferredContexts holds every component's deferred-merge contexts, recovered from the
+	// FindStacksMap cache in ExecuteDescribeStacks. processComponentEntry looks up each
+	// component's entry to run Stage 3 (resolveDeferredYamlFunctions) after Stage 2 — this
+	// processor does not go through processStacks (utils.go), so it must resolve deferred
+	// YAML functions itself instead of silently losing their contribution (#2888).
+	deferredContexts AllStacksDeferredContexts
+	// rawStackConfigs holds each stack manifest's own (pre-merge) configuration, keyed by stack
+	// file name. Stack-level locals survive only there; they feed the Starlark ctx.locals scope.
+	rawStackConfigs map[string]map[string]any
+	// evalSections is the opt-in evaluation-scope filter set by
+	// ExecuteDescribeStacksWithEvalSections: when non-nil, template rendering and YAML-function
+	// resolution (Stages 2/3, plus Go-template rendering) only run for these top-level component
+	// sections -- see deferred.IsSectionRequired. This is DELIBERATELY separate from `sections` (which
+	// only trims the OUTPUT after full evaluation and is unaffected by this field): the two solve
+	// different problems and reusing `sections` for both would silently change the long-standing
+	// behavior of `atmos describe stacks --sections=X` (today a pure output filter that never
+	// skips evaluation). Only the `list` commands ever set evalSections; every other caller
+	// leaves it nil and gets exactly the eager-evaluation behavior that predates this field.
+	evalSections []string
+	evalPaths    [][]string
+	// extraComponentTypes are opt-in component kinds processed after the built-in kinds
+	// (see DescribeStacksErrorOptions.ExtraComponentTypes).
+	extraComponentTypes []string
 }
 
 // withDegradation switches the processor to lenient YAML-function processing: recoverable
 // per-value errors are substituted with nil and reported via onWarning instead of failing
 // the whole describe-stacks call. Passing a nil onWarning restores the default strict
-// behavior (equivalent to not calling withDegradation at all).
+// behavior (equivalent to not calling withDegradation at all). A non-nil onWarning also
+// defaults degradeAuthErrors to true (the original, single-flag behavior); chain
+// withStrictAuth to opt back out just for component-specific auth-manager failures.
 func (p *describeStacksProcessor) withDegradation(onWarning func(DegradationWarning)) *describeStacksProcessor {
 	p.onWarning = onWarning
+	p.degradeAuthErrors = onWarning != nil
 	return p
+}
+
+// withStrictAuth keeps a component-specific auth-manager construction failure fatal even
+// though withDegradation has enabled lenient YAML-function processing. Used by the
+// Terraform --all/--query preflight (DescribeStacksErrorOptions.StrictAuth): a not-yet-applied
+// dependency's `!terraform.state` value should degrade, but a component whose own identity
+// can't be resolved should still abort before real Terraform commands run with the wrong
+// (or a merely inherited) credential set.
+func (p *describeStacksProcessor) withStrictAuth() {
+	p.degradeAuthErrors = false
 }
 
 // newDescribeStacksProcessor creates a processor with an empty result map.
@@ -160,7 +208,7 @@ func newDescribeStacksProcessorWithAuthDisabled( //nolint:revive // argument-lim
 		skip:                  skip,
 		authManager:           authManager,
 		finalStacksMap:        make(map[string]any),
-		componentAuthResolver: createComponentAuthManager,
+		componentAuthResolver: terraformcomponent.CreateComponentAuthManager,
 		authManagerCache:      make(map[string]auth.AuthManager),
 	}
 }
@@ -200,11 +248,14 @@ func (p *describeStacksProcessor) resolveComponentAuthManager(
 	componentName, stackName string,
 ) (auth.AuthManager, error) {
 	componentAuthManager := p.authManager
+	if authdeferred.IsDeferred(p.atmosConfig.AuthManager) {
+		return componentAuthManager, nil
+	}
 	if p.authDisabled || !shouldResolvePerComponentAuth(p.processTemplates, p.processYamlFunctions) {
 		return componentAuthManager, nil
 	}
 	authSection, hasAuth := componentSection[cfg.AuthSectionName].(map[string]any)
-	if !hasAuth || !hasDefaultIdentity(authSection) {
+	if !hasAuth || !terraformcomponent.HasDefaultIdentity(authSection) {
 		return componentAuthManager, nil
 	}
 
@@ -220,11 +271,11 @@ func (p *describeStacksProcessor) resolveComponentAuthManager(
 
 	resolver := p.componentAuthResolver
 	if resolver == nil {
-		resolver = createComponentAuthManager
+		resolver = terraformcomponent.CreateComponentAuthManager
 	}
 	resolved, createErr := resolver(p.atmosConfig, componentSection, componentName, stackName, p.authManager)
 	if createErr != nil {
-		if p.onWarning != nil {
+		if p.onWarning != nil && p.degradeAuthErrors {
 			p.onWarning(DegradationWarning{
 				Stack:     stackName,
 				Component: componentName,
@@ -249,7 +300,7 @@ func (p *describeStacksProcessor) resolveComponentAuthManager(
 // processor and the nested terraform.state path key per-component AuthManagers identically and cannot
 // drift. See buildComponentAuthCacheKey in terraform_nested_auth_helper.go.
 func (p *describeStacksProcessor) componentAuthCacheKey(authSection map[string]any) (string, bool) {
-	return buildComponentAuthCacheKey(p.authManager, authSection)
+	return terraformcomponent.BuildComponentAuthCacheKey(p.authManager, authSection)
 }
 
 // cacheComponentAuthManager stores a resolved manager, lazily creating the map so struct-literal
@@ -287,6 +338,10 @@ func (p *describeStacksProcessor) processStackFile(stackFileName string, stackMa
 	canResolveNameEarly := stackManifestName != "" ||
 		(p.atmosConfig.Stacks.NameTemplate == "" && GetStackNamePattern(p.atmosConfig) == "")
 
+	if p.staticOnly && p.includeEmptyStacks && !canResolveNameEarly && !p.hasRequestedComponents(stackMap) {
+		return p.includeStaticEmptyStack(stackFileName, stackMap)
+	}
+
 	if p.includeEmptyStacks && canResolveNameEarly {
 		initialName := stackFileName
 		if stackManifestName != "" {
@@ -308,39 +363,48 @@ func (p *describeStacksProcessor) processStackFile(stackFileName string, stackMa
 		return nil
 	}
 
-	type typeEntry struct {
-		name string
-		opts processComponentTypeOpts
-	}
-	typeEntries := []typeEntry{
-		{cfg.TerraformSectionName, processComponentTypeOpts{
-			buildWorkspace:           true,
-			applyMetadataInheritance: true,
-			checkIncludeEmpty:        true,
-		}},
-		{cfg.HelmfileSectionName, processComponentTypeOpts{}},
-		{cfg.PackerSectionName, processComponentTypeOpts{}},
-		{cfg.AnsibleSectionName, processComponentTypeOpts{}},
-		{cfg.KubernetesSectionName, processComponentTypeOpts{applyMetadataInheritance: true}},
-		{cfg.HelmSectionName, processComponentTypeOpts{applyMetadataInheritance: true}},
-		{cfg.ContainerSectionName, processComponentTypeOpts{}},
-		{cfg.EmulatorSectionName, processComponentTypeOpts{}},
-	}
-
-	for _, te := range typeEntries {
-		if len(p.componentTypes) > 0 && !slices.Contains(p.componentTypes, te.name) {
+	types, extra := p.componentTypeOrder()
+	for _, typeName := range types {
+		if len(p.componentTypes) > 0 && !slices.Contains(p.componentTypes, typeName) {
 			continue
 		}
-		typeSection, ok := componentsSection[te.name].(map[string]any)
+		typeSection, ok := componentsSection[typeName].(map[string]any)
 		if !ok {
 			continue
 		}
-		if err := p.processComponentTypeSection(stackFileName, stackManifestName, te.name, typeSection, te.opts); err != nil {
+		opts := processComponentTypeOpts{}
+		switch typeName {
+		case cfg.TerraformSectionName:
+			opts = processComponentTypeOpts{buildWorkspace: true, applyMetadataInheritance: true, checkIncludeEmpty: true}
+		case cfg.KubernetesSectionName, cfg.HelmSectionName, cfg.CloudFormationSectionName:
+			opts.applyMetadataInheritance = true
+		default:
+			opts.applyMetadataInheritance = slices.Contains(extra, typeName)
+		}
+		if err := p.processComponentTypeSection(stackFileName, stackManifestName, typeName, typeSection, opts); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// componentTypeOrder returns the component types to describe: every registered type, then any
+// requested extra kind that is not registered. The second result lists the requested kinds that are
+// not canonical (see deletableComponentTypes); they resolve inherited metadata like the other
+// registry-driven kinds.
+func (p *describeStacksProcessor) componentTypeOrder() (types, extra []string) {
+	types = componentSectionSearchOrder()
+	for _, name := range p.extraComponentTypes {
+		if name == "" || slices.Contains(deletableComponentTypes, name) || slices.Contains(extra, name) {
+			continue
+		}
+		extra = append(extra, name)
+		if !slices.Contains(types, name) {
+			types = append(types, name)
+		}
+	}
+	return types, extra
 }
 
 // processComponentTypeSection iterates over every component within a component type section
@@ -423,17 +487,27 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	}
 
 	info := buildConfigAndStacksInfo(componentName, stackFileName, stackManifestName, secs)
+	// Match the identity a single-component command (describe component, terraform plan) reports.
+	info.ComponentType = typeName
+	info.StackFile = stackFileName
+	info.StackLocalsSection = stackLocalsForComponent(p.rawStackConfigs, stackFileName, typeName)
+	info.EvaluationPaths = deferred.ExpandEvaluationPaths(componentSection, p.evalPaths, p.atmosConfig.Templates.Settings.Delimiters...)
 
 	// Ensure the component key is present in the info's ComponentSection.
 	if comp, ok := info.ComponentSection[cfg.ComponentSectionName].(string); !ok || comp == "" {
 		info.ComponentSection[cfg.ComponentSectionName] = componentName
 	}
 
-	// Resolve the logical stack name.  When the name_pattern path is taken, resolveStackName
+	// Resolve the logical stack name.  When the name_pattern path is taken, ResolveStackName
 	// also returns the populated Context so that BuildTerraformWorkspace and template functions
 	// that read info.Context see non-zero values (matching the original monolith's behaviour).
-	stackName, resolvedContext, err := resolveStackName(p.atmosConfig, stackFileName, stackManifestName, info, secs.vars)
+	stackName, resolvedContext, err := p.resolveStackName(stackFileName, stackManifestName, info, secs.vars)
 	if err != nil {
+		return err
+	}
+	// A name built from a !starlark value is not computable; fail before the stack filter so the
+	// encoded program text never becomes a stack key.
+	if err := ensureLiteralStackIdentity(stackFileName, stackName, info.ComponentSection); err != nil {
 		return err
 	}
 	info.Context = resolvedContext
@@ -489,7 +563,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	ensureComponentEntryInMap(p.finalStacksMap, stackName, typeName, componentName)
 
 	// Terraform-only: build and attach the Terraform workspace.
-	if opts.buildWorkspace {
+	if opts.buildWorkspace && !p.staticOnly {
 		workspace, wsErr := BuildTerraformWorkspace(p.atmosConfig, info)
 		if wsErr != nil {
 			return wsErr
@@ -522,7 +596,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 
 	// Process Go templates.
 	if p.processTemplates {
-		componentSection, err = processComponentSectionTemplates(p.atmosConfig, &info, componentSection, secs.settings)
+		componentSection, err = processComponentSectionTemplates(p.atmosConfig, &info, componentSection, secs.settings, p.evaluationSections(&info), p.onWarning)
 		if err != nil {
 			return err
 		}
@@ -541,17 +615,29 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 		if !isComponentEnabled(secs.metadata, componentName) {
 			skip = disabledComponentTerraformSkip(p.skip)
 		}
+		yamlSkip, finishValues := prepareConfigurationValues(p.atmosConfig, &info, skip, p.evaluationSections(&info))
 		componentSection, err = processComponentSectionYAMLFunctions(
 			p.atmosConfig,
 			&info,
 			componentSection,
-			skip,
+			yamlSkip,
 			p.onWarning,
 			!p.resolveSecrets && iolib.MaskingEnabled(),
+			p.evaluationSections(&info),
 		)
 		if err != nil {
 			return err
 		}
+		info.ComponentSection = componentSection
+
+		componentSection, err = p.resolveDeferredForComponent(&info, secs.settings, stackFileName, typeName, componentName, componentSection, skip)
+		if err != nil {
+			return err
+		}
+		if err := finishValues(); err != nil {
+			return err
+		}
+		componentSection = info.ComponentSection
 	}
 	if hasLiteralMocks {
 		componentSection[cfg.MocksSectionName] = literalMocks
@@ -562,6 +648,12 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 		info.ComponentSection[sourcesSectionName] = sources
 	}
 
+	componentSection = literalsource.RestoreMap(componentSection)
+	if hasSources {
+		componentSection[sourcesSectionName] = restoreConfigSourceLiterals(sources)
+	}
+	info.ComponentSection = componentSection
+
 	// Write the (optionally filtered) sections into the result map.
 	includeEmpty := resolveIncludeEmpty(p.atmosConfig, opts.checkIncludeEmpty)
 	destMap, ok := getComponentDestMap(p.finalStacksMap, stackName, typeName, componentName)
@@ -571,6 +663,48 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	addSectionsToComponentEntry(destMap, componentSection, p.sections, includeEmpty)
 
 	return nil
+}
+
+// resolveDeferredForComponent runs Stage 3 (resolveDeferredYamlFunctions) for a single component
+// when a deferred-merge context was recorded for it during FindStacksMap, deep-merging the result
+// against any concrete override at the same path. Without this, a section that only survived
+// Stage 2's structural merge as an unresolved function string (or a placeholder) would silently
+// lose that function's contribution — the same #2888 data-loss bug the main describe-component/plan
+// path (processStacks in utils.go) fixes via this same call. Returns componentSection unchanged
+// when no deferred context was recorded for this component.
+func (p *describeStacksProcessor) resolveDeferredForComponent(
+	info *schema.ConfigAndStacksInfo,
+	settings map[string]any,
+	stackFileName, typeName, componentName string,
+	componentSection map[string]any,
+	skip []string,
+) (map[string]any, error) {
+	compDctx, ok := p.deferredContexts[stackFileName][typeName][componentName]
+	if !ok {
+		return componentSection, nil
+	}
+
+	info.DeferredMergeContexts = compDctx
+	var settingsSectionStruct schema.Settings
+	if err := mapstructure.Decode(settings, &settingsSectionStruct); err != nil {
+		return nil, fmt.Errorf("component %q in stack manifest %q: decoding settings for deferred YAML function resolution: %w", componentName, stackFileName, err)
+	}
+
+	// Leave the context nil when template processing is off, as processStacks does: the
+	// whole-document template pass was skipped, so the deferred resolver must not render inherited
+	// strings that merely contain template delimiters.
+	var componentTemplateContext map[string]any
+	if p.processTemplates {
+		componentTemplateContext = make(map[string]any, len(info.ComponentSection))
+		for k, v := range info.ComponentSection {
+			componentTemplateContext[k] = v
+		}
+	}
+	if err := resolveDeferredYamlFunctions(p.atmosConfig, info, &settingsSectionStruct, componentTemplateContext, skip, p.evaluationSections(info), p.onWarning); err != nil {
+		return nil, err
+	}
+
+	return info.ComponentSection, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -704,43 +838,20 @@ func buildConfigAndStacksInfo(
 	}
 }
 
-// resolveStackName determines the final logical stack name to use when writing to the result map.
+// ResolveStackName determines the final logical stack name to use when writing to the result map.
 // Precedence: manifest name > name_template > name_pattern > filename.
 // It also returns the schema.Context populated when a name_pattern is used; callers should
 // set info.Context from the returned value so that BuildTerraformWorkspace and template
 // functions have access to the correct context fields.
-func resolveStackName(
+func ResolveStackName(
 	atmosConfig *schema.AtmosConfiguration,
 	stackFileName, stackManifestName string,
 	info schema.ConfigAndStacksInfo, //nolint:gocritic // hugeParam: read-only, passed by value intentionally.
 	varsSection map[string]any,
 ) (string, schema.Context, error) {
-	switch {
-	case stackManifestName != "":
-		return stackManifestName, schema.Context{}, nil
+	defer perf.Track(atmosConfig, "exec.ResolveStackName")()
 
-	case atmosConfig.Stacks.NameTemplate != "":
-		name, err := ProcessTmpl(atmosConfig, "describe-stacks-name-template",
-			atmosConfig.Stacks.NameTemplate, info.ComponentSection, false)
-		if err != nil {
-			return "", schema.Context{}, err
-		}
-		return name, schema.Context{}, nil
-
-	case GetStackNamePattern(atmosConfig) != "":
-		context := cfg.GetContextFromVars(varsSection)
-		name, err := cfg.GetContextPrefix(stackFileName, context, GetStackNamePattern(atmosConfig), stackFileName)
-		if err != nil {
-			// Fall back to filename when pattern validation fails.
-			log.Debug("Pattern validation failed, using filename as stack name",
-				logFieldStack, stackFileName, "error", err)
-			return stackFileName, context, nil
-		}
-		return name, context, nil
-
-	default:
-		return stackFileName, schema.Context{}, nil
-	}
+	return NamingResolver().ResolveStackName(atmosConfig, stackFileName, stackManifestName, info, varsSection)
 }
 
 // Metadata subsection keys read by the tags/labels scope gate and the
@@ -981,27 +1092,56 @@ func addSectionsToComponentEntry(
 
 // processComponentSectionTemplates applies Go template processing to a component section
 // and returns the rendered section as a map.
+//
+// The evalSections parameter is the opt-in evaluation-scope filter (see deferred.IsSectionRequired): when
+// non-nil, only the top-level sections it names are serialized into the template SOURCE that
+// text/template actually parses and executes -- any atmos.Component/atmos.GomplateDatasource/etc.
+// call embedded in a skipped section's raw text is never invoked, which is the actual fix for
+// https://github.com/cloudposse/atmos/issues/3068. The template CONTEXT (the "." root available
+// to {{ }} expressions) is still built from the full, unfiltered componentSection below, so a
+// required section's template can still plain-field-access into a skipped section's raw (merged
+// but unrendered) value -- see the accepted cross-section limitation documented on
+// deferred.IsSectionRequired's callers.
 func processComponentSectionTemplates(
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
 	componentSection map[string]any,
 	settingsSection map[string]any,
+	evalSections []string,
+	warnings ...func(DegradationWarning),
 ) (map[string]any, error) {
+	evalInput, evalExcluded := deferred.SplitSectionsByRequirement(componentSection, evalSections)
+	evalInput, fieldExcluded := deferred.SplitEvaluationFields(evalInput, info.EvaluationPaths)
+
 	// Sections computed from Terraform source code (`component_info`) are not Atmos
 	// configuration and must not be rendered as `Go` templates. They stay in the template
 	// context below, only the rendered input excludes them. See #2145.
-	templateInput, nonTemplatedSections := splitNonTemplatedSections(componentSection)
+	templateInput, nonTemplatedSections := splitNonTemplatedSections(evalInput)
 
-	componentSectionStr, err := atmosYaml.ConvertToYAMLPreservingDelimiters(
-		templateInput,
-		atmosConfig.Templates.Settings.Delimiters,
-	)
-	if err != nil {
-		return nil, err
+	if len(templateInput) == 0 {
+		// Nothing needs template rendering (e.g. no column references any section). Skip
+		// ProcessTmplWithDatasources and the YAML round-trip entirely and hand back every section
+		// untouched -- this is the fast path that avoids the atmos.Component/GomplateDatasource
+		// slow path in #3068 when it isn't needed at all.
+		//
+		// Size the map from a single len() — CodeQL's allocation-size-overflow rule flags
+		// len(nonTemplatedSections)+len(evalExcluded); the map grows as needed for the rest.
+		result := make(map[string]any, len(nonTemplatedSections))
+		restoreNonTemplatedSections(result, nonTemplatedSections)
+		restoreNonTemplatedSections(result, evalExcluded)
+		deferred.RestoreEvaluationFields(result, fieldExcluded)
+		return result, nil
 	}
 
 	var settingsSectionStruct schema.Settings
-	if err = mapstructure.Decode(settingsSection, &settingsSectionStruct); err != nil {
+	if err := mapstructure.Decode(settingsSection, &settingsSectionStruct); err != nil {
+		return nil, err
+	}
+	componentSectionStr, err := atmosYaml.ConvertToYAMLPreservingDelimiters(
+		templateInput,
+		delimiters.ForComponent(atmosConfig, &settingsSectionStruct),
+	)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1034,6 +1174,19 @@ func processComponentSectionTemplates(
 		true,
 	)
 	if err != nil {
+		if authdeferred.IsDeferred(atmosConfig.AuthManager) && canDegradeValue(atmosConfig, err) && len(warnings) > 0 && warnings[0] != nil {
+			converted, renderErr := renderDeferredTemplateValues(templateInput, &deferredTemplateOptions{
+				config: atmosConfig, info: info, settings: &settingsSectionStruct,
+				templateContext: componentTemplateContext, onWarning: warnings[0],
+			})
+			if renderErr != nil {
+				return nil, renderErr
+			}
+			restoreNonTemplatedSections(converted, nonTemplatedSections)
+			restoreNonTemplatedSections(converted, evalExcluded)
+			deferred.RestoreEvaluationFields(converted, fieldExcluded)
+			return converted, nil
+		}
 		return nil, err
 	}
 
@@ -1052,6 +1205,8 @@ func processComponentSectionTemplates(
 	}
 
 	restoreNonTemplatedSections(converted, nonTemplatedSections)
+	restoreNonTemplatedSections(converted, evalExcluded)
+	deferred.RestoreEvaluationFields(converted, fieldExcluded)
 
 	return converted, nil
 }
@@ -1060,6 +1215,14 @@ func processComponentSectionTemplates(
 // When onWarning is non-nil, recoverable per-value errors are tolerated — see
 // ProcessCustomYamlTagsLenient. For example, a Terraform backend might not yet be provisioned.
 // The secretsMaskOnly parameter selects the inspection behavior that replaces !secret values without a backend lookup.
+//
+// The evalSections parameter is the opt-in evaluation-scope filter (see deferred.IsSectionRequired): when
+// non-nil, only the top-level sections it names are walked for
+// `!terraform.state`/`!terraform.output`/`!store`/etc. YAML functions. Skipped sections are
+// restored untouched afterward. Starlark values can read dependencies outside the
+// selected sections through info.ComponentSection; the configuration resolver
+// overlays the rendered evaluation input onto that context without changing the
+// excluded fields in the returned component.
 func processComponentSectionYAMLFunctions(
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
@@ -1067,14 +1230,19 @@ func processComponentSectionYAMLFunctions(
 	skip []string,
 	onWarning func(DegradationWarning),
 	secretsMaskOnly bool,
+	evalSections []string,
 ) (map[string]any, error) {
 	info.SecretsMaskOnly = secretsMaskOnly
+
+	evalInput, evalExcluded := deferred.SplitSectionsByRequirement(componentSection, evalSections)
+	evalInput, fieldExcluded := deferred.SplitEvaluationFields(evalInput, info.EvaluationPaths)
+
 	var converted map[string]any
 	var err error
 	if onWarning != nil {
 		converted, err = ProcessCustomYamlTagsLenient(
 			atmosConfig,
-			componentSection,
+			evalInput,
 			info.Stack,
 			skip,
 			info,
@@ -1083,7 +1251,7 @@ func processComponentSectionYAMLFunctions(
 	} else {
 		converted, err = ProcessCustomYamlTags(
 			atmosConfig,
-			componentSection,
+			evalInput,
 			info.Stack,
 			skip,
 			info,
@@ -1092,6 +1260,8 @@ func processComponentSectionYAMLFunctions(
 	if err != nil {
 		return nil, err
 	}
+	deferred.RestoreEvaluationFields(converted, fieldExcluded)
+	restoreNonTemplatedSections(converted, evalExcluded)
 	return converted, nil
 }
 
@@ -1176,8 +1346,7 @@ func applyTerraformMetadataInheritance(
 }
 
 // hasStackExplicitComponents reports whether a stack section contains any component
-// entries under components.terraform, components.helmfile, components.packer, or
-// components.ansible.
+// entries under built-in or dynamically registered component types.
 func hasStackExplicitComponents(stackSection map[string]any) bool {
 	componentsSection, ok := stackSection[cfg.ComponentsSectionName]
 	if !ok || componentsSection == nil {
@@ -1187,16 +1356,7 @@ func hasStackExplicitComponents(stackSection map[string]any) bool {
 	if !ok {
 		return false
 	}
-	for _, typeName := range []string{
-		cfg.TerraformSectionName,
-		cfg.HelmfileSectionName,
-		cfg.PackerSectionName,
-		cfg.AnsibleSectionName,
-		cfg.KubernetesSectionName,
-		cfg.HelmSectionName,
-		cfg.ContainerSectionName,
-		cfg.EmulatorSectionName,
-	} {
+	for _, typeName := range componentSectionSearchOrder() {
 		if typeMap, ok := comps[typeName].(map[string]any); ok && len(typeMap) > 0 {
 			return true
 		}
@@ -1261,4 +1421,20 @@ func stackHasNonEmptyComponents(componentsSection map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func (p *describeStacksProcessor) evaluationSections(info *schema.ConfigAndStacksInfo) []string {
+	if p.evalPaths == nil {
+		return p.evalSections
+	}
+	if info.EvaluationPaths == nil {
+		return nil
+	}
+	sections := make([]string, 0)
+	for _, path := range info.EvaluationPaths {
+		if len(path) > 0 && !slices.Contains(sections, path[0]) {
+			sections = append(sections, path[0])
+		}
+	}
+	return sections
 }

@@ -32,17 +32,45 @@ func TestCommandProviderMetadata(t *testing.T) {
 	for _, cmd := range provider.GetCommand().Commands() {
 		subcommands = append(subcommands, cmd.Name())
 	}
-	assert.ElementsMatch(t, []string{"template", "diff", "plan", "apply", "deploy", "delete", "plugin", "repo"}, subcommands)
+	assert.ElementsMatch(t, []string{"template", "diff", "plan", "values", "apply", "deploy", "delete", "plugin", "repo"}, subcommands)
+}
+
+// helmCmd must not re-register the global flag set as its own local
+// persistent flags — see the identical fix/rationale on CloudFormationCmd
+// (cmd/aws/cloudformation/cloudformation_test.go's
+// TestCloudFormationCmd_DoesNotDuplicateGlobalFlags). Both command families
+// previously used flags.WithCommonFlags(), which pulls in the entire
+// flags.GlobalFlagsRegistry() (already registered persistently on RootCmd
+// and inherited by every subcommand) as a second, separately-viper-bound
+// local copy.
+func TestHelmCmd_DoesNotDuplicateGlobalFlags(t *testing.T) {
+	globalOnlyFlags := []string{
+		"base-path", "chdir", "config", "config-path", "cast", "ai",
+		"force-color", "force-tty", "heatmap", "heatmap-mode", "logs-file",
+		"logs-level", "mask", "no-color", "pager", "profile", "profiler-host",
+		"profiler-port", "redirect-stderr", "settings-list-merge-strategy",
+		"skill", "edition", "identity",
+	}
+	for _, name := range globalOnlyFlags {
+		assert.Nil(t, helmCmd.PersistentFlags().Lookup(name),
+			"%q must not be locally registered on helmCmd — it is already a global RootCmd persistent flag", name)
+	}
+
+	assert.NotNil(t, helmCmd.PersistentFlags().Lookup("stack"), "expected --stack to remain a local persistent flag")
+	assert.NotNil(t, helmCmd.PersistentFlags().Lookup("dry-run"), "expected --dry-run to remain a local persistent flag")
 }
 
 func TestNewOperationCommandRegistersExpectedFlags(t *testing.T) {
 	templateCmd := newOperationCommand("template", "Render")
-	for _, name := range []string{"all", "affected", "include-dependents", "repo-path", "base", "ref", "sha", "ssh-key", "ssh-key-password", "clone-target-ref", "output", "output-dir", "split", "tags", "labels"} {
+	for _, name := range []string{"namespace", "all", "affected", "include-dependents", "repo-path", "base", "ref", "sha", "ssh-key", "ssh-key-password", "clone-target-ref", "output", "output-dir", "split", "tags", "labels", "dependency-update", "values", "set", "set-string", "set-file", "set-json", "set-literal"} {
 		assert.NotNil(t, templateCmd.Flag(name), "expected template flag %q", name)
 	}
 
 	applyCmd := newOperationCommand("apply", "Apply")
-	assert.NotNil(t, applyCmd.Flag("target"))
+	for _, name := range []string{"namespace", "target", "on-failure", "cleanup-on-failure", "wait", "wait-for-jobs", "timeout", "history-max", "no-hooks", "skip-crds", "dependency-update", "values", "set", "set-string", "set-file", "set-json", "set-literal"} {
+		assert.NotNil(t, applyCmd.Flag(name), "expected apply flag %q", name)
+	}
+	assert.Equal(t, "watcher", applyCmd.Flag("wait").NoOptDefVal)
 	assert.Nil(t, applyCmd.Flag("output"))
 	assert.Nil(t, applyCmd.Flag("split"))
 	assert.NotNil(t, applyCmd.ValidArgsFunction)
@@ -51,6 +79,17 @@ func TestNewOperationCommandRegistersExpectedFlags(t *testing.T) {
 
 	// template does not get --target; apply/deploy do.
 	assert.Nil(t, templateCmd.Flag("target"))
+	assert.Nil(t, templateCmd.Flag("wait"))
+
+	deleteCmd := newOperationCommand("delete", "Delete")
+	for _, name := range []string{"namespace", "wait", "timeout", "no-hooks"} {
+		assert.NotNil(t, deleteCmd.Flag(name), "expected delete flag %q", name)
+	}
+	assert.Nil(t, deleteCmd.Flag("on-failure"))
+	assert.Nil(t, deleteCmd.Flag("dependency-update"))
+	for _, name := range helmValueOverrideFlags {
+		assert.Nil(t, deleteCmd.Flag(name), "delete must not accept Helm value override flag %q", name)
+	}
 
 	// diff/plan get the baseline-selection flags; other operations do not.
 	for _, opName := range []string{"diff", "plan"} {
@@ -58,9 +97,100 @@ func TestNewOperationCommandRegistersExpectedFlags(t *testing.T) {
 		for _, name := range []string{"against", "from-manifest", "context"} {
 			assert.NotNil(t, opCmd.Flag(name), "expected %q flag on %q", name, opName)
 		}
+		assert.NotNil(t, opCmd.Flag("dependency-update"))
+		for _, name := range helmValueOverrideFlags {
+			assert.NotNil(t, opCmd.Flag(name), "expected %q flag on %q", name, opName)
+		}
 	}
 	assert.Nil(t, applyCmd.Flag("against"))
 	assert.Nil(t, templateCmd.Flag("from-manifest"))
+
+	valuesCmd := newOperationCommand("values", "Values")
+	assert.NotNil(t, valuesCmd.Flag("stack"))
+	assert.Nil(t, valuesCmd.Flag("namespace"))
+	assert.Nil(t, valuesCmd.Flag("dependency-update"))
+	assert.Nil(t, valuesCmd.Flag("all"))
+	assert.Nil(t, valuesCmd.Flag("affected"))
+	assert.Contains(t, valuesCmd.Example, "atmos helm values monitoring -s plat-ue2-dev --set image.tag=2026.09.09")
+	for _, name := range helmValueOverrideFlags {
+		assert.NotNil(t, valuesCmd.Flag(name), "expected %q flag on values", name)
+	}
+}
+
+func TestHelmValueOverrideFlagsPreserveRepeatedRawValues(t *testing.T) {
+	cmd := newOperationCommand("apply", "Apply")
+	require.NoError(t, cmd.Flags().Set("set", `labels=one,two`))
+	require.NoError(t, cmd.Flags().Set("set", `image.tag=1.2.3`))
+	require.NoError(t, cmd.Flags().Set("values", "first.yaml"))
+	require.NoError(t, cmd.Flags().Set("values", "second.yaml"))
+
+	assert.Equal(t, "stringArray", cmd.Flag("set").Value.Type())
+	assert.Equal(t, []string{`labels=one,two`, `image.tag=1.2.3`}, getOperationFlags(cmd)["set"])
+	assert.Equal(t, []string{"first.yaml", "second.yaml"}, getOperationFlags(cmd)["values"])
+}
+
+func TestBareWaitDoesNotConsumeComponentArgument(t *testing.T) {
+	for _, operation := range []string{"apply", "deploy", "delete"} {
+		t.Run(operation, func(t *testing.T) {
+			cmd := newOperationCommand(operation, operation)
+			require.NoError(t, cmd.ParseFlags([]string{"--wait", "app"}))
+			assert.Equal(t, "watcher", cmd.Flag("wait").Value.String())
+			assert.Equal(t, []string{"app"}, cmd.Flags().Args())
+		})
+	}
+}
+
+func TestGetOperationFlagsIncludesOnlyExplicitLifecycleFlags(t *testing.T) {
+	cmd := configuredOperationCommand(t, "apply", map[string]string{
+		"namespace":          "incident-ns",
+		"on-failure":         "rollback",
+		"cleanup-on-failure": "true",
+		"wait":               "legacy",
+		"wait-for-jobs":      "true",
+		"timeout":            "15m",
+		"history-max":        "0",
+		"no-hooks":           "true",
+		"skip-crds":          "true",
+		"dependency-update":  "true",
+	})
+
+	actual := getOperationFlags(cmd)
+	assert.Equal(t, "incident-ns", actual["namespace"])
+	assert.Equal(t, "rollback", actual[cfg.HelmOnFailureSectionName])
+	assert.Equal(t, true, actual[cfg.HelmCleanupOnFailureSectionName])
+	assert.Equal(t, "legacy", actual[cfg.HelmWaitStrategySectionName])
+	assert.Equal(t, true, actual[cfg.HelmWaitJobsSectionName])
+	assert.Equal(t, "15m", actual[cfg.HelmTimeoutSectionName])
+	assert.Equal(t, 0, actual[cfg.HelmHistoryMaxSectionName])
+	assert.Equal(t, false, actual[cfg.HelmChartHooksSectionName])
+	assert.Equal(t, "skip", actual[cfg.HelmCRDsSectionName])
+	assert.Equal(t, true, actual[cfg.HelmDependencyUpdateSectionName])
+
+	defaults := getOperationFlags(newOperationCommand("apply", "Apply"))
+	assert.NotContains(t, defaults, "namespace")
+	for _, key := range []string{
+		cfg.HelmOnFailureSectionName,
+		cfg.HelmCleanupOnFailureSectionName,
+		cfg.HelmWaitStrategySectionName,
+		cfg.HelmWaitJobsSectionName,
+		cfg.HelmTimeoutSectionName,
+		cfg.HelmHistoryMaxSectionName,
+		cfg.HelmChartHooksSectionName,
+		cfg.HelmCRDsSectionName,
+		cfg.HelmDependencyUpdateSectionName,
+	} {
+		assert.NotContains(t, defaults, key)
+	}
+}
+
+func TestOnFailureFlagUsesSingleActionAndCanClear(t *testing.T) {
+	cmd := newOperationCommand("apply", "Apply")
+	require.NoError(t, cmd.ParseFlags([]string{"--on-failure=rollback"}))
+	assert.Equal(t, "rollback", getOperationFlags(cmd)[cfg.HelmOnFailureSectionName])
+
+	cleared := newOperationCommand("apply", "Apply")
+	require.NoError(t, cleared.ParseFlags([]string{"--on-failure="}))
+	assert.Empty(t, getOperationFlags(cleared)[cfg.HelmOnFailureSectionName])
 }
 
 func TestSelectionFlagsAndComponentCompletion(t *testing.T) {
@@ -233,6 +363,8 @@ func TestRunOperationBuildsExecutionContext(t *testing.T) {
 		"against": "target",
 		"context": "5",
 	})
+	type contextKey struct{}
+	cmd.SetContext(context.WithValue(context.Background(), contextKey{}, "command"))
 	cmd.Flags().String("stack", "", "")
 	require.NoError(t, cmd.Flags().Set("stack", "dev"))
 
@@ -245,6 +377,32 @@ func TestRunOperationBuildsExecutionContext(t *testing.T) {
 	assert.Equal(t, []string{"app"}, provider.ctx.Args)
 	assert.Equal(t, "target", provider.ctx.Flags["against"])
 	assert.Equal(t, 5, provider.ctx.Flags["context"])
+	assert.Equal(t, "command", provider.ctx.GoContext().Value(contextKey{}))
+}
+
+func TestRunOperationBuildsApplyDryRunExecutionContext(t *testing.T) {
+	provider := &capturingHelmProvider{}
+	originalProviders := component.ListProviders()
+	require.NoError(t, component.Register(provider))
+	t.Cleanup(func() {
+		component.Reset()
+		for _, providers := range originalProviders {
+			for _, original := range providers {
+				require.NoError(t, component.Register(original))
+			}
+		}
+	})
+
+	cmd := newOperationCommand("apply", "Apply")
+	cmd.Flags().Bool("dry-run", false, "")
+	cmd.Flags().String("stack", "", "")
+	require.NoError(t, cmd.Flags().Set("dry-run", "true"))
+	require.NoError(t, cmd.Flags().Set("stack", "dev"))
+
+	require.NoError(t, runOperation(cmd, "apply", []string{"app"}))
+	require.NotNil(t, provider.ctx)
+	assert.Equal(t, "apply", provider.ctx.SubCommand)
+	assert.True(t, provider.ctx.ConfigAndStacksInfo.DryRun)
 }
 
 type capturingHelmProvider struct {
@@ -273,6 +431,49 @@ func configuredOperationCommand(t *testing.T, name string, flags map[string]stri
 		require.NoError(t, cmd.Flags().Set(k, v))
 	}
 	return cmd
+}
+
+func TestServerSideApplyFlagsRegisteredOnApplyOperations(t *testing.T) {
+	for _, operation := range []string{"apply", "deploy"} {
+		t.Run(operation, func(t *testing.T) {
+			cmd := newOperationCommand(operation, operation)
+			require.NotNil(t, cmd.Flag("server-side-apply"))
+			require.NotNil(t, cmd.Flag("force-conflicts"))
+			// A bare --server-side-apply must select "true" without consuming the next argument.
+			assert.Equal(t, "true", cmd.Flag("server-side-apply").NoOptDefVal)
+		})
+	}
+
+	// The apply-method controls are install/upgrade concepts; delete and template must not expose them.
+	for _, operation := range []string{"delete", "template"} {
+		t.Run(operation, func(t *testing.T) {
+			cmd := newOperationCommand(operation, operation)
+			assert.Nil(t, cmd.Flag("server-side-apply"))
+			assert.Nil(t, cmd.Flag("force-conflicts"))
+		})
+	}
+}
+
+func TestBareServerSideApplyDoesNotConsumeComponentArgument(t *testing.T) {
+	cmd := newOperationCommand("apply", "Apply")
+	require.NoError(t, cmd.ParseFlags([]string{"--server-side-apply", "app"}))
+	assert.Equal(t, "true", cmd.Flag("server-side-apply").Value.String())
+	assert.Equal(t, []string{"app"}, cmd.Flags().Args())
+}
+
+func TestGetOperationFlagsMapsServerSideApplyControls(t *testing.T) {
+	cmd := configuredOperationCommand(t, "apply", map[string]string{
+		"server-side-apply": "false",
+		"force-conflicts":   "true",
+	})
+	actual := getOperationFlags(cmd)
+	assert.Equal(t, "false", actual[cfg.HelmServerSideApplySectionName])
+	assert.Equal(t, true, actual[cfg.HelmForceConflictsSectionName])
+
+	// Unset flags must not leak into the resolved map.
+	defaults := getOperationFlags(newOperationCommand("apply", "Apply"))
+	assert.NotContains(t, defaults, cfg.HelmServerSideApplySectionName)
+	assert.NotContains(t, defaults, cfg.HelmForceConflictsSectionName)
 }
 
 func TestValidateOperationArgs(t *testing.T) {
@@ -364,4 +565,38 @@ func TestBuildConfigAndStacksInfoWithNoTagsOrLabels(t *testing.T) {
 
 	assert.Empty(t, info.Tags)
 	assert.Empty(t, info.Labels)
+}
+
+func TestCapabilityFlagsRegisteredOnRenderingOperations(t *testing.T) {
+	for _, name := range []string{"template", "diff", "plan", "apply", "deploy"} {
+		opCmd := newOperationCommand(name, name)
+		assert.NotNil(t, opCmd.Flag("kube-version"), "expected --kube-version on %q", name)
+		assert.NotNil(t, opCmd.Flag("api-versions"), "expected --api-versions on %q", name)
+	}
+	for _, name := range []string{"delete", "values"} {
+		opCmd := newOperationCommand(name, name)
+		assert.Nil(t, opCmd.Flag("kube-version"), "%q does not render a chart", name)
+		assert.Nil(t, opCmd.Flag("api-versions"), "%q does not render a chart", name)
+	}
+}
+
+func TestGetOperationFlagsMapsCapabilityFlags(t *testing.T) {
+	cmd := newOperationCommand("template", "Template")
+	require.NoError(t, cmd.Flags().Set("kube-version", "1.37.0"))
+	require.NoError(t, cmd.Flags().Set("api-versions", "monitoring.coreos.com/v1,monitoring.coreos.com/v1/ServiceMonitor"))
+	require.NoError(t, cmd.Flags().Set("api-versions", "autoscaling.k8s.io/v1"))
+
+	actual := getOperationFlags(cmd)
+	assert.Equal(t, "1.37.0", actual[cfg.HelmKubeVersionSectionName])
+	assert.Equal(t, []string{
+		"monitoring.coreos.com/v1",
+		"monitoring.coreos.com/v1/ServiceMonitor",
+		"autoscaling.k8s.io/v1",
+	}, actual[cfg.HelmAPIVersionsSectionName])
+
+	// Unset flags must not leak into the resolved map, or they would clobber the
+	// component's own kube_version / api_versions.
+	defaults := getOperationFlags(newOperationCommand("template", "Template"))
+	assert.NotContains(t, defaults, cfg.HelmKubeVersionSectionName)
+	assert.NotContains(t, defaults, cfg.HelmAPIVersionsSectionName)
 }

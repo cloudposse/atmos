@@ -353,8 +353,6 @@ func TestDockerRuntime_Pull_Integration(t *testing.T) {
 // (Create, Start, Stop, Remove) for Docker runtime. Tests are intentionally duplicated
 // to verify both Docker and Podman implementations independently, ensuring consistency
 // across runtimes and allowing runtime-specific test evolution if needed.
-//
-//nolint:dupl // Docker and Podman implement identical Runtime interface with same lifecycle behavior.
 func TestDockerRuntime_ContainerLifecycle_Integration(t *testing.T) {
 	// Integration test - tests Create, Start, Stop, Remove lifecycle.
 	runtime := NewDockerRuntime()
@@ -523,7 +521,9 @@ func TestDockerRuntime_RemoteRegistryCache_Integration(t *testing.T) {
 
 	contextDir := t.TempDir()
 	dockerfile := filepath.Join(contextDir, "Dockerfile")
-	require.NoError(t, os.WriteFile(dockerfile, []byte("FROM mirror.gcr.io/library/busybox:1.36\nRUN echo cached-layer > /cache-proof\n"), 0o600))
+	// A copied layer exercises registry caching without resolving an external base image.
+	require.NoError(t, os.WriteFile(filepath.Join(contextDir, "cache-proof"), []byte("cached-layer\n"), 0o600))
+	require.NoError(t, os.WriteFile(dockerfile, []byte("FROM scratch\nCOPY cache-proof /cache-proof\n"), 0o600))
 	cacheRef := "cache-registry:5000/atmos-buildx-cache:latest"
 	buildkitdConfig := filepath.Join(contextDir, "buildkitd.toml")
 	require.NoError(t, os.WriteFile(buildkitdConfig, []byte(`[registry."cache-registry:5000"]
@@ -568,7 +568,8 @@ func TestDockerRuntime_RemoteRegistryCache_Integration(t *testing.T) {
 	importArgs = append(importArgs[:2], append([]string{"--progress=plain"}, importArgs[2:]...)...)
 	output, err := exec.Command("docker", importArgs...).CombinedOutput()
 	require.NoError(t, err, "Buildx cache import failed:\n%s", output)
-	assert.Contains(t, string(output), "CACHED", "second build should reuse the exported registry cache")
+	assert.Regexp(t, `(?m)#[0-9]+ \[1/1\] COPY cache-proof /cache-proof\r?\n#[0-9]+ CACHED`, string(output),
+		"second builder should reuse the copied layer from the exported registry cache")
 }
 
 func TestDockerRuntime_Logs_Integration(t *testing.T) {
@@ -666,4 +667,72 @@ func TestDockerRuntime_Exec_Integration(t *testing.T) {
 	// Note: Exec output goes to os.Stdout/Stderr, we mainly verify it doesn't error.
 	err = runtime.Exec(ctx, containerID, []string{"echo", "test"}, execOpts)
 	require.NoError(t, err, "Exec should succeed")
+}
+
+// TestDockerRuntime_SharedNetworkAliasReachable_Integration proves the
+// networking primitive every fix in this package's AttachSharedNetwork /
+// CurrentContainerNetwork machinery ultimately depends on: two sibling
+// containers on the same real, user-defined Docker network can resolve each
+// other by their registered alias and actually connect over TCP. Nothing in
+// the rest of the suite asserted this directly against a real daemon --
+// everything else mocks the runtime, which can't catch a Docker/host
+// networking assumption that turns out to be wrong (as the 172.17.0.1
+// bridge-gateway assumption was).
+func TestDockerRuntime_SharedNetworkAliasReachable_Integration(t *testing.T) {
+	runtime := NewDockerRuntime()
+	ctx := context.Background()
+
+	if err := runtime.Pull(ctx, "alpine:latest"); err != nil {
+		t.Skipf("Docker not available, skipping network alias test: %v", err)
+		return
+	}
+
+	// Isolate resources across concurrent test processes sharing one Docker daemon.
+	runSuffix := strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	networkName := "atmos-test-alias-net-" + runSuffix
+	require.NoError(t, runtime.EnsureNetwork(ctx, networkName))
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "network", "rm", networkName).Run() // Best-effort test cleanup.
+	})
+
+	// The "server" side: a container that just listens on a TCP port,
+	// registered under the alias its sibling will dial.
+	serverID, err := runtime.Create(ctx, &CreateConfig{
+		Name:    "atmos-test-alias-server-" + runSuffix,
+		Image:   "alpine:latest",
+		Command: []string{"nc", "-l", "-p", "8080"},
+		Networks: []NetworkAttachment{
+			{Name: networkName, Aliases: []string{"probe-server"}},
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = runtime.Remove(ctx, serverID, true) })
+	require.NoError(t, runtime.Start(ctx, serverID))
+
+	// The "client" side: a plain sibling container on the same network, with
+	// no special knowledge of the server beyond its alias -- exactly the
+	// relationship between a job container and an emulator container.
+	clientID, err := runtime.Create(ctx, &CreateConfig{
+		Name:            "atmos-test-alias-client-" + runSuffix,
+		Image:           "alpine:latest",
+		OverrideCommand: true, // sleep infinity.
+		Networks: []NetworkAttachment{
+			{Name: networkName, Aliases: []string{"probe-client"}},
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = runtime.Remove(ctx, clientID, true) })
+	require.NoError(t, runtime.Start(ctx, clientID))
+
+	// Retry briefly: the server's nc listener may not be bound the instant
+	// its container reports "started".
+	var lastErr error
+	for range 10 {
+		lastErr = runtime.Exec(ctx, clientID, []string{"nc", "-z", "-w", "2", "probe-server", "8080"}, &ExecOptions{})
+		if lastErr == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	assert.NoError(t, lastErr, "client container must reach the server container by its network alias")
 }

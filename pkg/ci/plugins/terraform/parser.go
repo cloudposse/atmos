@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -21,9 +23,21 @@ import (
 // diagnostic with a long detail can be large).
 const testJSONMaxLine = 4 * 1024 * 1024
 
+// maxBackfillRunsPerStatus caps synthetic placeholder rows backfillMissingTestJSONRuns can
+// create for a single status. A test_summary count is untrusted input (from the tool's -json
+// stream); without a cap, a single oversized count (e.g. passed: 1000000000) would make the
+// backfill loop append unbounded rows and exhaust memory / hang the CI command.
+const maxBackfillRunsPerStatus = 10_000
+
 // millisecondsPerSecond converts the `elapsed` field (milliseconds in the
 // `test -json` stream) to the seconds used by JUnit `time` attributes.
 const millisecondsPerSecond = 1000.0
+
+// sensitiveOutputPlaceholder is the literal text Terraform/OpenTofu prints in
+// place of a sensitive-flagged output's real value in apply console output
+// (e.g. `secret_key = <sensitive>`), used by extractApplyOutputs to detect
+// sensitivity directly from console text, since the real value never appears.
+const sensitiveOutputPlaceholder = "<sensitive>"
 
 const (
 	testEventDiagnostic = "diagnostic"
@@ -41,6 +55,17 @@ const (
 // Regular expressions for parsing terraform stdout (errors/warnings only).
 // These are compiled at package initialization and are safe for concurrent use
 // as regexp.Regexp is immutable after compilation.
+//
+// The tfAddrPattern constant matches a resource address. Index keys are matched as bracketed
+// units so a for_each key containing spaces (aws_instance.x["my key"]) stays
+// part of the address instead of truncating it.
+const tfAddrPattern = `(?:[^\s\[]+|\[[^\]"]*\]|\["(?:[^"\\]|\\.)*"\])+`
+
+// The deposedPattern constant matches the optional "(deposed object <key>)" qualifier that
+// follows an address when a create_before_destroy replacement leaves an old
+// instance behind.
+const deposedPattern = `(?: \(deposed object [0-9a-f]+\))?`
+
 var (
 	// Matches error messages in terraform output.
 	errorRe = regexp.MustCompile(`(?m)^(?:[│|] )?Error:\s*(.+)$`)
@@ -50,7 +75,8 @@ var (
 
 	// Matches apply summary: "Apply complete! Resources: X added, Y changed, Z destroyed."
 	// Used as fallback when JSON is not available.
-	applySummaryRe = regexp.MustCompile(`Apply complete!\s*Resources:\s*(\d+)\s+added,\s*(\d+)\s+changed,\s*(\d+)\s+destroyed`)
+	// The optional "N imported," prefix appears when the configuration has import blocks.
+	applySummaryRe = regexp.MustCompile(`Apply complete!\s*Resources:\s*(?:(\d+)\s+imported,\s*)?(\d+)\s+added,\s*(\d+)\s+changed,\s*(\d+)\s+destroyed`)
 
 	// Matches destroy summary: "Destroy complete! Resources: X destroyed."
 	// Used as fallback when JSON is not available.
@@ -58,25 +84,56 @@ var (
 
 	// Matches "Plan: X to add, Y to change, Z to destroy."
 	// Used as fallback when JSON is not available.
-	planSummaryRe = regexp.MustCompile(`Plan:\s*(\d+)\s+to add,\s*(\d+)\s+to change,\s*(\d+)\s+to destroy`)
+	// The optional "N to import," prefix appears when the configuration has import blocks;
+	// without it, such plans parsed as zero resource changes.
+	planSummaryRe = regexp.MustCompile(`Plan:\s*(?:(\d+)\s+to import,\s*)?(\d+)\s+to add,\s*(\d+)\s+to change,\s*(\d+)\s+to destroy`)
 
 	// NoChangesRe matches "No changes. Your infrastructure matches the configuration.".
-	noChangesRe = regexp.MustCompile(`No changes\.|Your infrastructure matches the configuration`)
+	// Both phrases are anchored to the start of a line (allowing leading color codes) so
+	// the same words inside a planned attribute value do not read as an empty plan.
+	noChangesRe = regexp.MustCompile(`(?m)^(?:\x1b\[[0-9;]*m)*(?:No changes\.|Your infrastructure matches the configuration)`)
 
 	// Matches resource action lines in terraform plan output:
 	//   # resource_type.name will be created
 	//   # resource_type.name will be updated in-place
 	//   # resource_type.name will be destroyed
+	//   # resource_type.name (deposed object 1234abcd) will be destroyed
+	//   # resource_type.name will be imported
 	//   # resource_type.name must be replaced
+	//   # resource_type.name is tainted, so must be replaced
+	//   # resource_type.name will be replaced, as requested
 	//   # resource_type.name will be read during apply
-	resourceActionRe  = regexp.MustCompile(`(?m)^\s*#\s+(\S+)\s+will be (created|destroyed|updated in-place|read during apply)`)
-	resourceReplaceRe = regexp.MustCompile(`(?m)^\s*#\s+(\S+)\s+must be replaced`)
+	resourceActionRe = regexp.MustCompile(
+		`(?m)^\s*#\s+(` + tfAddrPattern + `)` + deposedPattern + `\s+will be (created|destroyed|updated in-place|read during apply|imported)`,
+	)
+	resourceReplaceRe = regexp.MustCompile(
+		`(?m)^\s*#\s+(` + tfAddrPattern + `)\s+(?:(?:is tainted, so )?must be replaced|will be replaced, as requested)`,
+	)
+
+	// Matches the header comment that opens a resource block in plan output and
+	// captures its address, whatever the action.
+	planResourceHeaderRe = regexp.MustCompile(
+		`^\s*#\s+(` + tfAddrPattern + `)` + deposedPattern + `\s+(?:will be|must be|is tainted)`,
+	)
+
+	// Matches the annotation lines that follow a resource header:
+	//   # (imported from "bucket-name")
+	//   # (moved from aws_s3_bucket.old)
+	planImportedFromRe = regexp.MustCompile(`^\s*#\s+\(imported from `)
+	planMovedFromRe    = regexp.MustCompile(`^\s*#\s+\(moved from (` + tfAddrPattern + `)\)`)
+
+	// Matches a move with no other change: "# old.addr has moved to new.addr".
+	planHasMovedRe = regexp.MustCompile(`^\s*#\s+(` + tfAddrPattern + `)\s+has moved to\s+(` + tfAddrPattern + `)`)
 
 	// Matches resource operation progress lines in terraform apply stdout:
 	//   aws_instance.web: Creating...
 	//   aws_instance.web: Modifying... [id=i-12345]
 	//   aws_instance.web: Destroying... [id=i-12345]
-	applyResourceActionRe = regexp.MustCompile(`(?m)^(\S+): (Creating|Modifying|Destroying)\.\.\.`)
+	//   aws_instance.web (deposed object 1234abcd): Destroying... [id=i-12345]
+	//   aws_s3_bucket.data: Importing... [id=bucket-name]
+	applyResourceActionRe = regexp.MustCompile(
+		`(?m)^(` + tfAddrPattern + `)` + deposedPattern + `: (Creating|Modifying|Destroying|Importing)\.\.\.`,
+	)
 
 	// Matches "Outputs:" section header in terraform apply stdout.
 	outputsSectionRe = regexp.MustCompile(`(?m)^Outputs:\s*$`)
@@ -87,7 +144,13 @@ var (
 
 	// Matches simple output lines: 'key = "value"' or 'key = value'.
 	// Captures key and raw value (including quotes).
-	outputLineRe = regexp.MustCompile(`^(\w+)\s*=\s*(.+)$`)
+	outputLineRe = regexp.MustCompile(`^([\w-]+)\s*=\s*(.+)$`)
+
+	// Matches a double-quoted string, including one left unterminated at end of line.
+	quotedStringRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"?`)
+
+	// Matches a heredoc opener as an output value: "<<EOT" or "<<-EOT".
+	heredocOpenRe = regexp.MustCompile(`^<<-?(\w+)$`)
 
 	// Matches per-run result lines in `terraform test` stdout:
 	//   run "bucket_name_is_namespaced"... pass
@@ -100,6 +163,16 @@ var (
 	//   Failure! 2 passed, 1 failed.
 	// Used as a fallback when per-run lines were not captured.
 	testSummaryRe = regexp.MustCompile(`(?m)^(?:Success|Failure)!\s*(\d+)\s+passed,\s*(\d+)\s+failed`)
+
+	// Matches the file/line locator inside a terraform "Error:"/"Warning:"
+	// diagnostic block. Terraform renders this locator a few ways depending on
+	// context, so the trailing punctuation is intentionally left unanchored:
+	//   on tests/app.tftest.hcl line 30:
+	//   on main.tf line 20, in data "validation_warning" "warn":
+	//   on main.tf line 1
+	// Used to recover assertion location for the summary-line fallback, and to
+	// anchor plan/apply warning annotations at their source line.
+	errorLocationRe = regexp.MustCompile(`(?m)^\s*on\s+(\S+)\s+line\s+(\d+)`)
 )
 
 // ParsePlanJSON parses terraform plan JSON from `terraform show -json <planfile>`.
@@ -179,6 +252,7 @@ func processResourceChange(rc *tfjson.ResourceChange, data *plugin.TerraformOutp
 	}
 
 	if rc.Change.Importing != nil {
+		data.ResourceCounts.Import++
 		data.ImportedResources = append(data.ImportedResources, addr)
 	}
 }
@@ -393,10 +467,12 @@ func ParsePlanOutput(output string) *plugin.OutputResult {
 	extractResourceAddresses(output, data)
 
 	// Try to parse plan summary (fallback regex parsing).
-	if matches := planSummaryRe.FindStringSubmatch(output); len(matches) == 4 {
-		data.ResourceCounts.Create = parseIntOrZero(matches[1])
-		data.ResourceCounts.Change = parseIntOrZero(matches[2])
-		data.ResourceCounts.Destroy = parseIntOrZero(matches[3])
+	importCount := 0
+	if matches := planSummaryRe.FindStringSubmatch(output); matches != nil {
+		importCount = parseIntOrZero(matches[1])
+		data.ResourceCounts.Create = parseIntOrZero(matches[2])
+		data.ResourceCounts.Change = parseIntOrZero(matches[3])
+		data.ResourceCounts.Destroy = parseIntOrZero(matches[4])
 		result.HasChanges = data.ResourceCounts.Create > 0 ||
 			data.ResourceCounts.Change > 0 ||
 			data.ResourceCounts.Destroy > 0
@@ -411,6 +487,19 @@ func ParsePlanOutput(output string) *plugin.OutputResult {
 		result.HasChanges = true
 		data.HasOutputChanges = true
 		data.ChangedResult = "Output values will change. No infrastructure changes."
+	}
+
+	// Keep the summary's import count even when no import addresses were
+	// extracted, so templates can still report the imports.
+	data.ResourceCounts.Import = max(importCount, len(data.ImportedResources))
+
+	// A plan that only imports or moves resources adds, changes and destroys
+	// nothing, yet applying it still rewrites state, so it is not a no-op.
+	if !hasResourceChanges(data.ResourceCounts) {
+		if summary := buildStateOnlySummary(data.ResourceCounts.Import, len(data.MovedResources)); summary != "" {
+			result.HasChanges = true
+			data.ChangedResult = summary
+		}
 	}
 
 	// Extract full warning blocks for CI summary display.
@@ -449,11 +538,15 @@ func ParseApplyOutput(output string) *plugin.OutputResult {
 	}
 
 	// Parse apply summary.
-	if matches := applySummaryRe.FindStringSubmatch(output); len(matches) == 4 {
-		data.ResourceCounts.Create = parseIntOrZero(matches[1])
-		data.ResourceCounts.Change = parseIntOrZero(matches[2])
-		data.ResourceCounts.Destroy = parseIntOrZero(matches[3])
-		result.HasChanges = data.ResourceCounts.Create > 0 ||
+	if matches := applySummaryRe.FindStringSubmatch(output); len(matches) == applySummaryRe.NumSubexp()+1 {
+		// The completed import count comes from the summary, not from "Importing..."
+		// progress lines, which also appear for imports that failed.
+		data.ResourceCounts.Import = parseIntOrZero(matches[1])
+		data.ResourceCounts.Create = parseIntOrZero(matches[2])
+		data.ResourceCounts.Change = parseIntOrZero(matches[3])
+		data.ResourceCounts.Destroy = parseIntOrZero(matches[4])
+		result.HasChanges = data.ResourceCounts.Import > 0 ||
+			data.ResourceCounts.Create > 0 ||
 			data.ResourceCounts.Change > 0 ||
 			data.ResourceCounts.Destroy > 0
 		data.ChangedResult = matches[0]
@@ -478,8 +571,18 @@ func ParseApplyOutput(output string) *plugin.OutputResult {
 			data.UpdatedResources = append(data.UpdatedResources, resource)
 		case "Destroying":
 			data.DeletedResources = append(data.DeletedResources, resource)
+		case "Importing":
+			data.ImportedResources = append(data.ImportedResources, resource)
 		}
 	}
+
+	// A replacement prints as a destroy followed by a create of the same
+	// address (there is no single "Replacing..." progress line), so without
+	// this step a replaced resource would double-report as both created and
+	// deleted instead of matching the single "replaced" action the plan phase
+	// reports for the same address. Reconcile before ResourceCounts/summary
+	// parsing so downstream consumers see one action per address, same as plan.
+	reconcileApplyReplacements(data)
 
 	// Extract outputs from apply stdout (e.g., 'key = "value"' lines after "Outputs:").
 	// This avoids needing to run `terraform output` separately, which would require
@@ -490,6 +593,52 @@ func ParseApplyOutput(output string) *plugin.OutputResult {
 	data.Warnings = ExtractWarningBlocks(output)
 
 	return result
+}
+
+// reconcileApplyReplacements moves any resource address present in both
+// CreatedResources and DeletedResources into ReplacedResources, removing it
+// from the other two lists. Terraform/OpenTofu apply progress output has no
+// distinct "replaced" verb — a replacement is always logged as a destroy of
+// the old instance followed by a create of the new one — so without this
+// step the same address would appear under two separate actions instead of
+// the single "replaced" action the plan phase reports for it.
+func reconcileApplyReplacements(data *plugin.TerraformOutputData) {
+	deleted := make(map[string]bool, len(data.DeletedResources))
+	for _, addr := range data.DeletedResources {
+		deleted[addr] = true
+	}
+
+	replaced := make(map[string]bool)
+	createdOnly := make([]string, 0, len(data.CreatedResources))
+	for _, addr := range data.CreatedResources {
+		if deleted[addr] {
+			if !replaced[addr] {
+				data.ReplacedResources = append(data.ReplacedResources, addr)
+				replaced[addr] = true
+			}
+			continue
+		}
+		createdOnly = append(createdOnly, addr)
+	}
+	data.CreatedResources = createdOnly
+
+	deletedOnly := make([]string, 0, len(data.DeletedResources))
+	for _, addr := range data.DeletedResources {
+		if replaced[addr] {
+			continue
+		}
+		deletedOnly = append(deletedOnly, addr)
+	}
+	data.DeletedResources = deletedOnly
+
+	// Keep ResourceCounts consistent with the reconciled resource lists: each
+	// reconciled pair was originally counted as one create and one delete, but
+	// now represents a single replace action.
+	for range replaced {
+		data.ResourceCounts.Create--
+		data.ResourceCounts.Destroy--
+		data.ResourceCounts.Replace++
+	}
 }
 
 // ParseDestroyOutput parses terraform destroy stdout.
@@ -528,81 +677,135 @@ func ParseDestroyOutput(output string) *plugin.OutputResult {
 func extractApplyOutputs(output string) map[string]plugin.TerraformOutput {
 	defer perf.Track(nil, "terraform.extractApplyOutputs")()
 
-	outputs := make(map[string]plugin.TerraformOutput)
+	scanner := applyOutputScanner{outputs: make(map[string]plugin.TerraformOutput)}
 
 	// Find the "Outputs:" section.
 	loc := outputsSectionRe.FindStringIndex(output)
 	if loc == nil {
-		return outputs
+		return scanner.outputs
 	}
 
 	// Parse lines after "Outputs:".
-	section := output[loc[1]:]
-	lines := strings.Split(section, "\n")
-
-	var currentKey string
-	var currentValue strings.Builder
-	depth := 0 // Track nesting depth for complex values (lists, maps).
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Skip empty lines.
-		if trimmed == "" {
-			continue
-		}
-
-		// If we're inside a complex value (depth > 0), accumulate lines.
-		if depth > 0 {
-			currentValue.WriteString("\n")
-			currentValue.WriteString(trimmed)
-			depth += strings.Count(trimmed, "[") + strings.Count(trimmed, "{")
-			depth -= strings.Count(trimmed, "]") + strings.Count(trimmed, "}")
-			if depth <= 0 {
-				// Complex value complete.
-				outputs[currentKey] = plugin.TerraformOutput{
-					Value: currentValue.String(),
-				}
-				currentKey = ""
-				currentValue.Reset()
-				depth = 0
-			}
-			continue
-		}
-
-		// Try to match a new output line.
-		matches := outputLineRe.FindStringSubmatch(trimmed)
-		if matches == nil {
-			// Non-output line — end of outputs section.
+	for _, line := range strings.Split(output[loc[1]:], "\n") {
+		if !scanner.consume(line) {
 			break
-		}
-
-		key := matches[1]
-		rawValue := strings.TrimSpace(matches[2])
-
-		// Check if this is the start of a complex value.
-		openCount := strings.Count(rawValue, "[") + strings.Count(rawValue, "{")
-		closeCount := strings.Count(rawValue, "]") + strings.Count(rawValue, "}")
-		if openCount > closeCount {
-			// Multi-line complex value.
-			currentKey = key
-			currentValue.WriteString(rawValue)
-			depth = openCount - closeCount
-			continue
-		}
-
-		// Simple value — strip surrounding quotes if present.
-		value := rawValue
-		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
-			value = value[1 : len(value)-1]
-		}
-
-		outputs[key] = plugin.TerraformOutput{
-			Value: value,
 		}
 	}
 
-	return outputs
+	return scanner.outputs
+}
+
+// applyOutputScanner accumulates the "Outputs:" section of apply stdout one
+// line at a time, tracking the multi-line value (list/map or heredoc) it is
+// inside of, if any.
+type applyOutputScanner struct {
+	outputs map[string]plugin.TerraformOutput
+
+	// key and value hold the multi-line output being accumulated.
+	key   string
+	value strings.Builder
+	// depth is the open-bracket nesting of a list/map value; 0 when not in one.
+	depth int
+	// heredocMarker is the closing marker of a heredoc value; "" when not in one.
+	heredocMarker string
+	heredocLines  []string
+}
+
+// consume processes one line and reports whether the outputs section continues.
+func (s *applyOutputScanner) consume(line string) bool {
+	trimmed := strings.TrimSpace(line)
+
+	if s.heredocMarker != "" {
+		s.consumeHeredocLine(line, trimmed)
+		return true
+	}
+
+	// Skip empty lines.
+	if trimmed == "" {
+		return true
+	}
+
+	// If we're inside a complex value (depth > 0), accumulate lines.
+	if s.depth > 0 {
+		s.value.WriteString("\n")
+		s.value.WriteString(trimmed)
+		s.depth += bracketDepthDelta(trimmed)
+		if s.depth <= 0 {
+			// Complex value complete.
+			s.outputs[s.key] = plugin.TerraformOutput{Value: s.value.String()}
+			s.key = ""
+			s.value.Reset()
+			s.depth = 0
+		}
+		return true
+	}
+
+	// Try to match a new output line; a non-output line ends the section.
+	matches := outputLineRe.FindStringSubmatch(trimmed)
+	if matches == nil {
+		return false
+	}
+
+	s.startOutput(matches[1], strings.TrimSpace(matches[2]))
+	return true
+}
+
+// consumeHeredocLine accumulates a heredoc body line, closing the value at its marker.
+func (s *applyOutputScanner) consumeHeredocLine(line, trimmed string) {
+	if trimmed != s.heredocMarker {
+		s.heredocLines = append(s.heredocLines, strings.TrimRight(line, "\r"))
+		return
+	}
+	s.outputs[s.key] = plugin.TerraformOutput{Value: strings.Join(s.heredocLines, "\n")}
+	s.key = ""
+	s.heredocMarker = ""
+	s.heredocLines = nil
+}
+
+// startOutput records a single-line output, or opens a multi-line one.
+func (s *applyOutputScanner) startOutput(key, rawValue string) {
+	if match := heredocOpenRe.FindStringSubmatch(rawValue); match != nil {
+		s.key = key
+		s.heredocMarker = match[1]
+		return
+	}
+
+	// Check if this is the start of a complex value.
+	if depth := bracketDepthDelta(rawValue); depth > 0 {
+		// Multi-line complex value.
+		s.key = key
+		s.value.WriteString(rawValue)
+		s.depth = depth
+		return
+	}
+
+	// Simple value — strip surrounding quotes if present.
+	value := rawValue
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		value = value[1 : len(value)-1]
+	}
+
+	// Terraform prints the literal placeholder <sensitive> (unquoted, no
+	// real value ever reaches this text) in place of a sensitive-flagged
+	// output's value, so that literal is itself a reliable signal to flag
+	// Sensitive: true here — unlike most fields in this regex-based
+	// parser, this one doesn't need the real value to detect sensitivity.
+	// Compare the raw (unquoted-stripped) value so a real string output
+	// whose value happens to be the quoted literal "<sensitive>" isn't
+	// misflagged as sensitive.
+	s.outputs[key] = plugin.TerraformOutput{
+		Value:     value,
+		Sensitive: rawValue == sensitiveOutputPlaceholder,
+	}
+}
+
+// bracketDepthDelta returns the net count of opening minus closing list/map
+// brackets on a line, ignoring any inside a quoted string so a value such as
+// "x[y" is not mistaken for an unterminated list.
+func bracketDepthDelta(line string) int {
+	structure := quotedStringRe.ReplaceAllString(line, "")
+	return strings.Count(structure, "[") + strings.Count(structure, "{") -
+		strings.Count(structure, "]") - strings.Count(structure, "}")
 }
 
 // ParseTestOutput parses terraform test stdout into per-run results and counts.
@@ -632,12 +835,17 @@ func ParseTestOutput(output string) *plugin.OutputResult {
 
 	// Fall back to the summary line when per-run lines were not captured (e.g.
 	// output buffering differences); per-run lines are preferred since they also
-	// surface skips.
+	// surface skips. The summary line carries no per-run detail, so synthesize a
+	// single aggregate row into Runs -- otherwise the CI summary's results table
+	// (gated on len(Runs) > 0) silently disappears even though badges still render.
 	if data.Total == 0 {
 		if match := testSummaryRe.FindStringSubmatch(output); len(match) == 3 {
 			data.Pass = parseIntOrZero(match[1])
 			data.Fail = parseIntOrZero(match[2])
 			data.Total = data.Pass + data.Fail
+			if data.Total > 0 {
+				data.Runs = append(data.Runs, synthesizeFallbackRun(data.Pass, data.Fail, output))
+			}
 		}
 	}
 
@@ -651,6 +859,37 @@ func ParseTestOutput(output string) *plugin.OutputResult {
 	}
 
 	return result
+}
+
+// synthesizeFallbackRun builds a single aggregate run entry standing in for the
+// per-run detail ParseTestOutput could not capture, so the CI summary's results
+// table still renders one row instead of none. If exactly one terraform error
+// diagnostic block survived even though the per-run status lines did not, its
+// file/line are attached to the row so the summary still points at a location.
+// The block's raw message text is deliberately NOT copied into the row: it is
+// multi-line and can contain "|", which would break the markdown table cell,
+// and it is already rendered safely in the fenced code block ParseTestOutput
+// populates via result.Errors. With more than one block, attributing a single
+// location to the aggregate row would misrepresent which failure it belongs
+// to, so File/Line are left unset in that case.
+func synthesizeFallbackRun(pass, fail int, output string) plugin.TerraformTestRun {
+	status := testStatusPass
+	if fail > 0 {
+		status = testStatusFail
+	}
+	run := plugin.TerraformTestRun{
+		Name:   fmt.Sprintf("test summary (per-run detail unavailable): %d passed, %d failed", pass, fail),
+		Status: status,
+	}
+	if fail > 0 {
+		if blocks := ExtractErrorBlocks(output); len(blocks) == 1 {
+			if loc := errorLocationRe.FindStringSubmatch(blocks[0]); len(loc) == 3 {
+				run.File = loc[1]
+				run.Line = parseIntOrZero(loc[2])
+			}
+		}
+	}
+	return run
 }
 
 // isJSONStream reports whether output contains Terraform/OpenTofu `test -json`
@@ -729,8 +968,11 @@ type testRunKey struct {
 	run  string
 }
 
-// pendingDiag holds the first error diagnostic seen for a run, attached when the
-// run's `complete` event arrives (diagnostics precede the complete event).
+// pendingDiag holds the first error diagnostic seen for a run. Ordering is not
+// fixed: mid-run provider errors precede the run's final event, but assertion
+// failures follow it (both Terraform and OpenTofu), so a diagnostic is attached
+// at build time when it arrived first and reconciled in finalizeTestJSON when
+// it arrived after.
 type pendingDiag struct {
 	message string
 	file    string
@@ -766,8 +1008,17 @@ func ParseTestJSON(stream []byte) *plugin.OutputResult {
 		}
 	}
 
-	finalizeTestJSON(data, result, summary)
+	finalizeTestJSON(data, result, summary, diagByRun)
 	return result
+}
+
+// testEventComplete reports whether a test_run/test_file event is the final one
+// for its subject. Terraform emits intermediate progress events (`starting`,
+// `running`, `teardown`) and marks the last one `progress: "complete"`.
+// OpenTofu emits a single event per run/file with no `progress` field at all,
+// carrying only the final `status` -- so a bare status is also terminal.
+func testEventComplete(progress, status string) bool {
+	return progress == "complete" || (progress == "" && status != "")
 }
 
 func handleTestJSONEvent(
@@ -801,7 +1052,7 @@ func handleTestJSONEvent(
 func completedTestFile(ev *testJSONEvent) (plugin.TerraformTestFile, bool) {
 	var tf testJSONFile
 	_ = json.Unmarshal(ev.TestFileP, &tf)
-	if tf.Progress != "complete" {
+	if !testEventComplete(tf.Progress, tf.Status) {
 		return plugin.TerraformTestFile{}, false
 	}
 	path := firstNonEmpty(tf.Path, ev.TestFile)
@@ -842,7 +1093,7 @@ func recordDiagnostic(ev *testJSONEvent, diagByRun map[testRunKey]pendingDiag) {
 func completedTestRun(ev *testJSONEvent, diagByRun map[testRunKey]pendingDiag) (plugin.TerraformTestRun, bool) {
 	var tr testJSONRun
 	_ = json.Unmarshal(ev.TestRunP, &tr)
-	if tr.Progress != "complete" {
+	if !testEventComplete(tr.Progress, tr.Status) {
 		return plugin.TerraformTestRun{}, false
 	}
 	return buildTestRun(ev, tr, diagByRun), true
@@ -889,25 +1140,103 @@ func buildTestRun(ev *testJSONEvent, tr testJSONRun, diagByRun map[testRunKey]pe
 		Duration: float64(tr.Elapsed) / millisecondsPerSecond,
 	}
 	if dg, ok := diagByRun[testRunKey{file: ev.TestFile, run: name}]; ok {
-		run.Error = dg.message
-		if dg.line > 0 {
-			run.Line = dg.line
-		}
-		if dg.file != "" {
-			run.File = dg.file
-		}
+		attachPendingDiag(&run, dg)
 	}
 	return run
 }
 
+// attachPendingDiag copies a diagnostic's message and source location onto a run.
+func attachPendingDiag(run *plugin.TerraformTestRun, dg pendingDiag) {
+	run.Error = dg.message
+	if dg.line > 0 {
+		run.Line = dg.line
+	}
+	if dg.file != "" {
+		run.File = dg.file
+	}
+}
+
+// attachLateDiagnostics attaches diagnostics that arrived after their run's
+// final event (assertion failures in both tools), which buildTestRun could not
+// see at the time the run was recorded.
+func attachLateDiagnostics(data *plugin.TerraformTestOutputData, diagByRun map[testRunKey]pendingDiag) {
+	for i := range data.Runs {
+		run := &data.Runs[i]
+		if run.Error != "" {
+			continue
+		}
+		if dg, ok := diagByRun[testRunKey{file: run.File, run: run.Name}]; ok {
+			attachPendingDiag(run, dg)
+		}
+	}
+}
+
 // finalizeTestJSON sets totals/counts and HasErrors from the parsed runs and the
 // authoritative test_summary (when present).
-func finalizeTestJSON(data *plugin.TerraformTestOutputData, result *plugin.OutputResult, summary *testJSONSummary) {
+func finalizeTestJSON(
+	data *plugin.TerraformTestOutputData,
+	result *plugin.OutputResult,
+	summary *testJSONSummary,
+	diagByRun map[testRunKey]pendingDiag,
+) {
+	attachLateDiagnostics(data, diagByRun)
 	data.Total = len(data.Runs)
 	collectTestJSONRunResults(data, result)
 	applyTestJSONSummary(data, summary)
+	backfillMissingTestJSONRuns(data)
 	populateTestFileCounts(data)
 	result.HasErrors = testJSONHasErrors(data, result)
+}
+
+// backfillMissingTestJSONRuns is a last-resort guard: if the authoritative
+// test_summary counts ever exceed the runs actually captured into data.Runs
+// (i.e. a tool emitted run events in a shape this parser did not recognise), it
+// synthesizes placeholder rows so data.Total/Pass/Fail/Error/Skip, the JUnit
+// report, and the step-summary table can never disagree. It never removes or
+// mutates real captured rows, and it warns loudly when it fires, because that
+// means the parser has a schema gap to fix rather than a condition to tolerate.
+//
+// The summary counts are untrusted input from the tool's -json stream, so the
+// number of rows synthesized per status is capped at maxBackfillRunsPerStatus:
+// without a cap, a single oversized count could make this loop append unbounded
+// rows and exhaust memory or hang the CI command. When a count is truncated,
+// data.BackfillTruncated is set so callers can report the parser output as
+// incomplete rather than silently under-representing the truncated status.
+func backfillMissingTestJSONRuns(data *plugin.TerraformTestOutputData) {
+	remaining := map[string]int{
+		testStatusPass:  data.Pass,
+		testStatusFail:  data.Fail,
+		testStatusError: data.Error,
+		testStatusSkip:  data.Skip,
+	}
+	for _, r := range data.Runs {
+		if _, ok := remaining[r.Status]; ok {
+			remaining[r.Status]--
+		}
+	}
+	for _, status := range []string{testStatusPass, testStatusFail, testStatusError, testStatusSkip} {
+		missing := remaining[status]
+		if missing <= 0 {
+			continue
+		}
+		toCreate := missing
+		if toCreate > maxBackfillRunsPerStatus {
+			log.Error("terraform test JSON stream under-reported runs; capping synthesized placeholder rows",
+				"status", status, "missing", missing, "cap", maxBackfillRunsPerStatus, "captured_runs", len(data.Runs))
+			toCreate = maxBackfillRunsPerStatus
+			data.BackfillTruncated = true
+		} else {
+			log.Warn("terraform test JSON stream under-reported runs; synthesizing placeholder rows",
+				"status", status, "missing", missing, "captured_runs", len(data.Runs))
+		}
+		for i := 0; i < toCreate; i++ {
+			data.Runs = append(data.Runs, plugin.TerraformTestRun{
+				Name:   fmt.Sprintf("run detail unavailable (%s)", status),
+				Status: status,
+			})
+		}
+	}
+	data.Total = len(data.Runs)
 }
 
 func collectTestJSONRunResults(data *plugin.TerraformTestOutputData, result *plugin.OutputResult) {
@@ -941,7 +1270,8 @@ func applyTestJSONSummary(data *plugin.TerraformTestOutputData, summary *testJSO
 }
 
 func testJSONHasErrors(data *plugin.TerraformTestOutputData, result *plugin.OutputResult) bool {
-	return data.Fail > 0 || data.Error > 0 || len(result.Errors) > 0 || len(data.CleanupFailures) > 0
+	return data.Fail > 0 || data.Error > 0 || len(result.Errors) > 0 || len(data.CleanupFailures) > 0 ||
+		data.BackfillTruncated
 }
 
 // populateTestFileCounts derives file-level counts from completed run events.
@@ -1048,14 +1378,17 @@ func renderTestRunLine(b *strings.Builder, run *plugin.TerraformTestRun) {
 
 func renderTestSummaryLine(b *strings.Builder, data *plugin.TerraformTestOutputData) {
 	headline := "Success!"
-	if data.Fail > 0 || data.Error > 0 || len(data.CleanupFailures) > 0 {
+	if data.Fail > 0 || data.Error > 0 || len(data.CleanupFailures) > 0 || data.BackfillTruncated {
 		headline = "Failure!"
 	}
 	if data.Error > 0 {
 		fmt.Fprintf(b, "%s %d passed, %d failed, %d errored, %d skipped.\n", headline, data.Pass, data.Fail, data.Error, data.Skip)
-		return
+	} else {
+		fmt.Fprintf(b, "%s %d passed, %d failed, %d skipped.\n", headline, data.Pass, data.Fail, data.Skip)
 	}
-	fmt.Fprintf(b, "%s %d passed, %d failed, %d skipped.\n", headline, data.Pass, data.Fail, data.Skip)
+	if data.BackfillTruncated {
+		fmt.Fprintf(b, "  parser output incomplete: summary counts exceeded the synthesized-run cap\n")
+	}
 }
 
 // ParseOutput parses terraform output for a given command (fallback when JSON not available).
@@ -1112,6 +1445,8 @@ func extractResourceAddresses(output string, data *plugin.TerraformOutputData) {
 			data.DeletedResources = append(data.DeletedResources, addr)
 		case "updated in-place":
 			data.UpdatedResources = append(data.UpdatedResources, addr)
+		case "imported":
+			data.ImportedResources = append(data.ImportedResources, addr)
 		}
 	}
 
@@ -1119,6 +1454,55 @@ func extractResourceAddresses(output string, data *plugin.TerraformOutputData) {
 	for _, match := range resourceReplaceRe.FindAllStringSubmatch(output, -1) {
 		data.ReplacedResources = append(data.ReplacedResources, match[1])
 	}
+
+	extractImportsAndMoves(output, data)
+}
+
+// extractImportsAndMoves records imports and moves that Terraform reports as
+// annotations rather than as actions of their own: "# (imported from ...)" and
+// "# (moved from ...)" lines under a resource header, and standalone
+// "# a has moved to b" headers.
+func extractImportsAndMoves(output string, data *plugin.TerraformOutputData) {
+	header := ""
+	for _, line := range strings.Split(output, "\n") {
+		if match := planHasMovedRe.FindStringSubmatch(line); match != nil {
+			data.MovedResources = append(data.MovedResources, plugin.MovedResource{From: match[1], To: match[2]})
+			header = match[2]
+			continue
+		}
+		if match := planResourceHeaderRe.FindStringSubmatch(line); match != nil {
+			header = match[1]
+			continue
+		}
+		if header == "" {
+			continue
+		}
+		switch {
+		case planImportedFromRe.MatchString(line):
+			if !slices.Contains(data.ImportedResources, header) {
+				data.ImportedResources = append(data.ImportedResources, header)
+			}
+		case planMovedFromRe.MatchString(line):
+			from := planMovedFromRe.FindStringSubmatch(line)[1]
+			data.MovedResources = append(data.MovedResources, plugin.MovedResource{From: from, To: header})
+		default:
+			// Annotations sit directly under the header; anything else ends them.
+			header = ""
+		}
+	}
+}
+
+// buildStateOnlySummary describes a plan whose only effect is importing or
+// moving resources. It returns "" when there is neither.
+func buildStateOnlySummary(imports, moves int) string {
+	var parts []string
+	if imports > 0 {
+		parts = append(parts, resourceCount(imports)+" to import")
+	}
+	if moves > 0 {
+		parts = append(parts, resourceCount(moves)+" to move")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // buildChangeSummary builds a human-readable change summary string.

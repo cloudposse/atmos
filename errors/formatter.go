@@ -3,8 +3,6 @@ package errors
 import (
 	"fmt"
 	"math"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -12,7 +10,6 @@ import (
 	"github.com/charmbracelet/lipgloss/table"
 	"github.com/cockroachdb/errors"
 	"github.com/spf13/viper"
-	"golang.org/x/term"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -46,6 +43,18 @@ const (
 	explanationForeground = "#F7FAFC"
 	hexColorLength        = 6
 	hexColorBase          = 16
+
+	// ExplanationGradientMinSteps is a floor on the number of gradient steps used
+	// by gradientRatio. Without it, a short callout (2-3 wrapped lines, the most
+	// common case for real error explanations/hints) samples the gradient at
+	// i/(total-1), which for total<=3 always includes both pure endpoint colors
+	// with zero blending in between -- visually a jarring two-tone seam rather
+	// than a gradient. Flooring the step count treats short callouts as a narrow
+	// slice near the start of a longer virtual gradient, so adjacent lines get
+	// close, blended shades instead of the extremes. Callouts with more lines
+	// than this floor already sample the full gradient smoothly and are
+	// unaffected (their total-1 exceeds the floor, so the formula is unchanged).
+	explanationGradientMinSteps = 3
 )
 
 type markdownSections struct {
@@ -262,7 +271,7 @@ func buildExplanationMarkdown(err error, wrappedMsg string, maxLineLength int) s
 	// maxLineLength is unused here because the markdown renderer handles wrapping.
 	_ = maxLineLength
 
-	details := errors.GetAllDetails(err)
+	details := AllDetails(err)
 	hasContent := len(details) > 0 || wrappedMsg != ""
 
 	if !hasContent {
@@ -292,7 +301,7 @@ func buildExplanationMarkdown(err error, wrappedMsg string, maxLineLength int) s
 
 // extractCustomTitle extracts the custom title from error hints.
 func extractCustomTitle(err error) string {
-	allHints := errors.GetAllHints(err)
+	allHints := AllHints(err)
 	for _, hint := range allHints {
 		if strings.HasPrefix(hint, "TITLE:") {
 			return strings.TrimPrefix(hint, "TITLE:")
@@ -322,7 +331,7 @@ func categorizeHints(allHints []string) (examples []string, hints []string) {
 
 // addExampleAndHintsSection separates hints into examples and regular hints, then adds both sections.
 func addExampleAndHintsSection(md *strings.Builder, err error, maxLineLength int) {
-	allHints := errors.GetAllHints(err)
+	allHints := AllHints(err)
 	examples, hints := categorizeHints(allHints)
 
 	// Add Example section.
@@ -376,20 +385,22 @@ func renderMarkdownSections(sections markdownSections, config FormatterConfig, u
 	}
 
 	if strings.TrimSpace(sections.explanationMarkdown) != "" {
-		renderedExplanation, ok := renderMarkdown(sections.explanationMarkdown, explanationMarkdownLineLength(width, useColor))
+		renderedExplanation, ok := renderSectionMarkdown(sections.explanationMarkdown, explanationMarkdownLineLength(width, useColor), useColor)
 		if !ok {
 			return "", false
-		}
-		if !useColor {
-			renderedExplanation = stripANSI(renderedExplanation)
 		}
 		appendRenderedSection(&out, renderExplanationCallout(renderedExplanation, width, useColor))
 	}
 
 	if strings.TrimSpace(sections.remainderMarkdown) != "" {
-		if !appendRenderedMarkdownSection(&out, sections.remainderMarkdown, width, useColor) {
+		// Hints, examples, and command output carry author-supplied Markdown such as
+		// bold text wrapped around inline code, so they use the same readable
+		// rendering as the explanation when styling is unavailable.
+		renderedRemainder, ok := renderSectionMarkdown(sections.remainderMarkdown, width, useColor)
+		if !ok {
 			return "", false
 		}
+		appendRenderedSection(&out, renderedRemainder)
 	}
 
 	// Leading blank line separates the error block from whatever was printed
@@ -453,7 +464,11 @@ func appendRenderedMarkdownSection(out *strings.Builder, md string, maxLineLengt
 	if strings.TrimSpace(md) == "" {
 		return true
 	}
-	rendered, ok := renderMarkdown(md, maxLineLength)
+	if !useColor {
+		// The error section has a generated H1 title; plain output needs no heading marker.
+		md = strings.TrimPrefix(md, "# ")
+	}
+	rendered, ok := renderSectionMarkdown(md, maxLineLength, useColor)
 	if !ok {
 		return false
 	}
@@ -462,6 +477,19 @@ func appendRenderedMarkdownSection(out *strings.Builder, md string, maxLineLengt
 	}
 	appendRenderedSection(out, rendered)
 	return true
+}
+
+// renderSectionMarkdown renders author-supplied Markdown with ANSI styling when color is
+// enabled and as readable plain text otherwise.
+func renderSectionMarkdown(md string, maxLineLength int, useColor bool) (string, bool) {
+	if useColor {
+		return renderMarkdown(md, maxLineLength)
+	}
+	rendered, ok := renderReadableMarkdown(md, maxLineLength)
+	if !ok {
+		return "", false
+	}
+	return stripANSI(rendered), true
 }
 
 func appendRenderedSection(out *strings.Builder, section string) {
@@ -505,6 +533,12 @@ func renderExplanationCallout(rendered string, maxLineLength int, useColor bool)
 			PaddingLeft(1).
 			PaddingRight(1).
 			Width(width)
+		if i == 0 {
+			style = style.PaddingTop(1)
+		}
+		if i == len(lines)-1 {
+			style = style.PaddingBottom(1)
+		}
 
 		// Glamour emits a full ANSI reset (CSI 0 m) after styled spans. A full
 		// reset clears this outer background too, leaving only the padding tinted
@@ -559,7 +593,14 @@ func gradientRatio(index int, total int) float64 {
 	if total <= 1 {
 		return 0
 	}
-	return float64(index) / float64(total-1)
+	// Floor the step count so short callouts sample a narrow, blended slice of
+	// the gradient near its start instead of jumping straight to the pure
+	// start/end colors. See explanationGradientMinSteps for the full rationale.
+	steps := total - 1
+	if steps < explanationGradientMinSteps {
+		steps = explanationGradientMinSteps
+	}
+	return float64(index) / float64(steps)
 }
 
 func interpolateHexColor(start string, end string, ratio float64) string {
@@ -633,193 +674,4 @@ func addStackTraceSection(md *strings.Builder, err error, useColor bool) {
 	md.WriteString("```" + newline)
 	fmt.Fprintf(md, "%+v", err)
 	md.WriteString(newline + "```" + newline)
-}
-
-// renderMarkdown renders markdown string through Glamour with specified width.
-//
-// This function creates a fresh markdown renderer for each call rather than using
-// the global renderer from pkg/ui to ensure:
-// 1. The FormatterConfig.MaxLineLength parameter is respected (global renderer may have different width)
-// 2. Error formatting works before the UI system is initialized (early startup errors)
-// 3. No circular dependencies (pkg/ui imports errors package)
-func renderMarkdown(md string, maxLineLength int) (string, bool) {
-	// Use provided maxLineLength, or fall back to default if not set.
-	width := maxLineLength
-	if width <= 0 {
-		width = DefaultMarkdownWidth
-	}
-
-	// Always create a fresh renderer with the specified width to ensure
-	// MaxLineLength parameter is respected. The global renderer may have
-	// a different width configured.
-	config := schema.AtmosConfiguration{
-		Settings: schema.AtmosSettings{
-			Docs: schema.Docs{
-				MaxWidth: width,
-			},
-		},
-	}
-
-	renderer, err := newMarkdownRendererWithWidth(config, width)
-	if err != nil {
-		return "", false
-	}
-
-	rendered, renderErr := renderer.RenderErrorf(md)
-	if renderErr == nil {
-		return rendered, true
-	}
-
-	return "", false
-}
-
-// formatContextForMarkdown formats context as a markdown table.
-// Uses GetAllSafeDetails to traverse the entire error chain.
-func formatContextForMarkdown(err error) string {
-	// Get all safe details from entire error chain, not just top-level.
-	allDetails := errors.GetAllSafeDetails(err)
-	var allSafeDetails []string
-	for _, payload := range allDetails {
-		allSafeDetails = append(allSafeDetails, payload.SafeDetails...)
-	}
-	if len(allSafeDetails) == 0 {
-		return ""
-	}
-
-	// Parse "component=vpc stack=prod" format into key-value pairs.
-	var rows []string
-	for _, detail := range allSafeDetails {
-		str := fmt.Sprintf("%v", detail)
-		pairs := strings.Split(str, " ")
-		for _, pair := range pairs {
-			if parts := strings.SplitN(pair, "=", 2); len(parts) == 2 {
-				rows = append(rows, fmt.Sprintf("| %s | %s |", parts[0], parts[1]))
-			}
-		}
-	}
-
-	// Return empty if no rows were parsed.
-	if len(rows) == 0 {
-		return ""
-	}
-
-	// Build table with header.
-	var md strings.Builder
-	md.WriteString("| Key | Value |\n")
-	md.WriteString("|-----|-------|\n")
-	for _, row := range rows {
-		md.WriteString(row + "\n")
-	}
-
-	return md.String()
-}
-
-// shouldUseColor determines if color output should be used.
-// This uses the terminal package's color logic which respects:
-// - --no-color, --color, --force-color flags
-// - NO_COLOR, CLICOLOR, CLICOLOR_FORCE environment variables
-// - settings.terminal.color and settings.terminal.no_color in atmos.yaml
-func shouldUseColor() bool {
-	// Build terminal config from all sources (flags, env vars, atmos.yaml).
-	termConfig := &terminal.Config{
-		NoColor:    viper.GetBool("no-color"),
-		Color:      viper.GetBool("color"),
-		ForceColor: viper.GetBool("force-color"),
-
-		EnvNoColor:       os.Getenv("NO_COLOR") != "",
-		EnvCLIColor:      os.Getenv("CLICOLOR"),
-		EnvCLIColorForce: os.Getenv("CLICOLOR_FORCE") != "" || os.Getenv("FORCE_COLOR") != "",
-		//nolint:forbidigo // CI is the standard environment signal used by terminal color detection.
-		EnvCI: os.Getenv("CI") != "",
-	}
-
-	// Add atmos.yaml settings if available.
-	if atmosConfig != nil {
-		termConfig.AtmosConfig = *atmosConfig
-	}
-
-	// Check if stderr is a TTY.
-	isTTY := term.IsTerminal(int(os.Stderr.Fd()))
-
-	// Use terminal package's color logic.
-	return termConfig.ShouldUseColor(isTTY)
-}
-
-// stripANSI removes ANSI escape codes from a string.
-func stripANSI(s string) string {
-	// ANSI escape code pattern: ESC [ ... m where ... can be numbers separated by semicolons.
-	// More comprehensive pattern to catch all ANSI codes including SGR (colors/formatting).
-	ansiPattern := regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
-	return ansiPattern.ReplaceAllString(s, "")
-}
-
-// wrapText wraps text to the specified width while preserving intentional line breaks.
-//
-// DEPRECATED: This function is no longer used in production code.
-// The markdown renderer (Glamour) handles text wrapping natively and correctly
-// preserves markdown structure (code blocks, newlines, etc.). This function
-// destroys markdown structure by calling strings.Fields() which removes ALL
-// newlines, making it unsuitable for formatting error messages with code blocks.
-//
-// IMPORTANT: This function should NOT be used on text with intentional newlines,
-// as strings.Fields() splits on ALL whitespace including newlines, which destroys
-// the original line break structure. Only use this for wrapping single paragraphs.
-// NEVER call this on multi-line text that needs to preserve its line break structure.
-//
-// Line breaks and spacing should be controlled by:
-//   - Markdown content itself (blank lines between paragraphs, etc.)
-//   - Markdown stylesheets (renderer configuration)
-//   - NOT by post-processing that removes newlines
-func wrapText(text string, width int) string {
-	if width <= 0 {
-		width = DefaultMaxLineLength
-	}
-
-	var lines []string
-	var currentLine strings.Builder
-
-	// WARNING: strings.Fields() removes ALL whitespace including newlines.
-	// This destroys intentional line breaks in the input text.
-	// Only use this function on single-paragraph text.
-	words := strings.Fields(text)
-	for i, word := range words {
-		// Check if adding this word would exceed the width.
-		testLine := currentLine.String()
-		if len(testLine) > 0 {
-			testLine += space + word
-		} else {
-			testLine = word
-		}
-
-		if len(testLine) > width && currentLine.Len() > 0 {
-			// Start a new line.
-			lines = append(lines, currentLine.String())
-			currentLine.Reset()
-			currentLine.WriteString(word)
-		} else {
-			if i > 0 && currentLine.Len() > 0 {
-				currentLine.WriteString(space)
-			}
-			currentLine.WriteString(word)
-		}
-	}
-
-	// Add the last line.
-	if currentLine.Len() > 0 {
-		lines = append(lines, currentLine.String())
-	}
-
-	return strings.Join(lines, newline)
-}
-
-// formatStackTrace formats the full error chain with stack traces.
-func formatStackTrace(err error, useColor bool) string {
-	style := lipgloss.NewStyle()
-	if useColor {
-		style = style.Foreground(lipgloss.Color("#808080")) // Gray
-	}
-
-	// Use cockroachdb/errors format with stack traces.
-	details := fmt.Sprintf("%+v", err)
-	return style.Render(details)
 }

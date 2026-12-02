@@ -9,9 +9,8 @@ metadata:
 
 # Atmos Terraform and OpenTofu Orchestration
 
-Atmos wraps the Terraform or OpenTofu CLI to provide stack-aware orchestration of infrastructure operations.
-Instead of manually managing workspaces, backends, variable files, and authentication for each component, Atmos
-resolves the full configuration from stack manifests and handles all of these concerns automatically.
+Atmos wraps Terraform/OpenTofu with stack-aware configuration, workspaces, backends, variable files,
+and authentication.
 
 Everything in this skill applies identically to **Terraform** and **OpenTofu**. The `atmos terraform` command
 namespace is the same regardless of which binary is configured -- `atmos terraform plan` runs `tofu plan` when
@@ -70,10 +69,10 @@ components:
 
 ### Per-invocation override
 
-Pass `--terraform-command` on the CLI to override for a single command:
+Pass `--command` (or its compatibility alias `--terraform-command`) to override the executable for one invocation. Use one flag, with a name or path; put native arguments after `--`:
 
 ```bash
-atmos terraform plan vpc -s dev --terraform-command=tofu
+atmos terraform plan vpc -s dev --command=tofu
 ```
 
 ### Installing and Pinning the Binary via Toolchain
@@ -125,8 +124,9 @@ When you run any `atmos terraform` command, Atmos performs the following sequenc
     component in the stack.
 4. **Provisions backend infrastructure** -- If `provision.backend.enabled: true`, creates the backend storage
     (e.g., S3 bucket) before Terraform init.
-5. **Runs `terraform init`** -- Initializes the working directory with the generated backend config. Cleans
-    `.terraform/environment` first and optionally adds `-reconfigure`.
+5. **Runs `terraform init`** -- Initializes the working directory with the generated backend config, skipping
+    it automatically when nothing relevant changed (`init.mode`), and adding `-reconfigure`/`-upgrade` only
+    when required (`init.reconfigure`/`init.upgrade`). Cleans `.terraform/environment` first.
 6. **Selects or creates workspace** -- Calculates the Terraform workspace name from context variables and
     selects it (or creates it if it does not exist).
 7. **Executes the requested command** -- Runs `terraform plan`, `apply`, `destroy`, etc. with the generated
@@ -217,9 +217,16 @@ just like upstream Terraform: `atmos terraform destroy vpc -s dev`.
 
 ### init
 
-Atmos runs `terraform init` automatically before plan, apply, and deploy, so manual invocation is
-rarely needed. When required, all upstream init flags pass through (`-reconfigure`, `-upgrade`,
-`-migrate-state`): `atmos terraform init vpc -s dev -reconfigure`.
+Atmos runs `terraform init` automatically before plan, apply, and deploy, but only when needed (`init.mode`),
+adding `-reconfigure`/`-upgrade` only when required (`init.reconfigure`/`init.upgrade`); `--skip-init`
+disables auto-init for one invocation. Upstream init flags pass through when invoked directly
+(`-reconfigure`, `-upgrade`, `-migrate-state`): `atmos terraform init vpc -s dev -reconfigure`.
+
+### Streaming UI (`--ui`)
+
+`plan`, `apply`, `deploy`, `init`, and `destroy` support `--ui` for live progress. For configuration,
+overrides, and automatic fallback behavior, read
+[Streaming UI](references/commands-reference.md#streaming-ui---ui).
 
 ## Multi-Component Operations
 
@@ -255,14 +262,16 @@ atmos terraform deploy --all --dry-run
 ## Workspace Management
 
 Atmos computes the Terraform workspace name from stack context (namespace, tenant, environment,
-stage, component), runs `terraform init -reconfigure`, and selects (or creates) the workspace
-on every invocation. Explicit management is also available: `atmos terraform workspace vpc -s plat-ue2-dev`.
+stage, component), runs `terraform init -reconfigure` (always, regardless of `init.reconfigure`), and
+selects (or creates) the workspace on every invocation. Explicit management is also available:
+`atmos terraform workspace vpc -s plat-ue2-dev`.
 
 For stable workspace keys across component implementations, use `metadata.name` on an abstract
 base component (`name: vpc`, `component: vpc/v2`); for dynamic naming, `workspace_key_prefix`
 under `backend:` accepts Go templates. Toggle the runtime behavior via
-`components.terraform.init_run_reconfigure` and `workspaces_enabled` in `atmos.yaml`. Full
-examples are in [references/backend-configuration.md](references/backend-configuration.md).
+`components.terraform.init.reconfigure` (supersedes `init_run_reconfigure`) and
+`workspaces_enabled` in `atmos.yaml`. Full examples are in
+[references/backend-configuration.md](references/backend-configuration.md).
 
 ## Backend Configuration and Auto-Generation
 
@@ -296,6 +305,15 @@ atmos terraform generate planfile vpc -s plat-ue2-dev
 atmos terraform generate planfile vpc -s dev --format=json
 atmos terraform generate planfile vpc -s dev --format=yaml --file=planfile.yaml
 ```
+
+### Experimental Saved-Plan Policies
+
+`ATMOS_POLICY_DIR` opts Terraform execution into strict inline CEL `terraform.plan` denial rules
+from explicit `atmos/v1`, `kind: Policy` documents. Use `plan` then saved-plan apply; never suggest
+unsetting the directory to bypass enforcement. Before advising on governed execution, read
+[saved-plan policy requirements](references/commands-reference.md#experimental-saved-plan-policies)
+for supported operations, artifact checks, dry-run limits, and trust boundaries. For policy authoring,
+hooks, GitHub event context, samples/tests, and capability limits, use `atmos-policy`.
 
 ## Authentication Configuration
 
@@ -394,20 +412,15 @@ atmos terraform clean vpc -s dev
 | `--identity` | | Override authentication identity |
 
 Use `--` to pass flags directly to Terraform: `atmos terraform plan vpc -s dev -- -refresh=false`.
+For a default that should apply on every run instead of being retyped, declare it under
+`components.terraform.flags` (or a stack/component-level `flags:` block) — see
+[Configuration in atmos.yaml](#configuration-in-atmosyaml) below.
 For the complete flag reference, see [references/commands-reference.md](references/commands-reference.md).
 
 ## Path-Based Component Resolution
 
-You can use filesystem paths instead of component names:
-
-```shell
-cd components/terraform/vpc
-atmos terraform plan . -s dev
-atmos terraform apply . -s dev
-```
-
-Supported path formats: `.`, `./component`, `../sibling`, `/absolute/path`.
-If a path matches multiple components, Atmos prompts for selection in interactive mode.
+Filesystem paths can replace component names. See
+[path formats and disambiguation](references/commands-reference.md#path-based-component-resolution).
 
 ## Debugging
 
@@ -418,17 +431,26 @@ If a path matches multiple components, Atmos prompts for selection in interactiv
 
 ## Configuration in atmos.yaml
 
-Key settings under `components.terraform` include `auto_generate_backend_file`, `init_run_reconfigure`,
-`workspaces_enabled`, `deploy_run_init`, `apply_auto_approve`, and `plan.skip_planfile`. Each has a
-corresponding `ATMOS_COMPONENTS_TERRAFORM_*` environment variable override. See
+Key settings under `components.terraform` include `auto_generate_backend_file`, `init.mode`,
+`init.reconfigure`, `init.upgrade` (see `init` above), `workspaces_enabled`, `deploy_run_init`,
+`apply_auto_approve`, and `plan.skip_planfile`. Each has a matching `ATMOS_COMPONENTS_TERRAFORM_*`
+environment variable override. See
 [references/backend-configuration.md](references/backend-configuration.md) for complete configuration details.
+
+`components.terraform.flags` sets fleet-wide defaults for terraform CLI execution flags
+(`lock_timeout`, `lock`, `parallelism`, `refresh`, `compact_warnings`) — e.g. `lock_timeout: "5m"`
+so concurrent runs retry a held state lock instead of failing on Terraform's `0s` default. The
+same `flags:` block can be set at the stack level (root-level `terraform:` block) and per
+component, each overriding the layer below field-by-field. See
+[Flags](https://atmos.tools/cli/configuration/components/terraform#flags).
 
 ## Best Practices
 
 1. **Use the two-stage plan/apply workflow for production.** Run `plan` first, review the output, then
     `apply --from-plan` to ensure exactly the reviewed changes are applied.
 
-2. **Use `deploy` for automated pipelines.** It combines plan and apply with auto-approve, ideal for CI/CD.
+2. **Use `deploy` for automated pipelines when appropriate.** It combines plan and apply with
+    auto-approve. With saved-plan policies enabled, use an explicit plan followed by saved-plan apply.
 
 3. **Always preview multi-component operations with `--dry-run`** before executing `--all` or `--affected`.
 

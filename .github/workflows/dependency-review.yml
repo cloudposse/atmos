@@ -11,22 +11,20 @@ permissions:
 jobs:
   dependency-review:
     name: Review Dependency Licenses
-    runs-on:
-      - runs-on=${{github.run_id}}
-      - runner=terraform
-      - tag=atmos
-      - extras=s3-cache
-      - private=false
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: go.mod
+          # NOTICE generation does not need the full build/test cache archive.
+          cache: 'false'
 
       - name: Dependency Review
         uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
@@ -57,7 +55,15 @@ jobs:
           # sax: BlueOak-1.0.0 (verified at https://github.com/isaacs/sax-js/blob/main/LICENSE.md) -
           #   Blue Oak Model License, a permissive OSS license.
           #   Transitive dependency of svgo (website SVG optimization).
-          allow-dependencies-licenses: "pkg:golang/github.com/antlr4-go/antlr/v4, pkg:golang/github.com/google/cel-go, pkg:golang/golang.org/x/image, pkg:golang/modernc.org/libc, pkg:golang/github.com/opencontainers/go-digest, pkg:npm/pako, pkg:npm/sax"
+          # github.com/opencontainers/image-spec: Apache-2.0 code; "LicenseRef-scancode-dco-1.1"
+          #   is the contributor DCO text and "MIT" covers bundled schema tooling (see
+          #   https://github.com/opencontainers/image-spec/blob/main/LICENSE).
+          #   Transitive dependency of Terragrunt in plugins/terragrunt (and of the root module).
+          # minimatch and @isaacs/nonrecursive-glob-match: BlueOak-1.0.0 is a permissive license,
+          #   approved for these two packages only (BlueOak-1.0.0 is deliberately not added to
+          #   allow-licenses). They come from the website docs tooling (pnpm override of minimatch
+          #   to v11) and the cdk-terraform example lockfile; neither ships in the atmos binary.
+          allow-dependencies-licenses: "pkg:golang/github.com/antlr4-go/antlr/v4, pkg:golang/github.com/google/cel-go, pkg:golang/golang.org/x/image, pkg:golang/modernc.org/libc, pkg:golang/github.com/opencontainers/go-digest, pkg:golang/github.com/opencontainers/image-spec, pkg:npm/pako, pkg:npm/sax, pkg:npm/minimatch, pkg:npm/%40isaacs/nonrecursive-glob-match"
 
           # Fail on moderate or higher severity vulnerabilities
           fail-on-severity: moderate
@@ -114,11 +120,16 @@ jobs:
           comment-summary-in-pr: always
 
       - name: Generate NOTICE file
-        run: ./scripts/generate-notice.sh
+        # Deliberately no GH_TOKEN: this job executes PR-controlled Go code.
+        # Pass public event metadata to avoid an unnecessary GitHub API request.
+        # When metadata cannot be fetched, noticegen retains the committed tagline.
+        env:
+          ATMOS_NOTICE_REPO_DESCRIPTION: ${{ github.event.repository.description }}
+        run: go tool mage notice:generate
 
       - name: Check if NOTICE is up to date
         run: |
           if ! git diff --exit-code NOTICE; then
-            echo "::error::NOTICE file is out of date. Run './scripts/generate-notice.sh' locally and commit the changes."
+            echo "::error::NOTICE file is out of date. Run 'go tool mage notice:generate' locally and commit the changes."
             exit 1
           fi

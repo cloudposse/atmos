@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
+	metricsprocess "github.com/cloudposse/atmos/pkg/metrics/process"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 
@@ -55,6 +56,10 @@ func (p *Plugin) GetHookBindings() []plugin.HookBinding {
 			Handler: p.onAfterPlan,
 		},
 		{
+			Event:   "before.terraform.plan.aggregate",
+			Handler: p.onBeforeTerraformAggregate,
+		},
+		{
 			Event:   "after.terraform.plan.aggregate",
 			Handler: p.onAfterTerraformAggregate,
 		},
@@ -65,6 +70,10 @@ func (p *Plugin) GetHookBindings() []plugin.HookBinding {
 		{
 			Event:   "after.terraform.apply",
 			Handler: p.onAfterApply,
+		},
+		{
+			Event:   "before.terraform.apply.aggregate",
+			Handler: p.onBeforeTerraformAggregate,
 		},
 		{
 			Event:   "after.terraform.apply.aggregate",
@@ -85,6 +94,18 @@ func (p *Plugin) GetHookBindings() []plugin.HookBinding {
 		{
 			Event:   "after.terraform.deploy",
 			Handler: p.onAfterDeploy,
+		},
+		{
+			Event:   "before.terraform.destroy",
+			Handler: p.onBeforeApply,
+		},
+		{
+			Event:   "after.terraform.destroy",
+			Handler: p.onAfterApply,
+		},
+		{
+			Event:   "before.terraform.destroy.aggregate",
+			Handler: p.onBeforeTerraformAggregate,
 		},
 		{
 			Event:   "after.terraform.destroy.aggregate",
@@ -139,6 +160,14 @@ func (p *Plugin) buildTemplateContext(
 	// Return extended context with terraform-specific fields.
 	tfCtx := NewTemplateContext(baseCtx, tfData)
 	tfCtx.TestResult = testData
+
+	// info.ExecMetadataRawMetrics is typed `any` (not *metricsprocess.ProcessMetrics)
+	// to avoid an import cycle (pkg/metrics/process imports pkg/schema for its own
+	// settings gate) — same type-assertion pattern as internal/exec/terraform.go's
+	// captureExecMetadataSync. A nil or mistyped value just means no summary line.
+	rawMetrics, _ := info.ExecMetadataRawMetrics.(*metricsprocess.ProcessMetrics)
+	tfCtx.Metrics = newTerraformMetricsSummary(rawMetrics)
+
 	return tfCtx, nil
 }
 
@@ -183,13 +212,14 @@ func (p *Plugin) getOutputVariables(result *plugin.OutputResult, command string)
 	return vars
 }
 
-// getArtifactKey generates the artifact storage key for a command using the KeyPattern.
+// getArtifactKey generates the artifact storage key for a command using the default KeyPattern.
+// The key layout is fixed and not user-configurable: S3 listing prefixes, source-tree
+// references, and the `atmos terraform planfile` commands all depend on it.
 // Returns an error if required fields (Stack, Component, SHA) are empty.
 func (p *Plugin) getArtifactKey(info *schema.ConfigAndStacksInfo, ciCtx *provider.Context) (string, error) {
 	defer perf.Track(nil, "terraform.Plugin.getArtifactKey")()
 
 	pattern := planfile.DefaultKeyPattern()
-	// TODO: override from config if set via components.terraform.planfiles.key_pattern.
 
 	keyCtx := &planfile.KeyContext{}
 	if info != nil {

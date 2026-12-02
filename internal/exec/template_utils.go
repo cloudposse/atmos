@@ -1,99 +1,256 @@
 package exec
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
-	"sync"
 	"text/template"
 	"text/template/parse"
 	"time"
 
-	"github.com/Masterminds/sprig/v3"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/hairyhenderson/gomplate/v3"
-	"github.com/hairyhenderson/gomplate/v3/data"
-	_ "github.com/hairyhenderson/gomplate/v4"
 	"github.com/samber/lo"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/templatesource"
+	cfgpkg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
+	"github.com/cloudposse/atmos/pkg/function/starlarksource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	atmostmpl "github.com/cloudposse/atmos/pkg/template"
+	"github.com/cloudposse/atmos/pkg/template/datasource"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
+	"github.com/cloudposse/atmos/pkg/template/render"
 	u "github.com/cloudposse/atmos/pkg/utils"
-)
-
-// Cache for sprig function maps to avoid repeated expensive allocations.
-// Sprig function maps are immutable once created, so caching is safe.
-// Note: Gomplate functions are NOT cached as they may have state and context dependencies.
-var (
-	sprigFuncMapCache     template.FuncMap
-	sprigFuncMapCacheOnce sync.Once
 )
 
 const (
 	logKeyTemplate = "template"
+
+	// Datasource timeout applied when neither `atmos.yaml` nor the stack
+	// manifest's `settings.templates.settings` sets `gomplate.timeout`.
+	defaultDatasourceTimeoutSeconds = 5
 )
 
-// getSprigFuncMap returns a cached copy of the sprig function map.
-// Sprig function maps are expensive to create (173MB+ allocations) and immutable,
-// so we cache and reuse them across template operations.
-// This optimization reduces heap allocations by ~3.76% (173MB) per profile run.
-func getSprigFuncMap() template.FuncMap {
-	sprigFuncMapCacheOnce.Do(func() {
-		sprigFuncMapCache = sprig.FuncMap()
-	})
-	return sprigFuncMapCache
+// missingKeyOption maps the "ignore missing template values" switch to the
+// text/template "missingkey" option. With it off, a template that indexes a map
+// with a key that is not present fails, e.g.:
+//
+//	template: catalog/terraform/eks_cluster_tmpl_hierarchical.yaml:17:12: executing "catalog/terraform/eks_cluster_tmpl_hierarchical.yaml" at <.flavor>: map has no entry for key "flavor"
+func missingKeyOption(ignoreMissingTemplateValues bool) string {
+	if ignoreMissingTemplateValues {
+		return render.MissingKeyDefault
+	}
+	return render.MissingKeyError
 }
 
-// ProcessTmpl parses and executes Go templates.
+// ProcessTmpl parses and executes Go templates in decoded scalar or arbitrary text.
+// YAML source protection is enabled separately by manifest callers.
 func ProcessTmpl(
 	atmosConfig *schema.AtmosConfiguration,
 	tmplName string,
 	tmplValue string,
 	tmplData any,
 	ignoreMissingTemplateValues bool,
-) (string, error) {
+) (rendered string, renderErr error) {
 	defer perf.Track(atmosConfig, "exec.ProcessTmpl")()
 
-	d := data.Data{}
+	return processTmpl(atmosConfig, &tmplInput{name: tmplName, value: tmplValue, data: tmplData, ignoreMissing: ignoreMissingTemplateValues})
+}
+
+// ProcessTmplFromFile is ProcessTmpl for a template read from file: the file names the template
+// and is the source policy admission attributes its function calls to. ProcessTmpl's name is
+// only a label, so its calls have unknown provenance.
+func ProcessTmplFromFile(
+	atmosConfig *schema.AtmosConfiguration,
+	file string,
+	tmplValue string,
+	tmplData any,
+	ignoreMissingTemplateValues bool,
+) (rendered string, renderErr error) {
+	defer perf.Track(atmosConfig, "exec.ProcessTmplFromFile")()
+
+	return processTmpl(atmosConfig, &tmplInput{name: file, sourceFile: file, value: tmplValue, data: tmplData, ignoreMissing: ignoreMissingTemplateValues})
+}
+
+// ProcessStepTmpl is ProcessTmpl for workflow, custom-command, and hook step templates: the text is
+// parsed with the supplied delimiters (see delimiters.ForSteps) instead of the default "{{" and "}}".
+func ProcessStepTmpl(
+	atmosConfig *schema.AtmosConfiguration,
+	tmplName string,
+	tmplValue string,
+	tmplData any,
+	delims delimiters.Delimiters,
+) (rendered string, renderErr error) {
+	defer perf.Track(atmosConfig, "exec.ProcessStepTmpl")()
+
+	return processTmpl(atmosConfig, &tmplInput{name: tmplName, value: tmplValue, data: tmplData, delims: delims, stepSource: true})
+}
+
+// tmplInput describes a template to render with processTmpl.
+type tmplInput struct {
+	prepare func(*template.Template)
+	name    string
+	value   string
+	data    any
+	// delims is the delimiter pair the template is parsed with. The zero value is the default "{{" and "}}".
+	delims delimiters.Delimiters
+	// manifestLoadFile is set while a stack manifest (or a section of it) is rendered during stack
+	// loading. atmos.Component then must not describe the target component: that loads every stack
+	// manifest again, including the one being rendered, and recursed without limit. Plain
+	// atmos.Component actions are left as template text for the later per-component render; other
+	// forms fail with ErrComponentFuncDuringManifestLoad.
+	manifestLoadFile string
+	ignoreMissing    bool
+	// skipComponentDeferral keeps the manifest-load guard active but evaluates Component calls
+	// immediately so import paths, which have no later render pass, reject them.
+	skipComponentDeferral bool
+	// sourceFile is the manifest or file the template came from. Policy guards attribute the
+	// template's function calls to it; when empty, the template name is used.
+	sourceFile string
+	// yamlSource enables native-tag shielding only for YAML documents, never decoded text.
+	yamlSource bool
+	// stepSource identifies executable step text, whose auth-shaped payloads are ordinary data.
+	stepSource bool
+}
+
+// manifestLoadOnlyContextKeys returns the top-level keys of the manifest-load template context that
+// the later per-component render does not have: file-scoped `locals` and import `context` values.
+// The `vars`, `settings` and `env` sections are excluded because the component sections provide them.
+func manifestLoadOnlyContextKeys(tmplData any) []string {
+	ctxMap, ok := tmplData.(map[string]any)
+	if !ok {
+		return nil
+	}
+
+	keys := make([]string, 0, len(ctxMap))
+	for key := range ctxMap {
+		switch key {
+		case cfgpkg.VarsSectionName, cfgpkg.SettingsSectionName, cfgpkg.EnvSectionName:
+			continue
+		}
+		keys = append(keys, key)
+	}
+
+	return keys
+}
+
+// processTmpl parses and executes Go templates with the Gomplate, Sprig and Atmos function sets.
+// A non-empty in.manifestLoadFile selects the manifest-load behavior.
+func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendered string, renderErr error) {
+	authSource, restoreAuthSource, authErr := protectAuthTemplateSource(in)
+	if authErr != nil {
+		return "", authErr
+	}
+	protectedInput := *in
+	protectedInput.value = authSource
+	protectedSource, restoreSource, protectErr := protectTemplateSource(&protectedInput)
+	if protectErr != nil {
+		return "", protectErr
+	}
+	defer func() {
+		if renderErr == nil {
+			rendered = restoreAuthSource(restoreSource(rendered))
+		}
+	}()
+
+	tmplConfig := atmosConfig
+	if tmplConfig == nil {
+		tmplConfig = &schema.AtmosConfiguration{}
+	}
 	ctx := context.TODO()
-
-	// Add Gomplate, Sprig and Atmos template functions.
-	cfg := atmosConfig
-	if cfg == nil {
-		cfg = &schema.AtmosConfiguration{}
+	if lo.FromPtr(tmplConfig.Templates.Settings.Gomplate.Experimental) {
+		ctx = render.WithExperimental(ctx)
 	}
-	funcs := lo.Assign(gomplate.CreateFuncs(ctx, &d), getSprigFuncMap(), FuncMap(cfg, &schema.ConfigAndStacksInfo{}, ctx, &d))
 
-	t, err := template.New(tmplName).Funcs(funcs).Parse(tmplValue)
+	// Gomplate, Sprig and Atmos template functions are attributed to the template's source file
+	// for policy guards. The template name is only a label: resolving it as a path would let a
+	// same-named local file (or the working directory's origin) lend it local provenance, so a
+	// template without a known source file has unknown provenance.
+	sourceFile := in.sourceFile
+	sources := &render.Data{}
+
+	effectiveDelims := in.delims.Normalize()
+	protectedSource, restoreLiterals := literalsource.ProtectEncoded(protectedSource, effectiveDelims.Left, effectiveDelims.Right)
+
+	result, err := render.New().Render(ctx, &render.Request{
+		Name:       in.name,
+		Text:       protectedSource,
+		Data:       literalsource.Restore(in.data),
+		Funcs:      templateAtmosFuncs(tmplConfig, ctx, sources, in.manifestLoadFile),
+		LeftDelim:  effectiveDelims.Left,
+		RightDelim: effectiveDelims.Right,
+		MissingKey: missingKeyOption(in.ignoreMissing),
+		Sources:    sources,
+		WrapFuncs:  templatepolicy.FuncsWrapper(sourceFile),
+		Prepare:    prepareTmpl(in),
+	})
 	if err != nil {
 		return "", err
 	}
 
-	// Control the behavior during execution if a map is indexed with a key that is not present in the map.
-	// If the template context (`tmplData`) does not provide all the required variables, the following errors would be thrown:
-	// template: catalog/terraform/eks_cluster_tmpl_hierarchical.yaml:17:12: executing "catalog/terraform/eks_cluster_tmpl_hierarchical.yaml" at <.flavor>: map has no entry for key "flavor"
-	// template: catalog/terraform/eks_cluster_tmpl_hierarchical.yaml:12:36: executing "catalog/terraform/eks_cluster_tmpl_hierarchical.yaml" at <.stage>: map has no entry for key "stage"
+	return restoreLiterals(result), nil
+}
 
-	option := "missingkey=error"
-
-	if ignoreMissingTemplateValues {
-		option = "missingkey=default"
+// templateAtmosFuncs returns the Atmos template functions, with the manifest-load guard when a
+// stack manifest is being loaded.
+func templateAtmosFuncs(atmosConfig *schema.AtmosConfiguration, ctx context.Context, sources *render.Data, manifestLoadFile string) template.FuncMap {
+	if manifestLoadFile != "" {
+		return manifestLoadFuncMap(atmosConfig, &schema.ConfigAndStacksInfo{}, ctx, sources, manifestLoadFile)
 	}
+	return FuncMap(atmosConfig, &schema.ConfigAndStacksInfo{}, ctx, sources)
+}
 
-	t.Option(option)
+// prepareTmpl returns the parse-tree rewrite for in, or nil when there is none.
+//
+// While stack manifests are loading, atmos.Component actions are left as template text for the
+// later per-component render (which runs after all manifests are loaded) and the rest of the
+// manifest renders now. `locals` and import context values exist only in this pass, so they are
+// resolved inside the deferred actions. Actions that cannot be deferred fail with
+// ErrComponentFuncDuringManifestLoad.
+func prepareTmpl(in *tmplInput) func(*template.Template) {
+	deferComponents := in.manifestLoadFile != "" && !in.skipComponentDeferral
+	if !deferComponents && in.prepare == nil {
+		return nil
+	}
+	return func(t *template.Template) {
+		if deferComponents {
+			atmostmpl.DeferCalls(t.Tree, "atmos", "Component", in.data, manifestLoadOnlyContextKeys(in.data)...)
+		}
+		if in.prepare != nil {
+			in.prepare(t)
+		}
+	}
+}
 
-	var res bytes.Buffer
-	err = t.Execute(&res, tmplData)
+// protectAuthTemplateSource defers credential templates in configuration, while executable steps
+// retain their ordinary template evaluation even when their payloads contain auth-shaped data.
+func protectAuthTemplateSource(in *tmplInput) (string, func(string) string, error) {
+	if in.stepSource {
+		return in.value, func(value string) string { return value }, nil
+	}
+	return templatesource.Protect(in.value)
+}
+
+// protectTemplateSource shields native YAML tags only when the caller has a YAML document.
+// Encoded literal scalars are protected separately in every context, after delimiters resolve.
+func protectTemplateSource(in *tmplInput) (string, func(string) string, error) {
+	if !in.yamlSource {
+		return in.value, func(value string) string { return value }, nil
+	}
+	literalProtected, restoreLiterals, err := literalsource.ProtectYAML(in.value)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-
-	return res.String(), nil
+	protected, restoreStarlark, err := starlarksource.Protect(literalProtected, in.name)
+	if err != nil {
+		return "", nil, err
+	}
+	return protected, func(value string) string { return restoreLiterals(restoreStarlark(value)) }, nil
 }
 
 // convertRawEnvToStringMap converts a raw env value (any) to map[string]string.
@@ -124,6 +281,40 @@ func convertRawEnvToStringMap(envRaw any) map[string]string {
 	}
 
 	return result
+}
+
+// convertRawDelimitersToStringSlice converts a raw delimiters value (any) decoded from rendered
+// YAML to []string, rejecting the whole value instead of silently dropping a bad element: e.g.
+// `delimiters: ["<<", 1, ">>"]` must not become the valid-looking 2-item pair ["<<", ">>"], and
+// `delimiters: [1, 2]` must not become an empty slice that resolveTemplateDelimiters' own
+// empty-means-default fallback would then silently accept. A present-but-genuinely-empty
+// sequence (`delimiters: []`) still returns a non-nil empty slice with no error (distinct from
+// an absent key, which callers check separately via map key presence) so that fallback continues
+// to apply to it specifically.
+func convertRawDelimitersToStringSlice(delimitersRaw any) ([]string, error) {
+	var raw []any
+
+	switch delimiters := delimitersRaw.(type) {
+	case []any:
+		raw = delimiters
+	case []string:
+		for _, s := range delimiters {
+			raw = append(raw, s)
+		}
+	default:
+		return nil, fmt.Errorf("%w: 'delimiters' must be a list of strings, got %T", errUtils.ErrInvalidTemplateSettings, delimitersRaw)
+	}
+
+	result := make([]string, 0, len(raw))
+	for _, v := range raw {
+		s, ok := v.(string)
+		if !ok || s == "" {
+			return nil, fmt.Errorf("%w: 'delimiters' elements must be non-empty strings, got %#v", errUtils.ErrInvalidTemplateSettings, v)
+		}
+		result = append(result, s)
+	}
+
+	return result, nil
 }
 
 // extractEnvFromRawMap extracts the env map from a raw settings map[string]any.
@@ -188,7 +379,7 @@ func setEnvVarsWithRestore(envVars map[string]string) (func(), error) {
 	return cleanup, nil
 }
 
-// ProcessTmplWithDatasources parses and executes Go templates with datasources.
+// ProcessTmplWithDatasources parses and executes YAML document templates with datasources.
 func ProcessTmplWithDatasources(
 	atmosConfig *schema.AtmosConfiguration,
 	configAndStacksInfo *schema.ConfigAndStacksInfo,
@@ -197,8 +388,29 @@ func ProcessTmplWithDatasources(
 	tmplValue string,
 	tmplData any,
 	ignoreMissingTemplateValues bool,
-) (string, error) {
+) (rendered string, renderErr error) {
 	defer perf.Track(atmosConfig, "exec.ProcessTmplWithDatasources")()
+
+	authSource, restoreAuthSource, authErr := templatesource.Protect(tmplValue)
+	if authErr != nil {
+		return "", authErr
+	}
+	protectedSource, restoreSource, protectErr := protectTemplateSource(&tmplInput{
+		name: tmplName, value: authSource, yamlSource: true,
+	})
+	if protectErr != nil {
+		return "", protectErr
+	}
+	tmplValue = protectedSource
+	var generatedAuthRestorers []func(string) string
+	defer func() {
+		if renderErr == nil {
+			for index := len(generatedAuthRestorers) - 1; index >= 0; index-- {
+				rendered = generatedAuthRestorers[index](rendered)
+			}
+			rendered = restoreAuthSource(restoreSource(rendered))
+		}
+	}()
 
 	if !atmosConfig.Templates.Settings.Enabled {
 		log.Debug("ProcessTmplWithDatasources: not processing templates since templating is disabled in 'atmos.yaml'", logKeyTemplate, tmplName)
@@ -251,12 +463,28 @@ func ProcessTmplWithDatasources(
 		templateSettings.Env = mergedEnv
 	}
 
-	// Add Atmos, Gomplate and Sprig functions and datasources
-	funcs := make(map[string]any)
+	// mapstructure turns an unset stack-level timeout into 0, which the merge above lets
+	// override the global timeout. Keep the global one unless the stack manifest sets its own.
+	if settingsSection.Templates.Settings.Gomplate.Timeout == 0 {
+		templateSettings.Gomplate.Timeout = atmosConfig.Templates.Settings.Gomplate.Timeout
+	}
 
 	// Number of processing evaluations/passes
 	evaluations, _ := lo.Coalesce(atmosConfig.Templates.Settings.Evaluations, 1)
 	result := tmplValue
+
+	// effectiveDelimiters carries the resolved delimiter pair across evaluation passes. It
+	// starts from the pre-merge struct fields directly (nil stack-level Delimiters means "not
+	// set, defer to CLI config"; non-nil, including explicitly empty, means "stack decides" --
+	// see the Delimiters comment below for why templateSettings.Delimiters itself isn't used
+	// here), then is only overwritten when a pass's own rendered output explicitly declares a
+	// "settings.templates.settings.delimiters" key -- so a template that introduces new
+	// delimiters on its first pass has them honored on the next pass, without a pass that
+	// renders no such section silently reverting to the original config.
+	effectiveDelimiters := settingsSection.Templates.Settings.Delimiters
+	if effectiveDelimiters == nil {
+		effectiveDelimiters = atmosConfig.Templates.Settings.Delimiters
+	}
 
 	// Set environment variables for template processing before the loop.
 	// Restore originals when the function returns.
@@ -280,99 +508,32 @@ func ProcessTmplWithDatasources(
 	for i := 0; i < evaluations; i++ {
 		log.Trace("ProcessTmplWithDatasources", logKeyTemplate, tmplName, "evaluation", i+1)
 
-		d := data.Data{}
-
-		// Gomplate functions and datasources
-		if atmosConfig.Templates.Settings.Gomplate.Enabled {
-			// If timeout is not provided in `atmos.yaml` nor in `settings.templates.settings` stack manifest, use 5 seconds
-			timeoutSeconds, _ := lo.Coalesce(templateSettings.Gomplate.Timeout, 5)
-
-			ctx, cancelFunc := context.WithTimeout(context.TODO(), time.Second*time.Duration(timeoutSeconds))
-			defer cancelFunc()
-
-			d = data.Data{}
-			d.Ctx = ctx
-
-			for k, v := range templateSettings.Gomplate.Datasources {
-				_, err := d.DefineDatasource(k, v.Url)
-				if err != nil {
-					return "", err
-				}
-
-				// Add datasource headers
-				if len(v.Headers) > 0 {
-					d.Sources[k].Header = v.Headers
-				}
-			}
-
-			funcs = lo.Assign(funcs, gomplate.CreateFuncs(ctx, &d))
-		}
-
-		// Sprig functions
-		if atmosConfig.Templates.Settings.Sprig.Enabled {
-			funcs = lo.Assign(funcs, getSprigFuncMap())
-		}
-
-		// Atmos functions
-		funcs = lo.Assign(funcs, FuncMap(atmosConfig, configAndStacksInfo, context.TODO(), &d))
-
-		// Process the template
-		t := template.New(tmplName).Funcs(funcs)
-
-		// Template delimiters
-		leftDelimiter := "{{"
-		rightDelimiter := "}}"
-
-		if len(atmosConfig.Templates.Settings.Delimiters) > 0 {
-			delimiterError := fmt.Errorf("invalid 'templates.settings.delimiters' config in 'atmos.yaml': %v\n"+
-				"'delimiters' must be an array with two string items: left and right delimiter\n"+
-				"the left and right delimiters must not be an empty string", atmosConfig.Templates.Settings.Delimiters)
-
-			if len(atmosConfig.Templates.Settings.Delimiters) != 2 {
-				return "", delimiterError
-			}
-
-			if atmosConfig.Templates.Settings.Delimiters[0] == "" {
-				return "", delimiterError
-			}
-
-			if atmosConfig.Templates.Settings.Delimiters[1] == "" {
-				return "", delimiterError
-			}
-
-			leftDelimiter = atmosConfig.Templates.Settings.Delimiters[0]
-			rightDelimiter = atmosConfig.Templates.Settings.Delimiters[1]
-		}
-
-		t.Delims(leftDelimiter, rightDelimiter)
-
-		// Control the behavior during execution if a map is indexed with a key that is not present in the map
-		// If the template context (`tmplData`) does not provide all the required variables, the following errors would be thrown:
-		// template: catalog/terraform/eks_cluster_tmpl_hierarchical.yaml:17:12: executing "catalog/terraform/eks_cluster_tmpl_hierarchical.yaml" at <.flavor>: map has no entry for key "flavor"
-		// template: catalog/terraform/eks_cluster_tmpl_hierarchical.yaml:12:36: executing "catalog/terraform/eks_cluster_tmpl_hierarchical.yaml" at <.stage>: map has no entry for key "stage"
-
-		option := "missingkey=error"
-
-		if ignoreMissingTemplateValues {
-			option = "missingkey=default"
-		}
-
-		t.Option(option)
-
-		// Parse the template
-		t, err = t.Parse(result)
+		rendered, err := renderTemplatePass(&templatePass{
+			atmosConfig:                 atmosConfig,
+			configAndStacksInfo:         configAndStacksInfo,
+			templateSettings:            &templateSettings,
+			name:                        tmplName,
+			text:                        result,
+			data:                        tmplData,
+			delimiters:                  effectiveDelimiters,
+			ignoreMissingTemplateValues: ignoreMissingTemplateValues,
+		})
 		if err != nil {
 			return "", err
 		}
 
-		// Execute the template
-		var res bytes.Buffer
-		err = t.Execute(&res, tmplData)
-		if err != nil {
-			return "", err
+		result = rendered
+		// A pass can emit new identity configuration. Keep its credential expressions
+		// opaque before parsing or evaluating that output again, restoring all layers
+		// only after the final pass has completed.
+		protectedAuthResult, restoreGeneratedAuth, authErr := templatesource.Protect(result)
+		if authErr != nil {
+			return "", authErr
 		}
-
-		result = res.String()
+		if protectedAuthResult != result {
+			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
+			result = protectedAuthResult
+		}
 		resultMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
@@ -383,6 +544,21 @@ func ProcessTmplWithDatasources(
 				if resultMapSettingsTemplatesSettings, ok := resultMapSettingsTemplates["settings"].(map[string]any); ok {
 					// Extract env before mapstructure drops it.
 					resultEnv := convertRawEnvToStringMap(resultMapSettingsTemplatesSettings["env"])
+
+					// Validate delimiters before mapstructure.Decode below: a malformed
+					// `settings.templates.settings.delimiters` value (e.g. a non-string
+					// element) would otherwise surface as mapstructure's raw internal decode
+					// error instead of the same ErrInvalidTemplateSettings message
+					// resolveTemplateDelimiters gives for the same class of problem.
+					var newDelimiters []string
+					rawDelimiters, hasDelimiters := resultMapSettingsTemplatesSettings["delimiters"]
+					if hasDelimiters {
+						var convErr error
+						newDelimiters, convErr = convertRawDelimitersToStringSlice(rawDelimiters)
+						if convErr != nil {
+							return "", convErr
+						}
+					}
 
 					err = mapstructure.Decode(resultMapSettingsTemplatesSettings, &templateSettings)
 					if err != nil {
@@ -401,6 +577,15 @@ func ProcessTmplWithDatasources(
 							}
 						}
 					}
+
+					// Only update effectiveDelimiters when this pass's own rendered output
+					// explicitly declared a delimiters key -- a pass whose output has no
+					// "settings.templates.settings.delimiters" section at all must leave the
+					// prior pass's resolved delimiters in place for the next pass, not silently
+					// reset them to nil/empty.
+					if hasDelimiters {
+						effectiveDelimiters = newDelimiters
+					}
 				}
 			}
 		}
@@ -411,10 +596,137 @@ func ProcessTmplWithDatasources(
 	return result, nil
 }
 
-// IsGolangTemplate checks if the provided string is a Go template.
+// templatePass describes one evaluation pass of a stack manifest template.
+type templatePass struct {
+	atmosConfig                 *schema.AtmosConfiguration
+	configAndStacksInfo         *schema.ConfigAndStacksInfo
+	templateSettings            *schema.TemplatesSettings
+	name                        string
+	text                        string
+	data                        any
+	delimiters                  []string
+	ignoreMissingTemplateValues bool
+}
+
+// renderTemplatePass renders one evaluation pass of a stack manifest template
+// with the Gomplate (functions and datasources), Sprig and Atmos function sets,
+// honoring the `templates.settings` toggles from `atmos.yaml` and the merged
+// datasource definitions and timeout from the stack manifest.
+func renderTemplatePass(pass *templatePass) (string, error) {
+	gomplateEnabled := pass.atmosConfig.Templates.Settings.Gomplate.Enabled
+	sprigEnabled := pass.atmosConfig.Templates.Settings.Sprig.Enabled
+
+	scope, err := newPassScope(pass, gomplateEnabled)
+	if err != nil {
+		return "", err
+	}
+	defer scope.cancel()
+
+	leftDelimiter, rightDelimiter, err := resolveTemplateDelimiters(pass.delimiters)
+	if err != nil {
+		return "", err
+	}
+
+	// Shield envelopes for this pass's effective delimiters.
+	delimiterProtected, restoreDelimiterSettings := delimiters.ProtectSettings(pass.text)
+	protectedText, restoreLiterals := literalsource.ProtectEncoded(delimiterProtected, leftDelimiter, rightDelimiter)
+
+	engine := render.New(
+		render.WithGomplate(gomplateEnabled),
+		render.WithSprig(sprigEnabled),
+	)
+
+	rendered, err := engine.Render(scope.ctx, &render.Request{
+		Name:       pass.name,
+		Text:       protectedText,
+		Data:       literalsource.Restore(pass.data),
+		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
+		LeftDelim:  leftDelimiter,
+		RightDelim: rightDelimiter,
+		MissingKey: missingKeyOption(pass.ignoreMissingTemplateValues),
+		Sources:    scope.sources,
+		// A pass renders component configuration merged from several manifests, so it has no
+		// single source file: its calls have unknown provenance. pass.name is only a label.
+		WrapFuncs: templatepolicy.FuncsWrapper(""),
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return restoreDelimiterSettings(restoreLiterals(rendered)), nil
+}
+
+// passScope is the render context and the stack's datasources for one evaluation pass.
+type passScope struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	sources *render.Data
+}
+
+// newPassScope builds the scope for one pass. With gomplate enabled, the context carries the
+// datasource timeout (from `atmos.yaml` or the stack manifest, 5 seconds when neither sets it) and
+// the experimental flag, and the stack's datasources are defined with their headers. With gomplate
+// disabled, the pass has no datasources at all, so atmos.GomplateDatasource cannot read anything.
+func newPassScope(pass *templatePass, gomplateEnabled bool) (*passScope, error) {
+	scope := &passScope{ctx: context.TODO(), cancel: func() {}}
+	if !gomplateEnabled {
+		return scope, nil
+	}
+	scope.sources = &render.Data{}
+
+	timeoutSeconds, _ := lo.Coalesce(pass.templateSettings.Gomplate.Timeout, defaultDatasourceTimeoutSeconds)
+	scope.ctx, scope.cancel = context.WithTimeout(scope.ctx, time.Second*time.Duration(timeoutSeconds))
+	if lo.FromPtr(pass.templateSettings.Gomplate.Experimental) {
+		scope.ctx = render.WithExperimental(scope.ctx)
+	}
+	scope.sources.Ctx = scope.ctx
+
+	// Configured datasources (with their headers) parse like Request.Datasources, so a Windows
+	// drive-letter file URL such as file://D:/data/a.json keeps the drive in its path.
+	for alias, definition := range pass.templateSettings.Gomplate.Datasources {
+		if err := scope.sources.Define(alias, render.Datasource{URL: definition.Url, Headers: definition.Headers}); err != nil {
+			scope.cancel()
+			return nil, err
+		}
+	}
+
+	return scope, nil
+}
+
+// resolveTemplateDelimiters returns the effective left/right Go template
+// delimiters for the given configured pair, falling back to the default
+// "{{"/"}}" when none are configured. Shared by every code path that needs
+// to honor 'templates.settings.delimiters' from 'atmos.yaml'.
+func resolveTemplateDelimiters(delims []string) (string, string, error) {
+	d, err := delimiters.Parse(delims)
+	if err != nil {
+		return "", "", err
+	}
+	return d.Left, d.Right, nil
+}
+
+// IsGolangTemplate checks if the provided string is a Go template, honoring
+// the effective delimiters from atmosConfig.Templates.Settings.Delimiters
+// (falling back to the default "{{"/"}}" when atmosConfig is nil or none are
+// configured) — the same delimiters ProcessTmplWithDatasources actually
+// executes it with. Without this, a project configured with custom
+// delimiters (e.g. "[[ ]]") would have its templated import strings
+// misclassified as plain text here, and treated as a genuinely missing
+// import instead of a template awaiting later resolution.
 func IsGolangTemplate(atmosConfig *schema.AtmosConfiguration, str string) (bool, error) {
 	defer perf.Track(atmosConfig, "exec.IsGolangTemplate")()
-	t, err := template.New(str).Parse(str)
+
+	var configuredDelimiters []string
+	if atmosConfig != nil {
+		configuredDelimiters = atmosConfig.Templates.Settings.Delimiters
+	}
+
+	leftDelimiter, rightDelimiter, err := resolveTemplateDelimiters(configuredDelimiters)
+	if err != nil {
+		return false, err
+	}
+
+	t, err := template.New(str).Delims(leftDelimiter, rightDelimiter).Parse(str)
 	if err != nil {
 		return false, err
 	}
@@ -432,96 +744,6 @@ func IsGolangTemplate(atmosConfig *schema.AtmosConfiguration, str string) (bool,
 	return isGoTemplate, nil
 }
 
-// Create temporary directory.
-func createTempDirectory() (string, error) {
-	// Create a temporary directory for the temporary files.
-	tempDir, err := os.MkdirTemp("", "atmos-templates-*")
-	if err != nil {
-		return "", fmt.Errorf("failed to create temp directory: %w", err)
-	}
-	// Ensure directory permissions are restricted.
-	if err := os.Chmod(tempDir, defaultDirPermissions); err != nil {
-		return "", fmt.Errorf("failed to set temp directory permissions: %w", err)
-	}
-	return tempDir, nil
-}
-
-// Write merged JSON data to a temporary file and return its final file URL.
-func writeMergedDataToFile(tempDir string, mergedData map[string]interface{}) (*url.URL, error) {
-	// Write the merged JSON data to a file.
-	rawJSON, err := json.Marshal(mergedData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal merged data to JSON: %w", err)
-	}
-
-	// Create a temporary file inside the temp directory.
-	tmpfile, err := os.CreateTemp(tempDir, "gomplate-data-*.json")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temp data file for gomplate: %w", err)
-	}
-	tmpName := tmpfile.Name()
-	if _, err := tmpfile.Write(rawJSON); err != nil {
-		tmpfile.Close()
-		return nil, fmt.Errorf("failed to write JSON to temp file: %w", err)
-	}
-	if err := tmpfile.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close temp data file: %w", err)
-	}
-
-	fileURL := toFileScheme(tmpName)
-
-	finalFileUrl, err := fixWindowsFileScheme(fileURL)
-	if err != nil {
-		return nil, err
-	}
-	return finalFileUrl, nil
-}
-
-// Write the 'outer' top-level file and return its final file URL.
-func writeOuterTopLevelFile(tempDir string, fileURL string, mergedData map[string]interface{}) (*url.URL, error) {
-	// Keep merged data at the template root for templates that use `.name`,
-	// while preserving the historical Env.README_YAML helper.
-	topLevel := make(map[string]interface{}, len(mergedData))
-	for k, v := range mergedData {
-		topLevel[k] = v
-	}
-
-	envData := map[string]interface{}{}
-	if existingEnv, ok := topLevel["Env"].(map[string]interface{}); ok {
-		for k, v := range existingEnv {
-			envData[k] = v
-		}
-	}
-	envData["README_YAML"] = fileURL
-	topLevel["Env"] = envData
-
-	outerJSON, err := json.Marshal(topLevel)
-	if err != nil {
-		return nil, err
-	}
-
-	tmpfile2, err := os.CreateTemp(tempDir, "gomplate-top-level-*.json")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temp data file for top-level: %w", err)
-	}
-	tmpName2 := tmpfile2.Name()
-	if _, err = tmpfile2.Write(outerJSON); err != nil {
-		tmpfile2.Close()
-		return nil, fmt.Errorf("failed to write top-level JSON: %w", err)
-	}
-	if err = tmpfile2.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close top-level JSON: %w", err)
-	}
-
-	topLevelFileURL := toFileScheme(tmpName2)
-
-	finalTopLevelFileURL, err := fixWindowsFileScheme(topLevelFileURL)
-	if err != nil {
-		return nil, err
-	}
-	return finalTopLevelFileURL, nil
-}
-
 // ProcessTmplWithDatasourcesGomplate parses and executes Go templates with datasources using Gomplate.
 func ProcessTmplWithDatasourcesGomplate(
 	atmosConfig *schema.AtmosConfiguration,
@@ -529,50 +751,22 @@ func ProcessTmplWithDatasourcesGomplate(
 	tmplValue string,
 	mergedData map[string]interface{},
 	ignoreMissingTemplateValues bool,
-) (string, error) {
+) (rendered string, renderErr error) {
 	defer perf.Track(atmosConfig, "exec.ProcessTmplWithDatasourcesGomplate")()
 
-	tempDir, err := createTempDirectory()
-	if err != nil {
-		return "", err
+	authSource, restoreAuthSource, authErr := templatesource.Protect(tmplValue)
+	if authErr != nil {
+		return "", authErr
 	}
-	defer os.RemoveAll(tempDir)
+	defer func() {
+		if renderErr == nil {
+			rendered = restoreAuthSource(rendered)
+		}
+	}()
 
-	finalFileUrl, err := writeMergedDataToFile(tempDir, mergedData)
-	if err != nil {
-		return "", err
-	}
-
-	finalTopLevelFileURL, err := writeOuterTopLevelFile(tempDir, finalFileUrl.String(), mergedData)
-	if err != nil {
-		return "", err
-	}
-
-	// Construct Gomplate Options.
-	opts := gomplate.Options{
-		Context: map[string]gomplate.Datasource{
-			".": {
-				URL: finalTopLevelFileURL,
-			},
-			"config": {
-				URL: finalFileUrl,
-			},
-		},
-		Funcs: template.FuncMap{},
-	}
-
-	// Render the template.
-	renderer := gomplate.NewRenderer(opts)
-	var buf bytes.Buffer
-	tpl := gomplate.Template{
-		Name:   tmplName,
-		Text:   tmplValue,
-		Writer: &buf,
-	}
-
-	if err := renderer.RenderTemplates(context.Background(), []gomplate.Template{tpl}); err != nil {
-		return "", fmt.Errorf("failed to render template: %w", err)
-	}
-
-	return buf.String(), nil
+	return datasource.RenderWith(atmosConfig, tmplName, authSource, mergedData, &datasource.Options{
+		// tmplName is only a label, not a source file, so the calls have unknown provenance.
+		WrapFuncs:  templatepolicy.FuncsWrapper(""),
+		MissingKey: missingKeyOption(ignoreMissingTemplateValues),
+	})
 }

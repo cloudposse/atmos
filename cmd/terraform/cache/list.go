@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
 	tfcache "github.com/cloudposse/atmos/pkg/terraform/cache"
@@ -44,6 +45,7 @@ var listCmd = &cobra.Command{
 	},
 }
 
+// printListTable displays cached artifacts with their sizes and ages, or an empty-cache message.
 func printListTable(entries []tfcache.Entry) {
 	if len(entries) == 0 {
 		ui.Writeln("No cached artifacts found")
@@ -68,7 +70,7 @@ func printListTable(entries []tfcache.Entry) {
 		BorderRow(false).BorderColumn(false).
 		StyleFunc(func(row, _ int) lipgloss.Style {
 			if row == table.HeaderRow {
-				return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.ColorCyan)).Bold(true).Padding(0, 2, 0, 0)
+				return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetCurrentColorScheme().Link)).Bold(true).Padding(0, 2, 0, 0)
 			}
 			return lipgloss.NewStyle().Padding(0, 2, 0, 0)
 		})
@@ -85,4 +87,8 @@ func init() {
 	if err := listParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
 	}
+	internal.RegisterCommandMetadata(
+		listCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/cache/list"),
+	)
 }

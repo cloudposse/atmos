@@ -4,6 +4,19 @@
   "title": "JSON Schema for Atmos Stack Manifest files. Version 1.0. https://atmos.tools",
   "type": "object",
   "properties": {
+    "timeout": {
+      "type": ["string", "number"],
+      "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
+    },
+    "timeout_in_minutes": {
+      "type": "integer",
+      "deprecated": true,
+      "x-atmos-replacement": "timeout (use a duration such as 30m)"
+    },
+    "region": {
+      "type": "string",
+      "description": "Default AWS region for CloudFormation components in this stack."
+    },
     "name": {
       "type": "string",
       "description": "Logical name for this stack. Takes precedence over name_template and name_pattern from atmos.yaml."
@@ -23,6 +36,9 @@
     "helm": {
       "$ref": "#/definitions/helm"
     },
+    "aws/cloudformation": {
+      "$ref": "#/definitions/aws_cloudformation"
+    },
     "packer": {
       "$ref": "#/definitions/packer"
     },
@@ -37,6 +53,9 @@
     },
     "settings": {
       "$ref": "#/definitions/settings"
+    },
+    "retry": {
+      "$ref": "#/definitions/retry"
     },
     "secrets": {
       "description": "Stack-level (global) secret declarations and providers. Declared here, a secret is stack-scoped: stored once and shared by every component instance in the stack, unless a component re-declares it (which pulls it to instance scope).",
@@ -60,84 +79,150 @@
       ]
     },
     {
-      "anyOf": [
-        {
-          "additionalProperties": true,
-          "not": {
-            "required": [
-              "workflows"
-            ]
-          }
-        },
-        {
-          "required": [
-            "import"
-          ]
-        },
-        {
-          "required": [
-            "terraform"
-          ]
-        },
-        {
-          "required": [
-            "helmfile"
-          ]
-        },
-        {
-          "required": [
-            "kubernetes"
-          ]
-        },
-        {
-          "required": [
-            "helm"
-          ]
-        },
-        {
-          "required": [
-            "packer"
-          ]
-        },
-        {
-          "required": [
-            "vars"
-          ]
-        },
-        {
-          "required": [
-            "hooks"
-          ]
-        },
-        {
-          "required": [
-            "env"
-          ]
-        },
-        {
-          "required": [
-            "settings"
-          ]
-        },
-        {
-          "required": [
-            "components"
-          ]
-        },
-        {
-          "required": [
-            "overrides"
-          ]
-        },
-        {
-          "required": [
-            "name"
-          ]
-        }
-      ]
+      "not": {
+        "required": [
+          "workflows"
+        ]
+      }
     }
   ],
   "definitions": {
+    "import_condition": {
+      "description": "Import predicate or CEL expression, a list of conditions that must all hold, or an all/any/not object.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/import_condition"
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^\\s*([aA][lL][lL]|[aA][nN][yY])\\s*$": {
+              "$ref": "#/definitions/import_condition"
+            },
+            "^\\s*[nN][oO][tT]\\s*$": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/import_condition"
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "helm_wait_strategy": {
+      "title": "helm_wait_strategy",
+      "description": "Helm 4 release wait strategy",
+      "type": "string",
+      "enum": [
+        "watcher",
+        "hookOnly",
+        "legacy"
+      ]
+    },
+    "helm_wait_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {"$ref": "#/definitions/helm_wait_strategy"},
+        "jobs": {"type": "boolean"}
+      }
+    },
+    "helm_delete_wait_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {"$ref": "#/definitions/helm_wait_strategy"}
+      }
+    },
+    "helm_history_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max": {"type": "integer", "minimum": 0}
+      }
+    },
+    "helm_server_side_apply": {
+      "oneOf": [
+        {"type": "boolean"},
+        {"type": "string", "enum": ["auto", "true", "false"]}
+      ]
+    },
+    "helm_install_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {"type": "string"},
+        "chart_hooks": {"type": "boolean"},
+        "wait": {"$ref": "#/definitions/helm_wait_policy"},
+        "crds": {"type": "string", "enum": ["create", "skip"]},
+        "on_failure": {"type": "string", "enum": ["uninstall", "keep"]},
+        "server_side_apply": {"$ref": "#/definitions/helm_server_side_apply"},
+        "force_conflicts": {"type": "boolean"}
+      }
+    },
+    "helm_upgrade_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {"type": "string"},
+        "chart_hooks": {"type": "boolean"},
+        "wait": {"$ref": "#/definitions/helm_wait_policy"},
+        "on_failure": {"type": "string", "enum": ["rollback", "keep"]},
+        "cleanup_on_failure": {"type": "boolean"},
+        "server_side_apply": {"$ref": "#/definitions/helm_server_side_apply"},
+        "force_conflicts": {"type": "boolean"}
+      }
+    },
+    "helm_delete_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {"type": "string"},
+        "chart_hooks": {"type": "boolean"},
+        "wait": {"$ref": "#/definitions/helm_delete_wait_policy"}
+      }
+    },
+    "helm_release_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {"type": "string"},
+        "chart_hooks": {"type": "boolean"},
+        "wait": {"$ref": "#/definitions/helm_wait_policy"},
+        "history": {"$ref": "#/definitions/helm_history_policy"},
+        "server_side_apply": {"$ref": "#/definitions/helm_server_side_apply"},
+        "force_conflicts": {"type": "boolean"},
+        "install": {"$ref": "#/definitions/helm_install_policy"},
+        "upgrade": {"$ref": "#/definitions/helm_upgrade_policy"},
+        "delete": {"$ref": "#/definitions/helm_delete_policy"}
+      }
+    },
     "helm_repository": {
       "title": "helm_repository",
       "description": "Helm chart repository",
@@ -277,12 +362,28 @@
               "description": "Maximum number of retry attempts"
             },
             "initial_delay": {
-              "type": "string",
-              "description": "Initial delay between retries (e.g., '1s', '500ms')"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "Initial delay between retries (e.g., '1s', '500ms')"
+                },
+                {
+                  "type": "number",
+                  "description": "Duration in seconds."
+                }
+              ]
             },
             "max_delay": {
-              "type": "string",
-              "description": "Maximum delay between retries (e.g., '30s', '1m')"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "Maximum delay between retries (e.g., '30s', '1m')"
+                },
+                {
+                  "type": "number",
+                  "description": "Duration in seconds."
+                }
+              ]
             },
             "backoff_strategy": {
               "type": "string",
@@ -305,8 +406,16 @@
               "description": "Random jitter factor (0-1) to add to delays"
             },
             "max_elapsed_time": {
-              "type": "string",
-              "description": "Maximum total time for all retry attempts (e.g., '5m', '1h')"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "Maximum total time for all retry attempts (e.g., '5m', '1h')"
+                },
+                {
+                  "type": "number",
+                  "description": "Duration in seconds."
+                }
+              ]
             }
           },
           "required": []
@@ -355,6 +464,10 @@
                     "type": "string",
                     "description": "Cache duration for the cloned source repo of a remote (git) import. When set, the clone is reused across Atmos invocations until it expires (e.g. with a warm CI cache). Within a single invocation a source repo is cloned at most once regardless of TTL. Examples: '0s', '5m', '1h', '7d', 'daily'."
                   },
+                  "when": {
+                    "$ref": "#/definitions/import_condition",
+                    "description": "Optional condition gating whether this import is processed. Evaluated against CI detection, the process environment (env), and native stack labels and tags. An unset condition always imports."
+                  },
                   "context": {
                     "type": "object",
                     "additionalProperties": true
@@ -392,6 +505,9 @@
             },
             "helm": {
               "$ref": "#/definitions/helm_components"
+            },
+            "aws/cloudformation": {
+              "$ref": "#/definitions/aws_cloudformation_components"
             },
             "packer": {
               "$ref": "#/definitions/packer_components"
@@ -466,6 +582,9 @@
             },
             "platforms": {
               "$ref": "#/definitions/terraform_platforms"
+            },
+            "flags": {
+              "$ref": "#/definitions/terraform_flags"
             },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
@@ -582,6 +701,9 @@
             },
             "platforms": {
               "$ref": "#/definitions/terraform_platforms"
+            },
+            "flags": {
+              "$ref": "#/definitions/terraform_flags"
             }
           },
           "required": []
@@ -617,6 +739,12 @@
             },
             "overrides": {
               "$ref": "#/definitions/overrides"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
             }
           },
           "required": []
@@ -674,6 +802,12 @@
             },
             "plugins": {
               "$ref": "#/definitions/plugins"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
             }
           },
           "required": []
@@ -797,6 +931,9 @@
             "auth": {
               "$ref": "#/definitions/component_auth"
             },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
@@ -821,6 +958,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "values": {
+              "type": "object"
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
@@ -829,6 +969,24 @@
             },
             "settings": {
               "$ref": "#/definitions/settings"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             },
             "render": {
               "$ref": "#/definitions/kubernetes_render"
@@ -845,8 +1003,14 @@
                 "$ref": "#/definitions/helm_repository"
               }
             },
+            "overrides": {
+              "$ref": "#/definitions/helm_overrides"
+            },
             "generate": {
               "$ref": "#/definitions/generate"
+            },
+            "release": {
+              "$ref": "#/definitions/helm_release_policy"
             }
           },
           "required": []
@@ -908,6 +1072,20 @@
             "namespace": {
               "type": "string"
             },
+            "create_namespace": {
+              "type": "boolean"
+            },
+            "kube_version": {
+              "type": "string",
+              "description": "Kubernetes version reported as .Capabilities.KubeVersion when the chart is rendered client-side (helm template --kube-version)"
+            },
+            "api_versions": {
+              "type": "array",
+              "description": "Extra Kubernetes API versions reported through .Capabilities.APIVersions when the chart is rendered client-side (helm template --api-versions)",
+              "items": {
+                "type": "string"
+              }
+            },
             "name": {
               "type": "string"
             },
@@ -947,11 +1125,252 @@
             "auth": {
               "$ref": "#/definitions/component_auth"
             },
+            "secrets": {
+              "type": "object"
+            },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
             "plugins": {
               "$ref": "#/definitions/plugins"
+            },
+            "overrides": {
+              "$ref": "#/definitions/helm_overrides"
+            },
+            "release": {
+              "$ref": "#/definitions/helm_release_policy"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "locals": {
+      "title": "locals",
+      "description": "File-scoped local variables for use within templates. Locals are resolved before other sections and can reference each other within the same file. Unlike vars and settings, locals do NOT inherit across file boundaries.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": true
+        }
+      ]
+    },
+    "aws_cloudformation": {
+      "title": "aws_cloudformation",
+      "description": "aws/cloudformation component type defaults",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeout_in_minutes": {
+              "type": "integer",
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)"
+            },
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "locals": {
+              "$ref": "#/definitions/locals"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "aws_cloudformation_components": {
+      "title": "aws_cloudformation_components",
+      "description": "aws/cloudformation components section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[/a-zA-Z0-9-_{}. ]+$": {
+              "$ref": "#/definitions/aws_cloudformation_component_manifest"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "aws_cloudformation_component_manifest": {
+      "title": "aws_cloudformation_component_manifest",
+      "description": "aws/cloudformation component manifest",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "overrides": {
+              "$ref": "#/definitions/overrides"
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
+            "metadata": {
+              "$ref": "#/definitions/metadata"
+            },
+            "component": {
+              "$ref": "#/definitions/component"
+            },
+            "template": {
+              "description": "Inline CloudFormation template body: a YAML/JSON string, or a structured map. Mutually exclusive with 'path'.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1
+                }
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path to the CloudFormation template file, relative to the component's base path. Mutually exclusive with 'template'."
+            },
+            "stack_name": {
+              "type": "string"
+            },
+            "parameters": {
+              "description": "Template parameters: a map of name to value, or a list of {ParameterKey, ParameterValue} entries.",
+              "type": ["object", "array"]
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tags": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "stack_policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Stack policy: 'file' (path relative to the component's base path) or inline 'body'. 'file' and 'body' are mutually exclusive.",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "body": {
+                  "description": "Inline stack policy: a JSON string, or a structured map serialized to JSON. Mutually exclusive with 'file'.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "role_arn": {
+              "type": "string"
+            },
+            "notification_arns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "disable_rollback": {
+              "type": "boolean"
+            },
+            "termination_protection": {
+              "type": "boolean"
+            },
+            "timeout_in_minutes": {
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)",
+              "type": "integer"
+            },
+            "locals": {
+              "$ref": "#/definitions/locals"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
             }
           },
           "required": []
@@ -984,6 +1403,9 @@
             },
             "overrides": {
               "$ref": "#/definitions/overrides"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
             }
           },
           "required": []
@@ -1038,6 +1460,9 @@
             },
             "command": {
               "$ref": "#/definitions/command"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
             }
           },
           "required": []
@@ -1144,7 +1569,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -1166,13 +1591,62 @@
         }
       ]
     },
+    "provision_target_auth": {
+      "title": "provision_target_auth",
+      "description": "Per-target authentication for a provision target. Accepts the same sections as component-level auth (providers, identities, integrations, realm) plus the 'identity' shorthand that selects a named identity. Unknown keys are rejected so typos such as 'identitty' fail validation.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "identity": {
+              "type": "string",
+              "description": "Name of the Atmos Auth identity used for this target (shorthand for selecting an identity defined in global, component, or target auth)."
+            },
+            "realm": {
+              "type": "string",
+              "description": "Credential isolation realm."
+            },
+            "providers": {
+              "type": "object",
+          "additionalProperties": true
+            },
+            "identities": {
+              "type": "object",
+          "additionalProperties": true
+            },
+            "integrations": {
+              "type": "object",
+              "description": "Client-only credential materializations (e.g., ECR, EKS).",
+              "additionalProperties": true
+            },
+            "logs": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "keyring": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "console": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      ]
+    },
     "provision": {
       "title": "provision",
       "description": "Provisioning configuration such as workdir or delivery targets",
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -1209,14 +1683,7 @@
                     "description": "For kind 'git': true fans out one file per rendered object under 'path' (a directory); false writes 'path' as a single multi-document YAML file. When unset, inferred from whether the last segment of 'path' looks like a manifest filename (matches /\\.(ya?ml|json)$/i): a match defaults to single-file mode, otherwise the directory default is preserved."
                   },
                   "auth": {
-                    "type": "object",
-                    "properties": {
-                      "identity": {
-                        "type": "string",
-                        "description": "Atmos Auth identity used for the delivery"
-                      }
-                    },
-                    "additionalProperties": false
+                    "$ref": "#/definitions/provision_target_auth"
                   },
                   "commit": {
                     "type": "object",
@@ -1238,10 +1705,57 @@
                     "properties": {
                       "enabled": {
                         "type": "boolean",
-                        "description": "Publish via pull request (not yet supported by the cli git provider)"
+                        "description": "Commit to a head branch and open/update a pull request into the repository branch (else the remote default) instead of pushing to it; GitHub or Azure DevOps is detected from the repository URI"
+                      },
+                      "branch": {
+                        "type": "string",
+                        "description": "Head branch name (default: atmos/<target>/<stack>/<component>)"
+                      },
+                      "title": {
+                        "type": "string",
+                        "description": "Pull request title"
+                      },
+                      "body": {
+                        "type": "string",
+                        "description": "Pull request body (markdown)"
+                      },
+                      "labels": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Labels to apply to the pull request"
+                      },
+                      "draft": {
+                        "type": "boolean",
+                        "description": "Open the pull request as a draft"
+                      },
+                      "reviewers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Reviewers to request"
+                      },
+                      "assignees": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Assignees (not supported by azuredevops)"
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "description": "For kind 'aws/s3': destination S3 bucket for packaged template/asset uploads."
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "description": "For kind 'aws/s3': destination key prefix within bucket."
+                  },
+                  "region": {
+                    "type": "string",
+                    "description": "For kind 'aws/s3': the bucket's region."
+                  },
+                  "packaging": {
+                    "type": "string",
+                    "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
                 "required": ["kind"],
@@ -1255,17 +1769,74 @@
     },
     "dependencies": {
       "title": "dependencies",
-      "description": "Component, file, or folder dependencies used by affected detection and DAG execution",
+      "description": "Component, file, or folder dependencies used by affected detection and DAG execution, plus named command/workflow dependencies (`commands`, `workflows`) used by command/workflow orchestration.",
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
-          "additionalProperties": true
+          "additionalProperties": true,
+          "properties": {
+            "commands": {
+              "$ref": "#/definitions/unit_dependencies",
+              "description": "Named custom commands that must complete before this command/workflow runs its own steps."
+            },
+            "workflows": {
+              "$ref": "#/definitions/unit_dependencies",
+              "description": "Named workflows that must complete before this command/workflow runs its own steps. A plain name resolves within the current workflow file; a structured entry with `file:` resolves cross-file."
+            }
+          }
         }
       ]
+    },
+    "unit_dependency": {
+      "title": "unit_dependency",
+      "description": "References a single named command or workflow that must complete before the declaring command/workflow runs its own steps.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the target command or workflow."
+        },
+        "file": {
+          "type": "string",
+          "description": "Workflow file to resolve name in, for a cross-file workflow reference. Only meaningful for workflows entries; ignored for commands (which resolve globally)."
+        },
+        "flags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Parameterized flag overrides for this dependency invocation. Two entries referencing the same name with the same flags/args collapse into a single executed node (automatic dedup); different flags/args produce distinct nodes that both run."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Parameterized positional-argument overrides for this dependency invocation."
+        },
+        "fail": {
+          "type": "string",
+          "enum": ["wait_all", "fail_fast", "best_effort"],
+          "description": "Controls failure propagation for this dependency: wait_all (default), fail_fast, or best_effort."
+        }
+      },
+      "required": ["name"]
+    },
+    "unit_dependencies": {
+      "title": "unit_dependencies",
+      "description": "A list of named command/workflow dependencies. Each element may be a plain name string (the common case, equivalent to {name: <value>}) or a structured object for parameterized invocation or a cross-file workflow reference.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          { "$ref": "#/definitions/unit_dependency" }
+        ]
+      }
     },
     "command": {
       "title": "command",
@@ -1301,8 +1872,11 @@
               "description": "Logical component identity used for workspace key prefix auto-generation. Inheritable from base components."
             },
             "enabled": {
-              "type": "boolean",
-              "description": "Flag to enable or disable the component"
+              "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "pattern": "^!"}
+              ],
+              "description": "Flag to enable or disable the component. A YAML function (for example !ci.labels) is evaluated before use."
             },
             "component": {
               "type": "string",
@@ -1324,6 +1898,10 @@
                 }
               ]
             },
+            "source_subdir": {
+              "type": "string",
+              "description": "Module subdirectory within the copied source root. Sibling modules remain available in the workdir."
+            },
             "terraform_workspace": {
               "type": "string",
               "description": "Terraform workspace"
@@ -1331,6 +1909,10 @@
             "terraform_workspace_pattern": {
               "type": "string",
               "description": "Terraform workspace pattern"
+            },
+            "terraform_workspace_template": {
+              "type": "string",
+              "description": "Terraform workspace Go template"
             },
             "custom": {
               "oneOf": [
@@ -1360,9 +1942,9 @@
             "labels": {
               "type": "object",
               "additionalProperties": {
-                "type": "string"
+                "type": ["string", "boolean"]
               },
-              "description": "User-defined key-value labels for categorizing and filtering components (atmos list components --labels)."
+              "description": "User-defined string or boolean labels for categorizing and filtering components. Boolean values match --labels key:true or key:false."
             }
           },
           "required": []
@@ -1375,12 +1957,47 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "aws_cloudformation": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "region": {
+                  "type": "string",
+                  "deprecated": true,
+                  "x-atmos-replacement": "region (directly on the component or the same defaults scope)"
+                }
+              }
+            },
+            "pro": {
+              "type": "object",
+              "description": "Atmos Pro integration settings.",
+              "additionalProperties": true,
+              "properties": {
+                "enabled": {
+                  "anyOf": [
+                    {"type": "boolean"},
+                    {"type": "string", "pattern": "^!"}
+                  ],
+                  "description": "Enable Atmos Pro for this stack or component, including automatic exception reporting in GitHub Actions. A YAML function (for example !ci.labels) is evaluated before use."
+                },
+                "errors": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Report CLI exceptions to Atmos Pro. Omit to follow Pro enablement."
+                    }
+                  }
+                }
+              }
+            },
             "validation": {
               "$ref": "#/definitions/validation"
             },
@@ -1476,7 +2093,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -1490,7 +2107,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -1516,7 +2133,13 @@
             "static",
             "azurerm",
             "gcs",
-            "cloud"
+            "cloud",
+            "consul",
+            "cos",
+            "http",
+            "kubernetes",
+            "oss",
+            "pg"
           ]
         }
       ]
@@ -1544,7 +2167,13 @@
             "static",
             "azurerm",
             "gcs",
-            "cloud"
+            "cloud",
+            "consul",
+            "cos",
+            "http",
+            "kubernetes",
+            "oss",
+            "pg"
           ]
         }
       ]
@@ -1661,6 +2290,78 @@
                   "additionalProperties": true
                 }
               ]
+            },
+            "consul": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "cos": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "http": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "kubernetes": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "oss": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "pg": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
             }
           },
           "required": []
@@ -1679,6 +2380,19 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "timeout_in_minutes": {
+              "type": "integer",
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)"
+            },
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
             "command": {
               "$ref": "#/definitions/command"
             },
@@ -1702,6 +2416,15 @@
             },
             "retry": {
               "$ref": "#/definitions/retry"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "generate": {
+              "$ref": "#/definitions/generate"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             }
           },
           "required": []
@@ -1714,7 +2437,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -1865,6 +2588,84 @@
         }
       ]
     },
+    "helm_overrides": {
+      "title": "helm_overrides",
+      "description": "Native Helm overrides section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
+            "values": {
+              "type": "object"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "terraform_flags": {
+      "title": "terraform_flags",
+      "description": "Default values for terraform CLI execution flags (lock-timeout, lock, parallelism, refresh, compact-warnings). Settable globally under components.terraform.flags in atmos.yaml, per stack under a root-level terraform.flags block, and per component under a component's own flags block (field-level override, highest-precedence layer below an explicit CLI-typed compat flag).",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!(include|unset)"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lock_timeout": {
+              "type": "string",
+              "description": "Default value for terraform's -lock-timeout flag (e.g. \"30s\", \"5m\"). Unset means terraform's own 0s default applies."
+            },
+            "lock": {
+              "type": "boolean",
+              "description": "Default value for terraform's -lock flag. Unset means terraform's own default (true) applies."
+            },
+            "parallelism": {
+              "type": "integer",
+              "description": "Default value for terraform's -parallelism flag. Unset means terraform's own default (10) applies."
+            },
+            "refresh": {
+              "type": "boolean",
+              "description": "Default value for terraform's -refresh flag. Unset means terraform's own default (true) applies. Not applied to `apply <planfile>` — terraform rejects -refresh when applying a saved plan."
+            },
+            "compact_warnings": {
+              "type": "boolean",
+              "description": "Default value for terraform's -compact-warnings flag."
+            }
+          },
+          "required": []
+        }
+      ]
+    },
     "depends_on": {
       "title": "depends_on",
       "description": "Depends_on section. Deprecated: use `dependencies.components` instead, which uses a simpler list syntax with append merge behavior. Still supported for backward compatibility.",
@@ -1882,6 +2683,38 @@
               "$ref": "#/definitions/depends_on_manifest"
             }
           },
+          "additionalProperties": false
+        },
+        {
+          "type": "array",
+          "description": "Deprecated list form, executed the same way as the map form. Use dependencies.components instead.",
+          "items": {
+            "$ref": "#/definitions/depends_on_list_item"
+          }
+        }
+      ]
+    },
+    "depends_on_list_item": {
+      "title": "depends_on_list_item",
+      "description": "Deprecated entry of the list form of depends_on: a component name, or an object that names the component and optionally its stack",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "type": "string"
+            },
+            "stack": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "component"
+          ],
           "additionalProperties": false
         }
       ]
@@ -2094,6 +2927,9 @@
             "stack": {
               "type": "string"
             },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
             "steps": {
               "oneOf": [
                 {
@@ -2151,6 +2987,48 @@
                       },
                       "when": {
                         "description": "Condition controlling whether this workflow step runs. Omitted means run."
+                      },
+                      "continue": {
+                        "description": "Condition that forgives this step's own failure so later steps still run and the overall status is unaffected (GitHub Actions' continue-on-error semantics). Evaluated after the step's own execution, against its own outcome, unlike 'when' which is evaluated before the step runs."
+                      },
+                      "inputs": {
+                        "title": "inputs",
+                        "description": "Freshness sources for this step. Declaring inputs/artifacts with no explicit 'when' implicitly means when: checksum.changed. A sibling of 'artifacts' and 'preconditions', not a container for them.",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "sources": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Glob patterns for files whose content determines checksum.changed / contributes to timestamp.changed."
+                          }
+                        }
+                      },
+                      "artifacts": {
+                        "title": "artifacts",
+                        "description": "This step's expected output files -- a sibling of 'inputs', not nested inside it. A missing path forces a rerun regardless of checksum.changed/timestamp.changed.",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "paths": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Glob patterns for this step's expected output files."
+                          }
+                        }
+                      },
+                      "preconditions": {
+                        "title": "preconditions",
+                        "description": "Tools that must already be on PATH for this step to be considered already satisfied. Declaring preconditions alone with no explicit 'when' implicitly means when: \"!preconditions.success\" (run only when not already satisfied).",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "tools": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Executable names resolved via exec.LookPath (no shell); preconditions.success is true iff every entry resolves."
+                          }
+                        }
                       },
                       "needs": {
                         "description": "Names of earlier steps that must complete before this step runs.",
@@ -2254,7 +3132,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -2284,7 +3162,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -2324,7 +3202,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",
@@ -2491,7 +3369,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^!include"
+          "pattern": "^!(include|unset)"
         },
         {
           "type": "object",

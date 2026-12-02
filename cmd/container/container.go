@@ -1,7 +1,6 @@
 package container
 
 import (
-	"context"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -56,7 +55,12 @@ func init() {
 	)
 
 	RegisterContainerCompletions(containerCmd)
-	internal.Register(&ContainerCommandProvider{})
+	internal.Register(
+		&ContainerCommandProvider{},
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/container/usage"),
+		internal.WithExample("examples/container-component", "Container Components"),
+		internal.WithExample("examples/container-sandbox", "Container Sandbox"),
+	)
 }
 
 // ContainerCommandProvider implements the CommandProvider interface.
@@ -121,10 +125,10 @@ func buildConfigAndStacksInfo(cmd *cobra.Command) schema.ConfigAndStacksInfo {
 	if tagsSlice, err := cmd.Flags().GetStringSlice("tags"); err == nil {
 		info.Tags = tags.ParseTagsFlag(strings.Join(tagsSlice, ","))
 	}
-	if labelsFlag := cmd.Flag("labels"); labelsFlag != nil {
+	if labelsSlice, err := cmd.Flags().GetStringArray("labels"); err == nil {
 		// Error ignored: the wrapped Args validator in buildVerbCmd already
 		// rejected a malformed --labels value before RunE.
-		info.Labels, _ = tags.ParseLabelsFlag(labelsFlag.Value.String())
+		info.Labels, _ = tags.ParseLabelsFlag(labelsSlice)
 	}
 
 	return info
@@ -163,7 +167,7 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 		return err
 	}
 	if parser, ok := componentPromptParsers[cmd]; ok {
-		parsed, err := parser.Parse(context.Background(), args)
+		parsed, err := parser.Parse(cmd.Context(), args)
 		if err != nil {
 			return err
 		}
@@ -176,6 +180,7 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 	info := initConfigAndStacksInfo(cmd, subCommand, args)
 	provider := component.MustGetProvider(cfg.ContainerComponentType)
 	return provider.Execute(&component.ExecutionContext{
+		Context:             cmd.Context(),
 		ComponentType:       cfg.ContainerComponentType,
 		Component:           info.ComponentFromArg,
 		Stack:               info.Stack,

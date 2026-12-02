@@ -16,11 +16,14 @@ package terraform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -299,12 +302,13 @@ func TestTerraformNodeHooksAfter_ReinjectsStoreAuthResolver(t *testing.T) {
 
 // TestRunCIHooksForNode_RunCIHooksError covers runCIHooksForNode's RunCIHooks
 // error branch (log.Warn). Constructing an AtmosConfiguration directly with
-// CI.Enabled=true and Settings.Experimental="disable" makes checkExperimental
-// (inside RunCIHooks) return an error without needing any fixture on disk —
+// CI.Enabled=true and an invalid GitHub API URL make provider validation
+// return an error without needing any fixture on disk —
 // runCIHooksForNode takes atmosConfig as a parameter rather than loading it
 // itself.
 func TestRunCIHooksForNode_RunCIHooksError(t *testing.T) {
-	withoutCIDetection(t)
+	withGitHubActionsDetection(t)
+	t.Setenv("ATMOS_CI_GITHUB_API_URL", "://invalid")
 
 	cmd := newHookTestCmd()
 	require.NoError(t, cmd.Flags().Set("ci", "true"))
@@ -320,6 +324,94 @@ func TestRunCIHooksForNode_RunCIHooksError(t *testing.T) {
 	assert.NotPanics(t, func() {
 		nodeHooks.runCIHooksForNode(atmosConfig, info, "output", nil)
 	})
+}
+
+// TestRunCIHooksForNodeBefore_RunCIHooksError mirrors
+// TestRunCIHooksForNode_RunCIHooksError for the new before-side counterpart
+// (issue #3007's deploy fix): it must fail gracefully (log.Warn), not panic.
+func TestRunCIHooksForNodeBefore_RunCIHooksError(t *testing.T) {
+	withGitHubActionsDetection(t)
+	t.Setenv("ATMOS_CI_GITHUB_API_URL", "://invalid")
+
+	cmd := newHookTestCmd()
+	require.NoError(t, cmd.Flags().Set("ci", "true"))
+	nodeHooks := &terraformNodeHooks{cmd: cmd, beforeEvent: hooks.BeforeTerraformDeploy}
+	atmosConfig := &schema.AtmosConfiguration{
+		CI:       schema.CIConfig{Enabled: true},
+		Settings: schema.AtmosSettings{Experimental: "disable"},
+	}
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp"}
+
+	assert.NotPanics(t, func() {
+		nodeHooks.runCIHooksForNodeBefore(atmosConfig, info)
+	})
+}
+
+// TestBeforeWithWriters_UserHookFailureSkipsCIHook regression-tests issue
+// #3007's deploy fix: BeforeWithWriters must return a failing user
+// before-hook's error directly, without ever reaching the CI hook call --
+// otherwise a component whose before-hook aborts execution (on_failure: fail)
+// would get a pending CI status that After never resolves, since After is
+// never called for an aborted node. Uses the cross-platform "exit 1" pattern
+// (running the test binary itself) per this repo's testing rules.
+func TestBeforeWithWriters_UserHookFailureSkipsCIHook(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	tempDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "stacks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "components", "terraform", "app"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "components", "terraform", "app", "main.tf"), nil, 0o644))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(tempDir, "atmos.yaml"),
+		[]byte(`base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+  name_pattern: "{stage}"
+schemas: {}
+logs:
+  level: Info
+`),
+		0o644,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(tempDir, "stacks", "test.yaml"),
+		[]byte(fmt.Sprintf(`vars:
+  stage: test
+components:
+  terraform:
+    app:
+      hooks:
+        always-fails:
+          events:
+            - before-terraform-deploy
+          kind: command
+          command: %s
+          args: ["-test.run", "^$"]
+          env:
+            _ATMOS_TEST_EXIT_ONE: "1"
+          on_failure: fail
+`, exe)),
+		0o644,
+	))
+
+	t.Chdir(tempDir)
+	withoutCIDetection(t)
+
+	nodeHooks := &terraformNodeHooks{
+		cmd:         newHookTestCmd(),
+		beforeEvent: hooks.BeforeTerraformDeploy,
+		afterEvent:  hooks.AfterTerraformDeploy,
+	}
+	info := &schema.ConfigAndStacksInfo{Stack: "test", Component: "app", ComponentFromArg: "app", ComponentType: "terraform"}
+
+	err = nodeHooks.Before(context.Background(), info)
+	require.Error(t, err, "a failing on_failure: fail before-hook must abort this node's execution")
 }
 
 // TestTerraformNodeHooksBeforeAfter_ConfigInitFailure covers the
@@ -361,6 +453,52 @@ func TestTerraformAggregateEvent(t *testing.T) {
 	for command, want := range cases {
 		t.Run(command, func(t *testing.T) {
 			assert.Equal(t, want, terraformAggregateEvent(command))
+		})
+	}
+}
+
+// TestTerraformBeforeAggregateEvent pins the before-aggregate CI hook event
+// mapping (issue #3007's fix) for every Terraform command
+// HandleTerraformPlanCIBefore can be invoked with.
+func TestTerraformBeforeAggregateEvent(t *testing.T) {
+	cases := map[string]hooks.HookEvent{
+		"apply":   hooks.BeforeTerraformApplyAggregate,
+		"destroy": hooks.BeforeTerraformDestroyAggregate,
+		"plan":    hooks.BeforeTerraformPlanAggregate,
+		"":        hooks.BeforeTerraformPlanAggregate,
+	}
+	for command, want := range cases {
+		t.Run(command, func(t *testing.T) {
+			assert.Equal(t, want, terraformBeforeAggregateEvent(command))
+		})
+	}
+}
+
+// TestResolveTerraformCICommand pins the three-tier fallback precedence
+// (handler command, then payload command, then info.SubCommand) shared by
+// HandleTerraformPlanCIResults and HandleTerraformPlanCIBefore. Regression
+// test for issue #3007 review feedback: the existing
+// "falls back to pending.Command and info.SubCommand" integration-style
+// subtest only exercised the case where both handlerCommand and
+// payloadCommand are empty, so it could not have caught a bug that ignored a
+// non-empty payloadCommand in favor of infoSubCommand.
+func TestResolveTerraformCICommand(t *testing.T) {
+	tests := []struct {
+		name           string
+		handlerCommand string
+		payloadCommand string
+		infoSubCommand string
+		want           string
+	}{
+		{name: "handler command wins over both", handlerCommand: "apply", payloadCommand: "plan", infoSubCommand: "destroy", want: "apply"},
+		{name: "payload command wins over info.SubCommand", handlerCommand: "", payloadCommand: "plan", infoSubCommand: "destroy", want: "plan"},
+		{name: "falls back to info.SubCommand when both are empty", handlerCommand: "", payloadCommand: "", infoSubCommand: "destroy", want: "destroy"},
+		{name: "all empty resolves to empty", handlerCommand: "", payloadCommand: "", infoSubCommand: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolveTerraformCICommand(tt.handlerCommand, tt.payloadCommand, tt.infoSubCommand)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -721,9 +859,15 @@ func TestTerraformNodeHooksAfter_ApplyExitCodeForwarding(t *testing.T) {
 // CI summary entries for one of plan/apply/deploy.
 func TestWirePerComponentHook(t *testing.T) {
 	withoutCIDetection(t)
+	// terraformCIModeEnabled falls through to cfg.GlobalViper().GetBool("ci")
+	// when no --ci flag is set; withoutCIDetection only clears the CI/
+	// GITHUB_ACTIONS/ATMOS_CI env vars, not viper's own global "ci" key,
+	// which real CI runners (this suite runs under GitHub Actions) can
+	// otherwise leave set to true across the whole test binary.
+	resetViperCI(t)
 
-	t.Run("plan/deploy/apply/output/refresh install a non-nil NodeHooks", func(t *testing.T) {
-		for _, sub := range []string{"plan", "deploy", "apply", "output", "refresh"} {
+	t.Run("supported commands install a non-nil NodeHooks", func(t *testing.T) {
+		for _, sub := range []string{"plan", "deploy", "apply", "output", "refresh", "destroy", "init", "test"} {
 			t.Run(sub, func(t *testing.T) {
 				info := &schema.ConfigAndStacksInfo{
 					TerraformPlanCIResultHandler: nil,
@@ -747,12 +891,8 @@ func TestWirePerComponentHook(t *testing.T) {
 				wirePerComponentHook(info, sub, cmd, nil)
 
 				assert.NotNil(t, info.TerraformPlanCIResultHandler)
-				if sub == "destroy" {
-					// destroy has no before/after user-hook events yet (a separate,
-					// pre-existing gap); NodeHooks stays nil.
-					assert.Nil(t, info.NodeHooks)
-					return
-				}
+				assert.NotNil(t, info.TerraformPlanCIBeforeHandler,
+					"%q subcommand must also install the before-aggregate handler (issue #3007)", sub)
 				// User hooks must still be wired even though the aggregate CI
 				// handler owns CI output for this subcommand in CI mode — this is
 				// the fix for the bug where CI mode never wired ANY per-component
@@ -774,10 +914,8 @@ func TestWirePerComponentHook(t *testing.T) {
 				wirePerComponentHook(info, sub, newHookTestCmd(), nil)
 
 				assert.NotNil(t, info.TerraformPlanCIResultHandler)
-				if sub == "destroy" {
-					assert.Nil(t, info.NodeHooks)
-					return
-				}
+				assert.NotNil(t, info.TerraformPlanCIBeforeHandler,
+					"%q subcommand must also install the before-aggregate handler (issue #3007)", sub)
 				assert.NotNil(t, info.NodeHooks,
 					"%q subcommand must still wire user hooks in CI mode", sub)
 			})
@@ -785,16 +923,15 @@ func TestWirePerComponentHook(t *testing.T) {
 	})
 
 	t.Run("unknown subcommand leaves NodeHooks unset", func(t *testing.T) {
-		// `init`, `validate`, etc. are valid terraform subcommands but they do
-		// not have per-component hooks today. The helper must be a no-op
-		// for anything outside the {plan, deploy, apply, output, refresh} set
-		// so other subcommands don't accidentally start firing hooks.
-		for _, sub := range []string{"destroy", "init", "validate", ""} {
+		// Commands without registered lifecycle events must not fire hooks.
+		for _, sub := range []string{"validate", ""} {
 			t.Run(sub, func(t *testing.T) {
 				info := &schema.ConfigAndStacksInfo{}
 				wirePerComponentHook(info, sub, newHookTestCmd(), nil)
 				assert.Nil(t, info.NodeHooks,
 					"%q subcommand must NOT install per-component hooks", sub)
+				assert.Nil(t, info.TerraformPlanCIBeforeHandler,
+					"%q subcommand must NOT install the before-aggregate handler outside CI mode", sub)
 			})
 		}
 	})
@@ -807,7 +944,7 @@ func TestWirePerComponentHook(t *testing.T) {
 		t.Chdir("../../examples/demo-stacks")
 		cmd := newHookTestCmd()
 
-		for _, sub := range []string{"plan", "deploy", "apply", "output", "refresh"} {
+		for _, sub := range []string{"plan", "deploy", "apply", "output", "refresh", "destroy", "init", "test"} {
 			t.Run(sub, func(t *testing.T) {
 				info := &schema.ConfigAndStacksInfo{
 					Stack:            "dev",
@@ -854,37 +991,132 @@ func TestWirePerComponentHook(t *testing.T) {
 	})
 }
 
+// TestTerraformCIModeEnabledSources table-drives terraformCIModeEnabled's
+// four signal sources (nil command, explicit --ci flag, Viper/env, native
+// CI-provider detection) and their precedence, including the explicit
+// --ci=false regression: it must be authoritative and win over ATMOS_CI/CI
+// env vars (via Viper) and native CI-provider detection alike -- e.g. a user
+// forcing human-readable output on a CI runner. Before that fix,
+// terraformCIModeEnabled only special-cased an explicit --ci=true, silently
+// re-enabling CI mode whenever Viper or native detection said true.
 func TestTerraformCIModeEnabledSources(t *testing.T) {
-	t.Run("nil command and no CI detection is false", func(t *testing.T) {
-		withoutCIDetection(t)
-		resetViperCI(t)
+	tests := []struct {
+		name       string
+		setupCI    func(t *testing.T)
+		viperCI    bool
+		nilCmd     bool
+		explicitCI *bool
+		want       bool
+	}{
+		{
+			name:    "nil command and no CI detection is false",
+			setupCI: withoutCIDetection,
+			nilCmd:  true,
+			want:    false,
+		},
+		{
+			name:       "cobra flag wins",
+			setupCI:    withoutCIDetection,
+			explicitCI: boolPtr(true),
+			want:       true,
+		},
+		{
+			name:    "viper ci enables mode",
+			setupCI: withoutCIDetection,
+			viperCI: true,
+			want:    true,
+		},
+		{
+			name:    "native GitHub Actions detection enables mode",
+			setupCI: withGitHubActionsDetection,
+			want:    true,
+		},
+		{
+			name:       "explicit --ci=false wins over viper ci=true",
+			setupCI:    withoutCIDetection,
+			viperCI:    true,
+			explicitCI: boolPtr(false),
+			want:       false,
+		},
+		{
+			name:       "explicit --ci=false wins over native GitHub Actions detection",
+			setupCI:    withGitHubActionsDetection,
+			explicitCI: boolPtr(false),
+			want:       false,
+		},
+	}
 
-		assert.False(t, terraformCIModeEnabled(nil))
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.setupCI(t)
+			resetViperCI(t)
+			viper.Set("ci", tt.viperCI)
 
-	t.Run("cobra flag wins", func(t *testing.T) {
-		withoutCIDetection(t)
-		resetViperCI(t)
-		cmd := newHookTestCmd()
-		require.NoError(t, cmd.Flags().Set("ci", "true"))
+			var cmd *cobra.Command
+			if !tt.nilCmd {
+				cmd = newHookTestCmd()
+				if tt.explicitCI != nil {
+					require.NoError(t, cmd.Flags().Set("ci", strconv.FormatBool(*tt.explicitCI)))
+				}
+			}
 
-		assert.True(t, terraformCIModeEnabled(cmd))
-	})
+			assert.Equal(t, tt.want, terraformCIModeEnabled(cmd))
+		})
+	}
+}
 
-	t.Run("viper ci enables mode", func(t *testing.T) {
-		withoutCIDetection(t)
-		resetViperCI(t)
-		viper.Set("ci", true)
+// TestResolveCIMode table-drives resolveCIMode: an explicitly set --ci flag
+// (true or false) must be authoritative, falling back to Viper (ATMOS_CI/CI
+// env vars) only when the flag was never explicitly set.
+func TestResolveCIMode(t *testing.T) {
+	tests := []struct {
+		name       string
+		viperCI    bool
+		nilFlags   bool
+		explicitCI *bool
+		want       bool
+	}{
+		{
+			name:     "nil flags falls back to viper",
+			viperCI:  true,
+			nilFlags: true,
+			want:     true,
+		},
+		{
+			name:    "flag never set falls back to viper",
+			viperCI: true,
+			want:    true,
+		},
+		{
+			name:       "explicit --ci=true wins regardless of viper",
+			explicitCI: boolPtr(true),
+			want:       true,
+		},
+		{
+			name:       "explicit --ci=false wins over viper ci=true",
+			viperCI:    true,
+			explicitCI: boolPtr(false),
+			want:       false,
+		},
+	}
 
-		assert.True(t, terraformCIModeEnabled(newHookTestCmd()))
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetViperCI(t)
+			viper.Set("ci", tt.viperCI)
 
-	t.Run("native GitHub Actions detection enables mode", func(t *testing.T) {
-		withGitHubActionsDetection(t)
-		resetViperCI(t)
+			var flags *pflag.FlagSet
+			if !tt.nilFlags {
+				cmd := newHookTestCmd()
+				if tt.explicitCI != nil {
+					require.NoError(t, cmd.Flags().Set("ci", strconv.FormatBool(*tt.explicitCI)))
+				}
+				flags = cmd.Flags()
+			}
 
-		assert.True(t, terraformCIModeEnabled(newHookTestCmd()))
-	})
+			assert.Equal(t, tt.want, resolveCIMode(flags))
+		})
+	}
 }
 
 func TestTerraformPlanCIResultHandler(t *testing.T) {
@@ -945,9 +1177,9 @@ func TestTerraformPlanCIResultHandler(t *testing.T) {
 		// Covers the `if err := h.RunCIHooks(...); err != nil { return err }`
 		// branch — distinct from the "returns config init errors" subtest
 		// above, which fails earlier at cfg.InitCliConfig. This needs a valid
-		// project (so InitCliConfig succeeds) with ci.enabled=true and
-		// settings.experimental=disable, so RunCIHooks itself fails inside
-		// checkExperimental.
+		// project (so InitCliConfig succeeds) and an invalid GitHub API URL.
+		withGitHubActionsDetection(t)
+		t.Setenv("ATMOS_CI_GITHUB_API_URL", "://invalid")
 		tempDir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "stacks"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(tempDir, "stacks", "test.yaml"), []byte("vars:\n  stage: test\n"), 0o644))
@@ -977,6 +1209,120 @@ settings:
 		}
 
 		err := handler.HandleTerraformPlanCIResults(schema.TerraformPlanCIResultSet{})
+		require.Error(t, err)
+	})
+}
+
+// TestTerraformPlanCIBeforeHandler mirrors TestTerraformPlanCIResultHandler
+// for the before-side handler: it must be safe to call on a nil/incomplete
+// handler, must run the before-aggregate CI hook wrapper for a valid
+// invocation, and must surface both config-init and RunCIHooks errors.
+func TestTerraformPlanCIBeforeHandler(t *testing.T) {
+	t.Run("nil and incomplete handlers are no-ops", func(t *testing.T) {
+		var nilHandler *terraformPlanCIBeforeHandler
+		require.NoError(t, nilHandler.HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{}))
+		require.NoError(t, (&terraformPlanCIBeforeHandler{}).HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{}))
+		require.NoError(t, (&terraformPlanCIBeforeHandler{cmd: newHookTestCmd()}).HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{}))
+		require.NoError(t, (&terraformPlanCIBeforeHandler{info: &schema.ConfigAndStacksInfo{}}).HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{}))
+	})
+
+	t.Run("runs before-aggregate CI hook wrapper", func(t *testing.T) {
+		t.Chdir("../../examples/demo-stacks")
+		resetViperCI(t)
+		cmd := newHookTestCmd()
+		require.NoError(t, cmd.Flags().Set("ci", "true"))
+		info := &schema.ConfigAndStacksInfo{
+			Stack:            "dev",
+			Component:        "myapp",
+			ComponentFromArg: "myapp",
+			ComponentType:    "terraform",
+		}
+
+		handler := &terraformPlanCIBeforeHandler{
+			cmd:     cmd,
+			info:    info,
+			command: "apply",
+		}
+
+		err := handler.HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{Nodes: []schema.TerraformPlanCIPendingNode{
+			{
+				NodeID:    "myapp-dev",
+				Stack:     "dev",
+				Component: "myapp",
+			},
+		}})
+		require.NoError(t, err)
+	})
+
+	t.Run("falls back to pending.Command and info.SubCommand when command is empty", func(t *testing.T) {
+		// Covers the two `if command == "" { command = ... }` fallback branches:
+		// an empty handler.command falls back to pending.Command first, and an
+		// empty pending.Command falls back to handler.info.SubCommand.
+		t.Chdir("../../examples/demo-stacks")
+		resetViperCI(t)
+		cmd := newHookTestCmd()
+		require.NoError(t, cmd.Flags().Set("ci", "true"))
+
+		info := &schema.ConfigAndStacksInfo{
+			Stack:            "dev",
+			Component:        "myapp",
+			ComponentFromArg: "myapp",
+			ComponentType:    "terraform",
+			SubCommand:       "destroy",
+		}
+		handler := &terraformPlanCIBeforeHandler{cmd: cmd, info: info}
+
+		err := handler.HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{})
+		require.NoError(t, err)
+	})
+
+	t.Run("returns config init errors", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		require.NoError(t, os.WriteFile("atmos.yaml", []byte("invalid: yaml: content:\n  - this is: [broken\n"), 0o644))
+		handler := &terraformPlanCIBeforeHandler{
+			cmd:  newHookTestCmd(),
+			info: &schema.ConfigAndStacksInfo{},
+		}
+
+		err := handler.HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{})
+
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrInitializeCLIConfig)
+	})
+
+	t.Run("returns RunCIHooks errors", func(t *testing.T) {
+		// A valid project reaches provider validation, which rejects the URL.
+		withGitHubActionsDetection(t)
+		t.Setenv("ATMOS_CI_GITHUB_API_URL", "://invalid")
+		tempDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "stacks"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(tempDir, "stacks", "test.yaml"), []byte("vars:\n  stage: test\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(tempDir, "atmos.yaml"), []byte(`base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+  name_pattern: "{stage}"
+schemas: {}
+ci:
+  enabled: true
+settings:
+  experimental: disable
+`), 0o644))
+		t.Chdir(tempDir)
+
+		cmd := newHookTestCmd()
+		require.NoError(t, cmd.Flags().Set("ci", "true"))
+		handler := &terraformPlanCIBeforeHandler{
+			cmd:     cmd,
+			info:    &schema.ConfigAndStacksInfo{},
+			command: "apply",
+		}
+
+		err := handler.HandleTerraformPlanCIBefore(schema.TerraformPlanCIPendingSet{})
 		require.Error(t, err)
 	})
 }
@@ -1489,4 +1835,188 @@ func TestHandleInteractiveComponentStackSelection_SkipsMultiComponent(t *testing
 
 	err := handleInteractiveComponentStackSelection(info, cmd)
 	assert.NoError(t, err)
+}
+
+// writeComponentCommandPolicy writes a component.command deny policy for the
+// given component and points ATMOS_POLICY_DIR at it.
+func writeComponentCommandPolicy(t *testing.T, component string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Setenv("ATMOS_POLICY_DIR", dir)
+	manifest := `apiVersion: atmos/v1
+kind: Policy
+metadata: {name: admission}
+spec:
+  policies:
+    block-apply:
+      on: component.command
+      action: deny
+      rule: input.component == '` + component + `' && input.command in ['apply', 'deploy', 'destroy']
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "guard.yaml"), []byte(manifest), 0o600))
+}
+
+// TestPrepareHookContextSurfacesComponentAdmissionDenial verifies that a
+// component.command denial found while resolving the hook context is returned
+// instead of being swallowed with the other best-effort ProcessStacks failures.
+// Swallowing it let before.* hooks run (and then after.* hooks with
+// status=failure) for a command that policy admission had already rejected.
+func TestPrepareHookContextSurfacesComponentAdmissionDenial(t *testing.T) {
+	t.Chdir("../../tests/fixtures/scenarios/terraform-apply-all-dependencies")
+
+	t.Run("denied command is returned", func(t *testing.T) {
+		writeComponentCommandPolicy(t, "platform-kms")
+		cmd := newHookTestCmd()
+		cmd.Use = "apply"
+		require.NoError(t, cmd.Flags().Set("stack", "reported-order-alias"))
+
+		_, err := prepareHookContext(cmd, []string{"platform-kms"})
+		require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+	})
+
+	t.Run("denied command never runs before hooks", func(t *testing.T) {
+		writeComponentCommandPolicy(t, "platform-kms")
+		cmd := newHookTestCmd()
+		cmd.Use = "apply"
+		require.NoError(t, cmd.Flags().Set("stack", "reported-order-alias"))
+
+		err := runHooks(hooks.BeforeTerraformApply, cmd, []string{"platform-kms"})
+		require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+	})
+
+	t.Run("other components are not denied", func(t *testing.T) {
+		writeComponentCommandPolicy(t, "some-other-component")
+		cmd := newHookTestCmd()
+		cmd.Use = "apply"
+		require.NoError(t, cmd.Flags().Set("stack", "reported-order-alias"))
+
+		ctx, err := prepareHookContext(cmd, []string{"platform-kms"})
+		require.NoError(t, err)
+		assert.Equal(t, "mock", ctx.info.FinalComponent)
+	})
+
+	t.Run("other commands are not denied", func(t *testing.T) {
+		writeComponentCommandPolicy(t, "platform-kms")
+		cmd := newHookTestCmd() // "plan" is not in the denied command list.
+
+		require.NoError(t, cmd.Flags().Set("stack", "reported-order-alias"))
+		_, err := prepareHookContext(cmd, []string{"platform-kms"})
+		require.NoError(t, err)
+	})
+}
+
+func TestIsPolicyAdmissionError(t *testing.T) {
+	for _, sentinel := range []error{
+		errUtils.ErrPolicyDenied, errUtils.ErrPolicyRequirements, errUtils.ErrPolicyEvaluation,
+		errUtils.ErrPolicyInputInvalid, errUtils.ErrPolicyInputUnavailable, errUtils.ErrPolicyInvalid,
+	} {
+		assert.True(t, hooks.IsPolicyAdmissionError(fmt.Errorf("wrapped: %w", sentinel)), sentinel.Error())
+	}
+	assert.False(t, hooks.IsPolicyAdmissionError(nil))
+	assert.False(t, hooks.IsPolicyAdmissionError(errUtils.ErrMissingStack))
+}
+
+// writeFailingHookProject creates a project whose `app` component has
+// before and after deploy hooks that always fail with on_failure: fail. If either
+// hook ran, the call under test would surface its failure, so a nil or policy
+// error proves the hook never started.
+func writeFailingHookProject(t *testing.T) {
+	t.Helper()
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	tempDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "stacks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(tempDir, "components", "terraform", "app"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "components", "terraform", "app", "main.tf"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "atmos.yaml"), []byte(`base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+  name_pattern: "{stage}"
+schemas: {}
+logs:
+  level: Info
+`), 0o644))
+	hook := func(event, when string) string {
+		return fmt.Sprintf(`        %s:
+          events:
+            - %s
+          when: %s
+          kind: command
+          command: %s
+          args: ["-test.run", "^$"]
+          env:
+            _ATMOS_TEST_EXIT_ONE: "1"
+          on_failure: fail
+`, event, event, when, exe)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "stacks", "test.yaml"), []byte(`vars:
+  stage: test
+components:
+  terraform:
+    app:
+      hooks:
+`+hook("before-terraform-deploy", "success")+hook("after-terraform-deploy", "always")), 0o644))
+
+	t.Chdir(tempDir)
+	withoutCIDetection(t)
+}
+
+// TestTerraformNodeHooks_ComponentAdmissionDenial verifies the multi-component
+// path: the scheduler runs Before ahead of the executor's own admission check,
+// so Before must reject a denied node without running its before.* hooks, and
+// After must not run after.* hooks for a node that never started.
+func TestTerraformNodeHooks_ComponentAdmissionDenial(t *testing.T) {
+	newNodeHooks := func() *terraformNodeHooks {
+		return &terraformNodeHooks{
+			cmd:         newHookTestCmd(),
+			subCommand:  "deploy",
+			beforeEvent: hooks.BeforeTerraformDeploy,
+			afterEvent:  hooks.AfterTerraformDeploy,
+		}
+	}
+	newInfo := func() *schema.ConfigAndStacksInfo {
+		return &schema.ConfigAndStacksInfo{
+			Stack: "test", Component: "app", ComponentFromArg: "app", ComponentType: "terraform", SubCommand: "deploy",
+		}
+	}
+
+	t.Run("denied node runs no hooks", func(t *testing.T) {
+		writeFailingHookProject(t)
+		writeComponentCommandPolicy(t, "app")
+		nodeHooks, info := newNodeHooks(), newInfo()
+
+		err := nodeHooks.Before(context.Background(), info)
+		require.ErrorIs(t, err, errUtils.ErrPolicyDenied, "the failing before-hook must not have run")
+
+		require.NoError(t, nodeHooks.After(context.Background(), info, "", err), "the failing after-hook must not have run")
+	})
+
+	t.Run("admitted node still runs hooks", func(t *testing.T) {
+		writeFailingHookProject(t)
+		writeComponentCommandPolicy(t, "some-other-component")
+		nodeHooks, info := newNodeHooks(), newInfo()
+
+		err := nodeHooks.Before(context.Background(), info)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, errUtils.ErrPolicyDenied)
+		require.Error(t, nodeHooks.After(context.Background(), info, "", err), "after-hooks run for an admitted node")
+	})
+
+	t.Run("without policy rules hooks run", func(t *testing.T) {
+		writeFailingHookProject(t)
+		t.Setenv("ATMOS_POLICY_DIR", "")
+		nodeHooks, info := newNodeHooks(), newInfo()
+
+		err := nodeHooks.Before(context.Background(), info)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, errUtils.ErrPolicyDenied)
+	})
 }

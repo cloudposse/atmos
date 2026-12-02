@@ -7,10 +7,13 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	tb "github.com/cloudposse/atmos/internal/terraform_backend"
+	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	fnparser "github.com/cloudposse/atmos/pkg/function/parser"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -106,41 +109,104 @@ func processTagTerraformStateWithContext(
 		defer resolutionCtx.Pop(atmosConfig)
 	}
 
-	if value, mocked, mockErr := resolveTerraformMockOutput(atmosConfig, stackInfo, stack, component, output); mocked {
+	if value, mocked, mockErr := terraformExecutor.ResolveTerraformMockOutput(atmosConfig, stackInfo, stack, component, output); mocked {
 		return value, mockErr
 	}
 
-	// Extract authContext and authManager from stackInfo if available.
-	var authContext *schema.AuthContext
-	var authManager any
-	if stackInfo != nil {
-		authContext = stackInfo.AuthContext
-		authManager = stackInfo.AuthManager
-		if authManager == nil && stackInfo.AuthDisabled {
-			authManager = &authContextWrapper{stackInfo: stackInfo}
-		}
+	return lookupTerraformState(atmosConfig, stackInfo, &terraformcomponent.TerraformStateLookup{YamlFunc: input, Stack: stack, Component: component, Output: output})
+}
+
+// terraformLookupAuth extracts the auth context and auth manager a Terraform state/output lookup
+// should use from stackInfo. AuthDisabled is propagated downstream even when no AuthManager was
+// created: the wrapper's stack info tells the getter to skip resolving the target component's own
+// auth section.
+func terraformLookupAuth(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.ConfigAndStacksInfo) (*schema.AuthContext, any) {
+	if stackInfo == nil {
+		return nil, nil
+	}
+	authContext := stackInfo.AuthContext
+	authManager := stackInfo.AuthManager
+	if authdeferred.IsDeferred(atmosConfig.AuthManager) || (authManager == nil && stackInfo.AuthDisabled) {
+		authManager = &terraformcomponent.AuthContextWrapper{StackInfo: stackInfo}
+	}
+	return authContext, authManager
+}
+
+// lookupTerraformState reads the real Terraform state. When `--use-mocks` runs in fallback mode and
+// the component declares mocks, the whole real output map is merged over the mocks and the
+// expression is evaluated against the result (see lookupTerraformStateWithMocks). Otherwise the
+// plain real lookup runs, with a YQ `//` default rescuing a recoverable error.
+func lookupTerraformState(
+	atmosConfig *schema.AtmosConfiguration,
+	stackInfo *schema.ConfigAndStacksInfo,
+	lookup *terraformcomponent.TerraformStateLookup,
+) (any, error) {
+	mocks, err := terraformExecutor.DeclaredFallbackMocks(atmosConfig, stackInfo, lookup)
+	if err != nil {
+		return nil, err
+	}
+	if mocks != nil {
+		return lookupTerraformStateWithMocks(atmosConfig, stackInfo, lookup, mocks)
 	}
 
-	value, err := stateGetter.GetState(atmosConfig, input, stack, component, output, false, authContext, authManager)
+	authContext, authManager := terraformLookupAuth(atmosConfig, stackInfo)
+
+	value, err := stateGetter.GetState(atmosConfig, lookup.YamlFunc, lookup.Stack, lookup.Component, lookup.Output, false, authContext, authManager, terraform.LookupOptionsFromInfo(stackInfo)...)
 	if err != nil {
-		// Check if this is a recoverable error AND the expression has a YQ default.
-		if isRecoverableTerraformError(err) && hasYqDefault(output) {
-			log.Debug(
-				"Evaluating YQ default for recoverable error",
-				"function", input,
-				"error", err.Error(),
-			)
-			// Evaluate YQ against an empty map to get the default value.
-			defaultValue, yqErr := evaluateYqDefault(atmosConfig, output)
-			if yqErr != nil {
-				// If YQ evaluation fails, return the original error.
-				return nil, fmt.Errorf("%w: failed to evaluate YQ default: %w", err, yqErr)
-			}
-			return defaultValue, nil
-		}
-		// Non-recoverable error or no default available.
-		return nil, err
+		return handleTerraformStateError(atmosConfig, lookup, err)
 	}
 
 	return value, nil
+}
+
+// lookupTerraformStateWithMocks fetches the whole real output map and evaluates the expression
+// against it overlaid on the component mocks. A recoverable error (state not provisioned, output
+// not found) is treated as an empty real map; anything else (auth, network, backend) is returned
+// unchanged so mocks never hide it.
+func lookupTerraformStateWithMocks(
+	atmosConfig *schema.AtmosConfiguration,
+	stackInfo *schema.ConfigAndStacksInfo,
+	lookup *terraformcomponent.TerraformStateLookup,
+	mocks map[string]any,
+) (any, error) {
+	authContext, authManager := terraformLookupAuth(atmosConfig, stackInfo)
+
+	whole, err := stateGetter.GetState(atmosConfig, lookup.YamlFunc, lookup.Stack, lookup.Component, terraformcomponent.TerraformAllOutputsExpression, false, authContext, authManager, terraform.LookupOptionsFromInfo(stackInfo)...)
+	if err != nil && !isRecoverableTerraformError(err) {
+		return nil, terraformcomponent.WithFallbackModeHint(err)
+	}
+
+	var realOutputs map[string]any
+	if err == nil {
+		realOutputs, _ = whole.(map[string]any)
+	}
+	return terraformExecutor.ResolveTerraformOutputWithMocks(atmosConfig, lookup, mocks, realOutputs, err)
+}
+
+// handleTerraformStateError resolves a failed state lookup: a recoverable error may be rescued by
+// a YQ default; anything else fails unchanged.
+func handleTerraformStateError(
+	atmosConfig *schema.AtmosConfiguration,
+	lookup *terraformcomponent.TerraformStateLookup,
+	err error,
+) (any, error) {
+	if !isRecoverableTerraformError(err) {
+		// Non-recoverable error: auth, network, or backend failures are never masked.
+		return nil, err
+	}
+	if !hasYqDefault(lookup.Output) {
+		return nil, err
+	}
+	log.Debug(
+		"Evaluating YQ default for recoverable error",
+		"function", lookup.YamlFunc,
+		"error", err.Error(),
+	)
+	// Evaluate YQ against an empty map to get the default value.
+	defaultValue, yqErr := evaluateYqDefault(atmosConfig, lookup.Output)
+	if yqErr != nil {
+		// If YQ evaluation fails, return the original error.
+		return nil, fmt.Errorf("%w: failed to evaluate YQ default: %w", err, yqErr)
+	}
+	return defaultValue, nil
 }

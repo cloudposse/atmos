@@ -82,7 +82,7 @@ func TestExecuteDeleteCommandWithValues(t *testing.T) {
 			force:     true,
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(&schema.AtmosConfiguration{}, nil, nil)
 				mp.EXPECT().
 					DeleteBackend(gomock.Any()).
@@ -98,7 +98,7 @@ func TestExecuteDeleteCommandWithValues(t *testing.T) {
 			force:     false,
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(&schema.AtmosConfiguration{}, nil, nil)
 				mp.EXPECT().
 					DeleteBackend(gomock.Any()).
@@ -124,7 +124,7 @@ func TestExecuteDeleteCommandWithValues(t *testing.T) {
 			force:     true,
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(nil, nil, errors.New("config init failed"))
 			},
 			expectError: true,
@@ -137,7 +137,7 @@ func TestExecuteDeleteCommandWithValues(t *testing.T) {
 			force:     true,
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(&schema.AtmosConfiguration{}, nil, nil)
 				mp.EXPECT().
 					DeleteBackend(gomock.Any()).
@@ -152,215 +152,7 @@ func TestExecuteDeleteCommandWithValues(t *testing.T) {
 			mockConfigInit, mockProv := setupTestWithMocks(t)
 			tt.setupMocks(mockConfigInit, mockProv)
 
-			err := executeDeleteCommandWithValues(tt.component, tt.stack, tt.identity, tt.force)
-
-			if tt.expectError {
-				assert.Error(t, err)
-				if tt.expectedError != nil {
-					assert.ErrorIs(t, err, tt.expectedError)
-				}
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
-// TestExecuteDescribeCommandWithValues tests the describe command helper function.
-func TestExecuteDescribeCommandWithValues(t *testing.T) {
-	tests := []struct {
-		name          string
-		component     string
-		stack         string
-		identity      string
-		format        string
-		setupMocks    func(*MockConfigInitializer, *MockProvisioner)
-		expectError   bool
-		expectedError error
-	}{
-		{
-			name:      "successful describe with yaml format",
-			component: "vpc",
-			stack:     "dev",
-			identity:  "",
-			format:    "yaml",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					DescribeBackend(atmosConfig, "vpc", map[string]string{"format": "yaml"}).
-					Return(nil)
-			},
-			expectError: false,
-		},
-		{
-			name:      "successful describe with json format",
-			component: "vpc",
-			stack:     "dev",
-			identity:  "",
-			format:    "json",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					DescribeBackend(atmosConfig, "vpc", map[string]string{"format": "json"}).
-					Return(nil)
-			},
-			expectError: false,
-		},
-		{
-			name:          "missing stack",
-			component:     "vpc",
-			stack:         "",
-			identity:      "",
-			format:        "yaml",
-			setupMocks:    func(*MockConfigInitializer, *MockProvisioner) {},
-			expectError:   true,
-			expectedError: errUtils.ErrRequiredFlagNotProvided,
-		},
-		{
-			name:      "config init failure",
-			component: "vpc",
-			stack:     "dev",
-			identity:  "",
-			format:    "yaml",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
-					Return(nil, nil, errors.New("config init failed"))
-			},
-			expectError: true,
-		},
-		{
-			name:      "describe backend failure",
-			component: "vpc",
-			stack:     "dev",
-			identity:  "",
-			format:    "yaml",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					DescribeBackend(atmosConfig, "vpc", map[string]string{"format": "yaml"}).
-					Return(errors.New("describe failed"))
-			},
-			expectError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mockConfigInit, mockProv := setupTestWithMocks(t)
-			tt.setupMocks(mockConfigInit, mockProv)
-
-			err := executeDescribeCommandWithValues(tt.component, tt.stack, tt.identity, tt.format)
-
-			if tt.expectError {
-				assert.Error(t, err)
-				if tt.expectedError != nil {
-					assert.ErrorIs(t, err, tt.expectedError)
-				}
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
-// TestExecuteListCommandWithValues tests the list command helper function.
-func TestExecuteListCommandWithValues(t *testing.T) {
-	tests := []struct {
-		name          string
-		stack         string
-		identity      string
-		format        string
-		setupMocks    func(*MockConfigInitializer, *MockProvisioner)
-		expectError   bool
-		expectedError error
-	}{
-		{
-			name:     "successful list with table format",
-			stack:    "dev",
-			identity: "",
-			format:   "table",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					ListBackends(atmosConfig, map[string]string{"format": "table"}).
-					Return(nil)
-			},
-			expectError: false,
-		},
-		{
-			name:     "successful list with json format",
-			stack:    "dev",
-			identity: "",
-			format:   "json",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					ListBackends(atmosConfig, map[string]string{"format": "json"}).
-					Return(nil)
-			},
-			expectError: false,
-		},
-		{
-			name:          "missing stack",
-			stack:         "",
-			identity:      "",
-			format:        "table",
-			setupMocks:    func(*MockConfigInitializer, *MockProvisioner) {},
-			expectError:   true,
-			expectedError: errUtils.ErrRequiredFlagNotProvided,
-		},
-		{
-			name:     "config init failure",
-			stack:    "dev",
-			identity: "",
-			format:   "table",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				mci.EXPECT().
-					InitConfigAndAuth("", "dev", "").
-					Return(nil, nil, errors.New("config init failed"))
-			},
-			expectError: true,
-		},
-		{
-			name:     "list backends failure",
-			stack:    "dev",
-			identity: "",
-			format:   "table",
-			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
-				atmosConfig := &schema.AtmosConfiguration{}
-				mci.EXPECT().
-					InitConfigAndAuth("", "dev", "").
-					Return(atmosConfig, nil, nil)
-				mp.EXPECT().
-					ListBackends(atmosConfig, map[string]string{"format": "table"}).
-					Return(errors.New("list failed"))
-			},
-			expectError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mockConfigInit, mockProv := setupTestWithMocks(t)
-			tt.setupMocks(mockConfigInit, mockProv)
-
-			err := executeListCommandWithValues(tt.stack, tt.identity, tt.format)
+			err := executeDeleteCommandWithValues(tt.component, tt.stack, tt.identity, tt.force, promptedFlags{})
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -456,7 +248,7 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			identity:  "",
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(&schema.AtmosConfiguration{}, nil, nil)
 				mp.EXPECT().
 					CreateBackend(gomock.Any()).
@@ -485,7 +277,7 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			identity:  "",
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(nil, nil, errors.New("config init failed"))
 			},
 			expectError: true,
@@ -497,7 +289,7 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			identity:  "",
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "dev", "").
+					InitConfigAndAuth("vpc", "dev", "", false, false).
 					Return(&schema.AtmosConfiguration{}, nil, nil)
 				mp.EXPECT().
 					CreateBackend(gomock.Any()).
@@ -512,7 +304,7 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			identity:  "aws-prod",
 			setupMocks: func(mci *MockConfigInitializer, mp *MockProvisioner) {
 				mci.EXPECT().
-					InitConfigAndAuth("vpc", "prod", "aws-prod").
+					InitConfigAndAuth("vpc", "prod", "aws-prod", false, false).
 					Return(&schema.AtmosConfiguration{}, &schema.AuthContext{AWS: &schema.AWSAuthContext{}}, nil)
 				mp.EXPECT().
 					CreateBackend(gomock.Any()).
@@ -532,7 +324,7 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			mockConfigInit, mockProv := setupTestWithMocks(t)
 			tt.setupMocks(mockConfigInit, mockProv)
 
-			err := executeProvisionCommandWithValues(tt.component, tt.stack, tt.identity)
+			err := executeProvisionCommandWithValues(tt.component, tt.stack, tt.identity, promptedFlags{})
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -542,6 +334,69 @@ func TestExecuteProvisionCommandWithValues(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+// TestExecuteCommandWithValues_ThreadsPromptedFlagsToConfigInitializer is the regression test
+// CodeRabbit's review requested: it proves that when a backend subcommand's component/stack
+// were resolved via an interactive prompt (StandardOptions.ComponentPrompted /
+// StackPrompted), the executeXCommandWithValues helpers pass those booleans through to
+// ConfigInitializer.InitConfigAndAuth unchanged, rather than silently defaulting to false (which
+// would make profile-fallback re-exec drop the prompted value and force a second prompt, or
+// fail outright, in the re-exec'd child -- see auth.ReExecContext).
+func TestExecuteCommandWithValues_ThreadsPromptedFlagsToConfigInitializer(t *testing.T) {
+	tests := []struct {
+		name              string
+		componentPrompted bool
+		stackPrompted     bool
+		invoke            func(mci *MockConfigInitializer, mp *MockProvisioner) error
+	}{
+		{
+			name:              "provision: both prompted",
+			componentPrompted: true,
+			stackPrompted:     true,
+			invoke: func(mci *MockConfigInitializer, mp *MockProvisioner) error {
+				mci.EXPECT().
+					InitConfigAndAuth("vpc", "dev", "", true, true).
+					Return(&schema.AtmosConfiguration{}, nil, nil)
+				mp.EXPECT().CreateBackend(gomock.Any()).Return(nil)
+				return executeProvisionCommandWithValues("vpc", "dev", "", promptedFlags{Component: true, Stack: true})
+			},
+		},
+		{
+			name:              "provision: only stack prompted",
+			componentPrompted: false,
+			stackPrompted:     true,
+			invoke: func(mci *MockConfigInitializer, mp *MockProvisioner) error {
+				mci.EXPECT().
+					InitConfigAndAuth("vpc", "dev", "", false, true).
+					Return(&schema.AtmosConfiguration{}, nil, nil)
+				mp.EXPECT().CreateBackend(gomock.Any()).Return(nil)
+				return executeProvisionCommandWithValues("vpc", "dev", "", promptedFlags{Component: false, Stack: true})
+			},
+		},
+		{
+			name:              "delete: both prompted",
+			componentPrompted: true,
+			stackPrompted:     true,
+			invoke: func(mci *MockConfigInitializer, mp *MockProvisioner) error {
+				mci.EXPECT().
+					InitConfigAndAuth("vpc", "dev", "", true, true).
+					Return(&schema.AtmosConfiguration{}, nil, nil)
+				mp.EXPECT().DeleteBackend(gomock.Any()).Return(nil)
+				return executeDeleteCommandWithValues("vpc", "dev", "", true, promptedFlags{Component: true, Stack: true})
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockConfigInit, mockProv := setupTestWithMocks(t)
+
+			err := tt.invoke(mockConfigInit, mockProv)
+
+			assert.NoError(t, err)
 		})
 	}
 }
@@ -571,18 +426,6 @@ func TestBackendSubcommands_BindStackFlagFromCommand(t *testing.T) {
 			args:      []string{"vpc"},
 			component: "vpc",
 		},
-		{
-			name:      "describe",
-			cmd:       describeCmd,
-			args:      []string{"vpc"},
-			component: "vpc",
-		},
-		{
-			name:      "list",
-			cmd:       listCmd,
-			args:      nil,
-			component: "",
-		},
 	}
 
 	for _, tt := range tests {
@@ -596,7 +439,7 @@ func TestBackendSubcommands_BindStackFlagFromCommand(t *testing.T) {
 
 			expectedErr := errors.New("stop after stack parse")
 			mockConfigInit.EXPECT().
-				InitConfigAndAuth(tt.component, "dev", "").
+				InitConfigAndAuth(tt.component, "dev", "", false, false).
 				Return(nil, nil, expectedErr)
 
 			require.NoError(t, tt.cmd.Flags().Set("stack", "dev"))
@@ -641,18 +484,6 @@ func TestBackendSubcommands_StackFromViperWhenNotSetOnCLI(t *testing.T) {
 			args:      []string{"vpc"},
 			component: "vpc",
 		},
-		{
-			name:      "describe",
-			cmd:       describeCmd,
-			args:      []string{"vpc"},
-			component: "vpc",
-		},
-		{
-			name:      "list",
-			cmd:       listCmd,
-			args:      nil,
-			component: "",
-		},
 	}
 
 	for _, tt := range tests {
@@ -675,7 +506,7 @@ func TestBackendSubcommands_StackFromViperWhenNotSetOnCLI(t *testing.T) {
 
 			expectedErr := errors.New("stop after stack parse")
 			mockConfigInit.EXPECT().
-				InitConfigAndAuth(tt.component, "dev", "").
+				InitConfigAndAuth(tt.component, "dev", "", false, false).
 				Return(nil, nil, expectedErr)
 
 			err := tt.cmd.RunE(tt.cmd, tt.args)

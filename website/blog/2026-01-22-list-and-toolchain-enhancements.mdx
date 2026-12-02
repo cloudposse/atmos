@@ -6,9 +6,11 @@ authors: [osterman]
 tags: [feature, dx]
 ---
 
-New query syntax for `atmos list components` and support for installing multiple tools at once with `atmos toolchain install`.
+New query syntax for [`atmos list components`](/cli/commands/list/components) and support for installing multiple tools at once with [`atmos toolchain install`](/cli/commands/toolchain/install).
 
 <!--truncate-->
+
+import TryExample from '@site/src/components/TryExample';
 
 ## What Changed
 
@@ -79,3 +81,17 @@ atmos list aliases
 # Install your toolchain in one command
 atmos toolchain install opentofu terraform-docs tflint
 ```
+
+## Try it out
+
+<TryExample example="toolchain">
+
+Install the example's pinned tools. Downloads require network access.
+
+```shell
+atmos toolchain install
+```
+
+</TryExample>
+
+For usage and configuration, see [List Command Configuration](/cli/configuration/list).

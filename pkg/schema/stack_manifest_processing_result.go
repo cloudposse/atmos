@@ -3,6 +3,15 @@ package schema
 // StackManifestProcessingResult is the result of recursively processing a stack
 // manifest file and deep-merging all its imports.
 type StackManifestProcessingResult struct {
+	// UnitFragments retain provider defaults separately through recursive imports.
+	UnitFragments []map[string]any
+	// YAMLConfig excludes provider defaults, so a parent can place all units below
+	// every YAML layer without discarding explicit YAML values equal to defaults.
+	YAMLConfig map[string]any
+	// ImportedUnitSources records provider unit identity independently of merged YAML settings.
+	ImportedUnitSources map[string]string
+	// ImportMetadata preserves literal metadata separately from rendered configuration.
+	ImportMetadata StackImportMetadata
 	// DeepMergedConfig is the final stack configuration after the manifest and
 	// all its imports are deep-merged.
 	DeepMergedConfig map[string]any
@@ -21,4 +30,19 @@ type StackManifestProcessingResult struct {
 	TerraformOverridesImports map[string]any
 	HelmfileOverridesInline   map[string]any
 	HelmfileOverridesImports  map[string]any
+}
+
+// StackImportLabels holds literal stack labels used before template/function evaluation.
+// Reset masks lower-precedence labels when an entire label map is null or dynamic.
+// Nil values mask individual labels whose value cannot be determined at this stage.
+type StackImportLabels struct {
+	Values map[string]any
+	Reset  bool
+}
+
+// StackImportMetadata preserves literal selector inputs independently of rendered configuration.
+type StackImportMetadata struct {
+	Labels StackImportLabels
+	// Tags contains a tags entry only when the manifest declares it. Null masks inherited tags.
+	Tags map[string]any
 }

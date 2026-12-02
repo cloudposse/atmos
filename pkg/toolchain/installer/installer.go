@@ -15,15 +15,15 @@ import (
 	log "github.com/charmbracelet/log"
 	"gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/filelock"
-
-	errUtils "github.com/cloudposse/atmos/errors"
 	github "github.com/cloudposse/atmos/pkg/github"
 	httpClient "github.com/cloudposse/atmos/pkg/http"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry/aqua"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
@@ -96,8 +96,17 @@ type ToolResolver interface {
 
 // BuiltinAliases are always available and can be overridden in atmos.yaml.
 // These provide convenient shortcuts for common tools.
+//
+// "tofu" is explicit rather than relying on the aqua-registry short-name
+// search (Resolve's step 3): that search depends on a populated registry
+// index, which isn't guaranteed in every environment (see the incident
+// where `atmos toolchain exec -- tofu ...` failed inside an older pinned
+// container image whose resolver had no short-name search at all --
+// docs/fixes covers the .tool-versions workaround this alias makes
+// unnecessary for any atmos release built with it).
 var BuiltinAliases = map[string]string{
 	"atmos": "cloudposse/atmos",
+	"tofu":  "opentofu/opentofu",
 }
 
 var defaultRegistry = registry.DefaultRegistry
@@ -153,6 +162,8 @@ func (d *DefaultToolResolver) Resolve(toolName string) (string, string, error) {
 	if resolver, ok := defaultShortNameResolver(); ok {
 		if owner, repo, err := resolver.ResolveShortName(toolName); err == nil {
 			return owner, repo, nil
+		} else if errors.Is(err, errUtils.ErrToolRegistryIndexUnavailable) {
+			return "", "", registryIndexUnavailableError(toolName, err)
 		} else if !errors.Is(err, registry.ErrToolNotFound) {
 			return "", "", err
 		}
@@ -163,6 +174,22 @@ func (d *DefaultToolResolver) Resolve(toolName string) (string, string, error) {
 		WithHint("Or use full format: owner/repo (e.g., hashicorp/terraform)").
 		WithHint("Run 'atmos toolchain registry search' to browse available tools").
 		WithHint("See https://atmos.tools/cli/commands/toolchain/ for toolchain configuration").
+		WithContext("tool", toolName).
+		WithExitCode(2).
+		Err()
+}
+
+// registryIndexUnavailableError reports that the Aqua registry index could not be
+// loaded or fetched, so a short tool name could not be resolved. This is distinct
+// from the tool genuinely being absent from a registry that did load.
+func registryIndexUnavailableError(toolName string, cause error) error {
+	// The cause already wraps ErrToolRegistryIndexUnavailable; building from it
+	// keeps errors.Is working without repeating the sentinel text in the message.
+	return errUtils.Build(cause).
+		WithExplanationf("Could not load the Aqua registry index to resolve '%s'", toolName).
+		WithHintf("Use the full owner/repo form (e.g., hashicorp/terraform) instead of '%s'", toolName).
+		WithHintf("Or add an alias in atmos.yaml:\n```yaml\ntoolchain:\n  aliases:\n    %s: owner/repo\n```", toolName).
+		WithHint("Check network connectivity and proxy settings (HTTPS_PROXY), or run once with network access to populate the registry index cache").
 		WithContext("tool", toolName).
 		WithExitCode(2).
 		Err()
@@ -179,7 +206,9 @@ type Installer struct {
 	useConfiguredReg   bool                  // Whether to use configured registry vs builtin registry list.
 	registryFactory    RegistryFactory       // Factory for creating Aqua registry instances.
 	verificationPolicy verification.Policy
+	frozenLockFile     bool
 	useLockFile        bool
+	verifyAgainstLock  bool // Distinct from useLockFile: false for lock's own force-write/refresh path.
 	lockFilePath       string
 	downloadProgress   func(downloaded, total int64)
 }
@@ -243,9 +272,30 @@ func WithAtmosConfig(config *schema.AtmosConfiguration) Option {
 		}
 		if config != nil {
 			i.verificationPolicy = verification.PolicyFromConfig(config.Toolchain.Verification)
-			i.useLockFile = config.Toolchain.UseLockFile
+			i.frozenLockFile = config.Toolchain.FrozenLockFile
+			i.useLockFile = config.Toolchain.UseLockFile || i.frozenLockFile
+			i.verifyAgainstLock = i.useLockFile
 			i.lockFilePath = resolveLockFilePath(config)
 		}
+	}
+}
+
+// WithForceLockFile forces lock-file writes to be enabled regardless of
+// toolchain.use_lock_file, for commands (like `atmos toolchain lock`) whose entire
+// purpose is to populate the lock file even before the user has opted into runtime
+// verification against it. Call after WithAtmosConfig, which resolves lockFilePath (to
+// toolchain.lock_file, or <install_path>/toolchain.lock.yaml by default) regardless of
+// the use_lock_file toggle -- this option only flips the write-gating bool.
+//
+// Unless frozen mode is active, verifyAgainstLock is deliberately disabled here:
+// `atmos toolchain lock` intentionally refreshes previously recorded checksums.
+// Frozen mode retains verification and rejects the refresh before downloading.
+func WithForceLockFile() Option {
+	defer perf.Track(nil, "installer.WithForceLockFile")()
+
+	return func(i *Installer) {
+		i.useLockFile = true
+		i.verifyAgainstLock = i.frozenLockFile
 	}
 }
 
@@ -300,7 +350,10 @@ func New(opts ...Option) *Installer {
 		registryPath: "./tool-registry",
 		cacheDir:     cacheDir,
 		registries: []string{
-			"https://raw.githubusercontent.com/aquaproj/aqua-registry/main/pkgs",
+			// Overridable via ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL (see aqua.RegistryBaseURL);
+			// this is a separate concern from the repo endpoints (GITHUB_SERVER_URL), since
+			// aqua-registry tools live on public github.com even for GHES users, by default.
+			aqua.RegistryBaseURL() + "/pkgs",
 			"./tool-registry",
 		},
 		registryFactory:    &defaultRegistryFactory{},
@@ -340,6 +393,10 @@ func (i *Installer) Install(owner, repo, version string) (string, error) {
 // This prevents a concurrent installer from replacing an executable while the
 // kernel is running it.
 func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, version string, afterInstall func(string) error) (string, error) {
+	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
+		return "", err
+	}
+
 	// The complete check/extract/replace transaction for one installed version
 	// must be exclusive across Atmos processes. The stable sibling lock survives
 	// the atomic replacements performed by the extractor.
@@ -374,6 +431,10 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 
 // Helper to handle the rest of the install logic.
 func (i *Installer) installFromTool(tool *registry.Tool, version string) (string, error) {
+	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
+		return "", err
+	}
+
 	// Set version on tool so extraction functions can use it for template expansion.
 	tool.Version = version
 
@@ -409,6 +470,13 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
 		return "", err
 	}
+	// Reject a lock file checksum mismatch before extraction, not after: this must run before
+	// extractAndInstall places the binary in the install tree, or a tampered/unexpectedly
+	// changed artifact would already be installed by the time the error is returned.
+	if err := i.checkLockFileChecksumMismatch(tool, version, verificationResult); err != nil {
+		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
+		return "", err
+	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
 	if err != nil {
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
@@ -423,6 +491,51 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 		return "", err
 	}
 	return binaryPath, nil
+}
+
+// LockTool downloads and verifies the artifact for tool at version and writes/updates its
+// toolchain.lock.yaml entry, without extracting a binary into the install tree. Used by
+// `atmos toolchain lock` to populate lock entries -- including for tools that aren't
+// (yet) installed -- without requiring a full install.
+//
+// Mirrors installFromTool's download/verify steps exactly (platform overrides, asset URL,
+// download-with-fallback, verification) and shares its cleanup-on-verification-failure
+// behavior, but stops before extractAndInstall/chmod/chtimes since updateLockFile only
+// needs the download and verification results, not a placed binary.
+func (i *Installer) LockTool(tool *registry.Tool, version string) error {
+	defer perf.Track(nil, "installer.Installer.LockTool")()
+
+	if i.frozenLockFile {
+		return errUtils.ErrFrozenLockfile
+	}
+
+	tool.Version = version
+
+	ApplyPlatformOverrides(tool)
+
+	if platformErr := CheckPlatformSupport(tool); platformErr != nil {
+		return buildPlatformNotSupportedError(platformErr)
+	}
+
+	assetURL, err := i.BuildAssetURL(tool, version)
+	if err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, ErrInvalidToolSpec, err)
+	}
+	log.Debug("Downloading tool for locking", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
+
+	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	if err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
+	}
+	tool.Version = downloadResult.effectiveVersion
+
+	verificationResult, err := i.verifyDownloadedAsset(tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
+	if err != nil {
+		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
+		return err
+	}
+
+	return i.updateLockFile(tool, version, downloadResult.effectiveURL, verificationResult)
 }
 
 func (i *Installer) verifyDownloadedAsset(tool *registry.Tool, version, assetURL, assetPath string) (*verification.Result, error) {
@@ -445,6 +558,9 @@ func (i *Installer) verifyDownloadedAsset(tool *registry.Tool, version, assetURL
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify downloaded asset: %w", err)
+	}
+	if err := i.prepareLockChecksum(tool, version, assetPath, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -1024,6 +1140,10 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 // The binaryName parameter is optional - pass empty string to auto-detect.
 func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...string) (string, error) {
 	defer perf.Track(nil, "toolchain.installBinaryFromGitHub")()
+
+	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
+		return "", err
+	}
 
 	// Handle "latest" keyword
 	if version == "latest" {

@@ -45,7 +45,7 @@ func getStatusIndicatorWithTTY(enabled, locked, isTTY bool) string {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetSuccessColor())).Render(statusDot)
 	default:
 		// Gray for disabled - use theme muted color.
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.ColorDarkGray)).Render(statusDot)
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetCurrentColorScheme().TextMuted)).Render(statusDot)
 	}
 }
 
@@ -204,6 +204,7 @@ func buildMetadataMap(instance *schema.Instance, metadata *instanceMetadata) map
 		"stack":            instance.Stack,
 		"component":        instance.Component,
 		"component_type":   instance.ComponentType,
+		"engine":           instance.Engine,
 		"component_folder": metadata.componentFolder, // The actual component folder name.
 		"type":             metadata.metadataType,
 		"enabled":          metadata.enabled,

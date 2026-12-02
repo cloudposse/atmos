@@ -2,6 +2,7 @@ package aqua
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	httpClient "github.com/cloudposse/atmos/pkg/http"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/retry"
+	"github.com/cloudposse/atmos/pkg/templatefuncs"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry/cache"
 	"github.com/cloudposse/atmos/pkg/xdg"
@@ -45,6 +47,14 @@ const (
 	scoreRepoContainsMatch  = 50
 	scoreOwnerPrefixMatch   = 40
 	scoreOwnerContainsMatch = 20
+
+	// Upstream aqua-registry raw content base URL, used as the default when
+	// ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL is unset. See RegistryBaseURL.
+	defaultAquaRegistryBaseURL = "https://raw.githubusercontent.com/aquaproj/aqua-registry/main"
+
+	// DefaultGitHubServerHost is public GitHub.com's web/clone host, used by
+	// toolchainHostMatcher to recognize the default (non-GHES) GitHub host.
+	defaultGitHubServerHost = "github.com"
 )
 
 // init registers the Aqua registry as the default registry.
@@ -54,10 +64,6 @@ func init() {
 	})
 }
 
-// defaultAquaRegistryBaseURL is the upstream aqua-registry raw content base URL.
-// It serves both the top-level registry.yaml index and the per-package pkgs/<name>/registry.yaml files.
-const defaultAquaRegistryBaseURL = "https://raw.githubusercontent.com/aquaproj/aqua-registry/main"
-
 // AquaRegistry represents the Aqua registry structure.
 type AquaRegistry struct {
 	client          httpClient.Client
@@ -65,7 +71,7 @@ type AquaRegistry struct {
 	cacheStore      cache.Store
 	githubToken     string
 	githubBaseURL   string
-	registryBaseURL string // Base URL of the aqua-registry repo (raw content). See defaultAquaRegistryBaseURL.
+	registryBaseURL string // Base URL of the aqua-registry repo (raw content). Default resolved via RegistryBaseURL.
 	lastSearchTotal int    // Total number of search results before pagination.
 	pathIndexMu     sync.RWMutex
 	pathIndex       map[string]string  // "owner/repo" -> registry path of one package under that owner/repo. Monorepo packages (e.g., kubernetes/kubernetes/{kubectl,kubeadm,...}) collide here — last wins. Use packageList for full enumeration.
@@ -97,6 +103,38 @@ type scoredTool struct {
 // RegistryOption is a functional option for configuring AquaRegistry.
 type RegistryOption func(*AquaRegistry)
 
+// toolchainHostMatcher builds a GitHub host-authentication predicate covering the default
+// public GitHub hosts (github.com, api.github.com, raw.githubusercontent.com,
+// uploads.github.com) plus the resolved toolchain endpoints' web/clone host (endpoints.Host,
+// from ATMOS_TOOLCHAIN_GITHUB_URL) and its API host (endpoints.APIURL, from
+// ATMOS_TOOLCHAIN_GITHUB_API_URL) so a GitHub token is attached both to standard
+// aqua-registry/release traffic and to a configured corporate mirror -- including one where the
+// web and API hosts differ. The ar.client field (which handles githubBaseURL requests, built
+// from APIURL) needs the latter; without it, an API host that differs from the web host would
+// never receive the token. Installing any host matcher replaces pkg/http's own default
+// allowlist entirely, so those defaults are reproduced here.
+//
+// The token (github.GetGitHubToken(), passed to NewAquaRegistry as githubToken) is resolved
+// without regard to host, so it is treated as scoped to RepoEndpoints() (the user's own
+// repository host). The public GitHub.com hosts above are therefore only trusted with it when
+// RepoEndpoints itself also resolves to public github.com -- a GHES-scoped token must never be
+// forwarded to public GitHub just because ATMOS_TOOLCHAIN_GITHUB_URL/API_URL were left at their
+// (public github.com) default. A host explicitly configured via those toolchain env vars
+// (endpoints.IsHost/IsAPIHost, for a genuine corporate mirror) is unaffected: that is the
+// user's own informed opt-in to send the token there, independent of RepoEndpoints.
+func toolchainHostMatcher(endpoints github.Endpoints) func(string) bool {
+	tokenBelongsToPublicGitHub := github.RepoEndpoints().IsHost(defaultGitHubServerHost)
+
+	return func(host string) bool {
+		switch host {
+		case defaultGitHubServerHost, "api.github.com", "raw.githubusercontent.com", "uploads.github.com":
+			return tokenBelongsToPublicGitHub
+		default:
+			return endpoints.IsHost(host) || endpoints.IsAPIHost(host)
+		}
+	}
+}
+
 // WithGitHubBaseURL sets the GitHub API base URL (primarily for testing).
 func WithGitHubBaseURL(url string) RegistryOption {
 	defer perf.Track(nil, "aqua.WithGitHubBaseURL")()
@@ -104,6 +142,16 @@ func WithGitHubBaseURL(url string) RegistryOption {
 	return func(ar *AquaRegistry) {
 		ar.githubBaseURL = url
 	}
+}
+
+// RegistryBaseURL resolves the base URL of the aqua-registry raw content mirror from
+// ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL, defaulting to the upstream aquaproj/aqua-registry
+// repository on raw.githubusercontent.com. It serves the top-level registry.yaml index and
+// the per-package pkgs/<name>/registry.yaml files.
+func RegistryBaseURL() string {
+	defer perf.Track(nil, "aqua.RegistryBaseURL")()
+
+	return github.ResolveEndpointURL("ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL", defaultAquaRegistryBaseURL)
 }
 
 // WithRegistryBaseURL sets the aqua-registry raw content base URL (primarily for testing).
@@ -130,17 +178,24 @@ func NewAquaRegistry(opts ...RegistryOption) *AquaRegistry {
 	}
 
 	githubToken := github.GetGitHubToken()
+	// Toolchain endpoints are a separate concern from repo endpoints (GITHUB_SERVER_URL/
+	// GITHUB_API_URL): aqua-registry tools live on public github.com even when the user's own
+	// repositories are on a GitHub Enterprise Server, so this must not follow those vars.
+	// ATMOS_TOOLCHAIN_GITHUB_API_URL / ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL default to the same
+	// public endpoints, so behavior is unchanged unless those vars are set.
+	toolchainEndpoints := github.ToolchainEndpoints()
 	ar := &AquaRegistry{
 		client: httpClient.NewDefaultClient(
 			httpClient.WithGitHubToken(githubToken),
+			httpClient.WithGitHubHostMatcher(toolchainHostMatcher(toolchainEndpoints)),
 		),
 		cache: &RegistryCache{
 			baseDir: filepath.Join(cacheBaseDir, "registry"),
 		},
 		cacheStore:      cache.NewFileStore(cacheBaseDir),
 		githubToken:     githubToken,
-		githubBaseURL:   "https://api.github.com", // default
-		registryBaseURL: defaultAquaRegistryBaseURL,
+		githubBaseURL:   toolchainEndpoints.APIURL,
+		registryBaseURL: RegistryBaseURL(),
 	}
 
 	// Apply options.
@@ -176,12 +231,31 @@ func (ar *AquaRegistry) getWithContext(ctx context.Context, url string) (*http.R
 	return resp, nil
 }
 
+// isRetryableAquaFetchError reports whether err from a getBytes/
+// getBytesWithLinkHeader attempt is worth retrying: a transient network
+// failure (connection reset, truncated read, timeout), or an HTTP response
+// GitHub itself flags as transient (rate limiting, a server error) per
+// registry.IsRetryableGitHubStatus. A deterministic client error — a
+// terminal 403, a 404 that drives path fallback, a malformed response — is
+// not retried.
+func isRetryableAquaFetchError(err error) bool {
+	if registry.IsTransientNetworkError(err) {
+		return true
+	}
+	var statusErr *registry.HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return registry.IsRetryableGitHubStatus(statusErr.StatusCode, statusErr.Header)
+	}
+	return false
+}
+
 // getBytes performs a GET, validates the status is 200, and reads the full
 // response body — retrying the whole request on transient network failures
-// (e.g. "connection reset by peer", a truncated read) so flaky reads of
-// registry metadata recover. Non-transient failures, including non-200 status
-// codes (such as a 404 that drives path fallback), are returned without
-// retrying.
+// (e.g. "connection reset by peer", a truncated read) and on GitHub
+// responses it flags as transient (429, a rate-limited 403, 5xx) so flaky
+// reads of registry metadata recover. Non-transient failures, including
+// terminal non-200 status codes (such as a 404 that drives path fallback),
+// are returned without retrying.
 func (ar *AquaRegistry) getBytes(url string) ([]byte, error) {
 	var data []byte
 	err := retry.WithPredicate(
@@ -195,7 +269,7 @@ func (ar *AquaRegistry) getBytes(url string) ([]byte, error) {
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("%w: HTTP %d: %s", registry.ErrHTTPRequest, resp.StatusCode, url)
+				return &registry.HTTPStatusError{StatusCode: resp.StatusCode, Header: resp.Header, URL: url}
 			}
 
 			body, rerr := io.ReadAll(resp.Body)
@@ -205,12 +279,46 @@ func (ar *AquaRegistry) getBytes(url string) ([]byte, error) {
 			data = body
 			return nil
 		},
-		registry.IsTransientNetworkError,
+		isRetryableAquaFetchError,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return data, nil
+}
+
+// getBytesWithLinkHeader is getBytes plus the GitHub API pagination Link
+// header, for the paginated release-listing endpoints that need it to walk
+// to the next page.
+func (ar *AquaRegistry) getBytesWithLinkHeader(ctx context.Context, url string) (body []byte, linkHeader string, err error) {
+	retryErr := retry.WithPredicate(
+		ctx,
+		registry.TransientRetryConfig(),
+		func() error {
+			resp, derr := ar.getWithContext(ctx, url)
+			if derr != nil {
+				return fmt.Errorf("%w: failed to fetch %s: %w", registry.ErrHTTPRequest, url, derr)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				return &registry.HTTPStatusError{StatusCode: resp.StatusCode, Header: resp.Header, URL: url}
+			}
+
+			b, rerr := io.ReadAll(resp.Body)
+			if rerr != nil {
+				return fmt.Errorf("%w: failed to read response body: %w", registry.ErrHTTPRequest, rerr)
+			}
+			body = b
+			linkHeader = resp.Header.Get("Link")
+			return nil
+		},
+		isRetryableAquaFetchError,
+	)
+	if retryErr != nil {
+		return nil, "", retryErr
+	}
+	return body, linkHeader, nil
 }
 
 func (ar *AquaRegistry) shouldRetryUnauthenticated(url string, resp *http.Response) bool {
@@ -812,9 +920,10 @@ func (ar *AquaRegistry) BuildAssetURL(tool *registry.Tool, version string) (stri
 		return assetName, nil
 	}
 
-	// For github_release type, construct GitHub release URL using the full tag.
-	return fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s",
-		tool.RepoOwner, tool.RepoName, releaseVersion, assetName), nil
+	// For github_release type, construct the GitHub release URL using the full tag. Uses the
+	// toolchain endpoints (ATMOS_TOOLCHAIN_GITHUB_URL), not the repo endpoints: aqua-registry
+	// tool releases live on public github.com even for GHES users, by default.
+	return github.ToolchainEndpoints().ReleaseAssetURL(tool.RepoOwner, tool.RepoName, releaseVersion, assetName), nil
 }
 
 // resolveVersionStrings determines the release version and semver based on tool config.
@@ -915,6 +1024,9 @@ func assetTemplateFuncs() template.FuncMap {
 	}
 	funcs["replace"] = func(old, new, s string) string {
 		return strings.ReplaceAll(s, old, new)
+	}
+	for k, v := range templatefuncs.FuncMap() {
+		funcs[k] = v
 	}
 
 	return funcs

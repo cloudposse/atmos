@@ -1,8 +1,11 @@
 package merge
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 func TestThreeWayMerger_AutoDetection(t *testing.T) {
@@ -289,6 +292,164 @@ func TestParseConflictStrategy(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestResolveConflictStrategy covers --force's interaction with
+// --merge-strategy under --update: an unset strategy defaults to theirs
+// under --force+--update (instead of manual), an explicit theirs is allowed
+// through unchanged, but an explicit manual/ours together with --force and
+// --update is a hard error rather than force silently winning or losing.
+func TestResolveConflictStrategy(t *testing.T) {
+	tests := []struct {
+		name          string
+		mergeStrategy string
+		force         bool
+		update        bool
+		want          ConflictStrategy
+		wantErr       bool
+	}{
+		{name: "no force, no update: unset defaults to manual", mergeStrategy: "", force: false, update: false, want: ConflictStrategyManual},
+		{name: "no force, with update: unset defaults to manual", mergeStrategy: "", force: false, update: true, want: ConflictStrategyManual},
+		{name: "force without update: unset stays manual (force has no update-context meaning)", mergeStrategy: "", force: true, update: false, want: ConflictStrategyManual},
+		{name: "force with update: unset defaults to theirs", mergeStrategy: "", force: true, update: true, want: ConflictStrategyTheirs},
+		{name: "force with update: explicit theirs allowed", mergeStrategy: "theirs", force: true, update: true, want: ConflictStrategyTheirs},
+		{name: "force with update: explicit manual is a contradiction", mergeStrategy: "manual", force: true, update: true, wantErr: true},
+		{name: "force with update: explicit ours is a contradiction", mergeStrategy: "ours", force: true, update: true, wantErr: true},
+		{name: "force without update: explicit manual is fine (force is a no-op there)", mergeStrategy: "manual", force: true, update: false, want: ConflictStrategyManual},
+		{name: "no force: explicit ours passes through", mergeStrategy: "ours", force: false, update: true, want: ConflictStrategyOurs},
+		{name: "invalid value still errors", mergeStrategy: "bogus", force: false, update: true, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveConflictStrategy(tt.mergeStrategy, tt.force, tt.update)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestResolveConflictStrategy_ErrorIsMutuallyExclusiveFlags pins the specific
+// sentinel error for the force+update+explicit-manual/ours contradiction, so
+// callers can reliably distinguish it from an ordinary invalid-value error.
+func TestResolveConflictStrategy_ErrorIsMutuallyExclusiveFlags(t *testing.T) {
+	_, err := ResolveConflictStrategy("manual", true, true)
+	if !errors.Is(err, errUtils.ErrMutuallyExclusiveFlags) {
+		t.Fatalf("expected errUtils.ErrMutuallyExclusiveFlags, got: %v", err)
+	}
+}
+
+func TestParseDriver(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    Driver
+		wantErr bool
+	}{
+		{name: "empty defaults to auto", input: "", want: DriverAuto},
+		{name: "auto", input: "auto", want: DriverAuto},
+		{name: "text", input: "text", want: DriverText},
+		{name: "invalid value", input: "bogus", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseDriver(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestThreeWayMerger_SetDriver_ForcesTextMerger verifies DriverText bypasses
+// extension-based detection and preserves blank lines that DriverAuto's
+// YAML re-encode collapses.
+func TestThreeWayMerger_SetDriver_ForcesTextMerger(t *testing.T) {
+	base := `servers:
+- name: web
+
+settings:
+  timeout: 30
+
+tasks:
+- name: setup
+  steps:
+  - run: "install deps"
+`
+	ours := base
+	theirs := `servers:
+- name: web
+
+settings:
+  timeout: 30
+
+tasks:
+- name: setup
+  steps:
+  - run: "install deps"
+
+- name: cleanup
+  steps:
+  - run: "remove temp files"
+`
+
+	tests := []struct {
+		name   string
+		driver Driver
+		want   string
+	}{
+		{
+			name:   "auto driver collapses blank lines",
+			driver: DriverAuto,
+			// YAML-aware merge re-encodes the document, so blank lines between
+			// top-level blocks and the original unindented list style are lost.
+			want: "servers:\n  - name: web\nsettings:\n  timeout: 30\ntasks:\n  - name: setup\n    steps:\n" +
+				"      - run: \"install deps\"\n  - name: cleanup\n    steps:\n      - run: \"remove temp files\"\n",
+		},
+		{
+			name:   "text driver preserves blank lines and formatting",
+			driver: DriverText,
+			// The line-oriented text merger never re-encodes the document, so
+			// blank lines and the original list indentation survive untouched,
+			// and the template's new task is still merged in.
+			want: "servers:\n- name: web\n\nsettings:\n  timeout: 30\n\ntasks:\n- name: setup\n  steps:\n" +
+				"  - run: \"install deps\"\n\n- name: cleanup\n  steps:\n  - run: \"remove temp files\"\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			merger := NewThreeWayMerger(100)
+			merger.SetDriver(tt.driver)
+			result, err := merger.Merge(base, ours, theirs, "config.yaml")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if result.Content != tt.want {
+				t.Errorf("driver %v: got:\n%q\nwant:\n%q", tt.driver, result.Content, tt.want)
 			}
 		})
 	}

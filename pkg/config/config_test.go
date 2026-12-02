@@ -13,6 +13,26 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+// TestDefaultConfig_TerraformInit verifies that the default config resolves
+// init.mode/init.reconfigure/init.upgrade to "auto" when unset in atmos.yaml. Note that
+// init.mode/init.upgrade's "auto" only took effect 2026-09-12 (journaled in pkg/edition); a
+// project pinned to an earlier edition gets "always"/"never" restored instead -- see
+// TestLoadConfigEditionInitModeAndUpgrade for that end-to-end behavior and
+// schema.Terraform.EffectiveInitMode/EffectiveInitUpgrade's doc comments for why.
+//
+// Init.Reconfigure itself is asserted empty, not "auto": EffectiveInitReconfigure's legacy
+// fallback (deprecated init_run_reconfigure, which defaultCliConfig sets to true) needs
+// Init.Reconfigure to stay genuinely unset to resolve to auto -- see
+// EffectiveInitReconfigure's doc comment and defaultCliConfig's matching comment in default.go.
+func TestDefaultConfig_TerraformInit(t *testing.T) {
+	assert.Equal(t, schema.TerraformInitModeAuto, defaultCliConfig.Components.Terraform.Init.Mode)
+	assert.Empty(t, defaultCliConfig.Components.Terraform.Init.Reconfigure)
+	assert.True(t, defaultCliConfig.Components.Terraform.InitRunReconfigure)
+	assert.Equal(t, schema.TerraformInitReconfigureAuto, defaultCliConfig.Components.Terraform.EffectiveInitReconfigure())
+	assert.Equal(t, schema.TerraformInitUpgradeAuto, defaultCliConfig.Components.Terraform.Init.Upgrade)
+	assert.False(t, defaultCliConfig.Components.Terraform.Init.PassVars)
+}
+
 // TestInitCliConfig should initialize atmos configuration with the correct base path and atmos Config File Path.
 // It should also check that the base path and atmos Config File Path are correctly set and directory.
 func TestInitCliConfig(t *testing.T) {
@@ -538,6 +558,102 @@ func TestAtmosConfigAbsolutePaths(t *testing.T) {
 		assert.Equal(t, absPath, config.Components.Helmfile.BasePath)
 		assert.Equal(t, absPath, config.Stacks.BasePath)
 	})
+
+	// TestAtmosConfigAbsolutePaths_VendorAndWorkflows guards against the same bug shape
+	// cloudposse/atmos#2864 fixed for the top-level base_path: Vendor.BasePath and
+	// Workflows.BasePath were never centralized into an absolute field, so consumers
+	// re-joined the raw (possibly still-relative) atmosConfig.BasePath at call time instead.
+	t.Run("computes vendor and workflows absolute paths", func(t *testing.T) {
+		baseDir := filepath.Join(os.TempDir(), "atmos-vendor-workflows-test")
+		config := &schema.AtmosConfiguration{
+			BasePath: baseDir,
+			Vendor:   schema.Vendor{BasePath: "vendor.yaml"},
+			Workflows: schema.Workflows{
+				BasePath: "stacks/workflows",
+			},
+		}
+
+		err := AtmosConfigAbsolutePaths(config)
+		assert.NoError(t, err)
+
+		assert.Equal(t, filepath.Join(baseDir, "vendor.yaml"), config.VendorDirAbsolutePath)
+		assert.Equal(t, filepath.Join(baseDir, "stacks", "workflows"), config.WorkflowsDirAbsolutePath)
+	})
+
+	// An already-absolute Vendor.BasePath/Workflows.BasePath must pass through unchanged --
+	// u.JoinPath returns providedPath as-is when it's absolute, regardless of basePath.
+	t.Run("computes absolute nested vendor and workflows paths unchanged", func(t *testing.T) {
+		baseDir := filepath.Join(os.TempDir(), "atmos-vendor-workflows-test")
+		vendorAbsPath := filepath.Join(os.TempDir(), "atmos-vendor-elsewhere")
+		workflowsAbsPath := filepath.Join(os.TempDir(), "atmos-workflows-elsewhere")
+		config := &schema.AtmosConfiguration{
+			BasePath:  baseDir,
+			Vendor:    schema.Vendor{BasePath: vendorAbsPath},
+			Workflows: schema.Workflows{BasePath: workflowsAbsPath},
+		}
+
+		err := AtmosConfigAbsolutePaths(config)
+		assert.NoError(t, err)
+
+		assert.True(t, filepath.IsAbs(config.VendorDirAbsolutePath))
+		assert.True(t, filepath.IsAbs(config.WorkflowsDirAbsolutePath))
+		assert.Equal(t, vendorAbsPath, config.VendorDirAbsolutePath)
+		assert.Equal(t, workflowsAbsPath, config.WorkflowsDirAbsolutePath)
+	})
+
+	// An empty Vendor.BasePath/Workflows.BasePath (the default -- no vendor/workflows section
+	// configured) must resolve to the base path itself, not an error or empty string.
+	t.Run("computes vendor and workflows absolute paths from empty nested base_path", func(t *testing.T) {
+		baseDir := filepath.Join(os.TempDir(), "atmos-vendor-workflows-test")
+		config := &schema.AtmosConfiguration{
+			BasePath:  baseDir,
+			Vendor:    schema.Vendor{BasePath: ""},
+			Workflows: schema.Workflows{BasePath: ""},
+		}
+
+		err := AtmosConfigAbsolutePaths(config)
+		assert.NoError(t, err)
+
+		assert.Equal(t, baseDir, config.VendorDirAbsolutePath)
+		assert.Equal(t, baseDir, config.WorkflowsDirAbsolutePath)
+	})
+
+	// TestAtmosConfigAbsolutePaths_CloudFormationDefaultFallback guards against a real-AWS
+	// field-test bug: components."aws/cloudformation".base_path is a brand-new field that no
+	// pre-existing atmos.yaml sets, so an empty BasePath must default to
+	// "components/cloudformation" (mirroring the Container fix above) instead of collapsing
+	// the absolute path to the bare project root.
+	t.Run("computes cloudformation absolute path from empty base_path default", func(t *testing.T) {
+		baseDir := filepath.Join(os.TempDir(), "atmos-cloudformation-test")
+		config := &schema.AtmosConfiguration{
+			BasePath:   baseDir,
+			Components: schema.Components{CloudFormation: schema.AwsCloudFormation{BasePath: ""}},
+		}
+
+		err := AtmosConfigAbsolutePaths(config)
+		assert.NoError(t, err)
+
+		assert.Equal(t, filepath.Join(baseDir, "components", "cloudformation"), config.CloudFormationDirAbsolutePath)
+		assert.Equal(t, "components/cloudformation", config.Components.CloudFormation.BasePath,
+			"empty BasePath should be defaulted in place, matching the Container fix's behavior")
+	})
+
+	// An explicit components."aws/cloudformation".base_path override must still be respected
+	// and not be clobbered by the empty-string default.
+	t.Run("computes cloudformation absolute path from explicit base_path override", func(t *testing.T) {
+		baseDir := filepath.Join(os.TempDir(), "atmos-cloudformation-test")
+		config := &schema.AtmosConfiguration{
+			BasePath:   baseDir,
+			Components: schema.Components{CloudFormation: schema.AwsCloudFormation{BasePath: "custom/cfn-templates"}},
+		}
+
+		err := AtmosConfigAbsolutePaths(config)
+		assert.NoError(t, err)
+
+		assert.Equal(t, filepath.Join(baseDir, "custom", "cfn-templates"), config.CloudFormationDirAbsolutePath)
+		assert.Equal(t, "custom/cfn-templates", config.Components.CloudFormation.BasePath,
+			"explicit BasePath must not be overwritten by the default")
+	})
 }
 
 // Helper functions.
@@ -780,13 +896,13 @@ func TestEnvironmentVariableHandling(t *testing.T) {
 			expectedPager: "more",
 		},
 		{
-			name: "CLI flag --no-color=false overrides NO_COLOR env var",
+			name: "NO_COLOR env var overrides --no-color=false",
 			envVars: map[string]string{
 				"NO_COLOR": "1",
 			},
 			args:            []string{"atmos", "--no-color=false", "describe", "config"},
-			expectedNoColor: false,
-			expectedColor:   true,
+			expectedNoColor: true,
+			expectedColor:   false,
 		},
 		{
 			name: "--pager=false overrides PAGER env var",
@@ -960,6 +1076,38 @@ func TestTerminalSpeedDefaultAndEnvBinding(t *testing.T) {
 	t.Setenv("ATMOS_TERMINAL_SPEED", "8")
 	bindEnv(v, "settings.terminal.speed", "ATMOS_TERMINAL_SPEED")
 	assert.Equal(t, 8.0, v.GetFloat64("settings.terminal.speed"))
+}
+
+// TestTerminalLinksConfigAndEnvBinding verifies settings.terminal.links decodes
+// from atmos.yaml into the schema and that ATMOS_TERMINAL_LINKS overrides it
+// through the real env bindings.
+func TestTerminalLinksConfigAndEnvBinding(t *testing.T) {
+	load := func(t *testing.T) schema.AtmosConfiguration {
+		t.Helper()
+		v := viper.New()
+		v.SetConfigType("yaml")
+		setDefaultConfiguration(v)
+		setEnv(v)
+		require.NoError(t, v.MergeConfig(strings.NewReader("settings:\n  terminal:\n    links: clipboard\n")))
+		var atmosConfig schema.AtmosConfiguration
+		require.NoError(t, v.Unmarshal(&atmosConfig))
+		return atmosConfig
+	}
+
+	t.Run("unset by default so the UI applies auto", func(t *testing.T) {
+		v := viper.New()
+		setDefaultConfiguration(v)
+		assert.Empty(t, v.GetString("settings.terminal.links"))
+	})
+
+	t.Run("value from atmos.yaml", func(t *testing.T) {
+		assert.Equal(t, "clipboard", load(t).Settings.Terminal.Links)
+	})
+
+	t.Run("ATMOS_TERMINAL_LINKS overrides atmos.yaml", func(t *testing.T) {
+		t.Setenv("ATMOS_TERMINAL_LINKS", "raw")
+		assert.Equal(t, "raw", load(t).Settings.Terminal.Links)
+	})
 }
 
 func TestDiagnosticsDefaultAndEnvBinding(t *testing.T) {
@@ -1290,6 +1438,12 @@ func TestParentTraversalResolvesRelativeToConfigDir(t *testing.T) {
 		expectedComponentsPath := filepath.Join(cwd, "components", "terraform")
 		assert.Equal(t, expectedComponentsPath, cfg.TerraformDirAbsolutePath,
 			"Terraform components path should be at repo root (CWD), not inside config/")
+
+		// ContainerDirAbsolutePath should be computed the same way, from the
+		// default components/container base_path.
+		expectedContainerPath := filepath.Join(cwd, "components", "container")
+		assert.Equal(t, expectedContainerPath, cfg.ContainerDirAbsolutePath,
+			"Container components path should be at repo root (CWD), not inside config/")
 	})
 
 	t.Run("base_path with .. should resolve relative to atmos.yaml location", func(t *testing.T) {
@@ -1452,7 +1606,7 @@ func TestTryResolveWithGitRoot(t *testing.T) {
 	t.Run("returns git root when path is empty and git available", func(t *testing.T) {
 		t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "")
 
-		result, err := tryResolveWithGitRoot("", "", "")
+		result, err := tryResolveWithGitRoot("", "", "", "")
 		require.NoError(t, err)
 		// We're in a git repo, so should get the git root.
 		assert.NotEmpty(t, result)
@@ -1464,7 +1618,7 @@ func TestTryResolveWithGitRoot(t *testing.T) {
 
 		// Use t.TempDir() for cross-platform compatibility.
 		configPath := t.TempDir()
-		result, err := tryResolveWithGitRoot("", configPath, "")
+		result, err := tryResolveWithGitRoot("", "", configPath, "")
 		require.NoError(t, err)
 		assert.Equal(t, configPath, result)
 	})
@@ -1472,7 +1626,7 @@ func TestTryResolveWithGitRoot(t *testing.T) {
 	t.Run("joins simple relative path with git root", func(t *testing.T) {
 		t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "")
 
-		result, err := tryResolveWithGitRoot("stacks", "", "")
+		result, err := tryResolveWithGitRoot("", "stacks", "", "")
 		require.NoError(t, err)
 		assert.Contains(t, result, "stacks")
 	})
@@ -1482,7 +1636,7 @@ func TestTryResolveWithConfigPath(t *testing.T) {
 	t.Run("returns config path when path is empty", func(t *testing.T) {
 		// Use t.TempDir() for cross-platform compatibility.
 		configPath := t.TempDir()
-		result, err := tryResolveWithConfigPath("", configPath, "")
+		result, err := tryResolveWithConfigPath("", "", configPath, "")
 		require.NoError(t, err)
 		assert.Equal(t, configPath, result)
 	})
@@ -1490,14 +1644,14 @@ func TestTryResolveWithConfigPath(t *testing.T) {
 	t.Run("joins path with config path", func(t *testing.T) {
 		// Use t.TempDir() for cross-platform compatibility.
 		configPath := t.TempDir()
-		result, err := tryResolveWithConfigPath("subdir", configPath, "")
+		result, err := tryResolveWithConfigPath("", "subdir", configPath, "")
 		require.NoError(t, err)
 		expected := filepath.Join(configPath, "subdir")
 		assert.Equal(t, expected, result)
 	})
 
 	t.Run("resolves relative to CWD when no config path", func(t *testing.T) {
-		result, err := tryResolveWithConfigPath("subdir", "", "")
+		result, err := tryResolveWithConfigPath("", "subdir", "", "")
 		require.NoError(t, err)
 
 		cwd, _ := os.Getwd()
@@ -1506,7 +1660,7 @@ func TestTryResolveWithConfigPath(t *testing.T) {
 	})
 
 	t.Run("handles empty path and empty config path", func(t *testing.T) {
-		result, err := tryResolveWithConfigPath("", "", "")
+		result, err := tryResolveWithConfigPath("", "", "", "")
 		require.NoError(t, err)
 
 		cwd, _ := os.Getwd()

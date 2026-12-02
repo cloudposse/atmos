@@ -7,13 +7,17 @@ authors:
 tags:
   - feature
 release: v1.199.0
+cast: "/casts/examples/config-profiles/list-and-show.cast"
+castTitle: "atmos config profiles"
 ---
 
-import CastPlayer from '@site/src/components/CastPlayer'
+import CastEmbed from '@site/src/components/CastEmbed'
 
 Stop fighting with different Atmos configurations for development, CI/CD, and production. Profiles let you switch contexts with a single flag while keeping your core configuration consistent.
 
 <!--truncate-->
+
+import TryExample from '@site/src/components/TryExample';
 
 ## The Problem
 
@@ -195,7 +199,7 @@ The output shows you exactly what settings the profile provides, where it's loca
 
 See it in action — listing available profiles and inspecting one in detail:
 
-<CastPlayer src="/casts/examples/config-profiles/list-and-show.cast" title="atmos config profiles" chrome controls scrubber />
+<CastEmbed src="/casts/examples/config-profiles/list-and-show.cast" title="atmos config profiles" chrome controls scrubber />
 
 [View the full example](/examples/config-profiles)
 
@@ -258,8 +262,20 @@ No duplicated configuration. No environment variable sprawl. No confusion about 
 ## Learn More
 
 - **Example Configuration**: See the complete working example in `examples/config-profiles/` with developer, CI, and production profiles
-- **Profile Commands**: Use `atmos profile list` and `atmos profile show <name>` to discover and inspect profiles
+- **Profile Commands**: Use [`atmos profile list`](/cli/commands/profile/profile-list) and [`atmos profile show <name>`](/cli/commands/profile/profile-show) to discover and inspect profiles
 - **PRD Documentation**: See `docs/prd/atmos-profiles.md` for complete technical specification
+
+## Try it out
+
+<TryExample example="config-profiles">
+
+Inspect the developer profile before adapting its cloud identities to your environment.
+
+```shell
+atmos describe config --profile developer
+```
+
+</TryExample>
 
 ## Get Involved
 

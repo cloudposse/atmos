@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -42,14 +43,14 @@ func TestAuthDisabledPropagatesWrapperToOutputGetter(t *testing.T) {
 			var gotAuthManager any
 			mockOutputGetter.EXPECT().
 				GetOutput(atmosConfig, "test-stack", "vpc", "bucket_name", false, gomock.Nil(), gomock.Any()).
-				DoAndReturn(func(_ *schema.AtmosConfiguration, _, _, _ string, _ bool, _ *schema.AuthContext, authManager any) (any, bool, error) {
+				DoAndReturn(func(_ *schema.AtmosConfiguration, _, _, _ string, _ bool, _ *schema.AuthContext, authManager any, _ ...TerraformLookupOptions) (any, bool, error) {
 					gotAuthManager = authManager
 					return "test-bucket-name", true, nil
 				}).
 				Times(1)
 
 			input := schema.AtmosSectionMapType{
-				"backend_config": "!terraform.output vpc test-stack bucket_name",
+				"backend_config": taggedFunctionForTest("!terraform.output vpc test-stack bucket_name"),
 			}
 
 			result, err := ProcessCustomYamlTags(atmosConfig, input, "test-stack", nil, stackInfo)
@@ -61,7 +62,7 @@ func TestAuthDisabledPropagatesWrapperToOutputGetter(t *testing.T) {
 				return
 			}
 
-			wrapper, ok := gotAuthManager.(*authContextWrapper)
+			wrapper, ok := gotAuthManager.(*terraformcomponent.AuthContextWrapper)
 			require.True(t, ok, "auth-disabled with no AuthManager must pass an authContextWrapper downstream")
 			require.NotNil(t, wrapper.GetStackInfo())
 			assert.True(t, wrapper.GetStackInfo().AuthDisabled)
@@ -129,7 +130,7 @@ func TestAuthContextReachesGetTerraformOutput(t *testing.T) {
 
 	// Create input with !terraform.output tag.
 	input := schema.AtmosSectionMapType{
-		"backend_config": "!terraform.output vpc test-stack bucket_name",
+		"backend_config": taggedFunctionForTest("!terraform.output vpc test-stack bucket_name"),
 	}
 
 	// Process the YAML tags - this should call our mock with authContext.
@@ -176,7 +177,7 @@ func TestAuthContextNilWhenStackInfoNilForOutput(t *testing.T) {
 		Times(1)
 
 	input := schema.AtmosSectionMapType{
-		"backend_config": "!terraform.output vpc test-stack bucket_name",
+		"backend_config": taggedFunctionForTest("!terraform.output vpc test-stack bucket_name"),
 	}
 
 	// Process with nil stackInfo.
@@ -263,7 +264,7 @@ func TestAuthContextWithDifferentAWSConfigurations(t *testing.T) {
 				Times(1)
 
 			input := schema.AtmosSectionMapType{
-				"value": "!terraform.output component stack output",
+				"value": taggedFunctionForTest("!terraform.output component stack output"),
 			}
 
 			result, err := ProcessCustomYamlTags(atmosConfig, input, "test-stack", nil, stackInfo)
@@ -316,7 +317,7 @@ func TestAuthContextWithOutputNotExists(t *testing.T) {
 		Times(1)
 
 	input := schema.AtmosSectionMapType{
-		"value": "!terraform.output component test-stack missing_output",
+		"value": taggedFunctionForTest("!terraform.output component test-stack missing_output"),
 	}
 
 	result, err := ProcessCustomYamlTags(atmosConfig, input, "test-stack", nil, stackInfo)

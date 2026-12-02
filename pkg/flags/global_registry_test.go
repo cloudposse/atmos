@@ -497,7 +497,7 @@ func TestParseCastFlag(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
 		cmd.Flags().String(cfg.CastFlagName, "", "Cast recording")
 		v := viper.New()
-		v.Set(cfg.CastFlagName, "from-env.cast")
+		v.Set(cfg.CastFlagViperKey, "from-env.cast")
 		assert.Equal(t, "from-env.cast", parseCastFlag(cmd, v))
 	})
 
@@ -510,6 +510,30 @@ func TestParseCastFlag(t *testing.T) {
 }
 
 // TestParseGlobalFlags_AIFlag tests that the --ai flag is correctly parsed.
+// TestParseGlobalFlags_CastFromEnv verifies that ATMOS_CAST reaches ParseGlobalFlags
+// through the nested cast.target Viper key, and that it is absent when unset.
+func TestParseGlobalFlags_CastFromEnv(t *testing.T) {
+	newFlags := func(t *testing.T) string {
+		t.Helper()
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		require.NoError(t, parser.BindToViper(v))
+		return ParseGlobalFlags(cmd, v).Cast
+	}
+
+	t.Run("ATMOS_CAST populates the cast target", func(t *testing.T) {
+		t.Setenv(cfg.CastEnvVarName, "from-env.cast")
+		assert.Equal(t, "from-env.cast", newFlags(t))
+	})
+
+	t.Run("unset env leaves the cast target empty", func(t *testing.T) {
+		t.Setenv(cfg.CastEnvVarName, "")
+		assert.Empty(t, newFlags(t))
+	})
+}
+
 func TestParseGlobalFlags_AIFlag(t *testing.T) {
 	t.Run("defaults to false", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
@@ -604,6 +628,72 @@ func TestParseGlobalFlags_SkillFlag(t *testing.T) {
 	})
 }
 
+// TestParseGlobalFlags_ConfigEnvVarCommaSplit guards against a bug found during a field-test
+// pass on cloudposse/atmos#2867/#2868: ATMOS_CONFIG/ATMOS_CONFIG_PATH with multiple
+// comma-separated files worked for commands hitting pkg/config's own os.Args/env fallback (e.g.
+// `atmos config get`), but broke every command reading these flags through this canonical
+// ParseGlobalFlags path (`atmos list stacks`, `atmos auth list`, etc.) with a "file not found:
+// 'a.yaml,b.yaml'" error -- because Viper's env-sourced GetStringSlice splits on whitespace, not
+// commas (the same quirk already fixed for --profile/ATMOS_PROFILE, just not applied here).
+func TestParseGlobalFlags_ConfigEnvVarCommaSplit(t *testing.T) {
+	t.Run("CLI flag with multiple files is unaffected", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		v.Set("config", []string{"a.yaml", "b.yaml"})
+
+		flags := ParseGlobalFlags(cmd, v)
+		assert.Equal(t, []string{"a.yaml", "b.yaml"}, flags.Config)
+	})
+
+	t.Run("ATMOS_CONFIG with multiple comma-separated files splits correctly", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		t.Setenv("ATMOS_CONFIG", "a.yaml,b.yaml")
+		_ = v.BindEnv("config", "ATMOS_CONFIG")
+
+		flags := ParseGlobalFlags(cmd, v)
+		assert.Equal(t, []string{"a.yaml", "b.yaml"}, flags.Config,
+			"ATMOS_CONFIG should split on commas like the --config CLI flag does")
+	})
+
+	t.Run("ATMOS_CONFIG_PATH with multiple comma-separated dirs splits correctly", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		t.Setenv("ATMOS_CONFIG_PATH", "dirA,dirB")
+		_ = v.BindEnv("config-path", "ATMOS_CONFIG_PATH")
+
+		flags := ParseGlobalFlags(cmd, v)
+		assert.Equal(t, []string{"dirA", "dirB"}, flags.ConfigPath,
+			"ATMOS_CONFIG_PATH should split on commas like the --config-path CLI flag does")
+	})
+
+	t.Run("ATMOS_CONFIG with a single file is unaffected", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		t.Setenv("ATMOS_CONFIG", "a.yaml")
+		_ = v.BindEnv("config", "ATMOS_CONFIG")
+
+		flags := ParseGlobalFlags(cmd, v)
+		assert.Equal(t, []string{"a.yaml"}, flags.Config)
+	})
+}
+
 // TestParseGlobalFlags_SettingsListMergeStrategyFlag verifies that the
 // --settings-list-merge-strategy global flag is registered (so Cobra accepts it)
 // and that its value flows through Viper, env var, and the default empty state.
@@ -672,6 +762,54 @@ func TestParseGlobalFlags_SettingsListMergeStrategyFlag(t *testing.T) {
 	})
 }
 
+// TestParseGlobalFlags_LinksFlag verifies the --links global flag registration, default,
+// CLI value, and ATMOS_TERMINAL_LINKS environment variable handling.
+func TestParseGlobalFlags_LinksFlag(t *testing.T) {
+	t.Run("registered as persistent string flag with empty default", func(t *testing.T) {
+		rootCmd := &cobra.Command{Use: "atmos"}
+		NewGlobalOptionsBuilder().Build().RegisterPersistentFlags(rootCmd)
+
+		flag := rootCmd.PersistentFlags().Lookup("links")
+		require.NotNil(t, flag)
+		assert.Equal(t, "string", flag.Value.Type())
+		assert.Equal(t, "", flag.DefValue)
+		assert.Equal(t, "", flag.Shorthand)
+	})
+
+	t.Run("defaults to empty string", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		assert.Equal(t, "", ParseGlobalFlags(cmd, v).Links)
+	})
+
+	t.Run("CLI flag value is parsed", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+		require.NoError(t, cmd.ParseFlags([]string{"--links", "clipboard"}))
+		require.NoError(t, parser.BindFlagsToViper(cmd, v))
+
+		assert.Equal(t, "clipboard", ParseGlobalFlags(cmd, v).Links)
+	})
+
+	t.Run("ATMOS_TERMINAL_LINKS env var is used when flag is absent", func(t *testing.T) {
+		t.Setenv("ATMOS_TERMINAL_LINKS", "raw")
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		require.NoError(t, parser.BindToViper(v))
+
+		assert.Equal(t, "raw", ParseGlobalFlags(cmd, v).Links)
+	})
+}
+
 // TestParsePagerFlag_NoFlagRegistered tests behavior when pager flag is not registered.
 func TestParsePagerFlag_NoFlagRegistered(t *testing.T) {
 	// Create command WITHOUT pager flag.
@@ -706,6 +844,14 @@ func TestGlobalFlagsRegistry_ContainsNoOptDefValFlags(t *testing.T) {
 	assert.NotNil(t, castFlag, "cast flag should be registered")
 	assert.Equal(t, cfg.CastFlagAutoValue, castFlag.GetNoOptDefVal(), "cast should have NoOptDefVal set")
 	assert.False(t, castFlag.GetNoOptDefValConsumesNextArg(), "cast must not consume the next positional arg")
+
+	// Verify profile flag (a StringSliceFlag) is registered with NoOptDefVal, mirroring identity.
+	profileFlag := registry.Get("profile")
+	require.NotNil(t, profileFlag, "profile flag should be registered")
+	_, isSlice := profileFlag.(*StringSliceFlag)
+	assert.True(t, isSlice, "profile should be a StringSliceFlag")
+	assert.Equal(t, cfg.ProfileFlagSelectValue, profileFlag.GetNoOptDefVal(), "profile should have NoOptDefVal set")
+	assert.True(t, profileFlag.GetNoOptDefValConsumesNextArg(), "profile must consume a following non-flag arg so space-separated syntax still works")
 }
 
 func TestGlobalFlagsRegistry_PreprocessesIdentityFlag(t *testing.T) {
@@ -760,6 +906,42 @@ func TestGlobalFlagsRegistry_PreprocessesIdentityFlag(t *testing.T) {
 			name:     "identity followed by another flag unchanged",
 			input:    []string{"auth", "login", "--identity", "--verbose"},
 			expected: []string{"auth", "login", "--identity", "--verbose"},
+		},
+		// --profile (StringSliceFlag with NoOptDefVal) regression cases.
+		// These guard the actual bug this feature fixes: before --profile had
+		// NoOptDefVal, "atmos auth login --profile" failed with "flag needs an
+		// argument". Once NoOptDefVal is set, space-separated explicit values
+		// become ambiguous to pflag unless this preprocessing step rewrites them
+		// to equals syntax first.
+		{
+			name:     "profile with space-separated single value",
+			input:    []string{"auth", "login", "--profile", "name1"},
+			expected: []string{"auth", "login", "--profile=name1"},
+		},
+		{
+			name:     "profile with equals syntax unchanged",
+			input:    []string{"auth", "login", "--profile=name1"},
+			expected: []string{"auth", "login", "--profile=name1"},
+		},
+		{
+			name:     "profile with comma-separated space-separated value",
+			input:    []string{"auth", "login", "--profile", "a,b"},
+			expected: []string{"auth", "login", "--profile=a,b"},
+		},
+		{
+			name:     "repeated profile flags with space-separated values",
+			input:    []string{"auth", "login", "--profile", "x", "--profile", "y"},
+			expected: []string{"auth", "login", "--profile=x", "--profile=y"},
+		},
+		{
+			name:     "bare profile at end unchanged (resolves via native NoOptDefVal)",
+			input:    []string{"auth", "login", "--profile"},
+			expected: []string{"auth", "login", "--profile"},
+		},
+		{
+			name:     "bare profile followed by another flag unchanged",
+			input:    []string{"auth", "login", "--profile", "--identity=x"},
+			expected: []string{"auth", "login", "--profile", "--identity=x"},
 		},
 	}
 

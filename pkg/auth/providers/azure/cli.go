@@ -38,6 +38,8 @@ type azureCliTokenResponse struct {
 	TokenType    string `json:"tokenType"`    // Usually "Bearer"
 }
 
+var newCommandContext = exec.CommandContext
+
 // NewCLIProvider creates a new Azure CLI provider.
 func NewCLIProvider(name string, config *schema.Provider) (*cliProvider, error) {
 	if config == nil {
@@ -129,7 +131,7 @@ func (p *cliProvider) Authenticate(ctx context.Context) (authTypes.ICredentials,
 	)
 
 	// Execute az command and parse response.
-	tokenResp, err := p.executeAzCommand(ctx)
+	tokenResp, err := p.executeAzCommand(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -150,16 +152,39 @@ func (p *cliProvider) Authenticate(ctx context.Context) (authTypes.ICredentials,
 		subscriptionID = tokenResp.Subscription
 	}
 
+	// The token is issued by the tenant az reports (with --subscription it is the
+	// subscription's tenant, which can differ from tenant_id), so never pair the
+	// token with a different configured tenant.
+	tenantID := p.tenantID
+	if tokenResp.Tenant != "" {
+		tenantID = tokenResp.Tenant
+	}
+
 	// Create Azure credentials.
 	creds := &authTypes.AzureCredentials{
 		AccessToken:      tokenResp.AccessToken,
 		TokenType:        tokenResp.TokenType,
 		Expiration:       expiresOn.Format(time.RFC3339),
-		TenantID:         p.tenantID,
+		TenantID:         tenantID,
 		SubscriptionID:   subscriptionID,
 		Location:         p.location,
 		CloudEnvironment: p.cloudEnv.Name,
 		AuthMethod:       authTypes.AzureAuthMethodCLI,
+	}
+
+	// Acquire an AKS-scoped token, for `atmos azure aks token` (best-effort,
+	// non-fatal — az CLI-backed identities without AKS access simply won't
+	// have an AKSToken populated).
+	aksScope := azureCloud.AKSServerScopeFromContext(ctx)
+	aksResource := strings.TrimSuffix(aksScope, "/.default")
+	if aksResp, err := p.executeAzCommand(ctx, aksResource); err != nil {
+		log.Debug("Failed to acquire AKS token via az CLI, atmos azure aks token may not work", "error", err)
+	} else if aksExpiresOn, err := parseAzureCLITime(aksResp.ExpiresOn); err != nil {
+		log.Debug("Failed to parse AKS token expiration via az CLI, atmos azure aks token may not work", "error", err)
+	} else {
+		creds.AKSToken = aksResp.AccessToken
+		creds.AKSTokenExpiration = aksExpiresOn.Format(time.RFC3339)
+		log.Debug("Acquired AKS token via az CLI", "expiresOn", creds.AKSTokenExpiration)
 	}
 
 	log.Debug(
@@ -173,16 +198,27 @@ func (p *cliProvider) Authenticate(ctx context.Context) (authTypes.ICredentials,
 }
 
 // executeAzCommand executes the az CLI command and returns the token response.
-func (p *cliProvider) executeAzCommand(ctx context.Context) (*azureCliTokenResponse, error) {
-	// Build az command args.
-	args := []string{"account", "get-access-token", "--tenant", p.tenantID}
+// An empty resource requests a token for the default Azure Resource Manager
+// audience; a non-empty resource (an app ID or App ID URI) requests a token
+// scoped to that resource instead (e.g., the AKS-managed server app).
+func (p *cliProvider) executeAzCommand(ctx context.Context, resource string) (*azureCliTokenResponse, error) {
+	// Build az command args. az rejects --tenant and --subscription together
+	// ("Please specify only one of subscription and tenant, not both"), so pass
+	// --subscription when configured (the token is issued in that subscription's
+	// tenant) and fall back to --tenant otherwise.
+	args := []string{"account", "get-access-token"}
 	if p.subscriptionID != "" {
 		args = append(args, "--subscription", p.subscriptionID)
+	} else {
+		args = append(args, "--tenant", p.tenantID)
+	}
+	if resource != "" {
+		args = append(args, "--resource", resource)
 	}
 	args = append(args, "--output", "json")
 
 	// Execute az command.
-	cmd := exec.CommandContext(ctx, "az", args...)
+	cmd := newCommandContext(ctx, "az", args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		outputStr := strings.TrimSpace(string(output))

@@ -5,11 +5,19 @@ authors: [osterman]
 tags: [feature]
 date: 2025-12-06T12:00:00.000Z
 release: v1.201.0
+cast: "/casts/examples/devcontainer/config.cast"
+castTitle: "Inspect the example devcontainer configuration"
 ---
 
 While Atmos supports any devcontainer configuration, **Geodesic is a proven DevOps toolbox** that's been battle-tested for almost 10 years. If you're looking for a production-ready development container with all the tools you need for infrastructure work, Geodesic is your answer.
 
 <!--truncate-->
+
+import CastEmbed from '@site/src/components/CastEmbed'
+
+import TryExample, { TryExamples } from '@site/src/components/TryExample';
+
+<CastEmbed src="/casts/examples/devcontainer/config.cast" title="Inspect the example devcontainer configuration" chrome controls scrubber />
 
 ## What is Geodesic?
 
@@ -316,6 +324,32 @@ Geodesic brings nearly a decade of DevOps toolbox experience into the modern dev
 
 Check out the [native devcontainer support announcement](/changelog/native-devcontainer-support) to learn more about Atmos's devcontainer capabilities, or dive into the [examples](https://github.com/cloudposse/atmos/tree/main/examples/devcontainer) to get started immediately.
 
+## Try it out
+
+<TryExamples>
+
+<TryExample example="devcontainer" label="Dev Container">
+
+Install Docker or Podman, then inspect the configured development containers.
+
+```shell
+atmos devcontainer list
+```
+
+</TryExample>
+
+<TryExample example="devcontainer-build" label="Build Geodesic">
+
+Install Docker or Podman before building or entering the Geodesic container.
+
+```shell
+atmos devcontainer list
+```
+
+</TryExample>
+
+</TryExamples>
+
 ## Resources
 
 - [Geodesic GitHub Repository](https://github.com/cloudposse/geodesic)
@@ -327,3 +361,5 @@ Check out the [native devcontainer support announcement](/changelog/native-devco
 ---
 
 *Have feedback or questions? Join our [Slack community](https://slack.cloudposse.com/) or [open an issue on GitHub](https://github.com/cloudposse/geodesic/issues).*
+
+For usage and configuration, see [Development Containers](/cli/configuration/devcontainer).

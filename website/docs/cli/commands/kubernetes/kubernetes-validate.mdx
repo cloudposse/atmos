@@ -81,6 +81,9 @@ Validate components filtered by tags or labels (composes with `--all`/`--affecte
 ```shell
 atmos kubernetes validate --all --tags production,tier-1
 atmos kubernetes validate --affected --labels cost-center=platform
+
+# Combine multiple selectors in one comma-separated --labels value
+atmos kubernetes validate --affected --labels cost-center=platform,compliance=sox
 ```
 
 ## What is validated
@@ -98,6 +101,19 @@ With `--server`:
   apply, surfacing schema errors (unknown or mistyped fields) and missing
   Custom Resource Definitions authoritatively. Requires a reachable cluster and
   a configured kubeconfig.
+
+:::caution Bootstrapping a namespace with `--server`
+Each object's server-side dry-run is evaluated independently against the
+cluster's *currently persisted* state. If a manifest set creates its own
+namespace and also delivers objects into that namespace in the same batch —
+the common pattern for a first deploy — `--server` reports the dependent
+objects as invalid (`namespaces "my-namespace" not found`) even though the
+manifest set is entirely valid and `apply`/`deploy` (a real, non-dry-run
+apply) succeeds without issue. This is inherent to how the Kubernetes API
+server evaluates dry-run requests, not an Atmos-specific limitation. If you
+hit this, apply the namespace first (or without `--server`) and re-run
+`--server` once it exists.
+:::
 
 ### Kustomize config objects
 
@@ -141,8 +157,8 @@ Atmos's offline opinion.
 ## Flags
 
 <dl>
-  <dt>`--stack`, `-s` <em>(required)</em></dt>
-  <dd>Atmos stack.</dd>
+  <dt>`--stack`, `-s` <em>(optional)</em></dt>
+  <dd>Atmos stack. Required when validating a named component; not required with `--all`/`--affected`/`--tags`/`--labels` bulk selection.</dd>
 
 <dt>
   `--server` <em>(optional)</em>
@@ -181,6 +197,6 @@ Atmos's offline opinion.
   `--labels` <em>(optional)</em>
 </dt>
 <dd>
-  Filter by labels (comma-separated `key=value` or `key:value` pairs, matches all): `--labels=cost-center=platform,compliance=sox`. Composes with `--all`/`--affected`/`--tags`; cannot be combined with a single component argument.
+  Filter by labels (comma-separated `key=value` or `key:value` pairs in one flag value, matches all): `--labels=cost-center=platform,compliance=sox`. Composes with `--all`/`--affected`/`--tags`; cannot be combined with a single component argument.
 </dd>
 </dl>

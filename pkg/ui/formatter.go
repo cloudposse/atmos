@@ -79,7 +79,15 @@ func InitFormatter(ioCtx io.Context) {
 func ReinitFormatter() {
 	defer perf.Track(nil, "ui.ReinitFormatter")()
 
-	ioCtx, err := io.NewContext()
+	// Share the global masker (and the global streams, which mask with it and
+	// resolve os.Stdout/os.Stderr at write time): a fresh context builds its own
+	// masker, which would not know the secrets registered with io.RegisterSecret
+	// during the command, so the UI channel would stop masking them.
+	var opts []io.ContextOption
+	if global := io.GetContext(); global != nil {
+		opts = append(opts, io.WithMasker(global.Masker()), io.WithStreams(global.Streams()))
+	}
+	ioCtx, err := io.NewContext(opts...)
 	if err != nil {
 		log.Debug("ui.ReinitFormatter: failed to create I/O context", "error", err)
 		return
@@ -320,34 +328,48 @@ func MarkdownMessageNoWrapf(format string, a ...interface{}) {
 	MarkdownMessageNoWrap(content)
 }
 
+// Output writes formatted UI messages to a specific destination.
+type Output struct {
+	writer stdio.Writer
+}
+
+// New creates UI output that writes to writer, or the UI channel when writer is nil.
+func New(writer stdio.Writer) *Output {
+	return &Output{writer: writer}
+}
+
 // Success writes a success message with green checkmark to stderr (UI channel).
-// Flow: ui.Success() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Success(text string) {
+	New(nil).Success(text)
+}
+
+// Success writes a success message with green checkmark to the configured destination.
+func (o *Output) Success(text string) {
+	defer perf.Track(nil, "ui.Output.Success")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Success called before InitFormatter")
+		log.Debug("ui.Output.Success called before InitFormatter")
 		return
 	}
-	formatted := f.Success(text) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Success write failed", "error", writeErr)
-	}
+	writeStatus(f, o.writer, f.Success(text)+newline, "Output.Success")
 }
 
 // Successf writes a formatted success message with green checkmark to stderr (UI channel).
-// Flow: ui.Successf() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Successf(format string, a ...interface{}) {
+	New(nil).Successf(format, a...)
+}
+
+// Successf writes a formatted success message with green checkmark to the configured destination.
+func (o *Output) Successf(format string, a ...interface{}) {
+	defer perf.Track(nil, "ui.Output.Successf")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Successf called before InitFormatter")
+		log.Debug("ui.Output.Successf called before InitFormatter")
 		return
 	}
-	formatted := f.Successf(format, a...) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Successf write failed", "error", writeErr)
-	}
+	writeStatus(f, o.writer, f.Successf(format, a...)+newline, "Output.Successf")
 }
 
 // Error writes an error message with red X to stderr (UI channel).
@@ -381,62 +403,169 @@ func Errorf(format string, a ...interface{}) {
 }
 
 // Warning writes a warning message with yellow warning sign to stderr (UI channel).
-// Flow: ui.Warning() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Warning(text string) {
+	New(nil).Warning(text)
+}
+
+// Warning writes a warning message with yellow warning sign to the configured destination.
+func (o *Output) Warning(text string) {
+	defer perf.Track(nil, "ui.Output.Warning")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Warning called before InitFormatter")
+		log.Debug("ui.Output.Warning called before InitFormatter")
 		return
 	}
-	formatted := f.Warning(text) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Warning write failed", "error", writeErr)
-	}
+	writeStatus(f, o.writer, f.Warning(text)+newline, "Output.Warning")
 }
 
 // Warningf writes a formatted warning message with yellow warning sign to stderr (UI channel).
-// Flow: ui.Warningf() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Warningf(format string, a ...interface{}) {
+	New(nil).Warningf(format, a...)
+}
+
+// Warningf writes a formatted warning message with yellow warning sign to the configured destination.
+func (o *Output) Warningf(format string, a ...interface{}) {
+	defer perf.Track(nil, "ui.Output.Warningf")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Warningf called before InitFormatter")
+		log.Debug("ui.Output.Warningf called before InitFormatter")
 		return
 	}
-	formatted := f.Warningf(format, a...) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Warningf write failed", "error", writeErr)
-	}
+	writeStatus(f, o.writer, f.Warningf(format, a...)+newline, "Output.Warningf")
 }
 
 // Info writes an info message with cyan info icon to stderr (UI channel).
-// Flow: ui.Info() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Info(text string) {
+	New(nil).Info(text)
+}
+
+// Info writes an info message with cyan info icon to the configured destination.
+func (o *Output) Info(text string) {
+	defer perf.Track(nil, "ui.Output.Info")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Info called before InitFormatter")
+		log.Debug("ui.Output.Info called before InitFormatter")
 		return
 	}
-	formatted := f.Info(text) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Info write failed", "error", writeErr)
-	}
+	writeStatus(f, o.writer, f.Info(text)+newline, "Output.Info")
 }
 
 // Infof writes a formatted info message with cyan info icon to stderr (UI channel).
-// Flow: ui.Infof() → terminal.Write() → io.Write(UIStream) → masking → stderr.
-// Write errors are logged but not returned since callers cannot meaningfully handle them.
 func Infof(format string, a ...interface{}) {
+	New(nil).Infof(format, a...)
+}
+
+// Infof writes a formatted info message with cyan info icon to the configured destination.
+func (o *Output) Infof(format string, a ...interface{}) {
+	defer perf.Track(nil, "ui.Output.Infof")()
+
 	f, err := getFormatter()
 	if err != nil {
-		log.Debug("ui.Infof called before InitFormatter")
+		log.Debug("ui.Output.Infof called before InitFormatter")
 		return
 	}
-	formatted := f.Infof(format, a...) + newline
-	if writeErr := f.terminal.Write(formatted); writeErr != nil {
-		log.Debug("ui.Infof write failed", "error", writeErr)
+	writeStatus(f, o.writer, f.Infof(format, a...)+newline, "Output.Infof")
+}
+
+// Markdown renders content as terminal markdown and writes it to the configured
+// destination (the UI channel when nil). Rendered text is masked like every other
+// Output write. If the formatter is not initialized, the plain content is written
+// masked to an explicit writer (and dropped when there is none), so embedded hosts
+// and tests still receive the payload.
+func (o *Output) Markdown(content string) {
+	o.markdown(content, "")
+}
+
+// MarkdownWithBaseURL renders fetched Markdown, resolving relative links and
+// images against its source URL. Ordinary Markdown keeps local links unchanged.
+func (o *Output) MarkdownWithBaseURL(content, baseURL string) {
+	o.markdown(content, baseURL)
+}
+
+func (o *Output) markdown(content, baseURL string) {
+	defer perf.Track(nil, "ui.Output.Markdown")()
+
+	f, err := getFormatter()
+	if err != nil {
+		if o.writer == nil {
+			log.Debug("ui.Output.Markdown called before InitFormatter")
+			return
+		}
+		o.writePlain(content, "Output.Markdown")
+		return
+	}
+
+	rendered, renderErr := f.renderMarkdown(content, false, false, baseURL)
+	if renderErr != nil {
+		// Degrade gracefully - write plain content if rendering fails.
+		rendered = content
+	}
+	if !strings.HasSuffix(rendered, newline) {
+		rendered += newline
+	}
+	writeStatus(f, o.writer, rendered, "Output.Markdown")
+}
+
+// Error writes an error status line to the configured destination.
+func (o *Output) Error(text string) {
+	defer perf.Track(nil, "ui.Output.Error")()
+
+	f, err := getFormatter()
+	if err != nil {
+		log.Debug("ui.Output.Error called before InitFormatter")
+		return
+	}
+	writeStatus(f, o.writer, f.Error(text)+newline, "Output.Error")
+}
+
+// Errorf writes a formatted error status line to the configured destination.
+func (o *Output) Errorf(format string, a ...interface{}) {
+	defer perf.Track(nil, "ui.Output.Errorf")()
+
+	f, err := getFormatter()
+	if err != nil {
+		log.Debug("ui.Output.Errorf called before InitFormatter")
+		return
+	}
+	writeStatus(f, o.writer, f.Errorf(format, a...)+newline, "Output.Errorf")
+}
+
+// Writef writes formatted text without icon or styling to the configured destination (masked).
+func (o *Output) Writef(format string, a ...interface{}) {
+	defer perf.Track(nil, "ui.Output.Writef")()
+
+	text := fmt.Sprintf(format, a...)
+	f, err := getFormatter()
+	if err != nil {
+		if o.writer == nil {
+			log.Debug("ui.Output.Writef called before InitFormatter")
+			return
+		}
+		o.writePlain(text, "Output.Writef")
+		return
+	}
+	writeStatus(f, o.writer, text, "Output.Writef")
+}
+
+// writePlain writes masked plain text to the explicit writer when the formatter is unavailable.
+func (o *Output) writePlain(text, operation string) {
+	if _, err := fmt.Fprint(o.writer, io.MaskString(text)); err != nil {
+		log.Debug("ui."+operation+" write failed", "error", err)
+	}
+}
+
+func writeStatus(f *formatter, writer stdio.Writer, formatted, operation string) {
+	if writer != nil {
+		if _, err := fmt.Fprint(writer, f.ioCtx.Masker().Mask(formatted)); err != nil {
+			log.Debug("ui."+operation+" write failed", "error", err)
+		}
+		return
+	}
+	if err := f.terminal.Write(formatted); err != nil {
+		log.Debug("ui."+operation+" write failed", "error", err)
 	}
 }
 
@@ -553,6 +682,29 @@ func FormatSuccess(text string) string {
 	return f.Success(text)
 }
 
+// FormatSuccessf returns a formatted success message with green checkmark as a formatted string.
+// Use this when you need the formatted string without writing (e.g., in bubbletea views).
+func FormatSuccessf(format string, a ...interface{}) string {
+	return FormatSuccess(fmt.Sprintf(format, a...))
+}
+
+// FormatWarning returns a warning message with yellow warning sign as a formatted string.
+// Use this when you need the formatted string without writing (e.g., in bubbletea views).
+func FormatWarning(text string) string {
+	f, err := getFormatter()
+	if err != nil {
+		// Fallback to unformatted
+		return "⚠ " + text
+	}
+	return f.Warning(text)
+}
+
+// FormatWarningf returns a formatted warning message with yellow warning sign as a formatted string.
+// Use this when you need the formatted string without writing (e.g., in bubbletea views).
+func FormatWarningf(format string, a ...interface{}) string {
+	return FormatWarning(fmt.Sprintf(format, a...))
+}
+
 // FormatError returns an error message with red X as a formatted string.
 // Use this when you need the formatted string without writing (e.g., in bubbletea views).
 func FormatError(text string) string {
@@ -562,6 +714,12 @@ func FormatError(text string) string {
 		return "✗ " + text
 	}
 	return f.Error(text)
+}
+
+// FormatErrorf returns a formatted error message with red X as a formatted string.
+// Use this when you need the formatted string without writing (e.g., in bubbletea views).
+func FormatErrorf(format string, a ...interface{}) string {
+	return FormatError(fmt.Sprintf(format, a...))
 }
 
 // FormatInline renders inline markdown (backticks, bold, etc.) without icons or newlines.
@@ -757,79 +915,6 @@ func (f *formatter) Badge(text, background, foreground string) string {
 		Bold(true).
 		Padding(0, 1).
 		Render(text)
-}
-
-// toastMarkdown renders markdown text with preserved newlines, an icon prefix, and auto-indents multi-line content.
-// Uses a compact stylesheet for toast-style inline formatting.
-func (f *formatter) toastMarkdown(icon string, style *lipgloss.Style, text string) (string, error) {
-	// Render markdown with toast-specific compact stylesheet
-	rendered, err := f.renderToastMarkdown(text)
-	if err != nil {
-		return "", err
-	}
-
-	// Glamour adds 1 leading newline and 2 trailing newlines to every output.
-	// Remove these, but preserve any newlines that were in the original message.
-	rendered = strings.TrimPrefix(rendered, newline)         // Remove Glamour's leading newline
-	rendered = strings.TrimSuffix(rendered, newline+newline) // Remove Glamour's trailing newlines
-	// If there's still a trailing newline, it was from the original message.
-	if !strings.HasSuffix(rendered, newline) && strings.HasSuffix(text, newline) {
-		// Original had trailing newline but rendering lost it, add it back.
-		rendered += newline
-	}
-
-	// Style the icon if color is supported
-	var styledIcon string
-	if f.SupportsColor() && style != nil {
-		styledIcon = style.Render(icon)
-	} else {
-		styledIcon = icon
-	}
-
-	// Split by newlines and trim trailing padding that Glamour adds.
-	lines := atmosansi.TrimTrailingWhitespace(rendered, paragraphIndent, paragraphIndentWidth)
-
-	// Remove trailing empty/whitespace-only lines that Glamour may add.
-	// Glamour can output extra padded lines before trailing newlines.
-	// Note: Intentional trailing newlines from the original text are also stripped
-	// because they would cause extra indented empty lines in multi-line output.
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	if len(lines) == 0 {
-		// Empty message: return icon + space for consistency with iconMessageFormat.
-		return fmt.Sprintf(iconMessageFormat, styledIcon, ""), nil
-	}
-
-	if len(lines) == 1 {
-		// For single line: trim leading spaces from Glamour's paragraph indent
-		// since the icon+space already provides visual separation.
-		// Use ANSI-aware trimming since Glamour may wrap spaces in color codes.
-		line := atmosansi.TrimLeftSpaces(lines[0])
-		return fmt.Sprintf(iconMessageFormat, styledIcon, line), nil
-	}
-
-	// Multi-line: trim leading spaces from first line (goes next to icon).
-	// Use ANSI-aware trimming since Glamour may wrap spaces in color codes.
-	lines[0] = atmosansi.TrimLeftSpaces(lines[0])
-
-	// Multi-line: first line with icon, rest indented to align under first line's text.
-	result := fmt.Sprintf(iconMessageFormat, styledIcon, lines[0])
-
-	// Calculate indent: icon width + 1 space from iconMessageFormat.
-	// Use lipgloss.Width to handle multi-cell characters like emojis.
-	iconWidth := lipgloss.Width(icon)
-	indent := strings.Repeat(space, iconWidth+1) // +1 for the space in "%s %s" format.
-
-	for i := 1; i < len(lines); i++ {
-		// Glamour already added 2-space paragraph indent, replace with our calculated indent.
-		// Use ANSI-aware trimming since Glamour may wrap spaces in color codes.
-		line := atmosansi.TrimLeftSpaces(lines[i])
-		result += newline + indent + line
-	}
-
-	return result, nil
 }
 
 // renderToastMarkdownFromStylesheet renders markdown using a provided stylesheet getter.
@@ -1044,14 +1129,14 @@ func (f *formatter) Label(text string) string {
 // Markdown returns the rendered markdown string (pure function, no I/O).
 // For writing markdown to channels, use package-level ui.Markdown() or ui.MarkdownMessage().
 func (f *formatter) Markdown(content string) (string, error) {
-	return f.renderMarkdown(content, false, false)
+	return f.renderMarkdown(content, false, false, "")
 }
 
 // MarkdownNoWrap returns rendered markdown without word-wrapping long lines.
 // Use for deterministic, snapshot-stable single-line notices where wrapping
 // would otherwise vary by terminal width.
 func (f *formatter) MarkdownNoWrap(content string) (string, error) {
-	rendered, err := f.renderMarkdown(content, false, true)
+	rendered, err := f.renderMarkdown(content, false, true, "")
 	// Glamour's document rendering pads output with a leading/trailing blank
 	// line, which is fine for multi-line documents but wrong for the
 	// single-line, snapshot-stable notices this method exists for (see
@@ -1114,14 +1199,18 @@ func (f *formatter) buildMarkdownRenderOptions(preserveNewlines, noWrap bool) []
 		}
 		// Fallback to notty style if theme conversion fails.
 	} else {
-		opts = append(opts, glamour.WithStylePath("notty"))
+		style, err := markdown.GetPlainTextStyle()
+		if err == nil {
+			opts = append(opts, glamour.WithStylesFromJSONBytes(style))
+		}
 	}
 
 	return opts
 }
 
 // renderMarkdown is the internal markdown rendering implementation.
-func (f *formatter) renderMarkdown(content string, preserveNewlines, noWrap bool) (string, error) {
+func (f *formatter) renderMarkdown(content string, preserveNewlines, noWrap bool, baseURL string) (string, error) {
+	content = markdown.StripFrontmatter(content)
 	opts := f.buildMarkdownRenderOptions(preserveNewlines, noWrap)
 
 	renderer, err := glamour.NewTermRenderer(opts...)
@@ -1131,12 +1220,23 @@ func (f *formatter) renderMarkdown(content string, preserveNewlines, noWrap bool
 	}
 	defer renderer.Close()
 
+	// Prevent package/tool references like foo/bar@1.0.0 or terraform@1.5.0 (common in
+	// command help/usage examples) from being auto-linked as mailto: links by glamour's
+	// default GFM Linkify extension.
+	markdown.ApplyStrictLinkify(renderer)
+	markdown.ApplyBaseURL(renderer, baseURL)
+
 	rendered, err := renderer.Render(content)
 	if err != nil {
 		// Degrade gracefully: return plain content if rendering fails
 		return content, err
 	}
 
-	// Remove trailing whitespace that glamour adds for padding.
-	return atmosansi.TrimLinesRight(rendered), nil
+	// Fix glamour's missing hanging indent on wrapped list continuation
+	// lines (see markdown.FixListHangingIndent for why this is a
+	// post-process rather than a renderer/style option).
+	rendered = markdown.FixListHangingIndent(rendered)
+
+	// Remove padding without deleting foreground-styled text that ends in a space.
+	return atmosansi.TrimLinesRightSpaces(rendered), nil
 }

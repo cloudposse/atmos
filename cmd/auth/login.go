@@ -12,16 +12,16 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/auth/interactive"
 	authTypes "github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
-	"github.com/cloudposse/atmos/pkg/telemetry"
 )
 
 // loginParser handles flags for the login command.
@@ -38,13 +38,16 @@ var authLoginCmd = &cobra.Command{
 	RunE:               executeAuthLoginCommand,
 }
 
+// init registers the auth login flags and the namespaced --tags Viper key, then attaches the command to the auth parent.
 func init() {
 	defer perf.Track(nil, "auth.login.init")()
 
 	// Create parser with login-specific flags.
 	loginParser = flags.NewStandardParser(
 		flags.WithStringFlag("provider", "p", "", "Provider name to authenticate with (for SSO auto-provisioning)"),
-		flags.WithStringFlag("tags", "", "", "Select an identity by tags (comma-separated, matches any): --tags=production,admin"),
+		flags.WithStringFlag(tagsFlagName, "", "", "Select an identity by tags (comma-separated, matches any): --tags=production,admin"),
+		flags.WithEnvVars(tagsFlagName, envAuthTags),
+		flags.WithViperKey(tagsFlagName, authTagsViperKey),
 		flags.WithBoolFlag("webflow", "", false, "Force a fresh browser login for an aws/user identity"),
 	)
 
@@ -58,6 +61,10 @@ func init() {
 
 	// Add to parent command.
 	authCmd.AddCommand(authLoginCmd)
+	internal.RegisterCommandMetadata(
+		authLoginCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/auth/login"),
+	)
 }
 
 func executeAuthLoginCommand(cmd *cobra.Command, args []string) error {
@@ -90,7 +97,7 @@ func executeAuthLoginCommand(cmd *cobra.Command, args []string) error {
 	forceWebflow := v.GetBool("webflow")
 
 	// Perform authentication based on whether provider or identity was specified.
-	ctx := context.Background()
+	ctx := cmd.Context()
 	if forceWebflow {
 		ctx = authTypes.WithForceAWSWebflow(ctx, true)
 	}
@@ -103,7 +110,7 @@ func executeAuthLoginCommand(cmd *cobra.Command, args []string) error {
 		// Provider-level authentication (e.g., for SSO auto-provisioning).
 		whoami, err = authManager.AuthenticateProvider(ctx, providerName)
 		if err != nil {
-			return fmt.Errorf("%w: provider=%s: %w", errUtils.ErrAuthenticationFailed, providerName, err)
+			return errUtils.EnsureAuthenticationFailed(err)
 		}
 	} else {
 		// Try identity-level authentication first.
@@ -119,7 +126,7 @@ func executeAuthLoginCommand(cmd *cobra.Command, args []string) error {
 			}
 			whoami, err = authManager.AuthenticateProvider(ctx, providerName)
 			if err != nil {
-				return fmt.Errorf("%w: provider=%s: %w", errUtils.ErrAuthenticationFailed, providerName, err)
+				return errUtils.EnsureAuthenticationFailed(err)
 			}
 		} else if err != nil {
 			return maybeOfferProfileFallbackOnAuthConfigError(ctx, authManager, err)
@@ -141,40 +148,51 @@ func validateWebflowProviderMode(forceWebflow bool, providerName string) error {
 	return nil
 }
 
+// requestedLoginIdentity returns the identity `atmos auth login` was asked for,
+// in the order: explicit --identity flag (including IdentityFlagSelectValue for a
+// bare --identity), --tags match, ATMOS_IDENTITY. It returns "" when none applies,
+// so the caller falls back to the default identity.
+//
+// The explicit flag and the ATMOS_IDENTITY fallback are read separately so that
+// --tags beats ATMOS_IDENTITY, which `atmos auth shell` exports into the shell.
+func requestedLoginIdentity(cmd *cobra.Command, authManager auth.AuthManager) (string, error) {
+	// Use centralized function that handles Cobra's NoOptDefVal quirk correctly.
+	identityReq := resolveIdentityRequest(cmd, viper.GetViper())
+	if identityReq.flag != "" {
+		return identityReq.flag, nil
+	}
+
+	// If --tags was provided (and no explicit --identity), select by tag match instead
+	// of falling through to ATMOS_IDENTITY or the default-identity resolution.
+	if filterTags := parseCommaSeparatedNames(viper.GetString(authTagsViperKey)); len(filterTags) > 0 {
+		return selectIdentityByTags(authManager, filterTags)
+	}
+
+	return identityReq.env, nil
+}
+
 // authenticateIdentity handles identity-level authentication with default and interactive selection.
 // Returns (WhoamiInfo, needsProviderFallback, error) where needsProviderFallback indicates whether
 // to fall back to provider-level authentication (when no identities are available).
 func authenticateIdentity(ctx context.Context, cmd *cobra.Command, authManager auth.AuthManager) (*authTypes.WhoamiInfo, bool, error) {
 	defer perf.Track(nil, "auth.authenticateIdentity")()
 
-	// Get identity from flag or use default.
-	// Use centralized function that handles Cobra's NoOptDefVal quirk correctly.
-	identityName := GetIdentityFromFlags(cmd)
-
-	// If flag wasn't provided, check Viper for env var fallback.
-	if identityName == "" {
-		identityName = viper.GetString(IdentityFlagName)
+	// Get identity from flag, --tags, or ATMOS_IDENTITY; otherwise use default.
+	identityName, err := requestedLoginIdentity(cmd, authManager)
+	if err != nil {
+		return nil, false, err
+	}
+	// `--identity=false` disables authentication, which contradicts logging in.
+	if err := checkIdentityNotDisabled("login", identityName); err != nil {
+		return nil, false, err
 	}
 
 	// Check if user wants to interactively select identity.
 	forceSelect := identityName == IdentityFlagSelectValue
 
-	// If --tags was provided (and no explicit --identity), select by tag match instead
-	// of falling through to the default-identity resolution below.
-	if identityName == "" {
-		if filterTags := parseCommaSeparatedNames(viper.GetString(tagsKey)); len(filterTags) > 0 {
-			selected, err := selectIdentityByTags(authManager, filterTags)
-			if err != nil {
-				return nil, false, err
-			}
-			identityName = selected
-		}
-	}
-
 	// If no identity specified, get the default identity (which prompts if needed).
 	// If --identity flag was used without value, forceSelect will be true.
 	if identityName == "" || forceSelect {
-		var err error
 		identityName, err = authManager.GetDefaultIdentity(forceSelect)
 		if err != nil {
 			// Check if we should fall back to provider-based auth.
@@ -208,7 +226,7 @@ func authenticateIdentity(ctx context.Context, cmd *cobra.Command, authManager a
 		if errors.Is(err, errUtils.ErrUserAborted) {
 			return nil, false, errUtils.ErrUserAborted
 		}
-		return nil, false, fmt.Errorf("%w: identity=%s: %w", errUtils.ErrAuthenticationFailed, identityName, err)
+		return nil, false, errUtils.EnsureAuthenticationFailed(err)
 	}
 
 	return whoami, false, nil
@@ -220,9 +238,10 @@ type providerLister interface {
 }
 
 // isInteractive checks if we're running in an interactive terminal.
-// Interactive mode requires stdin to be a TTY (for user input) and must not be in CI.
+// Interactive mode requires stdin AND stderr to be TTYs (prompts read stdin and draw on stderr)
+// and must not be in CI. It delegates to the shared predicate used by every auth prompt gate.
 func isInteractive() bool {
-	return term.IsTTYSupportForStdin() && !telemetry.IsCI()
+	return interactive.Available()
 }
 
 // isInteractiveFn indirects through isInteractive so tests can force the

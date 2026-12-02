@@ -1,6 +1,8 @@
 package toolchain
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
+	"github.com/cloudposse/atmos/tests/testhelpers/httpmock"
 )
 
 // newTestSpinner creates a spinner model for testing.
@@ -213,9 +217,12 @@ func TestRunInstall_WithValidToolSpec(t *testing.T) {
 	err = RunInstall("terraform@1.11.4", false, false, true, false)
 	assert.NoError(t, err)
 
-	// Verify the tool was added to .tool-versions (it uses DefaultToolVersionsFilePath which is .tool-versions in HOME)
-	actualPath := DefaultToolVersionsFilePath
-	updatedToolVersions, err := LoadToolVersions(actualPath)
+	// Verify the tool was added to .tool-versions. Read back from toolVersionsPath (the
+	// path actually configured above via VersionsFile) -- NOT the bare
+	// DefaultToolVersionsFilePath constant, which is CWD-relative (the package source
+	// directory under `go test`, not this test's isolated tempDir) and can otherwise
+	// silently pick up unrelated content left behind by whatever last wrote there.
+	updatedToolVersions, err := LoadToolVersions(toolVersionsPath)
 	require.NoError(t, err)
 	assert.Contains(t, updatedToolVersions.Tools, "terraform")
 	assert.Contains(t, updatedToolVersions.Tools["terraform"], "1.11.4")
@@ -254,9 +261,10 @@ func TestRunInstall_WithSetAsDefault(t *testing.T) {
 	err = RunInstall("terraform@1.11.4", true, false, true, false)
 	assert.NoError(t, err)
 
-	// Verify the new version is first (default) in .tool-versions (uses DefaultToolVersionsFilePath)
-	actualPath := DefaultToolVersionsFilePath
-	updatedToolVersions, err := LoadToolVersions(actualPath)
+	// Verify the new version is first (default) in .tool-versions. Read back from
+	// toolVersionsPath (see TestRunInstall_WithValidToolSpec for why not
+	// DefaultToolVersionsFilePath).
+	updatedToolVersions, err := LoadToolVersions(toolVersionsPath)
 	require.NoError(t, err)
 	assert.Contains(t, updatedToolVersions.Tools, "terraform")
 	assert.Equal(t, "1.11.4", updatedToolVersions.Tools["terraform"][0])
@@ -325,10 +333,10 @@ func TestRunInstall_WithCanonicalFormat(t *testing.T) {
 	err = RunInstall("hashicorp/terraform@1.11.4", false, false, true, false)
 	assert.NoError(t, err)
 
-	// Verify the tool was added to .tool-versions (uses DefaultToolVersionsFilePath)
-	// Note: The tool may be registered as "terraform" or "hashicorp/terraform" depending on alias resolution
-	actualPath := DefaultToolVersionsFilePath
-	updatedToolVersions, err := LoadToolVersions(actualPath)
+	// Verify the tool was added to .tool-versions. Read back from toolVersionsPath (see
+	// TestRunInstall_WithValidToolSpec for why not DefaultToolVersionsFilePath).
+	// Note: The tool may be registered as "terraform" or "hashicorp/terraform" depending on alias resolution.
+	updatedToolVersions, err := LoadToolVersions(toolVersionsPath)
 	require.NoError(t, err)
 	// Check for either key - the implementation may normalize to the shorter form
 	terraformKey := ""
@@ -341,10 +349,61 @@ func TestRunInstall_WithCanonicalFormat(t *testing.T) {
 	assert.Contains(t, updatedToolVersions.Tools[terraformKey], "1.11.4")
 }
 
+// latestInstallServer serves registry metadata, releases, and an executable without public HTTP calls.
+func latestInstallServer(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/registry.yaml":
+			_, _ = w.Write([]byte("packages:\n  - name: hashicorp/terraform\n"))
+		case "/pkgs/hashicorp/terraform/registry.yaml":
+			_, _ = w.Write([]byte("packages:\n  - name: hashicorp/terraform\n    version_prefix: v\n"))
+		case "/repos/hashicorp/terraform/releases":
+			_, _ = w.Write([]byte(`[{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.12.0-rc1","prerelease":true},{"tag_name":"v1.11.4"}]`))
+		case "/terraform/1.11.4":
+			_, _ = w.Write([]byte("test executable"))
+		default:
+			t.Errorf("unexpected toolchain request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 // TestRunInstall_WithLatestKeyword tests RunInstall with the "latest" version keyword.
 func TestRunInstall_WithLatestKeyword(t *testing.T) {
+	for _, binaryName := range []string{"terraform", "terraform.exe"} {
+		t.Run(binaryName, func(t *testing.T) {
+			testRunInstallWithLatestKeyword(t, binaryName)
+		})
+	}
+}
+
+func testRunInstallWithLatestKeyword(t *testing.T, binaryName string) {
+	t.Helper()
+	setupTestIO(t)
 	tempDir := t.TempDir()
 	t.Setenv("HOME", tempDir)
+	t.Chdir(tempDir)
+
+	mock := httpmock.NewGitHubMockServer(t)
+	mock.Setenv(t)
+	for _, entry := range httpmock.IsolatedCacheEnv(t) {
+		key, value, _ := strings.Cut(entry, "=")
+		t.Setenv(key, value)
+	}
+	mock.RegisterAquaTool(&httpmock.AquaTool{
+		Owner: "hashicorp", Repo: "terraform", VersionPrefix: "v",
+		Asset: binaryName, Format: "raw", BinaryName: binaryName,
+	})
+	// Latest resolution must ignore newer drafts and prereleases.
+	mock.RegisterRelease("hashicorp", "terraform", httpmock.ReleaseSpec{TagName: "v2.0.0", Draft: true})
+	mock.RegisterRelease("hashicorp", "terraform", httpmock.ReleaseSpec{TagName: "v1.12.0-rc1", Prerelease: true})
+	mock.RegisterRelease("hashicorp", "terraform", httpmock.ReleaseSpec{TagName: "v1.11.4"})
+	// Raw release downloads append .exe on Windows, so serve that exact asset name.
+	assetName := installer.EnsureWindowsExeExtension(binaryName)
+	mock.RegisterReleaseAsset("hashicorp", "terraform", "v1.11.4", assetName, []byte("test terraform binary"))
 
 	// Create a .tool-versions file
 	toolVersionsPath := filepath.Join(tempDir, DefaultToolVersionsFilePath)
@@ -368,17 +427,17 @@ func TestRunInstall_WithLatestKeyword(t *testing.T) {
 		SetAtmosConfig(prevConfig)
 	}()
 
-	// Test installing with "latest" version
-	// This should resolve to the actual latest version from the registry
-	err = RunInstall("terraform@latest", false, false, true, false)
-	assert.NoError(t, err)
+	// Resolve latest through the local registry/API and install its release asset.
+	require.NoError(t, RunInstall("terraform@latest", false, false, true, false))
 
-	// Verify a version was added (we can't predict the exact version, but it should be there)
-	actualPath := DefaultToolVersionsFilePath
-	updatedToolVersions, err := LoadToolVersions(actualPath)
+	updatedToolVersions, err := LoadToolVersions(toolVersionsPath)
 	require.NoError(t, err)
-	assert.Contains(t, updatedToolVersions.Tools, "terraform")
-	assert.NotEmpty(t, updatedToolVersions.Tools["terraform"])
+	assert.Equal(t, []string{"latest"}, updatedToolVersions.Tools["terraform"])
+	// GetBinaryPath uses an explicit filename verbatim, including its platform suffix.
+	binaryPath := NewInstaller().GetBinaryPath("hashicorp", "terraform", "1.11.4", assetName)
+	content, err := os.ReadFile(binaryPath)
+	require.NoError(t, err)
+	assert.Equal(t, "test terraform binary", string(content))
 }
 
 // TestRunInstall_Reinstall tests RunInstall with reinstallFlag=true.

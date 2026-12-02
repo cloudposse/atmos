@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/recovery"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -36,7 +37,7 @@ func resolveValidateOptions(flags map[string]any) validateOptions {
 // runValidate validates the rendered objects. Offline structural checks always
 // run; the cluster dry-run only runs when --server is set. All failures are
 // collected and reported together rather than stopping at the first.
-func runValidate(objects []*unstructured.Unstructured, options validateOptions) ([]objectResult, error) {
+func runValidate(ctx context.Context, objects []*unstructured.Unstructured, options validateOptions, runners ...*recovery.Runner) ([]objectResult, error) {
 	defer perf.Track(nil, "kubernetes.runValidate")()
 
 	if err := validateObjectsStructural(objects); err != nil {
@@ -44,7 +45,7 @@ func runValidate(objects []*unstructured.Unstructured, options validateOptions) 
 	}
 
 	if options.Server {
-		return runServerValidate(objects)
+		return runServerValidate(ctx, objects, runners...)
 	}
 
 	ui.Successf("validated %d Kubernetes object(s)", len(objects))
@@ -81,7 +82,13 @@ func structuralErrorsForObject(index int, obj *unstructured.Unstructured) []erro
 			errs = append(errs, fmt.Errorf("%s: %w", ref, errUtils.ErrKubernetesMissingMetadataName))
 		}
 	} else if msgs := apivalidation.IsDNS1123Subdomain(name); len(msgs) > 0 {
-		errs = append(errs, fmt.Errorf("%s: %w: %s", ref, errUtils.ErrKubernetesManifestInvalidName, strings.Join(msgs, "; ")))
+		// Backtick-fenced as a code span: the k8s validation message embeds an
+		// unbroken regex (no spaces to wrap on) containing '[', ']', '(', ')' --
+		// rendered as plain markdown text, the CLI's glamour renderer both
+		// mangles those characters (they collide with link syntax) and hard-wraps
+		// mid-token at terminal width. A code span renders verbatim, monospaced,
+		// and unwrapped.
+		errs = append(errs, fmt.Errorf("%s: %w: `%s`", ref, errUtils.ErrKubernetesManifestInvalidName, strings.Join(msgs, "; ")))
 	}
 
 	if obj.GroupVersionKind().Empty() {
@@ -116,11 +123,23 @@ func isKustomizeConfigObject(obj *unstructured.Unstructured) bool {
 // automatic (apply/deploy auto-gate) and explicit (`atmos kubernetes validate`)
 // structural checks; it does not affect --server, which validates against the
 // live cluster's own API rather than Atmos's offline opinion.
-func resolveComponentValidateEnabled(componentSection map[string]any) bool {
-	if v, ok := componentSection[cfg.ValidateSectionName].(bool); ok {
-		return v
+//
+// A present-but-non-bool value (e.g. a quoted `validate: "false"`) is a
+// fail-closed error rather than a silent ignore: `atmos kubernetes
+// validate/apply/deploy` resolve this section directly and never go through
+// the stricter Atmos manifest JSON Schema check that `atmos validate
+// stacks`/`describe stacks` run, so this is the only gate on this path that
+// catches the mistake.
+func resolveComponentValidateEnabled(componentSection map[string]any) (bool, error) {
+	raw, present := componentSection[cfg.ValidateSectionName]
+	if !present {
+		return true, nil
 	}
-	return true
+	v, ok := raw.(bool)
+	if !ok {
+		return false, fmt.Errorf("%w: got %T", errUtils.ErrKubernetesValidateSectionInvalid, raw)
+	}
+	return v, nil
 }
 
 // objectRef builds a human-readable identifier for an object in validation
@@ -138,15 +157,18 @@ func objectRef(index int, obj *unstructured.Unstructured) string {
 
 // runServerValidate validates the objects against the live cluster using a
 // server-side dry-run apply.
-func runServerValidate(objects []*unstructured.Unstructured) ([]objectResult, error) {
+func runServerValidate(ctx context.Context, objects []*unstructured.Unstructured, runners ...*recovery.Runner) ([]objectResult, error) {
 	client, err := newKubernetesSDKClient()
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
+	if len(runners) > 0 {
+		client.recovery = runners[0]
+	}
 	results, err := client.Validate(ctx, objects)
 	if err != nil {
 		return results, fmt.Errorf("%w: %w", errUtils.ErrKubernetesValidationFailed, err)

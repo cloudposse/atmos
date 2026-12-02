@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/ci/artifact"
@@ -77,6 +78,10 @@ func init() {
 
 	// Add to parent command.
 	PlanfileCmd.AddCommand(uploadCmd)
+	internal.RegisterCommandMetadata(
+		uploadCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/planfile/upload"),
+	)
 }
 
 // parseUploadOptions parses command flags into UploadOptions.
@@ -149,6 +154,16 @@ func runUpload(cmd *cobra.Command, args []string) error {
 			defer lf.Close()
 			files = append(files, planfile.FileEntry{Name: planfile.LockFilename, Data: lf, Size: -1})
 		}
+	}
+
+	// Include the plan record when the component keeps one, so another runner can verify and apply the plan.
+	entry, closer, err := planfile.OpenBinding(planfilePath)
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close()
+		files = append(files, entry)
 	}
 
 	// Resolve SHA: explicit flag > context resolution.
@@ -259,8 +274,7 @@ func resolveUploadPlanfilePath(opts *UploadOptions, atmosConfig *schema.AtmosCon
 		return "", fmt.Errorf("%w: failed to resolve component path: %w", errUtils.ErrPlanfileUploadFailed, err)
 	}
 
-	planfilePath := exec.ConstructTerraformComponentPlanfilePath(atmosConfig, &info)
-	return planfilePath, nil
+	return canonicalPlanfilePath(atmosConfig, &info)
 }
 
 // resolveLockfilePath returns the lock file path from the explicit flag or auto-detected

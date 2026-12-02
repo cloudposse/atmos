@@ -2,6 +2,7 @@
 package ai
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -393,110 +394,6 @@ func TestGetSessionStoragePath(t *testing.T) {
 		assert.True(t, filepath.IsAbs(result) == filepath.IsAbs(basePath),
 			"result should inherit absoluteness from basePath")
 	})
-}
-
-func TestGetPermissionMode(t *testing.T) {
-	tests := []struct {
-		name         string
-		atmosConfig  *schema.AtmosConfiguration
-		expectedMode permission.Mode
-	}{
-		{
-			name: "YOLO mode enabled",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode: true,
-					},
-				},
-			},
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name: "require confirmation explicitly enabled",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						RequireConfirmation: boolPtr(true),
-					},
-				},
-			},
-			expectedMode: permission.ModePrompt,
-		},
-		{
-			name: "default prompt mode (not configured)",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						// RequireConfirmation not set (nil) - defaults to prompt.
-					},
-				},
-			},
-			expectedMode: permission.ModePrompt,
-		},
-		{
-			name: "YOLO takes precedence over confirmation",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            true,
-						RequireConfirmation: boolPtr(true),
-					},
-				},
-			},
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name: "explicitly disabled (opt-out) defaults to allow",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            false,
-						RequireConfirmation: boolPtr(false),
-					},
-				},
-			},
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name: "YOLO mode with nil require confirmation",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            true,
-						RequireConfirmation: nil,
-					},
-				},
-			},
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name: "empty AI settings defaults to prompt",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{},
-			},
-			expectedMode: permission.ModePrompt,
-		},
-		{
-			name: "YOLO false with nil require confirmation defaults to prompt",
-			atmosConfig: &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            false,
-						RequireConfirmation: nil,
-					},
-				},
-			},
-			expectedMode: permission.ModePrompt,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := getPermissionMode(tt.atmosConfig)
-			assert.Equal(t, tt.expectedMode, result)
-		})
-	}
 }
 
 // TestGetSessionStoragePathCrossPlatform tests path handling across different OS.
@@ -905,48 +802,6 @@ func TestChatCmd_FlagUsage(t *testing.T) {
 		require.NotNil(t, flag)
 		assert.NotEmpty(t, flag.Usage)
 		assert.Contains(t, flag.Usage, "session")
-	})
-}
-
-// TestGetPermissionMode_AdditionalCases tests additional permission mode scenarios.
-func TestGetPermissionMode_AdditionalCases(t *testing.T) {
-	t.Run("returns ModePrompt when RequireConfirmation is true", func(t *testing.T) {
-		atmosConfig := &schema.AtmosConfiguration{
-			AI: schema.AISettings{
-				Tools: schema.AIToolSettings{
-					YOLOMode:            false,
-					RequireConfirmation: boolPtr(true),
-				},
-			},
-		}
-		mode := getPermissionMode(atmosConfig)
-		assert.Equal(t, permission.ModePrompt, mode)
-	})
-
-	t.Run("returns ModeAllow when RequireConfirmation is false and YOLOMode is false", func(t *testing.T) {
-		atmosConfig := &schema.AtmosConfiguration{
-			AI: schema.AISettings{
-				Tools: schema.AIToolSettings{
-					YOLOMode:            false,
-					RequireConfirmation: boolPtr(false),
-				},
-			},
-		}
-		mode := getPermissionMode(atmosConfig)
-		assert.Equal(t, permission.ModeAllow, mode)
-	})
-
-	t.Run("YOLO mode takes precedence even when RequireConfirmation is false", func(t *testing.T) {
-		atmosConfig := &schema.AtmosConfiguration{
-			AI: schema.AISettings{
-				Tools: schema.AIToolSettings{
-					YOLOMode:            true,
-					RequireConfirmation: boolPtr(false),
-				},
-			},
-		}
-		mode := getPermissionMode(atmosConfig)
-		assert.Equal(t, permission.ModeYOLO, mode)
 	})
 }
 
@@ -1762,6 +1617,140 @@ func TestChatCmd_RunE_OllamaWithSessions(t *testing.T) {
 	assert.Contains(t, err.Error(), "chat session failed")
 }
 
+// TestChatCmd_RunE_CLIProviderSessionModel verifies the fix for a session created
+// against a CLI provider (claude-code) with no explicit `model` configured: the
+// session's Model field must be populated from the actually-constructed client
+// (client.GetModel(), which claude-code defaults to "claude-code") rather than
+// the independent getModelFromConfig lookup, which would have returned "" here
+// and made the session unexportable/unimportable (see validateCheckpointSession).
+func TestChatCmd_RunE_CLIProviderSessionModel(t *testing.T) {
+	if os.Getenv("CI") != "" {
+		t.Skip("Skipping TUI test in CI environment - tui.RunChat requires interactive terminal")
+	}
+
+	tmpDir := t.TempDir()
+	stacksDir := filepath.Join(tmpDir, "stacks")
+	componentsDir := filepath.Join(tmpDir, "components", "terraform")
+	sessionsDir := filepath.Join(tmpDir, ".atmos", "sessions")
+	require.NoError(t, os.MkdirAll(stacksDir, 0o755))
+	require.NoError(t, os.MkdirAll(componentsDir, 0o755))
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "test.yaml"), []byte("vars:\n  stage: test\n"), 0o644))
+
+	basePath := filepath.ToSlash(tmpDir)
+	// binary points at a path that need not exist: claude-code's NewClient only
+	// resolves via exec.LookPath when providerConfig.Binary is empty, and no
+	// `model:` is set so the provider's own default ("claude-code") is what
+	// must end up on the session, not an empty string.
+	atmosYaml := `
+base_path: "` + basePath + `"
+stacks:
+  base_path: stacks
+  included_paths:
+    - "*.yaml"
+  name_pattern: "{stage}"
+components:
+  terraform:
+    base_path: components/terraform
+ai:
+  enabled: true
+  default_provider: claude-code
+  providers:
+    claude-code:
+      binary: "/usr/bin/true"
+  sessions:
+    enabled: true
+    path: ".atmos/sessions"
+    max_sessions: 100
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "atmos.yaml"), []byte(atmosYaml), 0o644))
+
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
+	t.Setenv("ATMOS_BASE_PATH", tmpDir)
+
+	require.NoError(t, chatCmd.Flags().Set("session", "cli-provider-session"))
+
+	err := chatCmd.RunE(chatCmd, []string{})
+	// Fails at tui.RunChat (no terminal), but session creation happens first.
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "chat session failed")
+
+	manager, cleanup, mgrErr := initSessionManager()
+	require.NoError(t, mgrErr)
+	defer cleanup()
+
+	sess, getErr := manager.GetSessionByName(context.Background(), "cli-provider-session")
+	require.NoError(t, getErr)
+	assert.Equal(t, "claude-code", sess.Model, "session Model must come from client.GetModel(), not the blank provider-config lookup")
+}
+
+// TestChatCmd_RunE_CLIProviderAnonymousSessionModel is a regression test: the
+// anonymous-session branch (no --session given) must resolve Model the same
+// way the named-session branch does. Before this fix, the anonymous branch
+// still called getModelFromConfig (a raw config lookup with no default
+// fallback) instead of client.GetModel(), so a zero-config claude-code chat
+// with no --session got a blank Model on its session record -- breaking
+// re-import, which requires a non-empty Model (see
+// warnIfCheckpointMayNotReimport in pkg/ai/session/export.go).
+func TestChatCmd_RunE_CLIProviderAnonymousSessionModel(t *testing.T) {
+	if os.Getenv("CI") != "" {
+		t.Skip("Skipping TUI test in CI environment - tui.RunChat requires interactive terminal")
+	}
+
+	tmpDir := t.TempDir()
+	stacksDir := filepath.Join(tmpDir, "stacks")
+	componentsDir := filepath.Join(tmpDir, "components", "terraform")
+	sessionsDir := filepath.Join(tmpDir, ".atmos", "sessions")
+	require.NoError(t, os.MkdirAll(stacksDir, 0o755))
+	require.NoError(t, os.MkdirAll(componentsDir, 0o755))
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "test.yaml"), []byte("vars:\n  stage: test\n"), 0o644))
+
+	basePath := filepath.ToSlash(tmpDir)
+	atmosYaml := `
+base_path: "` + basePath + `"
+stacks:
+  base_path: stacks
+  included_paths:
+    - "*.yaml"
+  name_pattern: "{stage}"
+components:
+  terraform:
+    base_path: components/terraform
+ai:
+  enabled: true
+  default_provider: claude-code
+  providers:
+    claude-code:
+      binary: "/usr/bin/true"
+  sessions:
+    enabled: true
+    path: ".atmos/sessions"
+    max_sessions: 100
+`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "atmos.yaml"), []byte(atmosYaml), 0o644))
+
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
+	t.Setenv("ATMOS_BASE_PATH", tmpDir)
+
+	require.NoError(t, chatCmd.Flags().Set("session", ""))
+
+	err := chatCmd.RunE(chatCmd, []string{})
+	// Fails at tui.RunChat (no terminal), but session creation happens first.
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "chat session failed")
+
+	manager, cleanup, mgrErr := initSessionManager()
+	require.NoError(t, mgrErr)
+	defer cleanup()
+
+	sessions, listErr := manager.ListSessions(context.Background())
+	require.NoError(t, listErr)
+	require.Len(t, sessions, 1, "exactly one anonymous session must have been created")
+	assert.Equal(t, "claude-code", sessions[0].Model,
+		"anonymous session Model must come from client.GetModel(), not the blank provider-config lookup")
+}
+
 // TestChatCmd_RunE_OllamaWithTools tests tools initialization with ollama provider.
 func TestChatCmd_RunE_OllamaWithTools(t *testing.T) {
 	if os.Getenv("CI") != "" {
@@ -2062,34 +2051,6 @@ func TestGetSessionStoragePath_EmptyPath(t *testing.T) {
 	assert.Contains(t, result, "sessions.db")
 	// Should be based on basePath.
 	assert.True(t, strings.HasPrefix(result, basePath))
-}
-
-// TestGetPermissionMode_RequireConfirmationTrue tests when RequireConfirmation is explicitly true.
-func TestGetPermissionMode_RequireConfirmationTrue(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            false,
-				RequireConfirmation: boolPtr(true),
-			},
-		},
-	}
-	result := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModePrompt, result)
-}
-
-// TestGetPermissionMode_RequireConfirmationFalse tests when RequireConfirmation is explicitly false.
-func TestGetPermissionMode_RequireConfirmationFalse(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            false,
-				RequireConfirmation: boolPtr(false),
-			},
-		},
-	}
-	result := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, result)
 }
 
 // TestChatCmd_RunE_OllamaWithInstructionsSuccess tests instructions load success path.

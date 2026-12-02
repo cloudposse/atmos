@@ -30,12 +30,14 @@ import (
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
 	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/store/sopsauth"
+	"github.com/cloudposse/atmos/pkg/templatefuncs"
 )
 
 // init self-registers the SOPS track (track 2) so backend selection is a registry
 // lookup rather than a central switch. New already matches providers.Constructor.
 func init() {
 	providers.Register(providers.TrackSops, New)
+	providers.RegisterLocations(providers.TrackSops, possibleLocations)
 }
 
 const (
@@ -220,7 +222,7 @@ func (p *sopsProvider) resolveFile(coord providers.Coordinate) (string, error) {
 		return p.derivePath(coord), nil
 	}
 
-	tmpl, err := template.New("sops-file").Funcs(sprig.FuncMap()).Option("missingkey=error").Parse(p.file)
+	tmpl, err := template.New("sops-file").Funcs(sprig.FuncMap()).Funcs(templatefuncs.FuncMap()).Option("missingkey=error").Parse(p.file)
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid `spec.file` template %q: %w", ErrSopsFilePathTemplate, p.file, err)
 	}
@@ -514,7 +516,8 @@ func (p *sopsProvider) keyGroups(file string) ([]sops.KeyGroup, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSopsRecipients, err)
 	}
-	confPath, err := sopsconfig.FindConfigFile(filepath.Dir(abs))
+	// SOPS discovery uses path.Dir (slash paths); rule matching uses native filepath paths.
+	confPath, err := sopsconfig.FindConfigFile(filepath.ToSlash(abs))
 	if err != nil {
 		return nil, fmt.Errorf("%w: no `spec.age_recipients` and no .sops.yaml found for %q: %w", ErrSopsRecipients, file, err)
 	}

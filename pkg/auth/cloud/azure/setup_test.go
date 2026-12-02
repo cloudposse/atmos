@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -414,8 +415,6 @@ func TestSetEnvironmentVariables(t *testing.T) {
 			expectedContains: map[string]string{
 				"AZURE_SUBSCRIPTION_ID": "sub-456",
 				"ARM_SUBSCRIPTION_ID":   "sub-456",
-				"AZURE_TENANT_ID":       "tenant-123",
-				"ARM_TENANT_ID":         "tenant-123",
 				"AZURE_LOCATION":        "eastus",
 				"ARM_LOCATION":          "eastus",
 				"ARM_USE_CLI":           "true",
@@ -1340,12 +1339,13 @@ func TestSetEnvironmentVariables_OIDC(t *testing.T) {
 			expectedContains: map[string]string{
 				"AZURE_SUBSCRIPTION_ID": "sub-456",
 				"ARM_SUBSCRIPTION_ID":   "sub-456",
-				"AZURE_TENANT_ID":       "tenant-123",
-				"ARM_TENANT_ID":         "tenant-123",
 				"ARM_USE_CLI":           "true",
 			},
 			expectedMissing: []string{
 				"ARM_USE_OIDC", // Should NOT be set when using CLI auth.
+				// CLI auth must NOT export the tenant (conflicts with the azurerm backend's CLI credential).
+				"AZURE_TENANT_ID",
+				"ARM_TENANT_ID",
 			},
 		},
 	}
@@ -1447,7 +1447,7 @@ func TestUpdateMSALCacheFromCreds_SovereignCloud(t *testing.T) {
 		KeyVaultExpiration: now.Add(3 * time.Hour).Format(time.RFC3339),
 	}
 
-	updateMSALCacheFromCreds(tmpDir, azureCreds, "user-oid-gov", "gov-tenant", cloudEnv)
+	updateMSALCacheFromCreds(&msalCredsContext{Home: tmpDir, UserOID: "user-oid-gov", TenantID: "gov-tenant"}, azureCreds, cloudEnv)
 
 	// Verify MSAL cache was created with sovereign cloud scopes.
 	msalCachePath := filepath.Join(tmpDir, ".azure", "msal_token_cache.json")
@@ -1469,8 +1469,11 @@ func TestUpdateMSALCacheFromCreds_SovereignCloud(t *testing.T) {
 			continue
 		}
 		target, _ := tokenEntry["target"].(string)
-		if target == cloudEnv.ManagementScope {
+		if strings.Contains(target, cloudEnv.ManagementScope) {
 			foundGovScope = true
+			// The target now also carries the legacy ARM audience forms for
+			// az/azidentity cache-lookup coverage.
+			assert.Contains(t, target, "https://management.core.usgovcloudapi.net/.default")
 			// Verify the environment/realm uses the government login endpoint.
 			realm, _ := tokenEntry["realm"].(string)
 			assert.Equal(t, "gov-tenant", realm)
@@ -1539,7 +1542,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 
 	t.Run("non-Azure credentials returns nil", func(t *testing.T) {
 		// Pass a non-Azure credential type.
-		err := UpdateAzureCLIFiles(nil, "tenant", "sub", "")
+		err := UpdateAzureCLIFiles(nil, "tenant", "sub", "", "")
 		assert.NoError(t, err)
 	})
 
@@ -1547,7 +1550,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 		creds := &types.AzureCredentials{
 			AccessToken: "not-a-jwt",
 		}
-		err := UpdateAzureCLIFiles(creds, "tenant", "sub", "")
+		err := UpdateAzureCLIFiles(creds, "tenant", "sub", "", "")
 		assert.NoError(t, err, "Invalid token should return nil (non-fatal)")
 	})
 
@@ -1565,7 +1568,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 			SubscriptionID: "sub-def",
 		}
 
-		err := UpdateAzureCLIFiles(creds, "tenant-abc", "sub-def", "")
+		err := UpdateAzureCLIFiles(creds, "tenant-abc", "sub-def", "", "")
 		assert.NoError(t, err)
 
 		// Verify files were created in the isolated temp home directory.
@@ -1591,7 +1594,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 			SubscriptionID: "gov-sub",
 		}
 
-		err := UpdateAzureCLIFiles(creds, "gov-tenant", "gov-sub", "usgovernment")
+		err := UpdateAzureCLIFiles(creds, "gov-tenant", "gov-sub", "usgovernment", "")
 		assert.NoError(t, err)
 	})
 
@@ -1612,7 +1615,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 			FederatedToken:     "federated-token-value",
 		}
 
-		err := UpdateAzureCLIFiles(creds, "sp-tenant", "sp-sub", "")
+		err := UpdateAzureCLIFiles(creds, "sp-tenant", "sp-sub", "", "")
 		assert.NoError(t, err)
 	})
 
@@ -1638,7 +1641,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 			AuthMethod:     types.AzureAuthMethodCLI,
 		}
 
-		err := UpdateAzureCLIFiles(creds, "cli-tenant", "cli-sub", "")
+		err := UpdateAzureCLIFiles(creds, "cli-tenant", "cli-sub", "", "")
 		assert.NoError(t, err)
 
 		_, msalErr := os.Stat(filepath.Join(subHome, ".azure", "msal_token_cache.json"))
@@ -1669,7 +1672,7 @@ func TestUpdateAzureCLIFiles(t *testing.T) {
 			HomeAccountID:  "home-oid.home-tenant",
 		}
 
-		err := UpdateAzureCLIFiles(creds, "target-tenant", "target-sub", "")
+		err := UpdateAzureCLIFiles(creds, "target-tenant", "target-sub", "", "")
 		assert.NoError(t, err)
 
 		data, readErr := os.ReadFile(filepath.Join(subHome, ".azure", "msal_token_cache.json"))
@@ -1699,8 +1702,7 @@ func TestLoadMSALCache_ParseFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(msalCachePath, []byte("{not valid json"), 0o600))
 
 	_, err := loadMSALCache(msalCachePath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to parse MSAL cache")
+	require.ErrorIs(t, err, errUtils.ErrAzureCLIMSALCacheUnparseable)
 }
 
 // TestUpdateMSALCache_LoadFailurePropagates verifies that updateMSALCache
@@ -1718,41 +1720,7 @@ func TestUpdateMSALCache_LoadFailurePropagates(t *testing.T) {
 		UserOID:  "user-oid-123",
 		TenantID: "tenant-123",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to parse MSAL cache")
-}
-
-// TestWriteMSALCacheToFile_MkdirAllFailure verifies that a MkdirAll failure
-// (the ".azure" path segment already exists as a regular file, not a
-// directory) is surfaced instead of panicking or being swallowed.
-func TestWriteMSALCacheToFile_MkdirAllFailure(t *testing.T) {
-	tmpDir := t.TempDir()
-	azureDir := filepath.Join(tmpDir, ".azure")
-	require.NoError(t, os.WriteFile(azureDir, []byte("not a directory"), 0o600))
-
-	err := writeMSALCacheToFile(filepath.Join(azureDir, "msal_token_cache.json"), []byte("{}"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create .azure directory")
-}
-
-// TestWriteMSALCacheToFile_WriteFailure verifies the os.WriteFile failure
-// branch inside the lock closure (distinct from a lock-acquisition failure):
-// the sibling ".lock" file is pre-created so locking succeeds, then the
-// directory is made read-only so the actual cache write fails.
-func TestWriteMSALCacheToFile_WriteFailure(t *testing.T) {
-	skipIfCannotDenyDirWrite(t)
-
-	tmpDir := t.TempDir()
-	azureDir := filepath.Join(tmpDir, ".azure")
-	require.NoError(t, os.MkdirAll(azureDir, 0o700))
-	msalCachePath := filepath.Join(azureDir, "msal_token_cache.json")
-	require.NoError(t, os.WriteFile(msalCachePath+".lock", nil, 0o600))
-	require.NoError(t, os.Chmod(azureDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(azureDir, 0o700) })
-
-	err := writeMSALCacheToFile(msalCachePath, []byte("{}"))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to write MSAL cache")
+	require.ErrorIs(t, err, errUtils.ErrAzureCLIMSALCacheUnparseable)
 }
 
 // TestUpdateMSALCacheFromCreds_WriteFailureIsNonFatal verifies the failure
@@ -1767,6 +1735,7 @@ func TestUpdateMSALCacheFromCreds_WriteFailureIsNonFatal(t *testing.T) {
 	azureDir := filepath.Join(tmpDir, ".azure")
 	require.NoError(t, os.MkdirAll(azureDir, 0o700))
 	msalCachePath := filepath.Join(azureDir, "msal_token_cache.json")
+	require.NoError(t, os.WriteFile(AzureCLIMSALCacheLockPath(msalCachePath), nil, 0o600))
 	require.NoError(t, os.WriteFile(msalCachePath+".lock", nil, 0o600))
 	require.NoError(t, os.Chmod(azureDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(azureDir, 0o700) })
@@ -1780,7 +1749,7 @@ func TestUpdateMSALCacheFromCreds_WriteFailureIsNonFatal(t *testing.T) {
 	cloudEnv := GetCloudEnvironment("")
 
 	require.NotPanics(t, func() {
-		updateMSALCacheFromCreds(tmpDir, azureCreds, "user-oid-123", "tenant-123", cloudEnv)
+		updateMSALCacheFromCreds(&msalCredsContext{Home: tmpDir, UserOID: "user-oid-123", TenantID: "tenant-123"}, azureCreds, cloudEnv)
 	})
 
 	_, err := os.ReadFile(msalCachePath)
@@ -1915,6 +1884,7 @@ func TestUpdateAzureCLIFiles_ProfileWriteFailureIsNonFatal(t *testing.T) {
 	// The MSAL cache lock also needs to be pre-created so that step succeeds
 	// and only the azureProfile.json write fails.
 	msalCachePath := filepath.Join(azureDir, "msal_token_cache.json")
+	require.NoError(t, os.WriteFile(AzureCLIMSALCacheLockPath(msalCachePath), nil, 0o600))
 	require.NoError(t, os.WriteFile(msalCachePath+".lock", nil, 0o600))
 	require.NoError(t, os.Chmod(azureDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(azureDir, 0o700) })
@@ -1926,7 +1896,7 @@ func TestUpdateAzureCLIFiles_ProfileWriteFailureIsNonFatal(t *testing.T) {
 		Expiration:  now.Add(1 * time.Hour).Format(time.RFC3339),
 	}
 
-	err := UpdateAzureCLIFiles(creds, "tenant-abc", "sub-def", "")
+	err := UpdateAzureCLIFiles(creds, "tenant-abc", "sub-def", "", "")
 	require.NoError(t, err, "profile write failure must be non-fatal")
 
 	_, statErr := os.Stat(profilePath)
@@ -1965,7 +1935,7 @@ func TestUpdateAzureCLIFiles_ServicePrincipalEntriesWriteFailureIsNonFatal(t *te
 		FederatedToken:     "federated-token-value",
 	}
 
-	err := UpdateAzureCLIFiles(creds, "sp-tenant", "sp-sub", "")
+	err := UpdateAzureCLIFiles(creds, "sp-tenant", "sp-sub", "", "")
 	require.NoError(t, err, "service principal entries write failure must be non-fatal")
 
 	_, statErr := os.Stat(entriesPath)

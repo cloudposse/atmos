@@ -7,7 +7,6 @@ slug: /ci/planfile-storage
 ---
 import Intro from '@site/src/components/Intro'
 import File from '@site/src/components/File'
-import Experimental from '@site/src/components/Experimental'
 import ActionCard from '@site/src/components/ActionCard'
 import PrimaryCTA from '@site/src/components/PrimaryCTA'
 
@@ -15,8 +14,6 @@ import PrimaryCTA from '@site/src/components/PrimaryCTA'
 Planfile storage enables the plan-then-deploy workflow in CI. When configured, `atmos terraform plan`
 uploads planfiles to storage, and `atmos terraform deploy` downloads and verifies them before applying.
 </Intro>
-
-<Experimental />
 
 ## Configuration
 
@@ -28,7 +25,7 @@ components:
       # Drift verification on `deploy`: fail (default under CI) | warn | off
       verify: fail
 
-      # Stores are tried in priority order
+      # Select the first available store in priority order
       priority:
         - "github"
         - "s3"
@@ -43,6 +40,9 @@ components:
 
         s3:
           type: aws/s3
+          # Optional: authenticate the store with a specific Atmos Auth identity,
+          # independent of the component's identity (see Store Identity below).
+          identity: aws-backend
           options:
             bucket: "my-terraform-planfiles"
             prefix: "atmos/"
@@ -55,6 +55,17 @@ components:
 ```
 </File>
 
+An explicit `default` store takes precedence over `priority`. Otherwise, the first
+available configured name in `priority` is selected; names absent from `stores` are skipped.
+GitHub artifacts require a token. For plan uploads, priority selection also requires
+`ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`; downloads from completed runs
+can use the GitHub API token alone. S3 uses the AWS credential chain or the selected
+Atmos identity. These availability checks do not verify remote bucket permissions.
+An unknown explicit default, an exhausted priority list, or a selected store that
+cannot be initialized produces an error. Atmos does not silently redirect planfiles
+to a different backend after selection. Environment-based detection is used only
+when neither `default` nor `priority` is configured.
+
 ## Storage Backends
 
 | Backend | Type | Best For |
@@ -62,6 +73,56 @@ components:
 | **GitHub Artifacts** | `github/artifacts` | GitHub Actions workflows (recommended) |
 | **S3** | `aws/s3` | AWS-native environments, cross-provider workflows |
 | **Local** | `local/dir` | Testing and development |
+
+## Store Identity
+
+By default, a planfile store authenticates with the component's active identity - the same one
+`atmos terraform plan` used for the Terraform run. That works when the component and the store live in
+the same cloud, but it breaks in a multi-cloud setup: a component that authenticates with, say, an
+`azure/subscription` identity cannot produce AWS credentials for an `aws/s3` planfile bucket, so the
+upload fails to resolve an AWS auth context.
+
+Set `identity` on a store to authenticate it with a specific [Atmos Auth identity](/cli/configuration/auth)
+(from `auth.identities`), independent of the component's identity:
+
+<File title="atmos.yaml">
+```yaml
+auth:
+  identities:
+    # Non-AWS identity the component authenticates with.
+    azure-plan:
+      kind: azure/subscription
+      default: true
+      # ...
+
+    # AWS-capable identity the planfile store uses.
+    aws-backend:
+      kind: aws/assume-role   # or ambient, aws/permission-set, etc.
+      # ...
+
+components:
+  terraform:
+    planfiles:
+      default: "s3"
+      stores:
+        s3:
+          type: aws/s3
+          identity: aws-backend    # store authenticates with aws-backend
+          options:
+            bucket: "my-terraform-planfiles"
+            region: "us-east-1"
+```
+</File>
+
+The component keeps using its own identity (`azure-plan`) for Terraform operations, while the S3 planfile
+store uses `aws-backend` for storage. When `identity` is omitted, the store inherits the component's
+identity (the prior behavior), so existing single-cloud setups are unchanged.
+
+The `identity` must be able to authenticate the chosen backend: an `aws/s3` store needs an AWS-capable
+identity. It is not limited to `ambient`, though - any AWS-capable identity kind or chain
+(`aws/assume-role`, `aws/permission-set`, …) is resolved through the same Atmos Auth chain as the component,
+not just passed through from the runner environment. This mirrors the
+[`stores.*.identity`](/cli/configuration/stores) field already supported by general Atmos stores.
 
 :::tip
 If `components.terraform.planfiles` is not configured, planfile storage operations are silently
@@ -157,6 +218,59 @@ guaranteeing no material drift. This avoids the brittleness of a saved plan — 
 state moves, and whose base credentials come from the apply environment, not the plan (so a plan built
 on a PR can fail to apply on merge). (To replay the stored binary directly, use `--from-plan` /
 `--planfile`.) Verification runs on `deploy` only — `apply` stays a thin wrapper.
+
+### Deploying across pull requests and merge queues {#deploying-after-a-pull-request-merges}
+
+Stored plans are keyed by the commit that was checked out when they were created, using the fixed
+layout `<stack>/<component>/<sha>.tfplan.tar`. That commit may be a PR
+head, a synthetic PR merge commit, or a merge-queue commit. A subsequent deploy can check out a
+different SHA even when the source files are identical. This applies to ordinary GitHub Actions
+workflows as well as workflows dispatched by Atmos Pro.
+
+On GitHub Actions, `deploy` resolves the stored plan in this order:
+
+1. **The deploy's exact commit.** An existing plan for that SHA always wins, without additional
+   source or PR lookups.
+2. **The same Git source tree.** Automatic plan uploads also publish a small, repository-scoped
+   reference to the original plan, keyed by the source tree. This lets a plan created on a synthetic
+   PR or queue commit be found after squash, merge, or rebase when the landed commit has identical
+   source contents. The original artifact must still exist; deleting or expiring it invalidates the
+   reference. These references are not additional plans in `atmos terraform planfile list`.
+3. **The associated PR revision.** For a post-merge deploy, Atmos resolves the PR whose
+   `merge_commit_sha` equals the checked-out SHA. For a `merge_group` run, it resolves the PR head
+   only when GitHub's active queue entry still identifies that exact queue commit. For a PR event,
+   it uses the head SHA from the event snapshot only when the checkout matches that head or the
+   event's synthetic merge commit. It does not use an arbitrary PR's latest head.
+
+Only an artifact-not-found result permits trying another source. Permission errors, corrupt
+artifacts, and other storage failures do not select another plan. Ambiguous post-merge PR matches
+are rejected. Lookup failures are logged and the existing missing-plan policy applies.
+
+Whichever source is selected, deploy generates a fresh plan for its own checkout and compares it
+with the stored plan using the configured plan-diff policy. In `fail` mode, differences block apply;
+`warn`, `off`, and `required` keep their documented behavior. Plan equivalence does not replace any
+workflow approval or deployment authorization requirements.
+
+#### Merge queues with multiple pull requests
+
+A queue commit can contain several PRs. An individual PR plan is usable only if it matches the fresh
+plan for that stack/component in the combined checkout. If several PRs change the same component and
+the combined plan differs, generate and review a plan on the queue commit. Atmos does not combine
+individual planfiles or try different plans until one passes verification.
+
+Rebuilt or removed queue entries cannot supply a newer PR-head plan to an old queue checkout.
+Source-tree references are published by automatic uploads with this version of Atmos; older plans
+remain available through their original commit keys and PR-head fallback. Other CI providers retain
+their existing behavior unless they implement source resolution. Storage-disabled workflows do not
+perform these lookups.
+
+The GitHub token needs read access to source commits and pull requests:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: read
+```
 
 :::note GitHub Actions runtime token
 With the `github/artifacts` store, the automatic download (like the upload) talks to the GitHub

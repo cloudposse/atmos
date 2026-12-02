@@ -114,7 +114,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Cache system prompt (Anthropic only)"
+          "description": "Cache system prompt (Anthropic and Bedrock)"
         },
         "cache_project_instructions": {
           "anyOf": [
@@ -128,7 +128,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Cache ATMOS.md content (Anthropic only)"
+          "description": "Cache ATMOS.md content (Anthropic and Bedrock)"
         }
       },
       "type": "object",
@@ -342,7 +342,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "API key for the provider, typically supplied with the !env YAML function."
         },
         "max_tokens": {
           "anyOf": [
@@ -786,6 +787,160 @@
     },
     "AISkillConfig": {
       "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subpath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plugins": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "include": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "clients": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "display_name": {
           "anyOf": [
             {
@@ -904,10 +1059,16 @@
           ],
           "description": "Enabled gates whether atmos ai chat/ask/exec initialize the tool subsystem at all.\nIt does NOT gate the MCP server (`atmos mcp start`) — mcp.enabled is that command's\nown, sufficient opt-in, and tools are always registered for MCP regardless of this flag."
         },
-        "require_confirmation": {
+        "mode": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "string",
+              "enum": [
+                "",
+                "require_confirmation",
+                "allow",
+                "yolo"
+              ]
             },
             {
               "type": "null"
@@ -915,7 +1076,24 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Mode selects how tool execution is approved: `require_confirmation` (default) prompts\nfor tools that need approval, `allow` never prompts but still honors `blocked`, and\n`yolo` bypasses every check including `blocked`. When set, it takes precedence over the\ndeprecated `require_confirmation` and `yolo_mode` settings."
+        },
+        "require_confirmation": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "deprecated": true,
+              "x-atmos-replacement": "ai.tools.mode"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Deprecated: use `mode` instead (`mode: allow` replaces `require_confirmation: false`).\nIgnored when `mode` is set."
         },
         "allowed": {
           "anyOf": [
@@ -1001,7 +1179,9 @@
         "yolo_mode": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "boolean",
+              "deprecated": true,
+              "x-atmos-replacement": "ai.tools.mode"
             },
             {
               "type": "null"
@@ -1009,7 +1189,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Deprecated: use `mode: yolo` instead. Ignored when `mode` is set."
         }
       },
       "type": "object",
@@ -1400,6 +1581,443 @@
       "type": "object",
       "description": "Ansible defines configuration for Ansible components."
     },
+    "ArtifactConfig": {
+      "properties": {
+        "repositories": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ArtifactRepositoryConfig"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Repositories maps a repository alias to its definition. The alias is case-sensitive and is\nwhat `--repository` and the artifact step `repository` field select."
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactVerificationConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Verification is the global signature verification policy. Repository policies can add\nrequirements but never weaken it."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactConfig is the `artifacts` section of atmos.yaml. It holds the single list of artifact\nrepositories (destinations that are also discovery sources) and the optional global signature\nverification policy."
+    },
+    "ArtifactLockingConfig": {
+      "properties": {
+        "required_scope": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "",
+                "host",
+                "repository"
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "RequiredScope is the minimum lock guarantee mutations need: host (the default) or repository."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Repository delegates locking to another configured repository that advertises repository scope.\nThe delegate keeps its own identity and storage root. Cycles are rejected."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactLockingConfig configures mutation coordination for a repository."
+    },
+    "ArtifactMetadataDefaults": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Description is the default artifact description."
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Labels are default exact key/value labels for newly published artifact versions."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactMetadataDefaults is the default description and labels of newly published artifacts.\nLabels belong to each published artifact version, not to the repository itself."
+    },
+    "ArtifactRepositoryConfig": {
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kind selects the backend: local/dir, local/archive, aws/s3, oci/registry, or oci/layout."
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identity names an Atmos auth identity used for this repository. Credentials never belong in\noptions. The identity is resolved lazily, only when an operation needs credentials."
+        },
+        "options": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Options are backend-specific settings, for example `path` for local kinds, `bucket`, `prefix`,\n`region`, `tags`, and `key_pattern` for aws/s3, or `registry` and `prefix` for oci/registry.\nThe `key_pattern` template is never expanded while the configuration is loaded."
+        },
+        "packaging": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "",
+                "none",
+                "tar",
+                "tgz",
+                "zip"
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Packaging selects how file payloads are stored: none, tar, tgz, or zip. The supported values\nand the default depend on the repository kind."
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-7][0-7][0-7][0-7]?$"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Permissions is the quoted octal mode of the resulting local archive file, for example \"0600\".\nIt is accepted only for local/archive repositories and must be a quoted string."
+        },
+        "catalog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Catalog is the optional OCI catalog URI of this repository, for example\noci://ghcr.io/acme/atmos/catalog:stable. It is valid only for oci/registry repositories and\nmust name the repository's own registry host."
+        },
+        "defaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRepositoryDefaults"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Defaults supplies defaults for newly published artifacts."
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactVerificationConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Verification is this repository's signature verification policy. It is combined with the\nglobal policy: both must be satisfied."
+        },
+        "locking": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactLockingConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Locking configures mutation coordination for this repository."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactRepositoryConfig defines one artifact repository: a collection root that holds many named\nartifacts of possibly different kinds."
+    },
+    "ArtifactRepositoryDefaults": {
+      "properties": {
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactMetadataDefaults"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Metadata supplies default artifact metadata. Explicit publication metadata overrides matching keys."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactRepositoryDefaults holds defaults applied to artifacts newly published to a repository."
+    },
+    "ArtifactStepMetadata": {
+      "properties": {
+        "labels": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Labels are the exact key/value labels attached to the published artifact version."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactStepMetadata is the `metadata:` block of an artifact publish step. Only labels are\naccepted: they are the explicit user metadata that participates in the publication's intent."
+    },
+    "ArtifactTrustedIdentity": {
+      "properties": {
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identity is the expected certificate identity, for example a workflow URL or an email address."
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Issuer is the expected OIDC issuer URL, for example https://token.actions.githubusercontent.com."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactTrustedIdentity is a trusted signer certificate identity and the OIDC issuer that vouches for it."
+    },
+    "ArtifactVerificationConfig": {
+      "properties": {
+        "require_signature": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "RequireSignature makes a missing or invalid signature a failure. Unset means false for new\ngeneral artifacts. A repository cannot set it to false when the global policy requires it."
+        },
+        "trusted_identities": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ArtifactTrustedIdentity"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "TrustedIdentities are certificate identity and OIDC issuer pairs. Any one of them satisfies\nthis policy level's trust set."
+        },
+        "trusted_keys": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "TrustedKeys are operator-managed public-key file paths. Relative paths resolve against the\nconfiguration file that declared them."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactVerificationConfig is a signature verification policy, allowed globally under\n`artifacts.verification` and per repository."
+    },
+    "Artifacts": {
+      "properties": {
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Paths lists glob patterns for this step's expected output files. Named Paths, not Files,\nsince artifacts aren't always known file-by-file (e.g. a directory glob)."
+        }
+      },
+      "type": "object",
+      "description": "Artifacts declares a step's expected output files -- a sibling of Inputs, not nested inside\nit (sources are inputs; artifacts are outputs, and the two must not be conflated under one\ncontainer). A missing Artifacts path always forces checksum.changed/timestamp.changed to true,\nregardless of Inputs.Sources. Exposed to `when:` as the resolved match list (`artifacts`)."
+    },
     "Atlantis": {
       "properties": {
         "path": {
@@ -1729,6 +2347,19 @@
     },
     "AtmosSettings": {
       "properties": {
+        "functions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FunctionSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
         "list_merge_strategy": {
           "anyOf": [
             {
@@ -1774,7 +2405,7 @@
               "type": "null"
             }
           ],
-          "description": "Experimental controls how experimental features are handled.\nValues: \"silence\" (no output), \"disable\" (disabled), \"warn\" (default), \"error\" (exit)."
+          "description": "Experimental controls how experimental features are handled.\nValues: \"silence\" (no output), \"disable\" (disabled), \"warn\", \"warn-daily\" (default, once per feature every 24 hours), \"error\" (exit)."
         },
         "docs": {
           "anyOf": [
@@ -1975,6 +2606,20 @@
             }
           ],
           "description": "Provision contains global defaults for provisioning."
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MetricsSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Metrics controls local command-execution resource-usage display."
         }
       },
       "type": "object"
@@ -2149,6 +2794,217 @@
       },
       "type": "object",
       "description": "AuthConsoleConfig defines global console behavior settings under auth.console."
+    },
+    "AwsCloudFormation": {
+      "properties": {
+        "base_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "template": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Template is the path to the CloudFormation template, relative to the component's base path."
+        },
+        "stack_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "StackName is the explicit CloudFormation stack name (no legacy name-pattern interpolation)."
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Parameters are CloudFormation template parameters, normalized at the API boundary\n(scalars stringified, lists comma-joined for List\u003cType\u003e/CommaDelimitedList)."
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Capabilities are the acknowledged IAM capabilities (e.g. CAPABILITY_IAM, CAPABILITY_NAMED_IAM)."
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Tags are applied to the CloudFormation stack."
+        },
+        "stack_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StackPolicy"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "StackPolicy protects specific resources from update during UpdateStack."
+        },
+        "role_arn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "RoleArn is the IAM role CloudFormation assumes to deploy the stack."
+        },
+        "notification_arns": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "NotificationArns are SNS topic ARNs CloudFormation publishes stack events to."
+        },
+        "disable_rollback": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "DisableRollback prevents automatic rollback on stack creation failure."
+        },
+        "termination_protection": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "TerminationProtection prevents the stack from being deleted; must be explicitly disabled before delete."
+        },
+        "timeout_in_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "TimeoutInMinutes bounds how long stack creation may run before CloudFormation rolls back."
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Source holds global source configuration defaults for JIT-vendored components."
+        }
+      },
+      "type": "object",
+      "description": "AwsCloudFormation defines configuration for native aws/cloudformation components.\nCloudFormation components deploy a stack-scoped CloudFormation stack directly through the\nAWS SDK for Go v2, with no external binary/toolchain dependency."
     },
     "CIAnnotationsConfig": {
       "properties": {
@@ -2417,20 +3273,10 @@
             }
           ],
           "description": "create, update, upsert"
-        },
-        "template": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "type": "object",
-      "description": "CICommentsConfig configures PR/MR comment integration.\nGitHub: PR comments, GitLab: MR notes.\n\nEnabled is *bool so callers can distinguish \"unset\" (nil, default applies)\nfrom explicit false. Default is true when omitted; see `isCommentsEnabled`."
+      "description": "CICommentsConfig configures PR/MR comment integration.\nGitHub: PR comments, GitLab: MR notes.\n\nEnabled is *bool so callers can distinguish \"unset\" (nil, default applies)\nfrom explicit false. Comments are opt-in: nil is treated as false (disabled);\nsee `ci.CommentsEnabled`."
     },
     "CIConfig": {
       "properties": {
@@ -2576,7 +3422,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "AllowUnsafeForkExecution opts out of the fork-checkout safety gate that\nrefuses to clone untrusted fork content under pull_request_target and\nworkflow_run events. Leave false unless a fork-facing workflow has a\ndocumented reason to bypass it. See\ndocs/prd/native-ci/framework/fork-pr-trust-gate.md."
+          "description": "AllowUnsafeForkExecution opts out of both fork safety gates for\npull_request_target and workflow_run events: the clone gate that refuses\nto check out untrusted fork content, and the posting gate that holds\ncomments, commit statuses, environment and path exports, and SARIF\nuploads for a fork pull request. ATMOS_ALLOW_UNSAFE_FORK_EXECUTION sets\nthe same switch. Leave false unless a fork-facing workflow has a\ndocumented reason to bypass it. See\ndocs/prd/native-ci/framework/fork-pr-trust-gate.md."
         }
       },
       "type": "object",
@@ -2777,6 +3623,54 @@
             }
           ],
           "description": "Helmfile contains template overrides for helmfile commands.\nKeys are command names (e.g., \"diff\", \"apply\"), values are template file paths."
+        },
+        "container": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Container maps a container operation name (`image`) to a template file name under base_path."
+        },
+        "artifacts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Artifacts maps an artifact operation name (`summary` for the whole report frame, or an action\nsuch as `publish`, `pull`, `copy`, `delete`, `sign`, `verify`, `inspect`, `show`, `list`, or\n`search` for one operation's section) to a template file name under base_path. A configured\nfile that does not exist is an error; the built-in template is used only when the key is unset."
         }
       },
       "type": "object",
@@ -2788,6 +3682,19 @@
           "anyOf": [
             {
               "$ref": "#/$defs/CastRecordingConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CastSessionConfig"
             },
             {
               "type": "null"
@@ -2943,6 +3850,23 @@
       "type": "object",
       "description": "CastRecordingDefaults configures defaults for the cast recording itself."
     },
+    "CastSessionConfig": {
+      "properties": {
+        "shell_init": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ShellInit is the default shell initialization for session-mode casts: \"clean\" (default),\n\"user\", or a path to an rc file. A cast step's own shell_init field takes precedence."
+        }
+      },
+      "type": "object",
+      "description": "CastSessionConfig configures defaults for session-mode cast recordings."
+    },
     "CastSimulateDefaults": {
       "properties": {
         "mode": {
@@ -3042,6 +3966,103 @@
         }
       },
       "type": "object"
+    },
+    "Cluster": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Name is the cluster name (required by aws/eks, azure/aks, and gcp/gke)."
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Region is the AWS region where the cluster is located (required for aws/eks)."
+        },
+        "resource_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ResourceGroup is the Azure resource group containing the cluster (required for azure/aks)."
+        },
+        "subscription_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SubscriptionID optionally overrides the Azure subscription used to address\nthe cluster (azure/aks); defaults to the identity's subscription."
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ProjectID is the GCP project containing the cluster (required for gcp/gke)."
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Location is the GCP region or zone containing the cluster (required for gcp/gke)."
+        },
+        "alias": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Alias is the context name in kubeconfig (optional, defaults to the cluster ARN/resource ID)."
+        },
+        "kubeconfig": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KubeconfigSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Kubeconfig contains kubeconfig file settings (optional)."
+        }
+      },
+      "type": "object",
+      "description": "Cluster represents a Kubernetes cluster configuration shared by aws/eks,\nazure/aks, and gcp/gke integrations. Each integration kind reads only the\nfields it needs: aws/eks requires Name+Region; azure/aks requires\nName+ResourceGroup; gcp/gke requires Name+ProjectID+Location."
     },
     "Command": {
       "properties": {
@@ -3268,6 +4289,47 @@
               "type": "null"
             }
           ]
+        },
+        "aliases": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Aliases lists alternative names this command is also invocable under. Native, in-process\nCobra aliases (the same *cobra.Command registered under extra names) -- distinct from the\ntop-level `command_aliases:` map (CommandAliases), which redirects to a possibly-unrelated\ncommand via a subprocess re-exec."
+        },
+        "internal": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Internal excludes the command from `atmos --help` / `atmos \u003cgroup\u003e --help` subcommand\nlistings, shell-completion suggestions, and the AI `atmos_list_commands` tool, while\nleaving it fully runnable: `atmos \u003cname\u003e ...` still executes it directly, and\n`atmos \u003cname\u003e --help` still renders its own help when invoked explicitly. Use for\nhelper commands meant to be called by other commands or run manually for debugging,\nanalogous to Just's `[private]` recipes or Task's `internal: true` tasks (maps to Cobra's\nCommand.Hidden)."
         }
       },
       "type": "object",
@@ -3331,7 +4393,7 @@
             }
           ]
         },
-        "type": {
+        "provides": {
           "anyOf": [
             {
               "type": "string"
@@ -3340,7 +4402,47 @@
               "type": "null"
             }
           ],
-          "description": "Type specifies the semantic type of this argument: \"component\" or \"stack\".\nWhen set, the argument value is used to resolve component configuration."
+          "description": "Provides specifies what this argument's value provides: \"component\" or \"stack\".\nWhen set, the argument value is used to resolve component configuration."
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "deprecated": true,
+              "x-atmos-replacement": "provides"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated: use Provides."
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Values restricts this argument to a fixed set of allowed strings, validated the same way\npkg/flags' built-in-command `valid_values:` already is (flags.ValidateValue). When\nRequired and missing in an interactive terminal, the user is prompted to pick one instead\nof erroring, reusing pkg/flags/interactive.go's PromptForPositionalArg machinery."
         }
       },
       "type": "object",
@@ -3461,12 +4563,22 @@
         "type": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "",
+                "string",
+                "bool",
+                "int"
+              ]
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Type is the data type of the flag: \"string\" (the default), \"bool\", or \"int\". An int flag is an\ninteger in templates and script contexts. Any other type fails when the command loads."
         },
         "description": {
           "anyOf": [
@@ -3502,7 +4614,7 @@
           ]
         },
         "default": true,
-        "semantic_type": {
+        "provides": {
           "anyOf": [
             {
               "type": "string"
@@ -3511,11 +4623,103 @@
               "type": "null"
             }
           ],
-          "description": "SemanticType specifies the semantic type of this flag: \"component\" or \"stack\".\nWhen set, the flag value is used to resolve component configuration."
+          "description": "Provides specifies what this flag's value provides: \"component\" or \"stack\".\nWhen set, the flag value is used to resolve component configuration."
+        },
+        "semantic_type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "deprecated": true,
+              "x-atmos-replacement": "provides"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated: use Provides."
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Values restricts this flag to a fixed set of allowed strings, validated the same way\npkg/flags' built-in-command `valid_values:` already is (flags.ValidateValue). When\nRequired and missing in an interactive terminal, the user is prompted to pick one instead\nof erroring, reusing pkg/flags/interactive.go's PromptForMissingRequired machinery."
         }
       },
       "type": "object",
       "description": "CommandFlag defines a flag for a custom command."
+    },
+    "ComponentConfiguration": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComponentDiscoveryConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ComponentConfiguration enables one separately installed configuration provider.\nThe section name is the provider name unless provider overrides it."
     },
     "ComponentDependency": {
       "properties": {
@@ -3563,6 +4767,20 @@
           ],
           "description": "Kind specifies the dependency type: terraform, helmfile, packer, plugin\ntype, or — in the legacy inline shape — file/folder. Defaults to the\ndeclaring component's type for component dependencies."
         },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required controls whether a missing or unavailable target causes an error. Nil defaults to true."
+        },
         "path": {
           "anyOf": [
             {
@@ -3577,6 +4795,77 @@
       },
       "type": "object",
       "description": "ComponentDependency represents a single dependency entry. It supports two\nsurfaces simultaneously:\n\n  - The canonical (recommended) shape uses `name` for the component instance\n    name and an optional `kind` for cross-type dependencies (helmfile, packer,\n    plugin). Path-based dependencies should be declared using the sibling\n    keys `dependencies.files` / `dependencies.folders` rather than entries\n    here.\n\n  - The legacy shape uses `component` (instead of `name`) and supports\n    `kind: file` / `kind: folder` with `path:` to declare path-based\n    dependencies inline. This shape continues to parse for backward\n    compatibility with stack configurations from Atmos \u003c v1.211.0.\n\nUse the helpers IsFileDependency / IsFolderDependency / IsComponentDependency\nto discriminate; do not branch on `Kind` directly."
+    },
+    "ComponentDiscoveryConfig": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "included_paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "excluded_paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ComponentDiscoveryConfig bounds automatic discovery. Both switches default off."
     },
     "Components": {
       "properties": {
@@ -3650,6 +4939,32 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Helm"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "container": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerComponentsConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "aws/cloudformation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AwsCloudFormation"
             },
             {
               "type": "null"
@@ -3782,6 +5097,78 @@
       "type": "object",
       "description": "Config holds the configuration for the profiler."
     },
+    "ConfigImport": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path is the import location: a local path/glob or a remote go-getter URL\n(e.g. `git::https://host/org/repo.git//.atmos.d/mcp.yaml?ref=\u003csha\u003e`)."
+        },
+        "skip_if_missing": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "SkipIfMissing controls failure behavior when the import cannot be resolved or merged.\nFor a bare-string entry it defaults to true (warn and skip - the historical fail-open\nbehavior). For an object entry it defaults to false (fail closed): a required import\nthat cannot be loaded aborts configuration loading. The field name and semantics mirror\nStackImport.SkipIfMissing."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Predicate (always, never, ci, local, success, failure) or CEL expression."
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "array",
+              "description": "Conditions that must all hold."
+            },
+            {
+              "type": "object",
+              "description": "Structured condition (all/any/not/cel)."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When is an optional condition (`local`, `ci`, or a CEL expression) gating whether this\nimport is resolved at all. An unset condition always imports. It is evaluated at\nconfig-load time against runtime facts (currently CI detection), letting a fragment stay\ncommitted and active on workstations while auto-skipping in CI (and vice versa)."
+        }
+      },
+      "type": "object",
+      "description": "ConfigImport is one entry in the top-level CLI-config `import:` list in `atmos.yaml`\n(and in auto-discovered `.atmos.d` fragments and remote config files). Each entry accepts\neither a bare string path or an object with additional controls, bringing CLI-config imports\ntoward parity with the stack-manifest import model (see StackImport).\n\nA bare string keeps the historical fail-open behavior (a failed import is warned and skipped).\nAn object entry defaults to fail-closed: a required import that cannot be resolved or merged\naborts configuration loading, unless `skip_if_missing: true` is set."
+    },
+    "ConfigImports": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ConfigImport"
+          },
+          {
+            "type": "string",
+            "description": "Import path, glob, or remote URL (optional - a failed import is warned and skipped)."
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array",
+      "description": "ConfigImports is the top-level CLI-config `import:` list. Each entry is a string or an object;\nsee ConfigImport. A mapstructure decode hook (ConfigImportsDecodeHook) normalizes both forms."
+    },
     "ConfigMetadata": {
       "properties": {
         "name": {
@@ -3879,6 +5266,23 @@
       "type": "object",
       "description": "ConsoleConfig defines web console access configuration for providers."
     },
+    "ContainerComponentsConfig": {
+      "properties": {
+        "base_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "BasePath is the base directory for container component assets, relative\nto the Atmos project root. Defaults to \"components/container\"."
+        }
+      },
+      "type": "object",
+      "description": "ContainerComponentsConfig configures `components.container` — the base\ndirectory for container component build/run assets, mirroring\nTerraform/Helmfile/Packer/Ansible/Kubernetes/Helm's own `base_path`."
+    },
     "ContainerConfig": {
       "properties": {
         "runtime": {
@@ -3951,17 +5355,18 @@
     "ContainerPort": {
       "properties": {
         "host": {
-          "anyOf": [
+          "oneOf": [
             {
               "type": "integer"
             },
             {
-              "type": "null"
+              "type": "string"
             },
             {
-              "$ref": "#/$defs/yamlFunction"
+              "type": "null"
             }
-          ]
+          ],
+          "description": "Host is a port number or an IP:port string (IPv6 addresses require brackets)."
         },
         "container": {
           "anyOf": [
@@ -4141,6 +5546,34 @@
             }
           ],
           "description": "Folders lists folder paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(the folder path) or, in the future, an object with additional options."
+        },
+        "commands": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnitDependencies"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Commands lists named custom commands that must complete before this command/workflow\nruns its own steps. Resolved and executed concurrently by pkg/taskgraph, sharing the\nsame generic DAG scheduler used by `parallel`/`matrix` `needs:` and Terraform's\n`dependencies.components`. Entries may be a plain name string or a structured object\n(for parameterized dependencies)."
+        },
+        "workflows": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnitDependencies"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Workflows lists named workflows that must complete before this command/workflow runs\nits own steps. A plain name resolves within the current workflow file; a structured\nentry with `file:` resolves cross-file, exactly as the CLI's `atmos workflow \u003cname\u003e -f\n\u003cfile\u003e` already does."
         }
       },
       "type": "object",
@@ -4463,75 +5896,11 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
-        }
-      },
-      "type": "object"
-    },
-    "ECRRegistry": {
-      "properties": {
-        "account_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
-        "region": {
+        "hooks": {
           "anyOf": [
             {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "type": "object",
-      "description": "ECRRegistry represents an ECR registry configuration for aws/ecr integrations."
-    },
-    "EKSCluster": {
-      "properties": {
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Name is the EKS cluster name (required)."
-        },
-        "region": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Region is the AWS region where the cluster is located (required)."
-        },
-        "alias": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Alias is the context name in kubeconfig (optional, defaults to cluster ARN)."
-        },
-        "kubeconfig": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/KubeconfigSettings"
+              "type": "object"
             },
             {
               "type": "null"
@@ -4540,11 +5909,10 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Kubeconfig contains kubeconfig file settings (optional)."
+          "description": "Hooks declares lifecycle hooks (before.docs.generate / after.docs.generate) for this doc type.\nThe map is decoded into hook definitions by pkg/hooks, which schema cannot import."
         }
       },
-      "type": "object",
-      "description": "EKSCluster represents an EKS cluster configuration for aws/eks integrations."
+      "type": "object"
     },
     "EditorConfig": {
       "properties": {
@@ -4808,6 +6176,68 @@
       "type": "object",
       "description": "ErrorsConfig contains configuration for error handling."
     },
+    "ExecFunctionSettings": {
+      "properties": {
+        "max_concurrency": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ExecFunctionSettings controls the number of simultaneous !exec calls in one document evaluation."
+    },
+    "ExecSettings": {
+      "properties": {
+        "sync_timeout": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
+            },
+            {
+              "type": "number",
+              "description": "Duration in seconds."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SyncTimeout bounds how long a synchronous command (terraform\nplan/apply, describe affected) waits for its execution-record upload to\nbe confirmed. Defaults to 10 seconds when unset/zero; values below 10\nseconds are clamped up to 10 seconds rather than allowed to shorten the\ndefault. Accepts a Go duration string (e.g. \"20s\", \"5m\")."
+        }
+      },
+      "type": "object",
+      "description": "ExecSettings contains configuration for command-execution metadata upload\n(POST /v1/atmos/exec). This only lengthens the default synchronous-upload\nwait timeout; it is not an opt-out/opt-in switch (see FR-008a)."
+    },
+    "FunctionSettings": {
+      "properties": {
+        "exec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecFunctionSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "FunctionSettings configures YAML function evaluation."
+    },
     "GitAuthConfig": {
       "properties": {
         "identity": {
@@ -5025,6 +6455,20 @@
               "type": "null"
             }
           ]
+        },
+        "steps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tasks"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Steps runs registered steps in order, as an alternative to Command."
         }
       },
       "type": "object",
@@ -5105,6 +6549,20 @@
     },
     "GitPushConfig": {
       "properties": {
+        "retry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetryConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Retry uses the shared retry policy; when set it takes precedence over Retries."
+        },
         "retries": {
           "anyOf": [
             {
@@ -5979,6 +7437,96 @@
       "type": "object",
       "description": "ImportsSettings holds global defaults applied when processing stack imports."
     },
+    "InitConfig": {
+      "properties": {
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Repository resolves relative source paths after named templates."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ref selects the source revision when neither the source URL nor --ref pins one."
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Depth limits Git history when fetching init sources; 0 fetches full history."
+        },
+        "git": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Git controls creation of a Git repository and initial commit, defaulting to true."
+        }
+      },
+      "type": "object",
+      "description": "InitConfig configures source resolution for atmos init."
+    },
+    "Inputs": {
+      "properties": {
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Sources lists glob patterns for files whose content determines checksum.changed /\ncontributes to timestamp.changed. Exposed to `when:` as the resolved match list (`sources`)."
+        }
+      },
+      "type": "object",
+      "description": "Inputs declares a step's freshness inputs, replacing go-task's sources:/generates:/status:\nwith fields that feed CEL facts consumed via the existing `when:` condition engine rather\nthan a second, bespoke skip mechanism. See pkg/runner/freshness for the checker that computes\nthese facts, and pkg/condition for how they're exposed to `when:`. Inputs stays a general\ncontainer (not narrowed to just file globs) since sources are one kind of input among others\nthat may be added later."
+    },
     "Integration": {
       "properties": {
         "kind": {
@@ -6021,7 +7569,7 @@
         }
       },
       "type": "object",
-      "description": "Integration defines a client-only credential materialization (e.g., ECR, EKS).\nIntegrations derive credentials from identities for service-specific access."
+      "description": "Integration defines a client-only credential materialization (e.g., ECR, EKS, GKE).\nIntegrations derive credentials from identities for service-specific access."
     },
     "IntegrationSpec": {
       "properties": {
@@ -6042,7 +7590,7 @@
         "registry": {
           "anyOf": [
             {
-              "$ref": "#/$defs/ECRRegistry"
+              "$ref": "#/$defs/Registry"
             },
             {
               "type": "null"
@@ -6051,12 +7599,12 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Single ECR registry for aws/ecr integrations."
+          "description": "Registry for aws/ecr and azure/acr integrations."
         },
         "cluster": {
           "anyOf": [
             {
-              "$ref": "#/$defs/EKSCluster"
+              "$ref": "#/$defs/Cluster"
             },
             {
               "type": "null"
@@ -6065,7 +7613,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "EKS cluster for aws/eks integrations."
+          "description": "Cluster for aws/eks and azure/aks integrations."
         },
         "repos": {
           "anyOf": [
@@ -6581,6 +8129,30 @@
     },
     "Logs": {
       "properties": {
+        "color": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "^(?:1|0|t|f|T|F|TRUE|True|true|FALSE|False|false)$"
+            },
+            {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
         "file": {
           "anyOf": [
             {
@@ -6774,6 +8346,20 @@
           ],
           "description": "Identity is the Atmos Auth identity (from the auth section) for credential injection."
         },
+        "optional": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Optional marks a server that may be absent in some consumer contexts. When true and the\nserver's Identity cannot be resolved in the active auth context, the server is skipped\nwith a warning instead of failing. This is meant for shared `mcp.servers` config consumed\nacross repositories, where a server's identity is not defined in every consumer's profiles.\nDefaults to false (a server whose identity cannot be resolved is an error)."
+        },
         "cwd": {
           "anyOf": [
             {
@@ -6802,7 +8388,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Enabled controls whether Atmos can run as an MCP server (default: false)."
         },
         "servers": {
           "anyOf": [
@@ -7505,6 +9092,26 @@
       "type": "object",
       "description": "MaskSettings contains configuration for sensitive data masking."
     },
+    "MetricsSettings": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Enabled controls the local per-command / final-summary resource-usage display (ui.Info). Defaults to true when unset, except in standalone Starlark scripts (interpreter mode), where the summary is shown only when explicitly set to true. Never gates the Atmos Pro exec-metadata upload — only local display."
+        }
+      },
+      "type": "object",
+      "description": "MetricsSettings contains configuration for local command-execution metrics display."
+    },
     "Packer": {
       "properties": {
         "base_path": {
@@ -7585,7 +9192,7 @@
         }
       },
       "type": "object",
-      "description": "ParallelFailConfig configures failure behavior for parallel and matrix steps."
+      "description": "ParallelFailConfig configures failure behavior for parallel, matrix, and test steps."
     },
     "PlanfileStoreSpec": {
       "properties": {
@@ -7611,6 +9218,17 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identity optionally names the Atmos auth identity the store uses to\nauthenticate (resolved via `auth.identities`), independent of the\ncomponent's active identity. When empty, the store inherits the\ncomponent's identity (the prior behavior). This lets a multi-cloud setup\nstore planfiles in, say, an AWS S3 bucket while the component itself\nauthenticates with a non-AWS identity."
         }
       },
       "type": "object",
@@ -7651,16 +9269,6 @@
             },
             {
               "type": "string"
-            }
-          ]
-        },
-        "key_pattern": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
             }
           ]
         },
@@ -7717,10 +9325,507 @@
         }
       },
       "type": "object",
-      "description": "PlanfilesConfig contains configuration for planfile storage backends."
+      "description": "PlanfilesConfig contains configuration for planfile storage backends.\n\nThe storage key layout is intentionally not configurable: stored plans are always keyed\n`{stack}/{component}/{sha}.tfplan.tar`. Listing (S3 prefix queries), source-tree\nreferences (`tree-` keys), and the `atmos terraform planfile` commands all rely on that shape."
+    },
+    "PluginDiscoveryConfig": {
+      "properties": {
+        "default_registry": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "DefaultRegistry includes the built-in Cloud Posse catalog unless explicitly false."
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "PluginDiscoveryConfig controls the local metadata discovery cache."
+    },
+    "PluginPackage": {
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path runs a plugin built in a local directory instead of the release named by source and version.\nA relative path is relative to the project directory (the directory of the root atmos.yaml); an\nabsolute path is used as is. The directory holds plugin.yaml and the executable it names.\nWhen path is set it wins: source and version stay in the merged configuration but are not used,\nno lock entry is read or written, and no signature or version check runs. Declare it in a profile\nso the local build applies only while that profile is active."
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "config": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Timeout bounds every call into the plugin as a Go duration such as 5m; empty means no deadline."
+        },
+        "interaction_timeout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "InteractionTimeout bounds how long an interactive call may wait for the user to finish a\nsign-in, such as a device-code prompt or browser callback, as a Go duration such as 30m.\nThat wait does not count against timeout; the call's hard deadline is timeout plus this\nlimit. Empty means 15m. It requires timeout, applies only to interactive calls, and is at\nmost 24h."
+        }
+      },
+      "type": "object",
+      "description": "PluginPackage records a consumer's explicit plugin selection."
+    },
+    "PluginPolicy": {
+      "properties": {
+        "require_signature": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "offline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trusted_publishers": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PluginPublisher"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "PluginPolicy restricts loading and both automatic and explicit installation."
+    },
+    "PluginPublisher": {
+      "properties": {
+        "publisher": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "PluginPublisher binds a package namespace to a signing identity and issuer."
+    },
+    "PluginRegistry": {
+      "properties": {
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identity selects the Atmos auth identity used exclusively for this registry host."
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repositories": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "auth": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "PluginRegistry configures authentication and optional catalog or repository discovery."
+    },
+    "PluginsConfig": {
+      "properties": {
+        "max_concurrency": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "cache_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PluginPackage"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "registries": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PluginRegistry"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginDiscoveryConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginPolicy"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "PluginsConfig declares packages and policy. Commands restore required packages before activating their exports."
+    },
+    "Preconditions": {
+      "properties": {
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Tools lists executable names resolved via exec.LookPath (no shell, so no\nwhich-vs-where cross-platform mismatch). preconditions.success is true iff every entry\nresolves without error."
+        }
+      },
+      "type": "object",
+      "description": "Preconditions declares tools that must already be on PATH for this step's work to be considered\nalready satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert\nstep's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately\nnot named Expect: Task/WorkflowStep already has an unrelated Expect *HTTPExpect field (the\ntype: http step's post-hoc success criteria), and even without that collision, expect: is\nestablished elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas\nthis is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/\nDependencies: the block can hold multiple check kinds (currently Tools; more may follow)."
+    },
+    "ProErrorsSettings": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ProErrorsSettings controls automatic exception reporting independently of Sentry."
     },
     "ProSettings": {
       "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "errors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProErrorsSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
         "base_url": {
           "anyOf": [
             {
@@ -7800,6 +9905,20 @@
             }
           ],
           "description": "GitSTS holds global defaults for the github/sts auth integration."
+        },
+        "exec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecSettings"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Exec holds settings for the command-execution metadata upload feature."
         }
       },
       "type": "object",
@@ -7893,7 +10012,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Password for the provider, supplied by the user."
         },
         "driver": {
           "anyOf": [
@@ -8051,19 +10171,6 @@
     },
     "ProvisionSettings": {
       "properties": {
-        "workdir": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProvisionWorkdirSettings"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            }
-          ]
-        },
         "default": {
           "anyOf": [
             {
@@ -8104,7 +10211,7 @@
         }
       },
       "type": "object",
-      "description": "ProvisionSettings contains global defaults for provisioning."
+      "description": "ProvisionSettings contains global defaults for provisioning.\n\nA global default for workdir provisioning is NOT configured here. It belongs in the stack\nconfiguration under the toolchain section (`terraform.provision`, `helmfile.provision`, etc.),\nconsistent with global `vars`, `metadata`, and `secrets`. Component-level `provision` values\noverride that stack-level default. See #3197."
     },
     "ProvisionTarget": {
       "properties": {
@@ -8118,6 +10225,17 @@
             }
           ],
           "description": "Kind selects the target provisioner (e.g. \"git\", \"kubernetes\")."
+        },
+        "packaging": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Packaging names the aws/s3 target used to package a CloudFormation deployment template."
         },
         "repository": {
           "anyOf": [
@@ -8181,7 +10299,127 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "PullRequest configures pull-request publishing (git kind; not yet supported by the cli provider)."
+          "description": "PullRequest publishes the delivery on a feature branch and opens/updates a pull request (git kind)."
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bucket is the destination S3 bucket for packaged template/asset uploads (aws/s3 kind)."
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Prefix is the destination key prefix within Bucket (aws/s3 kind)."
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Region is the bucket's region (aws/s3 kind). Required: it builds the\nhttps:// TemplateURL CreateChangeSet needs for a packaged template, and\nunlike the CloudFormation client's own region resolution there is no\nreliable way to recover it after the S3 upload has already happened."
+        },
+        "accounts": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Accounts are the target AWS account IDs for stack instances (aws/stackset kind, self-managed permissions)."
+        },
+        "regions": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Regions are the target AWS regions for stack instances (aws/stackset kind)."
+        },
+        "permission_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PermissionModel is \"SELF_MANAGED\" (default) or \"SERVICE_MANAGED\" (aws/stackset kind)."
+        },
+        "administration_role_arn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "AdministrationRoleArn is the IAM role CloudFormation assumes to create/manage the StackSet (aws/stackset kind, self-managed permissions)."
+        },
+        "execution_role_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ExecutionRoleName is the IAM role name CloudFormation assumes in each target account (aws/stackset kind, self-managed permissions)."
         }
       },
       "type": "object",
@@ -8245,15 +10483,69 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Enabled requests pull-request publishing (not yet supported by the cli provider)."
-        }
-      },
-      "type": "object",
-      "description": "ProvisionTargetPullRequest configures pull-request publishing for a git delivery."
-    },
-    "ProvisionWorkdirSettings": {
-      "properties": {
-        "enabled": {
+          "description": "Enabled commits to a head branch and opens/updates a pull request instead of pushing to the base branch."
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Branch is the head branch name. Default: atmos/\u003ctarget\u003e/\u003cstack\u003e/\u003ccomponent\u003e."
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Title is the pull request title (supports templates)."
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Body is the pull request markdown body (supports templates)."
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Labels are applied to the pull request."
+        },
+        "draft": {
           "anyOf": [
             {
               "type": "boolean"
@@ -8265,9 +10557,69 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Enabled sets the default enabled state for workdir provisioning."
+          "description": "Draft opens the pull request as a draft."
         },
-        "ttl": {
+        "reviewers": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Reviewers are requested on the pull request."
+        },
+        "assignees": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Assignees are assigned to the pull request (not supported by Azure DevOps)."
+        }
+      },
+      "type": "object",
+      "description": "ProvisionTargetPullRequest configures pull-request publishing for a git delivery.\nThe base is the repository's branch (else the remote default branch) and the forge\n(GitHub or Azure DevOps) is detected from the repository URI."
+    },
+    "Registry": {
+      "properties": {
+        "account_id": {
           "anyOf": [
             {
               "type": "string"
@@ -8276,11 +10628,44 @@
               "type": "null"
             }
           ],
-          "description": "TTL is the default time-to-live for workdirs (e.g., \"7d\", \"24h\", \"weekly\").\nWorkdirs not accessed within this duration can be cleaned up."
+          "description": "AccountID is the AWS account ID (required for aws/ecr)."
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Region is the AWS region (required for aws/ecr)."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Name is the Azure Container Registry name (required for azure/acr).\nThe login server is Name + \".azurecr.io\" in the public cloud, \".azurecr.us\" in\nUS Government and \".azurecr.cn\" in China, following the cloud_environment of\nthe identity's provider."
+        },
+        "tenant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "TenantID optionally overrides the Azure AD tenant used for the ACR\nOAuth2 token exchange (azure/acr); defaults to the identity's tenant."
         }
       },
       "type": "object",
-      "description": "ProvisionWorkdirSettings contains default settings for workdir provisioning."
+      "description": "Registry represents a container registry configuration shared by aws/ecr\nand azure/acr integrations. Each integration kind reads only the fields it\nneeds: aws/ecr requires AccountID+Region; azure/acr requires Name and\noptionally TenantID."
     },
     "ResourcePath": {
       "properties": {
@@ -8326,11 +10711,11 @@
           "anyOf": [
             {
               "type": "string",
-              "description": "Go duration string (e.g. \"500ms\", \"30s\", \"5m\")."
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
             },
             {
-              "type": "integer",
-              "description": "Duration in nanoseconds."
+              "type": "number",
+              "description": "Duration in seconds."
             },
             {
               "type": "null"
@@ -8341,11 +10726,11 @@
           "anyOf": [
             {
               "type": "string",
-              "description": "Go duration string (e.g. \"500ms\", \"30s\", \"5m\")."
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
             },
             {
-              "type": "integer",
-              "description": "Duration in nanoseconds."
+              "type": "number",
+              "description": "Duration in seconds."
             },
             {
               "type": "null"
@@ -8382,11 +10767,11 @@
           "anyOf": [
             {
               "type": "string",
-              "description": "Go duration string (e.g. \"500ms\", \"30s\", \"5m\")."
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
             },
             {
-              "type": "integer",
-              "description": "Duration in nanoseconds."
+              "type": "number",
+              "description": "Duration in seconds."
             },
             {
               "type": "null"
@@ -8423,6 +10808,25 @@
       },
       "type": "object",
       "description": "RetryConfig represents the retry configuration.\nPointer types are used to distinguish between \"not specified\" (nil) and \"explicitly set to zero\".\n- nil means the feature is disabled or unlimited (e.g., nil MaxAttempts = unlimited retries).\n- Explicitly setting a value to zero is invalid and will cause a validation error."
+    },
+    "ScaffoldConfiguration": {
+      "properties": {
+        "templates": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ScaffoldConfiguration contains the effective catalog of named scaffolds.\nTemplates retain their original names and fields, including case and dots."
     },
     "SchemaRegistry": {
       "properties": {
@@ -8825,6 +11229,34 @@
       "type": "object",
       "description": "SourceSettings holds global source configuration defaults for JIT-vendored components."
     },
+    "StackPolicy": {
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "File is the path to the stack policy JSON document, relative to the component's base path."
+        },
+        "body": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "Body is an inline stack policy document, either a JSON string or a map serialized to JSON.\nIt is mutually exclusive with File and needs no component directory."
+        }
+      },
+      "type": "object",
+      "description": "StackPolicy references a CloudFormation stack policy document."
+    },
     "Stacks": {
       "properties": {
         "base_path": {
@@ -9149,7 +11581,7 @@
               "type": "null"
             }
           ],
-          "description": "Script is the inline script body for TaskTypeScript."
+          "description": "Script is the inline script body for TaskTypeScript. Mutually exclusive with Source."
         },
         "interpreter": {
           "anyOf": [
@@ -9160,7 +11592,7 @@
               "type": "null"
             }
           ],
-          "description": "Interpreter is the executable used to run Script for TaskTypeScript."
+          "description": "Interpreter is the executable used to run Script for TaskTypeScript. It is inferred from the extension of Source when omitted."
         },
         "type": {
           "anyOf": [
@@ -9176,18 +11608,13 @@
         "timeout": {
           "anyOf": [
             {
-              "type": "string",
-              "description": "Go duration string (e.g. \"500ms\", \"30s\", \"5m\")."
-            },
-            {
-              "type": "integer",
-              "description": "Duration in nanoseconds."
+              "type": "string"
             },
             {
               "type": "null"
             }
           ],
-          "description": "Timeout specifies the maximum duration for the task. Zero means no timeout."
+          "description": "Timeout specifies the maximum duration for the task as a Go duration string (for example\n\"30s\"). It may be a template; the step runner renders and parses it when the step starts, so\na templated value does not fail config loading. Empty means no timeout."
         },
         "stack": {
           "anyOf": [
@@ -9285,6 +11712,29 @@
             }
           ],
           "description": "When controls whether the task runs."
+        },
+        "continue": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Predicate (always, never, ci, local, success, failure) or CEL expression."
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "array",
+              "description": "Conditions that must all hold."
+            },
+            {
+              "type": "object",
+              "description": "Structured condition (all/any/not/cel)."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Continue controls whether a failure of this task is forgiven: subsequent tasks still run\nand the overall command/workflow exit status is unaffected (like GitHub Actions'\ncontinue-on-error). Evaluated against this task's own outcome after it runs, unlike When\n(evaluated before, against the running status). Unset means no forgiveness (today's\nfail-stop behavior, unchanged)."
         },
         "interactive": {
           "anyOf": [
@@ -9524,7 +11974,7 @@
           "description": "File picker fields."
         },
         "source": {
-          "description": "Source: workdir provisioning (string or source map), or the directory/file to archive (archive step type, string only)."
+          "description": "Source: workdir provisioning (string or source map), or a local path (string only): a directory/file for archive and publish steps, a script file for script steps, or a VHS tape file for cast steps."
         },
         "reset": {
           "anyOf": [
@@ -10053,10 +12503,10 @@
               "type": "object"
             },
             {
-              "type": "null"
+              "type": "string"
             },
             {
-              "$ref": "#/$defs/yamlFunction"
+              "type": "null"
             }
           ],
           "description": "Query-string parameters (supports templates)."
@@ -10131,6 +12581,17 @@
             }
           ],
           "description": "Shell for session mode."
+        },
+        "shell_init": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Session shell initialization: clean (default), user, or an rc file path."
         },
         "write_rate": {
           "anyOf": [
@@ -10224,7 +12685,7 @@
               "type": "null"
             }
           ],
-          "description": "Duration for pause/wait actions."
+          "description": "Duration for pause actions and cast playback groups."
         },
         "interval": {
           "anyOf": [
@@ -10314,6 +12775,17 @@
           ],
           "description": "Workflow container override or false to run on host."
         },
+        "target": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "Target selects a named component target or an inline publishing target."
+        },
         "format": {
           "anyOf": [
             {
@@ -10334,7 +12806,7 @@
               "type": "null"
             }
           ],
-          "description": "Pack: archive file to write. Extract: directory to extract into."
+          "description": "Archive output/extraction path, or publish path relative to its target."
         },
         "subpath": {
           "anyOf": [
@@ -10411,6 +12883,186 @@
             }
           ],
           "description": "Mtime controls the modification-time metadata stamped into each archive entry\n(not the source files on disk, not the archive file's own OS-level mtime):\nfilesystem (default, same as omitting the field) | epoch (one shared timestamp\nfor the whole archive) | git (per-entry timestamps). epoch/git also normalize\npermission bits. See docs/prd/archive-step.md."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Configured artifact repository alias."
+        },
+        "artifact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact name (publish; list restricts to one name)."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact version (publish)."
+        },
+        "artifact_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact kind (publish); defaults to files."
+        },
+        "force": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Replace conflicting state (publish, pull, copy)."
+        },
+        "dry_run": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Validate and plan a publication without writing. Distinct from DryRun, which executors set."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactStepMetadata"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Publish metadata (labels)."
+        },
+        "labels": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "List and search label selectors: a key=value string, a list of them, or a mapping."
+        },
+        "readme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "README path, relative to the publish source directory."
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CHANGELOG path, relative to the publish source directory."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact reference: name:version or name@sha256:\u003cdigest\u003e."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy source repository alias."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy destination repository alias."
+        },
+        "document": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document to show: readme or changelog."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Bypass cached discovery snapshots (list, search)."
         },
         "tools": {
           "anyOf": [
@@ -10504,6 +13156,48 @@
           ],
           "description": "Extra remediation note appended to the failure error (supports templates)."
         },
+        "inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inputs"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Inputs declares this step's freshness sources, exposing checksum.changed/timestamp.changed/\nsources as `when:` CEL facts. See pkg/runner/freshness. An unset `when:` alongside a non-nil\nInputs or Artifacts implicitly means `when: checksum.changed`, mirroring the existing\nimplicit-success default for `when:`."
+        },
+        "artifacts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifacts"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Artifacts declares this step's expected output files -- a sibling of Inputs, not nested\ninside it. See the Artifacts type doc for why."
+        },
+        "preconditions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Preconditions"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Preconditions declares tools that must already be on PATH for this step to be considered\nalready satisfied, exposing preconditions.success as a `when:` CEL fact. An unset `when:`\nalongside a non-nil Preconditions (and no Inputs/Artifacts) implicitly means\n`when: \"!preconditions.success\"` -- note the negation: success means already-satisfied,\ni.e. skip, the opposite polarity from checksum.changed. See the Preconditions type doc."
+        },
         "outputs": {
           "anyOf": [
             {
@@ -10567,7 +13261,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Control step fields."
+          "description": "Control step fields for parallel, matrix, and test groups."
         },
         "max_concurrency": {
           "anyOf": [
@@ -10850,6 +13544,19 @@
     "TemplatesSettingsGomplate": {
       "properties": {
         "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "experimental": {
           "anyOf": [
             {
               "type": "boolean"
@@ -11146,6 +13853,27 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "links": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "",
+                "auto",
+                "osc8",
+                "clipboard",
+                "raw"
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Links selects how a URL the user opens by hand (such as an AWS sign-in\nlink too long for a dialog box) is delivered: `auto` (default) uses a\nclickable OSC 8 hyperlink when the terminal is known to support one and\nthe raw URL otherwise, `osc8` always uses the hyperlink, `clipboard`\ncopies the URL to the clipboard, and `raw` always prints the full URL.\nOverridden by ATMOS_TERMINAL_LINKS and --links. In `auto` mode,\nFORCE_HYPERLINK=1 or FORCE_HYPERLINK=0 overrides terminal detection.\nWhen stderr is not a terminal (piped, redirected, or in CI), every mode,\nincluding `osc8` and `clipboard`, prints the raw URL. On a terminal, a\n`clipboard` copy can still fail; Atmos then prints the raw URL as well."
         }
       },
       "type": "object"
@@ -11201,7 +13929,9 @@
         "init_run_reconfigure": {
           "anyOf": [
             {
-              "type": "boolean"
+              "type": "boolean",
+              "deprecated": true,
+              "x-atmos-replacement": "components.terraform.init.reconfigure (false maps to never; true maps to auto)"
             },
             {
               "type": "null"
@@ -11287,6 +14017,20 @@
             }
           ]
         },
+        "mocks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerraformMocks"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Mocks configures how `--use-mocks` resolves Terraform state/output lookups against a\ncomponent's literal `mocks` map."
+        },
         "plan": {
           "anyOf": [
             {
@@ -11299,6 +14043,20 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "plan_diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerraformPlanDiff"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "PlanDiff configures exclusions shared by plan-diff and deployment plan verification."
         },
         "lint": {
           "anyOf": [
@@ -11351,6 +14109,19 @@
             }
           ],
           "description": "PluginCacheDir is an optional custom path for the plugin cache.\nIf empty and PluginCache is true, uses XDG cache: ~/.cache/atmos/terraform/plugins."
+        },
+        "ui": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerraformUI"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
         },
         "auto_provision_workdir_for_outputs": {
           "anyOf": [
@@ -11462,6 +14233,34 @@
             }
           ],
           "description": "Platforms lists the target platforms a project builds for, as \u003cos\u003e_\u003carch\u003e\n(e.g. linux_amd64, darwin_arm64). It is consumed by `atmos terraform cache\nmirror` (eager multi-platform pre-seeding) and by the automatic post-init\n`providers lock` that keeps .terraform.lock.hcl complete across platforms.\nEmpty defaults to the current host platform."
+        },
+        "flags": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerraformFlags"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Flags holds fleet-wide default values for terraform CLI execution flags\n(e.g. -lock-timeout, -parallelism). Overridable per stack via the\nroot-level `terraform: flags:` block, and per component via a\ncomponent's own `flags:` block. An explicit CLI-typed compat flag\n(e.g. `-lock-timeout=5m` typed on the command line) always wins."
+        }
+      },
+      "additionalProperties": {
+        "if": {
+          "not": {
+            "properties": {
+              "enabled": false,
+              "provider": false
+            }
+          },
+          "type": "object"
+        },
+        "then": {
+          "$ref": "#/$defs/ComponentConfiguration"
         }
       },
       "type": "object"
@@ -11747,6 +14546,79 @@
       },
       "type": "object"
     },
+    "TerraformFlags": {
+      "properties": {
+        "lock_timeout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LockTimeout is the default value for terraform's -lock-timeout flag\n(e.g. \"30s\", \"5m\"). Empty means unset — terraform's own 0s default\napplies. Validated with time.ParseDuration at injection time."
+        },
+        "lock": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Lock is the default value for terraform's -lock flag. nil means unset."
+        },
+        "parallelism": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Parallelism is the default value for terraform's -parallelism flag. nil means unset."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Refresh is the default value for terraform's -refresh flag. nil means unset.\nNot applied to `apply \u003cplanfile\u003e` — terraform rejects -refresh when\napplying a saved plan."
+        },
+        "compact_warnings": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "CompactWarnings is the default value for terraform's -compact-warnings flag."
+        }
+      },
+      "type": "object",
+      "description": "TerraformFlags holds default values for terraform CLI execution flags\n(lock/concurrency/output tuning). Settable globally under\ncomponents.terraform.flags in atmos.yaml, per stack under a root-level\nterraform.flags block, and per component under a component's flags block\n(field-level override, highest-precedence layer below an explicit\nCLI-typed compat flag).\n\nLock and Refresh are *bool (not bool) because terraform's own default for\nboth is true — a plain bool can't distinguish \"not configured\" from\n\"explicitly set to false\" and would silently inject -lock=false /\n-refresh=false for everyone who never touched the setting. Parallelism is\n*int for the same reason (terraform's default is 10, not 0).\nCompactWarnings' terraform default is already false, so a plain bool is\nunambiguous."
+    },
     "TerraformInit": {
       "properties": {
         "pass_vars": {
@@ -11761,9 +14633,43 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mode controls whether Atmos runs `terraform init` before a subcommand:\n`auto` (default since 2026-09-12; a project pinned to an earlier edition gets `always`\nrestored) skips it when the init fingerprint recorded after the last successful init is\nunchanged, `always` runs it on every invocation, and `never` never runs it (the same as\n`--skip-init`)."
+        },
+        "reconfigure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Reconfigure controls when `-reconfigure` is added to `terraform init`:\n`auto` (default) adds it only when the backend configuration changed since\nthe last init, `always` adds it on every init, and `never` never adds it.\nTakes precedence over the deprecated `init_run_reconfigure`. Unlike Mode/Upgrade, this\ndefault is NOT edition-pin-protected (see EffectiveInitReconfigure's doc comment): its\nlegacy-boolean fallback makes the standard journal mechanism unsafe to apply here."
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Upgrade controls when `-upgrade` is added to `terraform init`: `auto` (default since\n2026-09-12; a project pinned to an earlier edition gets `never` restored) adds it only\nwhen terraform/tofu reports that an upgrade is required, `always` adds it on every init,\nand `never` never adds it."
         }
       },
-      "type": "object"
+      "type": "object",
+      "description": "TerraformInit configures the `terraform init` that Atmos runs before other\nterraform subcommands (and while resolving !terraform.output)."
     },
     "TerraformLint": {
       "properties": {
@@ -11792,6 +14698,31 @@
       "type": "object",
       "description": "TerraformLint configures TFLint for Terraform components. Config may be an\nabsolute path or a path relative to the Atmos base path."
     },
+    "TerraformMocks": {
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "",
+                "fallback",
+                "always"
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Mode controls how `--use-mocks` resolves a lookup: `fallback` (default since 2026-10-01;\na project pinned to an earlier edition gets `always` restored) uses the real value when\nit exists and the component mock only when the state is not provisioned or the output is\nmissing, and `always` resolves every lookup from the mocks without reading real state."
+        }
+      },
+      "type": "object",
+      "description": "TerraformMocks configures component mock resolution for `--use-mocks`."
+    },
     "TerraformPlan": {
       "properties": {
         "skip_planfile": {
@@ -11809,6 +14740,39 @@
         }
       },
       "type": "object"
+    },
+    "TerraformPlanDiff": {
+      "properties": {
+        "ignore_changes": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "IgnoreChanges excludes exact resource_type.attribute names from Atmos comparisons.\nOnly top-level attributes are supported; globs and nested paths are invalid."
+        }
+      },
+      "type": "object",
+      "description": "TerraformPlanDiff configures Atmos plan comparisons, not Terraform lifecycle behavior."
     },
     "TerraformRCConfig": {
       "properties": {
@@ -11829,6 +14793,69 @@
       },
       "type": "object",
       "description": "TerraformRCConfig is a near-opaque passthrough rendered into Terraform's native\nCLI configuration (HCL). Only `enabled` is typed; all remaining keys are captured\nverbatim in Config and rendered as CLI-config directives (provider_installation,\nhost, credentials, plugin_cache_dir, ...), so new directives require no Atmos\nschema change."
+    },
+    "TerraformUI": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Enabled enables the streaming TUI mode for plan/apply/destroy/init/refresh commands.\nWhen enabled, terraform output is streamed in real-time with a progress display."
+        },
+        "compact": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Compact controls line padding between resource branches.\ntrue (default) = no blank lines, false = add blank lines for readability."
+        },
+        "show_attribute_bar": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "ShowAttributeBar controls the vertical \"quote\" line for attribute content.\ntrue = show ┃ bar alongside attributes, false (default) = clean indentation only."
+        },
+        "max_lines": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "MaxLines controls collapsing large JSON values in attribute rendering.\n0 (default) = show all lines like Terraform, \u003e0 = collapse after N lines."
+        }
+      },
+      "type": "object",
+      "description": "TerraformUI contains streaming UI configuration."
     },
     "Toolchain": {
       "properties": {
@@ -11909,6 +14936,19 @@
           ]
         },
         "use_lock_file": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "frozen_lock_file": {
           "anyOf": [
             {
               "type": "boolean"
@@ -12008,6 +15048,27 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "install": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "",
+                "never",
+                "declared",
+                "auto",
+                "always"
+              ]
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Install controls which tools Atmos installs automatically when a command, workflow,\nhook, or component run needs them: `never` installs nothing, `declared` installs only\nexplicit `dependencies.tools` (and, for workflows, every `.tool-versions` tool), `auto`\n(default since 2026-10-09; a project pinned to an earlier edition gets `declared`\nrestored) also installs a component's own executable when `.tool-versions` pins it, and\n`always` installs every `.tool-versions` tool for every run."
         }
       },
       "type": "object",
@@ -12235,6 +15296,114 @@
       "type": "object",
       "description": "TopLevelListConfig holds command-specific list configurations.\nThis is a top-level configuration that separates settings for different list commands."
     },
+    "UnitDependencies": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/UnitDependency"
+          },
+          {
+            "type": "string",
+            "description": "Dependency name shorthand, equivalent to {name: \u003cvalue\u003e}."
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "array",
+      "description": "UnitDependencies is a list of UnitDependency that supports flexible YAML/mapstructure\nunmarshaling: each element can be a plain name string (the common case) or a structured\nobject (for parameterized invocation or a cross-file workflow reference), mirroring the\nexisting polymorphic-element pattern already used by schema.Tasks."
+    },
+    "UnitDependency": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Name is the target command or workflow name."
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "File is the workflow file to resolve Name in, for cross-file workflow references. Only\nmeaningful for Workflows entries; ignored for Commands (which resolve globally, since\natmosConfig.Commands is already flat-merged before any command runs)."
+        },
+        "flags": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Flags carries parameterized flag overrides for this dependency invocation. Two entries\nreferencing the same Name with the same Flags/Args collapse into a single executed\nDAG node (automatic dedup); different Flags/Args produce distinct nodes that both run."
+        },
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Args carries parameterized positional-argument overrides for this dependency invocation."
+        },
+        "fail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Fail controls failure propagation across the WHOLE dependency run (not just this entry's\nown siblings, despite the field living on a single entry): wait_all (default), fail_fast,\nor best_effort — reusing the exact same vocabulary as pkg/workflow/control.go's\nParallelFailConfig. If any direct dependency declares best_effort, the entire run's\nfailures are forgiven, including siblings that declared no fail: at all; if any declares\nfail_fast (and none declare best_effort), the whole run cancels remaining work on the\nfirst failure. Mixing modes across sibling dependencies is legal but has this one\nrun-wide outcome — it is not resolved per entry."
+        }
+      },
+      "type": "object",
+      "description": "UnitDependency references a single named command or workflow that must complete before the\ndeclaring command/workflow runs. Supports both a plain name string\n(`commands: [build]`) and a structured object (`commands: [{name: build, flags: {env:\ndev}}]`) for parameterized invocation."
+    },
     "Validate": {
       "properties": {
         "format": {
@@ -12266,6 +15435,21 @@
     },
     "Vendor": {
       "properties": {
+        "max_concurrency": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "MaxConcurrency bounds concurrent preparation and update checks; earlier editions restore one worker."
+        },
         "base_path": {
           "anyOf": [
             {
@@ -12552,6 +15736,39 @@
               "type": "string"
             }
           ]
+        },
+        "organization": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Organization is the Azure DevOps organization name (azuredevops provider only). Together\nwith Project and Repository it addresses a repository the way GitHub's owner/repository\npair does, since Azure DevOps requires three segments: organization/project/repository."
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project is the Azure DevOps project name (azuredevops provider only). See Organization."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Repository is the repository name (azuredevops provider only). GitHub instead derives its\nowner/repository pair from the local Git remote, so this field is a no-op for that provider."
         }
       },
       "type": "object",
@@ -12931,7 +16148,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Files declares which project files the file managers maintain. When\nempty, managers with default paths (github-actions, template) run over\nthose defaults."
+          "description": "Files declares which project files the file managers maintain. When\nomitted, managers with default paths (github-actions, template) run over\nthose defaults. An explicit empty list (files: []) manages zero files."
         }
       },
       "type": "object",
@@ -13199,7 +16416,7 @@
               "type": "null"
             }
           ],
-          "description": "Manager is the file manager name (github-actions, marker, template)."
+          "description": "Manager is the file manager name (github-actions, json, marker, template)."
         },
         "paths": {
           "anyOf": [
@@ -13789,6 +17006,21 @@
     },
     "ViewportConfig": {
       "properties": {
+        "padding": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Horizontal padding on each side, in columns."
+        },
         "height": {
           "anyOf": [
             {
@@ -14056,7 +17288,7 @@
               "type": "null"
             }
           ],
-          "description": "Inline script body for type: script."
+          "description": "Inline script body for type: script. Mutually exclusive with source."
         },
         "interpreter": {
           "anyOf": [
@@ -14067,7 +17299,7 @@
               "type": "null"
             }
           ],
-          "description": "Script interpreter for type: script."
+          "description": "Script interpreter for type: script. Inferred from the extension of source when omitted."
         },
         "stack": {
           "anyOf": [
@@ -14169,6 +17401,29 @@
               "type": "null"
             }
           ]
+        },
+        "continue": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Predicate (always, never, ci, local, success, failure) or CEL expression."
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "array",
+              "description": "Conditions that must all hold."
+            },
+            {
+              "type": "object",
+              "description": "Structured condition (all/any/not/cel)."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Continue controls whether a failure of this step is forgiven: subsequent steps still run\nand the overall workflow exit status is unaffected (like GitHub Actions'\ncontinue-on-error). Evaluated against this step's own outcome after it runs, unlike When\n(evaluated before, against the running status). Unset means no forgiveness (today's\nfail-stop behavior, unchanged)."
         },
         "interactive": {
           "anyOf": [
@@ -14399,7 +17654,7 @@
           "description": "File picker fields."
         },
         "source": {
-          "description": "Source: workdir provisioning (string or source map), or the directory/file to archive (archive step type, string only)."
+          "description": "Source: workdir provisioning (string or source map), or a local path (string only): a directory/file for archive and publish steps, a script file for script steps, or a VHS tape file for cast steps."
         },
         "reset": {
           "anyOf": [
@@ -14930,10 +18185,13 @@
               "type": "object"
             },
             {
-              "type": "null"
+              "type": "string"
             },
             {
               "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "null"
             }
           ],
           "description": "Query-string parameters (supports templates)."
@@ -14998,6 +18256,17 @@
           ],
           "description": "Cast step and session action fields."
         },
+        "tape": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Inline VHS-dialect tape script interpreted at Execute time. Mutually exclusive with source and with steps."
+        },
         "shell": {
           "anyOf": [
             {
@@ -15008,6 +18277,17 @@
             }
           ],
           "description": "Shell for session mode."
+        },
+        "shell_init": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Session shell initialization: clean (default), user, or an rc file path."
         },
         "write_rate": {
           "anyOf": [
@@ -15101,7 +18381,7 @@
               "type": "null"
             }
           ],
-          "description": "Duration for pause/wait actions."
+          "description": "Duration for pause actions and cast playback groups."
         },
         "interval": {
           "anyOf": [
@@ -15230,6 +18510,17 @@
           ],
           "description": "Run the emulator without persistence for this step (emulator step type)."
         },
+        "target": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "Target selects a named component target or an inline publishing target."
+        },
         "format": {
           "anyOf": [
             {
@@ -15250,7 +18541,7 @@
               "type": "null"
             }
           ],
-          "description": "Pack: archive file to write. Extract: directory to extract into."
+          "description": "Archive output/extraction path, or publish path relative to its target."
         },
         "subpath": {
           "anyOf": [
@@ -15327,6 +18618,186 @@
             }
           ],
           "description": "Mtime controls the modification-time metadata stamped into each archive entry\n(not the source files on disk, not the archive file's own OS-level mtime):\nfilesystem (default, same as omitting the field) | epoch (one shared timestamp\nfor the whole archive) | git (per-entry timestamps). epoch/git also normalize\npermission bits. See docs/prd/archive-step.md."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Configured artifact repository alias."
+        },
+        "artifact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact name (publish; list restricts to one name)."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact version (publish)."
+        },
+        "artifact_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact kind (publish); defaults to files."
+        },
+        "force": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Replace conflicting state (publish, pull, copy)."
+        },
+        "dry_run": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Validate and plan a publication without writing. Distinct from DryRun, which executors set."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactStepMetadata"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Publish metadata (labels)."
+        },
+        "labels": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "List and search label selectors: a key=value string, a list of them, or a mapping."
+        },
+        "readme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "README path, relative to the publish source directory."
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CHANGELOG path, relative to the publish source directory."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact reference: name:version or name@sha256:\u003cdigest\u003e."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy source repository alias."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy destination repository alias."
+        },
+        "document": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document to show: readme or changelog."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Bypass cached discovery snapshots (list, search)."
         },
         "files": {
           "anyOf": [
@@ -15420,6 +18891,48 @@
           ],
           "description": "Extra remediation note appended to the failure error (supports templates)."
         },
+        "inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inputs"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Inputs declares this step's freshness sources. See pkg/schema/task.go's Inputs type and\npkg/runner/freshness."
+        },
+        "artifacts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artifacts"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Artifacts declares this step's expected output files -- a sibling of Inputs, not nested\ninside it. See pkg/schema/task.go's Artifacts type."
+        },
+        "preconditions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Preconditions"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Preconditions declares tools that must already be on PATH for this step to be considered\nalready satisfied. See pkg/schema/task.go's Preconditions type."
+        },
         "outputs": {
           "anyOf": [
             {
@@ -15483,7 +18996,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Control step fields."
+          "description": "Control step fields for parallel, matrix, and test groups."
         },
         "max_concurrency": {
           "anyOf": [
@@ -15606,6 +19119,32 @@
     }
   },
   "properties": {
+    "scaffold": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScaffoldConfiguration"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/yamlFunction"
+        }
+      ]
+    },
+    "plugins": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PluginsConfig"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/yamlFunction"
+        }
+      ]
+    },
     "base_path": {
       "anyOf": [
         {
@@ -15904,6 +19443,46 @@
         }
       ]
     },
+    "containerDirAbsolutePath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cloudFormationDirAbsolutePath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "vendorDirAbsolutePath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workflowsDirAbsolutePath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "version": {
       "anyOf": [
         {
@@ -15933,26 +19512,14 @@
     "import": {
       "anyOf": [
         {
-          "items": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "type": "array"
+          "$ref": "#/$defs/ConfigImports"
+        },
+        {
+          "type": "string",
+          "description": "Single import path, glob, or remote URL (optional - fail open)."
         },
         {
           "type": "null"
-        },
-        {
-          "$ref": "#/$defs/yamlFunction"
-        },
-        {
-          "type": "string"
         }
       ]
     },
@@ -16097,6 +19664,19 @@
         }
       ]
     },
+    "init": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InitConfig"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/yamlFunction"
+        }
+      ]
+    },
     "devcontainer": {
       "anyOf": [
         {
@@ -16218,6 +19798,20 @@
         }
       ],
       "description": "LSP settings."
+    },
+    "artifacts": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ArtifactConfig"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/yamlFunction"
+        }
+      ],
+      "description": "Artifacts configures artifact repositories and signature verification policy."
     }
   },
   "type": "object",
