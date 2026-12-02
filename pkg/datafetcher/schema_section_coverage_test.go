@@ -164,10 +164,10 @@ var knownSchemaGaps = map[string]struct{}{
 	"topLevel:ansible": {},
 }
 
-// componentTypeSectionDefs are the component-type section definitions (`terraform:`, `helmfile:`,
-// ...) whose `auth` the stack processor reads and merges into every component of that type
-// (internal/exec/stack_processor_process_stacks.go). `ansible` has no section definition yet (see
-// knownSchemaGaps).
+// componentTypeSectionDefs are the component-type section definitions, such as `terraform:` and
+// `helmfile:`, whose `auth` the stack processor reads and merges into every component of that
+// type (internal/exec/stack_processor_process_stacks.go). `ansible` has no section definition
+// yet (see knownSchemaGaps).
 var componentTypeSectionDefs = []string{
 	"terraform",
 	"helmfile",
