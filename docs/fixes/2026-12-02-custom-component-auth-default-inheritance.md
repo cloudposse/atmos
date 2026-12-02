@@ -59,8 +59,15 @@ Found while addressing review feedback on #3807.
   `ADMIN: {default: true}` would resolve to `admin: {default: false}` next to `ADMIN: {default: true}`;
   `normalizeComponentIdentityDefaultMarkers` then collapses both onto the canonical key in map-iteration order, so
   the component's selection could be lost and the global default used instead. With the rename, the deep merge lets
-  the component's entry override the inherited one under a single key. The renaming is deterministic: an entry that
-  already uses the inherited spelling wins, otherwise the lexicographically smallest spelling does.
+  the component's entry override the inherited one under a single key.
+- Several bases can spell one identity differently (`admin` in one base, `ADMIN` in another), and a single layer can
+  carry two spellings itself. Before each base is merged, `alignBaseAuthSpellings` renames its identities to the
+  spellings already inherited, so a later base overrides an earlier one under a single key exactly as with identical
+  spelling. Every layer is first passed through `collapseIdentityVariants`, which folds case variants into one entry
+  deterministically: the lexicographically smallest spelling is kept, fields are combined in sorted order, and the
+  identity is the default when any variant marks it `default: true`. Each layer therefore carries one spelling per
+  identity before inherited defaults are cleared, and normalization never chooses between conflicting markers by map
+  order.
 
 Behavior is unchanged when the component declares no default of its own: an inherited default is kept as before.
 
@@ -81,8 +88,17 @@ Behavior is unchanged when the component declares no default of its own: an inhe
   - `TestCustomComponentCaseVariantDefault_MergeWithGlobalAuth`: runs the resolved auth through
     `auth.MergeComponentAuthConfig` with a global default `operator`; the component's `ADMIN` default must be the one
     that survives. Before the spelling alignment it resolved to `operator` (the component's selection was lost).
-  - `TestAlignIdentitySpellings`: renaming rules (exact spelling wins in either sort order, smallest variant wins,
-    deterministic inherited spellings), no-op cases return the input unchanged, and the input is not mutated.
+  - `TestAlignIdentitySpellings`: renaming to the inherited spelling, variants collapsing before renaming, exact
+    inherited spellings kept, deterministic inherited spellings, no-op cases returning the input unchanged, and no
+    mutation of the input.
+  - `TestCollapseIdentityVariants`: smallest spelling kept, fields combined in sorted order, default when any
+    variant marks it, no default marker added when none exists, non-map variants, and no-op cases.
+  - `TestResolveCustomComponentInheritance_MultipleBasesCaseVariants` (repeated 50 times): the child selects the
+    second base's spelling, a later base overrides an earlier one across spellings, and a base with two spellings
+    collapses before merging.
+  - `TestCustomComponentMultipleBasesCaseVariantDefault_MergeWithGlobalAuth`: two bases mark `admin` and `ADMIN` as
+    default and the child selects `ADMIN`; after `auth.MergeComponentAuthConfig` the child's default is the only one,
+    every time. With the base alignment call disabled, every multiple-base case fails.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
   "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
 - Every function in `internal/exec/stack_processor_custom_auth.go` has 100% statement coverage from these tests.

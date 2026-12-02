@@ -1659,6 +1659,9 @@ func resolveCustomComponentInheritance(
 		if err != nil {
 			return nil, err
 		}
+		// Merge this base's identities under the spellings already inherited, so a later base overrides an
+		// earlier one under a single key even when the two spell an identity differently.
+		alignBaseAuthSpellings(merged, sanitizedBase)
 		if merged, err = m.Merge(atmosConfig, []map[string]any{merged, sanitizedBase}); err != nil {
 			return nil, err
 		}
