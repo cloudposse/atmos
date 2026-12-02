@@ -1668,6 +1668,8 @@ func resolveCustomComponentInheritance(
 	if err != nil {
 		return nil, err
 	}
+	// A default identity declared by the component supersedes the defaults it inherits.
+	clearSupersededInheritedAuthDefaults(merged, selfCopy)
 	return m.Merge(atmosConfig, []map[string]any{merged, selfCopy})
 }
 
