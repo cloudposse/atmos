@@ -321,7 +321,7 @@ atmos terraform apply vpc -s dev
 
         Supported values:
         - `stream` *(default)* — print log lines as they arrive, interleaved across components
-        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes
+        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes, prefixing every stdout and stderr line with `[stack/component]`. Saved per-component log files remain unprefixed.
 
         **Environment variable:** `ATMOS_TERRAFORM_APPLY_LOG_ORDER`
 
@@ -465,6 +465,13 @@ Or use `atmos terraform deploy` for fully automated deployments:
 ```shell
 atmos terraform deploy vpc -s prod
 ```
+
+### Interrupting an Apply
+
+Press Ctrl-C once to stop an apply safely. Atmos waits for Terraform to finish or taint the resource it is working
+on, save state, and release the state lock before it exits. Press Ctrl-C again only if you must stop immediately; like a
+second Ctrl-C on plain Terraform, that can lose state. See
+[Interrupting Terraform](/cli/commands/terraform/usage#interrupting-terraform).
 
 ## Multi-Component Operations
 

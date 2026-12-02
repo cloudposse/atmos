@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -11,6 +12,8 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	tuiTerm "github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/component"
+	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/component/typedetect"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
@@ -292,22 +295,7 @@ type DescribeComponentResult struct {
 }
 
 // ExecuteDescribeComponentParams contains parameters for ExecuteDescribeComponent.
-type ExecuteDescribeComponentParams struct {
-	// ResolveSecrets retrieves actual secrets for internal value-producing callers.
-	// The default preserves credential-free, masked inspection.
-	ResolveSecrets       bool
-	AtmosConfig          *schema.AtmosConfiguration // Optional: Use provided config instead of initializing new one.
-	Component            string
-	Stack                string
-	ComponentType        string // Optional: if set, only try this component type.
-	ProcessTemplates     bool
-	ProcessYamlFunctions bool
-	UseMocks             bool
-	Skip                 []string
-	AuthManager          auth.AuthManager
-	AuthDisabled         bool
-	ErrorOptions         DescribeStacksErrorOptions
-}
+type ExecuteDescribeComponentParams = component.ExecuteDescribeComponentParams
 
 // ExecuteDescribeComponent describes component config.
 func ExecuteDescribeComponent(params *ExecuteDescribeComponentParams) (map[string]any, error) {
@@ -326,6 +314,7 @@ func ExecuteDescribeComponent(params *ExecuteDescribeComponentParams) (map[strin
 		AuthManager:          params.AuthManager,
 		AuthDisabled:         params.AuthDisabled,
 		ErrorOptions:         params.ErrorOptions,
+		CommandPath:          params.CommandPath,
 	})
 	if err != nil {
 		return nil, err
@@ -490,6 +479,9 @@ type DescribeComponentContextParams struct {
 	AuthManager          auth.AuthManager // Optional: Auth manager for credential management.
 	AuthDisabled         bool
 	ErrorOptions         DescribeStacksErrorOptions
+	// CommandPath names the CLI command that needs the component for admission.
+	// Empty means `describe component`.
+	CommandPath []string
 }
 
 // componentTypeProcessParams contains parameters for tryProcessWithComponentType.
@@ -611,6 +603,11 @@ func ExecuteDescribeComponentWithContext(params DescribeComponentContextParams) 
 	configAndStacksInfo.ComponentFromArg = params.Component
 	configAndStacksInfo.Stack = params.Stack
 	configAndStacksInfo.CliArgs = []string{"describe", "component"}
+	if len(params.CommandPath) > 0 {
+		// Admission sees the command that needs the component, not `describe component`.
+		configAndStacksInfo.CliArgs = slices.Clone(params.CommandPath)
+		configAndStacksInfo.SubCommand = params.CommandPath[len(params.CommandPath)-1]
+	}
 	configAndStacksInfo.ComponentSection = make(map[string]any)
 	configAndStacksInfo.AuthDisabled = params.AuthDisabled
 	configAndStacksInfo.UseMocks = params.UseMocks
@@ -658,8 +655,10 @@ func ExecuteDescribeComponentWithContext(params DescribeComponentContextParams) 
 	if configAndStacksInfo.StackFile != "" {
 		mergeContext = GetMergeContextForStack(configAndStacksInfo.StackFile)
 	}
-	// Fall back to the old method if the stack file is not set
-	if mergeContext == nil {
+	// Fall back to the old method if the stack file is not set. A component supplied by a
+	// configuration provider has no manifest of its own: the most recently processed manifest
+	// is unrelated to it (and varies between runs), so it must not be reported as its origin.
+	if mergeContext == nil && !configurationadapter.OwnsComponent(configAndStacksInfo.ComponentSection) {
 		mergeContext = GetLastMergeContext()
 	}
 

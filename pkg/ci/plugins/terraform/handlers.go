@@ -303,6 +303,14 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 		return nil
 	}
 
+	// A failed lookup must not leave an older run's plan available to the deploy
+	// gate, which checks this well-known path on disk (including reused runners).
+	storedPlanPath := filepath.Join(filepath.Dir(planfilePath), planfile.StoredPlanPrefix+planfile.PlanFilename)
+	ctx.Info.StoredPlanFile = ""
+	if err := os.Remove(storedPlanPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("%w: cannot clear previous stored plan: %w", errUtils.ErrPlanfileDownloadFailed, err)
+	}
+
 	key, err := p.getArtifactKey(ctx.Info, ctx.CICtx)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
@@ -321,7 +329,7 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 			WithExplanation("Invalid planfile store type").Err()
 	}
 
-	results, _, err := store.Download(context.Background(), key)
+	results, key, err := p.downloadStoredPlanfile(ctx, store, key)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
 			WithExplanation("Failed to download planfile from store").
@@ -335,8 +343,6 @@ func (p *Plugin) downloadPlanfileForVerification(ctx *plugin.HookContext) error 
 
 	// Always write with stored prefix so terraform can generate a fresh plan
 	// at the canonical path for comparison during verification.
-	dir := filepath.Dir(planfilePath)
-	storedPlanPath := filepath.Join(dir, planfile.StoredPlanPrefix+planfile.PlanFilename)
 
 	if err := planfile.WritePlanfileResultsForVerification(results, storedPlanPath, planfilePath); err != nil {
 		return err
@@ -563,6 +569,16 @@ func (p *Plugin) uploadPlanfile(ctx *plugin.HookContext) error {
 		files = append(files, planfile.FileEntry{Name: planfile.LockFilename, Data: lf, Size: -1})
 	}
 
+	// Include the plan record when the component keeps one, so another runner can verify and apply the plan.
+	entry, closer, err := planfile.OpenBinding(planfilePath)
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close()
+		files = append(files, entry)
+	}
+
 	metadata := p.buildPlanfileMetadata(ctx)
 	if err := metadata.Validate(); err != nil {
 		return errUtils.Build(errUtils.ErrPlanfileUploadFailed).WithCause(err).
@@ -576,58 +592,7 @@ func (p *Plugin) uploadPlanfile(ctx *plugin.HookContext) error {
 	}
 
 	logArtifactOperation("Uploaded", key, store.Name(), "", ctx.Info)
-	return nil
-}
-
-// downloadPlanfile downloads a planfile from the configured storage backend.
-func (p *Plugin) downloadPlanfile(ctx *plugin.HookContext) error {
-	defer perf.Track(ctx.Config, "terraform.Plugin.downloadPlanfile")()
-
-	planfilePath := ctx.Info.PlanFile
-	if planfilePath == "" {
-		planfilePath = p.resolveArtifactPath(ctx)
-	}
-	if planfilePath == "" {
-		log.Debug("No planfile path specified, skipping download")
-		return nil
-	}
-
-	key, err := p.getArtifactKey(ctx.Info, ctx.CICtx)
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to generate artifact key for planfile download").Err()
-	}
-
-	storeAny, err := ctx.CreatePlanfileStore()
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to create planfile store").Err()
-	}
-
-	store, ok := storeAny.(planfile.Store)
-	if !ok {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).
-			WithExplanation("Invalid planfile store type").Err()
-	}
-
-	results, _, err := store.Download(context.Background(), key)
-	if err != nil {
-		return errUtils.Build(errUtils.ErrPlanfileDownloadFailed).WithCause(err).
-			WithExplanation("Failed to download planfile from store").
-			WithContext("key", key).WithContext("store", store.Name()).Err()
-	}
-	defer func() {
-		for _, r := range results {
-			r.Data.Close()
-		}
-	}()
-
-	// Write downloaded files to disk using the shared helper.
-	if err := planfile.WritePlanfileResults(results, planfilePath); err != nil {
-		return err
-	}
-	logArtifactOperation("Downloaded", key, store.Name(), planfilePath, ctx.Info)
-
+	p.uploadPlanfileTreeAlias(ctx, store, metadata)
 	return nil
 }
 
@@ -766,7 +731,7 @@ func (p *Plugin) createPerOperationStatuses(ctx *plugin.HookContext, result *plu
 		})
 		switch {
 		case err != nil:
-			log.Warn("CI per-operation status creation skipped", logKeyName, opName, "error", err)
+			logOperationStatusError(opName, err)
 		case rc.Gate == ci.FeatureForkGate:
 			noteHeld(rc, "the per-operation status", logKeyName, opName)
 		default:
@@ -1008,7 +973,8 @@ func runURL(hookCtx *plugin.HookContext) string {
 }
 
 // logCheckRunError logs check run errors at an appropriate level.
-// Token-related errors (missing GITHUB_TOKEN) are logged at Debug level since
+// Configuration gaps (a missing GitHub or Gitea token, or no usable Gitea API URL;
+// see configurationGapReason) are logged at Debug level since
 // they indicate a configuration gap rather than a runtime failure. A missing
 // component is expected and routine for bulk (--affected/--all) invocations'
 // global before-hook, which fires before components are resolved — the
@@ -1016,8 +982,8 @@ func runURL(hookCtx *plugin.HookContext) string {
 // instead, so this is not a warning-worthy condition.
 // Other errors are logged at Warn level.
 func logCheckRunError(msg string, err error) {
-	if errors.Is(err, errUtils.ErrGitHubTokenNotFound) {
-		log.Debug(msg, "reason", "GITHUB_TOKEN not set")
+	if reason, ok := configurationGapReason(err); ok {
+		log.Debug(msg, "reason", reason)
 		return
 	}
 	if errors.Is(err, errUtils.ErrCICheckRunMissingComponent) {
