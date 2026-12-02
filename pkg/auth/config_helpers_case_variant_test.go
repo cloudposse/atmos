@@ -238,9 +238,11 @@ func TestCombineCanonicalIdentityEntries_NestedFields(t *testing.T) {
 	second := map[string]any{
 		"credentials": map[string]any{"secret_access_key": "example-secret"},
 		"principal":   map[string]any{"account": map[string]any{"name": "prod"}},
-		"alias":       "second",
-		"tags":        []any{"b"},
-		"default":     false,
+		// Map-valued field present only in second: exercises the non-collision copy path.
+		"spec":    map[string]any{"region": "us-east-2", "options": map[string]any{"duration": "1h"}},
+		"alias":   "second",
+		"tags":    []any{"b"},
+		"default": false,
 	}
 
 	combined, ok := combineCanonicalIdentityEntries(first, second).(map[string]any)
@@ -252,20 +254,36 @@ func TestCombineCanonicalIdentityEntries_NestedFields(t *testing.T) {
 		"name":    "Admin",
 		"account": map[string]any{"id": "111111111111", "name": "prod"},
 	}, combined["principal"], "nested maps merge recursively")
+	assert.Equal(t, map[string]any{"region": "us-east-2", "options": map[string]any{"duration": "1h"}}, combined["spec"],
+		"a map-valued field present in only one spelling is kept")
 	assert.Equal(t, "second", combined["alias"], "scalars keep last-wins")
 	assert.Equal(t, []any{"b"}, combined["tags"], "lists keep last-wins")
 	assert.Equal(t, true, combined["default"], "the default marker keeps the any-true rule")
 
-	// Inputs -> result: neither input was modified.
+	// The merge did not modify its inputs.
 	assert.Equal(t, map[string]any{"access_key_id": "AKIAEXAMPLE"}, first["credentials"])
 	assert.Equal(t, map[string]any{"id": "111111111111"}, first["principal"].(map[string]any)["account"])
 	assert.Equal(t, map[string]any{"secret_access_key": "example-secret"}, second["credentials"])
 
-	// Result -> inputs: mutating the combined maps does not reach the inputs.
-	combined["credentials"].(map[string]any)["access_key_id"] = "changed"
-	combined["principal"].(map[string]any)["account"].(map[string]any)["id"] = "changed"
-	assert.Equal(t, "AKIAEXAMPLE", first["credentials"].(map[string]any)["access_key_id"])
-	assert.Equal(t, "111111111111", first["principal"].(map[string]any)["account"].(map[string]any)["id"])
+	// Source -> result: mutating the inputs after the merge does not reach the result, for merged maps (credentials,
+	// principal.account) and for maps copied from only one input (spec, spec.options).
+	first["credentials"].(map[string]any)["access_key_id"] = "mutated-source"
+	first["principal"].(map[string]any)["account"].(map[string]any)["id"] = "mutated-source"
+	second["credentials"].(map[string]any)["secret_access_key"] = "mutated-source"
+	second["principal"].(map[string]any)["account"].(map[string]any)["name"] = "mutated-source"
+	second["spec"].(map[string]any)["region"] = "mutated-source"
+	second["spec"].(map[string]any)["options"].(map[string]any)["duration"] = "mutated-source"
+	assert.Equal(t, map[string]any{"access_key_id": "AKIAEXAMPLE", "secret_access_key": "example-secret"}, combined["credentials"])
+	assert.Equal(t, map[string]any{"id": "111111111111", "name": "prod"}, combined["principal"].(map[string]any)["account"])
+	assert.Equal(t, map[string]any{"region": "us-east-2", "options": map[string]any{"duration": "1h"}}, combined["spec"])
+
+	// Result -> source: mutating the combined maps does not reach the inputs.
+	combined["credentials"].(map[string]any)["access_key_id"] = "mutated-result"
+	combined["principal"].(map[string]any)["account"].(map[string]any)["id"] = "mutated-result"
+	combined["spec"].(map[string]any)["options"].(map[string]any)["duration"] = "mutated-result"
+	assert.Equal(t, "mutated-source", first["credentials"].(map[string]any)["access_key_id"])
+	assert.Equal(t, "mutated-source", first["principal"].(map[string]any)["account"].(map[string]any)["id"])
+	assert.Equal(t, "mutated-source", second["spec"].(map[string]any)["options"].(map[string]any)["duration"])
 
 	t.Run("a map field overriding a scalar, and a scalar overriding a map, is last-wins", func(t *testing.T) {
 		combined, ok := combineCanonicalIdentityEntries(

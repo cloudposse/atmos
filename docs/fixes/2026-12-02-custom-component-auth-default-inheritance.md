@@ -131,8 +131,11 @@ Behavior is unchanged when the component declares no default of its own: an inhe
     identity; an identity unknown to atmos.yaml keeps its own spelling. The non-global-spelling cases failed before
     the change.
   - `TestCombineCanonicalIdentityEntries_NestedFields`: `credentials` and nested `principal.account` keys from both
-    spellings are kept, scalars and lists are last-wins, the default keeps the any-true rule, map/scalar replacement
-    in both directions, and isolation in both directions (inputs unchanged; mutating the result does not reach them).
+    spellings are kept, a map field present in only one spelling (`spec`, with nested `spec.options`) is kept,
+    scalars and lists are last-wins, the default keeps the any-true rule, and map/scalar replacement works in both
+    directions. Isolation is checked in both directions: the inputs are unchanged by the merge, mutating the inputs
+    afterwards (merged and single-source maps, including nested ones) does not reach the result, and mutating the
+    result does not reach the inputs. With the nested-map copy removed, the test fails.
   - `TestMergeComponentAuthConfig_CaseVariantNestedCredentials` (100 runs): `ADMIN` sets
     `credentials.access_key_id` and `admin` sets `credentials.secret_access_key`; both reach the merged `admin`
     identity. Both tests failed with the previous shallow field copy.
