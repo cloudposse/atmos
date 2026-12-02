@@ -338,7 +338,7 @@ settings:
   pro:
     enabled: true
     release:
-      published:
+      released:
         workflows:
           atmos-terraform-apply.yaml:
             inputs:
@@ -348,8 +348,8 @@ settings:
 </File>
 
 <dl>
-  <dt>`settings.pro.release.published`</dt>
-  <dd>Activity fired when a GitHub release is published. Typically wired to an apply workflow scoped to a production stack.</dd>
+  <dt>`settings.pro.release.released`</dt>
+  <dd>Activity fired when a stable release is published, or when a pre-release is promoted to a stable release (the GitHub `release` event's `released` action). Publishing a pre-release does not fire it. Atmos Pro dispatches only this release activity. Typically wired to an apply workflow scoped to a production stack.</dd>
 </dl>
 
 ### `settings.pro.drift_detection`
@@ -714,6 +714,11 @@ that exceed Sentry tag constraints remain in that context instead of being
 truncated into ambiguous tags. Events also include the command, available CI
 commit/run identity, Atmos version, and the execution ID shared with execution
 uploads.
+
+The event message is the failure's own error text, prefixed with the command that
+failed when it is known, for example `terraform plan: subcommand exited with
+code 1`. Atmos truncates it at 8 KiB. It does not include the output of the
+command that failed; Terraform diagnostics arrive through execution uploads.
 
 Reporting applies Atmos's existing masking rules, queues up to 32 events, and
 limits envelopes to 1 MiB. Each delivery and the shared shutdown flush have a

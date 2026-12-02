@@ -270,7 +270,7 @@ atmos terraform deploy test/test-component-override-3 -s tenant1-ue2-dev
 
         Supported values:
         - `stream` *(default)* — print log lines as they arrive, interleaved across components
-        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes
+        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes, prefixing every stdout and stderr line with `[stack/component]`. Saved per-component log files remain unprefixed.
 
         **Environment variable:** `ATMOS_TERRAFORM_DEPLOY_LOG_ORDER`
 
@@ -330,6 +330,11 @@ If **no stored plan is found** (the `plan` job never uploaded one),
 what happens. It defaults to tracking `verify` strictness, so a fail-by-default CI deploy fails loudly
 rather than silently applying an unverified fresh plan — a green `deploy` therefore proves verification
 ran. Set `required: false` to allow a fresh apply when the stored plan is absent.
+
+When `deploy` runs after a pull request merges, it verifies against the plan stored for the merged
+commit if one exists, for example from a plan workflow you dispatch on `pull_request.merged`.
+Otherwise, on GitHub Actions, it verifies against the plan stored for the merged pull request's head
+commit. The workflow needs the `pull-requests: read` permission for that lookup. See [Deploying after a pull request merges](/ci/planfile-storage#deploying-after-a-pull-request-merges).
 
 With the `github/artifacts` store, the automatic download talks to the GitHub Artifacts runtime API, so
 the workflow must surface the runner's `ACTIONS_RUNTIME_TOKEN` / `ACTIONS_RESULTS_URL` with the

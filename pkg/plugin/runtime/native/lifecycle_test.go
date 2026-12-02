@@ -80,6 +80,24 @@ func TestCancellingContextKillsPluginProcess(t *testing.T) {
 	requireGone(t, pids)
 }
 
+func TestOwnedCleanupDoesNotSubscribeToPrematurePluginInterruption(t *testing.T) {
+	previous := notifySignals
+	notifySignals = func(chan<- os.Signal, ...os.Signal) { t.Fatal("owned cleanup must retain signal custody") }
+	t.Cleanup(func() { notifySignals = previous })
+	ctx, cancel := signals.OwnedCleanupContext(t.Context(), time.Minute)
+	defer cancel()
+	handle, directory := startFake(t, ctx, fakeplugin.ModeHang)
+	pids, result := runHanging(t, handle, directory, ctx)
+	cancel()
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	case <-time.After(eventually):
+		t.Fatal("bounded owned context must still stop the plugin")
+	}
+	requireGone(t, pids)
+}
+
 func TestCloseKillsPluginAndItsChildren(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no process group to signal.")
@@ -169,11 +187,18 @@ func TestCallTimeoutStopsPluginAndReportsDeadline(t *testing.T) {
 }
 
 func TestCallerDeadlineIsReportedAsPluginTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
+	// The caller's deadline passes only once the plugin is running its command. A fixed short
+	// timeout could pass before the plugin starts, which is slow under the race detector.
+	ctx := newExpiringContext(t.Context())
 	handle, directory := startFake(t, t.Context(), fakeplugin.ModeHang)
 	pids, result := runHanging(t, handle, directory, ctx)
-	require.ErrorIs(t, <-result, errUtils.ErrPluginTimeout)
+	ctx.expire()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, errUtils.ErrPluginTimeout)
+	case <-time.After(eventually):
+		t.Fatal("Invoke must return after the caller's deadline passes")
+	}
 	requireGone(t, pids)
 }
 

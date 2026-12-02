@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -193,17 +194,37 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 		}
 
 		// Calculate delay for next attempt
-		delay := e.calculateDelay(attempt)
+		delay, delayErr := e.nextDelay(attempt, startTime, err)
+		if delayErr != nil {
+			return delayErr
+		}
 
-		// Wait for the calculated delay or until context is cancelled
+		// Start the timer before announcing backoff so observers can synchronize cancellation.
+		wait := e.clock.After(delay)
+		log.Debug("Entering retry backoff", "attempt", attempt, "delay", delay)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("context cancelled during retry: %w", ctx.Err())
-		case <-e.clock.After(delay):
+		case <-wait:
 			// Continue to next attempt
 		}
 	}
 	return UnexpectedError
+}
+
+// nextDelay applies a server cooldown after the configured cap and jitter.
+// Refuse to retry early when that minimum cannot fit the remaining budget.
+func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.Duration, error) {
+	delay := e.calculateDelay(attempt)
+	var retryAfter interface{ RetryAfter() time.Duration }
+	if !errors.As(err, &retryAfter) {
+		return delay, nil
+	}
+	delay = max(delay, retryAfter.RetryAfter())
+	if e.config.MaxElapsedTime != nil && delay >= *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
+		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
+	}
+	return delay, nil
 }
 
 const jitterFlipChance = 0.5

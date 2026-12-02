@@ -1119,6 +1119,15 @@ func executeCustomCommand(
 	// Initialize step executor once before loop - reused across steps to preserve outputs.
 	executor := stepPkg.NewStepExecutor()
 	stepVars := executor.Variables()
+	// Artifact steps record into one CI report that is written after the command ends, even on failure.
+	flushArtifactReport := stepVars.UseArtifactReport(&atmosConfig)
+	defer flushArtifactReport()
+	// os.Exit skips deferred calls, so from here on every exit path writes the artifact report first.
+	// The closure shadows the package function of the same name for the rest of this command.
+	exitOrRecordDependencyErr := func(cmd *cobra.Command, err error, title, suggestion string) {
+		flushArtifactReport()
+		exitOrRecordDependencyErr(cmd, err, title, suggestion)
+	}
 	stepVars.SetTemplateDelimiters(stepDelims)
 	stepVars.SetTemplateRenderer(func(name, input string, data any) (string, error) {
 		return e.ProcessStepTmpl(&atmosConfig, name, input, data, stepDelims)
@@ -1147,6 +1156,13 @@ func executeCustomCommand(
 		exitOrRecordDependencyErr(cmd, err, "", "")
 		return
 	}
+
+	// Copy final flag values after interactive prompting and validation, before env rendering.
+	for name, value := range flagsData {
+		stepVars.SetFlag(name, fmt.Sprint(value))
+	}
+	// The resolved identity also includes inherited identity selection.
+	stepVars.SetFlag("identity", commandIdentity)
 
 	// Execute custom command's steps
 	var commandErr error
@@ -1591,7 +1607,9 @@ func executeCustomCommand(
 				}
 				return runExtendedStep(stepCtx, workflowStep)
 			case schema.TaskTypeExec:
-				// Replace the Atmos process with the command (shell exec semantics).
+				// Replace the Atmos process with the command (shell exec semantics). A successful
+				// replacement skips the deferred flush, so write the artifact report first.
+				stepVars.FlushArtifactReport()
 				return process.ReplaceShellSession(&process.ExecSpec{
 					Command: commandToRun,
 					Name:    fmt.Sprintf("%s-step-%d", commandConfig.Name, i),
@@ -1652,6 +1670,8 @@ func executeCustomCommand(
 		// tflint steps bounds the whole logical step: one deadline wraps the retry loop, so backoff waits
 		// and later attempts end with the timeout instead of each attempt getting a fresh one.
 		runStepBounded := func() error {
+			restoreArtifactScope := stepVars.BeginArtifactStep()
+			defer restoreArtifactScope()
 			runRetrying := func(ctx context.Context) error {
 				if step.Retry == nil {
 					return runStep(ctx)
@@ -1938,11 +1958,12 @@ func validateAtmosConfig(opts ...AtmosValidateOption) error {
 		return err
 	}
 
-	if vCfg.CheckStack {
+	if vCfg.CheckStack && !atmosConfig.AllowsEmptyStackInventory() {
 		atmosConfigExists, err := u.IsDirectory(atmosConfig.StacksBaseAbsolutePath)
 		if !atmosConfigExists || err != nil {
 			// Return an error with context instead of printing and exiting
 			return errUtils.Build(errUtils.ErrStacksDirectoryDoesNotExist).
+				WithCause(errUtils.ErrNoStackManifestsFound).
 				WithExplanationf("Stacks directory not found:  \n%s", atmosConfig.StacksBaseAbsolutePath).
 				WithContext("base_path", atmosConfig.BasePath).
 				WithContext("stacks_base_path", atmosConfig.Stacks.BasePath).
@@ -2080,12 +2101,9 @@ func CheckForAtmosUpdateAndPrintMessage(atmosConfig schema.AtmosConfiguration) {
 		return
 	}
 
-	// Trim "v" prefix to compare versions
-	latestVersion := strings.TrimPrefix(latestReleaseTag, "v")
-	currentVersion := strings.TrimPrefix(version.Version, "v")
-
-	// If the versions differ, print the update message
-	if latestVersion != currentVersion {
+	// Print the update message only when the latest release is semantically newer, so a newer
+	// build or prerelease is never told to "update" to an older release.
+	if latestVersion, newer := upgrade.NewerRelease(version.Version, latestReleaseTag); newer {
 		root := atmosConfig.Toolchain.InstallPath
 		if root != "" && !filepath.IsAbs(root) {
 			root = filepath.Join(atmosConfig.BasePathAbsolute, root)
@@ -2201,6 +2219,7 @@ func isRootValueFlag(arg string) bool {
 		"--heatmap-mode",
 		"--identity",
 		"--logs-file",
+		"--links",
 		"--logs-level",
 		"--pager",
 		"--profile",
@@ -2322,6 +2341,12 @@ func getConfigAndStacksInfo(commandName string, cmd *cobra.Command, args []strin
 	if doubleDashIndex > 0 {
 		finalArgs = lo.Slice(args, 0, doubleDashIndex)
 		argsAfterDoubleDash = lo.Slice(args, doubleDashIndex+1, len(args))
+	} else if len(args) > 0 {
+		// Callers prepend the operation name; Cobra's separator index applies
+		// only to the remaining RunE arguments, after it consumed the literal --.
+		positional, separated := pkgFlags.SplitArgsAtDash(cmd, args[1:])
+		finalArgs = append([]string{args[0]}, positional...)
+		argsAfterDoubleDash = separated
 	}
 
 	info, err := e.ProcessCommandLineArgs(commandName, cmd, finalArgs, argsAfterDoubleDash)
