@@ -53,6 +53,14 @@ Found while addressing review feedback on #3807.
   `ClearSupersededAuthDefaults` returns copies of the layers it changes.
 - `resolveCustomComponentInheritance` calls it right before the final base/component merge. Because the function
   resolves each base recursively, multi-level chains apply the rule at every level.
+- Identity names are case-insensitive (`resolveGlobalIdentityKey` falls back to a lowercased lookup), so before
+  clearing inherited defaults `alignIdentitySpellings` renames the component's identities to the inherited spelling
+  when they match case-insensitively. Without it, a base `admin: {default: true}` and a component
+  `ADMIN: {default: true}` would resolve to `admin: {default: false}` next to `ADMIN: {default: true}`;
+  `normalizeComponentIdentityDefaultMarkers` then collapses both onto the canonical key in map-iteration order, so
+  the component's selection could be lost and the global default used instead. With the rename, the deep merge lets
+  the component's entry override the inherited one under a single key. The renaming is deterministic: an entry that
+  already uses the inherited spelling wins, otherwise the lexicographically smallest spelling does.
 
 Behavior is unchanged when the component declares no default of its own: an inherited default is kept as before.
 
@@ -67,9 +75,17 @@ Behavior is unchanged when the component declares no default of its own: an inhe
   - `TestCustomComponentAuthDefaults_StackProcessing`: end to end through `FindStacksMap` for a container component
     that inherits only, a container component that overrides the default, and an emulator component that overrides
     the default.
+  - `TestResolveCustomComponentInheritance_CaseVariantIdentityNames` (repeated 50 times to catch map-order
+    dependence): `ADMIN`/`Operator` in the component collapse onto the inherited `admin`/`operator`, the component's
+    default and fields win, inherited fields are kept, and the component in the stack keeps its own spelling.
+  - `TestCustomComponentCaseVariantDefault_MergeWithGlobalAuth`: runs the resolved auth through
+    `auth.MergeComponentAuthConfig` with a global default `operator`; the component's `ADMIN` default must be the one
+    that survives. Before the spelling alignment it resolved to `operator` (the component's selection was lost).
+  - `TestAlignIdentitySpellings`: renaming rules (exact spelling wins in either sort order, smallest variant wins,
+    deterministic inherited spellings), no-op cases return the input unchanged, and the input is not mutated.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
-  "keep the inherited default" cases passed. After the fix all cases pass.
-- `clearSupersededInheritedAuthDefaults` has 100% statement coverage from these tests.
+  "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
+- Every function in `internal/exec/stack_processor_custom_auth.go` has 100% statement coverage from these tests.
 - `go test ./internal/exec -run 'Custom|Container|Emulator|Inherit|Auth|StackProcessor|ProcessStack|Describe'` and
   `go test ./pkg/component/container/... ./pkg/component/emulator/... ./pkg/auth/...` pass.
 - `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -232,4 +233,167 @@ components:
 			assert.Equal(t, tc.wantDefaults, authDefaults(t, component))
 		})
 	}
+}
+
+// TestResolveCustomComponentInheritance_CaseVariantIdentityNames covers identity names that differ only in case
+// between a base and the component. Identity names are case-insensitive, so `admin` and `ADMIN` select the same
+// identity: the component's entry must override the inherited one under a single key, deterministically, instead of
+// leaving two spellings for later normalization to pick between by map order.
+func TestResolveCustomComponentInheritance_CaseVariantIdentityNames(t *testing.T) {
+	newComponents := func() map[string]any {
+		return map[string]any{
+			"base": map[string]any{"auth": map[string]any{"identities": map[string]any{
+				"admin":    map[string]any{"kind": "aws/user", "default": true},
+				"operator": map[string]any{"kind": "aws/user"},
+			}}},
+			"child": map[string]any{
+				"metadata": map[string]any{"inherits": []any{"base"}},
+				"auth": map[string]any{"identities": map[string]any{
+					"ADMIN":    map[string]any{"default": true},
+					"Operator": map[string]any{"region": "us-east-2"},
+				}},
+			},
+		}
+	}
+
+	// Repeat to catch any dependence on map iteration order.
+	for range 50 {
+		components := newComponents()
+		resolved, err := resolveCustomComponentInheritance(&schema.AtmosConfiguration{}, components["child"].(map[string]any), components, map[string]bool{})
+		require.NoError(t, err)
+
+		identities, ok := resolved[cfg.AuthSectionName].(map[string]any)["identities"].(map[string]any)
+		require.True(t, ok)
+		require.Len(t, identities, 2, "case variants must collapse onto the inherited spelling")
+		assert.NotContains(t, identities, "ADMIN")
+		assert.NotContains(t, identities, "Operator")
+
+		admin, ok := identities["admin"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, true, admin["default"], "the component's default must survive")
+		assert.Equal(t, "aws/user", admin["kind"], "inherited fields are kept")
+
+		operator, ok := identities["operator"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "us-east-2", operator["region"], "the component's fields override under the inherited spelling")
+		assert.Equal(t, "aws/user", operator["kind"])
+
+		// The component keeps its own spelling in the stack; only the resolved copy is aligned.
+		childIdentities := components["child"].(map[string]any)["auth"].(map[string]any)["identities"].(map[string]any)
+		assert.Contains(t, childIdentities, "ADMIN")
+		assert.Contains(t, childIdentities, "Operator")
+	}
+}
+
+// TestCustomComponentCaseVariantDefault_MergeWithGlobalAuth runs the resolved component auth through the same merge the
+// command path uses (auth.MergeComponentAuthConfig, which canonicalizes identity spellings against atmos.yaml) and
+// checks that the component's selected default is the one that survives, every time.
+func TestCustomComponentCaseVariantDefault_MergeWithGlobalAuth(t *testing.T) {
+	globalAuth := &schema.AuthConfig{
+		Identities: map[string]schema.Identity{
+			"admin":    {Kind: "aws/user"},
+			"operator": {Kind: "aws/user", Default: true},
+		},
+		IdentityCaseMap: map[string]string{"admin": "admin", "operator": "operator"},
+	}
+
+	for range 50 {
+		// The base marks `admin` as default and the child selects the same identity spelled `ADMIN`: once the
+		// inherited marker is cleared, `admin: false` and `ADMIN: true` must not both reach normalization.
+		components := map[string]any{
+			"base":  map[string]any{"auth": map[string]any{"identities": map[string]any{"admin": map[string]any{"default": true}}}},
+			"child": map[string]any{"metadata": map[string]any{"inherits": []any{"base"}}, "auth": map[string]any{"identities": map[string]any{"ADMIN": map[string]any{"default": true}}}},
+		}
+		resolved, err := resolveCustomComponentInheritance(&schema.AtmosConfiguration{}, components["child"].(map[string]any), components, map[string]bool{})
+		require.NoError(t, err)
+
+		merged, err := auth.MergeComponentAuthConfig(&schema.AtmosConfiguration{}, globalAuth, resolved[cfg.AuthSectionName].(map[string]any))
+		require.NoError(t, err)
+
+		var defaults []string
+		for name, identity := range merged.Identities {
+			if identity.Default {
+				defaults = append(defaults, name)
+			}
+		}
+		require.Equal(t, []string{"admin"}, defaults)
+	}
+}
+
+// TestAlignIdentitySpellings pins the deterministic renaming rules for case-variant identity names.
+func TestAlignIdentitySpellings(t *testing.T) {
+	marker := func(def bool) map[string]any { return map[string]any{"default": def} }
+	identitiesOf := func(authSection map[string]any) map[string]any {
+		identities, ok := authSection[authIdentitiesKey].(map[string]any)
+		require.True(t, ok)
+		return identities
+	}
+
+	t.Run("renames a variant to the inherited spelling", func(t *testing.T) {
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"admin": marker(true)}}
+		component := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(true), "other": marker(false)}, "realm": "prod"}
+
+		aligned := alignIdentitySpellings(inherited, component)
+		assert.Equal(t, map[string]any{"admin": marker(true), "other": marker(false)}, identitiesOf(aligned))
+		assert.Equal(t, "prod", aligned["realm"], "non-identity keys are kept")
+		assert.Contains(t, identitiesOf(component), "ADMIN", "the input is not mutated")
+	})
+
+	t.Run("the exact spelling wins over a variant", func(t *testing.T) {
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"admin": marker(true)}}
+		// "ADMIN" sorts before "admin", so the exact entry is processed last and must still win.
+		component := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(false), "admin": marker(true)}}
+
+		assert.Equal(t, map[string]any{"admin": marker(true)}, identitiesOf(alignIdentitySpellings(inherited, component)))
+	})
+
+	t.Run("the exact spelling wins when it is processed first", func(t *testing.T) {
+		// With an uppercase inherited spelling the exact entry ("ADMIN") sorts before the variant ("admin").
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(true)}}
+		component := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(true), "admin": marker(false)}}
+
+		assert.Equal(t, map[string]any{"ADMIN": marker(true)}, identitiesOf(alignIdentitySpellings(inherited, component)))
+	})
+
+	t.Run("of two variants the lexicographically smallest wins", func(t *testing.T) {
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"admin": marker(false)}}
+		component := map[string]any{authIdentitiesKey: map[string]any{"Admin": marker(false), "ADMIN": marker(true)}}
+
+		assert.Equal(t, map[string]any{"admin": marker(true)}, identitiesOf(alignIdentitySpellings(inherited, component)))
+	})
+
+	t.Run("inherited spellings resolve deterministically", func(t *testing.T) {
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"admin": marker(false), "Admin": marker(true)}}
+		component := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(true)}}
+
+		assert.Equal(t, map[string]any{"Admin": marker(true)}, identitiesOf(alignIdentitySpellings(inherited, component)))
+	})
+
+	t.Run("returns the input unchanged when nothing needs renaming", func(t *testing.T) {
+		inherited := map[string]any{authIdentitiesKey: map[string]any{"admin": marker(true)}}
+		for name, component := range map[string]map[string]any{
+			"same spelling":      {authIdentitiesKey: map[string]any{"admin": marker(false)}},
+			"unrelated identity": {authIdentitiesKey: map[string]any{"operator": marker(true)}},
+			"no identities":      {"realm": "prod"},
+			"empty identities":   {authIdentitiesKey: map[string]any{}},
+			"non-map identities": {authIdentitiesKey: "!include auth.yaml"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				aligned := alignIdentitySpellings(inherited, component)
+				assert.Equal(t, component, aligned)
+			})
+		}
+	})
+
+	t.Run("returns the input unchanged without inherited identities", func(t *testing.T) {
+		component := map[string]any{authIdentitiesKey: map[string]any{"ADMIN": marker(true)}}
+		for name, inherited := range map[string]map[string]any{
+			"no identities":    {"realm": "prod"},
+			"empty identities": {authIdentitiesKey: map[string]any{}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				assert.Equal(t, component, alignIdentitySpellings(inherited, component))
+			})
+		}
+	})
 }
