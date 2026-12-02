@@ -215,12 +215,15 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         | `tsv` | `key<tab>value` | Tab-delimited for easy parsing |
         | `github` | `key=value` or heredoc | GitHub Actions step outputs (writes to `$GITHUB_OUTPUT` if set, otherwise stdout) |
 
-        The `hcl` format writes valid HCL that loads back unchanged as a `.tfvars` file. Map keys that are not HCL
-        identifiers (for example `"owner team"` or `"kubernetes.io/role"`) are quoted, and string values are escaped
-        with HCL rules, so a value such as `${var.name}` is exported as a literal string rather than an interpolation.
-        Top-level names cannot be quoted in HCL, so with `--flatten` every flattened name must be an HCL identifier:
-        a nested key such as `owner team` would produce `tags_owner team`, and Atmos reports an error instead of writing
-        an invalid file. Omit `--flatten` to keep such keys inside HCL objects, or use `json` or `yaml`.
+        The `hcl` format writes valid HCL that a `.tfvars` file can load. Map keys that are not HCL identifiers (for
+        example `"owner team"` or `"kubernetes.io/role"`) are quoted, and string values are escaped with HCL rules, so
+        a value such as `${var.name}` is exported as a literal string rather than an interpolation. Without
+        `--flatten` or `--uppercase`, the file loads back as the original outputs, except that outputs whose value is
+        `null` are skipped. `--uppercase` renames the outputs, and `--flatten` replaces nested maps and lists with
+        flattened top-level names (for example `tags.name` becomes `tags_name`). Top-level names cannot be quoted in
+        HCL, so with `--flatten` every flattened name must be an HCL identifier: a nested key such as `owner team` would
+        produce `tags_owner team`, and Atmos reports an error instead of writing an invalid file. Omit `--flatten` to
+        keep such keys inside HCL objects, or use `json` or `yaml`.
 
         ```shell
         atmos terraform output vpc -s dev --format=env
