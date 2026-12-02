@@ -28,17 +28,18 @@ const (
 // deep copy), so only their `auth` entries are replaced. The auth.ClearSupersededAuthDefaults function returns copies
 // of the layers it changes, so the components in the stack are never mutated.
 func clearSupersededInheritedAuthDefaults(inherited, component map[string]any) {
-	inheritedAuth, ok := inherited[cfg.AuthSectionName].(map[string]any)
-	if !ok {
-		return
-	}
 	componentAuth, ok := component[cfg.AuthSectionName].(map[string]any)
 	if !ok {
 		return
 	}
-
+	// Collapse the component's own case variants even when nothing is inherited, so the resolved component never
+	// carries two spellings of one identity.
+	inheritedAuth, hasInheritedAuth := inherited[cfg.AuthSectionName].(map[string]any)
 	componentAuth = alignIdentitySpellings(inheritedAuth, componentAuth)
 	component[cfg.AuthSectionName] = componentAuth
+	if !hasInheritedAuth {
+		return
+	}
 
 	layers := auth.ClearSupersededAuthDefaults([]map[string]any{inheritedAuth, componentAuth})
 	inherited[cfg.AuthSectionName] = layers[0]

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -239,19 +240,60 @@ func normalizeComponentIdentityDefaultMarkers(
 		return normalized, nil
 	}
 
+	// Visit spellings in sorted order: several entries can canonicalize to the same global identity (identity names
+	// are case-insensitive), and they are combined rather than left to map iteration order.
+	identityNames := make([]string, 0, len(identities))
+	for identityName := range identities {
+		identityNames = append(identityNames, identityName)
+	}
+	sort.Strings(identityNames)
+
 	normalizedIdentities := make(map[string]any, len(identities))
-	for identityName, rawIdentity := range identities {
-		marker, err := resolveComponentIdentityMarker(globalAuth, identityName, rawIdentity)
+	for _, identityName := range identityNames {
+		marker, err := resolveComponentIdentityMarker(globalAuth, identityName, identities[identityName])
 		if err != nil {
 			return nil, err
 		}
-		if marker.keep {
-			normalizedIdentities[marker.canonicalName] = marker.value
+		if !marker.keep {
+			continue
 		}
+		if existing, collides := normalizedIdentities[marker.canonicalName]; collides {
+			normalizedIdentities[marker.canonicalName] = combineCanonicalIdentityEntries(existing, marker.value)
+			continue
+		}
+		normalizedIdentities[marker.canonicalName] = marker.value
 	}
 
 	normalized["identities"] = normalizedIdentities
 	return normalized, nil
+}
+
+// combineCanonicalIdentityEntries combines two component identity entries that canonicalize to the same global
+// identity, given in sorted spelling order. Map entries are merged field by field (the later spelling's fields
+// override), and when either entry carries a `default` marker the identity is the default if any of them marks it
+// `default: true`, so a selected default is never lost to a conflicting `default: false` spelling. When either entry
+// is not a map (for example an `!include` string), the first entry is kept.
+func combineCanonicalIdentityEntries(first, second any) any {
+	firstEntry, firstIsMap := first.(map[string]any)
+	secondEntry, secondIsMap := second.(map[string]any)
+	if !firstIsMap || !secondIsMap {
+		return first
+	}
+
+	combined := make(map[string]any, len(firstEntry)+len(secondEntry))
+	for key, value := range firstEntry {
+		combined[key] = value
+	}
+	for key, value := range secondEntry {
+		combined[key] = value
+	}
+
+	_, firstHasDefault := firstEntry[authLayerDefaultKey]
+	_, secondHasDefault := secondEntry[authLayerDefaultKey]
+	if firstHasDefault || secondHasDefault {
+		combined[authLayerDefaultKey] = firstEntry[authLayerDefaultKey] == true || secondEntry[authLayerDefaultKey] == true
+	}
+	return combined
 }
 
 // componentIdentityMarker is the classification of a single component

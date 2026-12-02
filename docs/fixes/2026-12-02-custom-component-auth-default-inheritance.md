@@ -67,7 +67,16 @@ Found while addressing review feedback on #3807.
   deterministically: the lexicographically smallest spelling is kept, fields are combined in sorted order, and the
   identity is the default when any variant marks it `default: true`. Each layer therefore carries one spelling per
   identity before inherited defaults are cleared, and normalization never chooses between conflicting markers by map
-  order.
+  order. The component's own variants are collapsed even when no base contributes `auth`.
+- `pkg/auth/config_helpers.go`: `normalizeComponentIdentityDefaultMarkers`, used by `MergeComponentAuthConfig` for
+  every component type, iterated the component's identities in map order and wrote each entry under its canonical
+  global name, so a single layer that selected one identity under two spellings with conflicting markers
+  (`admin: {default: false}` and `ADMIN: {default: true}`) kept whichever entry was visited last. This was already the
+  case on `main` for built-in component types too, and for container/emulator components without bases or whose
+  bases have no `auth`. It now visits spellings in sorted order and combines entries that canonicalize to the same
+  identity with `combineCanonicalIdentityEntries`: map entries are merged field by field (the later spelling's fields
+  override), and the identity is the default when any spelling marks it `default: true`. A non-map entry (for
+  example an `!include` string) keeps the first entry.
 
 Behavior is unchanged when the component declares no default of its own: an inherited default is kept as before.
 
@@ -99,11 +108,22 @@ Behavior is unchanged when the component declares no default of its own: an inhe
   - `TestCustomComponentMultipleBasesCaseVariantDefault_MergeWithGlobalAuth`: two bases mark `admin` and `ADMIN` as
     default and the child selects `ADMIN`; after `auth.MergeComponentAuthConfig` the child's default is the only one,
     every time. With the base alignment call disabled, every multiple-base case fails.
+  - `TestCustomComponentOwnCaseVariants_MergeWithGlobalAuth` (repeated 50 times): a component whose own `auth` has
+    `admin: {default: false}` and `ADMIN: {default: true}`, with a base that has no `auth` and with no bases at all;
+    after `auth.MergeComponentAuthConfig` the component's `admin` default is the only one.
+- New `pkg/auth/config_helpers_case_variant_test.go`:
+  - `TestMergeComponentAuthConfig_CaseVariantMarkersAreDeterministic` (each case repeated 100 times): conflicting
+    markers in either spelling order resolve to the default, all-false markers keep the global default, and a marker
+    combined with a full entry keeps the default. Before the change the conflicting cases failed intermittently.
+  - `TestNormalizeComponentIdentityDefaultMarkers_CaseVariants`: the combining rule at the normalization step,
+    including field merging, non-map entries, distinct identities, and no input mutation.
+  - `normalizeComponentIdentityDefaultMarkers` and `combineCanonicalIdentityEntries` have 100% statement coverage
+    from the `pkg/auth` tests.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
   "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
 - Every function in `internal/exec/stack_processor_custom_auth.go` has 100% statement coverage from these tests.
 - `go test ./internal/exec -run 'Custom|Container|Emulator|Inherit|Auth|StackProcessor|ProcessStack|Describe'` and
-  `go test ./pkg/component/container/... ./pkg/component/emulator/... ./pkg/auth/...` pass.
+  `go test ./pkg/component/... ./pkg/config/... ./pkg/auth/...` pass.
 - `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.
 
 ## Follow-ups
