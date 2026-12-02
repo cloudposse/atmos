@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
@@ -14,28 +15,56 @@ import (
 	"github.com/cloudposse/atmos/pkg/store"
 )
 
-// readCache maps each store instance to its successful reads, so repeated
-// `!store`, `!store.get` and `atmos.Store` reads of one key under one binding hit the
-// backend once. Multi-component Terraform runs bind every store to an auth resolver,
-// which used to bypass every other cache and turned each reference into a live read.
-// Keying by the store value (not its address) keeps the store alive while it has
-// entries, so a new store can never inherit another store's cached reads.
-var readCache sync.Map // store.Store -> *sync.Map (readCacheKey -> value)
+// readCache holds successful store reads, so repeated `!store`, `!store.get` and
+// `atmos.Store` reads of one key under one credential binding hit the backend once.
+// Multi-component Terraform runs bind every store to an auth resolver, which used to
+// bypass every other cache and turned each reference into a live read.
+//
+// Entries are grouped by readScope. The scope holds the store, resolver and auth manager
+// values (not their addresses), which keeps them alive while they have entries, so a new
+// object at a reused address never inherits another object's reads.
+var readCache sync.Map // readScope -> *sync.Map (readCacheKey -> value)
 
-func backendReadCache(backend store.Store) *sync.Map {
-	entries, _ := readCache.LoadOrStore(backend, &sync.Map{})
-	return entries.(*sync.Map)
+// readWrites counts store writes. A read is cached only when no write happened while it
+// ran, so a value read before a write is never stored after it.
+var readWrites atomic.Uint64
+
+// readCacheMu orders invalidation against storing a new entry, so an entry checked
+// against the write count cannot be stored after a write has invalidated its store.
+var readCacheMu sync.Mutex
+
+func init() {
+	store.OnWrite(invalidateReads)
 }
 
-// readCacheFields identifies one store read. Every field that can change the value or
-// the credentials used to read it is a separate field, so distinct requests never share
-// an entry.
+// readScope is the credential binding a read was made under.
+type readScope struct {
+	backend  store.Store
+	resolver store.AuthContextResolver
+	manager  any
+}
+
+// invalidateReads drops every cached read of backend after a write to it.
+func invalidateReads(backend store.Store) {
+	readCacheMu.Lock()
+	defer readCacheMu.Unlock()
+	readWrites.Add(1)
+	readCache.Range(func(scope, _ any) bool {
+		if scope.(readScope).backend == backend {
+			readCache.Delete(scope)
+		}
+		return true
+	})
+}
+
+// readCacheFields identifies one store read within a scope. Every field that can change
+// the value or the credentials used to read it is a separate field, so distinct requests
+// never share an entry.
 type readCacheFields struct {
 	BasePath     string
 	ConfigPath   string
 	AuthStack    string
 	Identity     string
-	AuthManager  string
 	Auth         *schema.AuthConfig
 	AuthDisabled bool
 	StoreConfig  store.StoreConfig
@@ -46,50 +75,26 @@ type readCacheFields struct {
 	GetKey       bool
 }
 
-// readCacheKey returns the readCache key for a read, or false when the read must not be
-// cached: the store is not pointer-backed, an identity-aware store cannot report the
-// identity it is bound to, or the effective auth configuration cannot be determined.
-// Call it while the store's auth binding is held (inside WithStoreAuth).
-func readCacheKey(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, p *storeParams, getKey bool) (string, bool) {
+// readCacheEntry returns the scope and key for a read, or false when the read must not be
+// cached. Call it while the store's auth binding is held (inside WithStoreAuth).
+func readCacheEntry(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, p *storeParams, getKey bool) (readScope, string, bool) {
 	backend := ac.Stores[p.storeName]
-	backendValue := reflect.ValueOf(backend)
-	if backend == nil || backendValue.Kind() != reflect.Pointer || backendValue.IsNil() {
-		return "", false
+	if !isPointer(backend) || !isComparable(ac.AuthManager) {
+		return readScope{}, "", false
 	}
-
-	identity := ""
-	if _, identityAware := backend.(store.IdentityAwareStore); identityAware {
-		named, ok := backend.(interface{ IdentityName() string })
-		if !ok {
-			return "", false
-		}
-		identity = named.IdentityName()
+	identity, resolver, ok := storeBinding(backend)
+	if !ok {
+		return readScope{}, "", false
 	}
-
-	effectiveAuth := &ac.Auth
-	if info != nil {
-		if componentAuth, _ := info.ComponentSection[cfg.AuthSectionName].(map[string]any); len(componentAuth) > 0 {
-			merged, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
-			if err != nil {
-				return "", false
-			}
-			effectiveAuth = merged
-		}
+	effectiveAuth, ok := effectiveReadAuth(ac, info)
+	if !ok {
+		return readScope{}, "", false
 	}
-
-	// An identity can select stack-specific endpoints, so keep callers in different stacks
-	// apart whenever an identity can apply; with ambient credentials they share entries.
-	authStack := ""
-	if info != nil && (ac.StoresConfig[p.storeName].Identity != "" || len(effectiveAuth.Identities) > 0) {
-		authStack = info.Stack
-	}
-
 	encoded, err := json.Marshal(readCacheFields{
 		BasePath:     ac.BasePath,
 		ConfigPath:   ac.CliConfigPath,
-		AuthStack:    authStack,
+		AuthStack:    readAuthStack(ac, info, p.storeName, effectiveAuth),
 		Identity:     identity,
-		AuthManager:  fmt.Sprintf("%p", ac.AuthManager),
 		Auth:         effectiveAuth,
 		AuthDisabled: (info != nil && info.AuthDisabled) || authdeferred.AuthDisabled(ac.AuthManager),
 		StoreConfig:  ac.StoresConfig[p.storeName],
@@ -100,30 +105,103 @@ func readCacheKey(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInf
 		GetKey:       getKey,
 	})
 	if err != nil {
-		return "", false
+		return readScope{}, "", false
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(encoded)), true
+	scope := readScope{backend: backend, resolver: resolver, manager: ac.AuthManager}
+	return scope, fmt.Sprintf("%x", sha256.Sum256(encoded)), true
+}
+
+// storeBinding returns the identity and resolver an identity-aware store reads with.
+// Identity-aware stores that cannot report their binding are not cached.
+func storeBinding(backend store.Store) (string, store.AuthContextResolver, bool) {
+	if _, identityAware := backend.(store.IdentityAwareStore); !identityAware {
+		return "", nil, true
+	}
+	bound, ok := backend.(store.BoundIdentityStore)
+	if !ok {
+		return "", nil, false
+	}
+	resolver := bound.AuthResolver()
+	if !isComparable(resolver) {
+		return "", nil, false
+	}
+	return bound.IdentityName(), resolver, true
+}
+
+// effectiveReadAuth returns the auth configuration that applies to the read: the global
+// configuration merged with the calling component's `auth` section, as resolved by
+// WithStoreAuth. It returns false when the merge fails.
+func effectiveReadAuth(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (*schema.AuthConfig, bool) {
+	if info == nil {
+		return &ac.Auth, true
+	}
+	componentAuth, _ := info.ComponentSection[cfg.AuthSectionName].(map[string]any)
+	if len(componentAuth) == 0 {
+		return &ac.Auth, true
+	}
+	merged, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
+	return merged, err == nil
+}
+
+// readAuthStack keeps callers in different stacks apart whenever an identity can apply,
+// because an identity can select stack-specific endpoints. With ambient credentials,
+// callers share entries.
+func readAuthStack(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, storeName string, effectiveAuth *schema.AuthConfig) string {
+	if info == nil || (ac.StoresConfig[storeName].Identity == "" && len(effectiveAuth.Identities) == 0) {
+		return ""
+	}
+	return info.Stack
+}
+
+func isPointer(value any) bool {
+	v := reflect.ValueOf(value)
+	return value != nil && v.Kind() == reflect.Pointer && !v.IsNil()
+}
+
+// isComparable reports whether value can be part of a map key.
+func isComparable(value any) bool {
+	return value == nil || reflect.TypeOf(value).Comparable()
 }
 
 // cachedStoreRead returns a cached value for the read, or performs it and caches a
-// successful, non-nil result. A result is not cached when the store's binding changed
-// during the read.
+// successful, non-nil result. A result is not cached when the store's binding changed or
+// the store was written to while the read ran.
 func cachedStoreRead(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, p *storeParams, getKey bool, read func() (any, error)) (any, error) {
-	key, cacheable := readCacheKey(ac, info, p, getKey)
-	var entries *sync.Map
-	if cacheable {
-		entries = backendReadCache(ac.Stores[p.storeName])
-		if value, found := entries.Load(key); found {
-			return value, nil
-		}
+	writes := readWrites.Load()
+	scope, key, cacheable := readCacheEntry(ac, info, p, getKey)
+	if value, hit := cachedRead(scope, key, cacheable); hit {
+		return value, nil
 	}
 
 	value, err := read()
 	if err != nil || value == nil || !cacheable {
 		return value, err
 	}
-	if after, stillCacheable := readCacheKey(ac, info, p, getKey); stillCacheable && after == key {
-		entries.Store(key, value)
+	afterScope, afterKey, stillCacheable := readCacheEntry(ac, info, p, getKey)
+	if stillCacheable && afterScope == scope && afterKey == key {
+		storeRead(scope, key, value, writes)
 	}
 	return value, nil
+}
+
+func cachedRead(scope readScope, key string, cacheable bool) (any, bool) {
+	if !cacheable {
+		return nil, false
+	}
+	entries, found := readCache.Load(scope)
+	if !found {
+		return nil, false
+	}
+	return entries.(*sync.Map).Load(key)
+}
+
+// storeRead caches value unless the store was written to since writes was counted.
+func storeRead(scope readScope, key string, value any, writes uint64) {
+	readCacheMu.Lock()
+	defer readCacheMu.Unlock()
+	if readWrites.Load() != writes {
+		return
+	}
+	entries, _ := readCache.LoadOrStore(scope, &sync.Map{})
+	entries.(*sync.Map).Store(key, value)
 }

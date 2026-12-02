@@ -179,6 +179,11 @@ func (s *GSMStore) IdentityName() string {
 	return s.identityName
 }
 
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *GSMStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
+}
+
 // initDefaultClient initializes the GCP client using store-level credentials or default credential chain.
 func (s *GSMStore) initDefaultClient() error {
 	ctx := context.Background()

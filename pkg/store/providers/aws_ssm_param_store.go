@@ -149,6 +149,11 @@ func (s *SSMStore) IdentityName() string {
 	return s.identityName
 }
 
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *SSMStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
+}
+
 // SetSecret implements store.SecretAwareStore. When true, writes use the SecureString type.
 func (s *SSMStore) SetSecret(secret bool) {
 	s.secret = secret

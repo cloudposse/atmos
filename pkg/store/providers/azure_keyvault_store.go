@@ -187,6 +187,11 @@ func (s *AzureKeyVaultStore) IdentityName() string {
 	return s.identityName
 }
 
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *AzureKeyVaultStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
+}
+
 // initDefaultClient initializes the Azure client using the default credential chain.
 func (s *AzureKeyVaultStore) initDefaultClient() error {
 	cred, err := s.defaultCredential(nil)

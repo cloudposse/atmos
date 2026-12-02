@@ -132,6 +132,11 @@ func (s *SecretsManagerStore) IdentityName() string {
 	return s.identityName
 }
 
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *SecretsManagerStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
+}
+
 func (s *SecretsManagerStore) initDefaultClient() error {
 	ctx := context.TODO()
 	cfgOpts := []func(*config.LoadOptions) error{config.WithRegion(s.region)}
