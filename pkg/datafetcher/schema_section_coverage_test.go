@@ -159,10 +159,22 @@ var nonManifestSections = map[string]struct{}{
 // schema, not added here.
 //
 // TODO(schema-reconciliation): close these gaps and delete the entries.
-//   - top-level `ansible` and global `auth` are not yet modeled (only component-level auth is).
+//   - top-level `ansible` is not yet modeled.
 var knownSchemaGaps = map[string]struct{}{
 	"topLevel:ansible": {},
-	"topLevel:auth":    {},
+}
+
+// componentTypeSectionDefs are the component-type section definitions (`terraform:`, `helmfile:`,
+// ...) whose `auth` the stack processor reads and merges into every component of that type
+// (internal/exec/stack_processor_process_stacks.go). `ansible` has no section definition yet (see
+// knownSchemaGaps).
+var componentTypeSectionDefs = []string{
+	"terraform",
+	"helmfile",
+	"packer",
+	"kubernetes",
+	"helm",
+	"aws_cloudformation",
 }
 
 // componentManifestDefs are the per-component-type manifest definitions whose `properties` model
@@ -210,6 +222,24 @@ func TestSchemaCoversAllSections(t *testing.T) {
 		if scope.component {
 			assertCovered(t, component, "component", value)
 		}
+	}
+}
+
+// TestSchemaCoversComponentTypeAuth asserts every component-type section models `auth`, so a
+// stack-level default identity (`terraform: auth: identities: <name>: default: true`) passes
+// `atmos validate stacks`.
+func TestSchemaCoversComponentTypeAuth(t *testing.T) {
+	schema := loadEmbeddedSchema(t)
+	defs, ok := schema["definitions"].(map[string]any)
+	require.True(t, ok, "schema should have definitions")
+
+	for _, defName := range componentTypeSectionDefs {
+		def, ok := defs[defName].(map[string]any)
+		require.Truef(t, ok, "schema should define %s", defName)
+		_, present := objectVariantProps(def)["auth"]
+		require.Truef(t, present,
+			"component-type section %q does not model `auth` in pkg/datafetcher/schema/atmos/manifest/1.0.json",
+			defName)
 	}
 }
 

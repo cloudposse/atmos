@@ -24,6 +24,9 @@
     "import": {
       "$ref": "#/definitions/import"
     },
+    "auth": {
+      "$ref": "#/definitions/component_auth"
+    },
     "terraform": {
       "$ref": "#/definitions/terraform"
     },
@@ -467,6 +470,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
@@ -681,6 +687,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
@@ -1196,6 +1205,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
@@ -1777,6 +1789,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
