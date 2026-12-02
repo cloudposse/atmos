@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -192,16 +193,43 @@ func cachedRead(scope readScope, key string, cacheable bool) (any, bool) {
 	if !found {
 		return nil, false
 	}
-	return entries.(*sync.Map).Load(key)
+	value, hit := entries.(*sync.Map).Load(key)
+	if !hit {
+		return nil, false
+	}
+	return copyValue(value)
 }
 
-// storeRead caches value unless the store was written to since writes was counted.
+// storeRead caches a copy of value unless the store was written to since writes was
+// counted. The caller keeps the original, so changing it cannot change the cache.
 func storeRead(scope readScope, key string, value any, writes uint64) {
+	cached, ok := copyValue(value)
+	if !ok {
+		return
+	}
 	readCacheMu.Lock()
 	defer readCacheMu.Unlock()
 	if readWrites.Load() != writes {
 		return
 	}
 	entries, _ := readCache.LoadOrStore(scope, &sync.Map{})
-	entries.(*sync.Map).Store(key, value)
+	entries.(*sync.Map).Store(key, cached)
+}
+
+// copyValue returns a deep copy of a store value, so maps and slices handed to one
+// caller (and possibly changed by a template) are never shared with another read. It
+// returns false when the value cannot be copied; such a value is not cached.
+func copyValue(value any) (any, bool) {
+	switch value.(type) {
+	case map[string]any, []any:
+	default:
+		if v := reflect.ValueOf(value); v.Kind() != reflect.Map && v.Kind() != reflect.Slice {
+			return value, true
+		}
+	}
+	copied, err := merge.DeepCopyMap(map[string]any{"value": value})
+	if err != nil {
+		return nil, false
+	}
+	return copied["value"], true
 }

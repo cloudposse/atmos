@@ -106,10 +106,12 @@ func NewSecretsManagerStore(options SecretsManagerStoreOptions, identityName str
 }
 
 // SetAuthContext implements IdentityAwareStore.
+// The client is dropped when the identity or, for an identity-bound store, the resolver changes (store.Rebind).
 func (s *SecretsManagerStore) SetAuthContext(resolver store.AuthContextResolver, identityName string) {
+	identity, reset := store.Rebind(s.identityName, s.authResolver, identityName, resolver)
 	s.authResolver = resolver
-	if identityName != "" && s.identityName != identityName {
-		s.identityName = identityName
+	s.identityName = identity
+	if reset {
 		s.client = nil
 		s.initOnce = sync.Once{}
 		s.initErr = nil

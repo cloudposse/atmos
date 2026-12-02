@@ -161,10 +161,12 @@ func NewAzureKeyVaultStore(options AzureKeyVaultStoreOptions, identityName strin
 
 // SetAuthContext implements store.IdentityAwareStore.
 // If identityName is non-empty, it overrides the store's identity. Otherwise, the existing identity is preserved.
+// The client is dropped when the identity or, for an identity-bound store, the resolver changes (store.Rebind).
 func (s *AzureKeyVaultStore) SetAuthContext(resolver store.AuthContextResolver, identityName string) {
+	identity, reset := store.Rebind(s.identityName, s.authResolver, identityName, resolver)
 	s.authResolver = resolver
-	if identityName != "" && s.identityName != identityName {
-		s.identityName = identityName
+	s.identityName = identity
+	if reset {
 		s.client = nil
 		s.initOnce = sync.Once{}
 		s.initErr = nil

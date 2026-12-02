@@ -255,6 +255,28 @@ func TestStoreReadCacheSkipsReadsDuringRebind(t *testing.T) {
 	require.Equal(t, 2, backend.total(), "a value read while the binding changed is not cached")
 }
 
+func TestStoreReadCacheReturnsIndependentCopies(t *testing.T) {
+	backend := newCacheTestStore()
+	backend.written["global/account-map/full"] = map[string]any{"audit": "111", "tags": []any{"a"}}
+	ac := cacheTestConfig(backend)
+
+	first, err := LookupStore(ac, nil, accountMap)
+	require.NoError(t, err)
+	// A template changing the value it received (e.g. Sprig `set`) must not change the cache.
+	first.(map[string]any)["audit"] = "changed"
+	first.(map[string]any)["tags"].([]any)[0] = "changed"
+
+	second, err := LookupStore(ac, nil, accountMap)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"audit": "111", "tags": []any{"a"}}, second)
+	second.(map[string]any)["audit"] = "changed again"
+
+	third, err := LookupStore(ac, nil, accountMap)
+	require.NoError(t, err)
+	require.Equal(t, "111", third.(map[string]any)["audit"], "each cache hit gets its own copy")
+	require.Equal(t, 1, backend.total())
+}
+
 func TestStoreReadCacheSkipsStoresWithoutBinding(t *testing.T) {
 	backend := &unboundCacheTestStore{}
 	ac := cacheTestConfig(backend)

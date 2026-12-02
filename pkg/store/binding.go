@@ -1,6 +1,38 @@
 package store
 
-import "sync"
+import (
+	"reflect"
+	"sync"
+)
+
+// Rebind applies the SetAuthContext rules shared by identity-aware stores. It returns the
+// identity the store reads with afterwards (identityName, or the current identity when
+// identityName is empty) and whether the store must drop its client: when the identity
+// changes, or when an identity-bound store gets a different resolver. A client
+// initialized through the previous resolver must not serve reads under the new one, or a
+// read could use the old credentials and be cached under the new binding.
+func Rebind(currentIdentity string, currentResolver AuthContextResolver, identityName string, resolver AuthContextResolver) (string, bool) {
+	identity := currentIdentity
+	if identityName != "" {
+		identity = identityName
+	}
+	if identity != currentIdentity {
+		return identity, true
+	}
+	return identity, identity != "" && !sameResolver(currentResolver, resolver)
+}
+
+// sameResolver reports whether a and b are the same resolver. Resolvers of a type that
+// cannot be compared are treated as different, which only costs a new client.
+func sameResolver(a, b AuthContextResolver) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if !reflect.TypeOf(a).Comparable() || !reflect.TypeOf(b).Comparable() {
+		return false
+	}
+	return a == b
+}
 
 // BoundIdentityStore is an identity-aware store that reports its current credential
 // binding. Callers that cache reads use it to keep reads made under different
