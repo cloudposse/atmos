@@ -158,7 +158,8 @@ func defaultIdentities(t *testing.T, section map[string]any) []string {
 
 // TestStackAuthDoesNotReachContainerComponents pins the documented scope of stack-level `auth`: it is merged into the
 // built-in component types only. `container` components go through the custom-type pass-through, which merges global
-// vars, settings and env but not `auth`, so they keep only their own `auth` block.
+// vars, settings and env but not `auth`, so stack-level `auth` never reaches them. They use their own `auth` block and
+// any `auth` inherited from a base component through `metadata.inherits`.
 func TestStackAuthDoesNotReachContainerComponents(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "stacks"), 0o755))
@@ -200,6 +201,9 @@ components:
         identities:
           local-admin:
             default: true
+    cache-replica:
+      metadata:
+        inherits: [cache]
 `), 0o600))
 
 	t.Chdir(dir)
@@ -236,4 +240,9 @@ components:
 	cache, ok := containerComponents["cache"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, []string{"local-admin"}, defaultIdentities(t, cache), "a container component keeps its own auth")
+
+	replica, ok := containerComponents["cache-replica"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []string{"local-admin"}, defaultIdentities(t, replica),
+		"a container component inherits auth from a base named in metadata.inherits, but still not the stack default")
 }

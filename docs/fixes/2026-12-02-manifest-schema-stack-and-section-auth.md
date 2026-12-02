@@ -54,7 +54,9 @@ accounts, where each stack file names its own account identity as the stack defa
   issue's example, and a "Default Identity Precedence" heading that states all three levels. The section states
   the actual scope of stack-level `auth`: it is merged into the seven built-in component types only. `container`
   and `emulator` components go through the custom-type pass-through, which merges global vars, settings and env
-  but not `auth`, so they use only their own `auth` block. The `component_auth` schema description says the same.
+  but not `auth`, so stack-level `auth` is not merged into them. A base component named in `metadata.inherits`
+  still contributes its `auth` block beneath the component's own block (custom-type inheritance deep-merges the
+  base). The `component_auth` schema description says the same.
 - `agent-skills/skills/atmos-schemas/`: corrected the outdated `component_auth` snippet and added `ansible` and
   stack-level `auth` to the schema overview.
 
@@ -91,8 +93,9 @@ silently. For example, a non-boolean `default` reports
   default supersedes the stack default (Terraform, Helmfile, Ansible), a component default supersedes the section
   default, and a type without a section default keeps the stack default (Packer).
   `TestStackAuthDoesNotReachContainerComponents` pins the documented scope: a Terraform component inherits the
-  stack default, a container component without `auth` gets no `auth` section, and a container component keeps
-  its own `auth`.
+  stack default, a container component without `auth` gets no `auth` section, a container component keeps
+  its own `auth`, and a container component that inherits a base through `metadata.inherits` gets the base's
+  `auth` but still not the stack default.
 - `go test ./pkg/datafetcher/...` passes, including `TestSchemaCoversAllSections` with an empty
   `knownSchemaGaps`.
 - `go test ./pkg/doctor/... ./cmd/stack/... ./pkg/auth/...` and the `internal/exec` validate, stack-processor,
@@ -111,4 +114,8 @@ silently. For example, a non-boolean `default` reports
 
 ## Follow-ups
 
-None.
+- Pre-existing on `main`, found while verifying the review feedback: custom-type inheritance
+  (`resolveCustomComponentInheritance`, used by `container` and `emulator` components) deep-merges a base's
+  `auth` with `m.Merge` and does not run `auth.ClearSupersededAuthDefaults`. A child that declares its own
+  `default: true` identity keeps the base's default as well (two defaults), while a Terraform child in the same
+  situation clears the base default. Not changed here; the decision on fixing it or tracking it is pending.

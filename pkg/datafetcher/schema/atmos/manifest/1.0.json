@@ -5339,7 +5339,7 @@
     },
     "component_auth": {
       "title": "component_auth",
-      "description": "Authentication configuration. Overrides or extends the global auth providers and identities from atmos.yaml. In a component it applies to that component. At the stack level it is merged into every component of the built-in types (terraform, helmfile, packer, ansible, kubernetes, helm, aws/cloudformation), and in a component-type section into every component of that type; container and emulator components use only their own `auth`. The most specific `default: true` identity wins.",
+      "description": "Authentication configuration. Overrides or extends the global auth providers and identities from atmos.yaml. In a component it applies to that component. At the stack level it is merged into every component of the built-in types (terraform, helmfile, packer, ansible, kubernetes, helm, aws/cloudformation), and in a component-type section into every component of that type. Container and emulator components do not receive stack-level `auth`; they use their own `auth` and any `auth` inherited from a base component through `metadata.inherits`. For the built-in types, the most specific `default: true` identity wins.",
       "oneOf": [
         {
           "type": "string",
