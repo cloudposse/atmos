@@ -394,6 +394,11 @@ var (
 	ErrInvalidFormat        = errors.New("invalid format")
 	ErrOutputFormat         = errors.New("output format error")
 
+	// ErrHCLInvalidAttributeName is returned when HCL output would need a top-level attribute name that is not an
+	// HCL identifier (for example a --flatten name built from a nested map key with a space). HCL cannot quote
+	// top-level attribute names, so the file would not parse.
+	ErrHCLInvalidAttributeName = errors.New("output name is not a valid HCL attribute name")
+
 	// File operation errors.
 	ErrRefusingToDeleteSymlink = ErrRefuseDeleteSymbolicLink
 

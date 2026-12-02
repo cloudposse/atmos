@@ -226,15 +226,6 @@ func formatSingleYAML(value any) (string, error) {
 	return string(yamlBytes), nil
 }
 
-// formatSingleHCL outputs a single value as HCL assignment.
-func formatSingleHCL(key string, value any) (string, error) {
-	hclValue, err := valueToHCL(value)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s = %s\n", key, hclValue), nil
-}
-
 // formatSingleEnv outputs a single value as key=value.
 func formatSingleEnv(key string, value any) (string, error) {
 	return envfmt.FormatValue(key, value, envfmt.FormatEnv)
@@ -282,28 +273,6 @@ func formatYAML(outputs map[string]any) (string, error) {
 		return "", fmt.Errorf("failed to marshal outputs to YAML: %w", err)
 	}
 	return string(yamlBytes), nil
-}
-
-// formatHCL outputs as HCL format: key = "value".
-func formatHCL(outputs map[string]any) (string, error) {
-	keys := sortedKeys(outputs)
-	var sb strings.Builder
-
-	for _, key := range keys {
-		value := outputs[key]
-		if value == nil {
-			continue // Skip null values.
-		}
-
-		hclValue, err := valueToHCL(value)
-		if err != nil {
-			return "", err
-		}
-
-		fmt.Fprintf(&sb, "%s = %s\n", key, hclValue)
-	}
-
-	return sb.String(), nil
 }
 
 // formatEnv outputs key=value (no quotes, no export) - ideal for $GITHUB_OUTPUT.
@@ -393,73 +362,6 @@ func valueToString(value any) (string, error) {
 		}
 		return string(jsonBytes), nil
 	}
-}
-
-// valueToHCL converts a terraform output value to HCL format.
-func valueToHCL(value any) (string, error) {
-	switch v := value.(type) {
-	case string:
-		// HCL escaping, not Go's %q: Go emits escapes HCL rejects (\a, \x00) and leaves ${ and %{ unescaped, which HCL
-		// would evaluate as an interpolation or directive.
-		return quoteHCLString(v), nil
-	case float64:
-		return formatHCLNumber(v), nil
-	case bool:
-		return fmt.Sprintf("%t", v), nil
-	case nil:
-		return "null", nil
-	case []any:
-		return formatHCLList(v)
-	case map[string]any:
-		return formatHCLObject(v)
-	default:
-		return formatHCLFallback(v)
-	}
-}
-
-// formatHCLNumber formats a float64 as integer if whole, otherwise as float.
-func formatHCLNumber(v float64) string {
-	if v == float64(int64(v)) {
-		return fmt.Sprintf("%d", int64(v))
-	}
-	return fmt.Sprintf(defaultFmt, v)
-}
-
-// formatHCLList formats a slice as an HCL list.
-func formatHCLList(v []any) (string, error) {
-	items := make([]string, 0, len(v))
-	for _, item := range v {
-		hclItem, err := valueToHCL(item)
-		if err != nil {
-			return "", err
-		}
-		items = append(items, hclItem)
-	}
-	return "[" + strings.Join(items, ", ") + "]", nil
-}
-
-// formatHCLObject formats a map as an HCL object.
-func formatHCLObject(v map[string]any) (string, error) {
-	keys := sortedKeys(v)
-	items := make([]string, 0, len(keys))
-	for _, key := range keys {
-		hclValue, err := valueToHCL(v[key])
-		if err != nil {
-			return "", err
-		}
-		// Keys that are not HCL identifiers are quoted so the object parses and keeps the key exactly.
-		items = append(items, fmt.Sprintf("%s = %s", hclObjectKey(key), hclValue))
-	}
-	return "{\n    " + strings.Join(items, "\n    ") + "\n  }", nil
-}
-
-// formatHCLFallback uses JSON encoding for unknown types.
-func formatHCLFallback(v any) (string, error) {
-	jsonBytes, err := json.Marshal(v)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal value to HCL: %w", err)
-	}
-	return string(jsonBytes), nil
 }
 
 // sortedKeys returns the keys of a map sorted alphabetically.

@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	ctyjson "github.com/zclconf/go-cty/cty/json"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // parseHCLAttributes parses formatter output as a Terraform .tfvars file and returns each attribute's evaluated value
@@ -240,4 +242,54 @@ func TestQuoteHCLString(t *testing.T) {
 			assert.Equal(t, tt.want, quoteHCLString(tt.in))
 		})
 	}
+}
+
+// TestFormatHCL_InvalidTopLevelNamesAreRejected covers top-level attribute names, which HCL cannot quote. With
+// --flatten, nested map keys become part of the top-level name (`tags` + `owner team` -> `tags_owner team`), so the
+// formatter must reject the name with a clear error instead of writing a file that does not parse.
+func TestFormatHCL_InvalidTopLevelNamesAreRejected(t *testing.T) {
+	outputs := map[string]any{"tags": map[string]any{"owner team": "platform", "name": "app"}}
+
+	t.Run("flatten produces a name that is not an identifier", func(t *testing.T) {
+		_, err := FormatOutputsWithOptions(outputs, FormatHCL, FormatOptions{Flatten: true})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrHCLInvalidAttributeName)
+		assert.Contains(t, err.Error(), "tags_owner team")
+	})
+
+	t.Run("flatten with identifier keys still writes valid HCL", func(t *testing.T) {
+		src, err := FormatOutputsWithOptions(map[string]any{"tags": map[string]any{"name": "app", "env": "dev"}}, FormatHCL, FormatOptions{Flatten: true})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"tags_env": "dev", "tags_name": "app"}, parseHCLAttributes(t, src))
+	})
+
+	t.Run("without flatten the nested keys are quoted and the file parses", func(t *testing.T) {
+		src, err := FormatOutputsWithOptions(outputs, FormatHCL, FormatOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"tags": normalizeViaJSON(t, outputs["tags"])}, parseHCLAttributes(t, src))
+	})
+
+	t.Run("uppercase keeps identifier names valid", func(t *testing.T) {
+		src, err := FormatOutputsWithOptions(map[string]any{"vpc_id": "vpc-123"}, FormatHCL, FormatOptions{Uppercase: true})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"VPC_ID": "vpc-123"}, parseHCLAttributes(t, src))
+	})
+
+	t.Run("a null value with an invalid name is skipped, not rejected", func(t *testing.T) {
+		src, err := FormatOutputs(map[string]any{"bad name": nil, "ok": "v"}, FormatHCL)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"ok": "v"}, parseHCLAttributes(t, src))
+	})
+
+	t.Run("single value with an invalid name", func(t *testing.T) {
+		_, err := FormatSingleValue("bad name", "v", FormatHCL)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrHCLInvalidAttributeName)
+	})
+
+	t.Run("a keyword is a valid top-level attribute name", func(t *testing.T) {
+		src, err := FormatOutputs(map[string]any{"for": "v"}, FormatHCL)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"for": "v"}, parseHCLAttributes(t, src))
+	})
 }

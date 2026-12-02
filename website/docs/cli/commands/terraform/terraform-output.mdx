@@ -218,6 +218,9 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         The `hcl` format writes valid HCL that loads back unchanged as a `.tfvars` file. Map keys that are not HCL
         identifiers (for example `"owner team"` or `"kubernetes.io/role"`) are quoted, and string values are escaped
         with HCL rules, so a value such as `${var.name}` is exported as a literal string rather than an interpolation.
+        Top-level names cannot be quoted in HCL, so with `--flatten` every flattened name must be an HCL identifier:
+        a nested key such as `owner team` would produce `tags_owner team`, and Atmos reports an error instead of writing
+        an invalid file. Omit `--flatten` to keep such keys inside HCL objects, or use `json` or `yaml`.
 
         ```shell
         atmos terraform output vpc -s dev --format=env
@@ -253,7 +256,7 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
 
     <dt>`--flatten` <em>(optional)</em></dt>
     <dd>
-        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables.
+        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables. With `--format=hcl`, every flattened name must be a valid HCL identifier; otherwise the command fails instead of writing an invalid file.
 
         ```shell
         # Flatten nested maps

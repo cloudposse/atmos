@@ -27,22 +27,32 @@ Terraform loads a `.tfvars` file (no variables, no functions) showed several fai
 | String value containing a bell (`\a`) or NUL | Parse error: Go escapes such as `\a` and `\x00` are not valid HCL |
 
 Keys that are valid identifiers (`name`, `my-key`) and plain strings were already correct. Top-level attribute names
-are Terraform output names, which are always HCL identifiers, so they are unchanged.
+are Terraform output names, which are always HCL identifiers, except with `--flatten`: flattening folds nested map keys
+into the top-level name (`tags` + `owner team` -> `tags_owner team`), and HCL cannot quote top-level attribute names, so
+such output can never parse.
 
 ## Changes
 
-- New `pkg/output/format_hcl_strings.go`:
+- New `pkg/output/format_hcl.go`, which now holds all HCL formatting (`formatHCL`, `formatSingleHCL`, `valueToHCL` and
+  its helpers moved unchanged from `pkg/output/format.go`, keeping both files under the 600-line limit) plus:
   - `quoteHCLString` quotes a string with `hclwrite.TokensForValue(cty.StringVal(s))`, the HCL library's own writer:
     quotes, backslashes and control characters are escaped the HCL way, and the template introducers `${` and `%{`
     are written as `$${` and `%%{`. Non-ASCII text is kept as-is.
   - `hclObjectKey` writes a key bare when it is a valid HCL identifier and not one of `for`, `in`, `if`, `null`,
     `true`, `false`; any other key (spaces, slashes, a leading digit, an empty string, a keyword) is written as a
     quoted string. Quoting is always safe because a quoted object key is read as a literal string.
-- `pkg/output/format.go`: `valueToHCL` uses `quoteHCLString` for strings, and `formatHCLObject` uses `hclObjectKey`
-  for keys. Both the multi-output path and the single-output path (`atmos terraform output <component> <output>
-  --format=hcl`) go through these functions.
+  - `validateHCLAttributeName` rejects a top-level name that is not an HCL identifier with the new sentinel
+    `ErrHCLInvalidAttributeName` (in `errors/errors.go`), an explanation naming the attribute, and hints to omit
+    `--flatten` or use `json`/`yaml`. `formatHCL` and `formatSingleHCL` call it before writing, so `--flatten` with a
+    non-identifier nested key fails clearly instead of writing an invalid file. Null outputs are skipped before the
+    check, as before.
+  - `valueToHCL` uses `quoteHCLString` for strings, and `formatHCLObject` uses `hclObjectKey` for keys. Both the
+    multi-output path and the single-output path (`atmos terraform output <component> <output> --format=hcl`) go
+    through these functions.
 - `website/docs/cli/commands/terraform/terraform-output.mdx`: documents that the `hcl` format quotes non-identifier
-  map keys and escapes strings with HCL rules, so the exported file loads back unchanged.
+  map keys and escapes strings with HCL rules, so the exported file loads back unchanged, and that with `--flatten`
+  every flattened name must be an HCL identifier (otherwise the command fails); the `--flatten` flag description says
+  the same.
 
 Output for identifier keys and ordinary strings is byte-for-byte unchanged.
 
@@ -60,8 +70,13 @@ Output for identifier keys and ordinary strings is byte-for-byte unchanged.
   - `TestFormatSingleValueHCL_RoundTripsThroughHCLParser`: the same round trip for the single-output path.
   - `TestFormatHCL_IdentifierKeysUnchanged`: identifier keys keep the existing unquoted output exactly.
   - `TestHCLObjectKey` and `TestQuoteHCLString`: the key quoting and string escaping rules.
-- `go test ./pkg/output/...` passes, including the existing HCL tests. `formatHCL`, `valueToHCL`, `formatHCLObject`,
-  `quoteHCLString` and `hclObjectKey` have 100% statement coverage.
+  - `TestFormatHCL_InvalidTopLevelNamesAreRejected`: `--flatten` with a nested `owner team` key fails with
+    `ErrHCLInvalidAttributeName` naming `tags_owner team` (it wrote invalid HCL before), `--flatten` with identifier
+    keys still writes parseable HCL, the same outputs without `--flatten` parse with the quoted nested key,
+    `--uppercase` names stay valid, a null output with an invalid name is skipped rather than rejected, the
+    single-output path rejects an invalid name, and a keyword such as `for` is accepted as a top-level name.
+- `go test ./pkg/output/...` passes, including the existing HCL tests. Every function in `pkg/output/format_hcl.go`
+  has 100% statement coverage.
 - Manual, with Terraform v1.5.7: the formatter output for `tags = { "owner team" = "platform", "kubernetes.io/role" =
   "worker", Name = "app" }` and `banner = "use ${var.x} and %{ if x }y%{ endif }"` was written to `outputs.auto.tfvars`
   for a module with `map(string)` and `string` variables. With the formatter from `main`, `terraform plan` fails with
