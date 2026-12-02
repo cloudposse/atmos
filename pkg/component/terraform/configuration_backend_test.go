@@ -20,7 +20,7 @@ func TestPreparedBackendTakeover(t *testing.T) {
 			directory := t.TempDir()
 			config := &schema.AtmosConfiguration{}
 			config.Components.Terraform.AutoGenerateBackendFile = true
-			info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{}}}
+			info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}
 			require.NoError(t, backend.GenerateFile(config, info, directory))
 			userFile := filepath.Join(directory, "user.tf")
 			require.NoError(t, os.WriteFile(userFile, []byte("# user-owned"), 0o600))
@@ -152,7 +152,7 @@ func TestRetainedBackendFailurePreservesHostBackend(t *testing.T) {
 	directory := t.TempDir()
 	config := &schema.AtmosConfiguration{}
 	config.Components.Terraform.AutoGenerateBackendFile = true
-	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{}}}
+	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}
 	require.NoError(t, backend.GenerateFile(config, info, directory))
 	hostPath := filepath.Join(directory, "backend.tf.json")
 	before, err := os.ReadFile(hostPath)
@@ -249,21 +249,28 @@ func TestRestoreSensitiveContentAcceptsRemovedFiles(t *testing.T) {
 // whether the host writes backend.tf.json, so a project that disabled generation stays disabled.
 func TestPreparedBackendGenerationHonorsTheProjectSetting(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		project   bool
-		generated bool
-		want      bool
+		name        string
+		project     bool
+		generated   bool
+		backendType string
+		want        bool
 	}{
 		{name: "project disabled, provider does not own the backend", project: false, generated: false, want: false},
 		{name: "project enabled, provider does not own the backend", project: true, generated: false, want: true},
 		{name: "project enabled, provider owns the backend", project: true, generated: true, want: false},
 		{name: "project disabled, provider owns the backend", project: false, generated: true, want: false},
+		// A unit's remote_state without `generate` is still the state identity every reader uses, so the
+		// host writes it even when the project does not generate backends; otherwise Terraform would keep
+		// the state somewhere no reader looks.
+		{name: "project disabled, provider reports a backend it does not generate", project: false, backendType: "local", want: true},
+		{name: "project enabled, provider reports a backend it does not generate", project: true, backendType: "s3", want: true},
+		{name: "project enabled, provider generates the backend it reports", project: true, generated: true, backendType: "local", want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := &schema.AtmosConfiguration{}
 			config.Components.Terraform.AutoGenerateBackendFile = test.project
 			info := &schema.ConfigAndStacksInfo{ComponentSection: map[string]any{}}
-			prepared := &schema.PreparedComponentConfiguration{BackendGenerated: test.generated}
+			prepared := &schema.PreparedComponentConfiguration{BackendGenerated: test.generated, BackendType: test.backendType}
 
 			applyPreparedConfiguration(config, info, prepared)
 
@@ -300,7 +307,7 @@ func TestRetainedBackendFileExcludedOnlyWhenHandoffRemovesIt(t *testing.T) {
 	directory := t.TempDir()
 	config := &schema.AtmosConfiguration{}
 	config.Components.Terraform.AutoGenerateBackendFile = true
-	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{}}}
+	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}
 	require.NoError(t, backend.GenerateFile(config, info, directory))
 	skipped := []schema.ComponentConfigurationFile{{Path: "backend.tf.json", Content: []byte(`{"terraform":{"backend":{"s3":{}}}}`), IfExists: "skip"}}
 
@@ -316,7 +323,7 @@ func generateHostBackend(t *testing.T, directory string) map[string][]byte {
 	t.Helper()
 	config := &schema.AtmosConfiguration{}
 	config.Components.Terraform.AutoGenerateBackendFile = true
-	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{}}}
+	info := &schema.ConfigAndStacksInfo{ComponentBackendType: "local", ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}
 	require.NoError(t, backend.GenerateFile(config, info, directory))
 	paths := backend.HostBackendPaths()
 	require.Len(t, paths, 2)

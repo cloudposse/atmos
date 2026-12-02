@@ -210,7 +210,7 @@ func TestConfigurationWatchExclusionsDoNotChangeSharedIndex(t *testing.T) {
 	root := t.TempDir()
 	config := &schema.AtmosConfiguration{BasePathAbsolute: root}
 	index := newChangedFilesIndex(config, []string{filepath.Join("live", ".terragrunt-cache", "generated.tf"), filepath.Join("live", "new.yaml")}, root)
-	settings := map[string]any{"configuration": map[string]any{"watch_excludes": []any{"**/.terragrunt-cache/**"}}}
+	settings := map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{"**/.terragrunt-cache/**"}}}
 	filtered, err := configurationWatchIndex(config, settings, index)
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Join(root, "live", "new.yaml")}, filtered.getAllFiles())
@@ -219,7 +219,7 @@ func TestConfigurationWatchExclusionsDoNotChangeSharedIndex(t *testing.T) {
 	again, err := configurationWatchIndex(config, settings, index)
 	require.NoError(t, err)
 	require.Same(t, filtered, again, "components sharing exclusions must reuse one filtered index")
-	other, err := configurationWatchIndex(config, map[string]any{"configuration": map[string]any{"watch_excludes": []any{"**/*.yaml"}}}, index)
+	other, err := configurationWatchIndex(config, map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{"**/*.yaml"}}}, index)
 	require.NoError(t, err)
 	require.NotSame(t, filtered, other)
 	again, err = configurationWatchIndex(config, settings, index)
@@ -233,10 +233,10 @@ func TestConfigurationWatchExclusionsDoNotChangeSharedIndex(t *testing.T) {
 	unchanged, err := configurationWatchIndex(config, nil, index)
 	require.NoError(t, err)
 	require.Same(t, index, unchanged)
-	empty, err := configurationWatchIndex(config, map[string]any{"configuration": map[string]any{"watch_excludes": []any{}}}, index)
+	empty, err := configurationWatchIndex(config, map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{}}}, index)
 	require.NoError(t, err)
 	require.Same(t, index, empty)
-	_, err = configurationWatchIndex(config, map[string]any{"configuration": map[string]any{"watch_excludes": "**/.terragrunt-cache/**"}}, index)
+	_, err = configurationWatchIndex(config, map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": "**/.terragrunt-cache/**"}}, index)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
 	for _, invalid := range []any{"[", 42} {
 		settings["configuration"].(map[string]any)["watch_excludes"] = []any{invalid}
@@ -250,7 +250,7 @@ func TestConfigurationWatchExclusionsFailClosedOnPathsOutsideTheProject(t *testi
 	config := &schema.AtmosConfiguration{BasePathAbsolute: "relative-root"}
 	absolute := filepath.Join(t.TempDir(), "live", "new.yaml")
 	index := newChangedFilesIndex(config, []string{absolute}, "")
-	settings := map[string]any{"configuration": map[string]any{"watch_excludes": []any{"**/*.tf"}}}
+	settings := map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{"**/*.tf"}}}
 	filtered, err := configurationWatchIndex(config, settings, index)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
 	require.Nil(t, filtered)
@@ -272,7 +272,7 @@ func TestDependencyChangeCheckReportsInvalidWatchExclusions(t *testing.T) {
 	config := &schema.AtmosConfiguration{BasePathAbsolute: root}
 	index := newChangedFilesIndex(config, []string{filepath.Join("live", "changed.hcl")}, root)
 	component := map[string]any{}
-	settings := map[string]any{"configuration": map[string]any{"watch_excludes": []any{"["}}}
+	settings := map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{"["}}}
 	var affected []schema.Affected
 	err := checkDependencyChangesIndexed(&affected, config, "app", "dev", "terraform", &component, settings, index, false, nil, false)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
@@ -440,6 +440,14 @@ func TestImportedUnitBackendOptionsBeforeNormalization(t *testing.T) {
 	}{
 		{"component local", "components:\n  terraform:\n    app:\n      backend:\n        local:\n          path: other.tfstate\n", true},
 		{"component backend type", "components:\n  terraform:\n    app:\n      backend_type: s3\n      backend:\n        s3:\n          bucket: other\n", true},
+		// The unit's placeholder backend has no `s3` key, so normalizing this override would fail the whole
+		// stack with a backend type mismatch; the rejected override must not reach normalization.
+		{"component type without options", "components:\n  terraform:\n    app:\n      backend_type: s3\n", true},
+		{
+			"component azurerm backend without a key",
+			"components:\n  terraform:\n    app:\n      backend_type: azurerm\n      backend:\n        azurerm: {}\n",
+			true,
+		},
 		{"inherited local", "components:\n  terraform:\n    base:\n      metadata:\n        type: abstract\n      backend:\n        local:\n          path: inherited.tfstate\n    app:\n      metadata:\n        inherits: [base]\n", true},
 		{"global local", "terraform:\n  backend_type: local\n  backend:\n    local:\n      path: global.tfstate\n", false},
 		{"global s3", "terraform:\n  backend_type: s3\n  backend:\n    s3:\n      bucket: global\n", false},
@@ -470,14 +478,16 @@ func TestImportedUnitBackendOptionsBeforeNormalization(t *testing.T) {
 			loaded, err := ProcessYAMLConfigFile(config, root, file, map[string]map[string]any{}, nil, false, true, false, false, nil, nil, nil, nil, "")
 			require.NoError(t, err)
 			compiled, _, err := ProcessStackConfig(config, root, "", "", "", "", file, loaded.DeepMergedConfig, false, false, "", nil, loaded.ImportsConfig, false)
-			if tc.rejected {
-				require.ErrorIs(t, err, errUtils.ErrConfigurationOverrideUnsupported)
-				require.ErrorContains(t, err, "app")
-				require.ErrorContains(t, err, "dev")
-				return // The cleanup assertion verifies rejection before provider effects.
-			}
+			// A rejected override never fails the stack: it is recorded on the component, so only the
+			// commands that target it fail, before any provider effect (see the cleanup assertion).
 			require.NoError(t, err)
 			app := compiled["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			rejected := schema.RejectedConfigurationOverride(app["settings"].(map[string]any))
+			if tc.rejected {
+				require.NotEmpty(t, rejected)
+				return
+			}
+			require.Empty(t, rejected)
 			backend, err := componentadapter.EncodeObject(map[string]any{"path": "unit.tfstate"})
 			require.NoError(t, err)
 			provider.response = &pluginv1.PrepareComponentResponse{Engine: "terraform", State: &pluginv1.ComponentStateIdentity{BackendType: "local", Backend: backend, WorkingDirectory: root}}

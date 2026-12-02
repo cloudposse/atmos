@@ -153,7 +153,7 @@ The `plugins.packages.<alias>` key is a project-local name. Use
 [`atmos plugin install <source> --as terragrunt`](/cli/commands/plugin/install) to
 select the alias explicitly, where `<source>` is the plugin's OCI repository or a
 configured registry selector. New declarations default to the product name. Editions
-before `2026-10-29` retain the publisher-qualified default, such as
+before `2026-11-21` retain the publisher-qualified default, such as
 `cloudposse-terragrunt`. Existing declarations keep their aliases across upgrades.
 A collision with another source requires an explicit alias.
 Changing it does not change the package ID or the plugin's exported capability
@@ -276,6 +276,14 @@ plugins:
   <dt><code>plugins.packages.&lt;alias&gt;.timeout</code></dt>
   <dd>A positive Go duration, such as <code>30s</code> or <code>5m</code>, that bounds every call Atmos makes into the plugin
   (authentication, credential exchange, and commands). Omit it for no deadline. An invalid value fails configuration
+  validation and names the package. During an interactive login, the time Atmos spends waiting for the user to sign in
+  (after a device-code prompt, or for a browser callback) does not count against the timeout. That wait is limited by
+  <code>interaction_timeout</code>, so an interactive call is stopped no later than the timeout plus that limit.</dd>
+  <dt><code>plugins.packages.&lt;alias&gt;.interaction_timeout</code></dt>
+  <dd>A positive Go duration, such as <code>30m</code>, that limits how long an interactive login may wait for the user to
+  finish signing in. Omit it for the default of <code>15m</code>; the maximum is <code>24h</code>. It requires
+  <code>timeout</code>, and it applies only to interactive calls: noninteractive calls keep the <code>timeout</code>
+  deadline. When a sign-in is not finished in time, the error names this setting. An invalid value fails configuration
   validation and names the package.</dd>
   <dt><code>plugins.packages.&lt;alias&gt;.command</code></dt>
   <dd>Selects which command export <code>plugin run</code> starts when a package exports more than one.</dd>
@@ -287,9 +295,10 @@ plugins:
 
 ## Automatic installation
 
-Declared project plugins install automatically, but only when a command needs one. Commands such as
-`describe`, `list`, or `validate` install nothing unless the configuration references an `auth`
-provider or identity kind that Atmos does not provide itself. The lock records the exports of every
+Atmos installs a declared project plugin when a command needs one of its exports. For example,
+when Terragrunt discovery is enabled, `atmos list instances` needs the Terragrunt configuration
+provider and installs the plugin on first use. Commands that reference a plugin-provided auth
+provider or identity kind can also trigger installation. The lock records the exports of every
 package, so Atmos chooses the package that exports the referenced kind without a network request.
 Kinds that no locked package covers fall back to the declared packages that have no lock entry yet.
 

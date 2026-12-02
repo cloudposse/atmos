@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,7 +169,7 @@ func (p *reviewedPlanProject) info(t *testing.T, subCommand string) *schema.Conf
 	}
 	return &schema.ConfigAndStacksInfo{
 		Stack: "dev", ComponentFromArg: "app", Component: "app", FinalComponent: "app", Command: binary, SubCommand: subCommand,
-		ComponentSettingsSection: map[string]any{"configuration": true}, ComponentEnvSection: map[string]any{},
+		ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}, ComponentEnvSection: map[string]any{},
 		ComponentSection: map[string]any{
 			"component": "app", "atmos_component": "app", "atmos_stack": "dev", "source": map[string]any{"uri": p.module},
 			"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
@@ -401,7 +403,7 @@ func TestPrepareInitExecutionKeepsReviewedPlanWorkspace(t *testing.T) {
 			require.NoError(t, os.WriteFile(environment, []byte("workspace"), 0o644))
 			info := schema.ConfigAndStacksInfo{ComponentSection: map[string]any{}, UseTerraformPlan: test.savedPlan}
 			if test.owned {
-				info.ComponentSettingsSection = map[string]any{"configuration": true}
+				info.ComponentSettingsSection = map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}
 			}
 			result, err := prepareInitExecution(t.Context(), provisioner.OutputWriters{}, &schema.AtmosConfiguration{}, &info, directory)
 			require.NoError(t, err)
@@ -834,7 +836,7 @@ func TestReviewedRebuildRestoreRetriesAfterPartialMove(t *testing.T) {
 }
 
 func TestNewReviewedRebuildRequiresAnOldEnoughRecord(t *testing.T) {
-	info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentSettingsSection: map[string]any{"configuration": true}}
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}
 	_, err := newReviewedRebuild(info, &configurationPlan{WorkingDirectory: t.TempDir()}, "plan", "")
 	require.ErrorIs(t, err, errUtils.ErrPlanVerificationFailed, "a record without a rebuild digest cannot prove a rebuilt workdir")
 }
@@ -919,7 +921,16 @@ func TestPlanSnapshotterBindsTheEngineThatRanTerraform(t *testing.T) {
 			require.Equal(t, ran, snapshotter.result.engineDigest, "the engine digest is taken around the subprocess")
 
 			if test.replace {
-				require.NoError(t, os.WriteFile(engine, append(original, []byte("replaced by an after hook")...), 0o700))
+				// The engine version probe may still be exiting, so the engine can briefly refuse
+				// writes: Linux reports "text file busy" and Windows a sharing violation. Retry
+				// until the probe releases it.
+				replaced := append(slices.Clone(original), []byte("replaced by an after hook")...)
+				writeErr := os.WriteFile(engine, replaced, 0o700)
+				for deadline := time.Now().Add(10 * time.Second); writeErr != nil && time.Now().Before(deadline); {
+					time.Sleep(50 * time.Millisecond)
+					writeErr = os.WriteFile(engine, replaced, 0o700)
+				}
+				require.NoError(t, writeErr, "replace the engine")
 			}
 			err = recordConfigurationPlan(t.Context(), project.config, info, execution, []string{"-out=" + planPath})
 

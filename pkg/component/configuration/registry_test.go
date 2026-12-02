@@ -106,7 +106,7 @@ func TestConfigurationImportRouting(t *testing.T) {
 }
 
 func TestWatchExcludes(t *testing.T) {
-	patterns, err := WatchExcludes(map[string]any{"configuration": map[string]any{"watch_excludes": []any{"**/.cache/**"}}})
+	patterns, err := WatchExcludes(map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": []any{"**/.cache/**"}}})
 	require.NoError(t, err)
 	root := t.TempDir()
 	files := []string{filepath.Join(root, "a", ".cache", "x"), filepath.Join(root, "a", "main.tf")}
@@ -114,8 +114,12 @@ func TestWatchExcludes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, files[1:], filtered)
 	for _, value := range []any{"bad shape", []any{"["}, []any{42}} {
-		_, err := WatchExcludes(map[string]any{"configuration": map[string]any{"watch_excludes": value}})
+		_, err := WatchExcludes(map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "watch_excludes": value}})
 		require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+		// The same data in a user's own settings.configuration is not interpreted.
+		patterns, err := WatchExcludes(map[string]any{"configuration": map[string]any{"watch_excludes": value}})
+		require.NoError(t, err)
+		require.Empty(t, patterns)
 	}
 	_, err = UnexcludedWatchFiles("relative", files, patterns)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
@@ -217,20 +221,58 @@ func TestCompileManifestSchemaWrapsFailures(t *testing.T) {
 	require.NotNil(t, compiled)
 }
 
-// Only a provider owns the backend; an empty `settings.configuration` map leaves ordinary components
-// alone. Each component-level layer, inherited or the component's own, is checked.
+func TestOwnsComponentReadsTheOwnershipMarker(t *testing.T) {
+	require.True(t, OwnsComponent(map[string]any{"settings": map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true}}}))
+	require.False(t, OwnsComponent(map[string]any{"settings": map[string]any{"configuration": map[string]any{"provider": "terragrunt"}}}))
+	require.False(t, OwnsComponent(map[string]any{"settings": map[string]any{"configuration": map[string]any{"notes": "internal"}}}))
+	require.False(t, OwnsComponent(nil))
+}
+
+// Only a provider owns the backend; the user's own `settings.configuration` data, even one that names
+// a provider, leaves ordinary components alone. Each component-level layer, inherited or the
+// component's own, is checked.
 func TestBackendOverridesRequireProviderOwnership(t *testing.T) {
 	s3 := BackendLayer{Type: "s3", Settings: map[string]any{"bucket": "other"}}
-	owned := map[string]any{"configuration": map[string]any{"provider": "terragrunt"}}
-	require.NoError(t, CheckBackendOverrides("app", "dev", map[string]any{"configuration": map[string]any{}}, s3))
-	require.NoError(t, CheckBackendOverrides("app", "dev", map[string]any{}, s3))
-	require.NoError(t, CheckBackendOverrides("app", "dev", owned, BackendLayer{Type: "local"}, BackendLayer{}))
-
-	err := CheckBackendOverrides("app", "dev", owned, BackendLayer{}, s3)
-	require.ErrorIs(t, err, errUtils.ErrConfigurationOverrideUnsupported)
-	require.ErrorContains(t, err, "backend_type")
-	require.ErrorContains(t, err, `component "app" in stack "dev"`)
-
+	owned := map[string]any{"configuration": map[string]any{"provider": "terragrunt", schema.ConfigurationOwnedKey: true}}
+	require.Empty(t, RejectedBackendOverride(map[string]any{"configuration": map[string]any{}}, s3))
+	require.Empty(t, RejectedBackendOverride(map[string]any{"configuration": map[string]any{"provider": "aws"}}, s3))
+	require.Empty(t, RejectedBackendOverride(map[string]any{}, s3))
+	require.Empty(t, RejectedBackendOverride(owned, BackendLayer{Type: "local"}, BackendLayer{}))
+	require.Equal(t, "backend_type", RejectedBackendOverride(owned, BackendLayer{}, s3))
 	inherited := BackendLayer{Type: "local", Settings: map[string]any{"local": map[string]any{"path": "inherited.tfstate"}}}
-	require.ErrorContains(t, CheckBackendOverrides("app", "dev", owned, inherited), "backend.local")
+	require.Equal(t, "backend.local", RejectedBackendOverride(owned, inherited))
+}
+
+// A rejected override is recorded on the component instead of failing the whole stack, so only the
+// commands that target the component fail. The settings map is copied, and a stale or user-written
+// marker is removed when nothing is rejected.
+func TestMarkBackendOverridesRecordsTheRejectedSetting(t *testing.T) {
+	s3 := BackendLayer{Type: "s3", Settings: map[string]any{"bucket": "other"}}
+	configuration := map[string]any{"provider": "terragrunt", schema.ConfigurationOwnedKey: true}
+	settings := map[string]any{"configuration": configuration}
+
+	MarkBackendOverrides(settings, BackendLayer{}, s3)
+
+	require.Equal(t, "backend_type", schema.RejectedConfigurationOverride(settings))
+	require.NotContains(t, configuration, schema.ConfigurationRejectedOverrideKey, "the shared configuration map is not modified")
+
+	MarkBackendOverrides(settings, BackendLayer{Type: "local"})
+	require.Empty(t, schema.RejectedConfigurationOverride(settings))
+
+	// Nothing rejected and nothing marked leaves the settings exactly as they were.
+	clean := map[string]any{"configuration": configuration}
+	MarkBackendOverrides(clean, BackendLayer{Type: "local"})
+	require.Equal(t, map[string]any{"configuration": configuration}, clean)
+
+	spoofed := map[string]any{"configuration": map[string]any{"notes": "user data", schema.ConfigurationRejectedOverrideKey: "backend_type"}}
+	MarkBackendOverrides(spoofed, s3)
+	require.Empty(t, schema.RejectedConfigurationOverride(spoofed), "a component no provider owns never carries the marker")
+	require.Equal(t, map[string]any{"notes": "user data"}, spoofed["configuration"])
+
+	MarkBackendOverrides(map[string]any{}, s3)
+
+	err := BackendOverrideError("app", "dev", "backend_type")
+	require.ErrorIs(t, err, errUtils.ErrConfigurationOverrideUnsupported)
+	require.ErrorContains(t, err, `component "app" in stack "dev"`)
+	require.ErrorContains(t, err, "backend_type")
 }
