@@ -223,3 +223,73 @@ func identityKeys(config *schema.AuthConfig) []string {
 	}
 	return keys
 }
+
+// TestCombineCanonicalIdentityEntries_NestedFields covers entries for one identity under several spellings that set
+// different keys of the same map-valued field. Map fields merge recursively, scalars and lists keep last-wins in sorted
+// spelling order, the `default` marker keeps the any-true rule, and neither input is mutated.
+func TestCombineCanonicalIdentityEntries_NestedFields(t *testing.T) {
+	first := map[string]any{
+		"credentials": map[string]any{"access_key_id": "AKIAEXAMPLE"},
+		"principal":   map[string]any{"name": "Admin", "account": map[string]any{"id": "111111111111"}},
+		"alias":       "first",
+		"tags":        []any{"a"},
+		"default":     true,
+	}
+	second := map[string]any{
+		"credentials": map[string]any{"secret_access_key": "example-secret"},
+		"principal":   map[string]any{"account": map[string]any{"name": "prod"}},
+		"alias":       "second",
+		"tags":        []any{"b"},
+		"default":     false,
+	}
+
+	combined, ok := combineCanonicalIdentityEntries(first, second).(map[string]any)
+	require.True(t, ok)
+
+	assert.Equal(t, map[string]any{"access_key_id": "AKIAEXAMPLE", "secret_access_key": "example-secret"}, combined["credentials"],
+		"map-valued fields merge instead of the later spelling replacing them")
+	assert.Equal(t, map[string]any{
+		"name":    "Admin",
+		"account": map[string]any{"id": "111111111111", "name": "prod"},
+	}, combined["principal"], "nested maps merge recursively")
+	assert.Equal(t, "second", combined["alias"], "scalars keep last-wins")
+	assert.Equal(t, []any{"b"}, combined["tags"], "lists keep last-wins")
+	assert.Equal(t, true, combined["default"], "the default marker keeps the any-true rule")
+
+	// Inputs -> result: neither input was modified.
+	assert.Equal(t, map[string]any{"access_key_id": "AKIAEXAMPLE"}, first["credentials"])
+	assert.Equal(t, map[string]any{"id": "111111111111"}, first["principal"].(map[string]any)["account"])
+	assert.Equal(t, map[string]any{"secret_access_key": "example-secret"}, second["credentials"])
+
+	// Result -> inputs: mutating the combined maps does not reach the inputs.
+	combined["credentials"].(map[string]any)["access_key_id"] = "changed"
+	combined["principal"].(map[string]any)["account"].(map[string]any)["id"] = "changed"
+	assert.Equal(t, "AKIAEXAMPLE", first["credentials"].(map[string]any)["access_key_id"])
+	assert.Equal(t, "111111111111", first["principal"].(map[string]any)["account"].(map[string]any)["id"])
+
+	t.Run("a map field overriding a scalar, and a scalar overriding a map, is last-wins", func(t *testing.T) {
+		combined, ok := combineCanonicalIdentityEntries(
+			map[string]any{"spec": "!include spec.yaml", "via": map[string]any{"provider": "sso"}},
+			map[string]any{"spec": map[string]any{"region": "us-east-2"}, "via": "none"},
+		).(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, map[string]any{"region": "us-east-2"}, combined["spec"])
+		assert.Equal(t, "none", combined["via"])
+	})
+}
+
+// TestMergeComponentAuthConfig_CaseVariantNestedCredentials runs the review scenario end to end: two spellings of the
+// global `admin` set different credential keys, and both keys reach the merged identity every time.
+func TestMergeComponentAuthConfig_CaseVariantNestedCredentials(t *testing.T) {
+	for range 100 {
+		merged, err := MergeComponentAuthConfig(&schema.AtmosConfiguration{}, caseVariantGlobalAuth(), map[string]any{"identities": map[string]any{
+			"ADMIN": map[string]any{"credentials": map[string]any{"access_key_id": "AKIAEXAMPLE"}},
+			"admin": map[string]any{"credentials": map[string]any{"secret_access_key": "example-secret"}},
+		}})
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"admin", "operator"}, identityKeys(merged))
+		assert.Equal(t, "aws/user", merged.Identities["admin"].Kind)
+		assert.Equal(t, "AKIAEXAMPLE", merged.Identities["admin"].Credentials["access_key_id"])
+		assert.Equal(t, "example-secret", merged.Identities["admin"].Credentials["secret_access_key"])
+	}
+}

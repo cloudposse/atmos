@@ -269,10 +269,11 @@ func normalizeComponentIdentityDefaultMarkers(
 }
 
 // combineCanonicalIdentityEntries combines two component identity entries that canonicalize to the same global
-// identity, given in sorted spelling order. Map entries are merged field by field (the later spelling's fields
-// override), and when either entry carries a `default` marker the identity is the default if any of them marks it
-// `default: true`, so a selected default is never lost to a conflicting `default: false` spelling. When either entry
-// is not a map (for example an `!include` string), the first entry is kept.
+// identity, given in sorted spelling order. Map entries are merged recursively (see mergeIdentityFields), so nested
+// maps such as `credentials` or `principal` keep the keys set under each spelling. When either entry carries a
+// `default` marker the identity is the default if any of them marks it `default: true`, so a selected default is never
+// lost to a conflicting `default: false` spelling. When either entry is not a map (for example an `!include` string),
+// the first entry is kept. Neither input is mutated.
 func combineCanonicalIdentityEntries(first, second any) any {
 	firstEntry, firstIsMap := first.(map[string]any)
 	secondEntry, secondIsMap := second.(map[string]any)
@@ -280,13 +281,7 @@ func combineCanonicalIdentityEntries(first, second any) any {
 		return first
 	}
 
-	combined := make(map[string]any, len(firstEntry)+len(secondEntry))
-	for key, value := range firstEntry {
-		combined[key] = value
-	}
-	for key, value := range secondEntry {
-		combined[key] = value
-	}
+	combined := mergeIdentityFields(firstEntry, secondEntry)
 
 	_, firstHasDefault := firstEntry[authLayerDefaultKey]
 	_, secondHasDefault := secondEntry[authLayerDefaultKey]
@@ -294,6 +289,35 @@ func combineCanonicalIdentityEntries(first, second any) any {
 		combined[authLayerDefaultKey] = firstEntry[authLayerDefaultKey] == true || secondEntry[authLayerDefaultKey] == true
 	}
 	return combined
+}
+
+// mergeIdentityFields returns a new map with the fields of second merged over those of first. When both values for a
+// key are maps they are merged recursively; otherwise the value from second wins (scalars and lists are last-wins).
+// Nested maps are copied, so neither input is mutated and the result shares no maps with them.
+func mergeIdentityFields(first, second map[string]any) map[string]any {
+	merged := make(map[string]any, len(first)+len(second))
+	for key, value := range first {
+		merged[key] = copyIdentityFieldValue(value)
+	}
+	for key, value := range second {
+		firstMap, firstIsMap := merged[key].(map[string]any)
+		secondMap, secondIsMap := value.(map[string]any)
+		if firstIsMap && secondIsMap {
+			merged[key] = mergeIdentityFields(firstMap, secondMap)
+			continue
+		}
+		merged[key] = copyIdentityFieldValue(value)
+	}
+	return merged
+}
+
+// copyIdentityFieldValue returns a copy of value when it is a map (recursively), and value itself otherwise.
+func copyIdentityFieldValue(value any) any {
+	nested, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	return mergeIdentityFields(nested, nil)
 }
 
 // componentIdentityMarker is the classification of a single component

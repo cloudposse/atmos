@@ -78,9 +78,10 @@ Found while addressing review feedback on #3807.
   (`admin: {default: false}` and `ADMIN: {default: true}`) kept whichever entry was visited last. This was already the
   case on `main` for built-in component types too, and for container/emulator components without bases or whose
   bases have no `auth`. It now visits spellings in sorted order and combines entries that canonicalize to the same
-  identity with `combineCanonicalIdentityEntries`: map entries are merged field by field (the later spelling's fields
-  override), and the identity is the default when any spelling marks it `default: true`. A non-map entry (for
-  example an `!include` string) keeps the first entry.
+  identity with `combineCanonicalIdentityEntries`: map entries are merged recursively (`mergeIdentityFields`), so
+  nested maps such as `credentials` or `principal` keep the keys set under each spelling, while scalars and lists are
+  last-wins in sorted spelling order; the identity is the default when any spelling marks it `default: true`. A
+  non-map entry (for example an `!include` string) keeps the first entry. Inputs are never mutated.
 - `resolveComponentIdentityMarker` canonicalized only bare `default` markers to the global spelling; any other entry
   kept its own spelling. A partial override of a global identity spelled differently from atmos.yaml (for example
   `ADMIN: {alias: local}` for global `admin`) therefore became a second identity without the global identity's `kind`
@@ -129,6 +130,12 @@ Behavior is unchanged when the component declares no default of its own: an inhe
     default all merge into global `admin` (keeping `kind: aws/user`, applying the alias) without creating a second
     identity; an identity unknown to atmos.yaml keeps its own spelling. The non-global-spelling cases failed before
     the change.
+  - `TestCombineCanonicalIdentityEntries_NestedFields`: `credentials` and nested `principal.account` keys from both
+    spellings are kept, scalars and lists are last-wins, the default keeps the any-true rule, map/scalar replacement
+    in both directions, and isolation in both directions (inputs unchanged; mutating the result does not reach them).
+  - `TestMergeComponentAuthConfig_CaseVariantNestedCredentials` (100 runs): `ADMIN` sets
+    `credentials.access_key_id` and `admin` sets `credentials.secret_access_key`; both reach the merged `admin`
+    identity. Both tests failed with the previous shallow field copy.
 - `TestCustomComponentCaseVariantPartialOverride_MergeWithGlobalAuth` in `internal/exec` (50 runs per case): the
   review's input (`admin: {alias: local, default: false}`, `ADMIN: {default: true}`) through inheritance (no bases,
   a base without `auth`, a base with `auth`) and `auth.MergeComponentAuthConfig` yields one `admin` identity with its
@@ -141,8 +148,11 @@ Behavior is unchanged when the component declares no default of its own: an inhe
   - `TestCollapseIdentityVariants`: smallest spelling kept, fields combined in sorted order, default when any
     variant marks it, no default marker added when none exists, non-map variants, and no-op cases.
 - Every function in `pkg/auth/identity_spellings.go`, plus `resolveComponentIdentityMarker`,
-  `normalizeComponentIdentityDefaultMarkers` and
-  `combineCanonicalIdentityEntries`, has 100% statement coverage from the `pkg/auth` tests.
+  `normalizeComponentIdentityDefaultMarkers`, `combineCanonicalIdentityEntries`, `mergeIdentityFields` and
+  `copyIdentityFieldValue`, has 100% statement coverage from the `pkg/auth` tests.
+- `go test ./pkg/auth/...` once reported `TestAssumeRootIdentity_PostAuthenticate_StoresManagerAndProvider`
+  (`pkg/auth/identities/aws`) as failing during a full run; it passed 5 times in isolation and twice more as a full
+  package run. That package does not call any function changed here.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
   "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
 - Both adapters in `internal/exec/stack_processor_custom_auth.go` have 100% statement coverage from the `internal/exec` tests.
