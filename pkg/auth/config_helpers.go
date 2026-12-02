@@ -328,9 +328,16 @@ func resolveComponentIdentityMarker(
 	defaultValue, hasDefault := identity["default"]
 	isDefault, isBooleanDefault := defaultValue.(bool)
 
-	// Entries are markers only when they contain exactly one boolean `default` field.
+	// Entries are markers only when they contain exactly one boolean `default` field. Any other entry is kept as-is,
+	// but an entry that names a global identity under a different spelling (identity names are case-insensitive) is
+	// written back under the global spelling, so a partial override merges into that identity instead of creating a
+	// second, differently-cased identity without its kind and credentials.
 	if !isIdentityMap || len(identity) != 1 || !hasDefault || !isBooleanDefault {
-		return componentIdentityMarker{canonicalName: identityName, value: rawIdentity, keep: true}, nil
+		canonicalName := identityName
+		if resolved, ok := resolveGlobalIdentityKey(globalAuth, identityName); ok {
+			canonicalName = resolved
+		}
+		return componentIdentityMarker{canonicalName: canonicalName, value: rawIdentity, keep: true}, nil
 	}
 
 	if resolved, ok := resolveGlobalIdentityKey(globalAuth, identityName); ok {

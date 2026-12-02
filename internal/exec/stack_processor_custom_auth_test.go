@@ -465,3 +465,68 @@ func TestCustomComponentOwnCaseVariants_MergeWithGlobalAuth(t *testing.T) {
 		assert.Equal(t, map[string]any{"ADMIN": map[string]any{"default": true}}, resolved[cfg.AuthSectionName].(map[string]any)["identities"])
 	})
 }
+
+// TestCustomComponentCaseVariantPartialOverride_MergeWithGlobalAuth covers a partial override and a default marker for
+// one global identity under different spellings. The collapsed entry carries more than a `default` marker, so it must
+// still merge into the global identity (keeping its kind) instead of becoming a second, differently-cased default
+// identity.
+func TestCustomComponentCaseVariantPartialOverride_MergeWithGlobalAuth(t *testing.T) {
+	globalAuth := &schema.AuthConfig{
+		Identities: map[string]schema.Identity{
+			"admin":    {Kind: "aws/user"},
+			"operator": {Kind: "aws/user", Default: true},
+		},
+		IdentityCaseMap: map[string]string{"admin": "admin", "operator": "operator"},
+	}
+	childAuth := func() map[string]any {
+		return map[string]any{"identities": map[string]any{
+			"admin": map[string]any{"alias": "local", "default": false},
+			"ADMIN": map[string]any{"default": true},
+		}}
+	}
+
+	for _, tc := range []struct {
+		name       string
+		components func() map[string]any
+	}{
+		{name: "component without bases", components: func() map[string]any {
+			return map[string]any{"child": map[string]any{"auth": childAuth()}}
+		}},
+		{name: "base without auth", components: func() map[string]any {
+			return map[string]any{
+				"base":  map[string]any{"image": "postgres:16"},
+				"child": map[string]any{"metadata": map[string]any{"inherits": []any{"base"}}, "auth": childAuth()},
+			}
+		}},
+		{name: "base with auth", components: func() map[string]any {
+			return map[string]any{
+				"base":  map[string]any{"auth": map[string]any{"identities": map[string]any{"operator": map[string]any{"default": true}}}},
+				"child": map[string]any{"metadata": map[string]any{"inherits": []any{"base"}}, "auth": childAuth()},
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 50 {
+				components := tc.components()
+				resolved, err := resolveCustomComponentInheritance(&schema.AtmosConfiguration{}, components["child"].(map[string]any), components, map[string]bool{})
+				require.NoError(t, err)
+
+				merged, err := auth.MergeComponentAuthConfig(&schema.AtmosConfiguration{}, globalAuth, resolved[cfg.AuthSectionName].(map[string]any))
+				require.NoError(t, err)
+
+				names := make([]string, 0, len(merged.Identities))
+				var defaults []string
+				for name := range merged.Identities {
+					names = append(names, name)
+					if merged.Identities[name].Default {
+						defaults = append(defaults, name)
+					}
+				}
+				require.ElementsMatch(t, []string{"admin", "operator"}, names, "no differently-cased identity may be created")
+				require.Equal(t, []string{"admin"}, defaults)
+				assert.Equal(t, "aws/user", merged.Identities["admin"].Kind)
+				assert.Equal(t, "local", merged.Identities["admin"].Alias)
+			}
+		})
+	}
+}

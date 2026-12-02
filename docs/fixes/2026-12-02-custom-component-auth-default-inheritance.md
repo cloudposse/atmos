@@ -81,6 +81,14 @@ Found while addressing review feedback on #3807.
   identity with `combineCanonicalIdentityEntries`: map entries are merged field by field (the later spelling's fields
   override), and the identity is the default when any spelling marks it `default: true`. A non-map entry (for
   example an `!include` string) keeps the first entry.
+- `resolveComponentIdentityMarker` canonicalized only bare `default` markers to the global spelling; any other entry
+  kept its own spelling. A partial override of a global identity spelled differently from atmos.yaml (for example
+  `ADMIN: {alias: local}` for global `admin`) therefore became a second identity without the global identity's `kind`
+  and credentials. This also pre-dates this change, but the spelling collapse made it reachable for marker input: a
+  component with `admin: {alias: local, default: false}` and `ADMIN: {default: true}` collapsed to
+  `ADMIN: {alias: local, default: true}`, which then split off as a default identity without a `kind`. Every entry
+  that resolves to a global identity case-insensitively is now written under the global spelling, so partial
+  overrides merge into that identity; identities unknown to atmos.yaml keep their own spelling.
 
 Behavior is unchanged when the component declares no default of its own: an inherited default is kept as before.
 
@@ -116,19 +124,30 @@ Behavior is unchanged when the component declares no default of its own: an inhe
     combined with a full entry keeps the default. Before the change the conflicting cases failed intermittently.
   - `TestNormalizeComponentIdentityDefaultMarkers_CaseVariants`: the combining rule at the normalization step,
     including field merging, non-map entries, distinct identities, and no input mutation.
+  - `TestMergeComponentAuthConfig_CaseVariantPartialOverrides` (each case repeated 100 times): a partial override
+    and a marker under different spellings, a partial override under a non-global spelling, and one with its own
+    default all merge into global `admin` (keeping `kind: aws/user`, applying the alias) without creating a second
+    identity; an identity unknown to atmos.yaml keeps its own spelling. The non-global-spelling cases failed before
+    the change.
+- `TestCustomComponentCaseVariantPartialOverride_MergeWithGlobalAuth` in `internal/exec` (50 runs per case): the
+  review's input (`admin: {alias: local, default: false}`, `ADMIN: {default: true}`) through inheritance (no bases,
+  a base without `auth`, a base with `auth`) and `auth.MergeComponentAuthConfig` yields one `admin` identity with its
+  `kind`, the alias and the default. With the `resolveComponentIdentityMarker` change reverted, both inheritance
+  cases fail.
 - New `pkg/auth/identity_spellings_test.go` (moved from `internal/exec` with the implementation):
   - `TestAlignIdentitySpellings`: renaming to the inherited spelling, variants collapsing before renaming, exact
     inherited spellings kept, deterministic inherited spellings, no-op cases returning the input unchanged, and no
     mutation of the input.
   - `TestCollapseIdentityVariants`: smallest spelling kept, fields combined in sorted order, default when any
     variant marks it, no default marker added when none exists, non-map variants, and no-op cases.
-- Every function in `pkg/auth/identity_spellings.go`, plus `normalizeComponentIdentityDefaultMarkers` and
+- Every function in `pkg/auth/identity_spellings.go`, plus `resolveComponentIdentityMarker`,
+  `normalizeComponentIdentityDefaultMarkers` and
   `combineCanonicalIdentityEntries`, has 100% statement coverage from the `pkg/auth` tests.
 - Before the fix, every case where the child declares its own default failed with both defaults present; the
   "keep the inherited default" cases passed. After the fix all cases pass, including with `-count=3`.
 - Both adapters in `internal/exec/stack_processor_custom_auth.go` have 100% statement coverage from the `internal/exec` tests.
 - `go test ./internal/exec -run 'Custom|Container|Emulator|Inherit|Auth|StackProcessor|ProcessStack|Describe'` and
-  `go test ./pkg/component/... ./pkg/config/... ./pkg/auth/...` pass.
+  `go test ./pkg/component/... ./pkg/config/... ./pkg/auth/... ./cmd/auth/...` pass.
 - `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.
 
 ## Follow-ups

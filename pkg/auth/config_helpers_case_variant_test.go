@@ -147,3 +147,79 @@ func TestNormalizeComponentIdentityDefaultMarkers_CaseVariants(t *testing.T) {
 		assert.Contains(t, identities, "ADMIN", "the input is not mutated")
 	})
 }
+
+// TestMergeComponentAuthConfig_CaseVariantPartialOverrides covers component entries that are partial overrides (more
+// than a bare `default` marker) of a global identity, spelled differently from atmos.yaml. Every entry that resolves to
+// a global identity case-insensitively must merge into that identity, so the result never gains a second,
+// differently-cased identity that lacks the global identity's `kind` and credentials.
+func TestMergeComponentAuthConfig_CaseVariantPartialOverrides(t *testing.T) {
+	tests := []struct {
+		name        string
+		identities  map[string]any
+		wantDefault []string
+		wantAlias   string
+	}{
+		{
+			name: "partial override and default marker under different spellings",
+			identities: map[string]any{
+				"admin": map[string]any{"alias": "local", "default": false},
+				"ADMIN": map[string]any{"default": true},
+			},
+			wantDefault: []string{"admin"},
+			wantAlias:   "local",
+		},
+		{
+			name: "partial override under a non-global spelling",
+			identities: map[string]any{
+				"ADMIN": map[string]any{"alias": "local"},
+			},
+			wantDefault: []string{"operator"},
+			wantAlias:   "local",
+		},
+		{
+			name: "partial override with its own default under a non-global spelling",
+			identities: map[string]any{
+				"Admin": map[string]any{"alias": "local", "default": true},
+			},
+			wantDefault: []string{"admin"},
+			wantAlias:   "local",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 100 {
+				identities := make(map[string]any, len(tt.identities))
+				for name, value := range tt.identities {
+					identities[name] = value
+				}
+				merged, err := MergeComponentAuthConfig(&schema.AtmosConfiguration{}, caseVariantGlobalAuth(), map[string]any{"identities": identities})
+				require.NoError(t, err)
+
+				require.ElementsMatch(t, []string{"admin", "operator"}, identityKeys(merged), "no differently-cased identity may be created")
+				admin := merged.Identities["admin"]
+				assert.Equal(t, "aws/user", admin.Kind, "the global identity's kind is kept")
+				assert.Equal(t, tt.wantAlias, admin.Alias, "the partial override reaches the global identity")
+				require.Equal(t, tt.wantDefault, mergedDefaultIdentityNames(merged))
+			}
+		})
+	}
+
+	t.Run("an identity unknown to atmos.yaml keeps its own spelling", func(t *testing.T) {
+		merged, err := MergeComponentAuthConfig(&schema.AtmosConfiguration{}, caseVariantGlobalAuth(), map[string]any{"identities": map[string]any{
+			"LocalOnly": map[string]any{"kind": "aws/user", "default": true},
+		}})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"admin", "operator", "LocalOnly"}, identityKeys(merged))
+		assert.Equal(t, []string{"LocalOnly"}, mergedDefaultIdentityNames(merged))
+	})
+}
+
+// identityKeys returns the identity names in a merged auth config.
+func identityKeys(config *schema.AuthConfig) []string {
+	keys := make([]string, 0, len(config.Identities))
+	for name := range config.Identities {
+		keys = append(keys, name)
+	}
+	return keys
+}
