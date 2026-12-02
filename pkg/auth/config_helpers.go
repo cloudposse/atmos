@@ -295,7 +295,9 @@ func combineCanonicalIdentityEntries(first, second any) any {
 // key are maps they are merged recursively; otherwise the value from second wins (scalars and lists are last-wins).
 // Nested maps are copied, so neither input is mutated and the result shares no maps with them.
 func mergeIdentityFields(first, second map[string]any) map[string]any {
-	merged := make(map[string]any, len(first)+len(second))
+	// Size from first only: the map grows for keys that exist only in second, and summing the two lengths in the
+	// allocation size could overflow.
+	merged := make(map[string]any, len(first))
 	for key, value := range first {
 		merged[key] = copyIdentityFieldValue(value)
 	}
