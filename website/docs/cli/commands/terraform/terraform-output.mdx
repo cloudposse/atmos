@@ -215,6 +215,10 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         | `tsv` | `key<tab>value` | Tab-delimited for easy parsing |
         | `github` | `key=value` or heredoc | GitHub Actions step outputs (writes to `$GITHUB_OUTPUT` if set, otherwise stdout) |
 
+        The `hcl` format writes valid HCL that loads back unchanged as a `.tfvars` file. Map keys that are not HCL
+        identifiers (for example `"owner team"` or `"kubernetes.io/role"`) are quoted, and string values are escaped
+        with HCL rules, so a value such as `${var.name}` is exported as a literal string rather than an interpolation.
+
         ```shell
         atmos terraform output vpc -s dev --format=env
         ```

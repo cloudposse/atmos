@@ -1,0 +1,78 @@
+# Fix: `terraform output --format=hcl` writes valid HCL for any map key or string value
+
+**Date:** 2026-12-02
+
+## Summary
+
+`atmos terraform output --format=hcl` could write a `.tfvars` file that Terraform cannot load. Map keys were written
+verbatim, so a key such as `owner team` or `kubernetes.io/role` produced `owner team = "platform"`, which the HCL
+parser rejects with "Missing key/value separator". String values were quoted with Go's `%q`, which is not HCL
+escaping. Map keys that are not HCL identifiers are now quoted, and every string (values and quoted keys) is escaped
+with HCL's own rules, so the exported file parses and evaluates back to exactly the original outputs.
+[Issue #3808](https://github.com/cloudposse/atmos/issues/3808)
+
+## Context
+
+`formatHCLObject` in `pkg/output/format.go` wrote each map entry as `fmt.Sprintf("%s = %s", key, value)`, and
+`valueToHCL` quoted strings with `fmt.Sprintf("%q", v)`. Parsing the output with `hclsyntax` and evaluating it the way
+Terraform loads a `.tfvars` file (no variables, no functions) showed several failures on `main`:
+
+| Input | Result on `main` |
+| --- | --- |
+| Map key `owner team` (the issue) | Parse error: "Missing key/value separator" |
+| Map key `kubernetes.io/role` | Evaluated as a traversal: "Variables not allowed" |
+| Map key `for` as the first key | Parse error: `{ for ...` starts a for expression |
+| String value `prefix ${var.x}` | Evaluated as an interpolation: "Variables not allowed" |
+| String value `a %{ if true }b%{ endif }` | Parsed, but silently became `a b` |
+| String value containing a bell (`\a`) or NUL | Parse error: Go escapes such as `\a` and `\x00` are not valid HCL |
+
+Keys that are valid identifiers (`name`, `my-key`) and plain strings were already correct. Top-level attribute names
+are Terraform output names, which are always HCL identifiers, so they are unchanged.
+
+## Changes
+
+- New `pkg/output/format_hcl_strings.go`:
+  - `quoteHCLString` quotes a string with `hclwrite.TokensForValue(cty.StringVal(s))`, the HCL library's own writer:
+    quotes, backslashes and control characters are escaped the HCL way, and the template introducers `${` and `%{`
+    are written as `$${` and `%%{`. Non-ASCII text is kept as-is.
+  - `hclObjectKey` writes a key bare when it is a valid HCL identifier and not one of `for`, `in`, `if`, `null`,
+    `true`, `false`; any other key (spaces, slashes, a leading digit, an empty string, a keyword) is written as a
+    quoted string. Quoting is always safe because a quoted object key is read as a literal string.
+- `pkg/output/format.go`: `valueToHCL` uses `quoteHCLString` for strings, and `formatHCLObject` uses `hclObjectKey`
+  for keys. Both the multi-output path and the single-output path (`atmos terraform output <component> <output>
+  --format=hcl`) go through these functions.
+- `website/docs/cli/commands/terraform/terraform-output.mdx`: documents that the `hcl` format quotes non-identifier
+  map keys and escapes strings with HCL rules, so the exported file loads back unchanged.
+
+Output for identifier keys and ordinary strings is byte-for-byte unchanged.
+
+## Validation
+
+- New `pkg/output/format_hcl_parse_test.go`:
+  - `TestFormatHCL_RoundTripsThroughHCLParser`: parses the formatter output with `hclsyntax`, evaluates every
+    attribute without variables or functions (as Terraform loads a `.tfvars` file), and compares the result to the
+    original outputs. Cases: the issue reproduction (`owner team`, `kubernetes.io/role`), non-identifier keys (leading
+    digit, dot, colon, quote, backslash, tab, empty key, non-ASCII, symbols, `${...}` and `%{...}` inside keys), HCL
+    keyword keys including `for` as the only key, identifier keys, nested maps and lists of maps with unsafe keys,
+    string values with `${`, `%{`, already-escaped `$${`/`%%{`, lone and trailing `$`/`%`, control characters (bell,
+    vertical tab, form feed, NUL, DEL), CRLF, quotes, backslashes and Unicode, and scalars. Before the change every
+    case with an unsafe key or string failed; after it, all pass.
+  - `TestFormatSingleValueHCL_RoundTripsThroughHCLParser`: the same round trip for the single-output path.
+  - `TestFormatHCL_IdentifierKeysUnchanged`: identifier keys keep the existing unquoted output exactly.
+  - `TestHCLObjectKey` and `TestQuoteHCLString`: the key quoting and string escaping rules.
+- `go test ./pkg/output/...` passes, including the existing HCL tests. `formatHCL`, `valueToHCL`, `formatHCLObject`,
+  `quoteHCLString` and `hclObjectKey` have 100% statement coverage.
+- Manual, with Terraform v1.5.7: the formatter output for `tags = { "owner team" = "platform", "kubernetes.io/role" =
+  "worker", Name = "app" }` and `banner = "use ${var.x} and %{ if x }y%{ endif }"` was written to `outputs.auto.tfvars`
+  for a module with `map(string)` and `string` variables. With the formatter from `main`, `terraform plan` fails with
+  "Missing key/value separator" on `owner team = "platform"`. With this change, `terraform plan` succeeds and reports
+  the original keys and the literal `${var.x}` and `%{ if x }` text.
+- No CLI acceptance test or golden snapshot covers `--format=hcl` output. The packages that import `pkg/output`
+  (`pkg/terraform/output`, `pkg/component/aws/cloudformation`) and `cmd/terraform` pass.
+- `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.
+- `cd website && pnpm install --frozen-lockfile && pnpm run build` succeeds, with no broken anchors on the
+  `terraform output` page.
+
+## Follow-ups
+
+None.

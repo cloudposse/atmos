@@ -399,7 +399,9 @@ func valueToString(value any) (string, error) {
 func valueToHCL(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
-		return fmt.Sprintf("%q", v), nil // %q escapes backslashes, quotes, and special characters.
+		// HCL escaping, not Go's %q: Go emits escapes HCL rejects (\a, \x00) and leaves ${ and %{ unescaped, which HCL
+		// would evaluate as an interpolation or directive.
+		return quoteHCLString(v), nil
 	case float64:
 		return formatHCLNumber(v), nil
 	case bool:
@@ -445,7 +447,8 @@ func formatHCLObject(v map[string]any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		items = append(items, fmt.Sprintf("%s = %s", key, hclValue))
+		// Keys that are not HCL identifiers are quoted so the object parses and keeps the key exactly.
+		items = append(items, fmt.Sprintf("%s = %s", hclObjectKey(key), hclValue))
 	}
 	return "{\n    " + strings.Join(items, "\n    ") + "\n  }", nil
 }
