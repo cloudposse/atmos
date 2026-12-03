@@ -104,6 +104,8 @@ func GetS3BackendAssumeRoleArn(backend *map[string]any) string {
 }
 
 // S3API defines an interface for interacting with S3, including retrieving objects with context and configuration options.
+//
+//go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_s3_api_test.go -package=$GOPACKAGE
 type S3API interface {
 	GetObject(ctx context.Context, input *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }

@@ -1,17 +1,16 @@
 package terraform_backend
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 )
@@ -58,21 +57,15 @@ func TestClassifyS3StateAccessError_NilAndIdempotent(t *testing.T) {
 	assert.Same(t, once, classifyS3StateAccessError(once))
 }
 
-type countingS3Client struct {
-	err   error
-	calls int
-}
-
-func (c *countingS3Client) GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	c.calls++
-	return nil, c.err
-}
-
 // TestReadTerraformBackendS3Internal_AccessDeniedFailsFast pins that a refused read is tagged
 // ErrTerraformStateInaccessible and is not retried with backoff: the answer cannot change
 // between attempts, and an unfiltered describe can reach one such backend per stack.
 func TestReadTerraformBackendS3Internal_AccessDeniedFailsFast(t *testing.T) {
-	client := &countingS3Client{err: &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}}
+	client := NewMockS3API(gomock.NewController(t))
+	client.EXPECT().
+		GetObject(gomock.Any(), gomock.Any()).
+		Return(nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}).
+		Times(1)
 	sections := map[string]any{"workspace": "prod"}
 	backend := map[string]any{"bucket": "prod-state", "region": "us-east-1", "key": "terraform.tfstate"}
 
@@ -81,5 +74,4 @@ func TestReadTerraformBackendS3Internal_AccessDeniedFailsFast(t *testing.T) {
 	assert.Nil(t, content)
 	assert.ErrorIs(t, err, errUtils.ErrGetObjectFromS3)
 	assert.ErrorIs(t, err, errUtils.ErrTerraformStateInaccessible)
-	assert.Equal(t, 1, client.calls, "access failures must not be retried")
 }
