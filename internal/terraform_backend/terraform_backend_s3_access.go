@@ -27,7 +27,7 @@ var s3AccessDeniedCodes = map[string]struct{}{
 //
 //   - access denied (an `AccessDenied` API error code, or any HTTP 403 response), including
 //     an `sts:AssumeRole` that is refused while resolving the backend's role;
-//   - credentials that are missing, expired, or invalid (anything autherrors.Normalize marks
+//   - credentials that are expired, invalid, or empty (anything autherrors.Normalize marks
 //     with ErrAuthenticationUnavailable);
 //   - an AWS profile the backend or component names that is not configured on this machine.
 //

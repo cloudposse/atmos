@@ -6,7 +6,7 @@
   key: yaml_functions.terraform_state.degrade_inaccessible
   kind: behavior
   old: fail the command when a !terraform.state backend denies access or credentials are unavailable, in every error mode
-  new: degrade a !terraform.state value to (computed) in warn/silent error mode when the backend denies access or credentials are missing, expired, or invalid
+  new: degrade a !terraform.state value to (computed) in warn/silent error mode when an S3 or Azure backend denies access, AWS credentials are expired, invalid, or empty, or the AWS profile is not configured
   description: Multi-account repositories can describe every stack without credentials for every account; strict mode still fails, and misconfigured backends, network errors, and manifest defects stay fatal in every mode.
   ref: https://github.com/cloudposse/atmos/pull/2820
 - date: "2026-11-21"

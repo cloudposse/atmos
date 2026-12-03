@@ -34,11 +34,14 @@ When the backend refuses the read, `--error-mode=warn` (the default) now records
 lists it in the end-of-command summary, and keeps going. `silent` does the same without the summary.
 `strict` still fails, and the error now suggests how to scope or skip the reads.
 
-Only access failures are degraded:
+Only access failures from S3 and Azure state backends are degraded:
 
 - the backend answers access denied (HTTP 403), including a refused role assumption;
-- the credentials are missing, expired, or invalid;
+- the AWS credentials are expired or invalid, or empty static credentials were supplied;
 - the AWS profile the backend names is not configured on this machine.
+
+A 403 from a GCS state backend still fails, and so does an AWS credential chain that finds no
+credentials at all (for example, "no EC2 IMDS role found").
 
 Everything else still fails in every mode, because a `(computed)` value would hide a real mistake: a
 misspelled or unsupported backend, a wrong region, throttling, network errors, a corrupt state file, or a

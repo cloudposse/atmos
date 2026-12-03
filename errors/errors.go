@@ -243,10 +243,11 @@ var (
 	ErrTerraformOutputNotFound      = errors.New("terraform output not found")
 
 	// ErrTerraformStateInaccessible marks a Terraform state read that failed because the
-	// current environment is not allowed to read the backend: access denied (HTTP 403), or
-	// credentials that are missing, expired, or invalid. Backends attach it only to failures
-	// on that allow-list, so a misspelled bucket, a wrong region, throttling, or a network
-	// error never carries it. In a multi-account repository it is an expected condition, which
+	// current environment is not allowed to read the backend: access denied (HTTP 403),
+	// credentials that are expired, invalid, or empty, or an AWS profile that is not configured
+	// locally. A credential chain that finds nothing at all is not included. Backends attach
+	// it only to failures on that allow-list, so a misspelled bucket, a wrong region,
+	// throttling, or a network error never carries it. In a multi-account repository it is an expected condition, which
 	// is why warn/silent error mode may degrade it to `(computed)` (edition-gated).
 	ErrTerraformStateInaccessible = errors.New("terraform state backend is not accessible with the current credentials")
 
