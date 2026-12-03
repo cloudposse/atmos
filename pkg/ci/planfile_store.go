@@ -41,6 +41,12 @@ type planfileStoreSelection struct {
 	info          *schema.ConfigAndStacksInfo
 	requireUpload bool
 	authFactory   PlanfileAuthManagerFactory
+
+	// identityInfo caches the result of storeIdentityInfo, so the auth manager is
+	// built at most once per selection.
+	identityInfo      *schema.ConfigAndStacksInfo
+	identityInfoErr   error
+	identityInfoBuilt bool
 }
 
 // WithPlanfileStoreName selects a store explicitly (the `--store` flag): a key of
@@ -110,12 +116,6 @@ func SelectPlanfileStore(atmosConfig *schema.AtmosConfiguration, opts ...Planfil
 		opt(&sel)
 	}
 
-	info, err := storeIdentityInfo(atmosConfig, &sel)
-	if err != nil {
-		return SelectedPlanfileStore{}, err
-	}
-	sel.info = info
-
 	storeOpts, err := selectPlanfileStoreOptions(atmosConfig, &sel)
 	if err != nil {
 		return SelectedPlanfileStore{}, err
@@ -129,13 +129,27 @@ func SelectPlanfileStore(atmosConfig *schema.AtmosConfiguration, opts ...Planfil
 	return SelectedPlanfileStore{Store: adapter.NewStore(backend), Options: storeOpts}, nil
 }
 
-// storeIdentityInfo returns the info to authenticate store identities with. When a
-// configured store sets an `identity` and the caller's info has no auth manager, it
-// adds one built by the auth manager factory. Without it, the store identity would
-// have no resolver: a `priority` S3 store would be treated as unavailable, and an
-// identity-aware backend would fall back to the default credential chain.
+// storeIdentityInfo returns the info to authenticate a store's own `identity` with.
+// When the caller's info has no auth manager, it adds one built by the auth manager
+// factory. Without it, the store identity would have no resolver: a `priority` S3
+// store would be treated as unavailable, and an identity-aware backend would fall
+// back to the default credential chain.
+//
+// It is called only for stores that set an identity and can be selected, so a
+// failure to build the auth manager never blocks selecting an unrelated store (such
+// as an explicit `local/dir`). The result is cached for the selection.
 func storeIdentityInfo(atmosConfig *schema.AtmosConfiguration, sel *planfileStoreSelection) (*schema.ConfigAndStacksInfo, error) {
-	if sel.authFactory == nil || atmosConfig == nil || !hasStoreIdentity(&atmosConfig.Components.Terraform.Planfiles) {
+	if sel.identityInfoBuilt {
+		return sel.identityInfo, sel.identityInfoErr
+	}
+	sel.identityInfoBuilt = true
+	sel.identityInfo, sel.identityInfoErr = buildStoreIdentityInfo(atmosConfig, sel)
+	return sel.identityInfo, sel.identityInfoErr
+}
+
+// buildStoreIdentityInfo builds the info for storeIdentityInfo.
+func buildStoreIdentityInfo(atmosConfig *schema.AtmosConfiguration, sel *planfileStoreSelection) (*schema.ConfigAndStacksInfo, error) {
+	if sel.authFactory == nil || atmosConfig == nil {
 		return sel.info, nil
 	}
 	if sel.info != nil {
@@ -160,14 +174,18 @@ func storeIdentityInfo(atmosConfig *schema.AtmosConfiguration, sel *planfileStor
 	return info, nil
 }
 
-// hasStoreIdentity reports whether any configured planfile store sets an identity.
-func hasStoreIdentity(config *schema.PlanfilesConfig) bool {
-	for _, spec := range config.Stores {
-		if spec.Identity != "" {
-			return true
-		}
+// selectableStores returns the configured stores that selection can choose: the
+// named store when one is given (an explicit store or `default`), otherwise the
+// `priority` entries.
+func selectableStores(config *schema.PlanfilesConfig, storeName string) map[string]bool {
+	if storeName != "" {
+		return map[string]bool{storeName: true}
 	}
-	return false
+	selectable := make(map[string]bool, len(config.Priority))
+	for _, name := range config.Priority {
+		selectable[name] = true
+	}
+	return selectable
 }
 
 // selectPlanfileStoreOptions returns the options of the store to construct.
@@ -218,6 +236,7 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *schema.PlanfilesConfig, sel *planfileStoreSelection, storeName string) (artifact.StoreOptions, error) {
 	stores := make(map[string]artifact.StoreOptions, len(config.Stores))
 	checkers := make(map[string]artifact.EnvironmentChecker, len(config.Stores))
+	selectable := selectableStores(config, storeName)
 	for name, spec := range config.Stores {
 		if err := validateStoreIdentity(atmosConfig, name, spec.Identity); err != nil {
 			return artifact.StoreOptions{}, err
@@ -225,7 +244,15 @@ func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *sche
 		// Clone the options so a backend cannot write through into the loaded Atmos
 		// configuration, which is shared across every component in a run.
 		storeOpts := artifact.StoreOptions{Type: spec.Type, Options: maps.Clone(spec.Options), AtmosConfig: atmosConfig}
-		attachStoreIdentity(&storeOpts, sel.info, spec.Identity)
+		info := sel.info
+		// Only a store that can be selected needs its own identity authenticated.
+		if spec.Identity != "" && selectable[name] {
+			var err error
+			if info, err = storeIdentityInfo(atmosConfig, sel); err != nil {
+				return artifact.StoreOptions{}, fmt.Errorf("planfile store %q: %w", name, err)
+			}
+		}
+		attachStoreIdentity(&storeOpts, info, spec.Identity)
 		stores[name] = storeOpts
 		checkers[name] = planfileEnvironmentChecker{options: storeOpts, requireUpload: sel.requireUpload}
 	}

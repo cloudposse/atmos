@@ -316,6 +316,50 @@ func TestSelectStore_Identity(t *testing.T) {
 		require.ErrorIs(t, err, errManager)
 	})
 
+	// An auth manager failure only matters for a store whose own identity it would
+	// authenticate. Selecting any other store must not build the manager at all.
+	t.Run("auth manager failure does not block other stores", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, defaultStore, storeName string
+			priority                      []string
+			wantType                      string
+		}{
+			{name: "explicit local type", defaultStore: "s3", storeName: "local/dir", wantType: "local/dir"},
+			{name: "explicit configured store", defaultStore: "s3", storeName: "primary", wantType: "local/dir"},
+			{name: "default without identity", defaultStore: "primary", wantType: "local/dir"},
+			{name: "priority without the identity store", priority: []string{"secondary", "primary"}, wantType: "local/dir"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				clearStoreEnv(t)
+				t.Chdir(t.TempDir())
+				original := newAuthManager
+				newAuthManager = func(*schema.AuthConfig, string) (authtypes.AuthManager, error) {
+					t.Fatal("auth manager must not be built for a store without its own identity")
+					return nil, nil
+				}
+				t.Cleanup(func() { newAuthManager = original })
+
+				config := planfilesConfig(tc.defaultStore, tc.priority, identityStores(t, "aws-backend"))
+				selected, err := selectStore(config, tc.storeName, false)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantType, selected.Options.Type)
+			})
+		}
+	})
+
+	t.Run("auth manager failure is reported for a priority identity store", func(t *testing.T) {
+		clearStoreEnv(t)
+		errManager := errors.New("keyring unavailable")
+		original := newAuthManager
+		newAuthManager = func(*schema.AuthConfig, string) (authtypes.AuthManager, error) { return nil, errManager }
+		t.Cleanup(func() { newAuthManager = original })
+
+		config := planfilesConfig("", []string{"s3", "primary"}, identityStores(t, "aws-backend"))
+		_, err := selectStore(config, "", true)
+		require.ErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
+		require.ErrorIs(t, err, errManager)
+	})
+
 	t.Run("no auth manager is built without store identities", func(t *testing.T) {
 		clearStoreEnv(t)
 		original := newAuthManager
