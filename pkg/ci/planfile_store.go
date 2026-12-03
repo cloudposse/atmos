@@ -21,6 +21,12 @@ const defaultPlanfilePath = ".atmos/planfiles"
 // planfileStoreSelectedMsg is the debug message logged when a store is selected.
 const planfileStoreSelectedMsg = "Planfile store selected"
 
+// Log keys for the planfile store selection messages.
+const (
+	logKeyStoreType   = "type"
+	logKeyStoreSource = "source"
+)
+
 // PlanfileAuthManagerFactory builds the auth manager that authenticates planfile
 // store identities when the caller has none (for example, a component run without
 // an identity). It must not log in: identities are authenticated on first use.
@@ -177,7 +183,7 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 			return configuredStoreOptions(atmosConfig, &config, sel, sel.storeName)
 		}
 		// Not a configured name: treat it as a store type.
-		log.Debug(planfileStoreSelectedMsg, "type", sel.storeName, "source", "--store")
+		log.Debug(planfileStoreSelectedMsg, logKeyStoreType, sel.storeName, logKeyStoreSource, "--store")
 		storeOpts := artifact.StoreOptions{Type: sel.storeName, Options: map[string]any{}, AtmosConfig: atmosConfig}
 		attachIdentity(&storeOpts, sel.info)
 		return storeOpts, nil
@@ -190,14 +196,14 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 
 	// Fall back to environment-based detection.
 	if envOpts := detectStoreFromEnv(); envOpts != nil {
-		log.Debug(planfileStoreSelectedMsg, "type", envOpts.Type, "source", "environment")
+		log.Debug(planfileStoreSelectedMsg, logKeyStoreType, envOpts.Type, logKeyStoreSource, "environment")
 		envOpts.AtmosConfig = atmosConfig
 		attachIdentity(envOpts, sel.info)
 		return *envOpts, nil
 	}
 
 	// Default to local storage.
-	log.Debug(planfileStoreSelectedMsg, "type", "local/dir", "source", "default")
+	log.Debug(planfileStoreSelectedMsg, logKeyStoreType, "local/dir", logKeyStoreSource, "default")
 	return artifact.StoreOptions{
 		Type:        "local/dir",
 		Options:     map[string]any{"path": defaultPlanfilePath},
@@ -229,6 +235,6 @@ func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *sche
 		return artifact.StoreOptions{}, err
 	}
 
-	log.Debug(planfileStoreSelectedMsg, "store", name, "type", stores[name].Type)
+	log.Debug(planfileStoreSelectedMsg, "store", name, logKeyStoreType, stores[name].Type)
 	return stores[name], nil
 }
