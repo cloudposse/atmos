@@ -192,7 +192,7 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 
 	// Check if AI now uses tools.
 	if retryResponse.StopReason == aiTypes.StopReasonToolUse && len(retryResponse.ToolCalls) > 0 {
-		return m.handleToolExecutionFlow(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools)
+		return withPriorUsage(m.handleToolExecutionFlow(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools), response.Usage)
 	}
 
 	// Handle empty retry response.
@@ -436,9 +436,24 @@ func (m *ChatModel) executeToolsAndBuildMessages(ctx context.Context, response *
 	return resultText
 }
 
+// withPriorUsage adds the usage of an earlier request in the same turn to an aiResponseMsg.
+func withPriorUsage(msg tea.Msg, usage *aiTypes.Usage) tea.Msg {
+	if resp, ok := msg.(aiResponseMsg); ok {
+		resp.usage = combineUsage(usage, resp.usage)
+		return resp
+	}
+	return msg
+}
+
 // handleToolExecutionFlowWithAccumulator executes tools, sends results back to AI, and returns the combined response.
 // The accumulatedContent parameter preserves intermediate AI thinking across recursive tool calls.
+// The returned usage includes the request that asked for the tools as well as every request after it.
 func (m *ChatModel) handleToolExecutionFlowWithAccumulator(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, availableTools []tools.Tool, accumulatedContent string) tea.Msg {
+	return withPriorUsage(m.runToolRound(ctx, response, messages, availableTools, accumulatedContent), response.Usage)
+}
+
+// runToolRound executes the requested tools and sends the results back to the AI.
+func (m *ChatModel) runToolRound(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, availableTools []tools.Tool, accumulatedContent string) tea.Msg {
 	resultText := m.executeToolsAndBuildMessages(ctx, response, &messages)
 
 	// Get system prompt and ATMOS.md for caching.
@@ -510,7 +525,7 @@ func (m *ChatModel) handleFollowUpActionIntent(reqCtx *aiRequestCtx, finalRespon
 	// Check if AI now uses tools.
 	if retryResponse.StopReason == aiTypes.StopReasonToolUse && len(retryResponse.ToolCalls) > 0 {
 		newAccumulated := appendAccumulated(reqCtx.accumulatedContent, reqCtx.resultText)
-		return m.handleToolExecutionFlowWithAccumulator(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools, newAccumulated)
+		return withPriorUsage(m.handleToolExecutionFlowWithAccumulator(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools, newAccumulated), finalResponse.Usage)
 	}
 
 	// If still no tool use, combine all responses.
