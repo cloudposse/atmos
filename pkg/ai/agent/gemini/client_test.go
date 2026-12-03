@@ -873,6 +873,11 @@ func TestConvertToolsToGeminiFormat_UntypedArrayItems(t *testing.T) {
 		"untyped with anyOf":      {"anyOf": []interface{}{map[string]interface{}{"type": "number"}}},
 		"nested array":            {"type": "array"},
 		"untyped object property": {"type": "object", "properties": map[string]interface{}{"value": map[string]interface{}{}}},
+		"integer enum":            {"type": "integer", "enum": []interface{}{float64(1), float64(2)}},
+		"number minimum":          {"type": "number", "minimum": float64(0)},
+		"nested string pattern": {"type": "object", "properties": map[string]interface{}{
+			"name": map[string]interface{}{"type": "string", "pattern": "^[a-z]+$"},
+		}},
 	}
 
 	for name, items := range tests {

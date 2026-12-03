@@ -297,8 +297,9 @@ func convertToolsToGeminiFormat(availableTools []tools.Tool) []*genai.Tool {
 }
 
 // setGeminiParameters sets the parameters schema of a function declaration.
-// genai.Schema needs a type for every array element, so tools with untyped
-// elements are declared with plain JSON Schema, which leaves them unconstrained.
+// The genai.Schema conversion needs a type for every array element and keeps only
+// some keywords, so tools with untyped elements or other constraints (numeric
+// enums, minimum, pattern...) are declared with plain JSON Schema instead.
 func setGeminiParameters(decl *genai.FunctionDeclaration, params []tools.Parameter) {
 	for _, param := range params {
 		if param.Type == tools.ParamTypeArray && !isTypedSchema(param.ItemSchema()) {
@@ -320,10 +321,23 @@ func setGeminiParameters(decl *genai.FunctionDeclaration, params []tools.Paramet
 	}
 }
 
+// geminiSchemaKeywords are the JSON Schema keywords that convertGeminiItemSchema keeps.
+var geminiSchemaKeywords = map[string]bool{
+	"type": true, "description": true, "items": true, "properties": true, "required": true, "enum": true,
+}
+
 // isTypedSchema reports whether a JSON Schema and everything nested in it
-// declare a type that genai.Schema can express.
+// declare a type and only constraints that convertGeminiItemSchema preserves.
 func isTypedSchema(schema map[string]interface{}) bool {
+	for keyword := range schema {
+		if !geminiSchemaKeywords[keyword] {
+			return false
+		}
+	}
 	typeName, _ := schema["type"].(string)
+	if enum, ok := schema["enum"]; ok && (tools.ParamType(typeName) != tools.ParamTypeString || !allStrings(enum)) {
+		return false
+	}
 	switch tools.ParamType(typeName) {
 	case tools.ParamTypeString, tools.ParamTypeInt, tools.ParamTypeNumber, tools.ParamTypeBool:
 		return true
@@ -408,6 +422,20 @@ func convertGeminiItemSchema(schema map[string]interface{}) *genai.Schema {
 	result.Enum = stringValues(schema["enum"])
 
 	return result
+}
+
+// allStrings reports whether value is a decoded JSON array of strings.
+func allStrings(value interface{}) bool {
+	values, ok := value.([]interface{})
+	if !ok {
+		return false
+	}
+	for _, v := range values {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // stringValues returns the strings in a decoded JSON array.
