@@ -57,8 +57,8 @@ components:
 
 ## Store Selection
 
-Configuration decides where planfiles go. Atmos resolves the store in this order, and the first
-match wins:
+Configuration decides where planfiles go. Atmos resolves candidates in this order. For configured
+`priority` candidates, Atmos uses the first store that initializes successfully:
 
 <dl>
   <dt>1. `--store` on the command line</dt>
@@ -104,8 +104,9 @@ WARN Configured planfile store is unavailable; trying the next candidate store="
 WARN Using planfile store store="localstore (local/dir)" source=priority
 ```
 
-To make both steps fail rather than diverge, name a single store with `default` (or `--store`)
-instead of listing alternatives in `priority`.
+To make both steps fail rather than diverge, name a single store with `default` instead of
+listing alternatives in `priority`. `--store` applies to a single invocation, so it prevents
+divergence only if you pass the same value to both commands.
 
 ## Storage Backends
 

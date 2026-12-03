@@ -144,4 +144,22 @@ func TestNewStoreFromCandidates(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, candidates[0].Options.Identity)
 	})
+
+	t.Run("decorator does not mutate the caller's options map", func(t *testing.T) {
+		attempts := stubBackends(t, planfile.S3StoreType)
+
+		candidates := []planfile.StoreCandidate{candidate("s3", planfile.S3StoreType, planfile.StoreSourceDefault)}
+		candidates[0].Options.Options["bucket"] = "original"
+
+		_, selected, err := NewStoreFromCandidates(candidates, func(opts *planfile.StoreOptions) {
+			opts.Options["bucket"] = "decorated"
+			opts.Options["region"] = "us-east-1"
+		})
+		require.NoError(t, err)
+		require.Len(t, *attempts, 1)
+		assert.Equal(t, "decorated", (*attempts)[0].Options["bucket"])
+		assert.Equal(t, "decorated", selected.Options.Options["bucket"])
+		// The caller-owned map is untouched.
+		assert.Equal(t, map[string]any{"bucket": "original"}, candidates[0].Options.Options)
+	})
 }

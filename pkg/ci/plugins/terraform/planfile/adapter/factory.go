@@ -3,6 +3,7 @@ package adapter
 import (
 	"errors"
 	"fmt"
+	"maps"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci/artifact"
@@ -50,6 +51,8 @@ func NewStoreFromCandidates(candidates []planfile.StoreCandidate, decorate Store
 
 	for _, candidate := range candidates {
 		opts := candidate.Options
+		// Clone the map so a decorator cannot mutate the caller-owned candidate.
+		opts.Options = maps.Clone(candidate.Options.Options)
 		if decorate != nil {
 			decorate(&opts)
 		}
