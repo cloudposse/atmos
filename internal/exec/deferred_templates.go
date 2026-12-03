@@ -20,7 +20,9 @@ type deferredTemplateOptions struct {
 }
 
 func canDegradeValue(ac *schema.AtmosConfiguration, err error) bool {
-	return deferred.CanRecover(err, authdeferred.IsDeferred(ac.AuthManager), isRecoverableInWarnMode)
+	return deferred.CanRecover(err, authdeferred.IsDeferred(ac.AuthManager), func(err error) bool {
+		return isRecoverableInWarnMode(ac, err)
+	})
 }
 
 func renderDeferredTemplateValues(input map[string]any, opts *deferredTemplateOptions) (map[string]any, error) {
