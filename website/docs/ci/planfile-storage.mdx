@@ -68,7 +68,7 @@ Configuration decides where planfiles go. Atmos resolves candidates in this orde
   <dd>Names a single store, so it takes precedence over `priority` when both are set.</dd>
 
   <dt>3. `planfiles.priority`</dt>
-  <dd>Tried in the listed order. Atmos uses the first store that can be initialized in the current environment and skips ones that cannot — GitHub Artifacts without a token, S3 without credentials — so a single configuration works on a runner and on a laptop. GitHub Artifacts needs a token; CI plan uploads additionally need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`, while downloads from completed runs can use the API token alone. S3 needs the AWS credential chain or the store's Atmos `identity`. These checks do not verify remote bucket permissions. The `--ci` hooks and the `atmos terraform planfile` commands apply the same checks, so both select the same store in the same environment.</dd>
+  <dd>Tried in the listed order. Atmos uses the first store that can be initialized in the current environment and skips ones that cannot — GitHub Artifacts without a token, S3 without credentials — so a single configuration works on a runner and on a laptop. GitHub Artifacts needs a token; CI plan uploads additionally need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`, while downloads from completed runs can use the API token alone. S3 needs the AWS credential chain or an Atmos `identity` of an AWS kind (e.g. `aws/permission-set`). These checks do not verify remote bucket permissions. The `--ci` hooks and the `atmos terraform planfile` commands apply the same checks, so the same kind of operation — an upload, or a download — selects the same store in the same environment. Uploads and downloads can still select different stores, because their GitHub Artifacts requirements differ.</dd>
 
   <dt>4. A single entry in `planfiles.stores`</dt>
   <dd>When exactly one store is defined and neither `default` nor `priority` selects one, that store is used.</dd>
@@ -95,10 +95,13 @@ Two consequences worth knowing:
 Within a single command the selected store handles both upload and download, so a failure *while*
 uploading or downloading never switches stores.
 
-Across steps, `plan` and `deploy` resolve independently. Selection depends on the environment at
-the moment the store is constructed, so if that environment differs between the two steps — a
-GitHub token available to `plan` but not to `deploy`, for instance — they can select different
-stores and `deploy` will not find the planfile. When a store you configured cannot be initialized
+Across steps, `plan` and `deploy` resolve independently, so they can select different stores and
+`deploy` will not find the planfile. This happens when the environment differs between the two
+steps — a GitHub token available to `plan` but not to `deploy`, for instance — and it can happen
+in an identical environment too: `plan` uploads and `deploy` downloads, and GitHub Artifacts
+uploads need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` while downloads need only the API
+token. With `priority: [github, local]`, an API token, and no runtime credentials, `plan` writes
+to `local` and `deploy` looks in GitHub Artifacts. When a store you configured cannot be initialized
 and Atmos moves to the next candidate, it says so:
 
 ```console

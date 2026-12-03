@@ -10,7 +10,15 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
+	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/store"
 )
+
+// stubResolver satisfies store.AuthContextResolver; availability checks only need one
+// to be attached, never called.
+type stubResolver struct {
+	store.AuthContextResolver
+}
 
 // stubAmbientAWSCredentials replaces the AWS default-chain lookup for one test.
 func stubAmbientAWSCredentials(t *testing.T, available bool) {
@@ -65,10 +73,31 @@ func TestCredentialsAvailable(t *testing.T) {
 		assert.False(t, CredentialsAvailable(t.Context(), &planfile.StoreOptions{Type: planfile.S3StoreType}, false))
 	})
 
-	t.Run("Atmos identity does not require ambient AWS credentials", func(t *testing.T) {
+	identities := &schema.AtmosConfiguration{}
+	identities.Auth.Identities = map[string]schema.Identity{
+		"aws-deploy": {Kind: "aws/permission-set"},
+		"azure-plan": {Kind: "azure/subscription"},
+	}
+	resolver := &stubResolver{}
+
+	t.Run("AWS identity with a resolver does not require ambient AWS credentials", func(t *testing.T) {
 		stubAmbientAWSCredentials(t, false)
-		opts := &planfile.StoreOptions{Type: planfile.S3StoreType, Identity: "deployment"}
+		opts := &planfile.StoreOptions{Type: planfile.S3StoreType, Identity: "aws-deploy", AtmosConfig: identities, Resolver: resolver}
 		assert.True(t, CredentialsAvailable(t.Context(), opts, false))
+	})
+
+	t.Run("AWS identity does not fall back to ambient credentials", func(t *testing.T) {
+		// An attached identity is what the backend uses, so ambient credentials
+		// neither satisfy nor replace it.
+		stubAmbientAWSCredentials(t, true)
+		for name, opts := range map[string]*planfile.StoreOptions{
+			"non-AWS identity":    {Type: planfile.S3StoreType, Identity: "azure-plan", AtmosConfig: identities, Resolver: resolver},
+			"undefined identity":  {Type: planfile.S3StoreType, Identity: "missing", AtmosConfig: identities, Resolver: resolver},
+			"no resolver":         {Type: planfile.S3StoreType, Identity: "aws-deploy", AtmosConfig: identities},
+			"no Atmos configured": {Type: planfile.S3StoreType, Identity: "aws-deploy", Resolver: resolver},
+		} {
+			assert.False(t, CredentialsAvailable(t.Context(), opts, false), name)
+		}
 	})
 
 	t.Run("local store needs no credentials", func(t *testing.T) {
@@ -100,4 +129,25 @@ func TestCheckPriorityAvailability(t *testing.T) {
 		require.ErrorIs(t, AvailabilityDecorator(false)(planfile.StoreSourcePriority, s3), errUtils.ErrPlanfileStoreUnavailable)
 		require.NoError(t, AvailabilityDecorator(false)(planfile.StoreSourceDefault, s3))
 	})
+}
+
+func TestValidateStoreIdentities(t *testing.T) {
+	config := func(identity string) *schema.AtmosConfiguration {
+		cfg := &schema.AtmosConfiguration{}
+		cfg.Auth.Identities = map[string]schema.Identity{"aws-deploy": {Kind: "aws/permission-set"}}
+		cfg.Components.Terraform.Planfiles.Stores = map[string]schema.PlanfileStoreSpec{
+			"s3":    {Type: planfile.S3StoreType, Identity: identity},
+			"local": {Type: planfile.LocalStoreType},
+		}
+		return cfg
+	}
+
+	require.NoError(t, ValidateStoreIdentities(nil))
+	require.NoError(t, ValidateStoreIdentities(config("")))
+	require.NoError(t, ValidateStoreIdentities(config("aws-deploy")))
+
+	err := ValidateStoreIdentities(config("typo"))
+	require.ErrorIs(t, err, errUtils.ErrIdentityNotInConfig)
+	assert.Contains(t, err.Error(), `"s3"`)
+	assert.Contains(t, err.Error(), `"typo"`)
 }

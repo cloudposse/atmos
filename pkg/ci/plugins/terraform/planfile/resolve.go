@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ci/artifact"
 	"github.com/cloudposse/atmos/pkg/edition"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -301,8 +302,9 @@ func candidateFromName(name string, planfilesConfig *schema.PlanfilesConfig, sou
 	}
 
 	// Store types are always `<vendor>/<kind>`, while named stores are plain
-	// identifiers, so the separator is what distinguishes the two.
-	if strings.Contains(name, "/") {
+	// identifiers, so the separator is what distinguishes the two. A misspelled type
+	// (e.g. `aws/ss3`) is an unknown name, not a store that merely failed to initialize.
+	if isKnownStoreType(name) {
 		return StoreCandidate{
 			Name:    name,
 			Source:  source,
@@ -318,6 +320,18 @@ func candidateFromName(name string, planfilesConfig *schema.PlanfilesConfig, sou
 
 	return StoreCandidate{}, fmt.Errorf("%w: %s references %q, which is not defined in components.terraform.planfiles.stores (%s) and is not a store type such as %s, %s, or %s",
 		errUtils.ErrPlanfileStoreNotFound, setting, name, definedText, S3StoreType, GitHubStoreType, LocalStoreType)
+}
+
+// isKnownStoreType reports whether name is a built-in planfile store type or a type
+// registered with the artifact store registry (which keeps extension types valid).
+func isKnownStoreType(name string) bool {
+	if !strings.Contains(name, "/") {
+		return false
+	}
+	if slices.Contains([]string{S3StoreType, GitHubStoreType, LocalStoreType}, name) {
+		return true
+	}
+	return slices.Contains(artifact.GetRegisteredTypes(), name)
 }
 
 // environmentCandidates returns store candidates detected from environment variables,

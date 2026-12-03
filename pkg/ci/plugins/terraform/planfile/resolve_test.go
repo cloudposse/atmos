@@ -1,12 +1,14 @@
 package planfile
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ci/artifact"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -164,6 +166,48 @@ func TestResolveStoreCandidates_Priority(t *testing.T) {
 
 		_, err := ResolveStoreCandidates(pinned("2026-12-02", []string{"typo", "local"}), "")
 		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreNotFound)
+	})
+
+	t.Run("misspelled store type is an unknown name", func(t *testing.T) {
+		// A slash-qualified name that is not a store type must not be treated as a
+		// store that merely failed to initialize, which would skip it silently.
+		clearStoreEnv(t)
+
+		_, err := ResolveStoreCandidates(configWithStores("", []string{"aws/ss3", "local"}, stores), "")
+		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreNotFound)
+		assert.Contains(t, err.Error(), `"aws/ss3"`)
+	})
+
+	t.Run("earlier edition skips a misspelled store type", func(t *testing.T) {
+		clearStoreEnv(t)
+
+		candidates, err := ResolveStoreCandidates(pinned("2026-11-10", []string{"aws/ss3", "local"}), "")
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		assert.Equal(t, "local", candidates[0].Name)
+	})
+
+	t.Run("built-in store types are accepted", func(t *testing.T) {
+		clearStoreEnv(t)
+
+		candidates, err := ResolveStoreCandidates(configWithStores("", []string{S3StoreType, GitHubStoreType, LocalStoreType}, nil), "")
+		require.NoError(t, err)
+		require.Len(t, candidates, 3)
+		assert.Equal(t, S3StoreType, candidates[0].Options.Type)
+		assert.Equal(t, LocalStoreType, candidates[2].Options.Type)
+	})
+
+	t.Run("registered extension store type is accepted", func(t *testing.T) {
+		clearStoreEnv(t)
+		const extensionType = "example/planfile-test-extension"
+		artifact.Register(extensionType, func(artifact.StoreOptions) (artifact.Backend, error) {
+			return nil, errors.New("not constructed in this test")
+		})
+
+		candidates, err := ResolveStoreCandidates(configWithStores("", []string{extensionType}, nil), "")
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		assert.Equal(t, extensionType, candidates[0].Options.Type)
 	})
 
 	t.Run("malformed edition pin is reported", func(t *testing.T) {

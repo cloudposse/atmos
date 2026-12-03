@@ -192,7 +192,7 @@ func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 		return nil, err
 	}
 
-	if err := validateConfiguredStoreIdentities(opts.AtmosConfig); err != nil {
+	if err := adapter.ValidateStoreIdentities(opts.AtmosConfig); err != nil {
 		return nil, err
 	}
 
@@ -205,21 +205,6 @@ func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 	}
 
 	return store, nil
-}
-
-// validateConfiguredStoreIdentities rejects any configured planfile store whose
-// identity is not defined in auth.identities, so a typo fails at store creation
-// instead of during a later upload or download.
-func validateConfiguredStoreIdentities(atmosConfig *schema.AtmosConfiguration) error {
-	if atmosConfig == nil {
-		return nil
-	}
-	for name, spec := range atmosConfig.Components.Terraform.Planfiles.Stores {
-		if err := validateStoreIdentity(atmosConfig, name, spec.Identity); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // prepareCandidateStore attaches the identity a candidate authenticates with and,
@@ -238,24 +223,6 @@ func prepareCandidateStore(source planfile.StoreSource, artOpts *artifact.StoreO
 // a fake without an import cycle through authbridge.
 var defaultResolverFactory = func(authManager authtypes.AuthManager, info *schema.ConfigAndStacksInfo) store.AuthContextResolver {
 	return authbridge.NewResolver(authManager, info)
-}
-
-// validateStoreIdentity rejects a store-level identity that names no entry in
-// auth.identities. Without this, a typo'd identity would still create the store
-// and only fail during a later upload or download - after the plan work has run.
-// Validating at store creation surfaces the mistake immediately with a message
-// that names the store and the identity. No-op when no store identity is set.
-func validateStoreIdentity(atmosConfig *schema.AtmosConfiguration, storeName, identity string) error {
-	defer perf.Track(atmosConfig, "ci.validateStoreIdentity")()
-
-	if identity == "" || atmosConfig == nil {
-		return nil
-	}
-	if _, ok := atmosConfig.Auth.Identities[identity]; !ok {
-		return fmt.Errorf("%w: planfile store %q references identity %q, which is not defined in auth.identities",
-			errUtils.ErrIdentityNotInConfig, storeName, identity)
-	}
-	return nil
 }
 
 // attachStoreIdentity selects the identity the planfile store should

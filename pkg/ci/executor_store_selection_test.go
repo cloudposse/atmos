@@ -105,7 +105,10 @@ func TestCreatePlanfileStore_PriorityIdentity(t *testing.T) {
 			}
 			t.Cleanup(func() { defaultResolverFactory = original })
 			config := &schema.AtmosConfiguration{}
-			config.Auth.Identities = map[string]schema.Identity{"aws-backend": {}}
+			config.Auth.Identities = map[string]schema.Identity{
+				"aws-backend": {Kind: "aws/permission-set"},
+				"azure-plan":  {Kind: "azure/subscription"},
+			}
 			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
 				Priority: []string{"s3", "local"},
 				Stores: map[string]schema.PlanfileStoreSpec{
@@ -128,6 +131,46 @@ func TestCreatePlanfileStore_PriorityIdentity(t *testing.T) {
 			_, err = selected.Exists(t.Context(), "plan")
 			require.Error(t, err)
 			assert.Equal(t, tc.identity, resolver.gotIdentity)
+		})
+	}
+}
+
+// TestCreatePlanfileStore_NonAWSComponentIdentity verifies that a component identity
+// which cannot produce AWS credentials does not make an S3 priority entry look
+// available. It would be selected and then fail on its first request, blocking the
+// local fallback.
+func TestCreatePlanfileStore_NonAWSComponentIdentity(t *testing.T) {
+	original := defaultResolverFactory
+	defaultResolverFactory = func(_ authtypes.AuthManager, _ *schema.ConfigAndStacksInfo) store.AuthContextResolver {
+		return &capturingPlanfileResolver{}
+	}
+	t.Cleanup(func() { defaultResolverFactory = original })
+
+	config := &schema.AtmosConfiguration{}
+	config.Auth.Identities = map[string]schema.Identity{
+		"aws-plan":   {Kind: "aws/assume-role"},
+		"azure-plan": {Kind: "azure/subscription"},
+	}
+	config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+		Priority: []string{"s3", "local"},
+		Stores: map[string]schema.PlanfileStoreSpec{
+			"s3":    {Type: "aws/s3", Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+			"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+		},
+	}
+
+	for _, tc := range []struct{ identity, want string }{
+		{identity: "azure-plan", want: "local/dir"},
+		// Negative path: an AWS component identity still selects S3.
+		{identity: "aws-plan", want: "aws/s3"},
+	} {
+		t.Run(tc.identity, func(t *testing.T) {
+			selected, err := createPlanfileStore(ExecuteOptions{
+				AtmosConfig: config,
+				Info:        &schema.ConfigAndStacksInfo{Identity: tc.identity, AuthManager: &planfileIdentityStubAuthManager{}},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, selected.Name())
 		})
 	}
 }

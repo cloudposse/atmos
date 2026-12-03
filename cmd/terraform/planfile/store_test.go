@@ -1,6 +1,8 @@
 package planfile
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -8,8 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/store"
 )
 
 // Compile-time guard so a rename of the planfile store configuration fields fails
@@ -158,14 +162,22 @@ func TestResolveStore_PriorityCredentialChecks(t *testing.T) {
 		// credentials are not required.
 		clearStoreEnv(t)
 		clearAWSCredentials(t)
+		stubIdentityAuth(t)
 
-		store, selected, err := resolveStore(planfileConfig("", []string{"s3", "plans"}, map[string]schema.PlanfileStoreSpec{
-			"s3":    {Type: planfile.S3StoreType, Identity: "aws-backend", Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
-			"plans": {Type: planfile.LocalStoreType, Options: map[string]any{"path": t.TempDir()}},
-		}), "", false)
+		store, selected, err := resolveStore(identityConfig(t, "aws-backend"), "", false)
 		require.NoError(t, err)
 		assert.Equal(t, planfile.S3StoreType, store.Name())
 		assert.Equal(t, "s3", selected.Name)
+	})
+
+	t.Run("S3 with a non-AWS store identity is skipped", func(t *testing.T) {
+		clearStoreEnv(t)
+		clearAWSCredentials(t)
+		stubIdentityAuth(t)
+
+		store, _, err := resolveStore(identityConfig(t, "azure-plan"), "", false)
+		require.NoError(t, err)
+		assert.Equal(t, planfile.LocalStoreType, store.Name())
 	})
 
 	githubConfig := func(t *testing.T) *schema.AtmosConfiguration {
@@ -210,6 +222,92 @@ func TestResolveStore_PriorityCredentialChecks(t *testing.T) {
 		assert.Equal(t, planfile.S3StoreType, store.Name())
 		assert.Equal(t, planfile.StoreSourceExplicit, selected.Source)
 	})
+}
+
+// planfileStubAuthManager stands in for the auth manager; the resolver stub below
+// never calls it.
+type planfileStubAuthManager struct {
+	authtypes.AuthManager
+}
+
+// capturingResolver records the identity a backend resolves with and stops before any
+// real cloud call.
+type capturingResolver struct {
+	store.AuthContextResolver
+	gotIdentity string
+}
+
+func (r *capturingResolver) ResolveAWSAuthContext(_ context.Context, identityName string) (*store.AWSAuthConfig, error) {
+	r.gotIdentity = identityName
+	return nil, errors.New("resolver stub: stop before real S3 call")
+}
+
+// stubIdentityAuth replaces the CLI's auth manager and resolver construction, returning
+// the resolver so tests can see which identity the backend used.
+func stubIdentityAuth(t *testing.T) *capturingResolver {
+	t.Helper()
+	resolver := &capturingResolver{}
+	originalManager, originalResolver := newAuthManager, newIdentityResolver
+	newAuthManager = func(*schema.AuthConfig, string) (authtypes.AuthManager, error) {
+		return &planfileStubAuthManager{}, nil
+	}
+	newIdentityResolver = func(authtypes.AuthManager, string) store.AuthContextResolver { return resolver }
+	t.Cleanup(func() { newAuthManager, newIdentityResolver = originalManager, originalResolver })
+	return resolver
+}
+
+// identityConfig builds `priority: [s3, plans]` with the given identity on the S3 store.
+func identityConfig(t *testing.T, identity string) *schema.AtmosConfiguration {
+	t.Helper()
+	cfg := planfileConfig("", []string{"s3", "plans"}, map[string]schema.PlanfileStoreSpec{
+		"s3":    {Type: planfile.S3StoreType, Identity: identity, Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+		"plans": {Type: planfile.LocalStoreType, Options: map[string]any{"path": t.TempDir()}},
+	})
+	cfg.Auth.Identities = map[string]schema.Identity{
+		"aws-backend": {Kind: "aws/permission-set"},
+		"azure-plan":  {Kind: "azure/subscription"},
+	}
+	return cfg
+}
+
+// TestCreateUploadStore_UsesStoreIdentity verifies that CLI uploads authenticate with
+// the store's configured identity rather than the default AWS credential chain.
+func TestCreateUploadStore_UsesStoreIdentity(t *testing.T) {
+	clearStoreEnv(t)
+	clearAWSCredentials(t)
+	resolver := stubIdentityAuth(t)
+
+	store, err := createUploadStore(identityConfig(t, "aws-backend"), "")
+	require.NoError(t, err)
+	require.Equal(t, planfile.S3StoreType, store.Name())
+
+	// The first operation resolves credentials through the attached resolver.
+	_, _ = store.Exists(t.Context(), "stack/component/sha.tfplan")
+	assert.Equal(t, "aws-backend", resolver.gotIdentity)
+}
+
+func TestResolveStore_UnknownStoreIdentity(t *testing.T) {
+	clearStoreEnv(t)
+	stubIdentityAuth(t)
+
+	store, _, err := resolveStore(identityConfig(t, "typo"), "", false)
+	require.ErrorIs(t, err, errUtils.ErrIdentityNotInConfig)
+	assert.Nil(t, store)
+}
+
+func TestResolveStore_AuthManagerFailure(t *testing.T) {
+	clearStoreEnv(t)
+	stubIdentityAuth(t)
+	errManager := errors.New("keyring unavailable")
+	newAuthManager = func(*schema.AuthConfig, string) (authtypes.AuthManager, error) { return nil, errManager }
+
+	// With only the identity-backed store configured, the manager failure is reported.
+	cfg := identityConfig(t, "aws-backend")
+	cfg.Components.Terraform.Planfiles.Priority = []string{"s3"}
+	store, _, err := resolveStore(cfg, "", false)
+	require.ErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
+	require.ErrorIs(t, err, errManager)
+	assert.Nil(t, store)
 }
 
 func TestDefaultKeyPattern(t *testing.T) {
