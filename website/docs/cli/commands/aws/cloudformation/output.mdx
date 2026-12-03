@@ -113,10 +113,10 @@ The table format prints a heading naming the component and stack above each tabl
   <dd>Output format: `json`, `yaml`, `hcl`, `env`, `dotenv`, `bash`, `csv`, `tsv`, `table`, or `github`. An unsupported value is an error that names the value and lists the valid formats.</dd>
 
   <dt>`--flatten` <em>(optional)</em></dt>
-  <dd>Flatten nested Outputs into compound keys. If a compound key matches another Output key, the command fails with an error that names both and prints nothing, instead of silently dropping one of the values.</dd>
+  <dd>Flatten nested Outputs into compound keys. If a compound key matches another Output key of the same stack, the command fails with an error that names both, instead of silently dropping one of the values. For a single component, nothing is printed. With `--all`, `--affected`, `--tags`, or `--labels`, formats that print each component separately (every format except `json` and `yaml`) print the components one at a time, so the outputs of components printed before the failing one are already on stdout.</dd>
 
   <dt>`--uppercase` <em>(optional)</em></dt>
-  <dd>Uppercase Output keys. Output keys are case-sensitive, so if two keys differ only in case (for example `VpcId` and `VPCId`), the command fails with an error that names both and prints nothing, instead of silently dropping one of the values.</dd>
+  <dd>Uppercase Output keys. Output keys are case-sensitive, so if two keys of the same stack differ only in case (for example `VpcId` and `VPCId`), the command fails with an error that names both, instead of silently dropping one of the values. What is printed before the error follows the same rules as for `--flatten`.</dd>
 
 <SelectionFlags />
 

@@ -8,8 +8,10 @@
 `--uppercase` mapped two outputs to the same name: `port` and `PORT` both became `PORT`, and `db = { host = ... }` and
 `db_host` both became `db_host`. Both values were written into one map, so which one survived depended on Go map
 iteration order and could change between runs. Both commands now fail with an error that names both outputs (for
-example `"db.host" and "db_host" both become "db_host"`) before anything is written, so a partial env file,
-`--output-file` or `$GITHUB_OUTPUT` is never produced.
+example `"db.host" and "db_host" both become "db_host"`) before the colliding outputs are written, so a partial env
+file, `--output-file` or `$GITHUB_OUTPUT` is never produced for a component. A bulk
+`atmos aws cloudformation output` run (`--all`, `--affected`, `--tags`, `--labels`) in a format that prints each
+component separately still prints the components before the failing one, as it does for any other per-component error.
 [Issue #3812](https://github.com/cloudposse/atmos/issues/3812)
 
 ## Context
@@ -43,7 +45,8 @@ uses the error: a successful command that drops a value is easy to miss, especia
   uppercase loop. `renderOutputsSummary` returns a collision error as-is instead of wrapping it as an invalid flag,
   matching the JSON path.
 - Docs: `terraform-output.mdx` describes the collision error under `--uppercase` and `--flatten`, and
-  `aws/cloudformation/output.mdx` does the same for its `--flatten` and `--uppercase` flags.
+  `aws/cloudformation/output.mdx` does the same for its `--flatten` and `--uppercase` flags, including that a bulk run
+  in a per-component format has already printed the components before the failing one.
 
 Outputs whose transformed names are all distinct are formatted exactly as before. The single-output path
 (`atmos terraform output <component> <output>`) transforms one name only and cannot collide.
