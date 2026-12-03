@@ -12,6 +12,8 @@ example `"db.host" and "db_host" both become "db_host"`) before the colliding ou
 file, `--output-file` or `$GITHUB_OUTPUT` is never produced for a component. A bulk
 `atmos aws cloudformation output` run (`--all`, `--affected`, `--tags`, `--labels`) in a format that prints each
 component separately still prints the components before the failing one, as it does for any other per-component error.
+Bulk `json` and `yaml` runs, which ignored `--flatten` and `--uppercase` before, now apply them to each component's
+outputs and fail the same way, printing nothing.
 [Issue #3812](https://github.com/cloudposse/atmos/issues/3812)
 
 ## Context
@@ -19,6 +21,9 @@ component separately still prints the components before the failing one, as it d
 `FormatOutputsWithOptions` in `pkg/output/format.go` flattened with `FlattenMap` and then uppercased with
 `transformKeys`. Both wrote every key into a fresh map without checking whether it was already present.
 `atmos aws cloudformation output --format=json` had its own copy of the same uppercase loop in `formatOutputsJSON`.
+A bulk `atmos aws cloudformation output` run with `json` or `yaml` collected each component's raw outputs in
+`bulkOutputCollector.record` and never applied `--flatten` or `--uppercase` at all, so both flags were silently
+ignored there (found while reviewing this fix).
 
 A test against `main` that formatted `{port: 80, PORT: 443}` with `--uppercase` and
 `{db: {host: "nested"}, db_host: "top"}` with `--flatten` 50 times each saw both `PORT=80` and `PORT=443`, and both
@@ -44,9 +49,14 @@ uses the error: a successful command that drops a value is easy to miss, especia
 - `pkg/component/aws/cloudformation/output.go`: `formatOutputsJSON` uses `TransformOutputKeys` instead of its own
   uppercase loop. `renderOutputsSummary` returns a collision error as-is instead of wrapping it as an invalid flag,
   matching the JSON path.
+- `pkg/component/aws/cloudformation/executor_bulk.go`: `bulkOutputCollector.record` applies `TransformOutputKeys` to
+  each component's outputs before filing them under stack and component, so bulk `json` and `yaml` honor `--flatten`
+  and `--uppercase` (stack and component names are structure and are not transformed). A collision fails the run
+  before `flush`, so nothing is printed.
 - Docs: `terraform-output.mdx` describes the collision error under `--uppercase` and `--flatten`, and
   `aws/cloudformation/output.mdx` does the same for its `--flatten` and `--uppercase` flags, including that a bulk run
-  in a per-component format has already printed the components before the failing one.
+  in a per-component format has already printed the components before the failing one, and that bulk `json` and
+  `yaml` apply both flags to each component's outputs and print nothing on a collision.
 
 Outputs whose transformed names are all distinct are formatted exactly as before. The single-output path
 (`atmos terraform output <component> <output>`) transforms one name only and cannot collide.
@@ -68,6 +78,10 @@ Outputs whose transformed names are all distinct are formatted exactly as before
 - New `pkg/component/aws/cloudformation/output_key_collision_test.go`: `VpcId` and `VPCId` with `--uppercase` fail for
   `json` (its own encoder), `env` and `yaml`, print nothing, and are not reported as an invalid flag. Distinct keys
   still render.
+- In the same CloudFormation test file, `TestBulkOutput_StructuredFormatsApplyUppercase` (bulk `json`/`yaml`
+  documents contain the uppercased output keys under unchanged stack and component names) and
+  `TestBulkOutput_StructuredFormatsFailOnCollision` (a colliding component fails, prints nothing and is not recorded).
+  Both fail with the previous `record`, which filed the raw outputs.
 - New `cmd/terraform/output_key_collision_test.go`: `atmos terraform output --format=env --output-file` with a
   `--uppercase` or `--flatten` collision returns the error and does not create the file; distinct names still write
   it. The github format leaves an existing `$GITHUB_OUTPUT` file unchanged.
@@ -75,7 +89,7 @@ Outputs whose transformed names are all distinct are formatted exactly as before
   through `TransformOutputKeys` and `FlattenMap` with the same assertions.
 - `go test ./pkg/output/... ./pkg/terraform/... ./pkg/component/aws/cloudformation/... ./cmd/terraform/... ./errors/...`
   passes. Every function in `pkg/output/transform.go` and `formatOutputsJSON` has 100% statement coverage, and the
-  new branch in `renderOutputsSummary` is covered.
+  new branches in `renderOutputsSummary` and `bulkOutputCollector.record` are covered.
 - No CLI acceptance test or golden snapshot uses `--flatten` or `--uppercase`.
 - `go build ./...` succeeds and `atmos lint --changed` reports 0 issues.
 - `cd website && pnpm install --frozen-lockfile && pnpm run build` succeeds.
