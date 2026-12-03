@@ -54,6 +54,8 @@ type Checker struct {
 	hasher  func([]string) (string, error)
 	store   StateStore
 	lookup  LookupTool
+	// imageProber answers artifacts.images existence checks (see images.go).
+	imageProber ImageProber
 }
 
 // Option configures a Checker.
@@ -92,10 +94,11 @@ func NewChecker(opts ...Option) *Checker {
 	defer perf.Track(nil, "freshness.NewChecker")()
 
 	c := &Checker{
-		globber: NewGlobber(),
-		hasher:  hashfile.HashFiles,
-		store:   NewStateStore(),
-		lookup:  exec.LookPath,
+		globber:     NewGlobber(),
+		hasher:      hashfile.HashFiles,
+		store:       NewStateStore(),
+		lookup:      exec.LookPath,
+		imageProber: defaultImageProber,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -131,6 +134,10 @@ type StepIdentity struct {
 	StateDir string
 	Scope    string
 	StepName string
+	// Env is the step's resolved environment. It locates the registry credentials
+	// (DOCKER_CONFIG) used to check artifacts.images, so the check authenticates the same way
+	// the step's own build or push would. Nil means the process environment.
+	Env map[string]string
 }
 
 // EffectiveWhen returns when, or an implicit condition synthesized from which of
@@ -219,9 +226,12 @@ type globResult struct {
 	sourceMatches   []string
 	artifactMatches []string
 	// artifactsAllExist reports whether every artifacts.paths pattern matched at least one file
-	// -- a missing artifact always forces a rerun regardless of what checksumChanged/
-	// timestampChanged say.
+	// (and every artifacts.images entry exists in its registry) -- a missing artifact always
+	// forces a rerun regardless of what checksumChanged/timestampChanged say.
 	artifactsAllExist bool
+	// existenceOnly is set when a step declares artifacts.images but no inputs: checksum.changed
+	// then reflects artifact existence alone, with no persisted state record involved.
+	existenceOnly bool
 }
 
 // globSourcesAndArtifacts resolves the sources/artifacts glob patterns needed by needs.
@@ -272,7 +282,11 @@ func (c *Checker) computeChangedFacts(needs freshnessNeeds, result globResult, i
 	if needs.timestamp {
 		timestampChangedVal = timestampChanged(result.sourceMatches, result.artifactMatches, result.artifactsAllExist)
 	}
-	if needs.checksum {
+	if needs.checksum && result.existenceOnly {
+		// Images are remote state and a fresh CI runner has no local record, so existence alone
+		// decides; see probeImages.
+		checksumChangedVal = !result.artifactsAllExist
+	} else if needs.checksum {
 		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
 		if checksumChangedVal, err = c.checksumChanged(result.sourceMatches, result.artifactsAllExist, id.StateDir, key); err != nil {
 			return false, false, err
@@ -304,6 +318,10 @@ func (c *Checker) Compute(effectiveWhen schema.Condition, declared StepDeclarati
 
 	result, err := c.globSourcesAndArtifacts(id.BaseDir, sourcePatterns, artifactPatterns, needs)
 	if err != nil {
+		return Facts{}, err
+	}
+
+	if err = c.probeImages(declared, needs, id, &result); err != nil {
 		return Facts{}, err
 	}
 
@@ -361,11 +379,13 @@ func (c *Checker) resolvePreconditions(preconditions *schema.Preconditions) bool
 // `sources`/`artifacts` CEL lists (e.g. `sources.exists(s, artifacts.all(a, s.mtime > a.mtime))`).
 // A path that can no longer be stat'd (removed between glob and stat) is skipped rather than
 // erroring -- the same "missing is a signal, not a failure" stance the rest of this package takes.
+// A directory (an artifacts.paths match for a directory still counts as an existing artifact) is
+// skipped too: there is no file content to hash, and hashing it would fail with "is a directory".
 func (c *Checker) buildFileFacts(paths []string) ([]condition.FileFact, error) {
 	facts := make([]condition.FileFact, 0, len(paths))
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil {
+		if err != nil || info.IsDir() {
 			continue
 		}
 		hash, err := c.hasher([]string{p})

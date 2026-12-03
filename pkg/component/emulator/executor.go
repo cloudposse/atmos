@@ -169,16 +169,22 @@ func executeUp(ctx context.Context, info *schema.ConfigAndStacksInfo, ephemeralO
 			if upErr != nil {
 				return "", upErr
 			}
-			if url := endpoint.URL("http"); url != "" {
-				return fmt.Sprintf("emulator %s is up at `%s`", r.component, url), nil
-			}
-			return fmt.Sprintf("emulator %s is up", r.component), nil
+			return upMessage(r.component, &endpoint), nil
 		},
 	)
 	if err != nil {
 		return fmt.Errorf("%w: up %q: %w", errUtils.ErrComponentExecutionFailed, r.component, err)
 	}
 	return nil
+}
+
+// upMessage reports where a started emulator is reachable. The URL carries the
+// scheme the emulator serves, so it can be used as printed.
+func upMessage(component string, endpoint *emu.Endpoint) string {
+	if url := endpoint.BaseURL(); url != "" {
+		return fmt.Sprintf("emulator %s is up at `%s`", component, url)
+	}
+	return fmt.Sprintf("emulator %s is up", component)
 }
 
 // ExecuteDown stops and removes the emulator's container.

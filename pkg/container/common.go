@@ -301,9 +301,7 @@ func buildBuildArgs(config *BuildConfig) []string {
 		}
 		args = appendBuildCacheArgs(args, config.Cache, false)
 
-		if config.Load {
-			args = append(args, "--load")
-		}
+		args = appendBuildxPublishArgs(args, config)
 	}
 
 	if config.NoCache {
@@ -331,6 +329,20 @@ func buildBuildArgs(config *BuildConfig) []string {
 	// Add context and dockerfile.
 	args = append(args, "-f", config.Dockerfile, config.Context)
 
+	return args
+}
+
+// appendBuildxPublishArgs appends the Buildx platform, load, and push flags.
+func appendBuildxPublishArgs(args []string, config *BuildConfig) []string {
+	if len(config.Platforms) > 0 {
+		args = append(args, "--platform", strings.Join(config.Platforms, ","))
+	}
+	if config.Load {
+		args = append(args, "--load")
+	}
+	if config.Push {
+		args = append(args, "--push")
+	}
 	return args
 }
 

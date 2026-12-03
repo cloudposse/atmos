@@ -105,7 +105,9 @@ func declaresFreshness(step *schema.WorkflowStep) bool {
 
 // shouldRun evaluates the step's effective `when:` (the declared one, or the implicit
 // `checksum.changed` that inputs/artifacts imply) against lifecycle and freshness facts.
-func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, index int) (bool, error) {
+// Env is the step's subprocess environment; it locates the registry credentials used to check
+// `artifacts.images`.
+func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, index int, env map[string]string) (bool, error) {
 	defer perf.Track(nil, "hooks.hookStepPolicy.shouldRun")()
 
 	// A step with neither a `when:` nor freshness declarations always runs, as it always has.
@@ -116,7 +118,7 @@ func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, i
 	effective := freshness.EffectiveWhen(step.When, declared)
 	cc := hookStepConditionContext(ctx, step)
 	if declaresFreshness(step) {
-		id := freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}
+		id := freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index), Env: env}
 		facts, err := p.checker.Compute(effective, declared, id)
 		if err != nil {
 			return false, err

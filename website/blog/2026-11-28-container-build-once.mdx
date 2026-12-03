@@ -1,0 +1,103 @@
+---
+slug: container-build-once
+title: "Build a Container Image Once, Deploy It Anywhere"
+authors: [osterman]
+tags: [feature]
+---
+Environments that run the same commit should run the same image. When the image build lives next to the
+deployment, though, every environment builds it again: dev builds it, staging builds it, production builds
+it. Each rebuild costs minutes, and each one produces different bytes under the same tag. The usual fix is
+a shell wrapper that asks the registry whether the image exists before deciding to build.
+<!--truncate-->
+
+## The Problem
+
+A component that deploys a container needs its image to exist before `terraform apply` runs. A
+`before.terraform.apply` hook is the natural place to build and push it, because the image and the
+deployment then travel together. That hook runs for every environment, so three environments mean three
+builds of one commit.
+
+Skipping the build safely takes more than a condition on the step. The answer lives in the registry, the
+check needs registry credentials, and a credentials problem must never be mistaken for a missing image.
+
+## The Fix
+
+Steps can now declare the container images they publish. Before a step runs, Atmos asks each image's
+registry whether the reference exists. When every image exists, the step is skipped. When one is missing,
+the step runs.
+
+The container step's [`build`](/steps/type/container#build) action also gained
+[`push` and `platforms`](/steps/type/container#build), so one step builds, targets a platform, and
+publishes. Hook steps honor the step-level [`identity`](/steps/identity#hook-steps), which supplies the
+registry credentials for both the check and the push.
+
+## How to Use It
+
+Declare the image under [`artifacts.images`](/steps/artifacts#container-images) and build with
+[`push: true`](/steps/type/container#build-once-deploy-anywhere):
+
+```yaml
+components:
+  terraform:
+    worker:
+      hooks:
+        image:
+          events: [before.terraform.apply]
+          kind: steps
+          on_failure: fail
+          with:
+            - name: image
+              type: container
+              action: build
+              provider: docker
+              identity: ecr-publisher
+              artifacts:
+                images:
+                  - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+              with:
+                engine: buildx
+                context: .
+                dockerfile: deployment/Dockerfile
+                target: instance
+                platforms: [linux/amd64]
+                push: true
+                tags:
+                  - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+```
+
+The first environment to deploy a commit builds and pushes the image. Every later environment finds it in
+the registry and skips the step, with a line naming the image it found.
+
+A few behaviors are worth knowing:
+
+- Only a definite "not found" from the registry counts as a missing image. An authentication or network
+  error fails the step.
+- Existence is checked by reference, which suits immutable tags such as a commit SHA. A step that declares
+  only `artifacts.images` is skipped whenever any image carries a moving tag such as `latest`.
+- A step that sets its own `when` replaces the implicit check. Use `when: ci && checksum.changed` to keep
+  both.
+- The same field works in workflow steps and custom command steps.
+
+## Changes to Hook Behavior
+
+Two defaults changed along the way, and both make hooks safer.
+
+A [dry run no longer executes hooks](/stacks/hooks#hooks-under---dry-run). Container, publish, script, and
+artifact steps print what they would do. Other steps and hook kinds are listed and skipped.
+
+Hooks of kind `step` and `steps` now
+[fail the operation by default](/stacks/hooks#failure-default-for-step-hooks) when they run on a `before.*`
+event and do not set `on_failure`. A failed image build should stop the deployment that depends on it. The
+default for `after.*` events is still `warn`. This applies to unpinned projects and
+[editions](/cli/configuration/edition) on or after **2026-11-28**. Pin an earlier edition, or set
+`on_failure: warn` on the hook, to keep the earlier behavior.
+
+Patterns in [`inputs.sources`](/steps/inputs) also handle directories now. A pattern such as
+`deployment/**` covers the files beneath the directory, and a bare `deployment` means every file beneath it.
+
+## Get Involved
+
+Try it with the local registry [emulator](/stacks/components/emulator) before pointing it at a real
+registry, and tell us how it fits your pipeline in
+[GitHub Discussions](https://github.com/orgs/cloudposse/discussions) or
+[Slack](https://cloudposse.com/slack).

@@ -8,7 +8,7 @@ slug: /steps/artifacts
 import Intro from '@site/src/components/Intro'
 
 <Intro>
-The step-level `artifacts` field declares the files a step is expected to produce. Pair it with [`inputs`](/steps/inputs) (the step's sources) — the two are separate, sibling fields, not one nested inside the other.
+The step-level `artifacts` field declares what a step is expected to produce: files, container images, or both. Pair it with [`inputs`](/steps/inputs) (the step's sources) — the two are separate, sibling fields, not one nested inside the other.
 </Intro>
 
 ```yaml
@@ -29,7 +29,60 @@ If any `artifacts.paths` pattern matches nothing, the step always reruns — reg
 <dl>
   <dt>`paths`</dt>
   <dd>List of glob patterns (relative to the step's working directory) for this step's expected output files. Named `paths`, not `files`, since artifacts aren't always known file-by-file (e.g. a directory glob).</dd>
+
+  <dt>`images`</dt>
+  <dd>List of container image references this step is expected to publish. See [Container images](#container-images).</dd>
 </dl>
+
+## Container images
+
+```yaml
+steps:
+  - name: image
+    type: container
+    action: build
+    provider: docker
+    artifacts:
+      images:
+        - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+    with:
+      engine: buildx
+      context: .
+      dockerfile: deployment/Dockerfile
+      push: true
+      tags:
+        - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+```
+
+Before the step runs, Atmos asks each image's registry whether that reference exists. An image that does not exist is a missing artifact, exactly like an `artifacts.paths` pattern that matches nothing, so the step runs. When every image exists, the step is skipped. With no explicit [`when`](/steps#conditional-execution), declaring `artifacts.images` is enough, with the same implicit `when: checksum.changed` as `artifacts.paths`.
+
+An image lives in a registry, so the registry is the record of whether it was built. When a step declares `artifacts.images` and no `inputs`, existence alone decides and no local freshness state is needed. A fresh CI runner therefore skips a build that another run already published. (`artifacts.paths` on its own still records local state.)
+
+With `inputs.sources` also declared, the usual checksum comparison applies as well: the step reruns when the sources changed since the last recorded success or when an image is missing. The recorded state is local (`.atmos/cache/freshness`), so on a runner without that cache the step runs. Persist that directory with [`ci.cache`](/cli/configuration/ci/cache) if you want content-based skipping in CI.
+
+Only a definite "not found" from the registry, a missing tag or a missing repository, counts as a missing image. An authentication or network error fails the step; it never triggers a rebuild.
+
+The check uses the same registry credentials the step's own build or push would use: the step's [`identity`](/steps/identity) (for example, an identity with an `aws/ecr` integration, which provides the Docker config), otherwise the ambient Docker or Podman login.
+
+Existence is checked by reference. That suits immutable, content-identifying tags such as a commit SHA, and with a moving tag such as `latest` the step is skipped whenever any image carries that tag. This is the case for a step that declares only `artifacts.images` and no `when` of its own. With `inputs.sources`, a changed source still reruns the step, and an explicit `when` decides for itself. The tag you choose decides what "the same image" means, and Atmos does not prescribe how you name it.
+
+Templates in an image reference, such as `{{ env "GITHUB_SHA" }}`, are rendered before the check in every step context: workflow steps, custom command steps, and hook steps.
+
+Image records are not added to the `artifacts` fact; that list holds file records only. The same field works in workflow steps, custom command steps, and hook steps (`kind: step` and `kind: steps`). See [Build once, deploy anywhere](/steps/type/container#build-once-deploy-anywhere) for a complete example.
+
+### Explicit `when`
+
+Declaring `artifacts.images` implies `when: checksum.changed`. A step that sets its own `when` replaces that implicit condition, so the registry check no longer decides on its own. To keep both, combine them:
+
+```yaml
+when: ci && checksum.changed
+```
+
+A bare `when: ci` rebuilds and re-pushes the image in CI even when it already exists.
+
+### Build without push
+
+A build step that declares `artifacts.images` but does not publish (`push: true`, `bake.push`, or a later `action: push` step) prints a warning. Under the implicit condition, with no `when` of its own, the step runs again on every invocation for as long as the declared image is missing, and is skipped once the image exists, for example after another run publishes it.
 
 ## Facts exposed to `when`
 
@@ -38,7 +91,7 @@ If any `artifacts.paths` pattern matches nothing, the step always reruns — reg
   <dd>The resolved list of files matched by `artifacts.paths`, as structured records (`path`, `mtime`, `checksum`) — see [inputs: Advanced: structured records](/steps/inputs#advanced-structured-records).</dd>
 </dl>
 
-`artifacts` can also be used on its own, with no `inputs`, if a step's freshness only depends on whether its output already exists — though most steps declare both.
+`artifacts` can also be used on its own, with no `inputs`, if a step's freshness only depends on whether its output already exists — though most file-producing steps declare both.
 
 :::note Custom commands
 The same `artifacts` field works identically on [custom command](/cli/configuration/commands) steps.

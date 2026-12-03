@@ -2,6 +2,13 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-11-28"
+  key: hooks.step_before_on_failure
+  kind: behavior
+  old: a failing step or steps hook on a before.* event only logs a warning and the component operation proceeds
+  new: a failing step or steps hook on a before.* event fails the component operation unless the hook sets on_failure
+  description: Step hooks that run before a component operation fail closed by default, so an operation does not run without the step it depends on; after.* events keep warning, and an explicit on_failure always wins.
+  ref: https://atmos.tools/changelog/container-build-once
 - date: "2026-11-21"
   key: plugins.default_alias
   kind: behavior
