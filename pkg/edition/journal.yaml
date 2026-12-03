@@ -2,13 +2,6 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
-- date: "2026-12-02"
-  key: components.terraform.planfiles.priority_unknown_stores
-  kind: behavior
-  old: skip planfiles.priority entries that name no defined store or store type
-  new: reject planfiles.priority entries that name no defined store or store type
-  description: A misspelled or stale priority entry fails planfile store selection with the list of defined stores instead of being ignored; earlier editions skip it with a warning.
-  ref: https://github.com/cloudposse/atmos/pull/2832
 - date: "2026-11-21"
   key: plugins.default_alias
   kind: behavior

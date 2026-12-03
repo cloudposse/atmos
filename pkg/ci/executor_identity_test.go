@@ -15,7 +15,7 @@ import (
 
 // stubAuthManager satisfies authtypes.AuthManager for type-assertion checks.
 // The embedded interface is intentional — these tests only exercise the
-// type assertion in attachIdentityFor, never the manager's methods. The
+// type assertion in attachIdentity, never the manager's methods. The
 // compile-time assertion below ensures future interface renames or method
 // additions fail the build rather than silently pass via embedding.
 type stubAuthManager struct {
@@ -66,7 +66,7 @@ func TestAttachIdentity_PropagatesActiveCommandIdentity(t *testing.T) {
 		AuthManager: &stubAuthManager{},
 	}
 	artOpts := artifact.StoreOptions{}
-	attachStoreIdentity(&artOpts, info, "")
+	attachIdentity(&artOpts, info)
 
 	assert.Equal(t, "ci-deployer", artOpts.Identity)
 	assert.NotNil(t, artOpts.Resolver)
@@ -84,19 +84,19 @@ func TestAttachIdentity_NoIdentityNoResolver(t *testing.T) {
 
 	info := &schema.ConfigAndStacksInfo{}
 	artOpts := artifact.StoreOptions{}
-	attachStoreIdentity(&artOpts, info, "")
+	attachIdentity(&artOpts, info)
 
 	assert.Empty(t, artOpts.Identity)
 	assert.Nil(t, artOpts.Resolver)
 	assert.Equal(t, 0, called)
 }
 
-// TestAttachIdentity_NilInfoIsSafe verifies attachStoreIdentity does not panic
+// TestAttachIdentity_NilInfoIsSafe verifies attachIdentity does not panic
 // when called without an info struct.
 func TestAttachIdentity_NilInfoIsSafe(t *testing.T) {
 	artOpts := artifact.StoreOptions{}
 	require.NotPanics(t, func() {
-		attachStoreIdentity(&artOpts, nil, "")
+		attachIdentity(&artOpts, nil)
 	})
 	assert.Empty(t, artOpts.Identity)
 	assert.Nil(t, artOpts.Resolver)
@@ -112,7 +112,7 @@ func TestAttachIdentity_NoAuthManagerLeavesResolverNil(t *testing.T) {
 
 	info := &schema.ConfigAndStacksInfo{Identity: "deploy"}
 	artOpts := artifact.StoreOptions{}
-	attachStoreIdentity(&artOpts, info, "")
+	attachIdentity(&artOpts, info)
 
 	assert.Equal(t, "deploy", artOpts.Identity)
 	assert.Nil(t, artOpts.Resolver)
@@ -132,7 +132,7 @@ func TestAttachIdentity_AuthManagerWrongTypeFallsBack(t *testing.T) {
 	}
 	artOpts := artifact.StoreOptions{}
 	require.NotPanics(t, func() {
-		attachStoreIdentity(&artOpts, info, "")
+		attachIdentity(&artOpts, info)
 	})
 	assert.Equal(t, "deploy", artOpts.Identity)
 	assert.Nil(t, artOpts.Resolver)

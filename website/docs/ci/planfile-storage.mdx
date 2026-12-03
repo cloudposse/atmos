@@ -55,63 +55,33 @@ components:
 ```
 </File>
 
-## Store Selection
+An explicit `default` store takes precedence over `priority`. Otherwise, the first
+available configured name in `priority` is selected; names absent from `stores` are skipped.
+GitHub artifacts require a token. For plan uploads, priority selection also requires
+`ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`; downloads from completed runs
+can use the GitHub API token alone. S3 uses the AWS credential chain or the selected
+Atmos identity, which must be an AWS identity (such as `aws/permission-set`); a store whose
+identity cannot produce AWS credentials is skipped. These availability checks do not verify
+remote bucket permissions.
+An unknown explicit default, an exhausted priority list, or a selected store that
+cannot be initialized produces an error. Atmos does not silently redirect planfiles
+to a different backend after selection. Environment-based detection is used only
+when neither `default` nor `priority` is configured.
 
-Configuration decides where planfiles go. Atmos resolves candidates in this order. For configured
-`priority` candidates, Atmos uses the first store that initializes successfully:
+The `atmos terraform planfile` commands (`upload`, `download`, `list`, `show`, `delete`) use the
+same selection as the `--ci` hooks, so a configured `default` or `priority` applies to both, and
+a store's `identity` is used by both. The precedence is:
 
-<dl>
-  <dt>1. `--store` or `ATMOS_PLANFILE_STORE`</dt>
-  <dd>Overrides configuration for `atmos terraform planfile` commands. Accepts a store name or a store type (e.g. `aws/s3`). The flag applies to one invocation; the environment variable applies to every planfile command that sees it, and the flag wins when both are set. Neither affects the `--ci` hooks.</dd>
+1. `--store` (or `ATMOS_PLANFILE_STORE`), for the planfile commands only: a name from `stores`
+   (with its `identity`) or a store type such as `aws/s3`.
+2. `default`.
+3. `priority`.
+4. Environment-based detection (`ATMOS_PLANFILE_BUCKET`, then GitHub Actions).
+5. Local storage in `.atmos/planfiles`.
 
-  <dt>2. `planfiles.default`</dt>
-  <dd>Names a single store, so it takes precedence over `priority` when both are set.</dd>
-
-  <dt>3. `planfiles.priority`</dt>
-  <dd>Tried in the listed order. Atmos uses the first store that can be initialized in the current environment and skips ones that cannot — GitHub Artifacts without a token, S3 without credentials — so a single configuration works on a runner and on a laptop. GitHub Artifacts needs a token; CI plan uploads additionally need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`, while downloads from completed runs can use the API token alone. S3 needs the AWS credential chain or an Atmos `identity` of an AWS kind (e.g. `aws/permission-set`). These checks do not verify remote bucket permissions. The `--ci` hooks and the `atmos terraform planfile` commands apply the same checks, so the same kind of operation — an upload, or a download — selects the same store in the same environment. Uploads and downloads can still select different stores, because their GitHub Artifacts requirements differ.</dd>
-
-  <dt>4. A single entry in `planfiles.stores`</dt>
-  <dd>When exactly one store is defined and neither `default` nor `priority` selects one, that store is used.</dd>
-
-  <dt>5. Environment detection</dt>
-  <dd>Only when nothing above selects a store: `ATMOS_PLANFILE_BUCKET` (plus `ATMOS_PLANFILE_PREFIX` and `AWS_REGION`) selects S3, then GitHub Actions (but not Gitea Actions) selects `github/artifacts`.</dd>
-
-  <dt>6. Local storage</dt>
-  <dd>The built-in `local/dir` store at `.atmos/planfiles`.</dd>
-</dl>
-
-Two consequences worth knowing:
-
-- **Configuration is never silently overridden.** Once `default`, `priority`, or a lone named store
-  selects a backend, Atmos does not fall back to environment detection. If none of the configured
-  stores can be initialized, the command fails and reports what each attempt rejected — it will not
-  quietly upload to GitHub Artifacts instead of the S3 bucket you configured.
-- **Unresolvable names fail loudly.** An entry in `priority` (or in `default`) that is neither a key
-  of `planfiles.stores` nor a store type is a configuration error listing the stores you did define,
-  so `priority: [s3]` without a matching `stores.s3` is caught instead of ignored. Projects pinned to an [edition](/cli/configuration/edition)
-  before `2026-12-02` keep the earlier behavior: an unknown `priority` entry is skipped with a
-  warning, and selection still fails if no entry names a defined store.
-
-Within a single command the selected store handles both upload and download, so a failure *while*
-uploading or downloading never switches stores.
-
-Across steps, `plan` and `deploy` resolve independently, so they can select different stores and
-`deploy` will not find the planfile. This happens when the environment differs between the two
-steps — a GitHub token available to `plan` but not to `deploy`, for instance — and it can happen
-in an identical environment too: `plan` uploads and `deploy` downloads, and GitHub Artifacts
-uploads need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` while downloads need only the API
-token. With `priority: [github, local]`, an API token, and no runtime credentials, `plan` writes
-to `local` and `deploy` looks in GitHub Artifacts. When a store you configured cannot be initialized
-and Atmos moves to the next candidate, it says so:
-
-```console
-WARN Configured planfile store is unavailable; trying the next candidate store="gh (github/artifacts)" source=priority error="GitHub token not found"
-WARN Using planfile store store="localstore (local/dir)" source=priority
-```
-
-To make both steps fail rather than diverge, name a single store with `default` instead of
-listing alternatives in `priority`. `--store` applies to a single invocation, so it prevents
-divergence only if you pass the same value to both commands.
+Uploads and downloads apply different GitHub artifact checks, so with `priority: [github, local]`,
+a GitHub token, and no Actions runtime credentials, a plan upload selects `local` while a later
+download selects GitHub Artifacts. Name a single store with `default` to keep them on the same store.
 
 ## Storage Backends
 

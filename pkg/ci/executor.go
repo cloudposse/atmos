@@ -3,6 +3,7 @@ package ci
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -14,7 +15,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
-	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile/adapter"
 	"github.com/cloudposse/atmos/pkg/ci/templates"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -180,42 +180,21 @@ func buildHookContext(opts ExecuteOptions, platform provider.Provider) *plugin.H
 	}
 }
 
-// createPlanfileStore creates a planfile store from ExecuteOptions.
-// Store selection honors `components.terraform.planfiles` (default, priority, and
-// a single named store) before falling back to environment detection and local
-// storage. See planfile.ResolveStoreCandidates for the full order.
+// createPlanfileStore creates a planfile store from ExecuteOptions. Selection is
+// shared with the `atmos terraform planfile` commands; see SelectPlanfileStore.
 func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 	defer perf.Track(opts.AtmosConfig, "ci.createPlanfileStore")()
 
-	candidates, err := planfile.ResolveStoreCandidates(opts.AtmosConfig, "")
+	selected, err := SelectPlanfileStore(
+		opts.AtmosConfig,
+		WithPlanfileStoreInfo(opts.Info),
+		// Plan uploads need upload credentials; other hooks only read.
+		WithPlanfileUpload(extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan"),
+	)
 	if err != nil {
 		return nil, err
 	}
-
-	if err := adapter.ValidateStoreIdentities(opts.AtmosConfig); err != nil {
-		return nil, err
-	}
-
-	requireUpload := extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan"
-	store, _, err := adapter.NewStoreFromCandidates(candidates, func(source planfile.StoreSource, artOpts *artifact.StoreOptions) error {
-		return prepareCandidateStore(source, artOpts, opts.Info, requireUpload)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return store, nil
-}
-
-// prepareCandidateStore attaches the identity a candidate authenticates with and,
-// for `priority` entries, checks that its credentials are available in this
-// environment (see adapter.CheckPriorityAvailability, shared with the CLI).
-func prepareCandidateStore(source planfile.StoreSource, artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo, requireUpload bool) error {
-	// The candidate carries its store-level identity, if one is configured;
-	// otherwise the component's identity is used.
-	attachStoreIdentity(artOpts, info, artOpts.Identity)
-
-	return adapter.CheckPriorityAvailability(source, artOpts, requireUpload)
+	return selected.Store, nil
 }
 
 // defaultResolverFactory builds the resolver that bridges Atmos auth into
@@ -223,6 +202,37 @@ func prepareCandidateStore(source planfile.StoreSource, artOpts *artifact.StoreO
 // a fake without an import cycle through authbridge.
 var defaultResolverFactory = func(authManager authtypes.AuthManager, info *schema.ConfigAndStacksInfo) store.AuthContextResolver {
 	return authbridge.NewResolver(authManager, info)
+}
+
+// attachIdentity propagates the active command identity (info.Identity) to
+// the planfile store so identity-aware backends can authenticate the
+// parent-process upload via the same chain as the terraform subprocess. Used
+// for env-detected stores, which carry no store-level identity override.
+func attachIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo) {
+	defer perf.Track(nil, "ci.attachIdentity")()
+
+	if info == nil {
+		return
+	}
+	attachIdentityFor(artOpts, info, info.Identity)
+}
+
+// validateStoreIdentity rejects a store-level identity that names no entry in
+// auth.identities. Without this, a typo'd identity would still create the store
+// and only fail during a later upload or download - after the plan work has run.
+// Validating at store creation surfaces the mistake immediately with a message
+// that names the store and the identity. No-op when no store identity is set.
+func validateStoreIdentity(atmosConfig *schema.AtmosConfiguration, storeName, identity string) error {
+	defer perf.Track(atmosConfig, "ci.validateStoreIdentity")()
+
+	if identity == "" || atmosConfig == nil {
+		return nil
+	}
+	if _, ok := atmosConfig.Auth.Identities[identity]; !ok {
+		return fmt.Errorf("%w: planfile store %q references identity %q, which is not defined in auth.identities",
+			errUtils.ErrIdentityNotInConfig, storeName, identity)
+	}
+	return nil
 }
 
 // attachStoreIdentity selects the identity the planfile store should
@@ -273,6 +283,35 @@ func attachIdentityFor(artOpts *artifact.StoreOptions, info *schema.ConfigAndSta
 		return
 	}
 	artOpts.Resolver = defaultResolverFactory(authManager, info)
+}
+
+// detectStoreFromEnv detects the artifact store from environment variables.
+func detectStoreFromEnv() *artifact.StoreOptions {
+	defer perf.Track(nil, "ci.detectStoreFromEnv")()
+
+	// Check for S3 configuration.
+	if bucket := os.Getenv("ATMOS_PLANFILE_BUCKET"); bucket != "" {
+		return &artifact.StoreOptions{
+			Type: "aws/s3",
+			Options: map[string]any{
+				"bucket": bucket,
+				"prefix": os.Getenv("ATMOS_PLANFILE_PREFIX"),
+				"region": os.Getenv("AWS_REGION"),
+			},
+		}
+	}
+
+	// Check for GitHub Actions.
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITEA_ACTIONS") != "true" {
+		return &artifact.StoreOptions{
+			Type: "github/artifacts",
+			Options: map[string]any{
+				"prefix": "planfile",
+			},
+		}
+	}
+
+	return nil
 }
 
 // extractEventPrefix extracts the prefix from a hook event.

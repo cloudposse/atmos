@@ -13,6 +13,9 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/exec"
+	_ "github.com/cloudposse/atmos/pkg/ci/artifact/github" // Register github artifact store.
+	_ "github.com/cloudposse/atmos/pkg/ci/artifact/local"  // Register local artifact store.
+	_ "github.com/cloudposse/atmos/pkg/ci/artifact/s3"     // Register s3 artifact store.
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/ci/providers/generic"
 	cfg "github.com/cloudposse/atmos/pkg/config"
