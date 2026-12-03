@@ -222,12 +222,15 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         Without `--flatten` or `--uppercase`, the file loads back as the original outputs, with two exceptions. When
         all outputs are exported, outputs whose value is `null` are skipped; a single named output whose value is
         `null` is written as `name = null`. Numbers are read as 64-bit floating-point values, as in every format, so an
-        integer larger than 2^53 (`9007199254740992`) can lose precision.
+        integer larger than 2^53 (`9007199254740992`) can lose precision. `--output-file` appends to an existing file,
+        so write to a new or empty file when the result must load as a `.tfvars` file: exporting twice to the same file
+        repeats the assignments, and Terraform rejects duplicate assignments.
 
         `--uppercase` renames the outputs. `--flatten` applies only when all outputs are exported, and replaces nested
         maps and lists with flattened top-level names (for example `tags.name` becomes `tags_name`). Top-level names
-        cannot be quoted in HCL, so every flattened name must be an HCL identifier: a nested key such as `owner team`
-        would produce `tags_owner team`, and Atmos reports an error instead of writing an invalid file. Omit `--flatten`
+        cannot be quoted in HCL, so every flattened name with a non-null value must be an HCL identifier (null values
+        are skipped as above): a nested key such as `owner team` would produce `tags_owner team`, and Atmos reports an
+        error instead of writing an invalid file. Omit `--flatten`
         to keep such keys inside HCL objects, or use `json` or `yaml`. A single named output is never flattened, so its
         nested keys stay inside an HCL object and are quoted as needed.
 
@@ -265,7 +268,7 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
 
     <dt>`--flatten` <em>(optional)</em></dt>
     <dd>
-        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables. Applies only when all outputs are exported; a single named output is not flattened. With `--format=hcl`, every flattened name must be a valid HCL identifier; otherwise the command fails instead of writing an invalid file.
+        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables. Applies only when all outputs are exported; a single named output is not flattened. With `--format=hcl`, every flattened name with a non-null value must be a valid HCL identifier; otherwise the command fails instead of writing an invalid file.
 
         ```shell
         # Flatten nested maps

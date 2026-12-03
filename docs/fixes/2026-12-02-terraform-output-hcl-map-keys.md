@@ -11,8 +11,9 @@ escaping. Map keys that are not HCL identifiers are now quoted, and every string
 with HCL's own rules, so the exported file always parses. Without `--flatten` or `--uppercase` it evaluates back to
 the original outputs, with two pre-existing exceptions: an all-output export skips outputs whose value is `null` (a
 single named output is written as `name = null`), and numbers are decoded as 64-bit floats, so integers above 2^53
-lose precision. `--uppercase` renames outputs, and `--flatten` (all-output exports only) replaces nested values with
-flattened top-level names, which must be HCL identifiers or the command fails.
+can lose precision. `--uppercase` renames outputs, and `--flatten` (all-output exports only) replaces nested values
+with flattened top-level names; those with non-null values must be HCL identifiers or the command fails.
+`--output-file` appends, so the round trip assumes a new or empty file.
 [Issue #3808](https://github.com/cloudposse/atmos/issues/3808)
 
 ## Context
@@ -56,10 +57,11 @@ such output can never parse.
 - `website/docs/cli/commands/terraform/terraform-output.mdx`: documents that the `hcl` format quotes non-identifier
   map keys and escapes strings with HCL rules; that without `--flatten` or `--uppercase` the file loads back as the
   original outputs, except that an all-output export skips null outputs (a named null output is written as
-  `name = null`) and integers above 2^53 lose precision (numbers are decoded as 64-bit floats in every format); that
+  `name = null`) and integers above 2^53 can lose precision (numbers are decoded as 64-bit floats in every format); that
   `--uppercase` renames outputs and `--flatten` restructures them (`tags.name` becomes `tags_name`); and that
-  `--flatten` applies only to all-output exports, where every flattened name must be an HCL identifier (otherwise the
-  command fails). The `--flatten` flag description says the same.
+  `--flatten` applies only to all-output exports, where every flattened name with a non-null value must be an HCL
+  identifier (otherwise the command fails); and that the round trip needs a new or empty file, because `--output-file`
+  appends. The `--flatten` flag description says the same about flattened names.
 
 Output for identifier keys and ordinary strings is byte-for-byte unchanged.
 
