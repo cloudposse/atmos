@@ -2,8 +2,11 @@ package ci
 
 import (
 	"context"
+	"fmt"
 	"maps"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci/artifact"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile/adapter"
@@ -15,6 +18,14 @@ import (
 // defaultPlanfilePath is where the built-in local store keeps planfiles.
 const defaultPlanfilePath = ".atmos/planfiles"
 
+// planfileStoreSelectedMsg is the debug message logged when a store is selected.
+const planfileStoreSelectedMsg = "Planfile store selected"
+
+// PlanfileAuthManagerFactory builds the auth manager that authenticates planfile
+// store identities when the caller has none (for example, a component run without
+// an identity). It must not log in: identities are authenticated on first use.
+type PlanfileAuthManagerFactory func(atmosConfig *schema.AtmosConfiguration) (authtypes.AuthManager, error)
+
 // PlanfileStoreOption configures SelectPlanfileStore.
 type PlanfileStoreOption func(*planfileStoreSelection)
 
@@ -23,12 +34,15 @@ type planfileStoreSelection struct {
 	storeName     string
 	info          *schema.ConfigAndStacksInfo
 	requireUpload bool
+	authFactory   PlanfileAuthManagerFactory
 }
 
 // WithPlanfileStoreName selects a store explicitly (the `--store` flag): a key of
 // `components.terraform.planfiles.stores`, or a store type such as `aws/s3`. It
 // overrides `default` and `priority`.
 func WithPlanfileStoreName(name string) PlanfileStoreOption {
+	defer perf.Track(nil, "ci.WithPlanfileStoreName")()
+
 	return func(s *planfileStoreSelection) { s.storeName = name }
 }
 
@@ -36,6 +50,8 @@ func WithPlanfileStoreName(name string) PlanfileStoreOption {
 // without its own `identity` authenticates with the component's identity, and the
 // auth manager authenticates whichever identity applies.
 func WithPlanfileStoreInfo(info *schema.ConfigAndStacksInfo) PlanfileStoreOption {
+	defer perf.Track(nil, "ci.WithPlanfileStoreInfo")()
+
 	return func(s *planfileStoreSelection) { s.info = info }
 }
 
@@ -43,7 +59,19 @@ func WithPlanfileStoreInfo(info *schema.ConfigAndStacksInfo) PlanfileStoreOption
 // then also require upload credentials (GitHub Artifacts needs the Actions runtime
 // API; downloads from completed runs can use the API token alone).
 func WithPlanfileUpload(requireUpload bool) PlanfileStoreOption {
+	defer perf.Track(nil, "ci.WithPlanfileUpload")()
+
 	return func(s *planfileStoreSelection) { s.requireUpload = requireUpload }
+}
+
+// WithPlanfileAuthManagerFactory supplies a factory for the auth manager used by
+// stores that set their own `identity`. It is used only when a configured store
+// has an identity and WithPlanfileStoreInfo supplied no auth manager, so a store
+// identity is authenticated even when the component has none.
+func WithPlanfileAuthManagerFactory(factory PlanfileAuthManagerFactory) PlanfileStoreOption {
+	defer perf.Track(nil, "ci.WithPlanfileAuthManagerFactory")()
+
+	return func(s *planfileStoreSelection) { s.authFactory = factory }
 }
 
 // SelectedPlanfileStore is the planfile store SelectPlanfileStore chose, along with
@@ -76,6 +104,12 @@ func SelectPlanfileStore(atmosConfig *schema.AtmosConfiguration, opts ...Planfil
 		opt(&sel)
 	}
 
+	info, err := storeIdentityInfo(atmosConfig, &sel)
+	if err != nil {
+		return SelectedPlanfileStore{}, err
+	}
+	sel.info = info
+
 	storeOpts, err := selectPlanfileStoreOptions(atmosConfig, &sel)
 	if err != nil {
 		return SelectedPlanfileStore{}, err
@@ -87,6 +121,47 @@ func SelectPlanfileStore(atmosConfig *schema.AtmosConfiguration, opts ...Planfil
 	}
 
 	return SelectedPlanfileStore{Store: adapter.NewStore(backend), Options: storeOpts}, nil
+}
+
+// storeIdentityInfo returns the info to authenticate store identities with. When a
+// configured store sets an `identity` and the caller's info has no auth manager, it
+// adds one built by the auth manager factory. Without it, the store identity would
+// have no resolver: a `priority` S3 store would be treated as unavailable, and an
+// identity-aware backend would fall back to the default credential chain.
+func storeIdentityInfo(atmosConfig *schema.AtmosConfiguration, sel *planfileStoreSelection) (*schema.ConfigAndStacksInfo, error) {
+	if sel.authFactory == nil || atmosConfig == nil || !hasStoreIdentity(&atmosConfig.Components.Terraform.Planfiles) {
+		return sel.info, nil
+	}
+	if sel.info != nil {
+		if _, ok := sel.info.AuthManager.(authtypes.AuthManager); ok {
+			return sel.info, nil
+		}
+	}
+
+	manager, err := sel.authFactory(atmosConfig)
+	if err != nil {
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFailedToInitializeAuthManager, err)
+	}
+
+	// Copy the caller's info so the component's identity still applies to stores
+	// without their own identity, without changing the caller's info.
+	info := &schema.ConfigAndStacksInfo{}
+	if sel.info != nil {
+		copied := *sel.info
+		info = &copied
+	}
+	info.AuthManager = manager
+	return info, nil
+}
+
+// hasStoreIdentity reports whether any configured planfile store sets an identity.
+func hasStoreIdentity(config *schema.PlanfilesConfig) bool {
+	for _, spec := range config.Stores {
+		if spec.Identity != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // selectPlanfileStoreOptions returns the options of the store to construct.
@@ -102,7 +177,7 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 			return configuredStoreOptions(atmosConfig, &config, sel, sel.storeName)
 		}
 		// Not a configured name: treat it as a store type.
-		log.Debug("Planfile store selected", "type", sel.storeName, "source", "--store")
+		log.Debug(planfileStoreSelectedMsg, "type", sel.storeName, "source", "--store")
 		storeOpts := artifact.StoreOptions{Type: sel.storeName, Options: map[string]any{}, AtmosConfig: atmosConfig}
 		attachIdentity(&storeOpts, sel.info)
 		return storeOpts, nil
@@ -115,14 +190,14 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 
 	// Fall back to environment-based detection.
 	if envOpts := detectStoreFromEnv(); envOpts != nil {
-		log.Debug("Planfile store selected", "type", envOpts.Type, "source", "environment")
+		log.Debug(planfileStoreSelectedMsg, "type", envOpts.Type, "source", "environment")
 		envOpts.AtmosConfig = atmosConfig
 		attachIdentity(envOpts, sel.info)
 		return *envOpts, nil
 	}
 
 	// Default to local storage.
-	log.Debug("Planfile store selected", "type", "local/dir", "source", "default")
+	log.Debug(planfileStoreSelectedMsg, "type", "local/dir", "source", "default")
 	return artifact.StoreOptions{
 		Type:        "local/dir",
 		Options:     map[string]any{"path": defaultPlanfilePath},
@@ -131,8 +206,8 @@ func selectPlanfileStoreOptions(atmosConfig *schema.AtmosConfiguration, sel *pla
 }
 
 // configuredStoreOptions uses the artifact selector's default/priority contract.
-// storeName names the store to use directly (an explicit store or `default`); when
-// empty, the first available `priority` entry is used. Selection errors must not
+// The store to use directly (an explicit store or `default`) is given by storeName.
+// When it is empty, the first available `priority` entry is used. Selection errors must not
 // silently redirect plans to an environment-derived store.
 func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *schema.PlanfilesConfig, sel *planfileStoreSelection, storeName string) (artifact.StoreOptions, error) {
 	stores := make(map[string]artifact.StoreOptions, len(config.Stores))
@@ -154,6 +229,6 @@ func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *sche
 		return artifact.StoreOptions{}, err
 	}
 
-	log.Debug("Planfile store selected", "store", name, "type", stores[name].Type)
+	log.Debug(planfileStoreSelectedMsg, "store", name, "type", stores[name].Type)
 	return stores[name], nil
 }

@@ -1,10 +1,8 @@
 package planfile
 
 import (
-	"fmt"
-
-	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -35,41 +33,17 @@ func createUploadStore(atmosConfig *schema.AtmosConfiguration, storeName string)
 func selectStore(atmosConfig *schema.AtmosConfiguration, storeName string, requireUpload bool) (ci.SelectedPlanfileStore, error) {
 	defer perf.Track(atmosConfig, "planfile.selectStore")()
 
-	info, err := storeAuthInfo(atmosConfig)
-	if err != nil {
-		return ci.SelectedPlanfileStore{}, err
-	}
-
 	return ci.SelectPlanfileStore(
 		atmosConfig,
 		ci.WithPlanfileStoreName(storeName),
-		ci.WithPlanfileStoreInfo(info),
+		ci.WithPlanfileAuthManagerFactory(storeAuthManager),
 		ci.WithPlanfileUpload(requireUpload),
 	)
 }
 
-// storeAuthInfo supplies an auth manager when a configured planfile store has an
-// `identity`, so the store authenticates with that identity. Without one, an
-// identity-aware backend falls back to the default credential chain and ignores the
-// identity. The CI hooks get the component's auth manager instead.
-func storeAuthInfo(atmosConfig *schema.AtmosConfiguration) (*schema.ConfigAndStacksInfo, error) {
-	if atmosConfig == nil || !hasStoreIdentity(&atmosConfig.Components.Terraform.Planfiles) {
-		return nil, nil
-	}
-
-	manager, err := newAuthManager(&atmosConfig.Auth, atmosConfig.CliConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFailedToInitializeAuthManager, err)
-	}
-	return &schema.ConfigAndStacksInfo{AuthManager: manager}, nil
-}
-
-// hasStoreIdentity reports whether any configured planfile store sets an identity.
-func hasStoreIdentity(config *schema.PlanfilesConfig) bool {
-	for _, spec := range config.Stores {
-		if spec.Identity != "" {
-			return true
-		}
-	}
-	return false
+// storeAuthManager builds the auth manager for stores that set an `identity`.
+// Without one, an identity-aware backend falls back to the default credential
+// chain and ignores the identity.
+func storeAuthManager(atmosConfig *schema.AtmosConfiguration) (authtypes.AuthManager, error) {
+	return newAuthManager(&atmosConfig.Auth, atmosConfig.CliConfigPath)
 }

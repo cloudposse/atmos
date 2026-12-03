@@ -2,6 +2,7 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -302,4 +303,83 @@ func TestSelectPlanfileStore_ExplicitStore(t *testing.T) {
 		selected.Options.Options["path"] = "changed"
 		assert.Equal(t, want, config.Components.Terraform.Planfiles.Stores["primary"].Options["path"])
 	})
+}
+
+// TestCreatePlanfileStore_StoreIdentityWithoutComponentAuth verifies that a store's
+// own identity is authenticated when the component run has no auth manager. The CI
+// hooks pass an auth manager factory; without it the S3 entry has no resolver, is
+// treated as unavailable, and the plan would go to the local fallback instead.
+func TestCreatePlanfileStore_StoreIdentityWithoutComponentAuth(t *testing.T) {
+	errFactory := errors.New("factory failed")
+
+	for _, tc := range []struct {
+		name          string
+		info          *schema.ConfigAndStacksInfo
+		storeIdentity string
+		noFactory     bool
+		factoryErr    error
+		wantStore     string
+		wantFactory   int
+		wantError     error
+	}{
+		{name: "no component info", storeIdentity: "aws-backend", wantStore: "aws/s3", wantFactory: 1},
+		{name: "component identity without auth manager", info: &schema.ConfigAndStacksInfo{Identity: "azure-plan"}, storeIdentity: "aws-backend", wantStore: "aws/s3", wantFactory: 1},
+		{name: "component auth manager is reused", info: &schema.ConfigAndStacksInfo{AuthManager: &planfileIdentityStubAuthManager{}}, storeIdentity: "aws-backend", wantStore: "aws/s3"},
+		{name: "no store identity", wantStore: "local/dir"},
+		{name: "no factory", storeIdentity: "aws-backend", noFactory: true, wantStore: "local/dir"},
+		{name: "factory error", storeIdentity: "aws-backend", factoryErr: errFactory, wantFactory: 1, wantError: errUtils.ErrFailedToInitializeAuthManager},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &capturingPlanfileResolver{}
+			original := defaultResolverFactory
+			defaultResolverFactory = func(_ authtypes.AuthManager, _ *schema.ConfigAndStacksInfo) store.AuthContextResolver {
+				return resolver
+			}
+			t.Cleanup(func() { defaultResolverFactory = original })
+
+			config := &schema.AtmosConfiguration{}
+			config.Auth.Identities = map[string]schema.Identity{
+				"aws-backend": {Kind: "aws/permission-set"},
+				"azure-plan":  {Kind: "azure/subscription"},
+			}
+			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+				Priority: []string{"s3", "local"},
+				Stores: map[string]schema.PlanfileStoreSpec{
+					"s3":    {Type: "aws/s3", Identity: tc.storeIdentity, Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+					"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+				},
+			}
+
+			factoryCalls := 0
+			opts := ExecuteOptions{Event: "after.terraform.plan", AtmosConfig: config, Info: tc.info}
+			if !tc.noFactory {
+				opts.PlanfileAuthManagerFactory = func(*schema.AtmosConfiguration) (authtypes.AuthManager, error) {
+					factoryCalls++
+					if tc.factoryErr != nil {
+						return nil, tc.factoryErr
+					}
+					return &planfileIdentityStubAuthManager{}, nil
+				}
+			}
+
+			selected, err := createPlanfileStore(opts)
+			assert.Equal(t, tc.wantFactory, factoryCalls)
+			if tc.wantError != nil {
+				require.ErrorIs(t, err, tc.wantError)
+				require.ErrorIs(t, err, errFactory)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStore, selected.Name())
+			if tc.info != nil && tc.wantFactory > 0 {
+				assert.Nil(t, tc.info.AuthManager, "the caller's info must not be changed")
+			}
+			if tc.wantStore == "aws/s3" {
+				// The resolver stops before a network request and records the store identity.
+				_, err = selected.Exists(t.Context(), "plan")
+				require.Error(t, err)
+				assert.Equal(t, tc.storeIdentity, resolver.gotIdentity)
+			}
+		})
+	}
 }

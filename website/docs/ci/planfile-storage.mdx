@@ -133,7 +133,9 @@ components:
 
 The component keeps using its own identity (`azure-plan`) for Terraform operations, while the S3 planfile
 store uses `aws-backend` for storage. When `identity` is omitted, the store inherits the component's
-identity (the prior behavior), so existing single-cloud setups are unchanged.
+identity (the prior behavior), so existing single-cloud setups are unchanged. A store's own `identity`
+is used even when the component has no identity, in both the CI hooks and the `atmos terraform planfile`
+commands.
 
 The `identity` must be able to authenticate the chosen backend: an `aws/s3` store needs an AWS-capable
 identity. It is not limited to `ambient`, though - any AWS-capable identity kind or chain

@@ -34,6 +34,10 @@ type ExecuteOptions struct {
 	// Info contains component and stack information.
 	Info *schema.ConfigAndStacksInfo
 
+	// PlanfileAuthManagerFactory builds an auth manager for planfile stores that
+	// set their own `identity` when Info carries none. Optional.
+	PlanfileAuthManagerFactory PlanfileAuthManagerFactory
+
 	// Output is the command output to process.
 	Output string
 
@@ -188,6 +192,7 @@ func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 	selected, err := SelectPlanfileStore(
 		opts.AtmosConfig,
 		WithPlanfileStoreInfo(opts.Info),
+		WithPlanfileAuthManagerFactory(opts.PlanfileAuthManagerFactory),
 		// Plan uploads need upload credentials; other hooks only read.
 		WithPlanfileUpload(extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan"),
 	)
