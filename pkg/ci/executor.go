@@ -219,7 +219,33 @@ func attachIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacks
 	if info == nil {
 		return
 	}
-	attachIdentityFor(artOpts, info, info.Identity)
+	attachIdentityFor(artOpts, info, componentStoreIdentity(info))
+}
+
+// Identity flag values that name no identity. They mirror cfg.IdentityFlagDisabledValue
+// and cfg.IdentityFlagSelectValue, which pkg/ci cannot import (pkg/config imports
+// pkg/ci); TestIdentitySentinelsMatchConfig keeps them in step.
+const (
+	identityDisabledValue = "__DISABLED__"
+	identitySelectValue   = "__SELECT__"
+)
+
+// componentStoreIdentity returns the component identity a planfile store without
+// its own identity should authenticate with. It is empty when auth is disabled
+// (`--identity=false`) or the identity is an unresolved selection, so the store uses
+// the default credential chain, as the `atmos terraform planfile` commands do.
+// Recording the sentinel would make an S3 `priority` entry look like it needs an
+// identity it cannot authenticate, and CI would skip it while the CLI selects it.
+func componentStoreIdentity(info *schema.ConfigAndStacksInfo) string {
+	if info == nil || info.AuthDisabled {
+		return ""
+	}
+	switch info.Identity {
+	case identityDisabledValue, identitySelectValue:
+		return ""
+	default:
+		return info.Identity
+	}
 }
 
 // validateStoreIdentity rejects a store-level identity that names no entry in
@@ -252,8 +278,8 @@ func attachStoreIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndS
 	defer perf.Track(nil, "ci.attachStoreIdentity")()
 
 	identity := storeIdentity
-	if identity == "" && info != nil {
-		identity = info.Identity
+	if identity == "" {
+		identity = componentStoreIdentity(info)
 	}
 	attachIdentityFor(artOpts, info, identity)
 }

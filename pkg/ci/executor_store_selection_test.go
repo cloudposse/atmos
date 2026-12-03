@@ -383,3 +383,55 @@ func TestCreatePlanfileStore_StoreIdentityWithoutComponentAuth(t *testing.T) {
 		})
 	}
 }
+
+// TestCreatePlanfileStore_DisabledComponentIdentity verifies that a component run
+// with auth disabled (`--identity=false`) selects a `priority` S3 store from ambient
+// credentials, as the `atmos terraform planfile` commands do. Recording the disabled
+// value as the store identity made CI skip S3 and upload to the local fallback.
+func TestCreatePlanfileStore_DisabledComponentIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info *schema.ConfigAndStacksInfo
+	}{
+		{name: "disabled identity value", info: &schema.ConfigAndStacksInfo{Identity: identityDisabledValue}},
+		{name: "unresolved selection value", info: &schema.ConfigAndStacksInfo{Identity: identitySelectValue}},
+		{name: "auth disabled", info: &schema.ConfigAndStacksInfo{Identity: "aws-backend", AuthDisabled: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AWS_ACCESS_KEY_ID", "fixture-access-key")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret-key")
+			t.Setenv("AWS_PROFILE", "")
+			t.Setenv("AWS_DEFAULT_PROFILE", "")
+			t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+
+			config := &schema.AtmosConfiguration{}
+			config.Auth.Identities = map[string]schema.Identity{"aws-backend": {Kind: "aws/permission-set"}}
+			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+				Priority: []string{"s3", "local"},
+				Stores: map[string]schema.PlanfileStoreSpec{
+					"s3":    {Type: "aws/s3", Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+					"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+				},
+			}
+
+			selected, err := SelectPlanfileStore(config, WithPlanfileStoreInfo(tc.info), WithPlanfileUpload(true))
+			require.NoError(t, err)
+			assert.Equal(t, "aws/s3", selected.Options.Type)
+			assert.Empty(t, selected.Options.Identity, "the store must use the default credential chain")
+
+			// The CLI, which has no component identity, selects the same store.
+			cli, err := SelectPlanfileStore(config, WithPlanfileUpload(true))
+			require.NoError(t, err)
+			assert.Equal(t, selected.Options.Type, cli.Options.Type)
+		})
+	}
+
+	t.Run("a store's own identity still applies", func(t *testing.T) {
+		assert.Empty(t, componentStoreIdentity(&schema.ConfigAndStacksInfo{Identity: identityDisabledValue}))
+		assert.Equal(t, "azure-plan", componentStoreIdentity(&schema.ConfigAndStacksInfo{Identity: "azure-plan"}))
+		opts := artifact.StoreOptions{}
+		attachStoreIdentity(&opts, &schema.ConfigAndStacksInfo{Identity: identityDisabledValue}, "aws-backend")
+		assert.Equal(t, "aws-backend", opts.Identity)
+	})
+}
