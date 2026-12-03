@@ -113,10 +113,10 @@ The table format prints a heading naming the component and stack above each tabl
   <dd>Output format: `json`, `yaml`, `hcl`, `env`, `dotenv`, `bash`, `csv`, `tsv`, `table`, or `github`. An unsupported value is an error that names the value and lists the valid formats.</dd>
 
   <dt>`--flatten` <em>(optional)</em></dt>
-  <dd>Flatten nested Outputs into compound keys.</dd>
+  <dd>Flatten nested Outputs into compound keys. If a compound key matches another Output key, the command fails with an error that names both and prints nothing, instead of silently dropping one of the values.</dd>
 
   <dt>`--uppercase` <em>(optional)</em></dt>
-  <dd>Uppercase Output keys.</dd>
+  <dd>Uppercase Output keys. Output keys are case-sensitive, so if two keys differ only in case (for example `VpcId` and `VPCId`), the command fails with an error that names both and prints nothing, instead of silently dropping one of the values.</dd>
 
 <SelectionFlags />
 

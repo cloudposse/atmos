@@ -418,6 +418,9 @@ var (
 	ErrReadFile    = errors.New("error reading file")
 	ErrInvalidFlag = errors.New("invalid flag")
 
+	// Output key transformation errors (--flatten, --uppercase).
+	ErrOutputKeyCollision = errors.New("two outputs map to the same name")
+
 	// ErrForbiddenSelectorFunction enforces the selector purity contract:
 	// metadata.tags/metadata.labels drive scoping decisions before evaluation,
 	// so by design they may not contain constructs that require authentication
