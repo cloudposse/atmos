@@ -19,7 +19,6 @@ import (
 	"github.com/aws/smithy-go"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/auth/cloud/aws/autherrors"
 	awsIdentity "github.com/cloudposse/atmos/pkg/aws/identity"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -245,7 +244,9 @@ func ReadTerraformBackendS3(
 
 	s3Client, err := getCachedS3Client(&backend, authContext, envOverlay)
 	if err != nil {
-		return nil, err
+		// A profile that is not configured here, or credentials that cannot be resolved, is
+		// an access failure of this environment; tag it so warn mode can classify it.
+		return nil, classifyS3StateAccessError(err)
 	}
 
 	return ReadTerraformBackendS3Internal(s3Client, componentSections, &backend)
@@ -326,6 +327,13 @@ func ReadTerraformBackendS3Internal(
 				return nil, nil
 			}
 
+			// Access denied and unusable credentials do not change between attempts, so fail
+			// fast instead of backing off (an unfiltered describe can hit one per stack).
+			// The Azure backend returns its 403 immediately for the same reason.
+			if classified := classifyS3StateAccessError(err); errors.Is(classified, errUtils.ErrTerraformStateInaccessible) {
+				return nil, fmt.Errorf("%w: %w", errUtils.ErrGetObjectFromS3, classified)
+			}
+
 			lastErr = err
 			if attempt < maxRetryCount {
 				// Exponential backoff: 1s, 2s, 4s for attempts 0, 1, 2.
@@ -343,7 +351,7 @@ func ReadTerraformBackendS3Internal(
 			}
 			// Retries exhausted - log warning with error details to help diagnose the issue.
 			logS3RetryExhausted(err, tfStateFilePath, bucket, maxRetryCount)
-			return nil, fmt.Errorf("%w: %w", errUtils.ErrGetObjectFromS3, autherrors.Normalize(lastErr))
+			return nil, fmt.Errorf("%w: %w", errUtils.ErrGetObjectFromS3, classifyS3StateAccessError(lastErr))
 		}
 
 		content, err := io.ReadAll(output.Body)
@@ -356,7 +364,7 @@ func ReadTerraformBackendS3Internal(
 		return content, nil
 	}
 
-	return nil, fmt.Errorf("%w: %w", errUtils.ErrGetObjectFromS3, autherrors.Normalize(lastErr))
+	return nil, fmt.Errorf("%w: %w", errUtils.ErrGetObjectFromS3, classifyS3StateAccessError(lastErr))
 }
 
 // logS3RetryExhausted logs a warning when all retries are exhausted for S3 operations.
