@@ -25,8 +25,8 @@ var accessDeniedCodes = map[string]struct{}{
 // use its credentials for the request, as opposed to a defect in the request itself. It is an
 // allow-list:
 //
-//   - access denied (an access-denied API error code, or any HTTP 403 response), including an
-//     `sts:AssumeRole` refused while resolving a role;
+//   - access denied: an access-denied API error code, including an `sts:AssumeRole` refused
+//     while resolving a role, or an HTTP 403 that carries no error code at all;
 //   - credentials Normalize marks with ErrAuthenticationUnavailable (expired, invalid, empty);
 //   - a named shared-config profile that is not configured on this machine.
 //
@@ -45,11 +45,13 @@ func IsAccessFailure(err error) bool {
 	if errors.As(err, &missingProfile) {
 		return true
 	}
+	// A modeled error code is authoritative. S3 also answers some request defects with 403,
+	// such as RequestTimeTooSkewed for a skewed client clock, so a bare status is trusted only
+	// when the response carries no code.
 	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		if _, denied := accessDeniedCodes[apiErr.ErrorCode()]; denied {
-			return true
-		}
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() != "" {
+		_, denied := accessDeniedCodes[apiErr.ErrorCode()]
+		return denied
 	}
 	var respErr *smithyhttp.ResponseError
 	return errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusForbidden
