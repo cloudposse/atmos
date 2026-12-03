@@ -22,13 +22,15 @@ func Rebind(currentIdentity string, currentResolver AuthContextResolver, identit
 	return identity, identity != "" && !sameResolver(currentResolver, resolver)
 }
 
-// sameResolver reports whether a and b are the same resolver. Resolvers of a type that
-// cannot be compared are treated as different, which only costs a new client.
+// sameResolver reports whether a and b are the same resolver. Resolvers whose values
+// cannot be compared are treated as different, which only costs a new client. The check
+// is on the values, not the types: a comparable struct type that holds an uncomparable
+// value (an interface field set to a slice) passes a type check, but == on it panics.
 func sameResolver(a, b AuthContextResolver) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	if !reflect.TypeOf(a).Comparable() || !reflect.TypeOf(b).Comparable() {
+	if !reflect.ValueOf(a).Comparable() || !reflect.ValueOf(b).Comparable() {
 		return false
 	}
 	return a == b

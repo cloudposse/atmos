@@ -28,6 +28,10 @@ func TestRebind(t *testing.T) {
 	first := NewMockAuthContextResolver(ctrl)
 	second := NewMockAuthContextResolver(ctrl)
 
+	// A comparable wrapper type around an uncomparable value: the type passes a
+	// type-level comparability check, but == on the values panics.
+	wrapped := struct{ AuthContextResolver }{sliceResolver{1}}
+
 	tests := []struct {
 		name         string
 		identity     string
@@ -47,6 +51,8 @@ func TestRebind(t *testing.T) {
 		{"resolver added", "audit", nil, "audit", first, "audit", true},
 		{"resolver removed", "audit", first, "audit", nil, "audit", true},
 		{"uncomparable resolver", "audit", sliceResolver{1}, "audit", sliceResolver{1}, "audit", true},
+		{"comparable wrapper of an uncomparable resolver", "audit", wrapped, "audit", wrapped, "audit", true},
+		{"pointer resolver, same pointer", "audit", first, "audit", first, "audit", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
