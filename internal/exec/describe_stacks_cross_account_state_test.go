@@ -59,6 +59,26 @@ func newCrossAccountS3(t *testing.T) (*httptest.Server, *[]string) {
 // state from the prod account, and each stack declares its own default identity.
 func setupCrossAccountRepository(t *testing.T, edition string) *schema.AtmosConfiguration {
 	t.Helper()
+	return setupCrossAccountRepositoryWithApp(t, edition, `    app:
+      vars:
+        bucket: !terraform.state vpc prod bucket_name
+`)
+}
+
+// deferredCrossAccountApp declares the cross-account read in the component's vars and a concrete
+// map for the same key in the stack's `overrides` layer. The two layers conflict, so the stack
+// merger defers the value and it is resolved by the deferred pass, not the main YAML-function pass.
+const deferredCrossAccountApp = `    app:
+      vars:
+        bucket: !terraform.state vpc prod bucket_name
+overrides:
+  vars:
+    bucket:
+      team: platform
+`
+
+func setupCrossAccountRepositoryWithApp(t *testing.T, edition, app string) *schema.AtmosConfiguration {
+	t.Helper()
 	dir := t.TempDir()
 	stack := func(stage string, extra string) string {
 		return `vars:
@@ -96,10 +116,7 @@ stacks:
 		filepath.Join("components", "terraform", "vpc", "main.tf"): "",
 		filepath.Join("components", "terraform", "app", "main.tf"): "",
 		filepath.Join("stacks", "prod.yaml"):                       stack("prod", ""),
-		filepath.Join("stacks", "dev.yaml"): stack("dev", `    app:
-      vars:
-        bucket: !terraform.state vpc prod bucket_name
-`),
+		filepath.Join("stacks", "dev.yaml"):                        stack("dev", app),
 		"credentials": `[dev]
 aws_access_key_id = AKIADEVACCOUNT000000
 aws_secret_access_key = dev-secret
@@ -221,7 +238,7 @@ func TestDescribeStacksCrossAccountState_Inaccessible(t *testing.T) {
 
 		require.ErrorIs(t, err, errUtils.ErrTerraformStateInaccessible)
 		hints := strings.Join(cockroachErrors.GetAllHints(err), "\n")
-		assert.Contains(t, hints, "--error-mode=strict")
+		assert.Contains(t, hints, "--error-mode=warn")
 		assert.Contains(t, hints, "--skip terraform.state")
 	})
 
@@ -235,4 +252,21 @@ func TestDescribeStacksCrossAccountState_Inaccessible(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrTerraformStateInaccessible)
 		assert.Contains(t, strings.Join(cockroachErrors.GetAllHints(err), "\n"), "`edition` pin")
 	})
+}
+
+// TestDescribeStacksCrossAccountState_DeferredMergeHints covers a `!terraform.state` value that
+// the stack merger defers because another layer sets the same key: the refused read surfaces from
+// the deferred pass and must carry the same hints as the main pass.
+func TestDescribeStacksCrossAccountState_DeferredMergeHints(t *testing.T) {
+	ac := setupCrossAccountRepositoryWithApp(t, "", deferredCrossAccountApp)
+	server, requests := newCrossAccountS3(t)
+	configureStackIdentities(t, ac, server.URL, func(string) string { return "dev" })
+
+	_, _, err := describeCrossAccount(t, ac, "strict")
+
+	require.ErrorIs(t, err, errUtils.ErrTerraformStateInaccessible)
+	assert.Contains(t, *requests, "prod-state", "the deferred value must actually be resolved")
+	hints := strings.Join(cockroachErrors.GetAllHints(err), "\n")
+	assert.Contains(t, hints, "--error-mode=warn")
+	assert.Contains(t, hints, "--skip terraform.state")
 }

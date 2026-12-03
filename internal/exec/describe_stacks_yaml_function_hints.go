@@ -34,7 +34,9 @@ func (p *describeStacksProcessor) explainRepositoryWideYAMLFunctionFailure(err e
 	case !degradesInaccessibleState(p.atmosConfig):
 		builder = builder.WithHint("This project's `edition` pin predates degrading unreadable Terraform state. Move the pin to `2026-12-02` or later so the default `warn` error mode shows these values as `(computed)` and keeps going.")
 	case p.onWarning == nil:
-		builder = builder.WithHint("Drop `--error-mode=strict` to show values Atmos cannot read as `(computed)` and keep going. The default `warn` mode does this and reports a summary.")
+		// Strict mode can come from `--error-mode=strict` or from `describe.error_mode` in
+		// atmos.yaml, so name the flag that overrides either source.
+		builder = builder.WithHint("Run with `atmos describe stacks --error-mode=warn` to show values Atmos cannot read as `(computed)` and keep going, with a summary of what was degraded.")
 	}
 	return builder.
 		WithHintf("Or narrow the run to fewer components: `atmos describe stacks --stack %s`. This only limits which components are evaluated; a `!terraform.state` inside that stack can still read another account's state.", stackName).

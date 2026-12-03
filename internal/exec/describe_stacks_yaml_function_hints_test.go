@@ -33,7 +33,8 @@ func TestExplainRepositoryWideYAMLFunctionFailure_StrictModeHints(t *testing.T) 
 	assert.Contains(t, err.Error(), "AccessDenied", "the underlying cause must still be visible")
 
 	hints := hintsOf(err)
-	assert.Contains(t, hints, "--error-mode=strict")
+	assert.Contains(t, hints, "--error-mode=warn", "must name the override, since strict mode may come from atmos.yaml")
+	assert.NotContains(t, hints, "Drop `--error-mode=strict`")
 	assert.Contains(t, hints, "--stack dev-pen")
 	assert.Contains(t, hints, "can still read another account's state", "the --stack hint must not overpromise")
 	assert.Contains(t, hints, "--skip terraform.state")
@@ -55,7 +56,7 @@ func TestExplainRepositoryWideYAMLFunctionFailure_EarlierEditionHints(t *testing
 
 	assert.Contains(t, hints, "`edition` pin")
 	assert.Contains(t, hints, "2026-12-02")
-	assert.NotContains(t, hints, "--error-mode=strict")
+	assert.NotContains(t, hints, "--error-mode=warn")
 	assert.Contains(t, hints, "--skip terraform.state")
 }
 

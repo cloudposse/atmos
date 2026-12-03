@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/assert"
@@ -35,7 +34,6 @@ func TestClassifyS3StateAccessError(t *testing.T) {
 		{name: "expired token", err: &smithy.GenericAPIError{Code: "ExpiredToken"}, inaccessible: true},
 		{name: "invalid access key", err: &smithy.GenericAPIError{Code: "InvalidClientTokenId"}, inaccessible: true},
 		{name: "already unavailable credentials", err: fmt.Errorf("resolve: %w", errUtils.ErrAuthenticationUnavailable), inaccessible: true},
-		{name: "profile not configured here", err: fmt.Errorf("%w: %w", errUtils.ErrLoadAWSConfig, config.SharedConfigProfileNotExistError{Profile: "prod"}), inaccessible: true},
 		{name: "throttling stays fatal", err: &smithy.GenericAPIError{Code: "SlowDown"}},
 		{name: "wrong region stays fatal", err: &smithy.GenericAPIError{Code: "PermanentRedirect"}},
 		{name: "server error stays fatal", err: responseError(http.StatusInternalServerError)},

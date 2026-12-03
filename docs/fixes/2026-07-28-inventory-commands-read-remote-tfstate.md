@@ -101,20 +101,22 @@ are written in the manifest, so a missing key is a typo, distinct from the recov
 
 When an unfiltered `describe stacks` fails on an inaccessible backend, which now happens only
 under `--error-mode=strict` or with an earlier edition pin, the error carries hints that
-apply to that case: drop `--error-mode=strict`, or move the `edition` pin; narrow with
+apply to that case: run with `--error-mode=warn` (which also overrides a strict `describe.error_mode` in `atmos.yaml`), or move the `edition` pin; narrow with
 `--stack` (which limits evaluation but cannot stop a `!terraform.state` reaching another
 account); `--skip terraform.state`; or `--process-functions=false`. A scoped run and any
 failure that is not an access failure get the error back unchanged.
 
 ## Tests
 
-- `internal/terraform_backend/terraform_backend_s3_access_test.go`: the allow-list, the
-  negative cases, and fail-fast.
+- `pkg/auth/cloud/aws/autherrors/access_test.go`: the AWS allow-list (`IsAccessFailure`) and
+  its negative cases. The AWS SDK matching lives there, because `internal/terraform_backend`
+  may not import the AWS SDK config package (depguard `provider-agnostic-auth`).
+- `internal/terraform_backend/terraform_backend_s3_access_test.go`: tagging and fail-fast.
 - `internal/exec/yaml_func_terraform_state_inaccessible_test.go`: the classifier on both
   edition paths, and warn/strict through `ProcessCustomYamlTags*`.
 - `internal/exec/describe_stacks_cross_account_state_test.go`: an end-to-end unfiltered
-  describe with per-stack identities, an inaccessible account in warn mode, strict mode, and
-  an earlier edition.
+  describe with per-stack identities, an inaccessible account in warn mode, strict mode, an
+  earlier edition, and a value the stack merger defers (resolved after the main pass).
 - `internal/exec/describe_stacks_yaml_function_hints_test.go` and
   `pkg/component/terraform/state_static_output_test.go`.
 
