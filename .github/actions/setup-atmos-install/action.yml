@@ -27,6 +27,10 @@ inputs:
     description: 'Seconds to wait before each download retry'
     required: false
     default: '15'
+  github-token:
+    description: 'Optional token with actions:read to download through the REST API instead of the internal artifact service'
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -37,13 +41,19 @@ runs:
         name: ${{ inputs.name || format('build-artifacts-{0}', inputs.target) }}
         path: ${{ inputs.path }}
         backoff-seconds: ${{ inputs.backoff-seconds }}
+        run-id: ${{ github.run_id }}
+        github-token: ${{ inputs.github-token }}
 
     - name: Add install directory to PATH
       if: inputs.add-to-path == 'true'
       shell: bash
-      run: echo "${{ inputs.path }}" >> "$GITHUB_PATH"
+      env:
+        ATMOS_INSTALL_PATH: ${{ inputs.path }}
+      run: echo "$ATMOS_INSTALL_PATH" >> "$GITHUB_PATH"
 
     - name: Set execute permissions on atmos
       if: runner.os != 'Windows'
       shell: bash
-      run: chmod +x "${{ inputs.path }}/atmos"
+      env:
+        ATMOS_INSTALL_PATH: ${{ inputs.path }}
+      run: chmod +x "$ATMOS_INSTALL_PATH/atmos"

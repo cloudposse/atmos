@@ -21,51 +21,89 @@ import (
 	"github.com/cloudposse/atmos/pkg/version"
 )
 
+// resolveStackGlobMatches expands p into its candidate glob patterns (template-aware, via
+// getStackFilePatterns when p has no extension), resolves matches for each, and distinguishes a
+// genuine glob error (invalid pattern syntax, permission denied) from a valid-but-empty pattern,
+// which must not abort discovery of the other includeStackPaths entries (cloudposse/atmos#2867).
+// Returns (nil, nil) when the pattern is valid but matched nothing -- callers must treat that as
+// "continue to the next included_paths entry", not an error. Shared by
+// stackPathExcluded preserves physical-stack matching's tolerance of invalid
+// exclusion patterns while normal manifest discovery treats them as exclusions.
+func stackPathExcluded(patterns []string, path string, excludeInvalid bool) bool {
+	for _, pattern := range patterns {
+		matched, err := u.PathMatch(pattern, path)
+		if err != nil {
+			if excludeInvalid {
+				return true
+			}
+			continue
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// FindAllStackConfigsInPathsForStack and FindAllStackConfigsInPaths, which were previously
+// duplicating this exact pattern-expansion/error-construction logic.
+func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) ([]string, error) {
+	patterns := []string{p}
+
+	ext := filepath.Ext(p)
+	if ext == "" {
+		// Get all patterns since filtering is done later.
+		patterns = getStackFilePatterns(p, true)
+	}
+
+	var allMatches []string
+	for _, pattern := range patterns {
+		matches, err := u.GetGlobMatches(pattern)
+		if err != nil {
+			// GetGlobMatches always errors (wrapping ErrFailedToFindImport) when a pattern
+			// matches nothing -- e.g. a stacks.included_paths entry whose directory doesn't
+			// exist yet. That's expected and must not abort discovery for the other entries in
+			// includeStackPaths (cloudposse/atmos#2867: a second, currently-empty
+			// included_paths entry was hard-failing the whole lookup, even though an earlier
+			// entry already matched real stack manifests). Any other error (invalid pattern
+			// syntax, permission denied, etc.) is genuine and must be preserved -- checking
+			// every pattern's own error here, instead of only retrying patterns[0] after the
+			// loop, so a real error from a LATER pattern is never silently discarded.
+			if errors.Is(err, errUtils.ErrFailedToFindImport) {
+				continue
+			}
+			return nil, errUtils.Build(err).
+				WithHintf("Verify `stacks.base_path` in `atmos.yaml` points to the correct directory").
+				WithHint("Check that the stacks directory exists and contains stack configuration files").
+				WithContext("pattern", pattern).
+				WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
+				Err()
+		}
+		allMatches = append(allMatches, matches...)
+	}
+
+	return allMatches, nil
+}
+
+// StackConfigFiles contains discovered manifest paths and the physical-stack match mode.
+type StackConfigFiles struct {
+	AbsolutePaths []string
+	RelativePaths []string
+	Physical      bool
+}
+
 // FindAllStackConfigsInPathsForStack finds all stack manifests in the paths specified by globs for the provided stack.
-func FindAllStackConfigsInPathsForStack(
-	atmosConfig schema.AtmosConfiguration,
-	stack string,
-	includeStackPaths []string,
-	excludeStackPaths []string,
-) ([]string, []string, bool, error) {
+func FindAllStackConfigsInPathsForStack(atmosConfig *schema.AtmosConfiguration, stack string, includeStackPaths, excludeStackPaths []string) (StackConfigFiles, error) {
 	var absolutePaths []string
 	var relativePaths []string
 	stackIsDir := strings.IndexAny(stack, "/") > 0
 
 	for _, p := range includeStackPaths {
-		// Try both regular and template patterns
-		patterns := []string{p}
-
-		ext := filepath.Ext(p)
-		if ext == "" {
-			// Get all patterns since filtering is done later
-			patterns = getStackFilePatterns(p, true)
+		allMatches, err := resolveStackGlobMatches(atmosConfig, p)
+		if err != nil {
+			return StackConfigFiles{}, err
 		}
-
-		var allMatches []string
-		for _, pattern := range patterns {
-			// Find all matches in the glob
-			matches, err := u.GetGlobMatches(pattern)
-			if err == nil && len(matches) > 0 {
-				allMatches = append(allMatches, matches...)
-			}
-		}
-
-		// If no matches were found across all patterns, we perform an additional check:
-		// We try to get matches for the first pattern only to determine if there's a genuine error
-		// (like permission issues or invalid path) versus simply no matching files.
 		if len(allMatches) == 0 {
-			_, err := u.GetGlobMatches(patterns[0])
-			if err != nil {
-				return nil, nil, false, errUtils.Build(err).
-					WithHintf("Verify `stacks.base_path` in `atmos.yaml` points to the correct directory").
-					WithHint("Check that the stacks directory exists and contains stack configuration files").
-					WithContext("pattern", patterns[0]).
-					WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
-					Err()
-			}
-			// If there's no error but still no matches, we continue to the next path
-			// This happens when the pattern is valid but no files match it
 			continue
 		}
 
@@ -76,23 +114,51 @@ func FindAllStackConfigsInPathsForStack(
 			// Check if the provided stack matches a file in the config folders (excluding the files from `excludeStackPaths`)
 			stackMatch := matchesStackFilePattern(filepath.ToSlash(matchedFileAbsolutePath), stack)
 
-			if stackMatch {
-				allExcluded := true
-				for _, excludePath := range excludeStackPaths {
-					excludeMatch, err := u.PathMatch(excludePath, matchedFileAbsolutePath)
-					if err != nil {
-						continue
-					} else if excludeMatch {
-						allExcluded = false
-						break
-					}
-				}
-
-				if allExcluded && stackIsDir {
-					return []string{matchedFileAbsolutePath}, []string{matchedFileRelativePath}, true, nil
-				}
+			if stackMatch && stackIsDir && !stackPathExcluded(excludeStackPaths, matchedFileAbsolutePath, false) {
+				return StackConfigFiles{[]string{matchedFileAbsolutePath}, []string{matchedFileRelativePath}, true}, nil
 			}
+			include := !stackPathExcluded(excludeStackPaths, matchedFileAbsolutePath, true)
 
+			if include {
+				absolutePaths = append(absolutePaths, matchedFileAbsolutePath)
+				relativePaths = append(relativePaths, matchedFileRelativePath)
+			}
+		}
+	}
+
+	if len(absolutePaths) == 0 {
+		// The paths are backtick-wrapped so the markdown error renderer treats them as a literal
+		// code span instead of parsing the "**" glob wildcard (a common included_paths pattern) as
+		// emphasis, which otherwise corrupts the rendered path list.
+		return StackConfigFiles{}, fmt.Errorf("%w for the provided stack '%s' in the paths `%v`", errUtils.ErrNoStackManifestsFound, stack, includeStackPaths)
+	}
+
+	return StackConfigFiles{absolutePaths, relativePaths, false}, nil
+}
+
+// FindAllStackConfigsInPaths finds all stack manifests in the paths specified by globs.
+func FindAllStackConfigsInPaths(
+	atmosConfig *schema.AtmosConfiguration,
+	includeStackPaths []string,
+	excludeStackPaths []string,
+) ([]string, []string, error) {
+	defer perf.Track(atmosConfig, "config.FindAllStackConfigsInPaths")()
+
+	var absolutePaths []string
+	var relativePaths []string
+
+	for _, p := range includeStackPaths {
+		allMatches, err := resolveStackGlobMatches(atmosConfig, p)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(allMatches) == 0 {
+			continue
+		}
+
+		// Process all matches found
+		for _, matchedFileAbsolutePath := range allMatches {
+			matchedFileRelativePath := u.TrimBasePathFromPath(atmosConfig.StacksBaseAbsolutePath+"/", matchedFileAbsolutePath)
 			include := true
 
 			for _, excludePath := range excludeStackPaths {
@@ -114,342 +180,21 @@ func FindAllStackConfigsInPathsForStack(
 	}
 
 	if len(absolutePaths) == 0 {
-		return nil, nil, false, fmt.Errorf("%w for the provided stack '%s' in the paths %v", errUtils.ErrNoStackManifestsFound, stack, includeStackPaths)
-	}
-
-	return absolutePaths, relativePaths, false, nil
-}
-
-// FindAllStackConfigsInPaths finds all stack manifests in the paths specified by globs.
-func FindAllStackConfigsInPaths(
-	atmosConfig *schema.AtmosConfiguration,
-	includeStackPaths []string,
-	excludeStackPaths []string,
-) ([]string, []string, error) {
-	defer perf.Track(atmosConfig, "config.FindAllStackConfigsInPaths")()
-
-	var absolutePaths []string
-	var relativePaths []string
-
-	for _, p := range includeStackPaths {
-		patterns := []string{p}
-
-		ext := filepath.Ext(p)
-		if ext == "" {
-			// Get all patterns since filtering is done later
-			patterns = getStackFilePatterns(p, true)
-		}
-
-		var allMatches []string
-		for _, pattern := range patterns {
-			// Find all matches in the glob
-			matches, err := u.GetGlobMatches(pattern)
-			if err == nil && len(matches) > 0 {
-				allMatches = append(allMatches, matches...)
-			}
-		}
-
-		// If no matches were found across all patterns, we perform an additional check:
-		// We try to get matches for the first pattern only to determine if there's a genuine error
-		// (like permission issues or invalid path) versus simply no matching files.
-		if len(allMatches) == 0 {
-			_, err := u.GetGlobMatches(patterns[0])
-			if err != nil {
-				return nil, nil, errUtils.Build(err).
-					WithHintf("Verify `stacks.base_path` in `atmos.yaml` points to the correct directory").
-					WithHint("Check that the stacks directory exists and contains stack configuration files").
-					WithContext("pattern", patterns[0]).
-					WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
-					Err()
-			}
-			// If there's no error but still no matches, we continue to the next path
-			// This happens when the pattern is valid but no files match it
-			continue
-		}
-
-		// Process all matches found
-		for _, matchedFileAbsolutePath := range allMatches {
-			matchedFileRelativePath := u.TrimBasePathFromPath(atmosConfig.StacksBaseAbsolutePath+"/", matchedFileAbsolutePath)
-			include := true
-
-			for _, excludePath := range excludeStackPaths {
-				excludeMatch, err := u.PathMatch(excludePath, matchedFileAbsolutePath)
-				if err != nil {
-					include = false
-					continue
-				} else if excludeMatch {
-					include = false
-					continue
-				}
-			}
-
-			if include {
-				absolutePaths = append(absolutePaths, matchedFileAbsolutePath)
-				relativePaths = append(relativePaths, matchedFileRelativePath)
-			}
-		}
+		// Backtick-wrapped for the same reason as the ForStack variant above: avoid the markdown
+		// renderer misinterpreting "**" glob wildcards in the path list as emphasis.
+		return nil, nil, fmt.Errorf("%w in the paths `%v`", errUtils.ErrNoStackManifestsFound, includeStackPaths)
 	}
 
 	return absolutePaths, relativePaths, nil
 }
 
-func processEnvVars(atmosConfig *schema.AtmosConfiguration) error {
-	defer perf.Track(atmosConfig, "config.processEnvVars")()
-
-	foundEnvVarMessage := "Found ENV variable"
-
-	basePath := os.Getenv("ATMOS_BASE_PATH")
-	if len(basePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_BASE_PATH", basePath)
-		atmosConfig.BasePath = basePath
-		atmosConfig.BasePathSource = basePathSourceRuntime
+func checkConfig(atmosConfig *schema.AtmosConfiguration, isProcessStack bool) error {
+	if isProcessStack && len(atmosConfig.Stacks.BasePath) < 1 && !atmosConfig.HasComponentDiscovery() {
+		return errUtils.ErrStackBasePathMissing
 	}
 
-	vendorBasePath := os.Getenv("ATMOS_VENDOR_BASE_PATH")
-	if len(vendorBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_VENDOR_BASE_PATH", vendorBasePath)
-		atmosConfig.Vendor.BasePath = vendorBasePath
-	}
-
-	stacksBasePath := os.Getenv("ATMOS_STACKS_BASE_PATH")
-	if len(stacksBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_STACKS_BASE_PATH", stacksBasePath)
-		atmosConfig.Stacks.BasePath = stacksBasePath
-	}
-
-	stacksIncludedPaths := os.Getenv("ATMOS_STACKS_INCLUDED_PATHS")
-	if len(stacksIncludedPaths) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_STACKS_INCLUDED_PATHS", stacksIncludedPaths)
-		atmosConfig.Stacks.IncludedPaths = strings.Split(stacksIncludedPaths, ",")
-	}
-
-	stacksExcludedPaths := os.Getenv("ATMOS_STACKS_EXCLUDED_PATHS")
-	if len(stacksExcludedPaths) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_STACKS_EXCLUDED_PATHS", stacksExcludedPaths)
-		atmosConfig.Stacks.ExcludedPaths = strings.Split(stacksExcludedPaths, ",")
-	}
-
-	stacksNamePattern := os.Getenv("ATMOS_STACKS_NAME_PATTERN")
-	if len(stacksNamePattern) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_STACKS_NAME_PATTERN", stacksNamePattern)
-		atmosConfig.Stacks.NamePattern = stacksNamePattern
-	}
-
-	stacksNameTemplate := os.Getenv("ATMOS_STACKS_NAME_TEMPLATE")
-	if len(stacksNameTemplate) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_STACKS_NAME_TEMPLATE", stacksNameTemplate)
-		atmosConfig.Stacks.NameTemplate = stacksNameTemplate
-	}
-
-	componentsTerraformCommand := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND")
-	if len(componentsTerraformCommand) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_COMMAND", componentsTerraformCommand)
-		atmosConfig.Components.Terraform.Command = componentsTerraformCommand
-	}
-
-	componentsTerraformBasePath := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_BASE_PATH")
-	if len(componentsTerraformBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_BASE_PATH", componentsTerraformBasePath)
-		atmosConfig.Components.Terraform.BasePath = componentsTerraformBasePath
-	}
-
-	componentsTerraformApplyAutoApprove := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE")
-	if len(componentsTerraformApplyAutoApprove) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE", componentsTerraformApplyAutoApprove)
-		applyAutoApproveBool, err := strconv.ParseBool(componentsTerraformApplyAutoApprove)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.ApplyAutoApprove = applyAutoApproveBool
-	}
-
-	componentsTerraformDeployRunInit := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_DEPLOY_RUN_INIT")
-	if len(componentsTerraformDeployRunInit) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_DEPLOY_RUN_INIT", componentsTerraformDeployRunInit)
-		deployRunInitBool, err := strconv.ParseBool(componentsTerraformDeployRunInit)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.DeployRunInit = deployRunInitBool
-	}
-
-	componentsInitRunReconfigure := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_INIT_RUN_RECONFIGURE")
-	if len(componentsInitRunReconfigure) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_INIT_RUN_RECONFIGURE", componentsInitRunReconfigure)
-		initRunReconfigureBool, err := strconv.ParseBool(componentsInitRunReconfigure)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.InitRunReconfigure = initRunReconfigureBool
-	}
-
-	componentsInitPassVars := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_INIT_PASS_VARS")
-	if len(componentsInitPassVars) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_INIT_PASS_VARS", componentsInitPassVars)
-		initPassVarsBool, err := strconv.ParseBool(componentsInitPassVars)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.Init.PassVars = initPassVarsBool
-	}
-
-	componentsPlanSkipPlanfile := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_PLAN_SKIP_PLANFILE")
-	if len(componentsPlanSkipPlanfile) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_PLAN_SKIP_PLANFILE", componentsPlanSkipPlanfile)
-		planSkipPlanfileBool, err := strconv.ParseBool(componentsPlanSkipPlanfile)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.Plan.SkipPlanfile = planSkipPlanfileBool
-	}
-
-	componentsTerraformAutoGenerateBackendFile := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_AUTO_GENERATE_BACKEND_FILE")
-	if len(componentsTerraformAutoGenerateBackendFile) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_AUTO_GENERATE_BACKEND_FILE", componentsTerraformAutoGenerateBackendFile)
-		componentsTerraformAutoGenerateBackendFileBool, err := strconv.ParseBool(componentsTerraformAutoGenerateBackendFile)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Terraform.AutoGenerateBackendFile = componentsTerraformAutoGenerateBackendFileBool
-	}
-
-	componentsHelmfileCommand := os.Getenv("ATMOS_COMPONENTS_HELMFILE_COMMAND")
-	if len(componentsHelmfileCommand) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_COMMAND", componentsHelmfileCommand)
-		atmosConfig.Components.Helmfile.Command = componentsHelmfileCommand
-	}
-
-	componentsHelmfileBasePath := os.Getenv("ATMOS_COMPONENTS_HELMFILE_BASE_PATH")
-	if len(componentsHelmfileBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_BASE_PATH", componentsHelmfileBasePath)
-		atmosConfig.Components.Helmfile.BasePath = componentsHelmfileBasePath
-	}
-
-	componentsHelmfileUseEKS := os.Getenv("ATMOS_COMPONENTS_HELMFILE_USE_EKS")
-	if len(componentsHelmfileUseEKS) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_USE_EKS", componentsHelmfileUseEKS)
-		useEKSBool, err := strconv.ParseBool(componentsHelmfileUseEKS)
-		if err != nil {
-			return err
-		}
-		atmosConfig.Components.Helmfile.UseEKS = useEKSBool
-	}
-
-	componentsHelmfileKubeconfigPath := os.Getenv("ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH")
-	if len(componentsHelmfileKubeconfigPath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH", componentsHelmfileKubeconfigPath)
-		atmosConfig.Components.Helmfile.KubeconfigPath = componentsHelmfileKubeconfigPath
-	}
-
-	componentsHelmfileHelmAwsProfilePattern := os.Getenv("ATMOS_COMPONENTS_HELMFILE_HELM_AWS_PROFILE_PATTERN")
-	if len(componentsHelmfileHelmAwsProfilePattern) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_HELM_AWS_PROFILE_PATTERN", componentsHelmfileHelmAwsProfilePattern)
-		atmosConfig.Components.Helmfile.HelmAwsProfilePattern = componentsHelmfileHelmAwsProfilePattern
-	}
-
-	componentsHelmfileClusterNamePattern := os.Getenv("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN")
-	if len(componentsHelmfileClusterNamePattern) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN", componentsHelmfileClusterNamePattern)
-		atmosConfig.Components.Helmfile.ClusterNamePattern = componentsHelmfileClusterNamePattern
-	}
-
-	componentsPackerCommand := os.Getenv("ATMOS_COMPONENTS_PACKER_COMMAND")
-	if len(componentsPackerCommand) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_PACKER_COMMAND", componentsPackerCommand)
-		atmosConfig.Components.Packer.Command = componentsPackerCommand
-	}
-
-	componentsPackerBasePath := os.Getenv("ATMOS_COMPONENTS_PACKER_BASE_PATH")
-	if len(componentsPackerBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_PACKER_BASE_PATH", componentsPackerBasePath)
-		atmosConfig.Components.Packer.BasePath = componentsPackerBasePath
-	}
-
-	workflowsBasePath := os.Getenv("ATMOS_WORKFLOWS_BASE_PATH")
-	if len(workflowsBasePath) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_WORKFLOWS_BASE_PATH", workflowsBasePath)
-		atmosConfig.Workflows.BasePath = workflowsBasePath
-	}
-
-	jsonschemaBasePath := os.Getenv("ATMOS_SCHEMAS_JSONSCHEMA_BASE_PATH")
-	if len(jsonschemaBasePath) > 0 {
-		log.Debug("Set atmosConfig.Schemas[\"jsonschema\"] using ENV variable", "ATMOS_SCHEMAS_JSONSCHEMA_BASE_PATH", jsonschemaBasePath)
-		atmosConfig.Schemas["jsonschema"] = schema.ResourcePath{
-			BasePath: jsonschemaBasePath,
-		}
-	}
-
-	opaBasePath := os.Getenv("ATMOS_SCHEMAS_OPA_BASE_PATH")
-	if len(opaBasePath) > 0 {
-		log.Debug("Set atmosConfig.Schemas[\"opa\"] using ENV variable", "ATMOS_SCHEMAS_OPA_BASE_PATH", opaBasePath)
-		atmosConfig.Schemas["opa"] = schema.ResourcePath{
-			BasePath: opaBasePath,
-		}
-	}
-
-	cueBasePath := os.Getenv("ATMOS_SCHEMAS_CUE_BASE_PATH")
-	if len(cueBasePath) > 0 {
-		log.Debug("Set atmosConfig.Schemas[\"cue\"] using ENV variable", "ATMOS_SCHEMAS_CUE_BASE_PATH", cueBasePath)
-		atmosConfig.Schemas["cue"] = schema.ResourcePath{
-			BasePath: cueBasePath,
-		}
-	}
-
-	atmosManifestJsonSchemaPath := os.Getenv("ATMOS_SCHEMAS_ATMOS_MANIFEST")
-	if len(atmosManifestJsonSchemaPath) > 0 {
-		log.Debug("Set atmosConfig.Schemas[\"atmos\"] using ENV variable", "ATMOS_SCHEMAS_ATMOS_MANIFEST", atmosManifestJsonSchemaPath)
-		atmosConfig.Schemas["atmos"] = schema.SchemaRegistry{
-			Manifest: atmosManifestJsonSchemaPath,
-		}
-	}
-
-	tfAppendUserAgent := os.Getenv("ATMOS_COMPONENTS_TERRAFORM_APPEND_USER_AGENT")
-	if len(tfAppendUserAgent) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_TERRAFORM_APPEND_USER_AGENT", tfAppendUserAgent)
-		atmosConfig.Components.Terraform.AppendUserAgent = tfAppendUserAgent
-	}
-
-	// Note: ATMOS_COMPONENTS_TERRAFORM_PLUGIN_CACHE and ATMOS_COMPONENTS_TERRAFORM_PLUGIN_CACHE_DIR
-	// are handled via Viper bindEnv in setEnv() and populated during Unmarshal, not here.
-
-	listMergeStrategy := os.Getenv("ATMOS_SETTINGS_LIST_MERGE_STRATEGY")
-	if len(listMergeStrategy) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_SETTINGS_LIST_MERGE_STRATEGY", listMergeStrategy)
-		atmosConfig.Settings.ListMergeStrategy = listMergeStrategy
-	}
-
-	versionEnabled := os.Getenv("ATMOS_VERSION_CHECK_ENABLED")
-	if len(versionEnabled) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_VERSION_CHECK_ENABLED", versionEnabled)
-		enabled, err := strconv.ParseBool(versionEnabled)
-		if err != nil {
-			log.Warn("Invalid boolean value for ENV variable; using default.", "ATMOS_VERSION_CHECK_ENABLED", versionEnabled)
-		} else {
-			atmosConfig.Version.Check.Enabled = enabled
-		}
-	}
-
-	ciCommentsEnabled := os.Getenv("ATMOS_CI_COMMENTS_ENABLED")
-	if len(ciCommentsEnabled) > 0 {
-		log.Debug(foundEnvVarMessage, "ATMOS_CI_COMMENTS_ENABLED", ciCommentsEnabled)
-		enabled, err := strconv.ParseBool(ciCommentsEnabled)
-		if err != nil {
-			log.Warn("Invalid boolean value for ENV variable; using default.", "ATMOS_CI_COMMENTS_ENABLED", ciCommentsEnabled)
-		} else {
-			atmosConfig.CI.Comments.Enabled = &enabled
-		}
-	}
-
-	return nil
-}
-
-func checkConfig(atmosConfig schema.AtmosConfiguration, isProcessStack bool) error {
-	if isProcessStack && len(atmosConfig.Stacks.BasePath) < 1 {
-		return errors.New("stack base path must be provided in 'stacks.base_path' config or ATMOS_STACKS_BASE_PATH' ENV variable")
-	}
-
-	if isProcessStack && len(atmosConfig.Stacks.IncludedPaths) < 1 {
-		return errors.New("at least one path must be provided in 'stacks.included_paths' config or ATMOS_STACKS_INCLUDED_PATHS' ENV variable")
+	if isProcessStack && len(atmosConfig.Stacks.IncludedPaths) < 1 && !atmosConfig.HasComponentDiscovery() {
+		return errUtils.ErrStackIncludedPathsMissing
 	}
 
 	if len(atmosConfig.Logs.Level) > 0 {
@@ -702,12 +447,19 @@ func setFeatureFlags(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo
 		atmosConfig.Workflows.BasePath = configAndStacksInfo.WorkflowsDir
 		log.Debug(cmdLineArg, WorkflowDirFlag, configAndStacksInfo.WorkflowsDir)
 	}
+	return setTerraformInitFlags(atmosConfig, configAndStacksInfo)
+}
+
+// applyInitEnumFlag normalizes and validates a CLI-flag override (raw, possibly empty) for one of
+// the init.mode/init.reconfigure/init.upgrade tri-state settings, storing the result in dest when
+// raw is non-empty. Shared by setFeatureFlags so each of the three flags stays a single call.
+func setTerraformInitFlags(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo) error {
 	if len(configAndStacksInfo.InitRunReconfigure) > 0 {
 		initRunReconfigureBool, err := strconv.ParseBool(configAndStacksInfo.InitRunReconfigure)
 		if err != nil {
 			return err
 		}
-		atmosConfig.Components.Terraform.InitRunReconfigure = initRunReconfigureBool
+		atmosConfig.Components.Terraform.OverrideInitRunReconfigure(initRunReconfigureBool)
 		log.Debug(cmdLineArg, InitRunReconfigure, configAndStacksInfo.InitRunReconfigure)
 	}
 	if len(configAndStacksInfo.InitPassVars) > 0 {
@@ -717,6 +469,9 @@ func setFeatureFlags(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo
 		}
 		atmosConfig.Components.Terraform.Init.PassVars = initPassVarsBool
 		log.Debug(cmdLineArg, InitPassVars, configAndStacksInfo.InitPassVars)
+	}
+	if err := setInitEnumFlags(atmosConfig, configAndStacksInfo); err != nil {
+		return err
 	}
 	if len(configAndStacksInfo.PlanSkipPlanfile) > 0 {
 		planSkipPlanfileBool, err := strconv.ParseBool(configAndStacksInfo.PlanSkipPlanfile)
@@ -729,29 +484,66 @@ func setFeatureFlags(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo
 	return nil
 }
 
+func setInitEnumFlags(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo) error {
+	if err := applyInitEnumFlag(configAndStacksInfo.InitMode, InitModeFlag,
+		schema.TerraformInitMode.IsValid, errUtils.ErrInvalidInitMode, &atmosConfig.Components.Terraform.Init.Mode); err != nil {
+		return err
+	}
+	if err := applyInitEnumFlag(configAndStacksInfo.InitReconfigure, InitReconfigureFlag,
+		schema.TerraformInitReconfigure.IsValid, errUtils.ErrInvalidInitReconfigure, &atmosConfig.Components.Terraform.Init.Reconfigure); err != nil {
+		return err
+	}
+	if err := applyInitEnumFlag(configAndStacksInfo.InitUpgrade, InitUpgradeFlag,
+		schema.TerraformInitUpgrade.IsValid, errUtils.ErrInvalidInitUpgrade, &atmosConfig.Components.Terraform.Init.Upgrade); err != nil {
+		return err
+	}
+	if err := applyInitEnumFlag(configAndStacksInfo.MocksMode, UseMocksFlag,
+		schema.TerraformMocksMode.IsValid, errUtils.ErrInvalidMocksMode, &atmosConfig.Components.Terraform.Mocks.Mode); err != nil {
+		return err
+	}
+	return nil
+}
+
+func applyInitEnumFlag[T ~string](raw, flagName string, isValid func(T) bool, sentinel error, dest *T) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	normalized, err := normalizeInitEnumValue(raw, isValid, sentinel)
+	if err != nil {
+		return err
+	}
+	*dest = normalized
+	log.Debug(cmdLineArg, flagName, raw)
+	return nil
+}
+
+// setSchemaDirs applies the schema directory and manifest overrides from the command line to the Atmos configuration.
 func setSchemaDirs(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo) error {
 	if len(configAndStacksInfo.JsonSchemaDir) > 0 {
-		atmosConfig.Schemas["jsonschema"] = schema.ResourcePath{BasePath: configAndStacksInfo.JsonSchemaDir}
+		atmosConfig.SetResourcePath("jsonschema", schema.ResourcePath{BasePath: configAndStacksInfo.JsonSchemaDir})
 		log.Debug(cmdLineArg, JsonSchemaDirFlag, configAndStacksInfo.JsonSchemaDir)
 	}
 	if len(configAndStacksInfo.OpaDir) > 0 {
-		atmosConfig.Schemas["opa"] = schema.ResourcePath{BasePath: configAndStacksInfo.OpaDir}
+		atmosConfig.SetResourcePath("opa", schema.ResourcePath{BasePath: configAndStacksInfo.OpaDir})
 		log.Debug(cmdLineArg, OpaDirFlag, configAndStacksInfo.OpaDir)
 	}
 	if len(configAndStacksInfo.CueDir) > 0 {
-		atmosConfig.Schemas["cue"] = schema.ResourcePath{BasePath: configAndStacksInfo.CueDir}
+		atmosConfig.SetResourcePath("cue", schema.ResourcePath{BasePath: configAndStacksInfo.CueDir})
 		log.Debug(cmdLineArg, CueDirFlag, configAndStacksInfo.CueDir)
 	}
 	if len(configAndStacksInfo.AtmosManifestJsonSchema) > 0 {
-		atmosConfig.Schemas["atmos"] = schema.SchemaRegistry{
-			Manifest: configAndStacksInfo.AtmosManifestJsonSchema,
-		}
+		atmosConfig.SetSchemaRegistry("atmos", schema.SchemaRegistry{Manifest: configAndStacksInfo.AtmosManifestJsonSchema})
 		log.Debug(cmdLineArg, AtmosManifestJsonSchemaFlag, configAndStacksInfo.AtmosManifestJsonSchema)
 	}
 	return nil
 }
 
+// setLoggingConfig resolves log color and applies explicit command-line level and file overrides.
+// Invalid color or level values return an error instead of silently choosing a default.
 func setLoggingConfig(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo) error {
+	if err := setLoggingColor(atmosConfig, configAndStacksInfo.LogsColor); err != nil {
+		return err
+	}
 	if len(configAndStacksInfo.LogsLevel) > 0 {
 		normalizedLevel, err := log.ParseLogLevel(configAndStacksInfo.LogsLevel)
 		if err != nil {
@@ -788,7 +580,9 @@ func setSettingsConfig(atmosConfig *schema.AtmosConfiguration, configAndStacksIn
 	return nil
 }
 
-// processStoreConfig creates a store registry from the provided stores config and assigns it to the atmosConfig.
+// processStoreConfig creates a store registry from the provided stores config and assigns it to
+// the atmosConfig. A misconfigured individual store no longer fails this (and thus the whole
+// config load); store.NewStoreRegistry logs it as a warning and omits it from the registry.
 func processStoreConfig(atmosConfig *schema.AtmosConfiguration) error {
 	if len(atmosConfig.StoresConfig) > 0 {
 		log.Debug("processStoreConfig", "atmosConfig.StoresConfig", fmt.Sprintf("%v", atmosConfig.StoresConfig))
@@ -805,256 +599,4 @@ func processStoreConfig(atmosConfig *schema.AtmosConfiguration) error {
 	atmosConfig.Stores = storeRegistry
 
 	return nil
-}
-
-// GetContextFromVars creates a context object from the provided variables.
-func GetContextFromVars(vars map[string]any) schema.Context {
-	var context schema.Context
-
-	if namespace, ok := vars["namespace"].(string); ok {
-		context.Namespace = namespace
-	}
-
-	if tenant, ok := vars["tenant"].(string); ok {
-		context.Tenant = tenant
-	}
-
-	if environment, ok := vars["environment"].(string); ok {
-		context.Environment = environment
-	}
-
-	if stage, ok := vars["stage"].(string); ok {
-		context.Stage = stage
-	}
-
-	if region, ok := vars["region"].(string); ok {
-		context.Region = region
-	}
-
-	if attributes, ok := vars["attributes"].([]any); ok {
-		context.Attributes = attributes
-	}
-
-	return context
-}
-
-// GetContextPrefix calculates context prefix from the context.
-func GetContextPrefix(stack string, context schema.Context, stackNamePattern string, stackFile string) (string, error) {
-	if len(stackNamePattern) == 0 {
-		return "", errUtils.ErrMissingStackNameTemplateAndPattern
-	}
-
-	contextPrefix := ""
-	stackNamePatternParts := strings.Split(stackNamePattern, "-")
-
-	for _, part := range stackNamePatternParts {
-		if part == "{namespace}" {
-			if len(context.Namespace) == 0 {
-				return "", fmt.Errorf("%w: the stack name pattern '%s' specifies 'namespace', but the stack '%s' does not have a namespace defined in the stack file '%s'",
-					errUtils.ErrStackNamePatternPartMissing, stackNamePattern, stack, stackFile)
-			}
-			if len(contextPrefix) == 0 {
-				contextPrefix = context.Namespace
-			} else {
-				contextPrefix = contextPrefix + "-" + context.Namespace
-			}
-		} else if part == "{tenant}" {
-			if len(context.Tenant) == 0 {
-				return "", fmt.Errorf("%w: the stack name pattern '%s' specifies 'tenant', but the stack '%s' does not have a tenant defined in the stack file '%s'",
-					errUtils.ErrStackNamePatternPartMissing, stackNamePattern, stack, stackFile)
-			}
-			if len(contextPrefix) == 0 {
-				contextPrefix = context.Tenant
-			} else {
-				contextPrefix = contextPrefix + "-" + context.Tenant
-			}
-		} else if part == "{environment}" {
-			if len(context.Environment) == 0 {
-				return "", fmt.Errorf("%w: the stack name pattern '%s' specifies 'environment', but the stack '%s' does not have an environment defined in the stack file '%s'",
-					errUtils.ErrStackNamePatternPartMissing, stackNamePattern, stack, stackFile)
-			}
-			if len(contextPrefix) == 0 {
-				contextPrefix = context.Environment
-			} else {
-				contextPrefix = contextPrefix + "-" + context.Environment
-			}
-		} else if part == "{stage}" {
-			if len(context.Stage) == 0 {
-				return "", fmt.Errorf("%w: the stack name pattern '%s' specifies 'stage', but the stack '%s' does not have a stage defined in the stack file '%s'",
-					errUtils.ErrStackNamePatternPartMissing, stackNamePattern, stack, stackFile)
-			}
-			if len(contextPrefix) == 0 {
-				contextPrefix = context.Stage
-			} else {
-				contextPrefix = contextPrefix + "-" + context.Stage
-			}
-		}
-	}
-
-	return contextPrefix, nil
-}
-
-// ReplaceContextTokens replaces context tokens in the provided pattern and returns a string with all the tokens replaced.
-func ReplaceContextTokens(context schema.Context, pattern string) string {
-	r := strings.NewReplacer(
-		"{base-component}", context.BaseComponent,
-		"{component}", context.Component,
-		"{component-path}", context.ComponentPath,
-		"{namespace}", context.Namespace,
-		"{environment}", context.Environment,
-		"{region}", context.Region,
-		"{tenant}", context.Tenant,
-		"{stage}", context.Stage,
-		"{workspace}", context.Workspace,
-		"{terraform_workspace}", context.TerraformWorkspace,
-		"{attributes}", strings.Join(u.SliceOfInterfacesToSliceOfStrings(context.Attributes), "-"),
-	)
-	return r.Replace(pattern)
-}
-
-// GetStackNameFromContextAndStackNamePattern calculates stack name from the provided context using the provided stack name pattern.
-func GetStackNameFromContextAndStackNamePattern(
-	namespace string,
-	tenant string,
-	environment string,
-	stage string,
-	stackNamePattern string,
-) (string, error) {
-	if len(stackNamePattern) == 0 {
-		return "", errUtils.ErrMissingStackNameTemplateAndPattern
-	}
-
-	var stack string
-	stackNamePatternParts := strings.Split(stackNamePattern, "-")
-
-	for _, part := range stackNamePatternParts {
-		if part == "{namespace}" {
-			if len(namespace) == 0 {
-				return "", fmt.Errorf("stack name pattern '%s' includes '{namespace}', but namespace is not provided", stackNamePattern)
-			}
-			if len(stack) == 0 {
-				stack = namespace
-			} else {
-				stack = fmt.Sprintf("%s-%s", stack, namespace)
-			}
-		} else if part == "{tenant}" {
-			if len(tenant) == 0 {
-				return "", fmt.Errorf("stack name pattern '%s' includes '{tenant}', but tenant is not provided", stackNamePattern)
-			}
-			if len(stack) == 0 {
-				stack = tenant
-			} else {
-				stack = fmt.Sprintf("%s-%s", stack, tenant)
-			}
-		} else if part == "{environment}" {
-			if len(environment) == 0 {
-				return "", fmt.Errorf("stack name pattern '%s' includes '{environment}', but environment is not provided", stackNamePattern)
-			}
-			if len(stack) == 0 {
-				stack = environment
-			} else {
-				stack = fmt.Sprintf("%s-%s", stack, environment)
-			}
-		} else if part == "{stage}" {
-			if len(stage) == 0 {
-				return "", fmt.Errorf("stack name pattern '%s' includes '{stage}', but stage is not provided", stackNamePattern)
-			}
-			if len(stack) == 0 {
-				stack = stage
-			} else {
-				stack = fmt.Sprintf("%s-%s", stack, stage)
-			}
-		}
-	}
-
-	return stack, nil
-}
-
-// getStackFilePatterns returns a slice of possible file patterns for a given base path.
-func getStackFilePatterns(basePath string, includeTemplates bool) []string {
-	patterns := []string{
-		basePath + u.YamlFileExtension,
-		basePath + u.YmlFileExtension,
-	}
-
-	if includeTemplates {
-		patterns = append(
-			patterns,
-			basePath+u.YamlTemplateExtension,
-			basePath+u.YmlTemplateExtension,
-		)
-	}
-
-	return patterns
-}
-
-// matchesStackFilePattern checks if a file path matches any of the valid stack file patterns.
-func matchesStackFilePattern(filePath, stackName string) bool {
-	defer perf.Track(nil, "config.matchesStackFilePattern")()
-
-	// Always include template files for normal operations (imports, etc.)
-	patterns := getStackFilePatterns(stackName, true)
-	for _, pattern := range patterns {
-		if strings.HasSuffix(filePath, pattern) {
-			return true
-		}
-	}
-	return false
-}
-
-func getConfigFilePatterns(path string, forGlobMatch bool) []string {
-	defer perf.Track(nil, "config.getConfigFilePatterns")()
-
-	if path == "" {
-		return []string{}
-	}
-	ext := filepath.Ext(path)
-	if ext != "" {
-		return []string{path}
-	}
-
-	// include template files for normal operations
-	patterns := getStackFilePatterns(path, true)
-	if !forGlobMatch {
-		// For direct file search, include the exact path without extension
-		patterns = append([]string{path}, patterns...)
-	}
-
-	return patterns
-}
-
-func SearchConfigFile(configPath string, atmosConfig schema.AtmosConfiguration) (string, error) {
-	// If path already has an extension, verify it exists
-	if ext := filepath.Ext(configPath); ext != "" {
-		if _, err := os.Stat(configPath); err == nil {
-			return configPath, nil
-		}
-		return "", fmt.Errorf("specified config file not found: %s", configPath)
-	}
-
-	dir := filepath.Dir(configPath)
-	base := filepath.Base(configPath)
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", fmt.Errorf("error reading directory %s: %v", dir, err)
-	}
-
-	// Create a map of existing files for quick lookup
-	fileMap := make(map[string]bool)
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			fileMap[entry.Name()] = true
-		}
-	}
-
-	// Try all patterns in order
-	patterns := getConfigFilePatterns(base, false)
-	for _, pattern := range patterns {
-		if fileMap[pattern] {
-			return filepath.Join(dir, pattern), nil
-		}
-	}
-
-	return "", fmt.Errorf("failed to find a match for the import '%s' ('%s' + '%s')", configPath, dir, base)
 }

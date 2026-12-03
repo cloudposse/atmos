@@ -10,10 +10,12 @@ import Terminal from '@site/src/components/Terminal'
 import ActionCard from '@site/src/components/ActionCard'
 import PrimaryCTA from '@site/src/components/PrimaryCTA'
 
-Add `--ai` to any Atmos command and get instant AI-powered analysis of the output. Successful plans get
+Add [`--ai`](/cli/global-flags#ai-powered-analysis-examples) to any Atmos command and get instant AI-powered analysis of the output. Successful plans get
 summarized, errors get explained with step-by-step fixes — zero workflow changes required.
 
 <!--truncate-->
+
+import TryExample from '@site/src/components/TryExample';
 
 ## How It Works
 
@@ -86,7 +88,7 @@ $ atmos terraform plan vpc -s ue1-pro --ai
 
 ## Domain-Specific Analysis with `--skill`
 
-Pair `--ai` with `--skill` for domain-specific expertise. Combine multiple skills with commas or repeated flags:
+Pair `--ai` with [`--skill`](/cli/global-flags#core-global-flags) for domain-specific expertise. Combine multiple skills with commas or repeated flags:
 
 ```bash
 # Terraform expertise for plan analysis
@@ -130,6 +132,18 @@ atmos list components --ai
       <PrimaryCTA to="/examples/ai">Browse Example</PrimaryCTA>
     </div>
 </ActionCard>
+
+## Try it out
+
+<TryExample example="ai">
+
+Configure an AI provider and its credentials as described in the README, then ask about the sample infrastructure.
+
+```shell
+atmos ai ask "What stacks and components do we have?"
+```
+
+</TryExample>
 
 ## Learn More
 

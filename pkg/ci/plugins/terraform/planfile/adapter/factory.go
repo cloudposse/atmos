@@ -14,8 +14,11 @@ import (
 
 // StoreDecorator mutates store options before the backend is constructed. It lets
 // callers attach caller-specific data (e.g. the active auth identity) without the
-// resolver needing to know about it.
-type StoreDecorator func(*planfile.StoreOptions)
+// resolver needing to know about it. The candidate's source is passed so a decorator
+// can treat configured and detected stores differently. Returning an error rejects the candidate: it is
+// skipped exactly like a backend that fails to initialize, so callers can apply
+// environment checks (such as credential availability) before construction.
+type StoreDecorator func(source planfile.StoreSource, opts *planfile.StoreOptions) error
 
 // newBackend is the backend constructor, indirected so tests can substitute a
 // factory without registering real cloud backends.
@@ -53,11 +56,7 @@ func NewStoreFromCandidates(candidates []planfile.StoreCandidate, decorate Store
 		opts := candidate.Options
 		// Clone the map so a decorator cannot mutate the caller-owned candidate.
 		opts.Options = maps.Clone(candidate.Options.Options)
-		if decorate != nil {
-			decorate(&opts)
-		}
-
-		backend, err := newBackend(opts)
+		backend, err := constructCandidate(candidate.Source, opts, decorate)
 		if err != nil {
 			if candidate.IsConfigured() {
 				skippedConfigured = true
@@ -69,11 +68,34 @@ func NewStoreFromCandidates(candidates []planfile.StoreCandidate, decorate Store
 
 		logSelectedCandidate(&candidate, skippedConfigured)
 
-		candidate.Options = opts
-		return NewStore(backend), candidate, nil
+		candidate.Options = backend.options
+		return NewStore(backend.store), candidate, nil
 	}
 
 	return nil, planfile.StoreCandidate{}, fmt.Errorf("%w: %w", errUtils.ErrPlanfileStoreUnavailable, errors.Join(failures...))
+}
+
+// constructedCandidate pairs a backend with the (decorated) options it was built from.
+type constructedCandidate struct {
+	store   artifact.Store
+	options planfile.StoreOptions
+}
+
+// constructCandidate applies the decorator and constructs the backend. A decorator
+// error is returned as-is so the caller treats it like an initialization failure.
+func constructCandidate(source planfile.StoreSource, opts planfile.StoreOptions, decorate StoreDecorator) (constructedCandidate, error) {
+	if decorate != nil {
+		if err := decorate(source, &opts); err != nil {
+			return constructedCandidate{}, err
+		}
+	}
+
+	backend, err := newBackend(opts)
+	if err != nil {
+		return constructedCandidate{}, err
+	}
+
+	return constructedCandidate{store: backend, options: opts}, nil
 }
 
 // logSkippedCandidate reports a candidate that could not be initialized.

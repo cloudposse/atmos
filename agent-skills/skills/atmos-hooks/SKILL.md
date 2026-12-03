@@ -1,6 +1,6 @@
 ---
 name: atmos-hooks
-description: "Atmos hooks: lifecycle events, hook kinds, command/store/git/security hooks, step/steps hooks, when: conditions, scoping and overrides, toolchain integration, --skip-hooks, and Atmos Pro/local output"
+description: "Atmos hooks: lifecycle events, hook kinds, command/store/git/security hooks, step/steps hooks, when: conditions, scoping and overrides, toolchain integration, --skip-hooks, docs generate hooks, and Atmos Pro/local output"
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -10,7 +10,8 @@ metadata:
 # Atmos Hooks
 
 Use this skill for lifecycle hooks that run before or after component operations,
-or for generation hooks declared in a scaffold template.
+for generation hooks declared in a scaffold template, or for repo-level hooks declared under
+`docs.generate` in `atmos.yaml`.
 
 Hooks can run scanners, policy checks, store writes, Git actions, custom commands, or other
 toolchain-aware automation around Terraform, Helm, Kubernetes, and other component commands.
@@ -21,8 +22,10 @@ toolchain-aware automation around Terraform, Helm, Kubernetes, and other compone
 |---|---|
 | Store output hooks | [atmos-stores](../atmos-stores/SKILL.md) |
 | Shared step fields and `kind: step` payloads | [atmos-steps](../atmos-steps/SKILL.md) |
+| Post-deployment smoke tests and integration checks | [atmos-tests](../atmos-tests/SKILL.md) |
 | Git hooks and GitOps repositories | [atmos-git](../atmos-git/SKILL.md) |
 | Tool installation for hook commands | [atmos-toolchain](../atmos-toolchain/SKILL.md) |
+| TFLint hooks, standalone linting, and rule configuration | [atmos-lint](../atmos-lint/SKILL.md) |
 | CI summaries and Atmos Pro upload | [atmos-ci](../atmos-ci/SKILL.md) and [atmos-pro](../atmos-pro/SKILL.md) |
 
 ## Hook Shape
@@ -75,6 +78,9 @@ Scaffold templates use the separate `before.scaffold.generate` and
 `after.scaffold.generate` events. They reuse the condition vocabulary but can run only
 `kind: step` and `kind: steps`; do not configure stack-only kinds in `spec.hooks`.
 
+Documentation generation uses `before.docs.generate` and `after.docs.generate`; see
+[Repo-Level Hooks: docs generate](#repo-level-hooks-docs-generate).
+
 Multi-component DAG runs (e.g. `--affected`, `--query`, or workflows that fan out across several
 components) also fire aggregate events once for the whole run, in addition to the per-component
 events fired for each individual component: `after.terraform.plan.aggregate`,
@@ -102,7 +108,23 @@ See [atmos-workflows](../atmos-workflows/SKILL.md#conditional-execution-with-whe
 
 ## Hook Kinds
 
-Stack lifecycle hooks support `command`, `store`, `git`, `infracost`, `trivy`, `checkov`,
+For embedded Starlark script hooks, also read [atmos-starlark](../atmos-starlark/SKILL.md).
+Starlark script steps work in `kind: step`, `kind: steps`, and `type: test` hooks.
+`ctx.component` exposes the current component's read-only vars, settings, metadata,
+and effective working directory. Use settings to control reusable hook behavior.
+`ctx.hook` exposes name/event; `ctx.operation` exposes the parent command and outcome.
+Call `components.get(name, stack, type)` with an explicit stack to read another component.
+A hook `script: !include scripts/x.star` resolves its `load()` calls next to the included file:
+Atmos records that file in a `script_source` key beside the `script`, which `describe component`
+shows, with a `script_source_sha256` fingerprint. Treat both as Atmos-owned provenance and do not
+write them by hand. A child stack that overrides only `script` (for example with an inline body)
+keeps the inherited keys in `describe` output, but Atmos ignores them because the fingerprint no
+longer matches.
+Before-hook results and uncaptured parent streams are `None`. Processes launched
+inside a hook return their own results. `atmos.run`, `atmos.terraform`, and `atmos.helm`
+invoke normal command lifecycles, so avoid re-entering the same hook recursively.
+
+Stack lifecycle hooks support `command`, `store`, `git`, `tflint`, `infracost`, `trivy`, `checkov`,
 `kics`, and the step bridge. The legacy `ci.*` hook kinds still parse but are deprecated no-ops;
 use the current CI provider bindings instead. Use a named kind when Atmos has one; use `command`
 for a project-specific binary. The legacy `command:` discriminator and hyphenated events remain
@@ -123,7 +145,8 @@ recordings use, instead of one of the named kinds above:
   configure it with `with:`, exactly like a workflow step.
 - `kind: steps` runs an ordered list of registered step types, provided as a YAML list under `with:`.
 
-Both run strictly in order -- there is no concurrent execution within a step-backed hook.
+Hook step lists run in order. A `type: test` group can contain `parallel` or
+`matrix` checks; see [atmos-tests](../atmos-tests/SKILL.md).
 
 The hook envelope owns `events`, `when`, `env`, `retry`, and `on_failure`; `with:` is
 decoded and validated as the step's own configuration. `kind: step` supplies the one
@@ -158,14 +181,95 @@ Use `kind: step`/`kind: steps` when you need a registered step type (`container`
 kinds (`trivy`, `checkov`, `kics`, `infracost`) when Atmos already ships a purpose-built scanner
 integration for the job.
 
+### Working directory in `kind: step`/`kind: steps`
+
+A step's relative paths (`source`, `destination`, `path`, `files`, `context`, and other
+step-specific fields) resolve against `with: { working_directory: ... }` when set, or the
+component's own working directory when unset. Workflow-level and custom-command directories
+resolve against the configured `base_path`. A relative custom-command step override resolves
+against the command's resolved directory; when the command directory is unset, it resolves
+against the invocation directory. Relative workflow shell-step overrides resolve against `base_path`.
+An extended step's own `working_directory` can instead resolve against the invocation directory;
+when it inherits a workflow directory, it receives that resolved directory.
+
+An explicit `working_directory:` value resolves differently depending on its shape:
+
+| Value | Resolves against |
+|---|---|
+| Not set | The component's working directory (a provisioned/vendored working copy when one exists, otherwise the in-repo source directory) |
+| `.`, `..`, `./foo`, `../foo` | The directory Atmos was run from |
+| `foo`, `foo/bar` | The component's working directory + `foo` (or `foo/bar`) |
+| `/absolute/path` | Used as-is |
+
+A plain relative value (`foo`) behaves like the unset default -- component-relative. A `./`- or
+`../`-prefixed value is an explicit signal to anchor to the directory Atmos was run from instead.
+
+Scaffold hooks (`before.scaffold.generate`/`after.scaffold.generate`) follow the same shape, but
+anchor to the scaffold's target/output directory (`atmos scaffold generate <template> <target>`'s
+`target`) instead of a component's working directory -- there is no component in a scaffold run.
+An unset or bare-relative `working_directory:` defaults to/anchors under `target`; the target
+directory is also exposed to hook templates as `{{ .TargetPath }}`. Use `working_directory: "."`
+to opt back into running the hook in the directory Atmos was launched from. This default excludes
+`type: atmos` steps: a nested `atmos` invocation must keep resolving its own atmos.yaml/stacks
+against the directory Atmos was launched from, so it keeps the ambient cwd unless
+`working_directory:` is set explicitly.
+
+## Repo-Level Hooks: docs generate
+
+`atmos docs generate <type>` has no stack or component, so its hooks are declared in `atmos.yaml`
+as a **map** of named hooks (not a list) under `docs.generate.<type>.hooks`. They use the same
+kinds and fields as component hooks (`kind: command`/`step`/`steps`, `type`, `events`, `when`,
+`on_failure`, `retry`, `with`, `env`). Hooks belong to one generator: hooks under `readme` do not
+run for another type.
+
+```yaml
+docs:
+  generate:
+    readme:
+      input: ["./README.yaml"]
+      template: "./README.md.gotmpl"
+      output: "./README.md"
+      hooks:
+        publish-wiki:
+          kind: step
+          type: http
+          events: [after.docs.generate]
+          when: success
+          on_failure: fail
+          with:
+            url: "https://wiki.example.com/rest/api/content/123456"
+            method: PUT
+            headers:
+              Authorization: "Bearer {{ .env.WIKI_TOKEN }}"
+            expect:
+              status: [200]
+```
+
+- Publishing to a wiki or portal is a generic `http` step, or a `kind: command` hook that reads
+  `ATMOS_DOCS_OUTPUT_PATH`. Atmos has no wiki-specific integration.
+- `events:` omitted means the hook fires on both events. Hooks run in name order, in the process working directory where `atmos docs generate` starts (or the `--chdir` target), not `base-dir`.
+- A `before.docs.generate` hook with `on_failure: fail`, or a policy denial, aborts before any file
+  is written. With the default `on_failure: warn`, or with `ignore`, generation continues, so set
+  `on_failure: fail` on any hook that must block generation. `after.docs.generate` hooks run on
+  success and on failure, filtered by `when:` (default is success only; use `failure` or `always`
+  to react to failures). A failing after-hook fails the command only with `on_failure: fail`.
+- Hook context: env vars `ATMOS_DOCS_TYPE`, `ATMOS_DOCS_OUTPUT_PATH`, `ATMOS_DOCS_BASE_DIR`, and
+  template values `{{ .docs.type }}`, `{{ .docs.output_path }}`, `{{ .docs.base_dir }}`. There is
+  no infrastructure component or stack: the stack is empty, and `ATMOS_COMPONENT` holds the
+  generator name (for example `readme`).
+- `atmos docs generate --skip-hooks` skips all hooks, `--skip-hooks=name1,name2` skips named
+  hooks, and `ATMOS_SKIP_HOOKS` is honored.
+- Governing policies with `on: operation` and `action: hooks` also apply; see
+  [atmos-policy](../atmos-policy/SKILL.md).
+
 ## Operational Guidance
 
 - Use hooks for repeatable lifecycle behavior, not one-off local scripts.
 - Scope hooks as narrowly as possible: component hooks for component-specific behavior, shared
   mixins/defaults for organization-wide checks.
 - Use `--skip-hooks` to bypass all hooks for a diagnostic run, or `--skip-hooks=name1,name2` to skip
-  specific hooks by name. This flag is registered on the `terraform` command only today; there is no
-  helmfile or packer equivalent yet.
+  specific hooks by name. This flag is registered on the `terraform` and `docs generate` commands
+  today; there is no helmfile or packer equivalent yet. `ATMOS_SKIP_HOOKS` sets it from the environment.
 - Treat hook output as part of CI evidence. When Atmos Pro is connected and the hook kind supports
   upload, prefer structured upload; otherwise rely on local/CI summaries.
 - Keep destructive hooks opt-in and visible in stack config.

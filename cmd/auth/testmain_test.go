@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cloudposse/atmos/pkg/auth/credentials/credtest"
 	"github.com/cloudposse/atmos/pkg/data"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -13,6 +14,11 @@ import (
 // package so tests that exercise printWhoamiJSON, printWhoamiHuman, list
 // renderers, etc. don't panic with "data.InitWriter() must be called".
 func TestMain(m *testing.M) {
+	// Act as the child process of `auth exec` tests (see exec_child_process_test.go).
+	if os.Getenv(authExecChildEnv) == "1" {
+		os.Exit(runAuthExecChild())
+	}
+
 	ioCtx, err := iolib.NewContext()
 	if err != nil {
 		// Tests cannot run without an IO context; fail loud.
@@ -21,5 +27,6 @@ func TestMain(m *testing.M) {
 	data.InitWriter(ioCtx)
 	ui.InitFormatter(ioCtx)
 
-	os.Exit(m.Run())
+	// Never touch the real OS keychain: default the credential store to an in-memory keyring.
+	os.Exit(credtest.IsolateKeyringMain(m))
 }

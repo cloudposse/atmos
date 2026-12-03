@@ -19,10 +19,8 @@ func TestTerraformPlanCI(t *testing.T) {
 	// Skip if terraform is not installed.
 	RequireTerraform(t)
 
-	// Build the atmos binary.
-	runner := testhelpers.NewAtmosRunner("")
-	require.NoError(t, runner.Build(), "Failed to build atmos binary")
-	t.Cleanup(runner.Cleanup)
+	// Reuse the shared atmos binary; a per-test runner cleanup would delete it for other tests.
+	runner := sharedAtmosRunner(t)
 
 	// Resolve the fixture directory.
 	repoRoot, err := testhelpers.FindRepoRoot()
@@ -54,19 +52,18 @@ func TestTerraformPlanCI(t *testing.T) {
 // `atmos terraform plan mycomponent -s prod --ci` uploads the planfile
 // to the local store, and `atmos terraform planfile list` shows the record.
 func TestTerraformPlanCIUploadAndPlanfileList(t *testing.T) {
-	// Unset GITHUB_ACTIONS so the CI hooks do not select the GitHub Actions
-	// provider and try to create check runs against the GitHub API. The planfile
-	// store is chosen by config (the native-ci fixture defaults to the local
-	// store), not by this variable.
-	os.Unsetenv("GITHUB_ACTIONS")
+	// A runner token must not redirect this local upload/list workflow to GitHub.
+	// GitHub uploads need runtime credentials, which this fixture does not provide.
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("GITHUB_TOKEN", "test-token-for-ci")
+	t.Setenv("ACTIONS_RUNTIME_TOKEN", "")
+	t.Setenv("ACTIONS_RESULTS_URL", "")
 
 	// Skip if terraform is not installed.
 	RequireTerraform(t)
 
-	// Build the atmos binary.
-	runner := testhelpers.NewAtmosRunner("")
-	require.NoError(t, runner.Build(), "Failed to build atmos binary")
-	t.Cleanup(runner.Cleanup)
+	// Reuse the shared atmos binary; a per-test runner cleanup would delete it for other tests.
+	runner := sharedAtmosRunner(t)
 
 	// Resolve the fixture directory.
 	repoRoot, err := testhelpers.FindRepoRoot()

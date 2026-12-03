@@ -70,6 +70,67 @@ func TestTemplateRendering(t *testing.T) {
 			},
 		},
 		{
+			name:         "import-only plan shows changes",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component: "bucket",
+					Stack:     "dev",
+					Command:   "plan",
+					Result:    &plugin.OutputResult{HasChanges: true},
+				},
+				ImportedResources: []string{"aws_s3_bucket.b"},
+				ChangedResult:     "1 resource to import",
+			},
+			wantContains: []string{
+				"Resource Changes Found",
+				"PLAN-IMPORT-success",
+				"1 resource to import</summary>",
+				"<= aws_s3_bucket.b",
+			},
+			wantNotContains: []string{"No Changes", "NO_CHANGE", "0 to add"},
+		},
+		{
+			name:         "import-only summary without addresses shows changes",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component: "bucket",
+					Stack:     "dev",
+					Command:   "plan",
+					Result:    &plugin.OutputResult{HasChanges: true},
+				},
+				Resources:     plugin.ResourceCounts{Import: 3},
+				ChangedResult: "3 resources to import",
+			},
+			wantContains: []string{
+				"Resource Changes Found",
+				"PLAN-IMPORT-success",
+				"#result-dev-bucket",
+			},
+			wantNotContains: []string{"No Changes", "NO_CHANGE", "### <a id=\"import-"},
+		},
+		{
+			name:         "move-only plan shows changes",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component: "bucket",
+					Stack:     "dev",
+					Command:   "plan",
+					Result:    &plugin.OutputResult{HasChanges: true},
+				},
+				MovedResources: []plugin.MovedResource{{From: "aws_s3_bucket.a", To: "aws_s3_bucket.b"}},
+				ChangedResult:  "1 resource to move",
+			},
+			wantContains: []string{
+				"Resource Changes Found",
+				"PLAN-MOVE-informational",
+				"1 resource to move</summary>",
+			},
+			wantNotContains: []string{"No Changes", "NO_CHANGE", "0 to add"},
+		},
+		{
 			name:         "plan with destroys shows warning",
 			templateName: "plan",
 			context: &TerraformTemplateContext{
@@ -415,6 +476,176 @@ func TestTemplateRendering(t *testing.T) {
 				"- aws_instance.deleted",
 			},
 		},
+		{
+			name:         "plan with metrics shows resource usage line",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "plan",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+				Metrics: &TerraformMetricsSummary{
+					WallTime:   "45.2s",
+					CPUUser:    "12.3s",
+					CPUSys:     "4.1s",
+					PeakMemory: "512.0 MB",
+				},
+			},
+			wantContains: []string{
+				"Resource usage",
+				"**45.2s** wall",
+				"12.3s user",
+				"4.1s sys CPU",
+				"**512.0 MB** peak memory (largest process)",
+			},
+		},
+		{
+			name:         "plan with metrics but no peak memory omits that segment",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "plan",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+				Metrics: &TerraformMetricsSummary{
+					WallTime: "45.2s",
+					CPUUser:  "12.3s",
+					CPUSys:   "4.1s",
+				},
+			},
+			wantContains: []string{
+				"Resource usage",
+				"**45.2s** wall",
+			},
+			wantNotContains: []string{
+				"peak memory",
+			},
+		},
+		{
+			name:         "plan without metrics omits resource usage line",
+			templateName: "plan",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "plan",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+			},
+			wantNotContains: []string{
+				"Resource usage",
+			},
+		},
+		{
+			name:         "apply with metrics shows resource usage line",
+			templateName: "apply",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "apply",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+				Metrics: &TerraformMetricsSummary{
+					WallTime:   "45.2s",
+					CPUUser:    "12.3s",
+					CPUSys:     "4.1s",
+					PeakMemory: "512.0 MB",
+				},
+			},
+			wantContains: []string{
+				"Resource usage",
+				"**45.2s** wall",
+				"12.3s user",
+				"4.1s sys CPU",
+				"**512.0 MB** peak memory (largest process)",
+			},
+		},
+		{
+			name:         "apply with metrics but no peak memory omits that segment",
+			templateName: "apply",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "apply",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+				Metrics: &TerraformMetricsSummary{
+					WallTime: "45.2s",
+					CPUUser:  "12.3s",
+					CPUSys:   "4.1s",
+				},
+			},
+			wantContains: []string{
+				"Resource usage",
+				"**45.2s** wall",
+			},
+			wantNotContains: []string{
+				"peak memory",
+			},
+		},
+		{
+			name:         "apply without metrics omits resource usage line",
+			templateName: "apply",
+			context: &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Component:     "vpc",
+					ComponentType: "terraform",
+					Stack:         "dev-us-east-1",
+					Command:       "apply",
+					Result: &plugin.OutputResult{
+						ExitCode:   0,
+						HasChanges: true,
+						HasErrors:  false,
+					},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+			},
+			wantNotContains: []string{
+				"Resource usage",
+			},
+		},
 	}
 
 	fs := defaultTemplates
@@ -571,6 +802,19 @@ func TestTerraformTemplateContextHelpers(t *testing.T) {
 		result := blockquoteWarnings(input)
 		assert.Equal(t, "> Warning: Something\n>\n> Details here\n> More details", result[0])
 		assert.Equal(t, "> Warning: Another", result[1])
+	})
+
+	t.Run("HasStateChanges", func(t *testing.T) {
+		assert.False(t, (&TerraformTemplateContext{}).HasStateChanges())
+		assert.True(t, (&TerraformTemplateContext{ImportedResources: []string{"a.b"}}).HasStateChanges())
+		assert.True(t, (&TerraformTemplateContext{MovedResources: []plugin.MovedResource{{From: "a.b", To: "a.c"}}}).HasStateChanges())
+		assert.True(t, (&TerraformTemplateContext{Resources: plugin.ResourceCounts{Import: 2}}).HasStateChanges())
+	})
+
+	t.Run("ImportCount", func(t *testing.T) {
+		assert.Equal(t, 0, (&TerraformTemplateContext{}).ImportCount())
+		assert.Equal(t, 2, (&TerraformTemplateContext{Resources: plugin.ResourceCounts{Import: 2}}).ImportCount())
+		assert.Equal(t, 1, (&TerraformTemplateContext{ImportedResources: []string{"a.b"}}).ImportCount())
 	})
 
 	t.Run("TotalChanges", func(t *testing.T) {
@@ -830,6 +1074,50 @@ func TestTemplateGolden(t *testing.T) {
 
 			// Compare.
 			assert.Equal(t, string(expected), rendered, "Output does not match golden file. Run with -regenerate-golden to update.")
+		})
+	}
+}
+
+// TestPlanTemplateRunLink verifies the plan template links the CI run only when a run URL exists.
+func TestPlanTemplateRunLink(t *testing.T) {
+	const runURL = "https://github.com/owner/repo/actions/runs/123"
+	tests := []struct {
+		name     string
+		ci       *provider.Context
+		wantLink string
+	}{
+		{name: "run URL present", ci: &provider.Context{RunURL: runURL}, wantLink: "[View full run](" + runURL + ")"},
+		{name: "run URL empty", ci: &provider.Context{}},
+		{name: "nil CI context", ci: nil},
+	}
+
+	content, err := defaultTemplates.ReadFile("templates/plan.md")
+	require.NoError(t, err)
+	tmpl, err := template.New("plan").Parse(string(content))
+	require.NoError(t, err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &TerraformTemplateContext{
+				TemplateContext: &plugin.TemplateContext{
+					Stack:     "dev",
+					Component: "vpc",
+					Command:   "plan",
+					CI:        tt.ci,
+					Result:    &plugin.OutputResult{HasChanges: true},
+				},
+				Resources:        plugin.ResourceCounts{Create: 1},
+				CreatedResources: []string{"aws_vpc.main"},
+			}
+			var buf strings.Builder
+			require.NoError(t, tmpl.Execute(&buf, ctx))
+			rendered := buf.String()
+			if tt.wantLink == "" {
+				assert.NotContains(t, rendered, "View full run")
+				return
+			}
+			assert.Contains(t, rendered, tt.wantLink)
+			assert.True(t, strings.HasSuffix(strings.TrimSpace(rendered), "job summary, and logs."), "link is the footer")
 		})
 	}
 }

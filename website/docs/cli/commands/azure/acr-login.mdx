@@ -1,0 +1,265 @@
+---
+title: atmos azure acr login
+sidebar_label: acr login
+sidebar_class_name: command
+sidebar_position: 1
+id: acr-login
+description: Login to Azure Container Registry using Atmos integrations or explicit registry login server URLs.
+---
+import CastPlayer from '@site/src/components/CastPlayer'
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+Login to Azure Container Registry (ACR) using a named integration, an identity's linked integrations, or explicit registry login server URLs. This command writes Docker credentials to the standard Docker config location.
+</Intro>
+
+<CastPlayer title="atmos azure acr login --help" src="/casts/screengrabs/atmos-azure-acr-login--help.cast" static chrome />
+
+## Usage
+
+```shell
+atmos azure acr login [integration] [flags]
+```
+
+## Examples
+
+```shell
+# Login using a named integration
+atmos azure acr login dev/acr
+
+# Login using an identity's linked integrations
+atmos azure acr login --identity azure-dev
+
+# Pick an identity interactively (requires a TTY)
+atmos azure acr login --identity
+
+# Login with explicit registry login server (uses ambient Azure credentials)
+atmos azure acr login --registry myregistry.azurecr.io
+
+# Login to multiple explicit registries
+atmos azure acr login \
+  --registry myregistry.azurecr.io \
+  --registry otherregistry.azurecr.io
+
+# Login to an Azure Government registry (uses an ambient US Government token)
+atmos azure acr login --registry myregistry.azurecr.us
+```
+
+## Arguments
+
+<dl>
+  <dt>`integration`</dt>
+  <dd>
+    Name of the integration to use for ACR login. The integration must be configured in `auth.integrations` with `kind: azure/acr`. When provided, Atmos authenticates the integration's linked identity and logs into the configured registry.
+  </dd>
+</dl>
+
+## Flags
+
+<dl>
+  <dt>`--identity` <em>(alias `-i`)</em></dt>
+  <dd>
+    Identity name whose linked integrations should be executed. All `azure/acr` integrations that reference this identity will be triggered. This authenticates the identity first, then executes all its linked integrations.
+
+    Passing `--identity` **without a value** opens an interactive picker to choose an identity (the same selector used by `atmos auth login`). This requires an interactive terminal (TTY); in CI or other non-interactive contexts it errors instead of prompting, so pass an explicit name there (`--identity <name>`).
+  </dd>
+
+  <dt>`--registry` <em>(alias `-r`)</em></dt>
+  <dd>
+    Explicit ACR registry login server URL(s) for ad-hoc login. This mode uses ambient Azure credentials (the Azure SDK default credential chain: environment variables, managed identity, workload identity, Azure CLI), not Atmos identities. Can be specified multiple times for multiple registries.
+
+    Format: `{name}.azurecr.io` (Azure Commercial), `{name}.azurecr.us` (Azure Government) or `{name}.azurecr.cn` (Azure China). The suffix selects the cloud whose ambient token is requested. See [Sovereign Clouds](#sovereign-clouds).
+  </dd>
+</dl>
+
+## Configuration
+
+ACR integrations are configured in `atmos.yaml` under `auth.integrations`:
+
+```yaml
+auth:
+  providers:
+    azure-device-code:
+      kind: azure/device-code
+      spec:
+        tenant_id: 00000000-0000-0000-0000-000000000000
+
+  identities:
+    azure-dev:
+      kind: azure/subscription
+      via:
+        provider: azure-device-code
+      principal:
+        subscription_id: 11111111-1111-1111-1111-111111111111
+
+  # Integrations derive credentials from identities
+  integrations:
+    dev/acr:
+      kind: azure/acr
+      via:
+        identity: azure-dev           # Which identity provides Azure credentials
+      spec:
+        auto_provision: true          # Auto-trigger on identity login (default: true)
+        registry:
+          name: myregistry
+```
+
+### Integration Configuration Options
+
+| Field | Required | Default | Description |
+|-------|----------|---------|-------------|
+| `kind` | Yes | - | Must be `azure/acr` |
+| `via.identity` | Yes | - | Name of identity providing Azure credentials |
+| `spec.auto_provision` | No | `true` | Auto-trigger on identity login |
+| `spec.registry.name` | Yes | - | ACR registry name. The login server is `{name}.azurecr.io`, or `{name}.azurecr.us` / `{name}.azurecr.cn` when the identity's provider sets `cloud_environment` (see [Sovereign Clouds](#sovereign-clouds)) |
+| `spec.registry.tenant_id` | No | identity's tenant | Tenant ID (GUID) or verified domain of the Entra ID tenant the registry belongs to, when it differs from the identity's tenant. Atmos gets a token in that tenant for the token exchange (see [Registries in Another Tenant](#registries-in-another-tenant)) |
+
+## How It Works
+
+### Named Integration Mode
+
+When you specify an integration name:
+
+1. Atmos looks up the integration config from `auth.integrations`.
+2. Authenticates the linked identity (via `via.identity`).
+3. Exchanges the identity's AAD access token for an ACR refresh token via the registry's `/oauth2/exchange` endpoint (the same mechanism `az acr login` uses).
+4. Writes credentials to Docker config (`~/.docker/config.json`).
+
+### Identity Mode
+
+When you use `--identity`:
+
+1. Atmos finds all integrations that reference the specified identity.
+2. Authenticates the identity.
+3. Executes each linked integration.
+4. Each integration writes its credentials to Docker config.
+
+### Explicit Registry Mode
+
+When you use `--registry`:
+
+1. Atmos validates every registry and maps its suffix to an Azure cloud.
+2. Gets an ambient Azure token (the Azure SDK default credential chain) for each cloud's Azure Resource Manager scope, once per cloud.
+3. Exchanges that token for each registry's login server.
+4. Writes credentials to Docker config (`~/.docker/config.json`).
+
+## Sovereign Clouds
+
+ACR login servers carry the cloud in their DNS suffix:
+
+| Cloud | `cloud_environment` | ACR login server |
+|-------|---------------------|------------------|
+| Commercial | `public` (default) | `{name}.azurecr.io` |
+| US Government / GCC High | `usgovernment` | `{name}.azurecr.us` |
+| China (Mooncake) | `china` | `{name}.azurecr.cn` |
+
+A registry only accepts an Azure AD token issued by its own cloud, so Atmos keeps the two aligned:
+
+- **Integrations** build the login server from `spec.registry.name` and the `cloud_environment` of the identity's provider. With `cloud_environment: usgovernment`, `name: myregistry` logs in to `myregistry.azurecr.us`.
+- **`--registry`** reads the cloud from the login server suffix and requests the ambient token from that cloud's login endpoint, for that cloud's Azure Resource Manager scope. When the ambient credential is the Azure CLI, the CLI must be signed in to the same cloud (for example `az cloud set --name AzureUSGovernment` before `az login`).
+
+```yaml
+auth:
+  providers:
+    azure-gov:
+      kind: azure/device-code
+      spec:
+        tenant_id: 00000000-0000-0000-0000-000000000000
+        cloud_environment: usgovernment
+
+  identities:
+    azure-gov-dev:
+      kind: azure/subscription
+      via:
+        provider: azure-gov
+      principal:
+        subscription_id: 11111111-1111-1111-1111-111111111111
+
+  integrations:
+    gov/acr:
+      kind: azure/acr
+      via:
+        identity: azure-gov-dev
+      spec:
+        registry:
+          name: myregistry            # Logs in to myregistry.azurecr.us
+```
+
+Logging out of the identity removes the registry's Docker credentials for every cloud suffix, because logout runs without the provider's credentials.
+
+## Registries in Another Tenant
+
+A registry accepts only an Azure AD token issued by its own Entra ID tenant, and the token exchange sends that token together with the tenant that issued it (as `az acr login` does). When the registry lives in a different tenant than the identity's provider, for example when the signed-in user is a guest in the registry's tenant, set `spec.registry.tenant_id` to the registry's tenant:
+
+```yaml
+auth:
+  integrations:
+    partner/acr:
+      kind: azure/acr
+      via:
+        identity: azure-dev
+      spec:
+        registry:
+          name: partnerregistry
+          tenant_id: 22222222-2222-2222-2222-222222222222   # Or a verified domain, e.g. partner.onmicrosoft.com
+```
+
+With `tenant_id` set, Atmos:
+
+1. Validates the value when the integration is loaded. It must be a tenant ID (a GUID) or a domain name such as `partner.onmicrosoft.com`.
+2. Uses the identity's credentials unchanged when `tenant_id` is the identity's own tenant.
+3. Otherwise gets a new Azure Resource Manager token in that tenant from the identity's cached sign-in (the refresh token the provider stored at login), from the login endpoint of the provider's `cloud_environment`, and exchanges that token with the registry's tenant.
+
+Getting a token in another tenant without a new sign-in only works for identities whose provider is `azure/device-code` or `azure/interactive`, and only if the signed-in account is a member or guest of the registry's tenant. For `azure/cli` and `azure/oidc` providers, Atmos fails with an error instead of exchanging a token from the wrong tenant. In that case, use an identity whose provider `tenant_id` is the registry's tenant and leave `spec.registry.tenant_id` unset. If the registry's tenant requires its own sign-in (for example Conditional Access or MFA), the login also fails with a hint to configure a provider for that tenant.
+
+Explicit `--registry` mode has no tenant option. It always exchanges the ambient token with the tenant that issued it.
+
+## Credential Storage
+
+ACR credentials are written to `~/.docker/config.json` by default, the standard Docker config location. This means:
+
+- Docker commands work immediately after login without additional configuration
+- Credentials are merged with existing entries in your Docker config
+- Respects `DOCKER_CONFIG` environment variable if set
+- Works when `config.json` is mounted as a single file (a devcontainer bind mount or a Kubernetes `subPath`): Atmos replaces the file atomically when it can, and otherwise writes it in place
+- Works when the Docker config directory is read-only but `config.json` is writable, provided its lock file `config.json.lock` already exists there and is writable too. Atmos cannot create the lock file in a read-only directory, so the first login fails until it exists. The lock file stays after any successful login, so this only affects a directory that never held one
+
+When `atmos auth logout` cannot remove an ACR credential from `config.json`, the logout reports which credentials were left behind instead of reporting a complete logout.
+
+When `credHelpers` (or `credsStore`) in `config.json` routes the registry to a credential helper, the credentials are stored through that helper, because Docker ignores inline credentials for it. When the registry is routed to a helper that gets credentials itself and cannot store them, both an `azure/acr` integration and an explicit `--registry` login print a note that Docker uses that helper, and write nothing.
+
+## Auto-Provisioning
+
+When `auto_provision` is `true` (the default), ACR integrations are automatically triggered when you authenticate with their linked identity:
+
+```shell
+$ atmos auth login azure-dev
+Authenticating with identity: azure-dev
+Opening browser for device code authentication...
+Successfully authenticated as azure-dev
+✓ ACR login: myregistry.azurecr.io (expires in 2h59m)
+```
+
+To disable auto-provisioning for an integration, set `auto_provision: false`:
+
+```yaml
+integrations:
+  dev/acr:
+    kind: azure/acr
+    via:
+      identity: azure-dev
+    spec:
+      auto_provision: false  # Only triggered via explicit `atmos azure acr login` command
+      registry:
+        name: myregistry
+```
+
+## Notes
+
+- ACR refresh tokens are typically long-lived; the actual expiration time (decoded from the token) is displayed when login succeeds.
+- No explicit IAM/RBAC permission is required beyond `AcrPull`/`AcrPush` on the target registry (or a role granting those actions) for the identity's principal.
+
+## See Also
+
+- [Auth Login Command](/cli/commands/auth/login) - Authenticate with identities (triggers auto-provisioned integrations)
+- [Auth Configuration](/cli/configuration/auth) - Configure providers, identities, and integrations

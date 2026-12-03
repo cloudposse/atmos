@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/tests"
@@ -218,6 +220,25 @@ func TestExecutePacker_Version(t *testing.T) {
 	}
 }
 
+// TestExecutePacker_VersionDryRun verifies that `version --dry-run` previews the invocation and never
+// starts Packer: the command is a binary that does not exist, so running it would fail.
+func TestExecutePacker_VersionDryRun(t *testing.T) {
+	workDir := "../../tests/fixtures/scenarios/packer"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
+	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
+
+	info := schema.ConfigAndStacksInfo{
+		ComponentType: "packer",
+		SubCommand:    "version",
+		Command:       "atmos-nonexistent-packer-binary",
+		DryRun:        true,
+	}
+	require.NoError(t, ExecutePacker(&info, &PackerFlags{}))
+
+	info.DryRun = false
+	require.Error(t, ExecutePacker(&info, &PackerFlags{}), "without --dry-run the missing binary must be executed")
+}
+
 func TestExecutePacker_Init(t *testing.T) {
 	tests.RequirePacker(t)
 
@@ -391,16 +412,16 @@ components:
 
 	t.Run("disabled component", func(t *testing.T) {
 		info := schema.ConfigAndStacksInfo{
-			Stack:              "nonprod",
-			ComponentType:      "packer",
-			ComponentFromArg:   "aws/bastion",
-			SubCommand:         "validate",
-			ComponentIsEnabled: false,
+			Stack:            "nonprod",
+			ComponentType:    "packer",
+			ComponentFromArg: "aws/bastion-disabled",
+			SubCommand:       "validate",
 		}
 		packerFlags := PackerFlags{}
 
 		err := ExecutePacker(&info, &packerFlags)
-		assert.NoError(t, err) // Should return nil for disabled components
+		assert.NoError(t, err) // Should return nil for disabled components.
+		assert.False(t, info.ComponentIsEnabled, "fixture component should resolve as disabled")
 	})
 
 	t.Run("invalid subcommand", func(t *testing.T) {
@@ -528,8 +549,29 @@ components:
 	})
 
 	t.Run("missing packer binary", func(t *testing.T) {
-		// Temporarily modify PATH to ensure packer is not found
-		t.Setenv("PATH", "/nonexistent/path")
+		// Use a deliberately nonexistent executable instead of changing the
+		// process-wide PATH. Mutating PATH can leak into later tests on
+		// Windows. Set via ATMOS_COMPONENTS_PACKER_COMMAND (not info.Command
+		// directly) so the override reaches the final command resolution in
+		// stack_processor_merge.go, which reads atmosConfig.Components.Packer.Command.
+		t.Setenv("ATMOS_COMPONENTS_PACKER_COMMAND", "atmos-test-missing-packer-binary")
+
+		// Earlier subtests in this function resolved "aws/bastion"'s command
+		// with the real "packer" default and cached the result. Both caches
+		// key on stack-file identity (mtime/size) or stack:component name,
+		// not on env-var-driven atmos.yaml settings, so without clearing
+		// them this subtest's override above is silently ignored and the
+		// stale "packer" command wins. ExecutePacker below repopulates both
+		// caches with this subtest's nonexistent command, so clear them again
+		// afterward too — otherwise a later subtest (or another test file
+		// sharing this stack:component key) could reuse the stale entry once
+		// t.Setenv restores the real env var.
+		ClearBaseComponentConfigCache()
+		ClearFindStacksMapCache()
+		t.Cleanup(func() {
+			ClearBaseComponentConfigCache()
+			ClearFindStacksMapCache()
+		})
 
 		info := schema.ConfigAndStacksInfo{
 			Stack:            "nonprod",
@@ -900,4 +942,175 @@ func TestExecutePacker_ComponentMetadata(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExecutePackerCommandWithRetry_MatchingError_Retries proves the retry wiring added
+// to ExecutePacker actually triggers through the real call chain (executePackerCommandWithRetry
+// -> ExecuteShellCommandWithRetry -> ExecuteShellCommand), not just that the shared helper
+// works in isolation. Uses the test binary itself as the "packer" command (cross-platform,
+// no real packer install needed) via the _ATMOS_TEST_EXIT_ONE/_ATMOS_TEST_STDERR TestMain gate.
+func TestExecutePackerCommandWithRetry_MatchingError_Retries(t *testing.T) {
+	exePath, err := os.Executable()
+	require.NoError(t, err)
+
+	counterFile := filepath.Join(t.TempDir(), "counter")
+
+	info := &schema.ConfigAndStacksInfo{
+		Command:    exePath,
+		SubCommand: "build",
+		ComponentRetrySection: &schema.RetryConfig{
+			MaxAttempts: intPtr(3),
+			Conditions:  []string{"/Bad Gateway/"},
+		},
+		ComponentEnvList: []string{
+			"_ATMOS_TEST_COUNTER_FILE=" + counterFile,
+			"_ATMOS_TEST_EXIT_ONE=1",
+			"_ATMOS_TEST_STDERR=Error: 502 Bad Gateway returned",
+		},
+	}
+
+	atmosConfig := schema.AtmosConfiguration{}
+	err = executePackerCommandWithRetry(&atmosConfig, info, nil, terraformcomponent.RetryExecParams{
+		AllArgsAndFlags: []string{"build"},
+		ComponentPath:   t.TempDir(),
+		EnvVars:         info.ComponentEnvList,
+	})
+	require.Error(t, err, "all 3 attempts fail in this fixture, so the final error must propagate")
+
+	counterBytes, readErr := os.ReadFile(counterFile)
+	require.NoError(t, readErr)
+	assert.Len(t, counterBytes, 3, "all 3 configured attempts must execute before the final error propagates")
+}
+
+// TestExecutePackerCommandWithRetry_NonMatchingError_FailsFast proves a real packer
+// failure whose output does not match `conditions` is NOT retried through the real call
+// chain -- the counter file lets us assert exactly one subprocess invocation happened.
+func TestExecutePackerCommandWithRetry_NonMatchingError_FailsFast(t *testing.T) {
+	exePath, err := os.Executable()
+	require.NoError(t, err)
+
+	counterFile := filepath.Join(t.TempDir(), "counter")
+
+	info := &schema.ConfigAndStacksInfo{
+		Command:    exePath,
+		SubCommand: "build",
+		ComponentRetrySection: &schema.RetryConfig{
+			MaxAttempts: intPtr(3),
+			Conditions:  []string{"/Bad Gateway/"},
+		},
+		ComponentEnvList: []string{
+			"_ATMOS_TEST_COUNTER_FILE=" + counterFile,
+			"_ATMOS_TEST_EXIT_ONE=1",
+			"_ATMOS_TEST_STDERR=permission denied",
+		},
+	}
+
+	atmosConfig := schema.AtmosConfiguration{}
+	err = executePackerCommandWithRetry(&atmosConfig, info, nil, terraformcomponent.RetryExecParams{
+		AllArgsAndFlags: []string{"build"},
+		ComponentPath:   t.TempDir(),
+		EnvVars:         info.ComponentEnvList,
+	})
+	require.Error(t, err)
+
+	counterBytes, readErr := os.ReadFile(counterFile)
+	require.NoError(t, readErr)
+	assert.Len(t, counterBytes, 1, "non-matching error must fail fast on the first attempt")
+}
+
+// writeColdSourceProject creates a project whose single component of the given type declares a JIT
+// source that has not been provisioned, so its component directory does not exist.
+func writeColdSourceProject(t *testing.T, componentType, component string) {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "stacks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "atmos.yaml"), []byte(`base_path: .
+components:
+  `+componentType+`:
+    base_path: components/`+componentType+`
+stacks:
+  base_path: stacks
+  included_paths: ['*.yaml']
+  name_template: '{{ .vars.stage }}'
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stacks", "dev.yaml"), []byte(`vars: {stage: dev}
+components:
+  `+componentType+`:
+    `+component+`:
+`+coldSourceComponentBody()), 0o600))
+	t.Chdir(root)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+	t.Setenv("ATMOS_BASE_PATH", root)
+}
+
+func coldSourceComponentBody() string {
+	return `      source:
+        uri: github.com/cloudposse/atmos-test-nonexistent//modules/cold
+        version: v0.0.0
+      vars: {name: cold}
+`
+}
+
+// A dry run never downloads source, so a cold source component must not be rejected as missing.
+func TestExecutePacker_DryRunAcceptsColdSourceComponent(t *testing.T) {
+	writeColdSourceProject(t, "packer", "cold")
+	info := schema.ConfigAndStacksInfo{
+		Stack: "dev", ComponentType: "packer", ComponentFromArg: "cold", SubCommand: "validate",
+		ProcessTemplates: true, ProcessFunctions: true, DryRun: true,
+	}
+	require.NoError(t, ExecutePacker(&info, &PackerFlags{}))
+	_, err := os.Stat(filepath.Join("components", "packer", "cold"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A dry run still rejects a missing component that has no source.
+func TestExecutePacker_DryRunStillRejectsMissingLocalComponent(t *testing.T) {
+	writeColdSourceProject(t, "packer", "local")
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stacks", "dev.yaml"), []byte(`vars: {stage: dev}
+components:
+  packer:
+    local:
+      vars: {name: local}
+`), 0o600))
+	info := schema.ConfigAndStacksInfo{
+		Stack: "dev", ComponentType: "packer", ComponentFromArg: "local", SubCommand: "validate",
+		ProcessTemplates: true, ProcessFunctions: true, DryRun: true,
+	}
+	assert.ErrorIs(t, ExecutePacker(&info, &PackerFlags{}), errUtils.ErrInvalidComponent)
+}
+
+func TestExecutePacker_ProvisionsColdSourceComponent(t *testing.T) {
+	writeColdSourceProject(t, "packer", "cold")
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	source := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(source, "template.pkr.hcl"), []byte("packer {}\n"), 0o600))
+	sourceURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(source)}).String()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stacks", "dev.yaml"), []byte(`vars: {stage: dev}
+components:
+  packer:
+    cold:
+      source:
+        uri: '`+sourceURL+`'
+      vars: {name: cold}
+`), 0o600))
+
+	original := executePackerShellCommand
+	t.Cleanup(func() { executePackerShellCommand = original })
+	var capturedDir string
+	executePackerShellCommand = func(_ schema.AtmosConfiguration, _ string, _ []string, dir string, _ []string, _ bool, _ string, _ ...ShellCommandOption) error {
+		capturedDir = dir
+		return nil
+	}
+	info := schema.ConfigAndStacksInfo{
+		Stack: "dev", ComponentType: "packer", ComponentFromArg: "cold", SubCommand: "validate",
+		ProcessTemplates: true, ProcessFunctions: true,
+	}
+	require.NoError(t, ExecutePacker(&info, &PackerFlags{}))
+	require.Equal(t, filepath.Join(root, "components", "packer", "cold"), capturedDir)
+	content, err := os.ReadFile(filepath.Join(capturedDir, "template.pkr.hcl"))
+	require.NoError(t, err)
+	require.Equal(t, "packer {}\n", string(content))
 }

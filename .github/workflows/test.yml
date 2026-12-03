@@ -22,6 +22,16 @@ on:
 
   workflow_dispatch:
 
+# A newer push to the same PR supersedes the previous run: cancel it instead
+# of letting both compete for runners (30 acceptance shards each, and the org
+# macOS concurrency cap is small enough that a second run's macOS legs queue
+# for up to ~30 minutes). merge_group, push, and workflow_dispatch runs are
+# keyed by SHA and are never cancelled -- a merge-queue entry or a main-branch
+# run must always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Grant `packages: read` so jobs that pull OCI images from ghcr.io
 # (e.g. vendor pulls in mock/acceptance tests) can authenticate with
 # the auto-generated GITHUB_TOKEN. The default PR-event scope is
@@ -36,36 +46,66 @@ permissions:
 
 env:
   ATMOS_BOOTSTRAP_VERSION: "1.223.0"
-  OPEN_TOFU_VERSION: "1.12.2"
-  HELM_VERSION: "v3.19.2"
-  HELM_DIFF_VERSION: "v3.15.10"
-  HELMFILE_VERSION: "v1.1.0"
-  PACKER_VERSION: "1.14.2"
-  # Use pipe fallback so transient proxy.golang.org errors (5xx, HTTP/2 stream
-  # resets) during `go mod download` fall back to direct module fetches. The
-  # default comma-separated GOPROXY list only falls through on "not found"
-  # responses, not network errors. See .github/workflows/native-ci.yml.
-  GOPROXY: "https://proxy.golang.org|direct"
+  # terraform/opentofu/packer/helm/helmfile/tflint versions are pinned once in
+  # .tool-versions (the source `atmos toolchain install`/`atmos toolchain env`
+  # already read from), not duplicated here -- see docs/fixes for the
+  # incident where a stale OPEN_TOFU_VERSION here (1.12.2) drifted behind
+  # .tool-versions's actual pin (1.12.5) undetected.
+  # helmfile's own `version` subcommand makes an outbound network call to GitHub to check
+  # for a newer release. On CI runners that call is a source of flakiness (e.g. "context
+  # deadline exceeded" on Windows runners) unrelated to anything this repo controls, and
+  # `TestExecuteHelmfile_Version` exercises the real binary. Disabling the notice skips the
+  # network call entirely (verified: no request is made when this is set), not just the
+  # printed message.
+  HELMFILE_UPGRADE_NOTICE_DISABLED: "true"
+  # Number of parallel shards the `test` job's acceptance suite is split into per
+  # OS (see tests/cli_test.go's testShard/testCaseShard and the `test` job's
+  # matrix.shard list below, which must stay in sync with this count).
+  TEST_SHARD_COUNT: "10"
+  # Number of parallel shards the `race` job's package list is split into
+  # (see magefiles/test/race_matrix.go's Test.RaceMatrix and the `race` job's
+  # hardcoded "shard N/4" name below, which must stay in sync with this
+  # count -- the job `name:` context can't read workflow `env`, same reason
+  # TEST_SHARD_COUNT above needs its own comment).
+  RACE_SHARD_COUNT: "4"
+  # No `|direct` fallback: every job here runs under harden-runner's block
+  # mode, where a direct fetch fans out to ~25 vanity-import hosts (k8s.io,
+  # go.uber.org, gopkg.in, helm.sh, ...) that are not allowlisted, so the
+  # fallback can only ever burn minutes on blocked lookups (observed: a 9+
+  # minute "Get dependencies" step after one proxy.golang.org hiccup). The
+  # transient 5xx / HTTP/2 stream resets the fallback used to paper over are
+  # handled by `atmos build deps`'s retry policy (.atmos.d/build.yaml)
+  # instead. If the retry policy ever proves insufficient, allowlist the
+  # vanity hosts rather than restoring the fallback.
+  GOPROXY: "https://proxy.golang.org"
 
 jobs:
   # ensure the code builds...
   build:
     name: Build (${{ matrix.target }})
-    # windows-latest is the slowest target: it compiles this large dependency
-    # tree far slower than the Linux (self-hosted, s3-cache) and macOS runners,
-    # and on top of that the post-job Go cache save (tar + zstd of
-    # GOMODCACHE/GOCACHE) takes several minutes. A cold cache after dependency
-    # changes plus that save pushes the job past a tight limit and the run gets
-    # cancelled mid-save (see #2713's windows build being killed at 30m10s).
-    # Give the slowest target real headroom for build + cache save.
-    timeout-minutes: 45
+    # Windows is the slowest target: it compiles this large dependency
+    # tree far slower than the Linux (self-hosted) and macOS runners. A cold
+    # Go cache after dependency changes used to push the job past a tight
+    # limit and get the run cancelled mid-save (see #2713's windows build
+    # being killed at 30m10s, and run 33387953802 where the post-job cache
+    # save alone ran 23+ minutes). This job no longer saves Go caches at all
+    # (setup-go-cache is restore-only; setup-go-cache-warmup.yml is the sole
+    # writer), but keep headroom for a genuinely cold compile after a Go
+    # version bump.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: "runs-on=${{github.run_id}}/runner=terraform/tag=atmos/extras=s3-cache/private=false"
+          # Public repositories receive standard GitHub-hosted Linux runners
+          # without billed Actions minutes. Keeping Linux on the hosted cache
+          # backend also lets the acceptance shards reuse its artifacts.
+          - os: "ubuntu-24.04"
             target: linux
-          - os: "windows-latest"
+          # Go 1.26 can corrupt the heap on AMX runners, including Server
+          # 2022. The version-checked exception-reserve action below addresses
+          # golang/go#81238 while retaining the existing runner image.
+          - os: "windows-2022"
             target: windows
           - os: "macos-15"
             target: macos
@@ -76,35 +116,79 @@ jobs:
             target: macos-intel
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: runs-on/action@d141ef83eb66d096ce8afc767e09115a65c63b60 # v2.1.2
-        if: matrix.target == 'linux'
-
+      # All matrix legs use GitHub-hosted runners, which are covered by Harden
+      # Runner's free/community tier for public repositories.
+      # Draft PRs skip every Windows step below (no checkout, nothing to
+      # protect), so skip Harden Runner there too: its post step would still
+      # race the agent's DNS restore, and the DNS guard (a local action) needs
+      # the checkout.
+      - name: Harden Runner
+        if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Operating-system background services on the hosted Windows and
+          # macOS images (connectivity probes, push notifications, update and
+          # settings/telemetry checks, time sync, certificate revocation for
+          # GitHub's Sectigo chain, Apple software-update and CDN hosts) are
+          # listed below their job-specific endpoints. StepSecurity Insights
+          # showed them blocked on every Windows/macOS job -- they are not
+          # implicitly allowed -- and each blocked lookup is retried by the OS
+          # for the whole job (NCSI probes every few seconds; schannel
+          # revocation checks stall TLS to github.com). Allowing them removes
+          # that churn without widening what our own steps can reach. Source:
+          # StepSecurity Insights -> Network Events; keep in sync with the
+          # other Windows/macOS legs in this file.
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            sigstore
+            helm
+            telemetry
+            macos-services
+            windows-services
+            go-proxy
+            go-toolchain
+            go-vanity
+            hashicorp-releases
       - name: Announce build target
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
         run: echo "Building on ${{ matrix.os }}"
 
-      - name: Add GNU tar to PATH (significantly faster than windows tar)
-        if: matrix.target == 'windows' && ! github.event.pull_request.draft
-        shell: pwsh
-        run: echo "C:\Program Files\Git\usr\bin" >> $Env:GITHUB_PATH
 
       - name: Check out code into the Go module directory
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft  ) }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
+      # Repairs the runner's DNS if harden-runner's Windows post step kills its
+      # agent mid-"restoring system DNS" (a race against its 10-second wait);
+      # without it the job's steps all pass but the job never reports
+      # completion and GitHub cancels it 30-40 minutes later. Windows-only,
+      # no-op elsewhere. See the action's description and
+      # docs/fixes/2026-09-03-harden-runner-windows-dns-restore-race.md.
+      - name: Guard DNS against the harden-runner post-step race
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        uses: ./.github/actions/windows-dns-guard
+
+      # Pinned setup-go with a restore-only Go cache (the warmup workflow is
+      # the sole writer), plus Go's caches relocated to the fast work disk on
+      # Windows (see the action for the measurements and the cache design).
       - name: Set up Go
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft  ) }}
-        # setup-go v6 requires runner v2.327.1+ and can affect toolchain handling.
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: "go.mod"
-          # Disable setup-go's module cache to avoid restoring or saving mutable
-          # cache entries from PR-controlled keys; make deps repopulates modules
-          # from checksummed sources instead.
-          cache: false
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
+
+      # Hosted Intel AMX CPUs can overrun Go 1.26.11's exception reserve.
+      # Compile every Windows CI artifact with the same guarded workaround,
+      # including binaries later consumed by a different runner CPU model.
+      - name: Reserve Windows exception-stack space
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        uses: ./.github/actions/windows-exception-reserve
 
       - name: Set up Atmos bootstrap
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft  ) }}
@@ -137,22 +221,87 @@ jobs:
         run: |
           atmos build version --target=${{ matrix.target }}
 
+      - name: Verify Windows plan-binding ACL
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        # Match the CLI and acceptance harness; the hosted CGO runtime can
+        # crash during startup before this test reaches its ACL assertions.
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./pkg/component/terraform -run '^TestPlanBindingPrivateACLUnderPermissiveParent$' -count=1 -v
+
+      # Mage keeps the cross-platform acceptance orchestration in typed,
+      # unit-tested Go code while the workflow remains a one-command dispatch.
+      # Reuse this job's warm Go cache to compile the large test binaries once.
+      - name: Pre-compile acceptance test binaries
+        if: ${{ matrix.target != 'macos-intel' && ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        shell: bash
+        run: go tool mage acceptance:precompile "${{ matrix.target }}"
+
+      - name: Verify acceptance shard plan
+        if: ${{ matrix.target != 'macos-intel' && ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        shell: bash
+        run: go tool mage acceptance:verify "${{ matrix.target }}" "$TEST_SHARD_COUNT"
+
+      # Install the toolchain once per OS with the atmos just built (so the
+      # on-disk layout is the one the consumers' binary expects) and save it
+      # to atmos's ci.cache; the acceptance shards, terraform-registry-cache
+      # and mock jobs restore it (never save) and run the same
+      # `atmos toolchain install`, which then skips every tool. macos-intel is
+      # skipped: its only consumer (the k3s macOS job) installs no toolchain.
+      - name: Put the freshly built atmos on PATH for the toolchain install
+        if: ${{ matrix.target != 'macos-intel' && ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        shell: bash
+        run: echo "${GITHUB_WORKSPACE}/build" >> "$GITHUB_PATH"
+
+      - name: Install the CI toolchain (atmos toolchain install from .tool-versions; saves the cache)
+        if: ${{ matrix.target != 'macos-intel' && ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        uses: ./.github/actions/ci-toolchain
+        with:
+          cache: restore-and-save
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Resolve plugins from the stack into the existing Atmos toolchain cache.
+      # This producer saves the cache; downstream jobs restore private copies.
+      - name: Install the stack-declared Helm plugins
+        if: ${{ matrix.target != 'macos-intel' && ! ( matrix.target == 'windows' && github.event.pull_request.draft ) }}
+        working-directory: tests/fixtures/scenarios/helm-plugin-install
+        shell: bash
+        run: atmos helm plugin install --component ci-plugins --stack dev
+
       - name: Upload build artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft  ) }}
         with:
           name: build-artifacts-${{ matrix.target }}
           path: |
             ./build/
 
+  plugin-packages:
+    name: Official plugin packages
+    needs: [build]
+    # Packages cross-build on Linux; publication is guarded inside the callee.
+    uses: ./.github/workflows/plugin-packages.yaml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
   validate-affected:
     name: Validation (affected)
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            telemetry
       - name: Check out source with validation base history
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           # `atmos validate --affected` compares HEAD to the PR merge-base.
@@ -167,41 +316,139 @@ jobs:
         # editorconfig-checker is unaware of Go raw string literals, so it flags the
         # space-indented YAML/text embedded in *_test.go fixtures as tab violations;
         # exclude *.go since gofumpt/golangci-lint already own Go source formatting.
-        run: atmos validate --affected --exclude 'tests/fixtures/**' --exclude '**/*.go' --format rich
+        # specs/** is passed explicitly (mirrors scripts/checks/checks.star) rather than
+        # relying solely on atmos.yaml's validate.editorconfig.exclude: older Atmos
+        # builds silently drop that list in the aggregate `validate --affected` path.
+        # Exclude README.md: it's machine-generated by cloudposse/build-harness, so its
+        # formatting isn't ours to enforce.
+        # pkg/artifact/compat/testdata/** holds frozen, digest-pinned fixtures that must stay
+        # byte-exact (no trailing newline); this mirrors scripts/checks/checks.star.
+        run: atmos validate --affected --exclude 'tests/fixtures/**' --exclude 'pkg/artifact/compat/testdata/**' --exclude '**/*.go' --exclude 'specs/**' --exclude 'README.md' --format rich
 
-  # run acceptance tests
-  test:
-    name: Acceptance Tests (${{ matrix.flavor.target }})
+  # Committed website casts and screengrabs are generated artifacts, but a
+  # change can also edit or hand-record them directly, bypassing the pipeline
+  # that validates them (#3278 committed three dumb-terminal help casts this
+  # way). Run every read-only cast validator on each change; nothing here
+  # records or regenerates a cast.
+  validate-casts:
+    name: Validation (casts)
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner
+        with:
+          policies: >-
+            github
+            github-actions
+            github-blob-storage
+            telemetry
+
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Atmos (install build artifact)
+        uses: ./.github/actions/setup-atmos-install
+        with:
+          target: linux
+
+      - name: Validate committed casts
+        run: atmos --chdir=demo/casts casts validate all
+
+  # TestTerraformRegistryCache installs/removes a real cert in the OS trust
+  # store (the macOS System keychain via `sudo security`, or the Windows Root
+  # store) and takes ~8-9 minutes on its own. It used to run once per OS
+  # inside shard 1's own `test` job, serialized ahead of that shard's actual
+  # sharded work - meaning shard 1 could never finish under the <10m-per-shard
+  # target no matter how fast anything else got, since this alone ate most of
+  # that budget. Give it its own dedicated (non-sharded, 3-OS) job instead, so
+  # it runs in parallel with the full shard matrix rather than serialized
+  # inside one shard's critical path.
+  terraform-registry-cache:
+    name: Terraform registry cache test (${{ matrix.flavor.target }})
     needs: [build]
     strategy:
       fail-fast: false
       matrix:
         flavor:
-          - { os: "ubuntu-latest", target: linux }
-          - { os: "windows-latest", target: windows }
+          - { os: "ubuntu-24.04", target: linux }
+          - { os: "windows-2022", target: windows }
           - { os: "macos-15", target: macos }
-    # Linux is the tightest target: its timed steps alone (registry cache test 25m +
-    # coverage-enabled acceptance tests 60m + coverage upload 5m) already sum to 90m,
-    # before checkout, Go/Atmos setup, and toolchain installs. windows-latest and
-    # macos-15 sum to 85m (registry cache test 25m + acceptance tests 60m) for the
-    # same reason - a run that hit exactly 75.0 minutes was force-cancelled by the
-    # previous ceiling with every step, including the full go test suite, already
-    # completed successfully in the logs. Same variance documented on the
-    # "Acceptance tests" step's own timeout below; give the job-level ceiling real
-    # headroom above the step-budget sum, not just equal to it.
-    timeout-minutes: 120
+    # Windows is the slowest target here too: the actual test finishes
+    # within its own 15m sub-step timeout, but the post-job Go module/build
+    # cache save (tar + zstd) runs after that and is much slower on Windows,
+    # so a flat 20m job budget can expire mid-save even though the test
+    # itself already passed (see the Acceptance tests step's timeout comment
+    # below for the same Windows-is-slower pattern). 30m (raised from 20 in
+    # #2959) was still not enough: GitHub Job ID 99475416637 hit it at
+    # 30m27s even though every step had genuinely completed or nearly
+    # completed -- "Get dependencies" (normally ~5s) took ~5m, the test step
+    # itself (normally ~1m, well under its own 15m budget) took ~10.5m, and
+    # "Post Set up Go" (normally near-instant) took ~10.5m before finishing
+    # successfully; only the next step, "Post Cache Atmos toolchain"
+    # (normally ~42s), was still running when the job clock ran out. That
+    # uniform ~10x slowdown across three unrelated operations (dependency
+    # download, test execution, cache save) is the signature of a
+    # degraded/throttled runner that day, not a code regression -- see
+    # docs/fixes/2026-08-31-terraform-registry-cache-windows-runner-degradation.md.
+    # Raised to 45m for real headroom above that worst case.
+    timeout-minutes: ${{ matrix.flavor.target == 'windows' && 45 || 20 }}
     runs-on: ${{ matrix.flavor.os }}
     steps:
+      # Draft PRs skip every Windows step in this job (no checkout), so skip
+      # Harden Runner for them as well; see the `build` job's note.
+      - name: Harden Runner
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Operating-system background services on the hosted Windows and
+          # macOS images (connectivity probes, push notifications, update and
+          # settings/telemetry checks, time sync, certificate revocation for
+          # GitHub's Sectigo chain, Apple software-update and CDN hosts) are
+          # listed below their job-specific endpoints. StepSecurity Insights
+          # showed them blocked on every Windows/macOS job -- they are not
+          # implicitly allowed -- and each blocked lookup is retried by the OS
+          # for the whole job (NCSI probes every few seconds; schannel
+          # revocation checks stall TLS to github.com). Allowing them removes
+          # that churn without widening what our own steps can reach. Source:
+          # StepSecurity Insights -> Network Events; keep in sync with the
+          # other Windows/macOS legs in this file.
+          # Artifact downloads can use a different Azure storage account than
+          # the cache host auto-detected by harden-runner (e.g. sa5 vs sa2).
+          policies: >-
+            github
+            github-blob-storage
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            sigstore
+            terraform
+            helm
+            telemetry
+            macos-services
+            windows-services
+            go-proxy
+            go-toolchain
+            go-vanity
       - name: Check out code into the Go module directory
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - name: Add GNU tar to PATH (significantly faster than windows tar)
+      # Repairs the runner's DNS if harden-runner's Windows post step kills its
+      # agent mid-"restoring system DNS" (a race against its 10-second wait);
+      # without it the job's steps all pass but the job never reports
+      # completion and GitHub cancels it 30-40 minutes later. Windows-only,
+      # no-op elsewhere. See the action's description and
+      # docs/fixes/2026-09-03-harden-runner-windows-dns-restore-race.md.
+      - name: Guard DNS against the harden-runner post-step race
         if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
-        shell: pwsh
-        run: echo "C:\Program Files\Git\usr\bin" >> $Env:GITHUB_PATH
+        uses: ./.github/actions/windows-dns-guard
 
       - name: Set up Atmos (install build artifact for ${{ matrix.flavor.target }})
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
@@ -211,45 +458,32 @@ jobs:
           path: ${{ github.workspace }}
           add-to-path: 'true'
 
-      - name: Install Packer
-        uses: ./.github/actions/setup-packer-retry
+      # `atmos toolchain install` from .tool-versions, with the toolchain
+      # directory restored from atmos's own ci.cache (saved by the build job
+      # for this OS; consumers never save, so shards do not race for the key).
+      # Do not export ATMOS_XDG_CACHE_HOME or TF_PLUGIN_CACHE_DIR here: many
+      # tests assert XDG defaults and Terraform's plugin cache is not safe for
+      # shared concurrent use.
+      - name: Set up the CI toolchain
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: ./.github/actions/ci-toolchain
         with:
-          version: ${{ env.PACKER_VERSION }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Dogfood `atmos ci cache`: cache the configured Atmos cache root via the
-      # recommended composite action. Do not export ATMOS_XDG_CACHE_HOME or
-      # TF_PLUGIN_CACHE_DIR for the full acceptance job: many tests assert XDG
-      # defaults and Terraform's plugin cache is not safe for shared concurrent
-      # use. This cache step restores/saves toolchain bits only; it must stay a
-      # pure accelerator.
-      - name: Cache Atmos toolchain
-        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        continue-on-error: true
-        uses: ./actions/cache
-
-      - name: Install Terraform, OpenTofu, Helm, and Helmfile
-        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          atmos toolchain install --default hashicorp/terraform
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
-          atmos toolchain install --default helm/helm@${{ env.HELM_VERSION }}
-          atmos toolchain install --default helmfile/helmfile@${{ env.HELMFILE_VERSION }}
-          atmos toolchain env --format=github
-
-      - name: Verify Terraform, OpenTofu, Helm, and Helmfile
+      - name: Verify Terraform, OpenTofu, Packer, Helm, and Helmfile
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
         run: |
           terraform version
           tofu version
+          packer version
           helm version --short
           helmfile version
 
-      - name: Install helm-diff plugin
-        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        run: helm plugin install https://github.com/databus23/helm-diff --version ${{ env.HELM_DIFF_VERSION }}
+      - name: Verify the stack-declared Helm plugins
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft ) }}
+        working-directory: tests/fixtures/scenarios/helm-plugin-install
+        shell: bash
+        run: atmos helm plugin install --component ci-plugins --stack dev
 
       - name: Check atmos.exe integrity
         if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
@@ -262,19 +496,230 @@ jobs:
           atmos version
 
       - name: Set up Go
-        # setup-go v6 requires runner v2.327.1+ and can affect toolchain handling.
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        with:
-          go-version-file: "go.mod"
-          # Disable setup-go's module cache to avoid restoring or saving mutable
-          # cache entries from PR-controlled keys; make deps repopulates modules
-          # from checksummed sources instead.
-          cache: false
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
+
+      - name: Reserve Windows exception-stack space
+        if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
+        uses: ./.github/actions/windows-exception-reserve
 
       - name: Get dependencies
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        run: |
+          atmos build deps
+
+      - name: Terraform registry cache acceptance test
+        timeout-minutes: 15
+        if: matrix.flavor.target == 'linux' || matrix.flavor.target == 'macos' || (matrix.flavor.target == 'windows' && ! github.event.pull_request.draft)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ATMOS_TEST_SKIP_PRECONDITION_CHECKS: true
+          ATMOS_TEST_TERRAFORM_REGISTRY_CACHE: 1
+          CGO_ENABLED: 0
+        run: go test ./tests -run '^TestTerraformRegistryCache$' -count=1 -timeout 10m -v
+
+  # run acceptance tests
+  test:
+    # The job `name:` context doesn't have access to workflow-level `env`, so the
+    # shard count is hardcoded here - keep it in sync with env.TEST_SHARD_COUNT
+    # above and the matrix.shard list below.
+    name: Acceptance Tests (${{ matrix.flavor.target }}, shard ${{ matrix.shard }}/10)
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        # jobTimeout/stepTimeout are this job's own and its "Acceptance
+        # tests" step's per-platform timeout-minutes budgets, kept here (one
+        # pair of numbers per platform) instead of a
+        # `matrix.flavor.target == 'windows' && X || Y` ternary repeated at
+        # every timeout-minutes site: that's exactly how the job-level and
+        # step-level Windows budgets drifted out of sync before (the job
+        # budget once exactly equaled the step budget, leaving zero slack for
+        # setup/cache-save around the step -- see docs/fixes for that
+        # incident). Sharding splits the acceptance suite's runtime across
+        # parallel jobs, but each shard still pays the same fixed per-job
+        # overhead (checkout, toolchain installs, `atmos build deps`) that
+        # used to be amortized over one long-running job. Give shards real
+        # headroom above their expected fraction of the pre-sharding budgets
+        # (Linux ~90m, windows ~105m, macos ~85m for the unsharded suite -
+        # see git history on this comment) rather than dividing those numbers
+        # by the shard count exactly. Windows also distributes the tests
+        # package's non-CLI top-level tests and internal/exec's top-level
+        # tests across all shards; both binaries are compiled once in the
+        # build job, so each shard executes only its assigned tests without
+        # paying a cold compile/link penalty. Windows is also the slowest
+        # platform for this suite's post-job Go module/build cache save
+        # (much slower on Windows than Linux/macOS -- see
+        # terraform-registry-cache's own timeout comment). windows' budgets
+        # were set from 378 successful Windows shard jobs across 38 main runs
+        # (2026-08-19..09-02): whole job p50 14.8m / p95 27.4m / max 44.5m;
+        # the "Acceptance tests" step alone p50 6.8m / p95 18.8m / max 30.1m
+        # (shard 3 is consistently the slowest). jobTimeout=50 and
+        # stepTimeout=40 clear those maxima with headroom. They are
+        # deliberately not larger: the only Windows jobs that ever exceeded
+        # ~45m were ones whose steps had all finished and passed, after which
+        # the runner's end-of-job results upload stalled indefinitely (the
+        # job's log blob is never even received), and in the same 378-job
+        # sample no job ever stalled after "Complete job" and then recovered.
+        # A bigger budget therefore only lengthens how long such a dead job
+        # holds the run before failing it; it cannot rescue anything.
+        # linux's jobTimeout is 50, not 40: its "Acceptance tests with
+        # coverage" step below (linux-only) has its own coverageStepTimeout
+        # budget of 40, and a job timeout merely equal to a step's own budget
+        # leaves zero slack for checkout/toolchain setup before the step or
+        # cache-save after it -- exactly the bug already fixed once for
+        # Windows here (see this matrix's own history).
+        flavor:
+          - { os: "ubuntu-24.04", target: linux, jobTimeout: 50, stepTimeout: 30, coverageStepTimeout: 40 }
+          - { os: "windows-2022", target: windows, jobTimeout: 50, stepTimeout: 40 }
+          - { os: "macos-15", target: macos, jobTimeout: 40, stepTimeout: 30 }
+        # tests/cli_test.go's TestCLICommands splits its ~388 CLI-driven subtests
+        # across these shards by bin-packing each test case's workdir
+        # (assignWorkdirsToShards, see ATMOS_TEST_SHARD/ATMOS_TEST_SHARD_COUNT
+        # below); keep this list and env.TEST_SHARD_COUNT in sync if the shard
+        # count ever changes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        # No per-shard overrides: shard 1 used to carry a higher budget for
+        # doing more work, but per-shard maxima over the sample above are
+        # linux 16.3m / macos 19.8m / windows 31.1m, all inside the flavor
+        # budgets; shard 3 is the slow one on Windows, not shard 1.
+    timeout-minutes: ${{ matrix.flavor.jobTimeout }}
+    runs-on: ${{ matrix.flavor.os }}
+    steps:
+      # Draft PRs skip every Windows step in this job (no checkout), so skip
+      # Harden Runner for them as well; see the `build` job's note.
+      - name: Harden Runner
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Union of core, tool-driven endpoints across the linux/windows/macos
+          # acceptance-test legs — bounded by which providers/registries the test
+          # fixtures exercise, not by arbitrary PR content, but re-verify when the
+          # acceptance suite adds a new external integration. Only sampled from a
+          # single run (MCP pagination limitation), so carries more residual risk
+          # of an untested-path endpoint than other workflows in this rollout.
+          # Operating-system background services on the hosted Windows and
+          # macOS images (connectivity probes, push notifications, update and
+          # settings/telemetry checks, time sync, certificate revocation for
+          # GitHub's Sectigo chain, Apple software-update and CDN hosts) are
+          # listed below their job-specific endpoints. StepSecurity Insights
+          # showed them blocked on every Windows/macOS job -- they are not
+          # implicitly allowed -- and each blocked lookup is retried by the OS
+          # for the whole job (NCSI probes every few seconds; schannel
+          # revocation checks stall TLS to github.com). Allowing them removes
+          # that churn without widening what our own steps can reach. Source:
+          # StepSecurity Insights -> Network Events; keep in sync with the
+          # other Windows/macOS legs in this file.
+          # Artifact downloads can use a different Azure storage account than
+          # the cache host auto-detected by harden-runner (e.g. sa5 vs sa2).
+          policies: >-
+            github
+            github-blob-storage
+            github-archives
+            github-releases
+            github-content
+            github-containers
+            go-checksums
+            sigstore
+            terraform
+            opentofu
+            helm
+            docker-hub
+            telemetry
+            macos-services
+            windows-services
+            go-proxy
+            go-toolchain
+            go-vanity
+            acceptance-cloud-services
+      - name: Check out code into the Go module directory
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # Repairs the runner's DNS if harden-runner's Windows post step kills its
+      # agent mid-"restoring system DNS" (a race against its 10-second wait);
+      # without it the job's steps all pass but the job never reports
+      # completion and GitHub cancels it 30-40 minutes later. Windows-only,
+      # no-op elsewhere. See the action's description and
+      # docs/fixes/2026-09-03-harden-runner-windows-dns-restore-race.md.
+      - name: Guard DNS against the harden-runner post-step race
+        if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
+        uses: ./.github/actions/windows-dns-guard
+
+      - name: Set up Atmos (install build artifact for ${{ matrix.flavor.target }})
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: ./.github/actions/setup-atmos-install
+        with:
+          target: ${{ matrix.flavor.target }}
+          path: ${{ github.workspace }}
+          add-to-path: 'true'
+
+      # `atmos toolchain install` from .tool-versions, with the toolchain
+      # directory restored from atmos's own ci.cache (saved by the build job
+      # for this OS; consumers never save, so shards do not race for the key).
+      # Do not export ATMOS_XDG_CACHE_HOME or TF_PLUGIN_CACHE_DIR here: many
+      # tests assert XDG defaults and Terraform's plugin cache is not safe for
+      # shared concurrent use.
+      #
+      # Restore-only on the shards: ten parallel consumers must not race to
+      # save one key ("Unable to reserve cache with key ...", with "Post
+      # Cache Atmos toolchain" costing 43 s avg / 3 min max per shard for
+      # nothing). The single writer of this key per OS is the build job's
+      # ci-toolchain step (cache: restore-and-save), which runs on the
+      # GitHub cache backend for all targets including linux.
+      - name: Set up the CI toolchain
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: ./.github/actions/ci-toolchain
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify Terraform, OpenTofu, Packer, Helm, and Helmfile
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        run: |
+          terraform version
+          tofu version
+          packer version
+          helm version --short
+          helmfile version
+
+      - name: Verify the stack-declared Helm plugins
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft ) }}
+        working-directory: tests/fixtures/scenarios/helm-plugin-install
+        shell: bash
+        run: atmos helm plugin install --component ci-plugins --stack dev
+
+      - name: Check atmos.exe integrity
+        if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
+        shell: pwsh
+        run: |
+          # Preserve the host model when investigating Windows runtime heap corruption.
+          Get-CimInstance Win32_Processor | Select-Object Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors
+          Write-Output "PATH=$Env:PATH"
+          Write-Output "PATHEXT=$Env:PATHEXT"
+          Get-ChildItem "${{ github.workspace }}"
+          Get-Command "${{ github.workspace }}\atmos.exe"
+          atmos version
+
+      - name: Set up Go
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+        id: go
+
+      - name: Reserve Windows exception-stack space
+        if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
+        uses: ./.github/actions/windows-exception-reserve
+
+      - name: Get dependencies
+        # Windows runs precompiled acceptance binaries and lets its small source
+        # package slice fetch only the modules it needs. Downloading the complete
+        # module graph in all ten Windows shards added 2-6 minutes of contention.
+        if: ${{ matrix.flavor.target != 'windows' }}
         run: |
           atmos build deps
 
@@ -288,99 +733,618 @@ jobs:
           bash scripts/test-check-terraform-example-syntax.sh
           scripts/check-terraform-example-syntax.sh
 
-      - name: Terraform registry cache acceptance test
-        timeout-minutes: 25
-        if: matrix.flavor.target == 'linux' || matrix.flavor.target == 'macos' || (matrix.flavor.target == 'windows' && ! github.event.pull_request.draft)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ATMOS_TEST_SKIP_PRECONDITION_CHECKS: true
-          ATMOS_TEST_TERRAFORM_REGISTRY_CACHE: 1
-          CGO_ENABLED: 0
-        run: go test ./tests -run '^TestTerraformRegistryCache$' -count=1 -timeout 10m -v
-
       # NOTE: The test-case YAML files (tests/test-cases/*.yaml) are validated against
       # tests/test-cases/schema.json by the Go test `TestTestCaseSchemaValidation`, which
       # dogfoods Atmos's own schema validator (the engine behind `atmos validate schema`).
       # That runs in the unit/acceptance test jobs, so no separate CI step is needed here.
 
-      # TestTerraformRegistryCache runs once above on every active OS. Skip it
-      # here so Linux coverage does not execute the same trust/cache test twice.
+      # A Windows runtime heap-corruption failure in this package is not an
+      # assertion failure. Exercise its subprocess paths with pointer checking
+      # on one shard, retaining the full ordinary suite below.
+      # Compile separately so a cold instrumented build does not consume the
+      # test execution budget. Successful combined runs already approach five minutes.
+      - name: Compile Windows acceptance orchestration check
+        if: matrix.flavor.target == 'windows' && matrix.shard == 1 && ! github.event.pull_request.draft
+        timeout-minutes: 5
+        shell: bash
+        run: go test -c -gcflags=all=-d=checkptr=2 -o "$RUNNER_TEMP/acceptance-checkptr.test.exe" ./internal/ci/acceptance
+
+      - name: Check Windows acceptance orchestration
+        if: matrix.flavor.target == 'windows' && matrix.shard == 1 && ! github.event.pull_request.draft
+        timeout-minutes: 6
+        shell: bash
+        working-directory: internal/ci/acceptance
+        env:
+          GOTRACEBACK: system
+        # Let Go print goroutine stacks on a test timeout before the runner kills
+        # the step. Verbose output identifies the last test if a subprocess stalls.
+        run: '"$(cygpath -u "$RUNNER_TEMP")/acceptance-checkptr.test.exe" -test.v -test.count=3 -test.timeout=5m'
+
+      # The Mage target owns package/test allocation, precompiled suites, and
+      # native coverage collection so both workflow paths stay identical.
       - name: Acceptance tests with coverage
-        timeout-minutes: 60
+        # coverageStepTimeout lives on the linux flavor entry above,
+        # alongside why the job-level budget needs to exceed it.
+        timeout-minutes: ${{ matrix.flavor.coverageStepTimeout }}
         if: matrix.flavor.target == 'linux'
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Use the GitHub token for downloading the Packer plugins
           PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Skip precondition checks in CI to ensure tests run and maintain coverage
           ATMOS_TEST_SKIP_PRECONDITION_CHECKS: true
-        run: TESTARGS="-skip=^TestTerraformRegistryCache$" atmos test acceptance --cover
+          ATMOS_TEST_SHARD: ${{ matrix.shard }}
+          ATMOS_TEST_SHARD_COUNT: ${{ env.TEST_SHARD_COUNT }}
+        run: go tool mage acceptance:run coverage linux
 
       - name: Acceptance tests
-        # windows-latest is the slowest target for this suite too (see the
-        # Build job's timeout comment above): runs of this step have been
-        # observed between 37m43s and 45m06s (the latter timed out at the
-        # old 45m budget) — 7-8 minutes of CI-to-CI variance on a budget with
-        # almost no headroom, force-cancelling the step with no real test
-        # failure in the logs. 60m matches Linux's coverage-enabled step
-        # budget and gives real slack; macOS finishes this step in ~35m
-        # today so the extra headroom is a no-op for it.
-        timeout-minutes: 60
+        # Windows is the slowest target for this suite too (see the
+        # Build job's timeout comment above): before sharding, runs of the
+        # unsharded step were observed between 37m43s and 60m17s. Per-platform
+        # budgets (stepTimeout) live on the matrix above, alongside the measured
+        # timing data and incident history behind them.
+        timeout-minutes: ${{ matrix.flavor.stepTimeout }}
         if: matrix.flavor.target == 'macos' || (matrix.flavor.target == 'windows' && ! github.event.pull_request.draft)
+        shell: bash
         env:
+          GOTRACEBACK: system
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Use the GitHub token for downloading the Packer plugins
           PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Skip precondition checks in CI to ensure tests run and maintain coverage
           ATMOS_TEST_SKIP_PRECONDITION_CHECKS: true
-        run: atmos test acceptance
+          ATMOS_TEST_SHARD: ${{ matrix.shard }}
+          ATMOS_TEST_SHARD_COUNT: ${{ env.TEST_SHARD_COUNT }}
+        run: go tool mage acceptance:run test "${{ matrix.flavor.target }}"
 
-      - name: Upload coverage report artifact
-        if: matrix.flavor.target == 'linux' && hashFiles('coverage.out') != ''
+      - name: Upload native coverage artifact
+        if: matrix.flavor.target == 'linux' && hashFiles(format('coverage/shard-{0}/covmeta.*', matrix.shard)) != ''
         timeout-minutes: 5
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-coverage-linux
-          path: coverage.out
+          name: acceptance-coverage-linux-shard-${{ matrix.shard }}
+          path: coverage/shard-${{ matrix.shard }}/
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
-  coverage:
-    name: Upload acceptance coverage to Codecov
-    needs: test
-    runs-on: ubuntu-latest
+  pact:
+    name: "[pro] consumer contracts"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
+      - name: Set up Atmos bootstrap
+        uses: ./.github/actions/setup-atmos-bootstrap
+        with:
+          atmos-version: ${{ env.ATMOS_BOOTSTRAP_VERSION }}
+      - name: Verify consumer contracts
+        run: atmos test pact --lib-dir "$RUNNER_TEMP/pact"
+      - name: Check committed contracts
+        # Pact omits the final newline required by the repository hygiene hooks.
+        run: git diff --exit-code --ignore-space-at-eol -- pacts/
+      - name: Upload contracts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: atmos-pro-pacts
+          path: pacts/*.json
+          if-no-files-found: error
+
+  # Mage's entrypoint and tooling tests carry the `mage` build tag. Imported
+  # target implementations are ordinary Go packages. Run all tooling tests in
+  # this dedicated job with coverage and race instrumentation.
+  magefiles:
+    name: "[magefiles] unit tests"
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - name: Download linux coverage report artifact
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
+
+      # Native custom-command tests import Atmos's CGO dependencies; -race
+      # requires CGO, just like the main race suite.
+      - name: Install Linux build dependencies
+        run: |
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
+
+      - name: Run magefiles unit tests with coverage
+        # Shared Mage packages are exercised by their callers' tests. Instrument
+        # those imports too, so their executed lines reach the uploaded profile.
+        run: go test -tags=mage -race -coverpkg=./magefiles/... -coverprofile=magefiles-coverage.out ./magefiles/...
+
+      - name: Upload magefiles coverage report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: magefiles-coverage-linux
+          path: magefiles-coverage.out
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      # tools/noticegen is its own module (like tools/gomodcheck), so it's
+      # also outside every other job's `go build ./...`/`go test ./...`
+      # scope. Run its tests here too, for the same reason as magefiles
+      # above.
+      - name: Run tools/noticegen unit tests with coverage
+        run: go test -race -coverprofile=../../noticegen-coverage.out ./...
+        working-directory: tools/noticegen
+
+      - name: Upload tools/noticegen coverage report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: noticegen-coverage-linux
+          path: noticegen-coverage.out
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      # tools/gomodcheck is its own module too (see the noticegen note above),
+      # so its tests only run when invoked from inside that directory.
+      - name: Run tools/gomodcheck unit tests with coverage
+        run: go test -race -coverprofile=../../gomodcheck-coverage.out ./...
+        working-directory: tools/gomodcheck
+
+      - name: Upload tools/gomodcheck coverage report artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gomodcheck-coverage-linux
+          path: gomodcheck-coverage.out
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # Computes the `race` job's shard matrix once, upstream of the matrix
+  # itself: `go list ./...` order is stable (sorted by import path), so a
+  # naive round-robin split-per-shard-job would pin the same cluster of
+  # packages to the same shard on every run. Doing the split in one place
+  # lets it shuffle the full list first (magefiles/test/race_matrix.go's
+  # Test.RaceMatrix, seeded from github.run_id so the assignment still
+  # varies run to run) and hand each shard its own package list directly,
+  # rather than trusting N independent jobs to recompute an identical split.
+  # Emits the same GitHub Actions matrix JSON convention `atmos describe
+  # affected`/`atmos list instances --format=matrix` use (see pkg/matrix).
+  race-plan:
+    name: "[race] plan shards"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 7
+        with:
+          # Planning only needs Mage and `go list`; restore its dedicated
+          # nightly-warmed cache instead of the multi-gigabyte race archive.
+          # The race shards below still restore the full warmed cache.
+          cache: race-plan
+
+      - name: Plan race shards
+        id: plan
+        env:
+          ATMOS_TEST_RACE_SHARD_SEED: ${{ github.run_id }}
+        run: |
+          echo "::notice title=Race shard seed::Reproduce locally with GITHUB_OUTPUT=/dev/stdout ATMOS_TEST_RACE_SHARD_SEED=${ATMOS_TEST_RACE_SHARD_SEED} RACE_SHARD_COUNT=${RACE_SHARD_COUNT} go tool mage test:racematrix"
+          go tool mage test:racematrix
+
+  # `-race` requires CGO_ENABLED=1 (the detector's runtime is itself a cgo
+  # library), unlike every other Go build/test path in this repo (CGO_ENABLED=0).
+  # Enabling cgo pulls in the cgo half of github.com/bearsh/hid (transitive, via
+  # saml2aws's U2F support) on linux/amd64 -- see hid_libusb_udev_linux.go, which
+  # links against libudev -- so the compile fails without libudev-dev installed.
+  # This is the same trap the govulncheck job documents (codeql.yml), but that
+  # job works around it by forcing CGO_ENABLED=0; that's not an option here since
+  # it would silently disable the race detector itself. Install libudev-dev
+  # instead. The floci-go job hit the same trap and now disables CGO instead.
+  #
+  # GOFIPS140=latest (set inside the `race` command itself, .atmos.d/test.yaml)
+  # is unaffected by CGO_ENABLED: Go's FIPS 140-3 module is pure Go, no cgo.
+  race:
+    # RACE_SHARD_COUNT (workflow env) is the source of truth for the shard
+    # count; the "/4" here is hardcoded because the job `name:` context
+    # can't read workflow `env` (same reason the acceptance job's name below
+    # hardcodes "/10").
+    name: "[race] non-acceptance test suite (shard ${{ matrix.shard }}/4)"
+    needs: [race-plan]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.race-plan.outputs.matrix) }}
+    # Plain hosted ubuntu-24.04, not RunsOn: this is the same image lineage
+    # setup-go-cache-warmup.yml's linux leg writes the race-instrumented
+    # (-race, CGO_ENABLED=1) Go build cache on, and the same runner the 10
+    # hosted acceptance shards already use -- so this job reads that cache
+    # directly instead of relying on the ImageOS-excluded-from-key workaround
+    # RunsOn legs needed. Splitting the suite across RACE_SHARD_COUNT shards
+    # (above) gives more total cores across the matrix than one big runner
+    # would, without paying for oversized single instances.
+    runs-on: ubuntu-24.04
+    # Cache misses can spend most of 30 minutes compiling. Each package binary
+    # has a 40m test timeout, separate from that compilation time. Reserve
+    # another 20m for setup and the remaining package work in the shard.
+    timeout-minutes: 90
+    steps:
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # Restores the race-instrumented build cache the warmup workflow saves
+      # (its linux leg runs `go build -race ./...` with this job's env), so
+      # the ~400-package -race compile is mostly incremental.
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+
+      - name: Set up Atmos bootstrap
+        uses: ./.github/actions/setup-atmos-bootstrap
+        with:
+          atmos-version: ${{ env.ATMOS_BOOTSTRAP_VERSION }}
+
+      - name: Install Linux build dependencies (libudev-dev for CGO_ENABLED=1 -- see comment above)
+        run: |
+          # The DEB822 /etc/apt/sources.list.d/ubuntu.sources file (and the
+          # direct Azure URL or mirror+file URI it contains) is runner-specific;
+          # only rewrite the mirror if that file actually exists, so this
+          # step works across runner image variations.
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i \
+              -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|http://archive.ubuntu.com/ubuntu|g' \
+              -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          # Chrome is preinstalled on some runner images but is not needed by
+          # this libudev-only step. Its mutable apt index intermittently
+          # returns a hash mismatch, failing the entire race suite before it
+          # reaches the tests.
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
+
+      # Install before concurrent test processes can trigger competing lazy
+      # installs. Match the other test jobs: restore the shared cache, retry
+      # a failed install once (e.g. HTTP 502 fetching an OpenTofu signature),
+      # and export the pinned tools to PATH only after installation succeeds.
+      - name: Set up the CI toolchain
+        uses: ./.github/actions/ci-toolchain
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: restore-only
+
+      - name: Run atmos test race
+        env:
+          # pkg/toolchain's registry lookups hit the real GitHub API with no
+          # mock seam; unauthenticated requests share this runner's IP-wide
+          # 60/hr limit across every package running here, unlike the `test`
+          # job's acceptance steps, which already set this for the same
+          # reason (see their own "Use the GitHub token" comment).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # This shard's package list, precomputed by race-plan above.
+          # racePackagesFromEnv (magefiles/test/race.go) treats a non-empty
+          # TEST the same as every other manual TEST override in this repo.
+          TEST: ${{ matrix.packages }}
+        run: atmos test race
+
+  template-compatibility:
+    name: Template compatibility (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+            suffix: ""
+          - os: macos-15
+            target: macos
+            suffix: ""
+          - os: windows-latest
+            target: windows
+            suffix: ".exe"
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Harden Runner
+        if: runner.os == 'Linux'
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-releases
+            go-checksums
+            go-proxy
+            go-toolchain
+
+      - name: Check out source and pinned baseline history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+
+      - name: Test comparison and service fixtures
+        run: go -C tests/compatibility test ./...
+
+      - name: Build candidate CLI
+        env:
+          COMPAT_BINARY: .context/compatibility/atmos-candidate${{ matrix.suffix }}
+        run: |
+          mkdir -p .context/compatibility
+          go build -trimpath -o "$COMPAT_BINARY" .
+
+      # This builds the pinned OLD tree, verifies its behavior twice, then
+      # compares both actual CLIs on this OS. No snapshot regeneration or
+      # continue-on-error: every unapproved difference fails the required gate.
+      - name: Compare old and candidate CLIs
+        env:
+          COMPAT_BINARY: .context/compatibility/atmos-candidate${{ matrix.suffix }}
+        run: |
+          go -C tests/compatibility run . verify \
+            --candidate "$GITHUB_WORKSPACE/$COMPAT_BINARY" \
+            --report "$GITHUB_WORKSPACE/.context/compatibility/report.json"
+
+      - name: Upload compatibility observations
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: template-compatibility-${{ matrix.target }}
+          path: .context/compatibility/report.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Keep the three historical required-check names so branch protection does
+  # not need to change. Acceptance shards are checked per OS using job results,
+  # since needs.test.result aggregates every OS/shard. Template compatibility
+  # is also required: any unapproved difference blocks all three aliases.
+  test-required:
+    name: ${{ matrix.check }}
+    needs: [test, terraform-registry-cache, template-compatibility]
+    runs-on: ubuntu-24.04
+    if: ${{ always() }}
+    # `gh api .../actions/runs/.../jobs` (below) hits the REST API for this
+    # run's job list and needs actions:read - unlike needs.<job>.result, which
+    # is ambient but only exposes the whole matrix job's aggregated verdict.
+    # actions: read for the jobs listing; contents: read for the checkout
+    # that `go tool mage` needs.
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ["Acceptance Tests (linux)", "Acceptance Tests (macos)", "Acceptance Tests (windows)"]
+    steps:
+      - name: Require template compatibility
+        if: ${{ !cancelled() }}
+        env:
+          COMPAT_RESULT: ${{ needs.template-compatibility.result }}
+        run: |
+          if [ "$COMPAT_RESULT" != "success" ]; then
+            echo "Template compatibility has unapproved differences or could not be verified ($COMPAT_RESULT)."
+            exit 1
+          fi
+
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # A whole-run cancellation (e.g. superseded by a newer push to the same
+          # PR) skips the `test` matrix before it ever dispatches shard jobs, so
+          # the API query below would legitimately find 0 shards - not a real
+          # anomaly to fail loudly on. cancelled() reflects the run itself, unlike
+          # needs.test.result, which reports "skipped" for both this case and a
+          # genuine upstream (e.g. build) failure - so it can't replace this
+          # check. cancelled() is only valid in an `if:`, not inside a script, so
+          # the verification steps below are skipped via `if: ${{ !cancelled() }}`
+          # rather than early-exiting from within their run: blocks.
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            go-proxy
+            go-toolchain
+            go-vanity
+      - name: Skip verification (workflow run was cancelled)
+        if: ${{ cancelled() }}
+        run: echo "workflow run was cancelled (e.g. superseded by a newer push); nothing to verify"
+
+      - name: Check out code into the Go module directory
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # This job compiles only the Mage helper; skip the full build/test
+      # cache archive for this lightweight result check.
+      - name: Set up Go
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+        with:
+          go-version-file: "go.mod"
+          cache: 'false'
+
+      # The check itself lives in internal/ci/acceptance (CheckShardResults):
+      # it lists this attempt's jobs, waits for every "Acceptance Tests
+      # (<os>, shard N/M)" job to have a conclusion - the jobs API is
+      # eventually consistent and has returned an empty conclusion for a
+      # shard that finished minutes earlier - and fails unless all succeeded.
+      # The matrix stays a literal `check: [...]` list of the legacy check
+      # names because internal/ci/acceptance/verify.go's
+      # workflowRequiredCheckPattern requires it; the target OS is derived
+      # from the name in Go.
+      - name: Check per-OS test matrix result
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK: ${{ matrix.check }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: go tool mage ci:checkShardResults "$REPO" "$RUN_ID" "$RUN_ATTEMPT" "$CHECK"
+
+      - name: Check terraform-registry-cache result
+        # terraform-registry-cache only runs a linux/windows matrix (no macos
+        # leg - see its `matrix.flavor` above), so its aggregated result must
+        # not gate the macos alias.
+        if: ${{ !cancelled() && matrix.check != 'Acceptance Tests (macos)' }}
+        run: |
+          if [ "${{ needs.terraform-registry-cache.result }}" != "success" ]; then
+            echo "terraform-registry-cache result was '${{ needs.terraform-registry-cache.result }}'"
+            exit 1
+          fi
+
+  coverage:
+    name: Upload acceptance coverage to Codecov
+    needs: [build, test, magefiles]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # `atmos test coverage download-shards` (below) runs `gh run download`,
+    # which hits the REST API for artifacts of this run and needs actions:read
+    # - unlike actions/download-artifact, which authenticates via the ambient
+    # artifact-service token and doesn't need it.
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          # This job was skipped in the only sampled run (upstream test matrix
+          # had a failed shard), so there's no observed egress data to build an
+          # allowlist from yet. Stays audit until re-sampled from a green run.
+          egress-policy: audit
+
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Atmos (install build artifact for linux)
+        uses: ./.github/actions/setup-atmos-install
+        with:
+          target: linux
+          path: ${{ github.workspace }}
+          add-to-path: 'true'
+
+      # The composite (restore-only) rather than raw setup-go: this thin job
+      # merges coverage and tests the SDK, and with setup-go's built-in
+      # cache it could win the save race and freeze a near-empty archive
+      # under the shared Linux key.
+      - name: Set up Go for native coverage merge
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
+        # Runs before the (up to 10-minute) shard download, which only needs
+        # the installed atmos binary, so a hung setup reaches its 12-minute
+        # bound before the 15-minute job timeout (#3766).
+
+      # Atmos downloads all shard artifacts concurrently with per-shard retry.
+      - name: Download linux shard coverage artifacts
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: atmos test coverage download-shards
+
+      - name: Merge native coverage data
+        run: go tool mage coverage:mergeShards
+
+      - name: Download magefiles coverage report artifact
         uses: ./.github/actions/download-artifact-retry
         with:
-          name: acceptance-coverage-linux
+          name: magefiles-coverage-linux
           path: ${{ github.workspace }}
 
+      - name: Download tools/noticegen coverage report artifact
+        uses: ./.github/actions/download-artifact-retry
+        with:
+          name: noticegen-coverage-linux
+          path: ${{ github.workspace }}
+
+      - name: Download tools/gomodcheck coverage report artifact
+        uses: ./.github/actions/download-artifact-retry
+        with:
+          name: gomodcheck-coverage-linux
+          path: ${{ github.workspace }}
+
+      # Upload the standalone SDK and root-module coverage together. An early
+      # SDK-only upload can leave a failing GitHub check behind when Codecov
+      # publishes the later combined result as a separate commit status.
+      - name: Collect standalone SDK coverage
+        working-directory: sdk
+        env:
+          CGO_ENABLED: "0"
+        run: go test -coverpkg=./... -coverprofile=../sdk-coverage.out ./...
+
+      - name: Collect official plugin coverage
+        env:
+          CGO_ENABLED: "0"
+          GOWORK: "off"
+          # Each package module pins its own Go version; plugins/terragrunt needs a newer
+          # toolchain than the root go.mod this job installs.
+          GOTOOLCHAIN: auto
+        run: |
+          # Each official package is a separate module with an independent version.
+          printf 'mode: set\n' > plugins-coverage.out
+          for module in plugins/*/go.mod; do
+            directory="$(dirname "$module")"
+            go -C "$directory" test -coverprofile=coverage.out ./...
+            tail -n +2 "$directory/coverage.out" >> plugins-coverage.out
+          done
+
+      # The repository's sole Codecov upload: publish only after the full
+      # acceptance matrix and tooling tests succeed. Focused workflow reports
+      # remain artifacts so they cannot masquerade as project-wide coverage.
       - name: Upload coverage report to Codecov
         timeout-minutes: 10
         continue-on-error: true
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           slug: ${{ github.repository }}
-          files: coverage.out
+          files: coverage.out,magefiles-coverage.out,noticegen-coverage.out,gomodcheck-coverage.out,sdk-coverage.out,plugins-coverage.out
           disable_search: true
           # Codecov's uploader downloads its CLI and verifies the binary's GPG
           # signature. Transient Codecov-side issues (e.g. an empty public-key
           # import: "gpg: no valid OpenPGP data found" / "Can't check signature:
           # No public key") make verification exit 1, which would hard-fail this
           # job even when every test passed. Don't let a coverage-upload/infra
-          # flake fail a green test run — the 85% coverage gate is still enforced
-          # by Codecov's own PR status check, independent of this step's exit code.
+          # flake fail a green test run — the 90% patch coverage target is still
+          # reported by Codecov's own PR status check (currently informational),
+          # independent of this step's exit code.
           fail_ci_if_error: false
           flags: unittests
           verbose: true
@@ -397,7 +1361,7 @@ jobs:
   docker:
     name: "[lint] Dockerfile"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The workflow-level `permissions:` block above (added in #2487 for
     # `packages: read` on ghcr.io pulls) REPLACES — not extends — the default
     # token scope for every job. That stripped the implicit
@@ -409,12 +1373,21 @@ jobs:
       contents: read
       security-events: write
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            trivy
+            docker-mirror
       - name: Check out code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         id: hadolint
         with:
           dockerfile: Dockerfile
@@ -425,15 +1398,40 @@ jobs:
           # DL3008 Pin versions in apt-get install
           ignore: DL3008
 
+      # Code scanning cannot attach results to a merge queue's synthetic
+      # `refs/heads/gh-readonly-queue/...` ref: the upload fails with "ref ...
+      # not found", which (with wait-for-processing) fails this step, skips the
+      # Trivy scan below, and then fails the second upload on the missing SARIF
+      # file -- evicting the PR from the queue for a result nobody consumes.
+      # The same commit was already scanned on the PR run.
       - name: Upload SARIF file
-        uses: github/codeql-action/upload-sarif@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4.36.2
-        if: always()
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        if: always() && github.event_name != 'merge_group'
         with:
           # Path to SARIF file relative to the root of the repository
           sarif_file: hadolint.sarif
           # Optional category for the results (used to differentiate multiple results for one commit)
           category: hadolint
           wait-for-processing: true
+
+      # hadolint covers Dockerfile syntax/best-practices; this covers
+      # CIS-Docker-Benchmark-style config issues (missing USER, HEALTHCHECK,
+      # etc.) that hadolint doesn't. Reuses the Trivy binary already used for
+      # the built-image scan in build.yml.
+      - name: "Trivy config scan (Dockerfile)"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: Dockerfile
+          format: sarif
+          output: trivy-config.sarif
+
+      - name: Upload Trivy config scan results
+        if: always() && github.event_name != 'merge_group'
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
 
   # Run the AWS-emulator demo tests against Floci (a free, LocalStack-compatible emulator;
   # LocalStack Community Edition was EOL'd in March 2026).
@@ -442,7 +1440,7 @@ jobs:
   floci:
     name: "[floci] ${{ matrix.demo-folder }}"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     strategy:
       fail-fast: false
@@ -451,12 +1449,28 @@ jobs:
           - emulator-aws
           - terraform-tests
           - backend-provisioning
+          - cloudformation-advanced
+          - cdk-cloudformation
+          - cdk-terraform
 
     timeout-minutes: 30
     steps:
-
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            sigstore
+            terraform
+            docker-mirror
+            telemetry
+            floci-registry
+            npm-registry
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -465,12 +1479,21 @@ jobs:
         with:
           target: linux
 
+      # Restore the toolchain directory first so the installs below skip
+      # tools already on disk (restore-only; the build job's linux leg is
+      # this key's writer).
+      - name: Restore the Atmos toolchain cache
+        continue-on-error: true
+        uses: ./actions/cache
+        with:
+          mode: restore-only
+
       - name: Install Terraform and OpenTofu with Atmos toolchain
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           atmos toolchain install hashicorp/terraform
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
+          atmos toolchain install opentofu/opentofu
           atmos toolchain env --format=github
 
       - name: Verify OpenTofu
@@ -490,22 +1513,28 @@ jobs:
   floci-go:
     name: "[floci] go e2e"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       floci:
         # Pin by immutable digest for reproducibility/supply-chain safety (matches our SHA-pinned actions). Comment tracks the human-readable tag.
-        image: floci/floci@sha256:c88ec20bf221630dd195d38a14eeb0ac52ddfa72c37ebb3c8aa17f63ae27c5f2 # 1.5.23
+        image: floci/floci@sha256:4e451c39c7bb88e3cd4f87e8fc0c25d5b47695a51185d521e2241fa00486e8eb # 1.5.23
+        # Harden Runner can restart Docker after GitHub starts services.
+        options: --restart always
         ports:
           - 4566:4566
       floci-gcp:
         # Pin by immutable digest for reproducibility/supply-chain safety. Comment tracks the human-readable tag.
-        image: floci/floci-gcp@sha256:a6420f308ad721fa4a203b70658563eab9c8fbc8d091feca2d95016239f5854a # latest
+        image: floci/floci-gcp@sha256:102db655af6facdcd1ec621e108558aafc46c817eaada63236d3acf3c5e92aaa # latest
+        # Harden Runner can restart Docker after GitHub starts services.
+        options: --restart always
         ports:
           - 4588:4588
       floci-az:
         # Pin by immutable digest for reproducibility/supply-chain safety. Comment tracks the human-readable tag.
-        image: floci/floci-az@sha256:1e514c57db14dc41938f7925bbc1aca0293aa4da272c7014d98f1fba378cedb2 # latest
+        image: floci/floci-az@sha256:5e403a7d788c24ab2d1dc03d4803ef2d3962ca01522abba65ed86f221ae87ac0 # latest
+        # Harden Runner can restart Docker after GitHub starts services.
+        options: --restart always
         env:
           FLOCI_AZ_TLS_ENABLED: "true"
         ports:
@@ -513,10 +1542,38 @@ jobs:
 
     timeout-minutes: 30
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            github-containers
+            sigstore
+            terraform
+            opentofu
+            docker-hub
+            docker-mirror
+            telemetry
+            go-proxy
+            go-toolchain
+            ubuntu-packages
+            floci-test-services
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Test service recovery
+        run: python3 -m unittest discover -s .github/actions/restore-services
+
+      # Harden Runner can restart Docker after Actions starts service containers.
+      - name: Restore job services
+        uses: ./.github/actions/restore-services
+        with:
+          services: ${{ toJSON(job.services) }}
 
       - name: Set up Atmos (install build artifact)
         uses: ./.github/actions/setup-atmos-install
@@ -524,43 +1581,48 @@ jobs:
           target: linux
 
       - name: Set up Go
-        # setup-go v6 requires runner v2.327.1+ and can affect toolchain handling.
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+
+      # Restore the toolchain directory first so the install below skips
+      # tools already on disk (restore-only; the build job's linux leg is
+      # this key's writer).
+      - name: Restore the Atmos toolchain cache
+        continue-on-error: true
+        uses: ./actions/cache
         with:
-          go-version-file: "go.mod"
-          cache: false
+          mode: restore-only
 
       - name: Install OpenTofu with Atmos toolchain
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
+          atmos toolchain install opentofu/opentofu
           atmos toolchain env --format=github
 
       - name: Verify OpenTofu
         run: tofu version
 
-      - name: Install Linux build dependencies
-        run: |
-          # The Azure mirror used by GitHub's Ubuntu runners can stall long
-          # enough to exhaust this job's timeout. Use Ubuntu's primary archive
-          # for this small, deterministic dependency install instead.
-          sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
-
+      # CGO stays off, as in the repository's other Go test paths. The only cgo
+      # code in the build is the USB HID library behind the SAML U2F support,
+      # which needs libudev-dev and therefore an apt install. Under this job's
+      # egress allowlist apt intermittently cannot reach archive.ubuntu.com
+      # (its address rotates), which failed the whole job before any test ran.
       - name: Run Floci Go E2E tests
         env:
+          CGO_ENABLED: "0"
           ATMOS_TEST_FLOCI: "true"
           FLOCI_ENDPOINT_URL: "http://localhost:4566"
           FLOCI_GCP_ENDPOINT: "http://localhost:4588"
           FLOCI_AZURE_ENDPOINT: "http://localhost:4577"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: go test ./tests -run 'Test((AWS(StoreHooks|Secrets)|GCPSecrets|AzureSecrets)FlociE2E|LocalGitOpsPushE2E|Scaffold(AWSLandingZone|GCPLandingZone|AzureLandingZone|AWSApp)FlociE2E|InitFromTemplateRepoGiteaE2E|TerraformFlociTfmigrateS3History)' -count=1 -timeout 25m -v
+        run: go test ./tests -run 'Test((AWS(StoreHooks|Secrets)|GCPSecrets|AzureSecrets)FlociE2E|AWSCredentialProcessFlociE2E|LocalGitOpsPushE2E|GiteaActionsE2E|Scaffold(AWSLandingZone|GCPLandingZone|AzureLandingZone|AWSApp)FlociE2E|InitFromTemplateRepoGiteaE2E|TerraformFlociTfmigrateS3History|TerraformComponentMocksFallbackFlociS3)' -count=1 -timeout 25m -v
 
-  # run k3s demo tests
+  # Run the approachable k3s demos plus the focused native Helm lifecycle
+  # scenario. Keep failure-path coverage under tests/fixtures so public examples
+  # remain small, happy-path configurations.
   k3s:
-    name: "[k3s-${{ matrix.flavor.target }}] ${{ matrix.demo-folder }}"
+    name: "[k3s-${{ matrix.flavor.target }}] ${{ matrix.fixture.name }}"
     needs: build
     runs-on: ${{ matrix.flavor.os }}
     env:
@@ -571,16 +1633,51 @@ jobs:
       fail-fast: false
       matrix:
         flavor:
-          - { os: ubuntu-latest, target: linux, artifact: linux }
+          - { os: ubuntu-24.04, target: linux, artifact: linux }
           - { os: "macos-15-intel", target: macos, artifact: macos-intel }
-        demo-folder:
-          - demo-helmfile
-          - helm
+        fixture:
+          - { name: demo-helmfile, path: examples/demo-helmfile }
+          - { name: helm, path: examples/helm }
+          - { name: helm-lifecycle, path: tests/fixtures/scenarios/helm-lifecycle }
+        # helm-lifecycle's watcher-based install/upgrade waits stall on the
+        # doubly-nested k3s of the macOS Colima runner (k3s -> Docker -> Colima
+        # VM), where Helm's status-watcher API watch is unreliable and every
+        # watcher-waited release burns its full timeout. The same fixture passes
+        # in ~4m on Linux and on local macOS Docker Desktop, so this is a Colima
+        # runner limitation, not a lifecycle bug. Run it on Linux only; the
+        # demo-helmfile and helm fixtures still exercise the macOS k3s path.
+        exclude:
+          - flavor: { os: "macos-15-intel", target: macos, artifact: macos-intel }
+            fixture: { name: helm-lifecycle, path: tests/fixtures/scenarios/helm-lifecycle }
 
-    timeout-minutes: 60
+    # The macOS matrix may spend up to 55 minutes starting Colima, followed by
+    # two bounded 45-minute test attempts. Keep the job ceiling above those
+    # nested budgets so the second retry can finish and emit diagnostics.
+    timeout-minutes: 180
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Operating-system background services on the hosted macOS image
+          # (software update, CDN, certificate revocation, time sync) are
+          # listed below the job-specific endpoints; see the `test` job's
+          # allowed-endpoints comment for the rationale.
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            github-containers
+            sigstore
+            helm
+            docker-hub
+            docker-mirror
+            telemetry
+            macos-services
+            ubuntu-packages
+            kubernetes-registries
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -601,7 +1698,14 @@ jobs:
 
       - name: Start Docker-compatible runtime on macOS
         if: matrix.flavor.target == 'macos'
-        timeout-minutes: 45
+        # setup-colima is vz-only; qemu failed on this Intel runner (see
+        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for brew
+        # (7m), cleanup (1.5m), two start/info attempts (14m each), diagnostics
+        # and intermediate cleanup (~4m), verification plus the VM DNS
+        # readiness gate (3m), and two image pulls with backoff (10.5m). The
+        # 55m step cap covers these ~54m of nested budgets; the 180m job cap
+        # also covers both 45m test attempts.
+        timeout-minutes: 55
         uses: ./.github/actions/setup-colima
 
       - name: Configure Docker Hub mirror on Linux
@@ -617,17 +1721,26 @@ jobs:
           else
             printf '%s\n' '{"registry-mirrors":["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json >/dev/null
           fi
-          sudo systemctl restart docker
-          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F 'https://mirror.gcr.io'
+          # Registry mirrors support live reload; restarting Docker can fail
+          # after runner hardening and interrupt existing containers.
+          sudo systemctl reload docker
+          for _ in {1..10}; do
+            if docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F 'https://mirror.gcr.io'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo '::error::Docker did not activate the registry mirror after reload'
+          exit 1
 
       - name: Write a default AWS profile to the AWS config file
         run: |
           mkdir -p ~/.aws
           echo '[default]' > ~/.aws/config
 
-      - name: Run tests for ${{ matrix.demo-folder }}
+      - name: Run tests for ${{ matrix.fixture.name }}
         run: |
-          cd examples/${{ matrix.demo-folder }}
+          cd "${{ matrix.fixture.path }}"
           run_with_timeout() {
             python3 - "$@" <<'PY'
           import os
@@ -653,8 +1766,20 @@ jobs:
           }
 
           cleanup_k3s() {
-            atmos emulator down kubernetes -s dev || true
-            docker rm -f atmos-dev-emulator-kubernetes >/dev/null 2>&1 || true
+            run_with_timeout 60 atmos emulator down kubernetes -s dev || true
+            run_with_timeout 30 docker rm -f atmos-dev-emulator-kubernetes >/dev/null 2>&1 || true
+          }
+
+          diagnose_k3s() {
+            if ! run_with_timeout 15 docker inspect atmos-dev-emulator-kubernetes >/dev/null 2>&1; then
+              return
+            fi
+
+            echo "::group::k3s workload diagnostics"
+            run_with_timeout 30 docker exec atmos-dev-emulator-kubernetes kubectl get pods,jobs,deployments -A -o wide || true
+            run_with_timeout 30 docker exec atmos-dev-emulator-kubernetes kubectl get events -A --sort-by=.lastTimestamp || true
+            run_with_timeout 30 docker exec atmos-dev-emulator-kubernetes ctr --namespace k8s.io images list || true
+            echo "::endgroup::"
           }
 
           # macOS k3s jobs can occasionally hang in the Docker/Colima stack.
@@ -662,7 +1787,7 @@ jobs:
           # whole job timeout and cancelling the required aggregate check.
           attempt_timeout=1500
           if [ "${{ matrix.flavor.target }}" = "macos" ]; then
-            attempt_timeout=900
+            attempt_timeout=2700
           fi
 
           trap cleanup_k3s EXIT
@@ -670,6 +1795,7 @@ jobs:
             run_with_timeout "${attempt_timeout}" atmos test && exit 0
             status=$?
             echo "atmos test failed (attempt ${attempt}/2, status ${status})" >&2
+            diagnose_k3s
             cleanup_k3s
             [ "${attempt}" -lt 2 ] && sleep 15
           done
@@ -678,10 +1804,24 @@ jobs:
   k3s-required:
     name: "[k3s] demo-helmfile"
     needs: k3s
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: ${{ always() }}
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Pure bash conditional on needs.k3s.result; no external calls at all.
+          # See the matching comment on test-required's per-OS check step: a
+          # whole-run cancellation is not a genuine k3s failure, and cancelled()
+          # is only valid in an `if:`, not inside a script.
+          policies: >-
+            none
+      - name: Skip verification (workflow run was cancelled)
+        if: ${{ cancelled() }}
+        run: echo "workflow run was cancelled (e.g. superseded by a newer push); nothing to verify"
+
       - name: Check k3s matrix result
+        if: ${{ !cancelled() }}
         run: |
           if [ "${{ needs.k3s.result }}" != "success" ]; then
             echo "k3s matrix result was '${{ needs.k3s.result }}'"
@@ -707,21 +1847,36 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-latest
+          - ubuntu-24.04
           - macos-15
     timeout-minutes: 20
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Operating-system background services on the hosted macOS image
+          # (software update, CDN, certificate revocation, time sync) are
+          # listed below the job-specific endpoints; see the `test` job's
+          # allowed-endpoints comment for the rationale.
+          # Allow setup-go's version manifest and official fallback download
+          # chain, plus module checksum verification on runners with cold caches.
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            macos-services
+            go-proxy
+            go-toolchain
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Set up Go
-        # setup-go v6 requires runner v2.327.1+ and can affect toolchain handling.
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          cache: false
-          go-version-file: "go.mod"
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
 
       - name: Download Go dependencies
         shell: bash
@@ -746,7 +1901,10 @@ jobs:
 
       - name: Run Kubernetes end-to-end tests
         env:
-          GOCACHE: ${{ runner.temp }}/go-build
+          # No GOCACHE override here: setup-go-cache above restored the warm
+          # build cache into the default GOCACHE, and a previous
+          # `GOCACHE: runner.temp/go-build` override made the test compile
+          # into an empty directory — nullifying the restore entirely.
           GOTMPDIR: ${{ runner.temp }}/go-tmp
           TMPDIR: ${{ runner.temp }}/tmp
           # Atmos builds with CGO disabled. Match that here so the
@@ -757,7 +1915,7 @@ jobs:
           # than silently skipping all coverage.
           ATMOS_ENVTEST_REQUIRED: "true"
         run: |
-          mkdir -p "$GOCACHE" "$GOTMPDIR" "$TMPDIR"
+          mkdir -p "$GOTMPDIR" "$TMPDIR"
           go test -tags envtest -count=1 ./pkg/component/kubernetes/... -run TestEnvtest
 
   # run other demo tests
@@ -769,8 +1927,8 @@ jobs:
       fail-fast: false
       matrix:
         flavor:
-          - { os: ubuntu-latest, target: linux }
-          - { os: windows-latest, target: windows }
+          - { os: ubuntu-24.04, target: linux }
+          - { os: windows-2022, target: windows }
           - { os: "macos-15", target: macos }
         demo-folder:
           - examples/demo-atlantis
@@ -792,20 +1950,63 @@ jobs:
           # - examples/demo-multi-cloud
           - examples/demo-vendoring
           - examples/config-profiles
+          - examples/tagging-default-tags
+          - examples/tagging-null-label
           - tests/fixtures/scenarios/complete
 
     timeout-minutes: 20
     steps:
+      # Draft PRs skip every Windows step in this job (no checkout), so skip
+      # Harden Runner for them as well; see the `build` job's note.
+      - name: Harden Runner
+        if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Operating-system background services on the hosted Windows and
+          # macOS images (connectivity probes, push notifications, update and
+          # settings/telemetry checks, time sync, certificate revocation for
+          # GitHub's Sectigo chain, Apple software-update and CDN hosts) are
+          # listed below their job-specific endpoints. StepSecurity Insights
+          # showed them blocked on every Windows/macOS job -- they are not
+          # implicitly allowed -- and each blocked lookup is retried by the OS
+          # for the whole job (NCSI probes every few seconds; schannel
+          # revocation checks stall TLS to github.com). Allowing them removes
+          # that churn without widening what our own steps can reach. Source:
+          # StepSecurity Insights -> Network Events; keep in sync with the
+          # other Windows/macOS legs in this file.
+          # Artifact downloads can use a different Azure storage account than
+          # the cache host auto-detected by harden-runner (e.g. sa5 vs sa2).
+          policies: >-
+            github
+            github-blob-storage
+            github-archives
+            github-releases
+            github-content
+            github-containers
+            go-checksums
+            sigstore
+            terraform
+            helm
+            telemetry
+            macos-services
+            windows-services
+            go-proxy
+            go-mock-dependencies
       - name: Check out code into the Go module directory
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - name: Add GNU tar to flavor.target (significantly faster than windows tar)
+      # Repairs the runner's DNS if harden-runner's Windows post step kills its
+      # agent mid-"restoring system DNS" (a race against its 10-second wait);
+      # without it the job's steps all pass but the job never reports
+      # completion and GitHub cancels it 30-40 minutes later. Windows-only,
+      # no-op elsewhere. See the action's description and
+      # docs/fixes/2026-09-03-harden-runner-windows-dns-restore-race.md.
+      - name: Guard DNS against the harden-runner post-step race
         if: matrix.flavor.target == 'windows' && ! github.event.pull_request.draft
-        shell: pwsh
-        run: echo "C:\Program Files\Git\usr\bin" >> $Env:GITHUB_PATH
+        uses: ./.github/actions/windows-dns-guard
 
       - name: Set up Atmos (install build artifact for ${{ matrix.flavor.target }})
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
@@ -815,14 +2016,11 @@ jobs:
           path: ${{ github.workspace }}
           add-to-path: 'true'
 
-      - name: Install Terraform and OpenTofu with Atmos toolchain
+      - name: Set up the CI toolchain
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          atmos toolchain install hashicorp/terraform
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
-          atmos toolchain env --format=github
+        uses: ./.github/actions/ci-toolchain
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify OpenTofu
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
@@ -877,7 +2075,10 @@ jobs:
   lint:
     name: "[lint] ${{ matrix.demo-folder }}"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -903,8 +2104,24 @@ jobs:
 
     timeout-minutes: 20
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          # Artifact downloads can use a different Azure storage account than
+          # the cache host auto-detected by harden-runner (e.g. sa5 vs sa2).
+          policies: >-
+            github
+            github-blob-storage
+            github-archives
+            github-releases
+            github-content
+            sigstore
+            helm
+            telemetry
+            hashicorp-releases
+            sigstore-legacy
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -912,14 +2129,16 @@ jobs:
         uses: ./.github/actions/setup-atmos-install
         with:
           target: linux
+          # Bypass the internal ListArtifacts service, which can refuse all retries.
+          github-token: ${{ github.token }}
 
-      - name: Install OpenTofu and TFLint with Atmos toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
-          atmos toolchain install --default terraform-linters/tflint@0.59.1
-          atmos toolchain env --format=github
+      # The build job already installed and verified the pinned tools. The
+      # shared action skips cached binaries and retries installs on a miss.
+      - name: Set up the CI toolchain
+        uses: ./.github/actions/ci-toolchain
+        with:
+          cache: restore-only
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify OpenTofu and TFLint
         run: |
@@ -935,11 +2154,24 @@ jobs:
   hooks-tflint:
     name: "[hooks-tflint] example"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            sigstore
+            helm
+            telemetry
+            hashicorp-releases
+            sigstore-legacy
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -948,13 +2180,13 @@ jobs:
         with:
           target: linux
 
-      - name: Install OpenTofu and TFLint with Atmos toolchain
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          atmos toolchain install --default opentofu/opentofu@${{ env.OPEN_TOFU_VERSION }}
-          atmos toolchain install --default terraform-linters/tflint@0.59.1
-          atmos toolchain env --format=github
+      # The build job already installed and verified the pinned tools. The
+      # shared action skips cached binaries and retries installs on a miss.
+      - name: Set up the CI toolchain
+        uses: ./.github/actions/ci-toolchain
+        with:
+          cache: restore-only
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run the TFLint hook example
         working-directory: examples/hooks-tflint
@@ -964,7 +2196,7 @@ jobs:
   validate:
     name: "[validate] ${{ matrix.demo-folder }}"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -993,8 +2225,15 @@ jobs:
 
     timeout-minutes: 20
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            telemetry
       - name: Check out code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -1026,20 +2265,46 @@ jobs:
   container-step:
     name: "[container-step] example"
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       registry:
         image: registry:2
+        # Harden Runner can restart Docker after GitHub starts services.
+        options: >-
+          --restart always
+          --health-cmd "wget -q --spider http://127.0.0.1:5000/v2/"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 60
         ports:
           - 5000:5000
 
     timeout-minutes: 15
     steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            docker-hub
+            docker-mirror
+            telemetry
+            go-proxy
+            go-toolchain
       - name: Check out code into the Go module directory
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      # Harden Runner can restart Docker after Actions starts service containers.
+      - name: Restore job services
+        uses: ./.github/actions/restore-services
+        with:
+          services: ${{ toJSON(job.services) }}
 
       - name: Set up Atmos (install build artifact)
         uses: ./.github/actions/setup-atmos-install
@@ -1047,9 +2312,8 @@ jobs:
           target: linux
 
       - name: Set up Go for the Buildx cache integration test
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: "go.mod"
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
 
       - name: Verify remote Buildx registry cache
         env:
@@ -1081,12 +2345,10 @@ jobs:
           fi
           echo "failing-check correctly returned a non-zero exit code"
 
-  release:
-    needs: [test, kubernetes-e2e, lint, mock, k3s, floci, floci-go, docker, validate, container-step]
-    if: github.event_name == 'push'
-    uses: cloudposse/.github/.github/workflows/shared-go-auto-release.yml@8244c7c9142e92281e7841f655fa48e9ceb9b454 # main
-    with:
-      publish: false
-      format: binary
-      runs-on: '["runs-on=${{github.run_id}}", "runner=large", "tag=atmos","extras=s3-cache", "private=false"]'
-    secrets: inherit
+  # The release job used to live here, gated on `needs: [test,
+  # terraform-registry-cache, kubernetes-e2e, lint, mock, k3s, floci,
+  # floci-go, docker, validate, container-step, magefiles]`. It's now
+  # .github/workflows/release.yml, triggered by this workflow's completion
+  # instead - a release-drafter or summarization hiccup no longer shows up as
+  # a "Tests" failure on main (see docs/fixes), and the workflow_run trigger
+  # doesn't need that job list hand-maintained.

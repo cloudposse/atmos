@@ -36,7 +36,7 @@ func TestSetupTerraformAuth_EmptyConfig_NoProviders(t *testing.T) {
 		ComponentFromArg: "",
 	}
 
-	authMgr, err := setupTerraformAuth(&atmosConfig, &info)
+	authMgr, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.NoError(t, err)
 	// With no auth providers configured the AuthManager should be nil.
 	assert.Nil(t, authMgr)
@@ -59,7 +59,7 @@ func TestSetupTerraformAuth_ErrInvalidComponent(t *testing.T) {
 		ComponentFromArg: "nonexistent",
 	}
 
-	_, err := setupTerraformAuth(&atmosConfig, &info)
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errUtils.ErrInvalidComponent), "expected ErrInvalidComponent but got: %v", err)
 	// Must NOT be additionally wrapped — doing so would change the sentinel seen by callers.
@@ -72,14 +72,14 @@ func TestSetupTerraformAuth_ErrInvalidComponent(t *testing.T) {
 func TestSetupTerraformAuth_AuthCreatorError_WrapsWithSentinel(t *testing.T) {
 	orig := defaultAuthManagerCreator
 	t.Cleanup(func() { defaultAuthManagerCreator = orig })
-	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ string) (auth.AuthManager, error) {
+	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
 		return nil, errors.New("auth backend unavailable")
 	}
 
 	atmosConfig := schema.AtmosConfiguration{}
 	info := schema.ConfigAndStacksInfo{}
 
-	_, err := setupTerraformAuth(&atmosConfig, &info)
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errUtils.ErrFailedToInitializeAuthManager), "expected ErrFailedToInitializeAuthManager but got: %v", err)
 }
@@ -99,14 +99,14 @@ func TestSetupTerraformAuth_IdentityStoredAndManagerSet(t *testing.T) {
 
 	orig := defaultAuthManagerCreator
 	t.Cleanup(func() { defaultAuthManagerCreator = orig })
-	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ string) (auth.AuthManager, error) {
+	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
 		return mockMgr, nil
 	}
 
 	atmosConfig := schema.AtmosConfiguration{}
 	info := schema.ConfigAndStacksInfo{Identity: ""}
 
-	mgr, err := setupTerraformAuth(&atmosConfig, &info)
+	mgr, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.NoError(t, err)
 	assert.Equal(t, mockMgr, mgr)
 	// storeAutoDetectedIdentity takes the last element of the chain.
@@ -120,7 +120,7 @@ func TestSetupTerraformAuth_IdentityStoredAndManagerSet(t *testing.T) {
 func TestSetupTerraformAuth_NilManager_NoAuthBridge(t *testing.T) {
 	orig := defaultAuthManagerCreator
 	t.Cleanup(func() { defaultAuthManagerCreator = orig })
-	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ string) (auth.AuthManager, error) {
+	defaultAuthManagerCreator = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
 		return nil, nil
 	}
 
@@ -128,7 +128,7 @@ func TestSetupTerraformAuth_NilManager_NoAuthBridge(t *testing.T) {
 	info := schema.ConfigAndStacksInfo{}
 
 	assert.NotPanics(t, func() {
-		mgr, err := setupTerraformAuth(&atmosConfig, &info)
+		mgr, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 		require.NoError(t, err)
 		assert.Nil(t, mgr)
 		assert.Nil(t, info.AuthManager)
@@ -148,7 +148,7 @@ func TestSetupTerraformAuth_MergedConfigError_WrapsWithInvalidAuthConfig(t *test
 	atmosConfig := schema.AtmosConfiguration{}
 	info := schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "mycomp"}
 
-	_, err := setupTerraformAuth(&atmosConfig, &info)
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errUtils.ErrInvalidAuthConfig), "expected ErrInvalidAuthConfig, got: %v", err)
 	assert.False(t, errors.Is(err, errUtils.ErrInvalidComponent))
@@ -205,7 +205,7 @@ func TestSetupTerraformAuth_IdentityFlagPropagatesToAuthCreator(t *testing.T) {
 	var capturedIdentity string
 	origCreator := defaultAuthManagerCreator
 	t.Cleanup(func() { defaultAuthManagerCreator = origCreator })
-	defaultAuthManagerCreator = func(identity string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ string) (auth.AuthManager, error) {
+	defaultAuthManagerCreator = func(identity string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
 		capturedIdentity = identity
 		// Return nil manager so we don't trip into authenticateWithIdentity logic.
 		return nil, nil
@@ -221,7 +221,7 @@ func TestSetupTerraformAuth_IdentityFlagPropagatesToAuthCreator(t *testing.T) {
 		SubCommand:       "plan",
 	}
 
-	_, err := setupTerraformAuth(&atmosConfig, &info)
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.NoError(t, err)
 
 	assert.Equal(t, "core-root/admin", capturedIdentity,
@@ -248,7 +248,7 @@ func TestSetupTerraformAuth_EmptyIdentity_AllowsAutoDetection(t *testing.T) {
 	var capturedIdentity string
 	origCreator := defaultAuthManagerCreator
 	t.Cleanup(func() { defaultAuthManagerCreator = origCreator })
-	defaultAuthManagerCreator = func(identity string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ string) (auth.AuthManager, error) {
+	defaultAuthManagerCreator = func(identity string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
 		capturedIdentity = identity
 		return nil, nil
 	}
@@ -256,9 +256,64 @@ func TestSetupTerraformAuth_EmptyIdentity_AllowsAutoDetection(t *testing.T) {
 	atmosConfig := schema.AtmosConfiguration{}
 	info := schema.ConfigAndStacksInfo{Identity: ""}
 
-	_, err := setupTerraformAuth(&atmosConfig, &info)
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
 	require.NoError(t, err)
 
 	assert.Equal(t, "", capturedIdentity,
 		"empty info.Identity must remain empty so pkg/auth.resolveIdentityName can auto-detect the default")
+}
+
+// TestSetupTerraformAuth_MergedConfigError_IdentityConfigOffersProfileFallback reproduces
+// the reported bug: a stack component declares a `default: true` identity marker that
+// isn't defined in the currently loaded global auth config (pkg/auth/config_helpers.go's
+// resolveComponentIdentityMarker), which getMergedAuthConfig surfaces as
+// ErrInvalidIdentityConfig before any AuthManager exists. When a profile defines that
+// identity, setupTerraformAuth must offer the same profile-selection prompt `atmos auth
+// login` already has instead of the flat "invalid auth config: invalid identity config".
+func TestSetupTerraformAuth_MergedConfigError_IdentityConfigOffersProfileFallback(t *testing.T) {
+	tmpDir := setupExecProfileFallbackFixture(t)
+
+	origGetter := defaultMergedAuthConfigGetter
+	t.Cleanup(func() { defaultMergedAuthConfigGetter = origGetter })
+	defaultMergedAuthConfigGetter = func(_ *schema.AtmosConfiguration, _ *schema.ConfigAndStacksInfo) (*schema.AuthConfig, error) {
+		return nil, errUtils.Build(errUtils.ErrInvalidIdentityConfig).
+			WithExplanationf("Component default identity %q is not defined in the active global auth configuration", "root-admin").
+			WithContext("identity", "root-admin").
+			WithExitCode(1).
+			Err()
+	}
+
+	atmosConfig := schema.AtmosConfiguration{CliConfigPath: tmpDir}
+	info := schema.ConfigAndStacksInfo{Stack: "core-ue2-auto", ComponentFromArg: "vpc"}
+
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, errUtils.ErrIdentityNotFound),
+		"expected the profile-fallback's ErrIdentityNotFound, got: %v", err)
+	assert.False(t, errors.Is(err, errUtils.ErrInvalidAuthConfig),
+		"profile fallback must replace the flat \"invalid auth config: invalid identity config\" wrap")
+}
+
+// TestSetupTerraformAuth_MergedConfigError_IdentityConfigNoCandidateStillWraps verifies
+// the pre-existing behavior is preserved when no profile defines the missing identity:
+// setupTerraformAuth must still fall back to the flat ErrInvalidAuthConfig wrap.
+func TestSetupTerraformAuth_MergedConfigError_IdentityConfigNoCandidateStillWraps(t *testing.T) {
+	tmpDir := setupExecProfileFallbackFixture(t)
+
+	origGetter := defaultMergedAuthConfigGetter
+	t.Cleanup(func() { defaultMergedAuthConfigGetter = origGetter })
+	defaultMergedAuthConfigGetter = func(_ *schema.AtmosConfiguration, _ *schema.ConfigAndStacksInfo) (*schema.AuthConfig, error) {
+		return nil, errUtils.Build(errUtils.ErrInvalidIdentityConfig).
+			WithContext("identity", "totally-unknown-identity").
+			WithExitCode(1).
+			Err()
+	}
+
+	atmosConfig := schema.AtmosConfiguration{CliConfigPath: tmpDir}
+	info := schema.ConfigAndStacksInfo{Stack: "core-ue2-auto", ComponentFromArg: "vpc"}
+
+	_, err := terraformExecutor.SetupComponentAuthForCLI(&atmosConfig, &info)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, errUtils.ErrInvalidAuthConfig),
+		"no candidate profile → original wrap must be preserved")
 }

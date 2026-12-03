@@ -4,23 +4,27 @@ title: "Initialize an Atmos project from a proven starting point"
 date: 2026-07-17T12:00:00.000Z
 authors: [osterman]
 tags: [enhancement, dx]
+cast: "/casts/examples/init/init-basic.cast"
+castTitle: "atmos init a working project"
 ---
 
-import CastPlayer from '@site/src/components/CastPlayer'
+import CastEmbed from '@site/src/components/CastEmbed'
 
 Initializing a project should establish a useful local starting point, not leave a developer with
 an empty directory and a list of conventions to reconstruct. Modern development platforms provide
 an initialization workflow: developers select a known-good example or template, create the project
 locally, and make the next action obvious. Atmos provides that workflow for infrastructure projects.
 
-The `atmos init` command initializes an Atmos project from a template chosen for the job at hand:
+The [`atmos init`](/cli/commands/init) command initializes an Atmos project from a template chosen for the job at hand:
 a minimal cloud-agnostic project, an AWS application SDLC project, or a cloud landing zone. Each
 template creates the configuration, structure, and operational path appropriate to that project
 rather than asking every team to assemble it from scratch.
 
 <!--truncate-->
 
-<CastPlayer src="/casts/examples/init/init-basic.cast" title="atmos init a working project" chrome controls scrubber />
+import TryExample from '@site/src/components/TryExample';
+
+<CastEmbed src="/casts/examples/init/init-basic.cast" title="atmos init a working project" chrome controls scrubber />
 
 [View the full init example](/examples/init)
 
@@ -52,5 +56,17 @@ snapshot of a repository.
 
 The `init` catalog distributes proven starting points with Atmos. For organization-owned golden
 paths that your platform team distributes through a catalog or Git repository, see [the scaffolds announcement](/changelog/scaffold-conditional-generation-and-hooks).
+
+## Try it out
+
+<TryExample example="init">
+
+Generate a starter project in a new subdirectory.
+
+```shell
+atmos init basic ./my-project --set project_name=my-project
+```
+
+</TryExample>
 
 See the [Init Command Documentation](/cli/commands/init) for the full template list.

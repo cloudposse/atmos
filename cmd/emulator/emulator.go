@@ -1,8 +1,6 @@
 package emulator
 
 import (
-	"context"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -88,14 +86,21 @@ func init() {
 	emulatorCmd.AddCommand(upCmd, downCmd, resetCmd, psCmd, listCmd, logsCmd, execCmd)
 
 	RegisterEmulatorCompletions(emulatorCmd)
-	internal.Register(&EmulatorCommandProvider{})
+	internal.Register(
+		&EmulatorCommandProvider{},
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/emulator/usage"),
+		internal.WithExample("examples/emulator-aws", "AWS Emulator"),
+		internal.WithExample("examples/emulator-k8s", "Kubernetes Emulator"),
+	)
 }
 
 // EmulatorCommandProvider implements the CommandProvider interface.
 type EmulatorCommandProvider struct{}
 
 // GetCommand returns the emulator command.
-func (c *EmulatorCommandProvider) GetCommand() *cobra.Command { return emulatorCmd }
+func (c *EmulatorCommandProvider) GetCommand() *cobra.Command {
+	return emulatorCmd
+}
 
 // GetName returns the command name.
 func (c *EmulatorCommandProvider) GetName() string { return "emulator" }
@@ -120,7 +125,7 @@ func (c *EmulatorCommandProvider) GetCompatibilityFlags() map[string]compat.Comp
 }
 
 // IsExperimental returns whether this command is experimental.
-func (c *EmulatorCommandProvider) IsExperimental() bool { return true }
+func (c *EmulatorCommandProvider) IsExperimental() bool { return false }
 
 // buildConfigAndStacksInfo creates a ConfigAndStacksInfo with global flags populated.
 func buildConfigAndStacksInfo(cmd *cobra.Command) schema.ConfigAndStacksInfo {
@@ -184,7 +189,7 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 		}
 	}
 	if parser, ok := componentPromptParsers[cmd]; ok {
-		parsed, err := parser.Parse(context.Background(), positional)
+		parsed, err := parser.Parse(cmd.Context(), positional)
 		if err != nil {
 			return err
 		}
@@ -195,6 +200,7 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 	info := initConfigAndStacksInfo(cmd, subCommand, args)
 	provider := component.MustGetProvider(cfg.EmulatorComponentType)
 	return provider.Execute(&component.ExecutionContext{
+		Context:             cmd.Context(),
 		ComponentType:       cfg.EmulatorComponentType,
 		Component:           info.ComponentFromArg,
 		Stack:               info.Stack,
@@ -212,7 +218,7 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 // in the parsed result, so the value is carried forward explicitly rather than
 // by mutating global Viper state.
 func applyParsedStackFlag(cmd *cobra.Command, positional []string) error {
-	parsed, err := emulatorParser.Parse(context.Background(), positional)
+	parsed, err := emulatorParser.Parse(cmd.Context(), positional)
 	if err != nil {
 		return err
 	}

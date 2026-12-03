@@ -55,7 +55,6 @@ package downloader
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -72,6 +71,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -110,6 +110,9 @@ type gitOperationParams struct {
 var gitCommitIDRegex = regexp.MustCompile("^[0-9a-fA-F]{7,40}$")
 
 func (g *CustomGitGetter) GetCustom(dst string, u *url.URL) error {
+	if err := guard.Source(context.Background(), "download", u.String(), ""); err != nil {
+		return err
+	}
 	ctx := g.Context()
 
 	if g.Timeout > 0 {
@@ -156,48 +159,14 @@ func (g *CustomGitGetter) GetCustom(dst string, u *url.URL) error {
 		u.RawQuery = q.Encode()
 	}
 
-	var sshKeyFile string
-	if sshKey != "" {
-		// Check that the git version is sufficiently new.
-		if err := checkGitVersion(ctx, "2.3"); err != nil {
-			return fmt.Errorf("%w: %v", errUtils.ErrSSHKeyUsage, err)
-		}
-
-		// We have an SSH key - decode it.
-		raw, err := base64.StdEncoding.DecodeString(sshKey)
-		if err != nil {
-			return fmt.Errorf("%w: failed to decode SSH key: %v", errUtils.ErrSSHKeyUsage, err)
-		}
-
-		// Create a temp file for the key and ensure it is removed.
-		fh, err := os.CreateTemp("", "go-getter")
-		if err != nil {
-			return fmt.Errorf("%w: failed to create temp file for SSH key: %v", errUtils.ErrSSHKeyUsage, err)
-		}
-		sshKeyFile = fh.Name()
-		defer func() {
-			if err := os.Remove(sshKeyFile); err != nil && !os.IsNotExist(err) {
-				log.Trace("Failed to remove temporary SSH key file", "error", err, "file", sshKeyFile)
-			}
-		}()
-
-		// Set the permissions prior to writing the key material.
-		if err := os.Chmod(sshKeyFile, sshKeyFileMode); err != nil {
-			return fmt.Errorf("%w: failed to set SSH key file permissions: %v", errUtils.ErrSSHKeyUsage, err)
-		}
-
-		// Write the raw key into the temp file.
-		_, err = fh.Write(raw)
-		if closeErr := fh.Close(); closeErr != nil {
-			log.Trace("Failed to close temporary SSH key file", "error", closeErr, "file", sshKeyFile)
-		}
-		if err != nil {
-			return fmt.Errorf("%w: failed to write SSH key to temp file: %v", errUtils.ErrSSHKeyUsage, err)
-		}
+	sshKeyFile, cleanupKey, err := prepareGitSSHKey(ctx, sshKey)
+	if err != nil {
+		return err
 	}
+	defer cleanupKey()
 
 	// Clone or update the repository
-	_, err := os.Stat(dst)
+	_, err = os.Stat(dst)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -271,10 +240,17 @@ func setupGitEnv(cmd *exec.Cmd, sshKeyFile string) {
 
 // In the case an error happens.
 func getRunCommand(cmd *exec.Cmd) error {
+	restricted, err := guard.Enabled("source")
+	if err != nil {
+		return err
+	}
+	if restricted {
+		cmd.Args = append([]string{cmd.Args[0], "-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never"}, cmd.Args[1:]...)
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		return nil
 	}
@@ -347,6 +323,12 @@ func (g *CustomGitGetter) getRunCommandWithRetry(ctx context.Context, cmd *exec.
 		}
 	}
 
+	if g.OnRetry != nil {
+		shouldRetry = func(err error) bool {
+			return matchesRetryableGitError(err) || (g.RetryAuthErrors && matchesAuthFailure(err))
+		}
+	}
+
 	// Skip retry if no config, or if MaxAttempts is explicitly set to 1 (single attempt).
 	// nil MaxAttempts means unlimited retries, so we should proceed with retry logic.
 	if cfg == nil || (cfg.MaxAttempts != nil && *cfg.MaxAttempts == 1) {
@@ -358,12 +340,17 @@ func (g *CustomGitGetter) getRunCommandWithRetry(ctx context.Context, cmd *exec.
 		attempt++
 		// exec.Cmd can only run once, so we need to recreate it for retries.
 		if attempt > 1 {
+			if g.OnRetry != nil {
+				g.OnRetry(attempt)
+			}
 			// Recreate the command for retry - cmd.Path and cmd.Args are from the original git command.
 			//nolint:gosec // G204: cmd.Path is the git binary path, cmd.Args are git arguments - both from trusted sources
 			newCmd := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
 			newCmd.Dir = cmd.Dir
 			newCmd.Env = cmd.Env
-			log.Info("Retrying git command", "attempt", attempt, "command", cmd.Path)
+			if g.OnRetry == nil {
+				log.Info("Retrying git command", "attempt", attempt, "command", cmd.Path)
+			}
 			return getRunCommand(newCmd)
 		}
 		return getRunCommand(cmd)
@@ -373,6 +360,9 @@ func (g *CustomGitGetter) getRunCommandWithRetry(ctx context.Context, cmd *exec.
 		// We brokered the token and still got rejected after the bounded window: this is no
 		// longer "not propagated yet" — most likely the STS trust policy does not grant this
 		// repo, or the token was revoked. Surface it instead of leaving a bare git error.
+		if g.OnRetry != nil {
+			return fmt.Errorf("GitHub token still rejected after the brokered-auth retry window; verify the STS trust policy grants this repository and that the token was not revoked: %w", err)
+		}
 		log.Error("GitHub token still rejected after the brokered-auth retry window; verify the STS trust policy grants this repository and that the token was not revoked", "error", err)
 	}
 	return err
@@ -381,6 +371,15 @@ func (g *CustomGitGetter) getRunCommandWithRetry(ctx context.Context, cmd *exec.
 // isRetryableGitError determines if a git error should trigger a retry.
 // It checks for transient network errors, rate limiting, and other recoverable failures.
 func isRetryableGitError(err error) bool {
+	if matchesRetryableGitError(err) {
+		log.Warn("Retryable git error detected", "error", err)
+		return true
+	}
+	return false
+}
+
+// matchesRetryableGitError classifies without writing into a caller-owned progress region.
+func matchesRetryableGitError(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -390,6 +389,15 @@ func isRetryableGitError(err error) bool {
 	transientPatterns := []string{
 		"connection reset",
 		"connection refused",
+		// Resolver and connect failures in git's own wording. A hosted CI
+		// runner whose DNS proxy briefly drops a query reports these, and they
+		// clear on the next attempt just like a reset connection does.
+		"could not resolve host",
+		"no such host",
+		"could not connect to server",
+		"failed to connect to",
+		"network is unreachable",
+		"name resolution",
 		"timeout",
 		"timed out",
 		"eof",
@@ -408,7 +416,6 @@ func isRetryableGitError(err error) bool {
 
 	for _, pattern := range transientPatterns {
 		if strings.Contains(errStr, pattern) {
-			log.Warn("Retryable git error detected", "error", err)
 			return true
 		}
 	}
@@ -729,6 +736,16 @@ func (g *CustomGitGetter) update(params *gitOperationParams) error {
 
 // fetchSubmodules downloads any configured submodules recursively.
 func (g *CustomGitGetter) fetchSubmodules(ctx context.Context, dst, sshKeyFile string, depth int) error {
+	restricted, err := guard.Enabled("source")
+	if err != nil {
+		return err
+	}
+	if restricted {
+		if _, err := os.Stat(filepath.Join(dst, ".gitmodules")); err == nil {
+			return fmt.Errorf("%w: recursive submodule sources require explicit vendoring under source policies", errUtils.ErrPolicyInputUnavailable)
+		}
+		return nil
+	}
 	args := []string{"submodule", "update", "--init", "--recursive"}
 	if depth > 0 {
 		args = append(args, "--depth", strconv.Itoa(depth))

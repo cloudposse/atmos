@@ -13,9 +13,9 @@ import (
 func TestPackerOutputCmd(t *testing.T) {
 	_ = NewTestKit(t)
 
-	skipIfPackerNotInstalled(t)
+	requirePacker(t)
 
-	workDir := "../tests/fixtures/scenarios/packer"
+	workDir := packerFixtureWorkDir(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Warning")
 	log.SetLevel(log.WarnLevel)

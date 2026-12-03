@@ -38,6 +38,7 @@ var excludedPackages = []string{
 	"/tests",           // Test packages and helpers.
 	"/pkg/auth",        // Auth runs once per command, not in hot path.
 	"/pkg/config",      // Config loading runs once per command, not in hot path.
+	"/pkg/duration",    // Pure parsing; must not import perf (pkg/schema imports it, and perf imports schema).
 	"/pkg/merge",       // Merge happens during config loading, not in hot path.
 	"/pkg/list",        // List commands are one-shot operations.
 	"/pkg/pager",       // Pager is UI concern, one-shot operation.
@@ -62,6 +63,10 @@ var excludedPackages = []string{
 	"/internal/gcp",    // GCP utilities would create import cycle with pkg/perf (used by pkg/store).
 	"/pkg/keyring",     // Low-level keyring backends would create import cycle with pkg/perf (used by pkg/store).
 	"/pkg/github/oidc", // Stdlib-only OIDC leaf would create import cycle with pkg/perf (used by pkg/store).
+	"/internal/ci",     // Repository CI orchestration is build-time tooling, not production code.
+	"/magefiles",       // Mage targets are build-time entrypoints, not production code.
+	// Value types reproducing inet.af/netaddr's method set for gomplate v3 templates; trivial accessors.
+	"/pkg/template/compatibility/netaddr",
 }
 
 // Receiver types to exclude from perf.Track() checks.
@@ -82,6 +87,7 @@ var excludedReceivers = []string{
 	"azureBlobDownloadResponseWrapper", // Azure SDK response wrapper - simple getter.
 	"ExecutionContext",                 // Trivial With* mutators in pkg/function.
 	"Phase",                            // Trivial String() method in pkg/function.
+	"httpFileInfo",                     // fs.FileInfo accessors for HTTP datasource responses.
 }
 
 // Functions to exclude from perf.Track() checks (by name).

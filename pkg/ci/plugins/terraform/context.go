@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
+	"github.com/cloudposse/atmos/pkg/duration"
+	metricsprocess "github.com/cloudposse/atmos/pkg/metrics/process"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/version"
 )
@@ -55,6 +57,49 @@ type TerraformTemplateContext struct {
 
 	// AtmosVersion is the running Atmos CLI version, used to cache-bust the CI badge image.
 	AtmosVersion string
+
+	// Metrics holds the formatted resource-usage summary for this run (the
+	// terraform/tofu subprocess tree combined with Atmos's own usage — the
+	// same combined figure as the local "Completed in ..." display and the
+	// Atmos Pro execution record). Nil when no metrics were captured, e.g.
+	// settings.metrics is unavailable to this code path or the process never
+	// started; templates must guard with {{ if .Metrics }}.
+	Metrics *TerraformMetricsSummary
+}
+
+// TerraformMetricsSummary is the pre-formatted, template-ready resource-usage
+// summary for a single terraform plan/apply/deploy run. PeakMemory is empty on
+// platforms (e.g. Windows) or samples where no memory figure is available —
+// templates should omit that portion of the line when it's empty. PeakMemory
+// is the largest single process's peak RSS observed in the run (terraform,
+// tofu, or a provider plugin) — not a simultaneous sum across every
+// concurrently running process; see metricsprocess.ProcessMetrics.MaxRSSBytes.
+// Templates must render this alongside the "(largest process)" qualifier, not
+// bare "peak memory", so it isn't mistaken for a whole-tree figure.
+type TerraformMetricsSummary struct {
+	WallTime   string
+	CPUUser    string
+	CPUSys     string
+	PeakMemory string
+}
+
+// newTerraformMetricsSummary formats raw process metrics for template
+// rendering, reusing pkg/metrics/process's own formatting so the job summary
+// matches the local CLI display and never drifts from it independently.
+func newTerraformMetricsSummary(m *metricsprocess.ProcessMetrics) *TerraformMetricsSummary {
+	if m == nil {
+		return nil
+	}
+
+	summary := &TerraformMetricsSummary{
+		WallTime: duration.Format(m.WallTime),
+		CPUUser:  duration.Format(m.UserCPUTime),
+		CPUSys:   duration.Format(m.SystemCPUTime),
+	}
+	if m.MaxRSSBytes > 0 {
+		summary.PeakMemory = metricsprocess.FormatBytes(m.MaxRSSBytes)
+	}
+	return summary
 }
 
 // NewTemplateContext creates a TerraformTemplateContext from a base context and parsed output.
@@ -112,6 +157,22 @@ func (c *TerraformTemplateContext) HasResourceChanges() bool {
 		c.Resources.Change > 0 ||
 		c.Resources.Replace > 0 ||
 		c.Resources.Destroy > 0
+}
+
+// HasStateChanges returns true if resources are imported or moved. Such a plan
+// rewrites state even when it adds, changes and destroys nothing.
+func (c *TerraformTemplateContext) HasStateChanges() bool {
+	defer perf.Track(nil, "terraform.TerraformTemplateContext.HasStateChanges")()
+
+	return c.ImportCount() > 0 || len(c.MovedResources) > 0
+}
+
+// ImportCount returns the number of resources to import: the summary count
+// when the output reported one, otherwise the number of import addresses found.
+func (c *TerraformTemplateContext) ImportCount() int {
+	defer perf.Track(nil, "terraform.TerraformTemplateContext.ImportCount")()
+
+	return max(c.Resources.Import, len(c.ImportedResources))
 }
 
 // TotalChanges returns the total number of resource changes.

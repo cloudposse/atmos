@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/pager"
@@ -405,10 +406,12 @@ func TestNewDescribeStacksExec(t *testing.T) {
 func TestGetComponentBasePath_AllCases(t *testing.T) {
 	ac := &schema.AtmosConfiguration{
 		Components: schema.Components{
-			Terraform: schema.Terraform{BasePath: "components/terraform"},
-			Helmfile:  schema.Helmfile{BasePath: "components/helmfile"},
-			Packer:    schema.Packer{BasePath: "components/packer"},
-			Ansible:   schema.Ansible{BasePath: "components/ansible"},
+			Terraform:      schema.Terraform{BasePath: "components/terraform"},
+			Helmfile:       schema.Helmfile{BasePath: "components/helmfile"},
+			Packer:         schema.Packer{BasePath: "components/packer"},
+			Ansible:        schema.Ansible{BasePath: "components/ansible"},
+			Container:      schema.ContainerComponentsConfig{BasePath: "components/container"},
+			CloudFormation: schema.AwsCloudFormation{BasePath: "components/cloudformation"},
 		},
 	}
 
@@ -420,6 +423,9 @@ func TestGetComponentBasePath_AllCases(t *testing.T) {
 		{cfg.HelmfileSectionName, "components/helmfile"},
 		{cfg.PackerSectionName, "components/packer"},
 		{cfg.AnsibleSectionName, "components/ansible"},
+		{cfg.ContainerSectionName, "components/container"},
+		{cfg.CloudFormationSectionName, "components/cloudformation"},
+		{cfg.EmulatorSectionName, ""},
 		{"unknown", ""},
 	}
 
@@ -720,7 +726,7 @@ func buildDescribeStacksDegradationFixture(t *testing.T) schema.AtmosConfigurati
 	// Minimal main.tf so the component directory exists.
 	require.NoError(t, os.WriteFile(filepath.Join(vpcDir, "main.tf"), []byte(""), 0o644))
 
-	stackContent := "components:\n  terraform:\n    vpc:\n      vars:\n        bucket: \"!terraform.state vpc dev bucket_name\"\n"
+	stackContent := "components:\n  terraform:\n    vpc:\n      vars:\n        bucket: !terraform.state vpc dev bucket_name\n"
 	require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "dev.yaml"), []byte(stackContent), 0o644))
 
 	atmosYAML := "base_path: \".\"\nstacks:\n  base_path: stacks\n  included_paths:\n    - \"**/*.yaml\"\n  excluded_paths: []\ncomponents:\n  terraform:\n    base_path: components/terraform\n"
@@ -752,7 +758,7 @@ func TestExecuteDescribeStacks_OnErrorWarn_DegradesRecoverableError(t *testing.T
 
 	recoverableErr := fmt.Errorf("%w for component `vpc` in stack `dev`", errUtils.ErrTerraformStateNotProvisioned)
 	mockStateGetter.EXPECT().
-		GetState(gomock.Any(), gomock.Any(), "dev", "vpc", "bucket_name", false, gomock.Any(), gomock.Any()).
+		GetState(gomock.Any(), gomock.Any(), "dev", "vpc", "bucket_name", false, gomock.Any(), gomock.Any(), TerraformLookupOptions{SecretsMaskOnly: true}).
 		Return(nil, recoverableErr).
 		Times(1)
 
@@ -799,7 +805,7 @@ func TestExecuteDescribeStacks_OnErrorWarn_DegradesRecoverableError_Strict(t *te
 
 	recoverableErr := fmt.Errorf("%w for component `vpc` in stack `dev`", errUtils.ErrTerraformStateNotProvisioned)
 	mockStateGetter.EXPECT().
-		GetState(gomock.Any(), gomock.Any(), "dev", "vpc", "bucket_name", false, gomock.Any(), gomock.Any()).
+		GetState(gomock.Any(), gomock.Any(), "dev", "vpc", "bucket_name", false, gomock.Any(), gomock.Any(), TerraformLookupOptions{SecretsMaskOnly: true}).
 		Return(nil, recoverableErr).
 		Times(1)
 
@@ -1002,4 +1008,164 @@ func TestProcessStackFile_NoGhostEntry_FilterByStack(t *testing.T) {
 
 	_, exists := p.finalStacksMap["stacks/prod.yaml"]
 	assert.False(t, exists, "non-matching stack should not create an entry when filterByStack is active")
+}
+
+// TestExecuteDescribeStacks_ResolvesDeferredMergeContexts is a regression test for a PR #2892
+// review finding: describe_stacks.go has its own component processor (describeStacksProcessor)
+// that never went through processStacks (utils.go), so it never ran Stage 3
+// (resolveDeferredYamlFunctions). A component with a deferred function (e.g. !labels) at a path
+// also set by a concrete override at a lower-precedence layer would silently lose the deferred
+// function's contribution to the merge — the exact #2888 data-loss bug this PR claims to fix,
+// still present for `atmos describe stacks` specifically. Mirrors
+// TestExecuteTerraformGenerateVarfiles_DeferredMergeDataLoss's fixture.
+func TestExecuteDescribeStacks_ResolvesDeferredMergeContexts(t *testing.T) {
+	tempDir := t.TempDir()
+
+	stacksDir := filepath.Join(tempDir, "stacks")
+	require.NoError(t, os.MkdirAll(stacksDir, 0o755))
+
+	componentDir := filepath.Join(tempDir, "components", "terraform", "vpc")
+	require.NoError(t, os.MkdirAll(componentDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(componentDir, "main.tf"), []byte("# vpc component\n"), 0o644))
+
+	// base-labels is an abstract base component whose `vars.tags` is a deferred !labels function
+	// (derived from its own metadata.labels). vpc inherits from it via `component:` and layers a
+	// conflicting literal map at the same `vars.tags` path — the two must deep-merge (org/region
+	// from !labels, team from the override), not have one silently discard the other.
+	stackContent := `
+vars:
+  stage: dev
+components:
+  terraform:
+    base-labels:
+      metadata:
+        type: abstract
+        labels:
+          org: acme
+          region: us-east-1
+      vars:
+        tags: !labels
+    vpc:
+      component: base-labels
+      backend:
+        s3:
+          bucket: test-bucket
+          key: terraform.tfstate
+      backend_type: s3
+      vars:
+        name: test-vpc
+        tags:
+          team: platform
+`
+	stackFile := filepath.Join(stacksDir, "dev.yaml")
+	require.NoError(t, os.WriteFile(stackFile, []byte(stackContent), 0o644))
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: tempDir,
+		Components: schema.Components{
+			Terraform: schema.Terraform{
+				BasePath: "components/terraform",
+			},
+		},
+		Stacks: schema.Stacks{
+			BasePath:    "stacks",
+			NamePattern: "{stage}",
+		},
+		StacksBaseAbsolutePath:        stacksDir,
+		TerraformDirAbsolutePath:      filepath.Join(tempDir, "components", "terraform"),
+		IncludeStackAbsolutePaths:     []string{stacksDir},
+		StackConfigFilesAbsolutePaths: []string{stackFile},
+	}
+
+	stacks, err := ExecuteDescribeStacks(
+		atmosConfig,
+		"", nil, nil, nil, false, true, true,
+		false, // includeEmptyStacks.
+		nil, nil,
+	)
+	require.NoError(t, err)
+
+	stackSection, ok := stacks["dev"].(map[string]any)
+	require.True(t, ok, "expected a 'dev' stack in the describe output")
+	components, ok := stackSection["components"].(map[string]any)
+	require.True(t, ok, "components should be a map")
+	terraform, ok := components["terraform"].(map[string]any)
+	require.True(t, ok, "components.terraform should be a map")
+	vpc, ok := terraform["vpc"].(map[string]any)
+	require.True(t, ok, "components.terraform.vpc should be a map")
+	vars, ok := vpc["vars"].(map[string]any)
+	require.True(t, ok, "vars should be a map")
+	tags, ok := vars["tags"].(map[string]any)
+	require.True(t, ok, "vars.tags must be a resolved map, not a leftover function string")
+
+	assert.Equal(t, map[string]any{
+		"org":    "acme",
+		"region": "us-east-1",
+		"team":   "platform",
+	}, tags, "deferred !labels output must deep-merge with the component's own vars.tags override, not be silently dropped")
+}
+
+// TestDescribeStacksExtraComponentTypes verifies the opt-in processing of additional component
+// kinds, such as custom kinds declared by custom commands: they are described only when requested
+// and requesting them never changes the built-in kinds.
+func TestDescribeStacksExtraComponentTypes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
+	writeMinimalStackFixture(t, `base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["*"]
+components:
+  terraform:
+    base_path: components/terraform
+`, `components:
+  terraform:
+    mock:
+      vars:
+        region: us-east-2
+  extrakind:
+    smoke:
+      metadata:
+        inherits: [base]
+      dependencies:
+        components:
+          - component: mock
+    base:
+      metadata:
+        type: abstract
+      vars:
+        flavor: plain
+  unregisteredkind:
+    probe:
+      vars:
+        flavor: plain
+`)
+	ClearFindStacksMapCache()
+	t.Cleanup(ClearFindStacksMapCache)
+	require.NoError(t, custom.EnsureRegistered("extrakind", "components/extrakind"))
+	ac, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+
+	describe := func(options DescribeStacksErrorOptions) map[string]any {
+		t.Helper()
+		result, err := ExecuteDescribeStacksWithEvalSections(&ac, "", nil, nil, nil, false, false, false, false, nil, nil, nil, nil, options, []string{"dependencies", "metadata", "settings"})
+		require.NoError(t, err)
+		return result["dev"].(map[string]any)["components"].(map[string]any)
+	}
+
+	defaults := describe(DescribeStacksErrorOptions{})
+	assert.Contains(t, defaults, "terraform")
+	assert.Contains(t, defaults, "extrakind", "registered custom kinds are described by default")
+	assert.NotContains(t, defaults, "unregisteredkind", "kinds that are not registered are described only when requested")
+
+	extra := describe(DescribeStacksErrorOptions{ExtraComponentTypes: []string{"extrakind", "unregisteredkind", "terraform", "extrakind", ""}})
+	assert.Contains(t, extra, "unregisteredkind")
+	assert.Equal(t, "unregisteredkind", extra["unregisteredkind"].(map[string]any)["probe"].(map[string]any)["component_type"])
+	assert.Equal(t, defaults["terraform"], extra["terraform"], "built-in kinds are unchanged and not duplicated")
+	smoke := extra["extrakind"].(map[string]any)["smoke"].(map[string]any)
+	deps := smoke["dependencies"].(map[string]any)["components"].([]any)
+	require.Len(t, deps, 1)
+	assert.Equal(t, "mock", deps[0].(map[string]any)["component"])
+	assert.Equal(t, "extrakind", smoke["component_info"].(map[string]any)["component_type"])
+	assert.Contains(t, extra["extrakind"], "base")
 }

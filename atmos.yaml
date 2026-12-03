@@ -104,6 +104,9 @@ validate:
     exclude:
       - "**/*.go"
       - "tests/snapshots/**/*.golden"
+      # specs/ holds Spec Kit planning docs (spec.md, plan.md, tasks.md, etc.)
+      # generated/edited outside repo formatting conventions; not shipped code.
+      - "specs/**"
     # If set to true, the default ignore patterns (like .git/*) will not be applied.
     ignore_defaults: false
     # Runs the checker without making any changes or producing output, useful for testing configuration.
@@ -301,15 +304,20 @@ docs:
 #
 # The cache is purely an accelerator: the workflow always installs exact pinned
 # versions, so it stays correct no matter what the cache already holds. The
-# trailing version token is a manual cache-bust — bump it to start from a clean
-# cache. restore_keys lets a bumped token still seed from the previous blob.
+# tool and plugin declaration hashes roll the key when their pins change
+# (GitHub Actions cache entries are immutable, so without it a bump kept
+# serving the stale blob until someone hand-bumped the version token). The
+# version token remains as a manual cache-bust for anything the hash misses.
+# restore_keys let a rolled key still seed from the previous blob.
 ci:
   # Enable native CI summaries and failure annotations for repository validation.
   enabled: true
   cache:
     enabled: true
-    key: 'atmos-toolchain-{{.OS}}-{{.Arch}}-v2'
+    key: 'atmos-toolchain-{{.OS}}-{{.Arch}}-v3-{{ hashFiles ".tool-versions" "tests/fixtures/scenarios/helm-plugin-install/stacks/*.yaml" }}'
     restore_keys:
+      - 'atmos-toolchain-{{.OS}}-{{.Arch}}-v3-'
+      - 'atmos-toolchain-{{.OS}}-{{.Arch}}-v2-'
       - 'atmos-toolchain-{{.OS}}-{{.Arch}}-'
 toolchain:
   registries:
@@ -322,6 +330,37 @@ version:
     enabled: true
     timeout: 1000 # ms
     frequency: 1h
+  lock_file: versions.lock.yaml
+  # Tracks Atmos's own latest GitHub release and stamps it into the Claude
+  # Code plugin manifests via the json file manager (sjson/gjson field
+  # writes, in place -- no template/rendered-output pair to keep in sync).
+  # See #2895.
+  dependencies:
+    atmos:
+      ecosystem: github
+      datasource: github-releases
+      package: cloudposse/atmos
+      desired: latest
+  files:
+    - manager: json
+      paths:
+        - agent-skills/.claude-plugin/plugin.json
+      options:
+        set:
+          - path: version
+            from: atmos
+            format: '{{ trimPrefix "v" .Version }}'
+    - manager: json
+      paths:
+        - .claude-plugin/marketplace.json
+      options:
+        set:
+          - path: version
+            from: atmos
+            format: '{{ trimPrefix "v" .Version }}'
+          - path: plugins.0.version
+            from: atmos
+            format: '{{ trimPrefix "v" .Version }}'
 ai:
   enabled: true
 mcp:
@@ -333,3 +372,15 @@ mcp:
         - mcp
         - start
       description: Atmos's own AI tools (describe, list, validate, ...) exposed via MCP
+
+# Install with `atmos dev setup`; logic is shared with check/format and CI.
+git:
+  hooks:
+    pre-commit:
+      steps:
+        - name: repository-checks
+          type: script
+          interpreter: starlark
+          script: |
+            load("scripts/checks/entry.star", "run")
+            run("staged", "commit")

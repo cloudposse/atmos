@@ -185,6 +185,11 @@ type TerraformTestOutputData struct {
 
 	// CleanupFailures contains resources Terraform could not destroy after tests.
 	CleanupFailures []TerraformTestCleanupFailure
+
+	// BackfillTruncated indicates a test_summary count for some status exceeded the parser's
+	// synthetic-placeholder-row cap, so the backfilled Runs (and therefore Total/JUnit/the
+	// results table) are known to be incomplete for that status.
+	BackfillTruncated bool
 }
 
 // TerraformTestFile represents the result of a single `.tftest.hcl` file.
@@ -276,6 +281,11 @@ type ResourceCounts struct {
 
 	// Destroy is the number of resources to destroy.
 	Destroy int
+
+	// Import is the number of resources to import. It comes from the plan or
+	// apply summary when present, so it stays accurate even when no import
+	// addresses could be extracted from the output.
+	Import int
 }
 
 // HelmfileOutputData contains helmfile-specific output data.

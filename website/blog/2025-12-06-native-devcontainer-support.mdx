@@ -5,8 +5,10 @@ authors: [osterman]
 tags: [feature]
 date: 2025-12-06T12:00:00.000Z
 release: v1.201.0
+cast: "/casts/examples/devcontainer/config.cast"
+castTitle: "atmos devcontainer config"
 ---
-import CastPlayer from '@site/src/components/CastPlayer'
+import CastEmbed from '@site/src/components/CastEmbed'
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
@@ -17,6 +19,8 @@ Different versions. Missing dependencies. Subtle configuration differences. Onbo
 Today, we're solving this problem once and for all with **native Development Container support in Atmos**.
 
 <!--truncate-->
+
+import TryExample, { TryExamples } from '@site/src/components/TryExample';
 
 ## The DevOps Toolbox Pattern
 
@@ -42,11 +46,11 @@ We asked ourselves: if devcontainers are just JSON configuration describing whic
 
 After all, launching a container, mounting volumes, forwarding ports, and executing commands is straightforward. And Atmos can bring superpowers that go beyond basic devcontainer support.
 
-**The result? Install Atmos and a container runtime (Docker or Podman), and you're done.** No separate devcontainer CLI, no additional tools. Our implementation is actually slicker than the official CLI—it natively integrates with `atmos auth` to pass authentication credentials to running containers, and includes automatic output masking so you can operate securely. From that point on, everything can happen from a Docker image that gets pulled automatically.
+**The result? Install Atmos and a container runtime (Docker or Podman), and you're done.** No separate devcontainer CLI, no additional tools. Our implementation is actually slicker than the official CLI—it natively integrates with [`atmos auth`](/cli/commands/auth/usage) to pass authentication credentials to running containers, and includes automatic output masking so you can operate securely. From that point on, everything can happen from a Docker image that gets pulled automatically.
 
 ## Introducing `atmos devcontainer shell`
 
-The heart of Atmos devcontainer support is one command: **`atmos devcontainer shell`**
+The heart of Atmos devcontainer support is one command: **[`atmos devcontainer shell`](/cli/commands/devcontainer/shell)**
 
 ```bash
 # Launch an interactive shell in your devcontainer
@@ -78,7 +82,7 @@ $ atmos devcontainer shell
   python-dev
 ```
 
-Just like `atmos auth login`, Atmos makes the experience smooth and intuitive.
+Just like [`atmos auth login`](/cli/commands/auth/login), Atmos makes the experience smooth and intuitive.
 
 ### Shell Autocomplete
 
@@ -139,7 +143,7 @@ devcontainer:
 
 ### Use Existing devcontainer.json Files
 
-Already have `.devcontainer/devcontainer.json` files? Atmos can use them directly with the `!include` function:
+Already have `.devcontainer/devcontainer.json` files? Atmos can use them directly with the [`!include`](/functions/yaml/include) function:
 
 ```yaml
 # atmos.yaml
@@ -404,13 +408,13 @@ brew upgrade atmos
 
 ### 2. Check Out the Examples
 
-<CastPlayer src="/casts/examples/devcontainer/config.cast" title="atmos devcontainer config" chrome controls scrubber />
+<CastEmbed src="/casts/examples/devcontainer/config.cast" title="atmos devcontainer config" chrome controls scrubber />
 
 [View the full example](/examples/devcontainer)
 
 Prefer to build your own image instead of pulling one? Here's the same workflow with a custom devcontainer build:
 
-<CastPlayer src="/casts/examples/devcontainer-build/build-config.cast" title="atmos devcontainer build config" chrome controls scrubber />
+<CastEmbed src="/casts/examples/devcontainer-build/build-config.cast" title="atmos devcontainer build config" chrome controls scrubber />
 
 [View the full example](/examples/devcontainer-build)
 
@@ -447,6 +451,32 @@ No more "works on my machine." No more installation marathons. No more version c
 **Want a production-ready solution?** Check out [Geodesic: A Production-Ready DevOps Toolbox](/changelog/geodesic-production-ready-devcontainer) to get started in minutes. Or create your own devcontainer configuration. The `examples/devcontainer` folder has live examples you can use immediately.
 
 It's a pretty ingenious system, if we do say so ourselves.
+
+## Try it out
+
+<TryExamples>
+
+<TryExample example="devcontainer" label="Dev Container">
+
+Install Docker or Podman, then inspect the configured development containers.
+
+```shell
+atmos devcontainer list
+```
+
+</TryExample>
+
+<TryExample example="devcontainer-build" label="Build Geodesic">
+
+Install Docker or Podman before building or entering the Geodesic container.
+
+```shell
+atmos devcontainer list
+```
+
+</TryExample>
+
+</TryExamples>
 
 ## Resources
 

@@ -41,21 +41,64 @@ or rely on the default:
 atmos greet
 ```
 
+Atmos passes each value through exactly as you typed it. A value can contain commas, be an
+empty string, or contain non-ASCII text, and it still maps to its own argument.
+
+## Optional Arguments
+
+An argument that is not `required` and has no `default` can be omitted. Its value is an empty
+string in `{{ .Arguments.<name> }}` and in `ctx.arguments` for [script steps](/steps/type/script#reading-command-inputs-in-script-steps),
+so a step can test for it without the command failing:
+
+```yaml
+commands:
+  - name: dump
+    description: Dump a service's settings
+    arguments:
+      - name: service
+        description: Service name
+        required: true
+      - name: region
+        description: Region to restrict the dump to
+        required: false
+    steps:
+      - |
+        {{ if .Arguments.region }}
+        echo "Dumping {{ .Arguments.service }} in {{ .Arguments.region }}"
+        {{ else }}
+        echo "Dumping {{ .Arguments.service }} in every region"
+        {{ end }}
+```
+
+```shell
+atmos dump api              # region is ""
+atmos dump api us-east-1    # region is "us-east-1"
+```
+
+Optional arguments follow the required ones, because arguments are matched by position. An
+omitted argument that has a `default` takes that default instead.
+
+Arguments after `--` belong to `{{ .TrailingArgs }}`. They do not fill omitted positional
+arguments or replace their defaults, and they are not exposed through `ctx.arguments`.
+
 <dl>
   <dt>`name`</dt>
   <dd>Required. Argument name, referenced as `{{ .Arguments.<name> }}`.</dd>
 
   <dt>`description`</dt>
-  <dd>Help text shown in `atmos help`.</dd>
+  <dd>Help text shown in `atmos help`. The command usage line shows required arguments as `<required>` and optional arguments as `[optional]`.</dd>
 
   <dt>`required`</dt>
-  <dd>When `true`, the command fails if the argument is omitted and no `default` is set.</dd>
+  <dd>When `true`, the command fails if the argument is omitted and no `default` is set. When `false` (the default), an omitted argument without a `default` is an empty string. See [Optional Arguments](#optional-arguments).</dd>
 
   <dt>`default`</dt>
   <dd>Value used when the argument is omitted.</dd>
 
   <dt>`type`</dt>
   <dd>Optional semantic type: `component` or `stack`. See [Typed Arguments](#typed-arguments).</dd>
+
+  <dt>`values`</dt>
+  <dd>Optional list of allowed string values. Works exactly like [`values` on flags](/cli/configuration/commands/flags#restricting-values) — a value outside the list is rejected, and a missing `required` argument with `values` set prompts with a picker in an interactive terminal.</dd>
 </dl>
 
 ## Trailing Arguments
@@ -86,10 +129,10 @@ PLAY [web] *********************************************************************
 
 ## Typed Arguments
 
-Set `type: component` or `type: stack` to tell Atmos that an argument provides the component
-name or stack name. Atmos then resolves the matching component configuration and exposes it as
-`{{ .Component.* }}`. See [`component`](/cli/configuration/commands/component) for the full
-custom component type workflow.
+Set `provides: component` or `provides: stack` to tell Atmos that an argument provides the
+component name or stack name. Atmos then resolves the matching component configuration and
+exposes it as `{{ .Component.* }}`. See [`component`](/cli/configuration/commands/component) for
+the full custom component type workflow.
 
 ```yaml
 commands:
@@ -98,7 +141,7 @@ commands:
     arguments:
       - name: component
         description: "Component name"
-        type: component              # this argument provides the component name
+        provides: component          # this argument provides the component name
         required: true
     component:
       type: script
@@ -106,5 +149,13 @@ commands:
       - 'echo "Running {{ .Component.component }} in {{ .Component.atmos_stack }}"'
 ```
 
-For flags, use [`semantic_type`](/cli/configuration/commands/flags#semantic-types) instead of
-`type` (since `type` on a flag specifies its data type).
+The same `provides:` field works on flags too — see
+[`provides`](/cli/configuration/commands/flags#provides).
+
+<details>
+<summary>Deprecated: `type: component` / `type: stack`</summary>
+
+Older configs may still use `type: component` or `type: stack` on arguments. This still works but
+is deprecated in favor of `provides:`, which uses the same field name on both arguments and flags.
+
+</details>

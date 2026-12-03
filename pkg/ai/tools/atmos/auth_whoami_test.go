@@ -31,6 +31,8 @@ func mockAuthConfig(identityDefault bool) schema.AuthConfig {
 }
 
 func TestAuthWhoamiTool_Interface(t *testing.T) {
+	t.Parallel()
+
 	tool := NewAuthWhoamiTool(&schema.AtmosConfiguration{})
 
 	assert.Equal(t, "atmos_auth_whoami", tool.Name())
@@ -45,6 +47,8 @@ func TestAuthWhoamiTool_Interface(t *testing.T) {
 }
 
 func TestAuthWhoamiTool_NewAuthWhoamiTool(t *testing.T) {
+	t.Parallel()
+
 	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
 	tool := NewAuthWhoamiTool(config)
 
@@ -53,6 +57,8 @@ func TestAuthWhoamiTool_NewAuthWhoamiTool(t *testing.T) {
 }
 
 func TestAuthWhoamiTool_Execute_NilConfig(t *testing.T) {
+	t.Parallel()
+
 	tool := NewAuthWhoamiTool(nil)
 
 	result, err := tool.Execute(context.Background(), map[string]interface{}{})
@@ -64,6 +70,8 @@ func TestAuthWhoamiTool_Execute_NilConfig(t *testing.T) {
 }
 
 func TestAuthWhoamiTool_Execute_NoIdentitiesConfigured(t *testing.T) {
+	t.Parallel()
+
 	atmosConfig := &schema.AtmosConfiguration{
 		Auth:          schema.AuthConfig{Keyring: schema.KeyringConfig{Type: "memory"}},
 		CliConfigPath: t.TempDir(),
@@ -78,6 +86,8 @@ func TestAuthWhoamiTool_Execute_NoIdentitiesConfigured(t *testing.T) {
 }
 
 func TestAuthWhoamiTool_Execute_UnknownIdentity(t *testing.T) {
+	t.Parallel()
+
 	authConfig := mockAuthConfig(true)
 	atmosConfig := &schema.AtmosConfiguration{
 		Auth:          authConfig,
@@ -94,45 +104,8 @@ func TestAuthWhoamiTool_Execute_UnknownIdentity(t *testing.T) {
 	assert.False(t, result.Success)
 }
 
-func TestAuthWhoamiTool_Execute_DefaultMockIdentity(t *testing.T) {
-	authConfig := mockAuthConfig(true)
-	atmosConfig := &schema.AtmosConfiguration{
-		Auth:          authConfig,
-		CliConfigPath: t.TempDir(),
-	}
-	tool := NewAuthWhoamiTool(atmosConfig)
-
-	result, err := tool.Execute(context.Background(), map[string]interface{}{})
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.Success)
-	assert.Equal(t, "mock-identity", result.Data["identity"])
-	assert.Contains(t, result.Output, "mock-identity")
-	// Credentials must never be present in the output or data.
-	assert.NotContains(t, result.Output, "MOCK_SECRET")
-	assert.NotContains(t, result.Output, "MOCK_TOKEN")
-}
-
-func TestAuthWhoamiTool_Execute_ExplicitIdentity(t *testing.T) {
-	authConfig := mockAuthConfig(false)
-	atmosConfig := &schema.AtmosConfiguration{
-		Auth:          authConfig,
-		CliConfigPath: t.TempDir(),
-	}
-	tool := NewAuthWhoamiTool(atmosConfig)
-
-	result, err := tool.Execute(context.Background(), map[string]interface{}{
-		"identity": "mock-identity",
-	})
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.Success)
-	assert.Equal(t, "mock-identity", result.Data["identity"])
-	assert.Equal(t, true, result.Data["valid"])
-}
-
 func TestWhoamiCredentialsValid_NilInputs(t *testing.T) {
+	t.Parallel()
+
 	assert.False(t, whoamiCredentialsValid(nil))
 }

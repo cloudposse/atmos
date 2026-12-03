@@ -98,6 +98,9 @@ func TestParseAndApplyRunOptions(t *testing.T) {
 	v.Set("init-pass-vars", true)
 	v.Set("auto-generate-backend-file", "true")
 	v.Set("init-run-reconfigure", "false")
+	v.Set("init-mode", "never")
+	v.Set("init-reconfigure", "always")
+	v.Set("init-upgrade", "always")
 	v.Set("planfile", "tfplan")
 	v.Set("skip-planfile", true)
 	v.Set("deploy-run-init", true)
@@ -117,6 +120,9 @@ func TestParseAndApplyRunOptions(t *testing.T) {
 	assert.True(t, opts.InitPassVars)
 	assert.Equal(t, "true", opts.AutoGenerateBackendFile)
 	assert.Equal(t, "false", opts.InitRunReconfigure)
+	assert.Equal(t, "never", opts.InitMode)
+	assert.Equal(t, "always", opts.InitReconfigure)
+	assert.Equal(t, "always", opts.InitUpgrade)
 	assert.Equal(t, "tfplan", opts.PlanFile)
 	assert.True(t, opts.PlanSkipPlanfile)
 	assert.True(t, opts.DeployRunInit)
@@ -141,6 +147,9 @@ func TestParseAndApplyRunOptions(t *testing.T) {
 	assert.Equal(t, ".vars.enabled", info.Query)
 	assert.Equal(t, "true", info.AutoGenerateBackendFile)
 	assert.Equal(t, "false", info.InitRunReconfigure)
+	assert.Equal(t, "never", info.InitMode)
+	assert.Equal(t, "always", info.InitReconfigure)
+	assert.Equal(t, "always", info.InitUpgrade)
 	assert.Equal(t, "true", info.InitPassVars)
 	assert.Equal(t, "tfplan", info.PlanFile)
 	assert.True(t, info.UseTerraformPlan)
@@ -150,13 +159,30 @@ func TestParseAndApplyRunOptions(t *testing.T) {
 
 func TestParseRunOptions_InvalidLabelsFlagReturnsError(t *testing.T) {
 	v := viper.New()
-	// tags.ParseLabelsFlag expects comma-separated key=value pairs; a bare
-	// key with no "=" is invalid.
+	// tags.ParseLabelsFlag expects a slice of key=value pairs (as pflag's StringSlice
+	// flag type hands it, comma-split within an occurrence); a bare key with no "=" is
+	// invalid regardless of how many elements the slice ends up with.
 	v.Set("labels", "not-a-valid-label")
 
 	opts, err := ParseRunOptions(v)
 	require.Error(t, err)
 	assert.Nil(t, opts)
+}
+
+// TestParseRunOptions_ScalarCommaSeparatedLabelsAreSplit is a regression test for a
+// scalar Viper value (e.g. set via ATMOS_LABELS or a plain string in config, rather
+// than pflag's own StringSlice.Set) reaching ParseRunOptions as a single
+// comma-separated string, since ReadLabelsFlag wraps that whole string in
+// one slice element, so ParseLabelsFlag itself must comma-split each element --
+// otherwise only one bad "a=1,b=2" entry would be produced instead of two labels.
+func TestParseRunOptions_ScalarCommaSeparatedLabelsAreSplit(t *testing.T) {
+	v := viper.New()
+	v.Set("labels", "a=1,b=2")
+
+	opts, err := ParseRunOptions(v)
+	require.NoError(t, err)
+	require.NotNil(t, opts)
+	assert.Equal(t, map[string]string{"a": "1", "b": "2"}, opts.Labels)
 }
 
 func TestParseRunOptions_PropagatesValidationError(t *testing.T) {
@@ -449,9 +475,11 @@ func TestPromptHelpersReturnEmptyWhenNonInteractive(t *testing.T) {
 	info := &schema.ConfigAndStacksInfo{}
 	require.NoError(t, promptMissingComponent(info, &cobra.Command{}))
 	assert.Empty(t, info.ComponentFromArg)
+	assert.False(t, info.ComponentPrompted)
 
 	require.NoError(t, promptMissingStack(info, &cobra.Command{}))
 	assert.Empty(t, info.Stack)
+	assert.False(t, info.StackPrompted)
 }
 
 func TestHandleInteractiveIdentitySelectionInitCliConfigError(t *testing.T) {
@@ -551,6 +579,96 @@ func TestPromptMissingComponent_AlreadySetShortCircuits(t *testing.T) {
 	info := &schema.ConfigAndStacksInfo{ComponentFromArg: "vpc"}
 	require.NoError(t, promptMissingComponent(info, &cobra.Command{Use: "plan"}))
 	assert.Equal(t, "vpc", info.ComponentFromArg, "must not be overwritten")
+}
+
+// TestPromptMissingComponentAndStack_SetsPromptedFlags verifies that
+// promptMissingComponent/promptMissingStack record ComponentPrompted/
+// StackPrompted only when the interactive picker actually ran and returned a
+// value — this is what lets a later profile-fallback re-exec (see
+// pkg/auth.ReExecContext) tell a prompted value apart from one the user
+// already supplied on the command line.
+func TestPromptMissingComponentAndStack_SetsPromptedFlags(t *testing.T) {
+	origInteractive := isInteractiveFn
+	origSelect := selectFromOptions
+	origDescribe := executeDescribeStacks
+	origInit := initCliConfig
+	t.Cleanup(func() {
+		isInteractiveFn = origInteractive
+		selectFromOptions = origSelect
+		executeDescribeStacks = origDescribe
+		initCliConfig = origInit
+	})
+
+	initCliConfig = func(_ schema.ConfigAndStacksInfo, _ bool) (schema.AtmosConfiguration, error) {
+		return schema.AtmosConfiguration{}, nil
+	}
+	isInteractiveFn = func() bool { return true }
+	executeDescribeStacks = func(_ *schema.AtmosConfiguration, _ string, _, _, _ []string, _, _, _, _ bool, _ []string, _ auth.AuthManager) (map[string]any, error) {
+		return map[string]any{
+			"core-ue2-auto": map[string]any{
+				"components": map[string]any{
+					"terraform": map[string]any{"vpc": map[string]any{}},
+				},
+			},
+		}, nil
+	}
+	selectFromOptions = func(name, _ string, options []string) (string, error) {
+		return options[0], nil
+	}
+
+	info := &schema.ConfigAndStacksInfo{}
+	require.NoError(t, promptMissingComponent(info, &cobra.Command{Use: "plan"}))
+	assert.Equal(t, "vpc", info.ComponentFromArg)
+	assert.True(t, info.ComponentPrompted, "component resolved via prompt must be flagged as prompted")
+
+	cmd := &cobra.Command{Use: "plan"}
+	cmd.Flags().String("stack", "", "Stack flag")
+	require.NoError(t, promptMissingStack(info, cmd))
+	assert.Equal(t, "core-ue2-auto", info.Stack)
+	assert.True(t, info.StackPrompted, "stack resolved via prompt must be flagged as prompted")
+
+	// A component/stack already supplied on the command line must never be
+	// marked as prompted, since promptMissing* short-circuits before calling
+	// the picker.
+	preSupplied := &schema.ConfigAndStacksInfo{ComponentFromArg: "eks", Stack: "core-ue2-corp"}
+	require.NoError(t, promptMissingComponent(preSupplied, &cobra.Command{Use: "plan"}))
+	require.NoError(t, promptMissingStack(preSupplied, &cobra.Command{Use: "plan"}))
+	assert.False(t, preSupplied.ComponentPrompted, "command-line-supplied component must not be flagged as prompted")
+	assert.False(t, preSupplied.StackPrompted, "command-line-supplied stack must not be flagged as prompted")
+}
+
+func TestInteractiveSelectionPassesProviderOptionsToDiscovery(t *testing.T) {
+	origInteractive, origSelect := isInteractiveFn, selectFromOptions
+	origDescribe, origInit := executeDescribeStacks, initCliConfig
+	t.Cleanup(func() {
+		isInteractiveFn, selectFromOptions = origInteractive, origSelect
+		executeDescribeStacks, initCliConfig = origDescribe, origInit
+	})
+
+	options := map[string]map[string]schema.ComponentProviderOption{
+		"terragrunt": {"feature": {}},
+	}
+	var seen int
+	initCliConfig = func(info schema.ConfigAndStacksInfo, _ bool) (schema.AtmosConfiguration, error) {
+		assert.Equal(t, options, info.ComponentProviderOptions)
+		seen++
+		return schema.AtmosConfiguration{}, nil
+	}
+	isInteractiveFn = func() bool { return true }
+	executeDescribeStacks = func(_ *schema.AtmosConfiguration, _ string, _, _, _ []string, _, _, _, _ bool, _ []string, _ auth.AuthManager) (map[string]any, error) {
+		return map[string]any{"dev": map[string]any{
+			"components": map[string]any{"terraform": map[string]any{"vpc": map[string]any{}}},
+		}}, nil
+	}
+	selectFromOptions = func(_ string, _ string, values []string) (string, error) { return values[0], nil }
+
+	cmd := &cobra.Command{Use: "plan"}
+	cmd.Flags().String("stack", "", "Stack")
+	info := &schema.ConfigAndStacksInfo{ComponentProviderOptions: options}
+	require.NoError(t, HandleInteractiveComponentStackSelection(info, cmd))
+	assert.Equal(t, "vpc", info.ComponentFromArg)
+	assert.Equal(t, "dev", info.Stack)
+	assert.Equal(t, 2, seen, "component and stack discovery must both receive the options")
 }
 
 func TestHandleInteractiveComponentStackSelectionPropagatesComponentPromptError(t *testing.T) {
@@ -665,4 +783,85 @@ stacks:
   name_pattern: "{stage}"
 `), 0o644))
 	return dir
+}
+
+func TestParseRunOptions_ScalarLabelsPreserveSpaces(t *testing.T) {
+	v := viper.New()
+	v.Set("labels", "team = platform,owner=platform engineering")
+	opts, err := ParseRunOptions(v)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"team": "platform", "owner": "platform engineering"}, opts.Labels)
+}
+
+// TestHandleInteractiveIdentitySelectionAdmitsBeforeSelecting verifies that a bare
+// --identity cannot select and authenticate an identity for a command that policy
+// denies. Headless, identity selection fails with ErrFailedToInitializeAuthManager,
+// so reaching it instead of ErrPolicyDenied means admission ran too late.
+func TestHandleInteractiveIdentitySelectionAdmitsBeforeSelecting(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "stacks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "atmos.yaml"), []byte(`
+base_path: ""
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths: ["**/*"]
+  name_pattern: "{stage}"
+auth:
+  identities:
+    dev:
+      kind: "ambient"
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "stacks", "prod.yaml"), []byte(`
+vars:
+  stage: prod
+components:
+  terraform:
+    vpc: {}
+`), 0o644))
+	t.Chdir(tmpDir)
+	policyDir := t.TempDir()
+	t.Setenv("ATMOS_POLICY_DIR", policyDir)
+	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "guard.yaml"), []byte(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: no-destroy}
+spec:
+  policies:
+    guard:
+      on: component.command
+      action: deny
+      rule: input.command == 'destroy'
+`), 0o600))
+	newInfo := func(subCommand string) *schema.ConfigAndStacksInfo {
+		return &schema.ConfigAndStacksInfo{
+			AtmosConfigDirsFromArg: []string{tmpDir}, ComponentFromArg: "vpc", Stack: "prod",
+			ComponentType: cfg.TerraformComponentType, SubCommand: subCommand, Identity: cfg.IdentityFlagSelectValue,
+		}
+	}
+
+	err := HandleInteractiveIdentitySelection(newInfo("destroy"))
+	require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+	assert.NotErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
+
+	// An admitted command proceeds to identity selection.
+	err = HandleInteractiveIdentitySelection(newInfo("plan"))
+	require.ErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
+	assert.NotErrorIs(t, err, errUtils.ErrPolicyDenied)
+
+	// A configuration error that prevents admission fails before identity selection.
+	previousInit := initCliConfig
+	t.Cleanup(func() { initCliConfig = previousInit })
+	configErr := errors.New("broken stack config")
+	initCliConfig = func(info schema.ConfigAndStacksInfo, processStacks bool) (schema.AtmosConfiguration, error) {
+		if processStacks {
+			return schema.AtmosConfiguration{}, configErr
+		}
+		return previousInit(info, processStacks)
+	}
+	err = HandleInteractiveIdentitySelection(newInfo("plan"))
+	require.ErrorIs(t, err, errUtils.ErrInitializeCLIConfig)
+	require.ErrorIs(t, err, configErr)
+	assert.NotErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
 }

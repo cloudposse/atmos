@@ -35,6 +35,7 @@ func clearStoreEnv(t *testing.T) {
 	t.Setenv("ATMOS_PLANFILE_BUCKET", "")
 	t.Setenv("ATMOS_PLANFILE_PREFIX", "")
 	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("GITEA_ACTIONS", "")
 }
 
 func TestResolveStoreCandidates_Priority(t *testing.T) {
@@ -255,6 +256,19 @@ func TestResolveStoreCandidates_Environment(t *testing.T) {
 		assert.Equal(t, LocalStoreType, candidates[1].Options.Type)
 	})
 
+	t.Run("Gitea does not select GitHub artifacts", func(t *testing.T) {
+		// Gitea Actions sets GITHUB_ACTIONS for compatibility but has no GitHub artifact API.
+		clearStoreEnv(t)
+		t.Setenv("GITHUB_ACTIONS", "true")
+		t.Setenv("GITEA_ACTIONS", "true")
+
+		candidates, err := ResolveStoreCandidates(&schema.AtmosConfiguration{}, "")
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		assert.Equal(t, LocalStoreType, candidates[0].Options.Type)
+		assert.Equal(t, StoreSourceFallback, candidates[0].Source)
+	})
+
 	t.Run("no configuration and no environment falls back to local", func(t *testing.T) {
 		clearStoreEnv(t)
 
@@ -275,6 +289,20 @@ func TestResolveStoreCandidates_Environment(t *testing.T) {
 		assert.Equal(t, LocalStoreType, candidates[0].Options.Type)
 		assert.Nil(t, candidates[0].Options.AtmosConfig)
 	})
+}
+
+func TestResolveStoreCandidates_StoreIdentity(t *testing.T) {
+	clearStoreEnv(t)
+
+	candidates, err := ResolveStoreCandidates(configWithStores("", []string{"s3", "plans"}, map[string]schema.PlanfileStoreSpec{
+		"s3":    {Type: S3StoreType, Identity: "aws-backend", Options: map[string]any{"bucket": "b"}},
+		"plans": {Type: LocalStoreType},
+	}), "")
+	require.NoError(t, err)
+	require.Len(t, candidates, 2)
+	// A store-level identity is carried on the candidate; stores without one stay empty.
+	assert.Equal(t, "aws-backend", candidates[0].Options.Identity)
+	assert.Empty(t, candidates[1].Options.Identity)
 }
 
 func TestResolveStoreCandidates_AtmosConfigAttached(t *testing.T) {

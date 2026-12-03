@@ -41,7 +41,7 @@
       "additionalProperties": false,
       "properties": {
         "baseRef": {
-          "description": "Git ref used as the three-way merge base",
+          "description": "Git ref used as the three-way merge base (tracked strategy)",
           "type": "string"
         },
         "delimiters": {
@@ -74,18 +74,22 @@
                 "type": "string"
               },
               "options": {
-                "description": "Choices for select and multiselect fields",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
+                "description": "Static list of choices (plain strings or {label: value} objects); a dot-path string into answers.* (e.g. answers.environments); or a Go-template expression computing the list",
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
               },
               "placeholder": {
                 "description": "Placeholder text for input fields",
                 "type": "string"
               },
               "required": {
-                "description": "Whether a value must be provided",
+                "description": "Whether a value must be provided (not valid on a computed field)",
                 "type": "boolean"
               },
               "type": {
@@ -98,7 +102,8 @@
                   "multiselect",
                   "confirm",
                   "bool",
-                  "boolean"
+                  "boolean",
+                  "computed"
                 ],
                 "type": "string"
               },
@@ -116,6 +121,9 @@
                   }
                 },
                 "type": "object"
+              },
+              "value": {
+                "description": "A Go-template expression computing this field's value from answers.* -- or a literal value of any type (only valid when type: computed)"
               },
               "when": {
                 "additionalProperties": false,
@@ -142,14 +150,51 @@
           "description": "Conditional generation overlay keyed by each file's discovered path",
           "items": {
             "additionalProperties": false,
+            "if": {
+              "required": [
+                "matrix"
+              ]
+            },
             "properties": {
+              "delimiters": {
+                "description": "Template delimiters for the matched files as a two-element list; overrides spec.delimiters for them",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "matrix": {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "description": "Axes to expand this file into one output per resolved combination; each axis's value is a literal list of strings; a dot-path string into answers.*; or a Go-template expression computing the list",
+                "minProperties": 1,
+                "type": "object"
+              },
               "path": {
-                "description": "File path as discovered in the template's file tree",
+                "description": "File path as discovered in the template's file tree; may be a glob pattern (*",
+                "type": "string"
+              },
+              "target": {
+                "description": "Output path template overriding Path; required when matrix is set; optional otherwise",
                 "type": "string"
               },
               "when": {
                 "additionalProperties": false,
-                "description": "Condition (predicate/CEL string or a list treated as 'all'; use CEL \u0026\u0026/||/! instead of the all/any/not map form) gating whether this file is generated",
+                "description": "Condition (predicate/CEL string or a list treated as 'all'; use CEL \u0026\u0026/||/! instead of the all/any/not map form) gating whether this file (or with matrix a specific combination) is generated",
                 "oneOf": [
                   {
                     "type": "string"
@@ -164,6 +209,17 @@
             "required": [
               "path"
             ],
+            "then": {
+              "properties": {
+                "target": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target"
+              ]
+            },
             "type": "object"
           },
           "type": "array"
@@ -172,9 +228,27 @@
           "description": "Step-backed hooks around generation reusing the stack-level hooks vocabulary",
           "type": "object"
         },
+        "renderedRef": {
+          "description": "Resolved immutable ref of the template source: a commit SHA for git",
+          "type": "string"
+        },
         "source": {
           "description": "Where the template came from (written to project records)",
           "type": "string"
+        },
+        "stack": {
+          "additionalProperties": false,
+          "properties": {
+            "manifest": {
+              "description": "Rendered stack manifest path relative to the generation root",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "manifest"
+          ],
+          "type": "object"
         },
         "values": {
           "description": "Field values (answers) keyed by field name",

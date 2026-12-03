@@ -10,15 +10,18 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/reflow/wordwrap"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/cloudposse/atmos/cmd/internal"
 	tuiUtils "github.com/cloudposse/atmos/internal/tui/utils"
 	atmosansi "github.com/cloudposse/atmos/pkg/ansi"
+	"github.com/cloudposse/atmos/pkg/component/provideroptions"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/startup"
 	"github.com/cloudposse/atmos/pkg/ui"
 	markdown "github.com/cloudposse/atmos/pkg/ui/markdown"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -204,13 +207,15 @@ func printSubcommandAliases(ctx *helpRenderContext, cmd *cobra.Command) {
 		if !c.IsAvailableCommand() || len(c.Aliases) == 0 {
 			continue
 		}
-		name := ctx.styles.commandName.Render(fmt.Sprintf("%-15s", c.Aliases[0]))
 
 		// Render description as Markdown (like command descriptions) with backticks instead of quotes.
 		desc := fmt.Sprintf("Alias of `%s %s` command", cmd.Name(), c.Name())
 		desc = renderMarkdownDescription(desc)
 
-		fmt.Fprintf(ctx.writer, "      %s  %s\n", name, desc)
+		for _, alias := range c.Aliases {
+			name := ctx.styles.commandName.Render(fmt.Sprintf("%-15s", alias))
+			fmt.Fprintf(ctx.writer, "      %s  %s\n", name, desc)
+		}
 	}
 	fmt.Fprintln(ctx.writer)
 }
@@ -398,6 +403,53 @@ func printAvailableCommands(ctx *helpRenderContext, cmd *cobra.Command) {
 	})
 }
 
+// hiddenSubcommands returns cmd's direct subcommands that are marked Hidden, in Commands() order.
+// This includes both `hidden: true` custom commands and any hidden built-in commands.
+func hiddenSubcommands(cmd *cobra.Command) []*cobra.Command {
+	var hidden []*cobra.Command
+	for _, c := range cmd.Commands() {
+		if c.Hidden {
+			hidden = append(hidden, c)
+		}
+	}
+	return hidden
+}
+
+// printHiddenCommands prints the list of hidden subcommands for the `--help=hidden` topic.
+// Unlike printAvailableCommands, this shows ONLY commands excluded from ordinary help output
+// (via `hidden: true` on a custom command, or a hidden built-in) -- the inverse listing, for
+// discovering what a bare `--help` deliberately omits.
+func printHiddenCommands(ctx *helpRenderContext, cmd *cobra.Command) {
+	defer perf.Track(nil, "cmd.printHiddenCommands")()
+
+	hidden := hiddenSubcommands(cmd)
+	if len(hidden) == 0 {
+		fmt.Fprintln(ctx.writer, ctx.styles.muted.Render(fmt.Sprintf("%s has no hidden subcommands.", cmd.CommandPath())))
+		return
+	}
+
+	parentExperimental := isExperimentalCommand(cmd)
+
+	var mdRenderer *markdown.Renderer
+	if ctx.atmosConfig != nil {
+		mdRenderer, _ = markdown.NewTerminalMarkdownRenderer(*ctx.atmosConfig)
+	}
+
+	maxCmdWidth := 0
+	for _, c := range hidden {
+		if width := calculateCommandWidth(c, parentExperimental); width > maxCmdWidth {
+			maxCmdWidth = width
+		}
+	}
+
+	fmt.Fprintln(ctx.writer, ctx.styles.heading.Render("HIDDEN COMMANDS"))
+	fmt.Fprintln(ctx.writer)
+	for _, c := range hidden {
+		formatCommandLine(ctx, c, maxCmdWidth, mdRenderer, parentExperimental)
+	}
+	fmt.Fprintln(ctx.writer)
+}
+
 // getConfigAliases returns all available config alias commands.
 func getConfigAliases(cmd *cobra.Command) []*cobra.Command {
 	var aliases []*cobra.Command
@@ -445,10 +497,7 @@ func printFlags(w io.Writer, cmd *cobra.Command, atmosConfig *schema.AtmosConfig
 	termWidth := getTerminalWidth()
 
 	if cmd.HasAvailableLocalFlags() {
-		fmt.Fprintln(w, styles.heading.Render("FLAGS"))
-		fmt.Fprintln(w)
-		renderFlags(w, cmd.LocalFlags(), styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
-		fmt.Fprintln(w)
+		renderLocalFlagSections(w, cmd.LocalFlags(), styles, termWidth, atmosConfig)
 	}
 
 	if cmd.HasAvailableInheritedFlags() {
@@ -569,7 +618,7 @@ func renderCompatFlags(w io.Writer, flags map[string]compat.CompatibilityFlag, f
 //
 // Color detection is the single shared pipeline: init() runs setupColorProfileFromEnv()
 // and ui.InitFormatter() from process-level facts (env vars, os.Args, fd TTY state) with
-// no atmos.yaml required; configureEarlyColorProfile() refines from the parsed flags; the
+// no atmos.yaml required; startup.ConfigureEarlyColorProfile() refines from the parsed flags; the
 // renderer then inherits the resulting global profile via ui.NewRenderer(). Help must
 // render correctly even when the Atmos configuration is missing or invalid.
 func applyColoredHelpTemplate(cmd *cobra.Command) {
@@ -580,7 +629,7 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	defer perf.Track(nil, "cmd.applyColoredHelpTemplateForTopic")()
 
 	// Refine the global color profile from the parsed --no-color/--force-color flags.
-	configureEarlyColorProfile(cmd)
+	startup.ConfigureEarlyColorProfile(cmd)
 
 	// Bind a renderer to the help writer using the globally detected profile.
 	// The root help function starts explicit cast recording before help renders;
@@ -635,4 +684,20 @@ func printFooter(w io.Writer, cmd *cobra.Command, styles *helpStyles) {
 	// This ensures the footer wraps properly based on screen width.
 	usageMsg = renderMarkdownDescription(usageMsg)
 	fmt.Fprintf(w, "\n%s\n", styles.muted.Render(usageMsg))
+}
+
+// renderLocalFlagSections prints the FLAGS section, followed by one section for each configuration
+// provider whose declared options the command accepts.
+func renderLocalFlagSections(w io.Writer, local *pflag.FlagSet, styles *helpStyles, termWidth int, atmosConfig *schema.AtmosConfiguration) {
+	rest, providerSections := provideroptions.SplitFlags(local)
+	fmt.Fprintln(w, styles.heading.Render("FLAGS"))
+	fmt.Fprintln(w)
+	renderFlags(w, rest, styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
+	fmt.Fprintln(w)
+	for _, section := range providerSections {
+		fmt.Fprintln(w, styles.heading.Render(section.Title))
+		fmt.Fprintln(w)
+		renderFlags(w, section.Flags, styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
+		fmt.Fprintln(w)
+	}
 }

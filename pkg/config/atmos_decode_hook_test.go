@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 // TestAtmosDecodeHook_StringToTimeDuration tests that the decode hook
 // correctly handles string to time.Duration conversion.
 func TestAtmosDecodeHook_StringToTimeDuration(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Timeout time.Duration `mapstructure:"timeout"`
 	}
@@ -36,6 +39,8 @@ func TestAtmosDecodeHook_StringToTimeDuration(t *testing.T) {
 // TestAtmosDecodeHook_StringToSlice tests that the decode hook
 // correctly handles string to slice conversion.
 func TestAtmosDecodeHook_StringToSlice(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Tags []string `mapstructure:"tags"`
 	}
@@ -57,6 +62,8 @@ func TestAtmosDecodeHook_StringToSlice(t *testing.T) {
 // TestAtmosDecodeHook_TasksDecodeHook tests that the decode hook
 // correctly handles Tasks (flexible command steps) conversion.
 func TestAtmosDecodeHook_TasksDecodeHook(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Steps schema.Tasks `mapstructure:"steps"`
 	}
@@ -83,10 +90,12 @@ steps:
 	assert.Equal(t, schema.TaskTypeShell, result.Steps[0].Type)
 	assert.Equal(t, "structured", result.Steps[1].Name)
 	assert.Equal(t, "echo world", result.Steps[1].Command)
-	assert.Equal(t, time.Minute, result.Steps[1].Timeout)
+	assert.Equal(t, "1m", result.Steps[1].Timeout)
 }
 
 func TestAtmosDecodeHook_CommandEnvMap(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Commands []schema.Command `mapstructure:"commands"`
 	}
@@ -123,6 +132,8 @@ commands:
 }
 
 func TestAtmosDecodeHook_NestedCastSimulatePromptInCommandSteps(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Commands []schema.Command `mapstructure:"commands"`
 	}
@@ -176,6 +187,8 @@ commands:
 }
 
 func TestCommandEnvFromMapEntryVariants(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		key     string
@@ -225,6 +238,7 @@ func TestCommandEnvFromMapEntryVariants(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := commandEnvFromMapEntry(tt.key, tt.value)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -237,6 +251,8 @@ func TestCommandEnvFromMapEntryVariants(t *testing.T) {
 }
 
 func TestNormalizeCommandArrayVariants(t *testing.T) {
+	t.Parallel()
+
 	assert.Nil(t, normalizeCommandArray(nil))
 	assert.Nil(t, normalizeCommandArray("invalid"))
 
@@ -262,6 +278,8 @@ func TestNormalizeCommandArrayVariants(t *testing.T) {
 
 // TestAtmosDecodeHook_Combined tests that all decode hooks work together.
 func TestAtmosDecodeHook_Combined(t *testing.T) {
+	t.Parallel()
+
 	type config struct {
 		Timeout time.Duration `mapstructure:"timeout"`
 		Tags    []string      `mapstructure:"tags"`
@@ -291,4 +309,34 @@ steps:
 	require.Len(t, result.Steps, 2)
 	assert.Equal(t, "echo simple", result.Steps[0].Command)
 	assert.Equal(t, schema.TaskTypeAtmos, result.Steps[1].Type)
+}
+
+func TestAtmosDecodeHook_GitHookSteps(t *testing.T) {
+	t.Parallel()
+	v := viper.New()
+	v.SetConfigType("yaml")
+	require.NoError(t, v.ReadConfig(strings.NewReader(`git:
+  hooks:
+    pre-commit:
+      steps:
+        - name: check
+          type: script
+          interpreter: starlark
+          script: 'print("ok")'
+          timeout: 30s
+          retry:
+            max_attempts: 2
+`)))
+	var result struct {
+		Git schema.GitConfig `mapstructure:"git"`
+	}
+	require.NoError(t, v.Unmarshal(&result, atmosDecodeHook()))
+	tasks := result.Git.Hooks["pre-commit"].Steps
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "starlark", tasks[0].Interpreter)
+	assert.Equal(t, `print("ok")`, tasks[0].Script)
+	assert.Equal(t, "30s", tasks[0].Timeout)
+	require.NotNil(t, tasks[0].Retry)
+	require.NotNil(t, tasks[0].Retry.MaxAttempts)
+	assert.Equal(t, 2, *tasks[0].Retry.MaxAttempts)
 }

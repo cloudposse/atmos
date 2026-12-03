@@ -123,8 +123,9 @@ func TestNewStoreFromCandidates(t *testing.T) {
 
 		candidates := []planfile.StoreCandidate{candidate("s3", planfile.S3StoreType, planfile.StoreSourceDefault)}
 
-		_, selected, err := NewStoreFromCandidates(candidates, func(opts *planfile.StoreOptions) {
+		_, selected, err := NewStoreFromCandidates(candidates, func(_ planfile.StoreSource, opts *planfile.StoreOptions) error {
 			opts.Identity = "core-gbl-root-admin"
+			return nil
 		})
 		require.NoError(t, err)
 		require.Len(t, *attempts, 1)
@@ -138,11 +139,50 @@ func TestNewStoreFromCandidates(t *testing.T) {
 
 		candidates := []planfile.StoreCandidate{candidate("s3", planfile.S3StoreType, planfile.StoreSourceDefault)}
 
-		_, _, err := NewStoreFromCandidates(candidates, func(opts *planfile.StoreOptions) {
+		_, _, err := NewStoreFromCandidates(candidates, func(_ planfile.StoreSource, opts *planfile.StoreOptions) error {
 			opts.Identity = "core-gbl-root-admin"
+			return nil
 		})
 		require.NoError(t, err)
 		assert.Empty(t, candidates[0].Options.Identity)
+	})
+
+	t.Run("decorator error skips the candidate for the next one", func(t *testing.T) {
+		attempts := stubBackends(t, planfile.S3StoreType, planfile.LocalStoreType)
+
+		candidates := []planfile.StoreCandidate{
+			candidate("s3", planfile.S3StoreType, planfile.StoreSourcePriority),
+			candidate("plans", planfile.LocalStoreType, planfile.StoreSourcePriority),
+		}
+
+		var sources []planfile.StoreSource
+		store, selected, err := NewStoreFromCandidates(candidates, func(source planfile.StoreSource, opts *planfile.StoreOptions) error {
+			sources = append(sources, source)
+			if opts.Type == planfile.S3StoreType {
+				return errStoreUnavailable
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, planfile.LocalStoreType, store.Name())
+		assert.Equal(t, "plans", selected.Name)
+		// The rejected candidate never reaches the backend constructor.
+		require.Len(t, *attempts, 1)
+		assert.Equal(t, planfile.LocalStoreType, (*attempts)[0].Type)
+		assert.Equal(t, []planfile.StoreSource{planfile.StoreSourcePriority, planfile.StoreSourcePriority}, sources)
+	})
+
+	t.Run("decorator error on every candidate is reported", func(t *testing.T) {
+		stubBackends(t, planfile.S3StoreType)
+
+		candidates := []planfile.StoreCandidate{candidate("s3", planfile.S3StoreType, planfile.StoreSourcePriority)}
+
+		store, _, err := NewStoreFromCandidates(candidates, func(planfile.StoreSource, *planfile.StoreOptions) error {
+			return errStoreUnavailable
+		})
+		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreUnavailable)
+		require.ErrorIs(t, err, errStoreUnavailable)
+		assert.Nil(t, store)
 	})
 
 	t.Run("decorator does not mutate the caller's options map", func(t *testing.T) {
@@ -151,9 +191,10 @@ func TestNewStoreFromCandidates(t *testing.T) {
 		candidates := []planfile.StoreCandidate{candidate("s3", planfile.S3StoreType, planfile.StoreSourceDefault)}
 		candidates[0].Options.Options["bucket"] = "original"
 
-		_, selected, err := NewStoreFromCandidates(candidates, func(opts *planfile.StoreOptions) {
+		_, selected, err := NewStoreFromCandidates(candidates, func(_ planfile.StoreSource, opts *planfile.StoreOptions) error {
 			opts.Options["bucket"] = "decorated"
 			opts.Options["region"] = "us-east-1"
+			return nil
 		})
 		require.NoError(t, err)
 		require.Len(t, *attempts, 1)

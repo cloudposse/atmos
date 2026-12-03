@@ -13,7 +13,13 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/safenum"
 )
+
+// maxBakeEnvCapHint bounds the make() capacity hint for a baked build's
+// subprocess environment: a generous upper bound for combined OS env vars
+// plus configured bake vars, well beyond any realistic process environment.
+const maxBakeEnvCapHint = 1 << 20 // ~1M entries.
 
 // extractContainerID returns the last non-empty line of `create` output.
 // Both `docker create` and `podman create` print image-pull progress before the
@@ -140,9 +146,21 @@ func addMetadata(args []string, config *CreateConfig) []string {
 
 // publishArg returns the `-p` publish value for a port binding. A HostPort of 0
 // means "auto-assign": the container engine picks a free host port (read back
-// later via inspect). We omit the host side in that case — passing a literal `0`
+// later via inspect). We leave out the host port in that case — passing a literal `0`
 // makes Podman reject the spec ("port numbers must be between 1 and 65535").
 func publishArg(port PortBinding) string {
+	if port.Bind != "" {
+		bind := port.Bind
+		// IPv6 addresses need brackets to distinguish address colons from ports.
+		if strings.Contains(bind, ":") && !strings.HasPrefix(bind, "[") {
+			bind = "[" + bind + "]"
+		}
+		hostPort := ""
+		if port.HostPort != 0 {
+			hostPort = strconv.Itoa(port.HostPort)
+		}
+		return fmt.Sprintf("%s:%s:%d/%s", bind, hostPort, port.ContainerPort, port.Protocol)
+	}
 	if port.HostPort == 0 {
 		return fmt.Sprintf("%d/%s", port.ContainerPort, port.Protocol)
 	}
@@ -281,13 +299,10 @@ func buildBuildArgs(config *BuildConfig) []string {
 		if config.Driver != nil {
 			args = append(args, "--builder", effectiveDriverName(config.Driver))
 		}
-		if config.Cache != nil {
-			for _, entry := range config.Cache.From {
-				args = append(args, "--cache-from", joinAttrs(entry))
-			}
-			for _, entry := range config.Cache.To {
-				args = append(args, "--cache-to", joinAttrs(entry))
-			}
+		args = appendBuildCacheArgs(args, config.Cache, false)
+
+		if config.Load {
+			args = append(args, "--load")
 		}
 	}
 
@@ -325,14 +340,7 @@ func buildBakeArgs(config *BuildConfig) []string {
 	if config.Driver != nil {
 		args = append(args, "--builder", effectiveDriverName(config.Driver))
 	}
-	if config.Cache != nil {
-		for _, entry := range config.Cache.From {
-			args = append(args, "--set", "*.cache-from="+joinAttrs(entry))
-		}
-		for _, entry := range config.Cache.To {
-			args = append(args, "--set", "*.cache-to="+joinAttrs(entry))
-		}
-	}
+	args = appendBuildCacheArgs(args, config.Cache, true)
 
 	for _, file := range appendFile(config.Bake.File, config.Bake.Files) {
 		args = append(args, "--file", file)
@@ -353,15 +361,35 @@ func buildBakeArgs(config *BuildConfig) []string {
 	if config.Bake.Print {
 		args = append(args, "--print")
 	}
-	for key, value := range config.Bake.Vars {
-		args = append(args, "--var", fmt.Sprintf(keyValueFormat, key, value))
-	}
 	for _, value := range config.Bake.Set {
 		args = append(args, "--set", value)
 	}
 
 	args = append(args, appendFile(config.Bake.Target, config.Bake.Targets)...)
 	return args
+}
+
+// bakeVarEnv converts bake variables into sorted "NAME=value" environment entries.
+// Docker buildx bake resolves an HCL `variable "NAME" { default = ... }` block from a
+// same-named OS environment variable — this has always been supported by every buildx
+// release, unlike the `--var` CLI flag, which was added later (buildx PR #3610) and is
+// missing from older ships like Debian Trixie's docker-buildx 0.13.1. Keys are sorted so
+// callers get deterministic command/environment construction.
+func bakeVarEnv(vars map[string]string) []string {
+	if len(vars) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	env := make([]string, 0, len(keys))
+	for _, k := range keys {
+		env = append(env, fmt.Sprintf(keyValueFormat, k, vars[k]))
+	}
+	return env
 }
 
 // defaultBuilderName is used for the Buildx builder instance when config.Driver.Name is
@@ -431,6 +459,20 @@ func buildRemoveArgs(containerID string, force bool) []string {
 // Extracted to allow testing the argument building logic without executing commands.
 func buildStopArgs(containerID string, timeoutSecs int) []string {
 	return []string{"stop", "-t", fmt.Sprintf("%d", timeoutSecs), containerID}
+}
+
+// buildNetworkConnectArgs builds the arguments for a `network connect` operation,
+// attaching containerID to network with each alias registered as a DNS name on
+// it. This function is shared between Docker and Podman runtimes to avoid
+// duplication. Extracted to allow testing the argument building logic without
+// executing commands.
+func buildNetworkConnectArgs(network, containerID string, aliases []string) []string {
+	args := []string{"network", "connect"}
+	for _, alias := range aliases {
+		args = append(args, "--alias", alias)
+	}
+	args = append(args, network, containerID)
+	return args
 }
 
 // buildLogsArgs builds the arguments for a container logs operation.
@@ -536,6 +578,32 @@ func applyCommandEnv(cmd *exec.Cmd, env []string) {
 	cmd.Env = env
 }
 
+// bakeCommandEnv computes the full subprocess environment for a `docker buildx bake`
+// invocation that declares vars, by appending bakeVarEnv entries onto the runtime's base
+// env. It returns nil when there's nothing to inject (no Bake, or no Vars), letting the
+// caller leave cmd.Env untouched via applyCommandEnv's no-op-on-empty behavior.
+//
+// Since cmd.Env is a full replacement, not additive (see applyCommandEnv), base is copied
+// forward here rather than mutated in place: base is the runtime's shared, reusable env
+// field (e.g. DockerRuntime.env), and later commands on the same runtime instance — a
+// push or inspect after this build — must not inherit bake vars meant for this one build.
+// When base is empty the runtime has no configured env (SetEnv was never called), so
+// os.Environ() is used as the starting point instead — matching what an unmodified cmd.Env
+// would have inherited anyway.
+func bakeCommandEnv(base []string, config *BuildConfig) []string {
+	if config.Bake == nil || len(config.Bake.Vars) == 0 {
+		return nil
+	}
+	source := base
+	if len(source) == 0 {
+		source = os.Environ()
+	}
+	env := make([]string, 0, safenum.Cap(len(source), len(config.Bake.Vars), maxBakeEnvCapHint))
+	env = append(env, source...)
+	env = append(env, bakeVarEnv(config.Bake.Vars)...)
+	return env
+}
+
 // runExecCommand wires IO streams onto an already-built container exec command
 // (constructed via the runtime's env-aware command helper) and runs it.
 // This function is shared between Docker and Podman runtimes to avoid duplication.
@@ -596,4 +664,24 @@ func runCommand(cmd *exec.Cmd, runtimeName string) error {
 		return fmt.Errorf("%w: %s exec exited with code %d: %w", errUtils.ErrContainerRuntimeOperation, runtimeName, exitErr.ExitCode(), err)
 	}
 	return fmt.Errorf("%w: %s exec failed: %w", errUtils.ErrContainerRuntimeOperation, runtimeName, err)
+}
+
+// appendBuildCacheArgs adds cache imports and exports using build or bake syntax.
+func appendBuildCacheArgs(args []string, cache *CacheConfig, bake bool) []string {
+	if cache == nil {
+		return args
+	}
+	fromFlag, toFlag := "--cache-from", "--cache-to"
+	fromPrefix, toPrefix := "", ""
+	if bake {
+		fromFlag, toFlag = "--set", "--set"
+		fromPrefix, toPrefix = "*.cache-from=", "*.cache-to="
+	}
+	for _, entry := range cache.From {
+		args = append(args, fromFlag, fromPrefix+joinAttrs(entry))
+	}
+	for _, entry := range cache.To {
+		args = append(args, toFlag, toPrefix+joinAttrs(entry))
+	}
+	return args
 }

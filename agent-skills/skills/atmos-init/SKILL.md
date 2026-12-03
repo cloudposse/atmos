@@ -55,7 +55,7 @@ rules that `init` consumes unchanged.
 | `--dry-run` | not available | available |
 | `--defaults` | not available (non-interactive detection only) | available |
 | `list`/`validate` subcommands | none — use `atmos scaffold list`/`validate` | `scaffold list`/`scaffold validate` |
-| Template sources | embedded + catalog (project templates) | embedded + custom (`atmos.yaml`) + catalog/remote |
+| Template sources | embedded + catalog + direct remote (git/https/s3/oci) | embedded + custom (`atmos.yaml`) + catalog + direct remote (git/https/s3/oci) |
 
 Both share every other flag: `--force`, `--update`, `--base-ref`, `--interactive`/`-i`,
 `--set key=value`, `--source-override` (env `ATMOS_INIT_SOURCE_OVERRIDE`, also accepts
@@ -99,6 +99,7 @@ of failing" interactive prompt, shared verbatim between both commands).
 - `atmos init` is for *consuming* the built-in project-template catalog to bootstrap a
   new repo. Authoring a new template — even one you intend to use via `init` — is
   `atmos-scaffold` territory.
-- `--git` defaults to **true** here (opposite of `scaffold generate`) — an accidental
-  `atmos init` in an existing git repo will create an initial commit unless `--no-git`
-  is passed.
+- `--git` defaults to **true** here (opposite of `scaffold generate`). A new project
+  outside an existing Git repository gets an initial commit. Inside an existing
+  repository, Atmos skips Git initialization and the initial commit. Use `--no-git`
+  to disable initialization for a new standalone project.

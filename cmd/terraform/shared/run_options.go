@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/viper"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -26,7 +27,10 @@ type RunOptions struct {
 	ProcessTemplates bool
 	ProcessFunctions bool
 	UseMocks         bool
-	Skip             []string
+	// MocksMode overrides components.terraform.mocks.mode (fallback, always) when
+	// --use-mocks carries an explicit mode; empty means use the configured mode.
+	MocksMode string
+	Skip      []string
 
 	// Execution flags.
 	DryRun       bool
@@ -36,12 +40,19 @@ type RunOptions struct {
 	// Backend execution flags.
 	AutoGenerateBackendFile string
 	InitRunReconfigure      string
+	// InitMode/InitReconfigure/InitUpgrade override components.terraform.init.mode/
+	// reconfigure/upgrade from atmos.yaml (auto, always, never). InitReconfigure here
+	// supersedes the legacy InitRunReconfigure above when set.
+	InitMode        string
+	InitReconfigure string
+	InitUpgrade     string
 
 	// Plan/Apply/Deploy specific flags.
 	// NOTE: --verify-plan is deliberately NOT parsed here. Viper cannot
 	// distinguish `--verify-plan=false` from the flag being unset, so the
 	// tri-state resolution reads the Cobra flag directly via
 	// resolveVerifyPlanMode (cmd/terraform/utils.go).
+	FromPlan         bool
 	PlanFile         string
 	PlanSkipPlanfile bool
 	DeployRunInit    bool
@@ -69,6 +80,10 @@ type RunOptions struct {
 	// Status upload flag.
 	UploadStatus bool
 
+	// UI flags.
+	UI        bool // Enable streaming UI mode.
+	UIFlagSet bool // Whether --ui flag was explicitly set.
+
 	// AppendArgs are extra terraform pass-through flags injected by the caller
 	// (e.g. `-json` for `terraform test` in CI). They are appended to
 	// info.AdditionalArgsAndFlags so they reach the terraform command directly,
@@ -80,22 +95,26 @@ type RunOptions struct {
 func ParseRunOptions(v *viper.Viper) (*RunOptions, error) {
 	defer perf.Track(nil, "terraform.shared.ParseRunOptions")()
 
+	fromPlan := v.GetString("from-plan")
 	opts := &RunOptions{
 		ProcessTemplates:        v.GetBool("process-templates"),
 		ProcessFunctions:        v.GetBool("process-functions"),
-		UseMocks:                v.GetBool("use-mocks"),
 		Skip:                    v.GetStringSlice("skip"),
 		DryRun:                  v.GetBool("dry-run"),
 		SkipInit:                v.GetBool("skip-init"),
 		InitPassVars:            v.GetBool("init-pass-vars"),
 		AutoGenerateBackendFile: v.GetString("auto-generate-backend-file"),
 		InitRunReconfigure:      v.GetString("init-run-reconfigure"),
+		InitMode:                v.GetString("init-mode"),
+		InitReconfigure:         v.GetString("init-reconfigure"),
+		InitUpgrade:             v.GetString("init-upgrade"),
+		FromPlan:                fromPlan != "" && fromPlan != "false",
 		PlanFile:                v.GetString("planfile"),
 		PlanSkipPlanfile:        v.GetBool("skip-planfile"),
 		DeployRunInit:           v.GetBool("deploy-run-init"),
 		Query:                   v.GetString("query"),
 		Components:              v.GetStringSlice("components"),
-		Tags:                    v.GetStringSlice("tags"),
+		Tags:                    tags.ParseTagsFlag(strings.Join(v.GetStringSlice("tags"), ",")),
 		All:                     v.GetBool("all"),
 		Affected:                v.GetBool("affected"),
 		MaxConcurrency:          v.GetInt("max-concurrency"),
@@ -105,13 +124,24 @@ func ParseRunOptions(v *viper.Viper) (*RunOptions, error) {
 		PlanHideNoChanges:       TerraformPlanHideContains(v.GetStringSlice("hide"), "no-changes"),
 		PlanSummaryFile:         v.GetString("execution-summary-file"),
 		UploadStatus:            v.GetBool("upload-status"),
+		UI:                      v.GetBool("ui"),
 	}
 
-	labels, err := tags.ParseLabelsFlag(v.GetString("labels"))
+	labels, err := tags.ParseLabelsFlagFrom(strings.Join(tags.ReadLabelsFlag(v), ","), "--labels (or ATMOS_LABELS)")
 	if err != nil {
 		return nil, err
 	}
 	opts.Labels = labels
+	// Cobra consumes --from-plan before the legacy argument parser sees it.
+	// Its true sentinel selects the canonical plan, false disables selection,
+	// and any other nonempty value selects a path. An explicit planfile wins.
+	if opts.FromPlan && fromPlan != "true" && opts.PlanFile == "" {
+		opts.PlanFile = fromPlan
+	}
+
+	if opts.UseMocks, opts.MocksMode, err = cfg.ParseUseMocksValue(v.GetString("use-mocks"), cfg.UseMocksFlagAndEnvSource); err != nil {
+		return nil, err
+	}
 
 	if opts.IncludeDependencies, err = flags.ParseClosureDepth("include-dependencies", v.GetString("include-dependencies")); err != nil {
 		return nil, err
@@ -167,6 +197,7 @@ func ApplyRunOptions(info *schema.ConfigAndStacksInfo, opts *RunOptions) {
 	info.ProcessTemplates = opts.ProcessTemplates
 	info.ProcessFunctions = opts.ProcessFunctions
 	info.UseMocks = opts.UseMocks
+	info.MocksMode = opts.MocksMode
 	info.Skip = opts.Skip
 	info.Components = opts.Components
 	info.Tags = opts.Tags
@@ -202,7 +233,19 @@ func ApplyRunOptions(info *schema.ConfigAndStacksInfo, opts *RunOptions) {
 	if opts.InitPassVars {
 		info.InitPassVars = "true"
 	}
+	if opts.InitMode != "" {
+		info.InitMode = opts.InitMode
+	}
+	if opts.InitReconfigure != "" {
+		info.InitReconfigure = opts.InitReconfigure
+	}
+	if opts.InitUpgrade != "" {
+		info.InitUpgrade = opts.InitUpgrade
+	}
 
+	if opts.FromPlan {
+		info.UseTerraformPlan = true
+	}
 	if opts.PlanFile != "" {
 		info.PlanFile = opts.PlanFile
 		info.UseTerraformPlan = true

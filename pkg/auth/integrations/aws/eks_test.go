@@ -3,7 +3,9 @@ package aws
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +30,7 @@ func validEKSConfig(name string) *integrations.IntegrationConfig {
 				Identity: "dev-admin",
 			},
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 					Alias:  "dev-eks",
@@ -97,7 +99,7 @@ func TestNewEKSIntegration_NoClusterName(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Region: "us-east-2",
 					// No Name.
 				},
@@ -117,7 +119,7 @@ func TestNewEKSIntegration_NoRegion(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name: "dev-cluster",
 					// No Region.
 				},
@@ -137,7 +139,7 @@ func TestNewEKSIntegration_NoVia(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 				},
@@ -160,7 +162,7 @@ func TestNewEKSIntegration_InvalidMode(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 					Kubeconfig: &schema.KubeconfigSettings{
@@ -183,7 +185,7 @@ func TestNewEKSIntegration_InvalidUpdateMode(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 					Kubeconfig: &schema.KubeconfigSettings{
@@ -207,7 +209,7 @@ func TestNewEKSIntegration_ValidKubeconfigSettings(t *testing.T) {
 		Config: &schema.Integration{
 			Kind: integrations.KindAWSEKS,
 			Spec: &schema.IntegrationSpec{
-				Cluster: &schema.EKSCluster{
+				Cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 					Kubeconfig: &schema.KubeconfigSettings{
@@ -235,7 +237,7 @@ func TestEKSIntegration_Kind(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 		},
@@ -248,7 +250,7 @@ func TestEKSIntegration_GetIdentity(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 		},
@@ -258,7 +260,7 @@ func TestEKSIntegration_GetIdentity(t *testing.T) {
 }
 
 func TestEKSIntegration_GetCluster(t *testing.T) {
-	cluster := &schema.EKSCluster{
+	cluster := &schema.Cluster{
 		Name:   "dev-cluster",
 		Region: "us-east-2",
 		Alias:  "dev-eks",
@@ -281,7 +283,7 @@ func TestEKSIntegration_Environment_DefaultPath(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 		},
@@ -303,7 +305,7 @@ func TestEKSIntegration_Environment_CustomPath(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			Kubeconfig: &schema.KubeconfigSettings{
@@ -325,7 +327,7 @@ func TestEKSIntegration_Cleanup_NoAlias(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			// No alias.
@@ -341,7 +343,7 @@ func TestEKSIntegration_Cleanup_NonexistentFile(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			Alias:  "dev-eks",
@@ -382,7 +384,7 @@ func TestEKSIntegration_Cleanup_RemovesEntries(t *testing.T) {
 			kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
 			clusterARN := "arn:aws:eks:us-east-2:123456789012:cluster/dev-cluster"
 			contextName := tt.alias
-			userName := "atmos-eks-dev-cluster-us-east-2"
+			userName := "atmos-eks-dev-cluster-us-east-2-123456789012-dev-admin-48550b25"
 
 			// Provision a kubeconfig with known entries using BuildClusterConfig.
 			info := &awsCloud.EKSClusterInfo{
@@ -392,16 +394,18 @@ func TestEKSIntegration_Cleanup_RemovesEntries(t *testing.T) {
 				ARN:                      clusterARN,
 				Region:                   "us-east-2",
 			}
-			clusterConfig := kube.BuildClusterConfig(info, tt.alias, "dev-admin")
+			clusterInfo, buildErr := awsCloud.BuildKubeClusterInfo(info, "dev-admin")
+			require.NoError(t, buildErr)
+			clusterConfig := kube.BuildClusterConfig(clusterInfo, tt.alias)
 
 			mgr, err := kube.NewKubeconfigManager(kubeconfigPath, "")
 			require.NoError(t, err)
-			_, err = mgr.WriteClusterConfig(info, tt.alias, "dev-admin", "merge")
+			_, err = mgr.WriteClusterConfig(clusterInfo, tt.alias, "merge")
 			require.NoError(t, err)
 
 			// Verify entries exist.
 			_ = clusterConfig // Used BuildClusterConfig above to verify consistency.
-			arns, err := mgr.ListClusterARNs()
+			arns, err := mgr.ListClusterIDs()
 			require.NoError(t, err)
 			assert.Contains(t, arns, clusterARN)
 
@@ -417,7 +421,7 @@ func TestEKSIntegration_Cleanup_RemovesEntries(t *testing.T) {
 			integration := &EKSIntegration{
 				name:     "test",
 				identity: "dev-admin",
-				cluster: &schema.EKSCluster{
+				cluster: &schema.Cluster{
 					Name:   "dev-cluster",
 					Region: "us-east-2",
 					Alias:  tt.alias,
@@ -431,7 +435,7 @@ func TestEKSIntegration_Cleanup_RemovesEntries(t *testing.T) {
 			require.NoError(t, err)
 
 			// Verify entries were removed.
-			arns, err = mgr.ListClusterARNs()
+			arns, err = mgr.ListClusterIDs()
 			require.NoError(t, err)
 			assert.NotContains(t, arns, clusterARN)
 
@@ -482,7 +486,7 @@ func TestEKSIntegrationRegistration_ViaRegistry(t *testing.T) {
 func TestEKSIntegration_ResolveKubeconfigSettings_NilKubeconfig(t *testing.T) {
 	integration := &EKSIntegration{
 		name: "test",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			// No Kubeconfig settings.
@@ -498,7 +502,7 @@ func TestEKSIntegration_ResolveKubeconfigSettings_NilKubeconfig(t *testing.T) {
 func TestEKSIntegration_ResolveKubeconfigSettings_WithSettings(t *testing.T) {
 	integration := &EKSIntegration{
 		name: "test",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			Kubeconfig: &schema.KubeconfigSettings{
@@ -544,7 +548,7 @@ func TestEKSIntegration_Execute_Success(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test-eks",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			Alias:  "dev-eks",
@@ -594,7 +598,7 @@ func TestEKSIntegration_Execute_NoAlias(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test-eks",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			// No Alias — context name should default to ARN.
@@ -623,7 +627,7 @@ func TestEKSIntegration_Execute_ClientFactoryError(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test-eks",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 		},
@@ -654,7 +658,7 @@ func TestEKSIntegration_Execute_DescribeClusterError(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test-eks",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 		},
@@ -694,7 +698,7 @@ func TestEKSIntegration_Execute_ReplaceMode(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test-eks",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			Alias:  "dev-eks",
@@ -727,11 +731,13 @@ func TestEKSIntegration_Cleanup_NoAliasWithARNInKubeconfig(t *testing.T) {
 	}
 	mgr, err := kube.NewKubeconfigManager(kubeconfigPath, "")
 	require.NoError(t, err)
-	_, err = mgr.WriteClusterConfig(info, "", "dev-admin", "merge")
+	clusterInfo, buildErr := awsCloud.BuildKubeClusterInfo(info, "dev-admin")
+	require.NoError(t, buildErr)
+	_, err = mgr.WriteClusterConfig(clusterInfo, "", "merge")
 	require.NoError(t, err)
 
 	// Verify entry exists.
-	arns, err := mgr.ListClusterARNs()
+	arns, err := mgr.ListClusterIDs()
 	require.NoError(t, err)
 	assert.Contains(t, arns, clusterARN)
 
@@ -739,7 +745,7 @@ func TestEKSIntegration_Cleanup_NoAliasWithARNInKubeconfig(t *testing.T) {
 	integration := &EKSIntegration{
 		name:     "test",
 		identity: "dev-admin",
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "dev-cluster",
 			Region: "us-east-2",
 			// No alias.
@@ -753,7 +759,7 @@ func TestEKSIntegration_Cleanup_NoAliasWithARNInKubeconfig(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify entries were removed.
-	arns, err = mgr.ListClusterARNs()
+	arns, err = mgr.ListClusterIDs()
 	require.NoError(t, err)
 	assert.NotContains(t, arns, clusterARN)
 }
@@ -780,13 +786,15 @@ func TestEKSIntegration_FindClusterARN_MultipleCluster(t *testing.T) {
 			ARN:                      cluster.arn,
 			Region:                   "us-east-2",
 		}
-		_, err = mgr.WriteClusterConfig(info, cluster.alias, "admin", "merge")
+		clusterInfo, buildErr := awsCloud.BuildKubeClusterInfo(info, "admin")
+		require.NoError(t, buildErr)
+		_, err = mgr.WriteClusterConfig(clusterInfo, cluster.alias, "merge")
 		require.NoError(t, err)
 	}
 
 	// findClusterARN should find the correct one.
 	integration := &EKSIntegration{
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "prod-cluster",
 			Region: "us-west-2",
 			Kubeconfig: &schema.KubeconfigSettings{
@@ -814,11 +822,13 @@ func TestEKSIntegration_FindClusterARN_NoMatch(t *testing.T) {
 		ARN:                      "arn:aws:eks:us-east-2:123456789012:cluster/other-cluster",
 		Region:                   "us-east-2",
 	}
-	_, err = mgr.WriteClusterConfig(info, "other", "admin", "merge")
+	clusterInfo, buildErr := awsCloud.BuildKubeClusterInfo(info, "admin")
+	require.NoError(t, buildErr)
+	_, err = mgr.WriteClusterConfig(clusterInfo, "other", "merge")
 	require.NoError(t, err)
 
 	integration := &EKSIntegration{
-		cluster: &schema.EKSCluster{
+		cluster: &schema.Cluster{
 			Name:   "missing-cluster",
 			Region: "us-east-2",
 			Kubeconfig: &schema.KubeconfigSettings{
@@ -830,4 +840,36 @@ func TestEKSIntegration_FindClusterARN_NoMatch(t *testing.T) {
 	_, err = integration.findClusterARN(mgr)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no cluster ARN found matching missing-cluster")
+}
+
+func TestEKSIntegration_Execute_WorkingDirectoryUnavailable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Only Linux reliably fails Getwd after removing the current directory")
+	}
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+	require.NoError(t, os.Remove(projectDir))
+
+	origFactory, origDescribe := eksClientFactory, eksDescribeCluster
+	t.Cleanup(func() {
+		eksClientFactory, eksDescribeCluster = origFactory, origDescribe
+	})
+	eksClientFactory = func(context.Context, types.ICredentials, string) (awsCloud.EKSClient, error) {
+		return nil, nil
+	}
+	eksDescribeCluster = func(context.Context, awsCloud.EKSClient, string, string) (*awsCloud.EKSClusterInfo, error) {
+		return &awsCloud.EKSClusterInfo{Name: "dev-cluster", Region: "us-east-2"}, nil
+	}
+	integration := &EKSIntegration{
+		identity: "dev-admin",
+		cluster: &schema.Cluster{
+			Name: "dev-cluster", Region: "us-east-2",
+			Kubeconfig: &schema.KubeconfigSettings{Path: kubeconfigPath},
+		},
+	}
+	err := integration.Execute(t.Context(), nil)
+	require.ErrorIs(t, err, errUtils.ErrEKSIntegrationFailed)
+	require.ErrorIs(t, err, errUtils.ErrWorkingDirAccessFailed)
+	assert.NoFileExists(t, kubeconfigPath)
 }

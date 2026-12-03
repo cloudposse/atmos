@@ -71,7 +71,7 @@ func (p *PodmanRuntime) Build(ctx context.Context, config *BuildConfig) error {
 	args := buildBuildArgs(config)
 
 	cmd := p.command(ctx, args...)
-	output, err := cmd.CombinedOutput()
+	output, err := runBuildCommand(ctx, cmd, config.Output)
 	if err != nil {
 		return fmt.Errorf("%w: podman build failed: %w: %s", errUtils.ErrContainerRuntimeOperation, err, cleanPodmanOutput(output))
 	}
@@ -89,6 +89,18 @@ func (p *PodmanRuntime) EnsureNetwork(ctx context.Context, name string) error {
 	cmd := p.command(ctx, "network", "create", name)
 	output, err := cmd.CombinedOutput()
 	return networkCreateResult(err, string(output))
+}
+
+// ConnectNetwork attaches an already running container to a user-defined podman
+// network, registering aliases as its DNS names on that network. It implements
+// NetworkConnector so Atmos's own container can join a dedicated stack network
+// it didn't start on.
+func (p *PodmanRuntime) ConnectNetwork(ctx context.Context, network, containerID string, aliases []string) error {
+	defer perf.Track(nil, "container.PodmanRuntime.ConnectNetwork")()
+
+	cmd := p.command(ctx, buildNetworkConnectArgs(network, containerID, aliases)...)
+	output, err := cmd.CombinedOutput()
+	return networkConnectResult(err, cleanPodmanOutput(output))
 }
 
 // Create creates a new container.
@@ -346,6 +358,7 @@ func parsePodmanPorts(raw interface{}) []PortBinding {
 		// Expand consecutive host/container ports within the range.
 		for i := 0; i < span; i++ {
 			expanded := PortBinding{
+				Bind:          binding.Bind,
 				ContainerPort: binding.ContainerPort + i,
 				HostPort:      binding.HostPort + i,
 				Protocol:      binding.Protocol,
@@ -383,7 +396,8 @@ func parsePodmanPort(entry interface{}) (PortBinding, int, bool) {
 	if span <= 0 {
 		span = 1
 	}
-	return PortBinding{ContainerPort: containerPort, HostPort: hostPort, Protocol: protocol}, span, true
+	bind, _ := m["host_ip"].(string)
+	return PortBinding{Bind: bind, ContainerPort: containerPort, HostPort: hostPort, Protocol: protocol}, span, true
 }
 
 // JsonFieldInt coerces a JSON-decoded numeric field to an int. The json.Unmarshal

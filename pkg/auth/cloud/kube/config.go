@@ -3,14 +3,16 @@ package kube
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/xdg"
@@ -20,6 +22,12 @@ import (
 )
 
 const (
+	// ExpectedServerEnv is set by cluster integrations to the API endpoint they provisioned.
+	// Cluster clients use it as a post-condition against the effective kubeconfig target.
+	ExpectedServerEnv = "ATMOS_KUBERNETES_EXPECTED_SERVER"
+	// EndpointGuardEnv enables endpoint enforcement for an explicitly guarded operation.
+	EndpointGuardEnv = "ATMOS_KUBERNETES_ENDPOINT_GUARD"
+
 	// defaultFileMode is the default kubeconfig file permission.
 	defaultFileMode = 0o600
 
@@ -45,7 +53,7 @@ const (
 	logKeyNew      = "new"
 )
 
-// KubeconfigManager manages kubeconfig files for EKS clusters.
+// KubeconfigManager manages kubeconfig files for Kubernetes clusters (EKS, AKS, GKE).
 type KubeconfigManager struct {
 	path string
 	mode os.FileMode
@@ -54,6 +62,13 @@ type KubeconfigManager struct {
 // NewKubeconfigManager creates a manager with the given path and permissions.
 // If customPath is empty, uses XDG default (~/.config/atmos/kube/config).
 // If modeStr is empty, defaults to "0600".
+//
+// A non-empty customPath is expanded so committable, multi-developer configs and
+// quoted CLI values stay portable: environment variables ($VAR and ${VAR}) are
+// substituted and a leading ~ (or ~/) resolves to the current user's home
+// directory. This covers the integration config path (spec.cluster.kubeconfig.path),
+// the --kubeconfig flag, and the KUBECONFIG/ATMOS_KUBECONFIG env vars alike,
+// since they all flow through here.
 func NewKubeconfigManager(customPath, modeStr string) (*KubeconfigManager, error) {
 	defer perf.Track(nil, "kube.NewKubeconfigManager")()
 
@@ -62,9 +77,15 @@ func NewKubeconfigManager(customPath, modeStr string) (*KubeconfigManager, error
 	if path == "" {
 		defaultPath, err := DefaultKubeconfigPath()
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errUtils.ErrKubeconfigPath, err)
+			return nil, fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigPath, err)
 		}
 		path = defaultPath
+	} else {
+		expanded, err := expandKubeconfigPath(path)
+		if err != nil {
+			return nil, fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigPath, err)
+		}
+		path = expanded
 	}
 
 	// Parse file mode.
@@ -88,12 +109,12 @@ func (m *KubeconfigManager) GetPath() string {
 	return m.path
 }
 
-// WriteClusterConfig generates and writes kubeconfig for an EKS cluster.
+// WriteClusterConfig generates and writes kubeconfig for a cluster.
 // Returns changed=true when the on-disk file was modified, and changed=false
 // when the existing kubeconfig already matches the desired state (no write
 // performed). Callers can use this to suppress noisy success messages on
 // repeated invocations that produce identical output.
-func (m *KubeconfigManager) WriteClusterConfig(info *awsCloud.EKSClusterInfo, alias, identityName, updateMode string) (bool, error) {
+func (m *KubeconfigManager) WriteClusterConfig(info *ClusterInfo, alias, updateMode string) (bool, error) {
 	defer perf.Track(nil, "kube.KubeconfigManager.WriteClusterConfig")()
 
 	if updateMode == "" {
@@ -101,7 +122,7 @@ func (m *KubeconfigManager) WriteClusterConfig(info *awsCloud.EKSClusterInfo, al
 	}
 
 	// Build the kubeconfig for this cluster.
-	newConfig := BuildClusterConfig(info, alias, identityName)
+	newConfig := BuildClusterConfig(info, alias)
 
 	// Ensure parent directory exists.
 	dir := filepath.Dir(m.path)
@@ -109,75 +130,29 @@ func (m *KubeconfigManager) WriteClusterConfig(info *awsCloud.EKSClusterInfo, al
 		return false, fmt.Errorf("%w: failed to create directory %s: %w", errUtils.ErrKubeconfigWrite, dir, err)
 	}
 
+	migration := newContextMigration(info, alias) // Migrates contexts and users older versions wrote.
 	switch updateMode {
 	case "replace":
 		return m.writeIfChanged(newConfig)
 
 	case "error":
-		if _, err := os.Stat(m.path); err == nil {
-			// File exists, check for cluster, context, and auth info collisions.
-			existing, loadErr := clientcmd.LoadFromFile(m.path)
-			if loadErr == nil {
-				if _, exists := existing.Clusters[info.ARN]; exists {
-					return false, fmt.Errorf("%w: cluster %s already exists in %s", errUtils.ErrKubeconfigMerge, info.ARN, m.path)
-				}
-				// Check context name collision.
-				contextName := info.ARN
-				if alias != "" {
-					contextName = alias
-				}
-				if _, exists := existing.Contexts[contextName]; exists {
-					return false, fmt.Errorf("%w: context %s already exists in %s", errUtils.ErrKubeconfigMerge, contextName, m.path)
-				}
-			}
+		if err := m.checkErrorModeCollisions(newConfig, migration); err != nil {
+			return false, err
 		}
-		return m.mergeIfChanged(newConfig)
+		return m.mergeIfChanged(newConfig, migration)
 
 	case "merge":
-		return m.mergeIfChanged(newConfig)
+		return m.mergeIfChanged(newConfig, migration)
 
 	default:
 		return false, fmt.Errorf("%w: invalid update mode %q", errUtils.ErrKubeconfigMerge, updateMode)
 	}
 }
 
-// RemoveClusterConfig removes a cluster, context, and user from the kubeconfig.
-// Idempotent: returns nil if entries do not exist.
-func (m *KubeconfigManager) RemoveClusterConfig(clusterARN, contextName, userName string) error {
-	defer perf.Track(nil, "kube.KubeconfigManager.RemoveClusterConfig")()
-
-	// If the file doesn't exist, nothing to clean up.
-	if _, err := os.Stat(m.path); os.IsNotExist(err) {
-		return nil
-	}
-
-	existing, err := clientcmd.LoadFromFile(m.path)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrKubeconfigMerge, err)
-	}
-
-	// Remove entries.
-	delete(existing.Clusters, clusterARN)
-	delete(existing.Contexts, contextName)
-	delete(existing.AuthInfos, userName)
-
-	// If current-context points to the removed context, clear it.
-	if existing.CurrentContext == contextName {
-		existing.CurrentContext = ""
-	}
-
-	// If the config is now empty, remove the file.
-	if len(existing.Clusters) == 0 && len(existing.Contexts) == 0 && len(existing.AuthInfos) == 0 {
-		return os.Remove(m.path)
-	}
-
-	return clientcmd.WriteToFile(*existing, m.path)
-}
-
-// ListClusterARNs returns all cluster ARN keys from the kubeconfig file.
+// ListClusterIDs returns all cluster ARN keys from the kubeconfig file.
 // Returns nil if the file does not exist.
-func (m *KubeconfigManager) ListClusterARNs() ([]string, error) {
-	defer perf.Track(nil, "kube.KubeconfigManager.ListClusterARNs")()
+func (m *KubeconfigManager) ListClusterIDs() ([]string, error) {
+	defer perf.Track(nil, "kube.KubeconfigManager.ListClusterIDs")()
 
 	if _, err := os.Stat(m.path); os.IsNotExist(err) {
 		return nil, nil
@@ -185,7 +160,7 @@ func (m *KubeconfigManager) ListClusterARNs() ([]string, error) {
 
 	existing, err := clientcmd.LoadFromFile(m.path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUtils.ErrKubeconfigMerge, err)
+		return nil, fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigMerge, err)
 	}
 
 	arns := make([]string, 0, len(existing.Clusters))
@@ -196,47 +171,23 @@ func (m *KubeconfigManager) ListClusterARNs() ([]string, error) {
 	return arns, nil
 }
 
-// BuildClusterConfig creates a kubeconfig api.Config for a single EKS cluster.
-func BuildClusterConfig(info *awsCloud.EKSClusterInfo, alias, identityName string) *clientcmdapi.Config {
+// BuildClusterConfig creates a kubeconfig api.Config for a single cluster.
+// The exec-plugin command line (ExecArgs/ExecEnv) is supplied by the caller,
+// which keeps this package cloud-agnostic.
+func BuildClusterConfig(info *ClusterInfo, alias string) *clientcmdapi.Config {
 	defer perf.Track(nil, "kube.BuildClusterConfig")()
 
-	// Context name defaults to cluster ARN, or alias if provided.
-	contextName := info.ARN
-	if alias != "" {
-		contextName = alias
-	}
+	// Context name is the alias if provided, else [<realm>/]<cluster ID>.
+	contextName := ContextName(info.ID, alias, info.Realm)
 
 	// User name includes cluster name and region for uniqueness when multiple
 	// clusters share the same identity.
-	userName := "atmos-eks-" + info.Name + "-" + info.Region
-
-	// Build exec plugin env vars. Only set ATMOS_IDENTITY when identity is specified.
-	var execEnv []clientcmdapi.ExecEnvVar
-	if identityName != "" {
-		execEnv = append(execEnv, clientcmdapi.ExecEnvVar{
-			Name:  "ATMOS_IDENTITY",
-			Value: identityName,
-		})
-	}
-
-	// Build exec plugin args.
-	execArgs := []string{
-		"aws",
-		"eks",
-		"token",
-		"--cluster-name",
-		info.Name,
-		"--region",
-		info.Region,
-	}
-	if identityName != "" {
-		execArgs = append(execArgs, "--identity="+identityName)
-	}
+	userName := UserName(info)
 
 	config := clientcmdapi.NewConfig()
 	config.CurrentContext = contextName
 
-	// The EKS API returns CertificateAuthority.Data as base64-encoded PEM.
+	// Cloud APIs return CertificateAuthority.Data as base64-encoded PEM.
 	// clientcmdapi.Cluster.CertificateAuthorityData expects raw PEM bytes
 	// (client-go base64-encodes them when writing the YAML).
 	caData, err := base64.StdEncoding.DecodeString(info.CertificateAuthorityData)
@@ -245,13 +196,13 @@ func BuildClusterConfig(info *awsCloud.EKSClusterInfo, alias, identityName strin
 		caData = []byte(info.CertificateAuthorityData)
 	}
 
-	config.Clusters[info.ARN] = &clientcmdapi.Cluster{
+	config.Clusters[info.ID] = &clientcmdapi.Cluster{
 		Server:                   info.Endpoint,
 		CertificateAuthorityData: caData,
 	}
 
 	config.Contexts[contextName] = &clientcmdapi.Context{
-		Cluster:  info.ARN,
+		Cluster:  info.ID,
 		AuthInfo: userName,
 	}
 
@@ -259,8 +210,8 @@ func BuildClusterConfig(info *awsCloud.EKSClusterInfo, alias, identityName strin
 		Exec: &clientcmdapi.ExecConfig{
 			APIVersion:      execAPIVersion,
 			Command:         atmosCommand,
-			Args:            execArgs,
-			Env:             execEnv,
+			Args:            info.ExecArgs,
+			Env:             execEnv(info),
 			InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
 		},
 	}
@@ -275,16 +226,115 @@ func DefaultKubeconfigPath() (string, error) {
 
 	kubeDir, err := xdg.GetXDGConfigDir("kube", defaultDirMode)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", errUtils.ErrKubeconfigPath, err)
+		return "", fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigPath, err)
 	}
 
 	return filepath.Join(kubeDir, "config"), nil
 }
 
+// expandKubeconfigPath expands a kubeconfig path so configs stay portable across
+// users and machines. Expansion happens in four steps:
+//
+//  1. Environment variables ($VAR, ${VAR}) are substituted. The documented
+//     portable form ${HOME}/$HOME resolves via os.UserHomeDir so it works on
+//     Windows too, where HOME is often unset and the home directory comes from
+//     USERPROFILE. Any OTHER variable that is not set is reported as an error
+//     rather than silently removed - a dropped segment would redirect the write
+//     to an unintended path.
+//  2. A KUBECONFIG-style value may list several files separated by
+//     os.PathListSeparator. kubectl writes changes to the first entry (skipping
+//     empty filenames) and the AWS CLI uses the first path as its default
+//     destination, so a list is reduced to its first non-empty element; a list
+//     with no usable entry is an error. A single path (the --kubeconfig flag or
+//     a configured spec.cluster.kubeconfig.path) contains no separator and is
+//     left unchanged.
+//  3. A leading ~ (or ~/) resolves to the current user's home directory; a bare
+//     ~ maps to the home directory itself.
+//  4. The result is cleaned to an OS-native path (filepath.Clean), so a config
+//     written with forward slashes yields backslashes on Windows.
+//
+// Only $VAR/${VAR} syntax is expanded; Windows %VAR% is left as-is.
+func expandKubeconfigPath(path string) (string, error) {
+	defer perf.Track(nil, "kube.expandKubeconfigPath")()
+
+	if path == "" {
+		return "", nil
+	}
+
+	// Substitute environment variables, erroring on unresolved references.
+	expanded, err := expandPathEnvVars(path)
+	if err != nil {
+		return "", err
+	}
+	path = expanded
+
+	// Reduce a KUBECONFIG-style multi-file list to its first non-empty entry.
+	// kubectl skips empty filenames (e.g. a leading or doubled separator), so a
+	// value like ":/home/dev/.kube/config" still resolves to the usable file.
+	if entries := filepath.SplitList(path); len(entries) > 1 {
+		path = ""
+		for _, entry := range entries {
+			if entry != "" {
+				path = entry
+				break
+			}
+		}
+		if path == "" {
+			return "", fmt.Errorf("%w: kubeconfig path list contains no usable entry", errUtils.ErrKubeconfigPath)
+		}
+	}
+
+	// Expand a leading ~ to the user's home directory.
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigPath, err)
+		}
+		if path == "~" {
+			path = home
+		} else {
+			path = filepath.Join(home, path[2:])
+		}
+	}
+
+	// Normalize to an OS-native, cleaned path so the result is consistent
+	// regardless of how the config or env value was written (e.g. forward
+	// slashes in a committed config become backslashes on Windows).
+	return filepath.Clean(path), nil
+}
+
+// expandPathEnvVars substitutes $VAR/${VAR} references in a path. HOME resolves
+// via os.UserHomeDir so the documented ${HOME} form works cross-platform (on
+// Windows HOME may be unset while the home directory comes from USERPROFILE).
+// Any other variable that is not set is returned as an error, so an unresolved
+// reference fails loudly instead of silently corrupting the write path.
+func expandPathEnvVars(path string) (string, error) {
+	var missing []string
+
+	expanded := os.Expand(path, func(name string) string {
+		if name == "HOME" {
+			if home, err := os.UserHomeDir(); err == nil {
+				return home
+			}
+		}
+		if value, ok := os.LookupEnv(name); ok {
+			return value
+		}
+		missing = append(missing, name)
+		return ""
+	})
+
+	if len(missing) > 0 {
+		return "", fmt.Errorf("%w: unresolved environment variable(s) %v in kubeconfig path %q", errUtils.ErrKubeconfigPath, missing, path)
+	}
+
+	return expanded, nil
+}
+
 // writeConfig writes a kubeconfig to the file, replacing any existing content.
 func (m *KubeconfigManager) writeConfig(config *clientcmdapi.Config) error {
 	if err := clientcmd.WriteToFile(*config, m.path); err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrKubeconfigWrite, err)
+		return fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigWrite, err)
 	}
 
 	if err := os.Chmod(m.path, m.mode); err != nil {
@@ -312,19 +362,13 @@ func (m *KubeconfigManager) writeIfChanged(newConfig *clientcmdapi.Config) (bool
 	return true, nil
 }
 
-// mergeIfChanged merges newConfig into the existing file. Returns changed=false
-// when the merge result would equal the existing on-disk content.
-func (m *KubeconfigManager) mergeIfChanged(newConfig *clientcmdapi.Config) (bool, error) {
-	// Load existing config if file exists.
-	existing := clientcmdapi.NewConfig()
-	fileExists := false
-	if _, err := os.Stat(m.path); err == nil {
-		loaded, loadErr := clientcmd.LoadFromFile(m.path)
-		if loadErr != nil {
-			return false, fmt.Errorf("%w: %w", errUtils.ErrKubeconfigMerge, loadErr)
-		}
-		existing = loaded
-		fileExists = true
+// mergeIfChanged merges newConfig into the existing file after applying
+// migration (nil for none). Returns changed=false when the result would equal
+// the existing on-disk content.
+func (m *KubeconfigManager) mergeIfChanged(newConfig *clientcmdapi.Config, migration *contextMigration) (bool, error) {
+	existing, fileExists, err := m.loadExisting()
+	if err != nil {
+		return false, err
 	}
 
 	// Short-circuit when the merge would be a no-op: every entry in newConfig
@@ -334,11 +378,38 @@ func (m *KubeconfigManager) mergeIfChanged(newConfig *clientcmdapi.Config) (bool
 	// CRLF handling, internal LocationOfOrigin paths populated during load) in
 	// ways that don't reflect actual content changes and would cause false
 	// positives on the no-op path.
-	if fileExists && !mergeWouldChange(existing, newConfig) {
+	migrated := migration.apply(existing)
+	if fileExists && !migrated && !mergeWouldChange(existing, newConfig) {
 		return m.reconcileMode()
 	}
 
-	// Merge new entries into existing config.
+	mergeInto(existing, newConfig)
+
+	if err := m.writeConfig(existing); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// loadExisting loads the kubeconfig at m.path. It returns an empty config and
+// exists=false when the file does not exist.
+func (m *KubeconfigManager) loadExisting() (config *clientcmdapi.Config, exists bool, err error) {
+	if _, statErr := os.Stat(m.path); statErr != nil {
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return clientcmdapi.NewConfig(), false, nil
+		}
+		return nil, false, fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigMerge, statErr)
+	}
+	loaded, loadErr := clientcmd.LoadFromFile(m.path)
+	if loadErr != nil {
+		return nil, false, fmt.Errorf(errWrapFormat, errUtils.ErrKubeconfigMerge, loadErr)
+	}
+	return loaded, true, nil
+}
+
+// mergeInto merges the entries of newConfig into existing and adopts the
+// current-context of newConfig when it has one.
+func mergeInto(existing, newConfig *clientcmdapi.Config) {
 	for k, v := range newConfig.Clusters {
 		existing.Clusters[k] = v
 	}
@@ -348,16 +419,9 @@ func (m *KubeconfigManager) mergeIfChanged(newConfig *clientcmdapi.Config) (bool
 	for k, v := range newConfig.AuthInfos {
 		existing.AuthInfos[k] = v
 	}
-
-	// Set current-context to the new config's current-context.
 	if newConfig.CurrentContext != "" {
 		existing.CurrentContext = newConfig.CurrentContext
 	}
-
-	if err := m.writeConfig(existing); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 // reconcileMode enforces the configured file mode on the kubeconfig without

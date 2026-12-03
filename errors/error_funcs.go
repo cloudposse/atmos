@@ -75,7 +75,7 @@ func InitializeMarkdown(config *schema.AtmosConfiguration) {
 	atmosConfig = config
 
 	// Initialize Sentry if configured.
-	if config.Errors.Sentry.Enabled {
+	if config.Errors.Sentry.Enabled && currentReporter() == nil {
 		if err := InitializeSentry(&config.Errors.Sentry); err != nil {
 			log.Warn("failed to initialize Sentry", "error", err)
 		}
@@ -120,17 +120,8 @@ func formatStructuredPlainError(err error, title string, suggestion string) stri
 	return out.String()
 }
 
-// printErrorDetails prints the explanation section from error details.
-func printErrorDetails(err error) {
-	var out strings.Builder
-	appendErrorDetails(&out, err)
-	if out.Len() > 0 {
-		_, _ = os.Stderr.WriteString(out.String())
-	}
-}
-
 func appendErrorDetails(out *strings.Builder, err error) {
-	details := errors.GetAllDetails(err)
+	details := AllDetails(err)
 	if len(details) == 0 {
 		return
 	}
@@ -140,17 +131,8 @@ func appendErrorDetails(out *strings.Builder, err error) {
 	}
 }
 
-// printErrorHints prints the hints section, filtering out internal prefixes.
-func printErrorHints(err error) {
-	var out strings.Builder
-	appendErrorHints(&out, err)
-	if out.Len() > 0 {
-		_, _ = os.Stderr.WriteString(out.String())
-	}
-}
-
 func appendErrorHints(out *strings.Builder, err error) {
-	allHints := errors.GetAllHints(err)
+	allHints := AllHints(err)
 	var userHints []string
 	for _, h := range allHints {
 		if !strings.HasPrefix(h, "TITLE:") && !strings.HasPrefix(h, "EXAMPLE:") {
@@ -163,15 +145,6 @@ func appendErrorHints(out *strings.Builder, err error) {
 	fmt.Fprintln(out)
 	for _, h := range userHints {
 		fmt.Fprintf(out, "💡 %s\n", h)
-	}
-}
-
-// printErrorContext prints the context section from safe details.
-func printErrorContext(err error) {
-	var out strings.Builder
-	appendErrorContext(&out, err)
-	if out.Len() > 0 {
-		_, _ = os.Stderr.WriteString(out.String())
 	}
 }
 
@@ -222,9 +195,7 @@ func CheckErrorAndPrint(err error, title string, suggestion string) {
 	}
 
 	// Capture error to Sentry if configured.
-	if atmosConfig != nil && atmosConfig.Errors.Sentry.Enabled {
-		CaptureError(err)
-	}
+	CaptureError(err)
 
 	// Use new error formatter if config is available.
 	// Pass title and suggestion to ensure backward compatibility.
@@ -240,36 +211,7 @@ func CheckErrorAndPrint(err error, title string, suggestion string) {
 // printFormattedError prints an error using the new formatter.
 // If title or suggestion are provided, they are incorporated into the formatted output.
 func printFormattedError(err error, title string, suggestion string) {
-	// If legacy title or suggestion are provided, incorporate them into the error.
-	if title != "" || suggestion != "" {
-		// Wrap error with legacy parameters using error builder.
-		builder := Build(err)
-		if suggestion != "" {
-			// Trim leading/trailing whitespace for analysis.
-			trimmed := strings.TrimSpace(suggestion)
-
-			// Check if suggestion contains markdown sections (backward compatibility).
-			// Old code passed suggestions like "\n## Explanation\n..." which should be
-			// added as explanations, not hints.
-			if strings.Contains(suggestion, "\n##") || strings.HasPrefix(trimmed, "##") {
-				// Strip the legacy "## Explanation" header if present.
-				cleaned := strings.TrimLeft(suggestion, "\n")
-				cleaned = strings.TrimPrefix(cleaned, "## Explanation\n")
-				cleaned = strings.TrimPrefix(cleaned, "## Explanation")
-				cleaned = strings.TrimSpace(cleaned)
-				builder = builder.WithExplanation(cleaned)
-			} else {
-				// Only add as hint if it's not empty after trimming.
-				// This prevents rendering empty hint lines for suggestions that are
-				// just whitespace or newlines.
-				if trimmed != "" {
-					builder = builder.WithHint(trimmed)
-				}
-			}
-		}
-		// Note: title is handled by the formatter's title parameter, not as a hint.
-		err = builder.Err()
-	}
+	err = withLegacySuggestion(err, title, suggestion)
 
 	// Check for --verbose flag (CLI flag > env var > config).
 	verbose := atmosConfig.Errors.Format.Verbose
@@ -359,19 +301,12 @@ func CheckErrorPrintAndExit(err error, title string, suggestion string) {
 		// Silent exits propagate the code without printing (terminal-handoff
 		// steps; rendering would query the terminal and can hang).
 		if exitCodeErr.Silent {
-			if atmosConfig != nil && atmosConfig.Errors.Sentry.Enabled {
-				CloseSentry()
-			}
 			Exit(exitCodeErr.Code)
 			return
 		}
 		// Non-zero exit codes: print error and exit with that code
 		CheckErrorAndPrint(err, title, suggestion)
-
-		// Close Sentry before exiting.
-		if atmosConfig != nil && atmosConfig.Errors.Sentry.Enabled {
-			CloseSentry()
-		}
+		reportFailure(err)
 
 		Exit(exitCodeErr.Code)
 		return
@@ -379,11 +314,7 @@ func CheckErrorPrintAndExit(err error, title string, suggestion string) {
 
 	// Print error message for all other error types
 	CheckErrorAndPrint(err, title, suggestion)
-
-	// Close Sentry before exiting.
-	if atmosConfig != nil && atmosConfig.Errors.Sentry.Enabled {
-		CloseSentry()
-	}
+	reportFailure(err)
 
 	// Get exit code from error (supports custom codes and exec.ExitError).
 	exitCode := GetExitCode(err)
@@ -394,8 +325,9 @@ func CheckErrorPrintAndExit(err error, title string, suggestion string) {
 	Exit(exitCode)
 }
 
-// Exit exits the program with the specified exit code.
+// Exit flushes exception destinations before exiting with the specified exit code.
 func Exit(exitCode int) {
+	CloseSentry()
 	OsExit(exitCode)
 }
 
@@ -417,4 +349,38 @@ func WrapComponentDescribeError(component, stack string, err error, context stri
 	}
 	// For other errors, preserve the full chain.
 	return fmt.Errorf("%s(%s, %s) failed: %w", context, component, stack, err)
+}
+
+// withLegacySuggestion preserves explanations and hints from legacy callers.
+func withLegacySuggestion(err error, title, suggestion string) error {
+	// If legacy title or suggestion are provided, incorporate them into the error.
+	if title == "" && suggestion == "" {
+		return err
+	}
+	// Wrap error with legacy parameters using error builder.
+	builder := Build(err)
+	if suggestion != "" {
+		// Trim leading/trailing whitespace for analysis.
+		trimmed := strings.TrimSpace(suggestion)
+
+		// Check if suggestion contains markdown sections (backward compatibility).
+		// Old code passed suggestions like "\n## Explanation\n..." which should be
+		// added as explanations, not hints.
+		if strings.Contains(suggestion, "\n##") || strings.HasPrefix(trimmed, "##") {
+			// Strip the legacy "## Explanation" header if present.
+			cleaned := strings.TrimLeft(suggestion, "\n")
+			cleaned = strings.TrimPrefix(cleaned, "## Explanation\n")
+			cleaned = strings.TrimPrefix(cleaned, "## Explanation")
+			cleaned = strings.TrimSpace(cleaned)
+			builder = builder.WithExplanation(cleaned)
+		} else if trimmed != "" {
+			// Only add as hint if it's not empty after trimming.
+			// This prevents rendering empty hint lines for suggestions that are
+			// just whitespace or newlines.
+			builder = builder.WithHint(trimmed)
+		}
+	}
+	// Note: title is handled by the formatter's title parameter, not as a hint.
+	err = builder.Err()
+	return err
 }

@@ -16,10 +16,15 @@ on:
       - "demo/casts/atmos.d/examples/quick-start-advanced/**"
       - "demo/casts/atmos.d/screengrabs/demo-stacks/**"
       - "demo/casts/cast_checks.py"
+      - "demo/casts/atmos.d/screengrabs/cli.yaml"
+      - "demo/casts/test_screengrabs.py"
 
+# The default GITHUB_TOKEN never writes here — `prepare` only reads (gh
+# release view), and `build`'s only push/PR step (create-pull-request) mints
+# and uses a separately-scoped GitHub App token instead, so this stays
+# read-only.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 env:
   TERM: "xterm-256color"
@@ -29,9 +34,14 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Harden Runner
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -45,7 +55,7 @@ jobs:
             echo "Failed to get latest version, using fallback"
             VERSION="v1.190.0"
           fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Using Atmos version: $VERSION"
 
     outputs:
@@ -53,16 +63,21 @@ jobs:
 
   build:
     needs: [prepare]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: screengrabs
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+
       - name: Set Git Preferences for windows
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
 
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -70,7 +85,8 @@ jobs:
       # recording fixtures, install declared dependencies, and assert required
       # host recorder tools are available.
       - name: Setup Go
-        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: go.mod
 
@@ -80,6 +96,10 @@ jobs:
           echo "$PWD/build" >> "$GITHUB_PATH"
         env:
           CGO_ENABLED: "0"
+          GOFIPS140: latest
+
+      - name: Test screengrab recorder
+        run: python3 -m unittest discover -s demo/casts -p test_screengrabs.py -v
 
       - name: Regenerate screengrab casts
         run: |
@@ -97,7 +117,7 @@ jobs:
       # is created from workflow_dispatch runs on main. Rebasing the update
       # commit onto main from a feature branch conflicts when the branch adds or
       # removes artifacts that main does not have yet.
-      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: github-app
         if: github.event_name == 'workflow_dispatch'
         with:

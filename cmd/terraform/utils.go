@@ -1,18 +1,21 @@
 package terraform
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
@@ -23,15 +26,22 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci"
+	citerraform "github.com/cloudposse/atmos/pkg/ci/plugins/terraform"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/provideroptions"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	h "github.com/cloudposse/atmos/pkg/hooks"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/proexec"
+	"github.com/cloudposse/atmos/pkg/provisioner"
+	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/signals"
 	"github.com/cloudposse/atmos/pkg/store/authbridge"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -51,6 +61,37 @@ const logKeyStack = "stack"
 // verifyPlanFlagName is the tri-state planfile-verify flag (--verify-plan,
 // --verify-plan=false).
 const verifyPlanFlagName = "verify-plan"
+
+// ciFlagKey is the --ci flag / ATMOS_CI /CI env var key, read both from the
+// Cobra flag and (as a fallback) the global Viper singleton.
+const ciFlagKey = "ci"
+
+// ciFlagExplicit returns the --ci flag's value and whether the user
+// explicitly set it (true or false), distinguishing that from "never set,
+// defaults to false" so callers can treat an explicit override as
+// authoritative instead of falling through to env/config/native detection.
+func ciFlagExplicit(flags *pflag.FlagSet) (value bool, changed bool) {
+	if flags == nil {
+		return false, false
+	}
+	f := flags.Lookup(ciFlagKey)
+	if f == nil || !f.Changed {
+		return false, false
+	}
+	value, _ = flags.GetBool(ciFlagKey)
+	return value, true
+}
+
+// resolveCIMode reports whether CI mode is enabled for this command
+// invocation. An explicitly set --ci flag (true or false) is authoritative;
+// only when the flag was never explicitly set do ATMOS_CI/CI env vars (via
+// the global Viper singleton, which the --ci flag's env bindings feed) decide.
+func resolveCIMode(flags *pflag.FlagSet) bool {
+	if value, changed := ciFlagExplicit(flags); changed {
+		return value
+	}
+	return ci.ResolveMode(cfg.GlobalViper().GetBool(ciFlagKey))
+}
 
 // multiComponentPlaceholder satisfies the legacy compound-subcommand parser while
 // fleet options are applied immediately afterward. It never reaches Terraform.
@@ -80,25 +121,39 @@ var multiComponentFlagNames = []string{"all", "affected", "components", "query",
 // before.terraform.test) operate on the chosen target instead of an empty one. With
 // explicit args or in non-interactive contexts it is a no-op beyond the normal hook run.
 func runBeforeHooks(event h.HookEvent, cmd_ *cobra.Command, args []string) error {
-	if err := validateTerraformMockFlags(cmd_); err != nil {
-		return err
-	}
-	if err := preResolveInteractiveSelection(cmd_, args); err != nil {
+	if err := prepareBeforeHooks(cmd_, args); err != nil {
 		return err
 	}
 	return runHooks(event, cmd_, args)
 }
 
+// prepareBeforeHooks resolves CLI selection without firing hooks that need a
+// provisioned workdir. Those hooks run from ExecuteTerraform instead.
+func prepareBeforeHooks(cmd_ *cobra.Command, args []string) error {
+	if err := validateTerraformMockFlags(cmd_, args); err != nil {
+		return err
+	}
+	return preResolveInteractiveSelection(cmd_, args)
+}
+
 // validateTerraformMockFlags rejects an invalid mock invocation before hook or
 // stack resolution. RunE repeats this validation for commands without hooks and
-// for values supplied through environment variables.
-func validateTerraformMockFlags(cmd_ *cobra.Command) error {
+// for values supplied through environment variables. The positional arguments
+// (the component first) are used to catch `--use-mocks always`.
+func validateTerraformMockFlags(cmd_ *cobra.Command, args []string) error {
 	if cmd_ == nil || cmd_.Flags().Lookup("use-mocks") == nil {
 		return nil
 	}
 
-	useMocks, err := cmd_.Flags().GetBool("use-mocks")
+	rawUseMocks, err := cmd_.Flags().GetString("use-mocks")
+	if err != nil {
+		return err
+	}
+	useMocks, mocksMode, err := cfg.ParseUseMocksFlag(rawUseMocks)
 	if err != nil || !useMocks {
+		return err
+	}
+	if err := cfg.CheckUseMocksSeparatedMode(useMocks, mocksMode, argsAfterComponent(args)); err != nil {
 		return err
 	}
 	processFunctions, err := cmd_.Flags().GetBool("process-functions")
@@ -117,13 +172,18 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 
 	// Multi-component invocations (--all/--affected/--components/--query) have no single
 	// component/stack to select; leave them to the normal flow.
-	if isMultiComponentInvocation(cmd_) {
+	if isMultiComponentInvocation(cmd_, args) {
 		return nil
 	}
 
 	finalArgs := append([]string{cmd_.Name()}, args...)
 	info, err := e.ProcessCommandLineArgs(cfg.TerraformComponentType, cmd_, finalArgs, compat.GetSeparated())
 	if err != nil {
+		return err
+	}
+	// The prompt discovers components, so it must see the same provider options RunE uses: a feature
+	// override can decide which dependencies an imported unit has.
+	if info.ComponentProviderOptions, err = provideroptions.Resolve(cmd_, viper.GetViper()); err != nil {
 		return err
 	}
 
@@ -140,19 +200,64 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 // isMultiComponentInvocation reports whether any multi-component flag is set.
 // It checks explicit Cobra flags first, then Viper for env/config-driven values,
 // because this runs in PreRunE before applyOptionsToInfo has populated info.
-func isMultiComponentInvocation(cmd_ *cobra.Command) bool {
+//
+// Selectors that arrive only through the environment (ATMOS_TAGS / ATMOS_LABELS) never turn a
+// command that names a component into a multi-component invocation: a job-level export must not
+// override an explicit component argument. An explicit --tags/--labels on the command line still
+// does, so the conflict with the component argument is reported to the user.
+func isMultiComponentInvocation(cmd_ *cobra.Command, args []string) bool {
 	for _, name := range multiComponentFlagNames {
 		if f := cmd_.Flags().Lookup(name); f != nil && f.Changed {
 			return true
 		}
 	}
 	v := viper.GetViper()
-	return v.GetBool("all") ||
+	if v.GetBool("all") ||
 		v.GetBool("affected") ||
 		len(v.GetStringSlice("components")) > 0 ||
-		v.GetString("query") != "" ||
-		len(v.GetStringSlice("tags")) > 0 ||
-		v.GetString("labels") != ""
+		v.GetString("query") != "" {
+		return true
+	}
+	if hasComponentArgument(cmd_.Name(), args) {
+		return false
+	}
+	return len(v.GetStringSlice("tags")) > 0 || len(v.GetStringSlice("labels")) > 0
+}
+
+// hasComponentArgument reports whether the terraform subcommand and its positional args name a
+// component. Compound commands (providers, state, workspace) take a sub-subcommand first, so
+// "providers lock" has no component while "providers lock vpc" does.
+func hasComponentArgument(subCommand string, args []string) bool {
+	withSubCommand := append([]string{subCommand}, args...)
+	if isCompoundTerraformCommandWithoutComponent(withSubCommand) {
+		return false
+	}
+	return len(withSubCommand) >= 2
+}
+
+// dropEnvOnlySelectorsForComponent ignores --tags/--labels selectors that came only from the
+// environment (ATMOS_TAGS / ATMOS_LABELS) when a component argument was given. Those variables are
+// commonly exported for a whole CI job and would otherwise turn `atmos terraform plan vpc -s dev`
+// into a conflicting multi-component invocation. A selector set explicitly on the command line is
+// kept, so combining it with a component argument still fails in shared.CheckTerraformFlags.
+func dropEnvOnlySelectorsForComponent(cmd_ *cobra.Command, info *schema.ConfigAndStacksInfo, opts *TerraformRunOptions) {
+	if info.ComponentFromArg == "" {
+		return
+	}
+	if len(opts.Tags) > 0 && !flagChanged(cmd_, "tags") {
+		log.Debug("Ignoring ATMOS_TAGS because a component argument was given", "component", info.ComponentFromArg, "tags", opts.Tags)
+		opts.Tags = nil
+	}
+	if len(opts.Labels) > 0 && !flagChanged(cmd_, "labels") {
+		log.Debug("Ignoring ATMOS_LABELS because a component argument was given", "component", info.ComponentFromArg, "labels", opts.Labels)
+		opts.Labels = nil
+	}
+}
+
+// flagChanged reports whether the named flag was set explicitly on the command line.
+func flagChanged(cmd_ *cobra.Command, name string) bool {
+	f := cmd_.Flags().Lookup(name)
+	return f != nil && f.Changed
 }
 
 // applyPreResolvedComponent injects the interactively-selected component into info
@@ -189,19 +294,17 @@ var runHooksOnErrorWithOutput = func(event h.HookEvent, cmd_ *cobra.Command, arg
 	// failed"). Cobra skips PostRunE on error, so the success-path runHooks
 	// never runs — this is the only place user hooks see a failed operation.
 	// Errors here are advisory: never mask the original command error.
-	outcome := h.Outcome{Status: h.RunFailure, Err: cmdErr, ExitCode: errUtils.GetExitCode(cmdErr)}
+	outcome := terraformHookOutcome(event, cmdErr)
 	if err := runUserHooks(&hctx, event, cmd_, args, outcome); err != nil {
 		log.Warn("hook failed on error path", "error", err)
 	}
 
-	forceCIMode, _ := cmd_.Flags().GetBool("ci")
-	if !forceCIMode {
-		forceCIMode = viper.GetBool("ci")
-	}
+	forceCIMode := resolveCIMode(cmd_.Flags())
 
-	// Extract the exit code from the command error. errUtils.GetExitCode unwraps
+	// The outcome's exit code comes from errUtils.GetExitCode, which unwraps
 	// the error chain (exec.ExitError, ExecError, exitCoder, etc.) and returns 1
 	// by default for non-nil errors with no attached code (e.g., auth failures).
+	// Normalize failed plan exit 2 for CI without changing the command error.
 	if err := h.RunCIHooks(&h.RunCIHooksOptions{
 		Event:        event,
 		AtmosConfig:  &hctx.atmosConfig,
@@ -209,10 +312,48 @@ var runHooksOnErrorWithOutput = func(event h.HookEvent, cmd_ *cobra.Command, arg
 		Output:       output,
 		ForceCIMode:  forceCIMode,
 		CommandError: cmdErr,
-		ExitCode:     errUtils.GetExitCode(cmdErr),
+		ExitCode:     terraformCIExitCode(event, outcome),
 	}); err != nil {
 		log.Warn(ciHookFailedMsg, "error", err)
 	}
+}
+
+// terraformHookOutcome treats a detailed plan with changes as a successful operation.
+// The caller still returns the original exit status, and policy failures stay failures.
+func terraformHookOutcome(event h.HookEvent, commandErr error) h.Outcome {
+	if commandErr == nil {
+		return h.Outcome{Status: h.RunSuccess}
+	}
+	outcome := h.Outcome{Status: h.RunFailure, Err: commandErr, ExitCode: errUtils.GetExitCode(commandErr)}
+	if event.Normalize() != h.AfterTerraformPlan || outcome.ExitCode != 2 {
+		return outcome
+	}
+	// Exit 2 is the plan's own "changes present" status only when the plan subcommand produced it
+	// with -detailed-exitcode in effect, which the executor records with the DetailedPlanChangesError
+	// marker. An exit 2 from anything else (an authentication failure before Terraform ran, init,
+	// workspace selection, or a hook) is an ordinary failure.
+	if !errUtils.IsDetailedPlanChanges(commandErr) {
+		return outcome
+	}
+	var prerequisiteErr *errUtils.PrerequisiteError
+	if errors.As(commandErr, &prerequisiteErr) {
+		return outcome
+	}
+	for _, policyErr := range []error{errUtils.ErrPolicyInvalid, errUtils.ErrPolicyPlan, errUtils.ErrPolicyDenied, errUtils.ErrPolicyEvaluation, errUtils.ErrPolicyRequirements} {
+		if errors.Is(commandErr, policyErr) {
+			return outcome
+		}
+	}
+	return h.Outcome{Status: h.RunSuccess, ExitCode: outcome.ExitCode}
+}
+
+// terraformCIExitCode reserves plan exit 2 for changes, not prerequisite or policy failures.
+// Normalize only the CI status; callers retain the original error and scheduler exit code.
+func terraformCIExitCode(event h.HookEvent, outcome h.Outcome) int {
+	if event.Normalize() == h.AfterTerraformPlan && outcome.ExitCode == 2 && outcome.Status == h.RunFailure {
+		return 1
+	}
+	return outcome.ExitCode
 }
 
 // hookContext bundles the fully-resolved component info and Atmos config shared
@@ -239,6 +380,10 @@ func prepareHookContext(cmd_ *cobra.Command, args []string) (hookContext, error)
 	// Honor a component chosen interactively in PreRunE so before-hooks resolve
 	// against the selected component (the stack comes from the persisted --stack flag).
 	applyPreResolvedComponent(&info)
+	// Hooks describe the component through discovery, which must see the provider options RunE uses.
+	if info.ComponentProviderOptions, err = provideroptions.Resolve(cmd_, viper.GetViper()); err != nil {
+		return hookContext{info: info}, err
+	}
 
 	if authCtx, authMgr := e.GetLastAuthContext(); authCtx != nil {
 		info.AuthContext = authCtx
@@ -286,6 +431,14 @@ func prepareHookContext(cmd_ *cobra.Command, args []string) (hookContext, error)
 	if info.ComponentFromArg != "" {
 		authManager, _ := info.AuthManager.(auth.AuthManager)
 		if resolved, procErr := e.ProcessStacks(&atmosConfig, info, true, false, false, nil, authManager); procErr != nil {
+			// Component admission (policy `component.command`) runs inside
+			// ProcessStacks and must gate everything else. Unlike the other
+			// best-effort failures above, a denial is authoritative: returning it
+			// here keeps every before.* hook from running (and RunE, with its
+			// after.* hooks, from starting) for a command policy has rejected.
+			if h.IsPolicyAdmissionError(procErr) {
+				return hookContext{info: info, atmosConfig: atmosConfig}, procErr
+			}
 			log.Debug("hook context: failed to resolve component metadata; hooks will use the unresolved component/stack", "error", procErr)
 		} else {
 			info = resolved
@@ -325,7 +478,7 @@ func ensureComponentSourceProvisioned(atmosConfig *schema.AtmosConfiguration, in
 
 	ctx, cancel := context.WithTimeout(context.Background(), componentSourceProvisionTimeout)
 	defer cancel()
-	if _, _, err := component.ProvisionAndResolveComponentPath(ctx, atmosConfig, info, cfg.TerraformComponentType, fallbackPath); err != nil {
+	if _, _, err := component.ProvisionAndResolveComponentPath(ctx, provisioner.OutputWriters{}, atmosConfig, info, cfg.TerraformComponentType, fallbackPath); err != nil {
 		log.Debug("hook source provisioning failed; the Terraform command will report this authoritatively", "component", info.ComponentFromArg, "error", err)
 	}
 }
@@ -341,20 +494,10 @@ func runUserHooks(hctx *hookContext, event h.HookEvent, cmd_ *cobra.Command, arg
 	if hooks == nil || !hooks.HasHooks() {
 		return nil
 	}
-	// A `before.terraform.*` hook (other than before.terraform.init, which is
-	// the provisioner's own hook) is a "run before Terraform" event, not a
-	// "run before the component's source is provisioned" event. Ensure a
-	// configured JIT `source:` is provisioned before firing hooks for this
-	// component, so ComponentPath (env var and hook subprocess cwd) points at
-	// a real, populated directory instead of one that would not exist until
-	// Terraform's own execution provisions it moments later.
-	//
-	// `init` is excluded: before.terraform.init IS the provisioner's own
-	// lifecycle event (see pkg/provisioner/source's HookEventBeforeTerraformInit
-	// registration) — pre-provisioning here would fire it after provisioning
-	// already happened, inverting the one event whose whole point is to run
-	// before the source exists.
-	if hctx.info.ComponentFromArg != "" && cmd_.Name() != "init" {
+	// Legacy command hooks run before executor setup and provision their source
+	// here. Prepared hooks (init/destroy/test) already ran in the workdir;
+	// re-provisioning for their after-hooks could overwrite generated artifacts.
+	if hctx.info.ComponentFromArg != "" && !terraformHooksNeedPreparation(cmd_.Name()) {
 		ensureComponentSourceProvisioned(&hctx.atmosConfig, &hctx.info)
 	}
 	hooks.SetOutcome(outcome)
@@ -362,33 +505,39 @@ func runUserHooks(hctx *hookContext, event h.HookEvent, cmd_ *cobra.Command, arg
 	// before-events the operation has not run yet, so logging "status=success"
 	// there reads as a hook result and misleads when a hook then fails.
 	if strings.HasPrefix(string(event), "before.") {
-		log.Info("Running hooks", "event", event)
+		log.Debug("Running hooks", "event", event)
 	} else {
-		log.Info("Running hooks", "event", event, "status", outcome.Status)
+		log.Debug("Running hooks", "event", event, "status", outcome.Status)
 	}
 	return hooks.RunAll(event, &hctx.atmosConfig, &hctx.info, cmd_, args)
 }
 
 func runHooksWithOutput(event h.HookEvent, cmd_ *cobra.Command, args []string, output string) error {
+	return runHooksWithResult(event, cmd_, args, output, nil)
+}
+
+// runHooksWithResult preserves detailed plan status while enforcing successful-operation hooks.
+func runHooksWithResult(event h.HookEvent, cmd_ *cobra.Command, args []string, output string, commandErr error) error {
 	hctx, err := prepareHookContext(cmd_, args)
 	if err != nil {
 		return err
 	}
 
 	// Success path: user hooks see a successful outcome (when: success / always).
-	if err := runUserHooks(&hctx, event, cmd_, args, h.Outcome{Status: h.RunSuccess}); err != nil {
-		return err
+	userErr := runUserHooks(&hctx, event, cmd_, args, terraformHookOutcome(event, commandErr))
+	if userErr != nil && commandErr == nil {
+		return userErr
 	}
+	// A detailed plan (exit 2) reaches here with a command error. A failing required user hook must
+	// still be returned, but only after the CI hooks publish the plan result.
 
-	// Check for --ci flag or CI environment variable.
-	// Read directly from Cobra flag (not Viper) because pflags are only bound
-	// to Viper in RunE via BindFlagsToViper. During PreRunE, Viper doesn't
-	// yet see the Cobra flag value — only env vars and defaults.
-	forceCIMode, _ := cmd_.Flags().GetBool("ci")
-	if !forceCIMode {
-		// Fall back to Viper for env var support (ATMOS_CI, CI).
-		forceCIMode = viper.GetBool("ci")
-	}
+	// Check for --ci flag or CI environment variable. resolveCIMode reads
+	// directly from the Cobra flag first (not Viper) because pflags are only
+	// bound to Viper in RunE via BindFlagsToViper -- during PreRunE, Viper
+	// doesn't yet see the Cobra flag value, only env vars and defaults -- and
+	// falls back to Viper for env var support (ATMOS_CI, CI) only when the
+	// flag was never explicitly set, so an explicit --ci=false is authoritative.
+	forceCIMode := resolveCIMode(cmd_.Flags())
 
 	// Read the verify-plan flag early (same pattern as --ci above). PreRunE runs
 	// before RunE, so info is not yet populated by applyOptionsToInfo(). The
@@ -398,19 +547,25 @@ func runHooksWithOutput(event h.HookEvent, cmd_ *cobra.Command, args []string, o
 
 	// Run CI hooks based on component provider bindings.
 	// This is separate from user-defined hooks and runs automatically when CI is enabled.
-	// Success path: cmdErr is nil and exit code is 0.
+	// Preserve exit 2 for CI change detection, even though user hooks see success.
 	if err := h.RunCIHooks(&h.RunCIHooksOptions{
-		Event:       event,
-		AtmosConfig: &hctx.atmosConfig,
-		Info:        &hctx.info,
-		Output:      output,
-		ForceCIMode: forceCIMode,
+		Event:        event,
+		AtmosConfig:  &hctx.atmosConfig,
+		Info:         &hctx.info,
+		Output:       output,
+		ForceCIMode:  forceCIMode,
+		CommandError: commandErr,
+		ExitCode:     errUtils.GetExitCode(commandErr),
 	}); err != nil {
+		// A misconfigured provider (invalid API URL) fails the command; every other
+		// CI hook error is reported and the command result stands.
+		if errors.Is(err, errUtils.ErrInvalidURL) {
+			return errors.Join(userErr, err)
+		}
 		log.Warn(ciHookFailedMsg, "error", err)
-		// Don't fail the command on CI hook errors.
 	}
 
-	return nil
+	return userErr
 }
 
 // resolveVerifyPlanMode resolves the explicit planfile-verify override from the
@@ -478,10 +633,7 @@ func runCIHooksForDeploy(event h.HookEvent, cmd_ *cobra.Command, _ []string, inf
 		return
 	}
 
-	forceCIMode, _ := cmd_.Flags().GetBool("ci")
-	if !forceCIMode {
-		forceCIMode = viper.GetBool("ci")
-	}
+	forceCIMode := resolveCIMode(cmd_.Flags())
 
 	// Before-event hook (e.g., before.terraform.deploy): no command has run yet,
 	// so there is no exit code or error to report.
@@ -506,9 +658,463 @@ func runCIHooksForDeploy(event h.HookEvent, cmd_ *cobra.Command, _ []string, inf
 type terraformNodeHooks struct {
 	cmd           *cobra.Command
 	args          []string
+	subCommand    string
 	beforeEvent   h.HookEvent
 	afterEvent    h.HookEvent
 	skipPerNodeCI bool
+
+	// mu guards results, accumulated concurrently as the scheduler dispatches
+	// graph nodes (research.md Decision 11/17).
+	mu      sync.Mutex
+	results []any
+	// admissionDenied holds the nodes (see nodeKey) that component admission
+	// rejected in Before. Nothing ran for them, so After skips their hooks.
+	admissionDenied map[string]struct{}
+	// prepared keeps the executor's resolved workdir and credentials until the
+	// scheduler reports completion. Guarded by mu, like admissionDenied.
+	prepared map[string]*schema.ConfigAndStacksInfo
+}
+
+// execNodeResult is one {action, address} resource-change entry within a
+// single component's TerraformExecData.changes list (FR-006, data-model.md
+// Decision 17) — populated by terraformResourceChanges from a parsed
+// terraform plan/apply/deploy output. Not to be confused with a
+// multi-component graph node's own identity/outcome, which since FR-006a's
+// restructure (spec.md Session 2026-08-21) is a full TerraformExecData entry
+// in terraformNodeHooks.results, not this type.
+type execNodeResult struct {
+	Action  string `json:"action,omitempty"`
+	Address string `json:"address,omitempty"`
+}
+
+// recordExecResult accumulates one multi-component graph node's full,
+// single-component-shaped TerraformExecData entry (FR-006a's restructured
+// {"components": [TerraformExecData, ...]} shape) for the aggregate
+// exec-metadata record built after the whole graph run completes. Safe for
+// concurrent use by multiple in-flight scheduler nodes. Skips nodes whose
+// subCommand isn't covered by TerraformExecData at all (buildTerraformExecData
+// returns nil) — terraformNodeHooks fires for every graph node regardless of
+// subcommand, but only plan/apply/deploy runs reach this shape's coverage.
+func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, output string, execErr error) {
+	exitCode := 0
+	if execErr != nil {
+		exitCode = errUtils.GetExitCode(execErr)
+		if exitCode == 0 {
+			exitCode = 1
+		}
+	}
+
+	data := buildTerraformExecData(n.subCommand, ansi.Strip(output), info.ComponentFromArg, info.Stack, exitCode)
+	if data == nil {
+		return
+	}
+	data = stripComponentVersion(data)
+
+	n.mu.Lock()
+	n.results = append(n.results, data)
+	n.mu.Unlock()
+}
+
+// terraformOutputDataMirror locally mirrors the JSON shape of
+// pkg/ci/internal/plugin.TerraformOutputData so cmd/terraform can decode
+// citerraform.ParseOutput's result without importing that internal package
+// directly (which would reintroduce the cmd/terraform -> internal/exec ->
+// pkg/ci/plugins/terraform -> internal/exec import cycle research.md
+// Decision 12 identified). Calling the parser itself is safe: its return
+// type is only ever accessed here via a JSON round-trip, never named.
+type terraformOutputDataMirror struct {
+	ResourceCounts struct {
+		Create  int `json:"Create"`
+		Change  int `json:"Change"`
+		Replace int `json:"Replace"`
+		Destroy int `json:"Destroy"`
+	} `json:"ResourceCounts"`
+	CreatedResources  []string `json:"CreatedResources"`
+	UpdatedResources  []string `json:"UpdatedResources"`
+	ReplacedResources []string `json:"ReplacedResources"`
+	DeletedResources  []string `json:"DeletedResources"`
+	MovedResources    []struct {
+		From string `json:"From"`
+		To   string `json:"To"`
+	} `json:"MovedResources"`
+	ImportedResources []string                   `json:"ImportedResources"`
+	Outputs           map[string]json.RawMessage `json:"Outputs"`
+	HasOutputChanges  bool                       `json:"HasOutputChanges"`
+	ChangedResult     string                     `json:"ChangedResult"`
+	Warnings          []string                   `json:"Warnings"`
+}
+
+// terraformOutputResultMirror mirrors pkg/ci/internal/plugin.OutputResult's
+// JSON shape. HasChanges/HasErrors/Errors are the parser's own top-level
+// status fields (research.md Decision 20) — previously decoded and then
+// silently discarded, since only Data was read from this struct.
+type terraformOutputResultMirror struct {
+	HasChanges bool                       `json:"HasChanges"`
+	HasErrors  bool                       `json:"HasErrors"`
+	Errors     []string                   `json:"Errors"`
+	Data       *terraformOutputDataMirror `json:"Data"`
+}
+
+// parseTerraformOutputMirror calls citerraform.ParseOutput (safe from
+// cmd/terraform per research.md Decision 17) and decodes its result via a
+// JSON round-trip into terraformOutputResultMirror, without ever importing or
+// naming pkg/ci/internal/plugin directly (which would reintroduce the
+// cmd/terraform -> internal/exec -> pkg/ci/plugins/terraform -> internal/exec
+// import cycle, research.md Decisions 12/17/18). Used by buildTerraformExecData,
+// itself shared by both the single-component (US3, Decisions 18/20) and, via
+// recordExecResult, the multi-component (US2/US3, FR-006a) exec-metadata
+// paths. "deploy"
+// is parsed as "apply", matching pkg/ci/plugins/terraform's own
+// onAfterDeploy override ("deploy is semantically apply for CI purposes").
+// Returns (nil, false) for subcommands with no terraform-shaped output,
+// empty output, or when parsing finds nothing.
+// These constants name the Terraform subcommands referenced by name
+// throughout this file (parseTerraformOutputMirror, terraformCoveredSubcommand,
+// the aggregate CI event mappings, and wirePerComponentHook's subcommand
+// switch) to avoid repeating the "plan"/"apply"/"destroy" string literals
+// (golangci-lint revive add-constant).
+const (
+	terraformSubCommandPlan    = "plan"
+	terraformSubCommandApply   = "apply"
+	terraformSubCommandDestroy = "destroy"
+)
+
+func parseTerraformOutputMirror(subCommand, output string) (*terraformOutputResultMirror, bool) {
+	if output == "" {
+		return nil, false
+	}
+
+	parseCommand := subCommand
+	if parseCommand == "deploy" {
+		parseCommand = terraformSubCommandApply
+	}
+	if parseCommand != terraformSubCommandPlan && parseCommand != terraformSubCommandApply {
+		return nil, false
+	}
+
+	raw, err := json.Marshal(citerraform.ParseOutput(output, parseCommand))
+	if err != nil {
+		return nil, false
+	}
+
+	var parsed terraformOutputResultMirror
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.Data == nil {
+		return nil, false
+	}
+
+	return &parsed, true
+}
+
+// terraformResourceChanges flattens a terraformOutputDataMirror's per-action
+// resource slices into one {action, address} entry per resource change, for
+// buildTerraformExecData's changes field.
+func terraformResourceChanges(data *terraformOutputDataMirror) []execNodeResult {
+	var changes []execNodeResult
+	appendAll := func(action string, addresses []string) {
+		for _, addr := range addresses {
+			changes = append(changes, execNodeResult{Action: action, Address: addr})
+		}
+	}
+	appendAll("created", data.CreatedResources)
+	appendAll("updated", data.UpdatedResources)
+	appendAll("replaced", data.ReplacedResources)
+	appendAll("deleted", data.DeletedResources)
+	appendAll("imported", data.ImportedResources)
+	for _, m := range data.MovedResources {
+		changes = append(changes, execNodeResult{Action: "moved", Address: m.To})
+	}
+	return changes
+}
+
+// terraformExecDataVersion is TerraformExecData's own schema version
+// (research.md Decision 24, FR-005a) — a plain integer, independent of the
+// Atmos release version and of every other structured-Data shape's version.
+// Bump only when this shape's own fields change in a way Atmos Pro needs to
+// branch on.
+const terraformExecDataVersion = 1
+
+// terraformOutputMirror locally mirrors the JSON shape of a single
+// plugin.TerraformOutput entry ({Value, Sensitive}) so maskSensitiveOutputs
+// can decode each Outputs map entry without importing pkg/ci/internal/plugin
+// directly (same import-cycle rationale as terraformOutputDataMirror). Type
+// is deliberately not mirrored here: citerraform's regex-based
+// extractApplyOutputs (the only source of Outputs on this feature's apply
+// path) never populates it — apply console text carries no type information
+// — so it would always serialize as an empty string; omitting the field
+// entirely is more honest than shipping a permanently-blank one.
+type terraformOutputMirror struct {
+	Value     any  `json:"Value"`
+	Sensitive bool `json:"Sensitive"`
+}
+
+// maskSensitiveOutputs masks any output Terraform itself marks sensitive
+// with pkg/io.MaskReplacement, independent of and prior to the separate
+// Gitleaks-pattern masking pkg/proexec/envelope.go's maskedDataJSON applies
+// to the whole Data blob afterward (FR-010a, research.md Decision 19). A
+// Sensitive:true entry's Value is replaced; Sensitive and every
+// non-sensitive entry's Value pass through unchanged. An entry that fails to
+// decode into the expected shape defaults to masked (fail-safe), consistent
+// with FR-010's "exclude/mask on doubt" posture.
+func maskSensitiveOutputs(outputs map[string]json.RawMessage) map[string]any {
+	result := make(map[string]any, len(outputs))
+	for key, raw := range outputs {
+		var out terraformOutputMirror
+		if err := json.Unmarshal(raw, &out); err != nil {
+			result[key] = map[string]any{"value": iolib.MaskReplacement, "sensitive": true}
+			continue
+		}
+
+		value := out.Value
+		if out.Sensitive {
+			value = iolib.MaskReplacement
+		}
+		result[key] = map[string]any{
+			"value":     value,
+			"sensitive": out.Sensitive,
+		}
+	}
+	return result
+}
+
+// redactSensitiveOutputsFromRawOutput replaces every literal occurrence of a
+// Terraform-sensitive-flagged output's own value within text with
+// iolib.MaskReplacement (FR-010a's extension to the logs field) — independent
+// of, and prior to, encodeLogs's own Gitleaks-pattern masking pass (below).
+// Only string-valued sensitive outputs are redacted this way; non-string
+// values (numbers, lists, maps) don't have a single unambiguous literal-text
+// form to search for and are left to the Gitleaks pass. Malformed entries are
+// skipped — they already default to masked in the outputs map itself
+// (maskSensitiveOutputs), and there is no decoded value here to redact.
+//
+// NOTE: the production parser this function's caller feeds from
+// (pkg/ci/plugins/terraform's regex-based extractApplyOutputs) sets
+// Sensitive: true from Terraform's own literal "<sensitive>" placeholder
+// text — the only value ever present for a sensitive output in apply
+// console output, since Terraform never prints the real value there. So for
+// this feature's apply path, the "value" this function redacts out of text
+// is that same placeholder, not a real secret; the redaction still runs so
+// Terraform's own placeholder text doesn't leak verbatim next to the
+// masking layer used everywhere else in Data.
+func redactSensitiveOutputsFromRawOutput(text string, outputs map[string]json.RawMessage) string {
+	for _, raw := range outputs {
+		var out terraformOutputMirror
+		if err := json.Unmarshal(raw, &out); err != nil || !out.Sensitive {
+			continue
+		}
+		strVal, ok := out.Value.(string)
+		if !ok || strVal == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, strVal, iolib.MaskReplacement)
+	}
+	return text
+}
+
+// encodeLogs masks text (Gitleaks-pattern secret masking, the same pass
+// pkg/proexec/envelope.go's maskedDataJSON applies to the rest of Data) and
+// base64-encodes the result for TerraformExecData's logs field. Masking MUST
+// happen here, on the plaintext, before encoding — once base64-encoded,
+// envelope.go's later whole-blob Gitleaks pass can no longer pattern-match
+// any secret embedded inside this field's encoded bytes, so that later pass
+// alone is not sufficient for this field the way it is for plain-string
+// fields elsewhere in Data. Callers that already know which output values
+// are Terraform-sensitive-flagged MUST also run
+// redactSensitiveOutputsFromRawOutput first and pass its result here.
+func encodeLogs(text string) string {
+	return base64.StdEncoding.EncodeToString([]byte(iolib.MaskString(text)))
+}
+
+// terraformCoveredSubcommand reports whether subCommand is one this feature's
+// structured Data shape covers at all ("plan"/"apply", with "deploy" parsed
+// as "apply" per parseTerraformOutputMirror's own mapping) — distinct from
+// "covered, but this specific run's output couldn't be parsed" (research.md
+// Decision 29), which still gets a (defaulted) Data payload.
+func terraformCoveredSubcommand(subCommand string) bool {
+	parseCommand := subCommand
+	if parseCommand == "deploy" {
+		parseCommand = terraformSubCommandApply
+	}
+	return parseCommand == terraformSubCommandPlan || parseCommand == terraformSubCommandApply
+}
+
+// nonNilStrings returns v unchanged if non-nil, otherwise a non-nil empty
+// slice — so encoding/json marshals an empty list as [], never null
+// (research.md Decision 26).
+func nonNilStrings(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+// nonNilChanges is nonNilStrings' execNodeResult counterpart (research.md
+// Decision 26) — the "changes" field is a []execNodeResult, not []string.
+func nonNilChanges(v []execNodeResult) []execNodeResult {
+	if v == nil {
+		return []execNodeResult{}
+	}
+	return v
+}
+
+// buildTerraformExecData parses one component's captured terraform
+// plan/apply/deploy invocation output into the per-component TerraformExecData
+// object data-model.md specifies (resource_counts/outputs/warnings/changes/
+// has_changes/has_errors/errors/exit_code/component/stack/version/logs).
+// Its return value is never sent as Data on its own — every call site wraps
+// it (directly, or via terraformNodeHooks.recordExecResult's accumulation)
+// into the single, unified {"version": ..., "components": [...]} shape via
+// wrapComponentsData, whether the invocation targeted one component or many
+// (spec.md FR-006a, 2026-08-21 clarification — single- and multi-component
+// invocations are never structurally different). For internal/exec's
+// captureExecMetadataSync (via WithExecMetadataParser, research.md
+// Decision 18) to attach to the execution record. Component/stack are the
+// invocation's already-resolved identity (research.md Decision 21) —
+// included only when non-empty, never as an empty string, per FR-006.
+// The exitCode parameter is the terraform/tofu subprocess's own exit code
+// (research.md Decision 27) — the authoritative pass/fail/parse-completeness
+// signal, always included, distinct from the base execution record's own
+// exit code.
+// The logs field is the same already-scoped, ANSI-stripped output string
+// this function parses (FR-006f/Decision 32) — only the final plan/apply
+// subprocess's own output, never terraform init's or workspace select's —
+// base64-encoded (encodeLogs), always included even when parsing fails, so
+// Atmos Pro retains the original text. Masking happens on the plaintext,
+// before encoding: when parsing succeeds, any literal occurrence of a
+// Terraform-sensitive-flagged output's own value is redacted first
+// (FR-010a's extension, redactSensitiveOutputsFromRawOutput), then the same
+// Gitleaks-pattern masking pkg/proexec/envelope.go applies to the rest of
+// Data is applied directly here (encodeLogs) — required because once
+// base64-encoded, envelope.go's later whole-blob pass can no longer
+// pattern-match secrets embedded inside this field's encoded bytes.
+// List-typed fields (changes/warnings/errors) always marshal as [], never
+// null, when empty (research.md Decision 26).
+//
+// Returns nil only when subCommand isn't one this shape covers at all (e.g.
+// "output"/"refresh"). For a covered subcommand whose output can't be parsed
+// (empty output, or output the parser doesn't recognize), a defaulted
+// TerraformExecData is still returned with version/exit_code/component/stack
+// populated and every other field at its empty/zero/false default, rather
+// than Data being omitted (research.md Decision 29) — exit_code must remain
+// available precisely in the case it's needed most.
+func buildTerraformExecData(subCommand, output, component, stack string, exitCode int) any {
+	if !terraformCoveredSubcommand(subCommand) {
+		return nil
+	}
+
+	result, ok := parseTerraformOutputMirror(subCommand, output)
+
+	execData := map[string]any{
+		"version":   terraformExecDataVersion,
+		"exit_code": exitCode,
+		"logs":      encodeLogs(output),
+		"resource_counts": map[string]any{
+			"create":  0,
+			"change":  0,
+			"replace": 0,
+			"destroy": 0,
+		},
+		"outputs":     map[string]any{},
+		"warnings":    []string{},
+		"changes":     []execNodeResult{},
+		"has_changes": false,
+		"has_errors":  false,
+		"errors":      []string{},
+	}
+
+	if ok {
+		data := result.Data
+		execData["resource_counts"] = map[string]any{
+			"create":  data.ResourceCounts.Create,
+			"change":  data.ResourceCounts.Change,
+			"replace": data.ResourceCounts.Replace,
+			"destroy": data.ResourceCounts.Destroy,
+		}
+		execData["outputs"] = maskSensitiveOutputs(data.Outputs)
+		execData["logs"] = encodeLogs(redactSensitiveOutputsFromRawOutput(output, data.Outputs))
+		execData["warnings"] = nonNilStrings(data.Warnings)
+		execData["changes"] = nonNilChanges(terraformResourceChanges(data))
+		execData["has_changes"] = result.HasChanges
+		execData["has_errors"] = result.HasErrors
+		execData["errors"] = nonNilStrings(result.Errors)
+	}
+
+	if component != "" {
+		execData["component"] = component
+	}
+	if stack != "" {
+		execData["stack"] = stack
+	}
+
+	return execData
+}
+
+// terraformCaptureShellOpts builds the stdout/stderr capture
+// ShellCommandOptions shared by plan/apply/deploy's RunE. Capture always
+// runs now, decoupled from ciMode (research.md Decision 18) — it's a cheap
+// in-memory buffer append, and the WithExecMetadataParser closure needs the
+// buffers populated regardless of whether Native CI job summaries are also
+// enabled. Callers read the returned buffers themselves for their own
+// ciMode-gated CI-job-summary post-processing (e.g. capturedPlanOutput).
+// The stack is the already-parsed --stack value (research.md Decision 21),
+// threaded through to buildTerraformExecData's Data payload. The component is
+// not known yet: a path-style argument is only resolved to its logical name
+// later, so the parser receives it at invocation time instead of capturing
+// args[0] here. Both are empty for the multi-component path, which never
+// reaches this closure.
+func terraformCaptureShellOpts(stack string) (opts []e.ShellCommandOption, stdoutBuf, stderrBuf *bytes.Buffer) {
+	stdoutBuf = &bytes.Buffer{}
+	stderrBuf = &bytes.Buffer{}
+	opts = []e.ShellCommandOption{
+		e.WithStdoutCapture(stdoutBuf),
+		e.WithStderrCapture(stderrBuf),
+		e.WithExecMetadataParser(terraformExecMetadataParserFunc(stack)),
+	}
+	return opts, stdoutBuf, stderrBuf
+}
+
+// terraformExecMetadataParserFunc builds the closure passed to
+// WithExecMetadataParser. The output parameter is supplied by the caller at
+// invocation time — internal/exec's executeCommandPipeline captures it scoped
+// to only the final plan/apply/deploy subprocess invocation (FR-006f,
+// research.md Decision 32), not the combined init+workspace-select+main
+// buffer stdoutBuf/stderrBuf (above) accumulate for other consumers. Split
+// out from terraformCaptureShellOpts so it's directly unit-testable. The
+// exitCode parameter is likewise supplied by the caller at invocation time
+// (captureExecMetadataSync already computes it from
+// info.ExecMetadataRawExitCode, research.md Decision 27) — not captured
+// here, since neither value is known when this closure is created.
+func terraformExecMetadataParserFunc(stack string) func(subCommand, component string, exitCode int, output string) any {
+	return func(subCommand, component string, exitCode int, output string) any {
+		data := buildTerraformExecData(subCommand, ansi.Strip(output), component, stack, exitCode)
+		if data == nil {
+			return nil
+		}
+		return wrapComponentsData(stripComponentVersion(data))
+	}
+}
+
+// stripComponentVersion deletes the "version" key from a buildTerraformExecData
+// result before it becomes one entry in a components list — redundant with
+// the outer {"version": ..., "components": [...]} wrapper's own version
+// (spec.md FR-006a, Decision 38). No-op if data isn't a map (shouldn't
+// happen — buildTerraformExecData always returns map[string]any or nil).
+func stripComponentVersion(data any) any {
+	if m, ok := data.(map[string]any); ok {
+		delete(m, "version")
+	}
+	return data
+}
+
+// wrapComponentsData wraps one or more per-component TerraformExecData
+// entries in the single, unified Data shape every terraform plan/apply/deploy
+// invocation now uses — {"version": terraformExecDataVersion, "components":
+// [...]} — whether the invocation targeted one component or many (spec.md
+// FR-006a, 2026-08-21 clarification: "there should not be a difference
+// between single- and multi-component invocations"). A single-component
+// invocation's Data is this same shape with a one-element components list,
+// not a bare TerraformExecData object.
+func wrapComponentsData(entries ...any) any {
+	return proexec.VersionedData(terraformExecDataVersion, "components", entries)
 }
 
 // Before implements schema.ComponentNodeHooks.
@@ -520,6 +1126,8 @@ func (n *terraformNodeHooks) Before(ctx context.Context, info *schema.ConfigAndS
 func (n *terraformNodeHooks) BeforeWithWriters(_ context.Context, info *schema.ConfigAndStacksInfo, writers schema.ComponentNodeHookWriters) error {
 	defer perf.Track(nil, "terraform.terraformNodeHooks.Before")()
 
+	// Keep the node's own credentials for the deploy verification below.
+	nodeAuthContext, nodeAuthManager := info.AuthContext, info.AuthManager
 	injectLastAuthContext(info)
 	atmosConfig, err := cfg.InitCliConfig(*info, true)
 	if err != nil {
@@ -531,7 +1139,76 @@ func (n *terraformNodeHooks) BeforeWithWriters(_ context.Context, info *schema.C
 	// identity-aware store hooks (for example, after-apply output publishing)
 	// do not fall back to ambient credentials.
 	injectHookStoreAuthResolver(&atmosConfig, info)
-	return n.runUserHooksForNodeWithWriters(&atmosConfig, info, n.beforeEvent, h.Outcome{Status: h.RunSuccess}, writers)
+	// The scheduler runs this hook before the executor resolves the node (and
+	// with it, component admission). Check admission first so a denied node runs
+	// no before.* hooks, matching the single-component path.
+	if err := admitNodeComponent(&atmosConfig, info); err != nil {
+		n.markAdmissionDenied(info)
+		return err
+	}
+	if terraformHooksNeedPreparation(n.subCommand) {
+		return nil // ExecuteTerraform fires the before-hook after preparing the workdir.
+	}
+	if err := n.runUserHooksForNodeWithWriters(&atmosConfig, info, n.beforeEvent, h.Outcome{Status: h.RunSuccess}, writers); err != nil {
+		return err
+	}
+	if !n.skipPerNodeCI {
+		n.runCIHooksForNodeBefore(&atmosConfig, info)
+	}
+	// Bulk deploys never reach the RunE verify gate, so verify per node here.
+	return verifyStoredPlanForNode(n.subCommand, info, nodeAuthContext, nodeAuthManager)
+}
+
+// NeedsPreAuth preserves fixture bootstrap for test components with user hooks.
+func (n *terraformNodeHooks) NeedsPreAuth(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (bool, error) {
+	defer perf.Track(atmosConfig, "terraform.terraformNodeHooks.NeedsPreAuth")()
+
+	if n.subCommand != "test" {
+		return false, nil
+	}
+	hooks, err := h.GetHooks(atmosConfig, info)
+	return hooks != nil && hooks.HasHooks(), err
+}
+
+// BeforePrepared runs lifecycle hooks with the executor's resolved component
+// info (authenticated except for test fixture bootstrap). It never provisions
+// again, so hook-created files survive until Terraform runs in the same directory.
+func (n *terraformNodeHooks) BeforePrepared(_ context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, writers schema.ComponentNodeHookWriters) error {
+	if !terraformHooksNeedPreparation(n.subCommand) {
+		return nil
+	}
+	n.mu.Lock()
+	if n.prepared == nil {
+		n.prepared = make(map[string]*schema.ConfigAndStacksInfo)
+	}
+	n.prepared[nodeKey(info)] = info
+	n.mu.Unlock()
+	injectHookStoreAuthResolver(atmosConfig, info)
+	if err := n.runUserHooksForNodeWithWriters(atmosConfig, info, n.beforeEvent, h.Outcome{Status: h.RunSuccess}, writers); err != nil {
+		return err
+	}
+	if !n.skipPerNodeCI {
+		n.runCIHooksForNodeBefore(atmosConfig, info)
+	}
+	return nil
+}
+
+func terraformHooksNeedPreparation(subCommand string) bool {
+	return subCommand == terraformSubCommandDestroy || subCommand == "init" || subCommand == "test"
+}
+
+// verifyStoredPlanForNode verifies one graph node's stored plan on a copy of info
+// that carries the node's own auth, not the aggregate context injected for hooks.
+func verifyStoredPlanForNode(subCommand string, info *schema.ConfigAndStacksInfo, authContext *schema.AuthContext, authManager any) error {
+	verifyInfo := *info
+	verifyInfo.AuthContext = authContext
+	verifyInfo.AuthManager = authManager
+	if err := verifyStoredPlanForDeploy(subCommand, &verifyInfo); err != nil {
+		return err
+	}
+	info.PlanFile = verifyInfo.PlanFile
+	info.UseTerraformPlan = verifyInfo.UseTerraformPlan
+	return nil
 }
 
 // After implements schema.ComponentNodeHooks.
@@ -543,7 +1220,18 @@ func (n *terraformNodeHooks) After(ctx context.Context, info *schema.ConfigAndSt
 func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.ConfigAndStacksInfo, output string, execErr error, writers schema.ComponentNodeHookWriters) error {
 	defer perf.Track(nil, "terraform.terraformNodeHooks.After")()
 
-	injectLastAuthContext(info)
+	// Admission rejected this node before anything started, so there is no
+	// operation outcome to report to after.* or CI hooks.
+	if n.consumeAdmissionDenied(info) {
+		n.recordExecResult(info, output, execErr)
+		return nil
+	}
+
+	if prepared := n.consumePreparedInfo(info); prepared != nil {
+		info = prepared
+	} else {
+		injectLastAuthContext(info)
+	}
 	atmosConfig, err := cfg.InitCliConfig(*info, true)
 	if err != nil {
 		log.Warn(ciHookConfigInitFailedMsg, logKeyComponent, info.Component, "error", err)
@@ -553,16 +1241,61 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 	// scheduler node, so its resolver must be restored before after-hooks use it.
 	injectHookStoreAuthResolver(&atmosConfig, info)
 
-	outcome := h.Outcome{Status: h.RunSuccess}
-	if execErr != nil {
-		outcome = h.Outcome{Status: h.RunFailure, Err: execErr, ExitCode: errUtils.GetExitCode(execErr)}
-	}
+	outcome := terraformHookOutcome(n.afterEvent, execErr)
 	hookErr := n.runUserHooksForNodeWithWriters(&atmosConfig, info, n.afterEvent, outcome, writers)
 
 	if !n.skipPerNodeCI {
 		n.runCIHooksForNode(&atmosConfig, info, output, execErr)
 	}
+
+	n.recordExecResult(info, output, execErr)
+
 	return hookErr
+}
+
+// admitNodeComponent runs component admission (policy `component.command`) for
+// one graph node and returns policy admission failures. It resolves a copy of
+// info, so the node is left untouched, and does nothing when no component
+// admission rules are configured. Other resolution failures are left to the
+// executor, which reports them authoritatively.
+func admitNodeComponent(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) error {
+	authManager, _ := info.AuthManager.(authtypes.AuthManager)
+	return e.AdmitComponent(atmosConfig, info, authManager)
+}
+
+// nodeKey identifies a graph node across its Before and After hook calls.
+func nodeKey(info *schema.ConfigAndStacksInfo) string {
+	return info.Stack + "\x00" + info.ComponentFromArg
+}
+
+func (n *terraformNodeHooks) consumePreparedInfo(info *schema.ConfigAndStacksInfo) *schema.ConfigAndStacksInfo {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	key := nodeKey(info)
+	prepared := n.prepared[key]
+	delete(n.prepared, key)
+	return prepared
+}
+
+// markAdmissionDenied records that component admission rejected this node.
+func (n *terraformNodeHooks) markAdmissionDenied(info *schema.ConfigAndStacksInfo) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.admissionDenied == nil {
+		n.admissionDenied = make(map[string]struct{})
+	}
+	n.admissionDenied[nodeKey(info)] = struct{}{}
+}
+
+// consumeAdmissionDenied reports whether admission rejected this node and
+// clears the record.
+func (n *terraformNodeHooks) consumeAdmissionDenied(info *schema.ConfigAndStacksInfo) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	key := nodeKey(info)
+	_, denied := n.admissionDenied[key]
+	delete(n.admissionDenied, key)
+	return denied
 }
 
 // injectLastAuthContext makes the credentials and endpoint selected for the
@@ -608,10 +1341,8 @@ func (n *terraformNodeHooks) runUserHooksForNodeWithWriters(atmosConfig *schema.
 // errors are advisory only (unrelated to a hook's on_failure setting) and are
 // only logged, matching existing CI-hook behavior.
 func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, rawOutput string, execErr error) {
-	forceCIMode, _ := n.cmd.Flags().GetBool("ci")
-	if !forceCIMode {
-		forceCIMode = viper.GetBool("ci")
-	}
+	forceCIMode := resolveCIMode(n.cmd.Flags())
+	outcome := terraformHookOutcome(n.afterEvent, execErr)
 
 	if err := h.RunCIHooks(&h.RunCIHooksOptions{
 		Event:        n.afterEvent,
@@ -620,19 +1351,41 @@ func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfigur
 		Output:       ansi.Strip(rawOutput),
 		ForceCIMode:  forceCIMode,
 		CommandError: execErr,
-		ExitCode:     errUtils.GetExitCode(execErr),
+		ExitCode:     terraformCIExitCode(n.afterEvent, outcome),
+	}); err != nil {
+		log.Warn(ciHookFailedMsg, logKeyComponent, info.Component, "error", err)
+	}
+}
+
+// runCIHooksForNodeBefore fires the CI hook for this node's before-event with
+// the node's real, resolved component. Before-side counterpart to
+// runCIHooksForNode. Only reachable when skipPerNodeCI is false — currently
+// only deploy (plan/apply/destroy suppress this in CI-aggregate mode and get
+// their up-front pending statuses from the before.terraform.*.aggregate hook
+// fired once in ExecuteTerraform instead).
+func (n *terraformNodeHooks) runCIHooksForNodeBefore(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) {
+	forceCIMode := resolveCIMode(n.cmd.Flags())
+
+	if err := h.RunCIHooks(&h.RunCIHooksOptions{
+		Event:       n.beforeEvent,
+		AtmosConfig: atmosConfig,
+		Info:        info,
+		ForceCIMode: forceCIMode,
 	}); err != nil {
 		log.Warn(ciHookFailedMsg, logKeyComponent, info.Component, "error", err)
 	}
 }
 
 // terraformHookEvents returns the user-hook before/after event pair for a
-// Terraform subcommand, and whether user hooks are supported for it. Destroy
-// is intentionally excluded — no before/after per-component user-hook events
-// exist for it yet (a separate, pre-existing gap: single-component destroy
-// doesn't wire user hooks either).
+// Terraform subcommand, and whether user hooks are supported for it.
 func terraformHookEvents(subCommand string) (before, after h.HookEvent, ok bool) {
 	switch subCommand {
+	case "init":
+		return h.BeforeTerraformInit, h.AfterTerraformInit, true
+	case terraformSubCommandDestroy:
+		return h.BeforeTerraformDestroy, h.AfterTerraformDestroy, true
+	case "test":
+		return h.BeforeTerraformTest, h.AfterTerraformTest, true
 	case "plan":
 		return h.BeforeTerraformPlan, h.AfterTerraformPlan, true
 	case "apply":
@@ -648,6 +1401,24 @@ func terraformHookEvents(subCommand string) (before, after h.HookEvent, ok bool)
 	}
 }
 
+// resolveTerraformCICommand resolves the Terraform subcommand an aggregate CI
+// hook should report as, in priority order: the handler's own configured
+// command (set once at wiring time in wirePerComponentHook), then the
+// command already carried on the payload (resultSet.Command /
+// pending.Command), then the info struct's SubCommand as a last resort.
+// Shared by terraformPlanCIResultHandler.HandleTerraformPlanCIResults and
+// terraformPlanCIBeforeHandler.HandleTerraformPlanCIBefore, which previously
+// duplicated this exact fallback chain.
+func resolveTerraformCICommand(handlerCommand, payloadCommand, infoSubCommand string) string {
+	if handlerCommand != "" {
+		return handlerCommand
+	}
+	if payloadCommand != "" {
+		return payloadCommand
+	}
+	return infoSubCommand
+}
+
 // terraformPlanCIResultHandler forwards scheduler results into the aggregate CI hook.
 type terraformPlanCIResultHandler struct {
 	cmd     *cobra.Command
@@ -661,13 +1432,7 @@ func (handler *terraformPlanCIResultHandler) HandleTerraformPlanCIResults(result
 		return nil
 	}
 
-	command := handler.command
-	if command == "" {
-		command = resultSet.Command
-	}
-	if command == "" {
-		command = handler.info.SubCommand
-	}
+	command := resolveTerraformCICommand(handler.command, resultSet.Command, handler.info.SubCommand)
 	resultSet.Command = command
 
 	atmosConfig, err := cfg.InitCliConfig(*handler.info, true)
@@ -690,28 +1455,74 @@ func (handler *terraformPlanCIResultHandler) HandleTerraformPlanCIResults(result
 // terraformAggregateEvent returns the aggregate CI hook event for a Terraform command.
 func terraformAggregateEvent(command string) h.HookEvent {
 	switch command {
-	case "apply":
+	case terraformSubCommandApply:
 		return h.AfterTerraformApplyAggregate
-	case "destroy":
+	case terraformSubCommandDestroy:
 		return h.AfterTerraformDestroyAggregate
 	default:
 		return h.AfterTerraformPlanAggregate
 	}
 }
 
+// terraformPlanCIBeforeHandler forwards the resolved node list into the
+// before-aggregate CI hook, creating one real pending check-run per component
+// before the scheduler starts. Before-side counterpart to
+// terraformPlanCIResultHandler.
+type terraformPlanCIBeforeHandler struct {
+	cmd     *cobra.Command
+	info    *schema.ConfigAndStacksInfo
+	command string
+}
+
+// HandleTerraformPlanCIBefore initializes config and runs the before-aggregate CI hook.
+func (handler *terraformPlanCIBeforeHandler) HandleTerraformPlanCIBefore(pending schema.TerraformPlanCIPendingSet) error {
+	if handler == nil || handler.cmd == nil || handler.info == nil {
+		return nil
+	}
+
+	command := resolveTerraformCICommand(handler.command, pending.Command, handler.info.SubCommand)
+	pending.Command = command
+
+	atmosConfig, err := cfg.InitCliConfig(*handler.info, true)
+	if err != nil {
+		return fmt.Errorf(errWrapFormat, errUtils.ErrInitializeCLIConfig, err)
+	}
+
+	return h.RunCIHooks(&h.RunCIHooksOptions{
+		Event:       terraformBeforeAggregateEvent(command),
+		AtmosConfig: &atmosConfig,
+		Info:        handler.info,
+		ForceCIMode: terraformCIModeEnabled(handler.cmd),
+		Aggregate:   pending,
+	})
+}
+
+// terraformBeforeAggregateEvent returns the before-aggregate CI hook event for a Terraform command.
+func terraformBeforeAggregateEvent(command string) h.HookEvent {
+	switch command {
+	case terraformSubCommandApply:
+		return h.BeforeTerraformApplyAggregate
+	case terraformSubCommandDestroy:
+		return h.BeforeTerraformDestroyAggregate
+	default:
+		return h.BeforeTerraformPlanAggregate
+	}
+}
+
 // terraformCIModeEnabled returns true when CLI, config, or native provider detection enables CI mode.
 func terraformCIModeEnabled(cmd *cobra.Command) bool {
-	forceCIMode := false
+	var flags *pflag.FlagSet
 	if cmd != nil {
-		forceCIMode, _ = cmd.Flags().GetBool("ci")
+		flags = cmd.Flags()
 	}
-	if forceCIMode {
-		return true
+	// An explicit --ci=false must win over env vars and native CI-provider
+	// detection, not just an explicit --ci=true, or a user disabling CI mode
+	// on a CI runner (e.g. to force human-readable output) would be silently
+	// overridden by env vars / native detection.
+	if value, changed := ciFlagExplicit(flags); changed {
+		return value
 	}
-	if viper.GetBool("ci") {
-		return true
-	}
-	return ci.IsCI()
+	return ci.ResolveMode(cfg.GlobalViper().GetBool(ciFlagKey))
 }
 
 // wirePerComponentHook installs per-component lifecycle hooks on info for a
@@ -725,8 +1536,13 @@ func wirePerComponentHook(info *schema.ConfigAndStacksInfo, subCommand string, a
 	ciAggregate := false
 	if terraformCIModeEnabled(actualCmd) {
 		switch subCommand {
-		case "plan", "apply", "destroy":
+		case terraformSubCommandPlan, terraformSubCommandApply, terraformSubCommandDestroy:
 			info.TerraformPlanCIResultHandler = &terraformPlanCIResultHandler{
+				cmd:     actualCmd,
+				info:    info,
+				command: subCommand,
+			}
+			info.TerraformPlanCIBeforeHandler = &terraformPlanCIBeforeHandler{
 				cmd:     actualCmd,
 				info:    info,
 				command: subCommand,
@@ -743,12 +1559,67 @@ func wirePerComponentHook(info *schema.ConfigAndStacksInfo, subCommand string, a
 	info.NodeHooks = &terraformNodeHooks{
 		cmd:         actualCmd,
 		args:        args,
+		subCommand:  subCommand,
 		beforeEvent: before,
 		afterEvent:  after,
 		// deploy never uses the aggregate CI handler above (it isn't in that
 		// switch), so it always gets a per-node CI hook regardless of CI mode —
 		// matching the CI-hook behavior this wiring replaces.
 		skipPerNodeCI: ciAggregate && subCommand != "deploy",
+	}
+}
+
+// captureMultiComponentExecMetadata reports exactly one execution record for
+// a whole multi-component graph run (FR-006a), once it has fully completed,
+// wrapping each node's accumulated full TerraformExecData entry
+// (terraformNodeHooks.recordExecResult) into the single aggregate record's
+// Data field as {"version": terraformExecDataVersion, "components": [...]}
+// (spec.md Session 2026-08-21 restructure — supersedes the prior flat
+// {component, stack, exitCode, action, address} shape). No-op if no
+// NodeHooks were wired (e.g. the subcommand isn't in terraformHookEvents) or
+// if subCommand is not on the synchronous exec-metadata allowlist (research.md
+// Decisions 11/17) — matching internal/exec's per-node skip
+// (captureExecMetadataSync's info.NodeHooks != nil guard) so a multi-component
+// run produces exactly one record, never zero and never N.
+func captureMultiComponentExecMetadata(info *schema.ConfigAndStacksInfo, subCommand string, runErr error) {
+	hooks, ok := info.NodeHooks.(*terraformNodeHooks)
+	if !ok || hooks == nil {
+		return
+	}
+
+	commandPath := "atmos terraform " + subCommand
+	if !proexec.IsSyncCommand(commandPath) {
+		return
+	}
+
+	atmosConfig, err := cfg.InitCliConfig(*info, true)
+	if err != nil {
+		log.Debug("Skipping multi-component exec-metadata capture: failed to init Atmos config.", "error", err)
+		return
+	}
+
+	exitCode := 0
+	if runErr != nil {
+		exitCode = errUtils.GetExitCode(runErr)
+		if exitCode == 0 {
+			exitCode = 1
+		}
+	}
+
+	flags := proexec.FlagsFromCommand(hooks.cmd)
+
+	hooks.mu.Lock()
+	components := hooks.results
+	hooks.mu.Unlock()
+
+	var data any
+	if len(components) > 0 {
+		data = wrapComponentsData(components...)
+	}
+
+	in := &proexec.ExecRecordInput{Command: "terraform " + subCommand, Flags: flags, ExitCode: exitCode, Data: data}
+	if syncErr := proexec.CaptureSync(&atmosConfig, in); syncErr != nil {
+		log.Debug("Exec-metadata sync capture returned an error.", "error", syncErr)
 	}
 }
 
@@ -826,6 +1697,10 @@ func executeAffectedCommand(ctx context.Context, parentCmd *cobra.Command, args 
 	a.IncludeSettings = false
 	a.Upload = false
 	a.OutputFile = ""
+	// `terraform --affected` applies --tags/--labels itself, after the affected set (and any
+	// dependents) is computed, so the describe-affected selectors must not pre-filter it.
+	a.Tags = nil
+	a.Labels = nil
 
 	return e.ExecuteTerraformAffectedWithContext(ctx, &a, info)
 }
@@ -912,7 +1787,7 @@ func parseTerraformRunOptions(cmd *cobra.Command, parsers ...*flags.StandardPars
 		}
 	}
 
-	opts, err := ParseTerraformRunOptions(v)
+	opts, err := ParseTerraformRunOptions(v, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -922,6 +1797,10 @@ func parseTerraformRunOptions(cmd *cobra.Command, parsers ...*flags.StandardPars
 // applyOptionsToInfo transfers parsed options to the info struct.
 func applyOptionsToInfo(info *schema.ConfigAndStacksInfo, opts *TerraformRunOptions) {
 	shared.ApplyRunOptions(info, opts)
+
+	// UI flags.
+	info.UIEnabled = opts.UI
+	info.UIFlagExplicitlySet = opts.UIFlagSet
 }
 
 // terraformRunWithOptions is the shared execution logic for terraform subcommands.
@@ -932,6 +1811,9 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 	log.Debug("terraformRunWithOptions entry", "subCommand", subCommand, "args", args)
 
 	if err := validateTerraformMockOptions(subCommand, opts.UseMocks, opts.ProcessFunctions); err != nil {
+		return err
+	}
+	if err := cfg.CheckUseMocksSeparatedMode(opts.UseMocks, opts.MocksMode, argsAfterComponent(args)); err != nil {
 		return err
 	}
 
@@ -961,9 +1843,17 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		info.ComponentFromArg = ""
 	}
 
+	// A component argument wins over selectors that came only from ATMOS_TAGS / ATMOS_LABELS.
+	dropEnvOnlySelectorsForComponent(actualCmd, &info, opts)
+
 	// Apply parsed options to info BEFORE prompting, so hasMultiComponentFlags() works correctly.
 	// This fixes issue #1945: --all flag must be set before resolveAndPromptForArgs checks it.
 	applyOptionsToInfo(&info, opts)
+	// Provider options are validated here, before any discovery or preparation can start a plugin.
+	if info.ComponentProviderOptions, err = provideroptions.Resolve(actualCmd, viper.GetViper()); err != nil {
+		return err
+	}
+	applyFromPlanSelection(&info, actualCmd)
 
 	// Honor a component already chosen interactively in PreRunE (runBeforeHooks) so the
 	// prompt below sees both component and stack and does not ask again.
@@ -1010,7 +1900,9 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		wirePerComponentHook(&info, subCommand, actualCmd, args)
 		ctx, stop := terraformSignalContext(actualCmd)
 		defer stop()
-		return executeAffectedCommand(ctx, parentCmd, args, &info)
+		runErr := executeAffectedCommand(ctx, parentCmd, args, &info)
+		captureMultiComponentExecMetadata(&info, subCommand, runErr)
+		return runErr
 	}
 	// --all routes to ExecuteTerraformAll for dependency-ordered execution.
 	// --components / --query / bare `-s stack` continue to route to ExecuteTerraformQuery.
@@ -1020,7 +1912,9 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		wirePerComponentHook(&info, subCommand, actualCmd, args)
 		ctx, stop := terraformSignalContext(actualCmd)
 		defer stop()
-		return e.ExecuteTerraformAllWithContext(ctx, &info)
+		runErr := e.ExecuteTerraformAllWithContext(ctx, &info)
+		captureMultiComponentExecMetadata(&info, subCommand, runErr)
+		return runErr
 	}
 	if isMultiComponentExecution(&info) {
 		wasMultiComponentExecution = true
@@ -1028,16 +1922,39 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		wirePerComponentHook(&info, subCommand, actualCmd, args)
 		ctx, stop := terraformSignalContext(actualCmd)
 		defer stop()
-		return e.ExecuteTerraformQueryWithContext(ctx, &info)
+		runErr := e.ExecuteTerraformQueryWithContext(ctx, &info)
+		captureMultiComponentExecMetadata(&info, subCommand, runErr)
+		return runErr
 	}
 	wasMultiComponentExecution = false
+	if terraformHooksNeedPreparation(subCommand) {
+		before, after, _ := terraformHookEvents(subCommand)
+		info.NodeHooks = &terraformNodeHooks{
+			cmd: actualCmd, args: args, subCommand: subCommand,
+			beforeEvent: before, afterEvent: after,
+		}
+	}
 
 	// Verify the stored planfile matches current state before deploying.
 	if verifyErr := verifyStoredPlanForDeploy(subCommand, &info); verifyErr != nil {
 		return verifyErr
 	}
 
+	// WithInvokingCommand lets ExecuteTerraform's exec-metadata sync capture
+	// derive Flags from actualCmd's own record of explicitly-set flags
+	// (FR-003b), instead of a pass-through-args collection that cannot
+	// represent atmos-recognized flags like -s/--stack (research.md Decision 14).
+	shellOpts = append(shellOpts, e.WithInvokingCommand(actualCmd))
+
 	return executeSingleComponent(&info, shellOpts...)
+}
+
+// A changed but explicitly empty --from-plan flag selects the canonical plan.
+// Viper IsSet cannot distinguish this from the parser's registered empty default.
+func applyFromPlanSelection(info *schema.ConfigAndStacksInfo, command *cobra.Command) {
+	if flag := command.Flags().Lookup("from-plan"); flag != nil && flag.Changed && flag.Value.String() == "" {
+		info.UseTerraformPlan = true
+	}
 }
 
 func isCompoundTerraformCommandWithoutComponent(args []string) bool {
@@ -1060,10 +1977,24 @@ func validateTerraformMockOptions(subCommand string, useMocks, processFunctions 
 		return fmt.Errorf("%w: --use-mocks requires --process-functions=true", errUtils.ErrInvalidFlagValue)
 	}
 	if subCommand != "plan" {
-		return fmt.Errorf("%w: --use-mocks is supported only by `atmos terraform plan`", errUtils.ErrInvalidFlagValue)
+		return errUtils.Build(fmt.Errorf("%w: %s is supported only by `atmos terraform plan`", errUtils.ErrInvalidFlagValue, cfg.UseMocksFlagAndEnvSource)).
+			WithHintf("If `ATMOS_USE_MOCKS` is set in your shell or CI environment, unset it for `atmos terraform %s`.", subCommand).
+			Err()
 	}
 	return nil
 }
+
+// argsAfterComponent returns the positional arguments that follow the component (the first
+// positional argument), or nil when there are none.
+func argsAfterComponent(args []string) []string {
+	if len(args) < 2 {
+		return nil
+	}
+	return args[1:]
+}
+
+// verifyPlanfile is a var so tests can stub the plan comparison.
+var verifyPlanfile = e.VerifyPlanfile
 
 // verifyStoredPlanForDeploy runs planfile drift verification before a deploy
 // apply. It is a no-op for non-deploy commands, when planfile storage is not
@@ -1098,6 +2029,9 @@ func verifyStoredPlanForDeploy(subCommand string, info *schema.ConfigAndStacksIn
 	}
 
 	canonicalPlanPath := e.ConstructTerraformComponentPlanfilePath(&verifyAtmosConfig, info)
+	if workdirPath, ok := retainedWorkdirPlanfilePath(&verifyAtmosConfig, info); ok {
+		canonicalPlanPath = workdirPath
+	}
 	storedPlanPath := filepath.Join(filepath.Dir(canonicalPlanPath), planfile.StoredPlanPrefix+planfile.PlanFilename)
 	if _, statErr := os.Stat(storedPlanPath); statErr != nil {
 		// No stored planfile was downloaded. Whether that blocks the deploy is
@@ -1113,7 +2047,22 @@ func verifyStoredPlanForDeploy(subCommand string, info *schema.ConfigAndStacksIn
 		return nil
 	}
 
-	return e.VerifyPlanfile(info, storedPlanPath, mode)
+	return verifyPlanfile(info, storedPlanPath, mode)
+}
+
+// retainedWorkdirPlanfilePath returns the plan file path inside the workdir of a workdir-enabled
+// component (every Terragrunt unit), where `plan` keeps its plan and the CI hooks store the
+// downloaded one. It derives the directory from configuration, so it works before anything is
+// provisioned on a fresh runner. It reports false for components without a workdir.
+func retainedWorkdirPlanfilePath(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, bool) {
+	if !provWorkdir.IsWorkdirEnabled(info.ComponentSection) {
+		return "", false
+	}
+	workdir, _, err := component.BuildAndResolveWorkdirPath(atmosConfig, info, cfg.TerraformComponentType)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(workdir, filepath.Base(e.ConstructTerraformComponentPlanfilePath(atmosConfig, info))), true
 }
 
 // handleUnconfiguredPlanfileStorage resolves a verification request that cannot be
@@ -1153,12 +2102,15 @@ func handleMissingStoredPlan(atmosConfig *schema.AtmosConfiguration, info *schem
 	return nil
 }
 
+// terraformSignalContext stops a multi-component run from starting new components on SIGINT or
+// SIGTERM. Its cancellation records the signal as the cause, so components already running Terraform
+// are not killed by it: the signal handler forwards the interrupt and waits for them to stop.
 func terraformSignalContext(actualCmd *cobra.Command) (context.Context, context.CancelFunc) {
 	ctx := actualCmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	return signals.InterruptContext(ctx)
 }
 
 // hasMultiComponentFlags checks if any multi-component flags are set.
@@ -1244,11 +2196,15 @@ func handlePromptError(err error, name string) error {
 // promptForComponent delegates to shared.PromptForComponent.
 // If stack is provided, filters components to only those in that stack.
 // Declared as a var so tests can stub the interactive prompt.
-var promptForComponent = shared.PromptForComponent
+var promptForComponent = func(cmd *cobra.Command, stack string) (string, error) {
+	return shared.PromptForComponent(cmd, stack)
+}
 
 // promptForStack delegates to shared.PromptForStack.
 // Declared as a var so tests can stub the interactive prompt.
-var promptForStack = shared.PromptForStack
+var promptForStack = func(cmd *cobra.Command, component string) (string, error) {
+	return shared.PromptForStack(cmd, component)
+}
 
 // enableHeatmapIfRequested checks os.Args for --heatmap flag and enables performance tracking.
 // This is needed because --heatmap must be detected before flag parsing occurs.

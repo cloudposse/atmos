@@ -3,10 +3,12 @@ package planfile
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -59,6 +61,10 @@ func init() {
 
 	// Add to parent command.
 	PlanfileCmd.AddCommand(listCmd)
+	internal.RegisterCommandMetadata(
+		listCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/planfile/list"),
+	)
 }
 
 // parseListOptions parses command flags into ListOptions.
@@ -148,6 +154,10 @@ func extractOwnerRepo(opts planfile.StoreOptions) (string, string) {
 // renderPlanfileList formats and outputs the planfile list using pkg/list infrastructure.
 // When owner or repo are non-empty, additional OWNER and REPO columns are included.
 func renderPlanfileList(files []planfile.PlanfileInfo, outputFormat, owner, repo string) error {
+	// References are implementation details, not additional reviewed plans.
+	files = slices.DeleteFunc(slices.Clone(files), func(file planfile.PlanfileInfo) bool {
+		return planfile.IsSourceReference(file.Key)
+	})
 	if len(files) == 0 {
 		// No planfiles found - render empty result.
 		return renderWithRenderer([]map[string]any{}, outputFormat, owner, repo)
@@ -192,7 +202,8 @@ func renderWithRenderer(data []map[string]any, outputFormat, owner, repo string)
 
 	// Add OWNER and REPO columns when they are available from context.
 	if owner != "" || repo != "" {
-		columns = append(columns,
+		columns = append(
+			columns,
 			column.Config{Name: "OWNER", Value: "{{ .owner }}"},
 			column.Config{Name: "REPO", Value: "{{ .repo }}"},
 		)

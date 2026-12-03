@@ -16,45 +16,13 @@ import (
 
 const (
 	// DefaultBasePath is the conventional location for container component build
-	// contexts and assets.
+	// contexts and assets, used when `components.container.base_path` is unset.
 	defaultBasePath = "components/container"
 	// DefaultProtocol is assumed for a port mapping with no explicit protocol.
 	defaultProtocol = "tcp"
 	// DefaultMountType is assumed for a mount with no explicit type.
 	defaultMountType = "bind"
 )
-
-// Config is the global configuration for the container component kind, stored
-// under `components.container` in atmos.yaml and read via the Plugins map.
-type Config struct {
-	// BasePath is the base directory for container component assets.
-	BasePath string `mapstructure:"base_path"`
-}
-
-// DefaultConfig returns the default global container component configuration.
-func DefaultConfig() Config {
-	defer perf.Track(nil, "container.DefaultConfig")()
-
-	return Config{BasePath: defaultBasePath}
-}
-
-// parseConfig decodes a raw global-config value (from the Plugins map) into a
-// typed Config.
-func parseConfig(raw any) (Config, error) {
-	var config Config
-	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		Result:           &config,
-		WeaklyTypedInput: true,
-		TagName:          "mapstructure",
-	})
-	if err != nil {
-		return Config{}, fmt.Errorf("%w: create config decoder: %w", errUtils.ErrComponentConfigInvalid, err)
-	}
-	if err := decoder.Decode(raw); err != nil {
-		return Config{}, fmt.Errorf("%w: decode container config: %w", errUtils.ErrComponentConfigInvalid, err)
-	}
-	return config, nil
-}
 
 // ContainerSpec is the resolved, per-instance container component configuration.
 // Its build/run shapes reuse the workflow container-step structs so component
@@ -210,25 +178,22 @@ func (s *ContainerSpec) CommandArgs() ([]string, error) {
 }
 
 // Ports maps the structured run port specs onto runtime PortBindings.
-func (s *ContainerSpec) Ports() []ctr.PortBinding {
+func (s *ContainerSpec) Ports() ([]ctr.PortBinding, error) {
 	defer perf.Track(nil, "container.ContainerSpec.Ports")()
+	if s.Run == nil {
+		return nil, nil
+	}
+	return ctr.PortBindingsFromSchema(s.Run.Ports)
+}
+
+// RunArgs returns additional runtime arguments, including explicit port bindings.
+func (s *ContainerSpec) RunArgs() []string {
+	defer perf.Track(nil, "container.ContainerSpec.RunArgs")()
 
 	if s.Run == nil {
 		return nil
 	}
-	ports := make([]ctr.PortBinding, 0, len(s.Run.Ports))
-	for _, p := range s.Run.Ports {
-		protocol := p.Protocol
-		if protocol == "" {
-			protocol = defaultProtocol
-		}
-		ports = append(ports, ctr.PortBinding{
-			HostPort:      p.Host,
-			ContainerPort: p.Container,
-			Protocol:      protocol,
-		})
-	}
-	return ports
+	return s.Run.RunArgs
 }
 
 // HostRuntime reports whether the container needs access to the host container
@@ -348,6 +313,8 @@ func (s *ContainerSpec) validateHealthCheck() error {
 		if value == "" {
 			continue
 		}
+		// Health-check durations are passed to the container runtime verbatim, which requires
+		// Go duration syntax, so the shared Atmos parser (bare seconds, days) does not apply here.
 		if _, err := time.ParseDuration(value); err != nil {
 			return fmt.Errorf("%w: %s %q is not a valid duration (e.g. 30s, 1m30s): %w",
 				errUtils.ErrInvalidContainerHealthCheck, field, value, err)

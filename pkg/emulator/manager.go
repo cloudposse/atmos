@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -24,9 +23,10 @@ const defaultProtocol = "tcp"
 // using ComponentType "emulator" so discovery, labels, and naming are shared with
 // the container kind. It does not process stacks; callers pass a resolved Spec.
 type Manager struct {
-	runtime     container.Runtime // injected for tests; detected per call when nil.
-	runtimePref string
-	autoStart   bool
+	operationRetry container.OperationRetry
+	runtime        container.Runtime // injected for tests; detected per call when nil.
+	runtimePref    string
+	autoStart      bool
 	// noRecovery disables Podman auto-recovery outright, regardless of autoStart
 	// or the ATMOS_CONTAINER_RUNTIME_AUTO_START env flag. Set by
 	// NewManagerNoRecovery for read-only lookups (identity/profile resolution,
@@ -89,7 +89,20 @@ var (
 	detectRuntimeWithPreferenceAndRecovery = container.DetectRuntimeWithPreferenceAndRecovery
 )
 
+// SetOperationRetry installs a per-runtime-call executor for this manager instance.
+//
+//nolint:lintroller // Trivial configuration setter.
+func (m *Manager) SetOperationRetry(run container.OperationRetry) { m.operationRetry = run }
+
 func (m *Manager) runtimeFor(ctx context.Context) (container.Runtime, error) {
+	runtime, err := m.resolveRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return container.WithRetry(runtime, m.operationRetry), nil
+}
+
+func (m *Manager) resolveRuntime(ctx context.Context) (container.Runtime, error) {
 	if m.runtime != nil {
 		return m.runtime, nil
 	}
@@ -273,6 +286,10 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
+	bindings, err := portBindings(ports)
+	if err != nil {
+		return nil, err
+	}
 	return &container.NamedConfig{
 		Stack:            stack,
 		ComponentType:    cfg.EmulatorComponentType,
@@ -280,7 +297,7 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 		Image:            image,
 		Command:          command,
 		RunArgs:          runArgs,
-		Ports:            portBindings(ports),
+		Ports:            bindings,
 		Env:              mergeEnv(defaultEnv, specContainerEnv(spec), env),
 		Mounts:           mounts,
 		Privileged:       privileged,
@@ -300,66 +317,14 @@ func specContainerEnv(spec *Spec) map[string]string {
 	return spec.Container.Env
 }
 
-// emulatorNetworkName is the per-stack user network emulators join so containers
-// in the same stack resolve each other by component name (container DNS). Derived
-// from the stack alone and sanitized to a valid network name.
-func emulatorNetworkName(stack string) string {
-	return "atmos-emulator-" + sanitizeNetworkToken(stack)
-}
-
-func emulatorNetworkAlias(stack, name string) string {
-	return sanitizeNetworkToken(stack + "-" + name)
-}
-
-// sanitizeNetworkToken reduces a stack name to characters valid in a docker/podman
-// network name ([a-zA-Z0-9_.-]); any other rune becomes '-'.
-func sanitizeNetworkToken(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	if b.Len() == 0 {
-		return "default"
-	}
-	return b.String()
-}
-
 // attachSharedNetwork best-effort joins the emulator container to the per-stack
-// shared network with its component name as a network alias, so peers resolve it
-// by name. It is a no-op when the runtime cannot create networks (e.g. a test
-// mock) or network creation fails — single-emulator use still works over the
-// default bridge, only cross-container name resolution is lost.
+// shared network (also joined by components.container instances in the same
+// stack, so both kinds resolve each other by name) with its component name as a
+// network alias. See container.AttachSharedNetwork for the shared implementation.
 func (m *Manager) attachSharedNetwork(ctx context.Context, runtime container.Runtime, namedConfig *container.NamedConfig, stack, name string) {
 	defer perf.Track(nil, "emulator.Manager.attachSharedNetwork")()
 
-	alias := emulatorNetworkAlias(stack, name)
-	if network := currentContainerNetwork(ctx, runtime); network != "" {
-		namedConfig.Networks = append(namedConfig.Networks, container.NetworkAttachment{
-			Name:    network,
-			Aliases: []string{alias},
-		})
-		return
-	}
-
-	ensurer, ok := runtime.(container.NetworkEnsurer)
-	if !ok {
-		return
-	}
-	network := emulatorNetworkName(stack)
-	if err := ensurer.EnsureNetwork(ctx, network); err != nil {
-		log.Debug("emulator shared network unavailable; containers will not resolve each other by name",
-			"network", network, "error", err)
-		return
-	}
-	namedConfig.Networks = append(namedConfig.Networks, container.NetworkAttachment{
-		Name:    network,
-		Aliases: []string{alias},
-	})
+	container.AttachSharedNetwork(ctx, runtime, &namedConfig.Networks, stack, name)
 }
 
 // resolveRootlessRun applies the driver's rootless override under a rootless
@@ -396,20 +361,8 @@ func mergeEnv(envs ...map[string]string) map[string]string {
 
 // portBindings converts the spec's container ports into runtime port bindings,
 // defaulting the protocol and leaving the host port 0 (auto-assigned) unless pinned.
-func portBindings(ports []schema.ContainerPort) []container.PortBinding {
-	bindings := make([]container.PortBinding, 0, len(ports))
-	for _, port := range ports {
-		protocol := port.Protocol
-		if protocol == "" {
-			protocol = defaultProtocol
-		}
-		bindings = append(bindings, container.PortBinding{
-			HostPort:      port.Host, // 0 -> auto-assigned.
-			ContainerPort: port.Container,
-			Protocol:      protocol,
-		})
-	}
-	return bindings
+func portBindings(ports []schema.ContainerPort) ([]container.PortBinding, error) {
+	return container.PortBindingsFromSchema(ports)
 }
 
 // Resolve discovers the running emulator and builds its connection profile. It is
@@ -497,12 +450,12 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if network := currentContainerNetwork(ctx, runtime); network != "" {
+	if network := container.CurrentContainerNetwork(ctx, runtime); network != "" {
 		ports, ok := containerPorts(spec)
 		if ok {
 			return Endpoint{
 				Target:     target,
-				Host:       emulatorNetworkAlias(stack, name),
+				Host:       container.StackNetworkAlias(stack, name),
 				Ports:      ports,
 				NetworkIPs: info.NetworkIPs,
 				Region:     spec.Region,
@@ -515,14 +468,22 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	}
 
 	ports := make(map[int]int, len(info.Ports))
+	tcpPorts := make(map[int]bool, len(info.Ports))
+	bindings := make(map[int]container.PortBinding, len(info.Ports))
 	for _, binding := range info.Ports {
-		if binding.HostPort != 0 {
+		if binding.HostPort == 0 {
+			continue
+		}
+		isTCP := binding.Protocol == "" || binding.Protocol == defaultProtocol
+		if !tcpPorts[binding.ContainerPort] {
 			ports[binding.ContainerPort] = binding.HostPort
+			bindings[binding.ContainerPort] = binding
+			tcpPorts[binding.ContainerPort] = isTCP
 		}
 	}
 	return Endpoint{
 		Target:     target,
-		Host:       reachableHostForPublishedPorts(),
+		Host:       publishedPortsHost(bindings),
 		Ports:      ports,
 		NetworkIPs: info.NetworkIPs,
 		Region:     spec.Region,

@@ -5,8 +5,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -84,6 +84,10 @@ func init() {
 		flags.WithStringFlag("mode", "", "warn", "Input handling mode: warn or strict for undeclared keys"),
 	)
 	initParser.RegisterFlags(initCmd)
+	internal.RegisterCommandMetadata(
+		initCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/secret/init"),
+	)
 }
 
 func runSecretInit(cmd *cobra.Command, args []string) error {
@@ -160,6 +164,9 @@ func parseInitScope(cmd *cobra.Command, args []string, all bool) (secretScope, e
 	}
 	if facet.Stack == "" {
 		chosen, promptErr := flags.PromptForMissingRequired("stack", "Choose a stack", stackCompletion, cmd, args)
+		if promptErr == nil {
+			promptErr = adoptPromptedStack(cmd, chosen)
+		}
 		if promptErr != nil {
 			return facet, promptErr
 		}
@@ -170,7 +177,6 @@ func parseInitScope(cmd *cobra.Command, args []string, all bool) (secretScope, e
 			WithExplanation("--stack is required for secret operations").
 			WithHint("Specify a stack with --stack or -s").Err()
 	}
-	viper.GetViper().Set("stack", facet.Stack)
 	return facet, nil
 }
 
@@ -236,7 +242,7 @@ func initEntries(facet secretScope, entries []scopeEntry, opts initOptions, prog
 	targets := make([]initTarget, 0, len(entries))
 	for index, entry := range entries {
 		progress.Update(fmt.Sprintf("Preparing secret backend for %s/%s (%d/%d)", entry.Stack, entry.Component, index+1, len(entries)))
-		scope := secretScope{Stack: entry.Stack, Component: entry.Component, Identity: facet.Identity}
+		scope := secretScope{Stack: entry.Stack, Component: entry.Component, Identity: facet.Identity, CommandPath: facet.CommandPath}
 		svc, loadErr := loadServiceFn(scope)
 		if loadErr != nil {
 			progress.Error(initPreparationFailed)

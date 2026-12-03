@@ -3,18 +3,23 @@ package aqua
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	github "github.com/cloudposse/atmos/pkg/github"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry/cache"
 )
@@ -30,6 +35,32 @@ func TestNewAquaRegistry(t *testing.T) {
 	assert.NotNil(t, ar.cache)
 	// Cache should be in XDG-compliant path: ~/.cache/atmos/toolchain/registry
 	assert.Contains(t, ar.cache.baseDir, filepath.Join("atmos", "toolchain", "registry"))
+}
+
+// TestToolchainHostMatcher_DifferentAPIHost pins that a corporate mirror whose API host
+// differs from its web/clone host (ATMOS_TOOLCHAIN_GITHUB_API_URL pointing at a different
+// domain than ATMOS_TOOLCHAIN_GITHUB_URL) still receives the GitHub token on requests to
+// ar.client, which is built from the API host (githubBaseURL).
+func TestToolchainHostMatcher_DifferentAPIHost(t *testing.T) {
+	// Isolate from the ambient environment: toolchainHostMatcher's "matcher should still
+	// authenticate the default public GitHub API host" assertion below only holds when
+	// RepoEndpoints() itself resolves to public github.com. A real GITHUB_ACTIONS runner (or a
+	// developer shell with GHES configured) exports GITHUB_SERVER_URL/GITHUB_API_URL pointing
+	// elsewhere, which would otherwise make that assertion fail depending on where the test runs.
+	t.Setenv("GITHUB_SERVER_URL", "")
+	t.Setenv("GITHUB_API_URL", "")
+
+	endpoints := github.Endpoints{
+		ServerURL: "https://mirror.example.com",
+		APIURL:    "https://api-mirror.example.com",
+		Host:      "mirror.example.com",
+	}
+	matcher := toolchainHostMatcher(endpoints)
+
+	assert.True(t, matcher("api-mirror.example.com"), "matcher should authenticate requests to the resolved API host")
+	assert.True(t, matcher("mirror.example.com"), "matcher should still authenticate requests to the resolved web/clone host")
+	assert.True(t, matcher("api.github.com"), "matcher should still authenticate the default public GitHub API host")
+	assert.False(t, matcher("attacker.example.com"), "matcher should reject unrelated hosts")
 }
 
 func TestAquaRegistry_LoadLocalConfig(t *testing.T) {
@@ -497,7 +528,7 @@ func TestAquaRegistry_GetLatestVersion(t *testing.T) {
 
 	version, err := ar.GetLatestVersion("test", "tool")
 	require.NoError(t, err)
-	assert.Equal(t, "1.5.0", version) // Should skip draft v1.6.0 and prerelease v2.0.0-beta
+	assert.Equal(t, "v1.5.0", version) // Should skip draft v1.6.0 and prerelease v2.0.0-beta
 }
 
 func TestAquaRegistry_GetLatestVersion_RetriesUnauthenticatedAfterForbidden(t *testing.T) {
@@ -522,6 +553,179 @@ func TestAquaRegistry_GetLatestVersion_RetriesUnauthenticatedAfterForbidden(t *t
 	require.NoError(t, err)
 	assert.Equal(t, "v1.5.0", version)
 	assert.Equal(t, 2, calls)
+}
+
+// flakyThenOKClient implements httpClient.Client, failing the first call with
+// a transient network error (a connection reset by peer, the same class of
+// failure a CI runner hit and turned into a flaky golden-snapshot mismatch —
+// see docs/fixes/2026-08-11-coderabbit-toolchain-retry-static-errors-and-rate-limits.md)
+// and succeeding on every call after.
+type flakyThenOKClient struct {
+	calls int
+	body  string
+}
+
+func (f *flakyThenOKClient) Do(_ *http.Request) (*http.Response, error) {
+	f.calls++
+	if f.calls == 1 {
+		return nil, &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(f.body)),
+		Header:     make(http.Header),
+	}, nil
+}
+
+// TestAquaRegistry_FetchVersionFromPage_RecoversFromTransientNetworkError is
+// the regression guard for the CI failure this fix addresses: GetLatestVersion
+// (via fetchVersionFromPage) previously made a single, un-retried request, so
+// a transient connection reset on the CI runner silently produced an
+// unresolved "latest" version instead of the expected concrete one.
+func TestAquaRegistry_FetchVersionFromPage_RecoversFromTransientNetworkError(t *testing.T) {
+	mock := &flakyThenOKClient{body: `[{"tag_name":"v1.5.0","prerelease":false,"draft":false}]`}
+	ar := NewAquaRegistry(WithGitHubBaseURL("https://api.github.com"))
+	ar.client = mock
+
+	version, nextURL, err := ar.fetchVersionFromPage("https://api.github.com/repos/test/tool/releases?per_page=100", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "v1.5.0", version)
+	assert.Empty(t, nextURL)
+	assert.Equal(t, 2, mock.calls, "expected exactly one retry after the transient connection reset")
+}
+
+// TestAquaRegistry_FetchVersionsFromPage_RecoversFromTransientNetworkError
+// mirrors the above for the context-aware, paginated variant used by
+// GetAvailableVersionsContext.
+func TestAquaRegistry_FetchVersionsFromPage_RecoversFromTransientNetworkError(t *testing.T) {
+	mock := &flakyThenOKClient{body: `[{"tag_name":"v1.5.0","prerelease":false,"draft":false}]`}
+	ar := NewAquaRegistry(WithGitHubBaseURL("https://api.github.com"))
+	ar.client = mock
+
+	versions, nextURL, err := ar.fetchVersionsFromPage(context.Background(), "https://api.github.com/repos/test/tool/releases?per_page=100", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"v1.5.0"}, versions)
+	assert.Empty(t, nextURL)
+	assert.Equal(t, 2, mock.calls, "expected exactly one retry after the transient connection reset")
+}
+
+// rateLimitedHeader builds an http.Header signaling a genuine GitHub rate
+// limit via Set, which canonicalizes the key — a raw map literal keyed by
+// "X-RateLimit-Remaining" silently fails to match on Get (its canonical form
+// is "X-Ratelimit-Remaining").
+func rateLimitedHeader() http.Header {
+	h := http.Header{}
+	h.Set("X-RateLimit-Remaining", "0")
+	return h
+}
+
+// TestIsRetryableAquaFetchError is a table-driven regression guard for the
+// gap CodeRabbit caught: getBytes/getBytesWithLinkHeader previously only
+// retried registry.IsTransientNetworkError, so a 429, a rate-limited 403, or
+// a 5xx response — all of which GitHub's own API documents as transient —
+// were returned after a single attempt.
+func TestIsRetryableAquaFetchError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "transient network error is retryable",
+			err:  &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
+			want: true,
+		},
+		{
+			name: "429 is retryable",
+			err:  &registry.HTTPStatusError{StatusCode: http.StatusTooManyRequests, Header: http.Header{}},
+			want: true,
+		},
+		{
+			name: "rate-limited 403 is retryable",
+			err:  &registry.HTTPStatusError{StatusCode: http.StatusForbidden, Header: rateLimitedHeader()},
+			want: true,
+		},
+		{
+			name: "5xx is retryable",
+			err:  &registry.HTTPStatusError{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}},
+			want: true,
+		},
+		{
+			name: "terminal 403 with no rate-limit signal is not retryable",
+			err:  &registry.HTTPStatusError{StatusCode: http.StatusForbidden, Header: http.Header{}},
+			want: false,
+		},
+		{
+			name: "terminal 404 is not retryable",
+			err:  &registry.HTTPStatusError{StatusCode: http.StatusNotFound, Header: http.Header{}},
+			want: false,
+		},
+		{
+			name: "unrelated error is not retryable",
+			err:  errors.New("checksum mismatch"),
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isRetryableAquaFetchError(tt.err))
+		})
+	}
+}
+
+// TestAquaRegistry_GetBytes_RetriesTransientHTTPStatuses is the end-to-end
+// counterpart: verifies getBytes actually retries the request (not just that
+// the predicate classifies it correctly) for each transient status, and
+// leaves terminal statuses alone.
+func TestAquaRegistry_GetBytes_RetriesTransientHTTPStatuses(t *testing.T) {
+	tests := []struct {
+		name         string
+		firstStatus  int
+		firstHeaders map[string]string
+		wantCalls    int
+		wantErr      bool
+	}{
+		{name: "429 is retried", firstStatus: http.StatusTooManyRequests, wantCalls: 2},
+		{
+			name:         "rate-limited 403 is retried",
+			firstStatus:  http.StatusForbidden,
+			firstHeaders: map[string]string{"X-RateLimit-Remaining": "0"},
+			wantCalls:    2,
+		},
+		{name: "503 is retried", firstStatus: http.StatusServiceUnavailable, wantCalls: 2},
+		{name: "terminal 404 is not retried", firstStatus: http.StatusNotFound, wantCalls: 1, wantErr: true},
+		{name: "terminal 403 with no rate-limit signal is not retried", firstStatus: http.StatusForbidden, wantCalls: 1, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 1 {
+					for k, v := range tt.firstHeaders {
+						w.Header().Set(k, v)
+					}
+					w.WriteHeader(tt.firstStatus)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte("{}"))
+			}))
+			defer ts.Close()
+
+			ar := NewAquaRegistry(WithGitHubBaseURL(ts.URL))
+			_, err := ar.getBytes(ts.URL)
+
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantCalls, calls)
+		})
+	}
 }
 
 func TestAquaRegistry_GetLatestVersion_NoVersionPrefixPreservesTag(t *testing.T) {
@@ -628,14 +832,14 @@ func TestAquaRegistry_GetAvailableVersions(t *testing.T) {
 	versions, err := ar.GetAvailableVersions("test", "tool")
 	require.NoError(t, err)
 	require.Len(t, versions, 3) // Only non-prerelease, non-draft versions
-	assert.Equal(t, "1.5.0", versions[0])
-	assert.Equal(t, "1.4.0", versions[1])
-	assert.Equal(t, "1.3.0", versions[2])
+	assert.Equal(t, "v1.5.0", versions[0])
+	assert.Equal(t, "v1.4.0", versions[1])
+	assert.Equal(t, "v1.3.0", versions[2])
 
-	// All versions should be valid semver without 'v' prefix
+	// Without registry metadata, preserve the exact release tags.
 	for _, version := range versions {
 		assert.NotEmpty(t, version)
-		assert.False(t, strings.HasPrefix(version, versionPrefix))
+		assert.True(t, strings.HasPrefix(version, versionPrefix))
 	}
 }
 
@@ -684,7 +888,7 @@ func TestAquaRegistry_GetLatestVersion_WithPagination(t *testing.T) {
 
 	version, err := ar.GetLatestVersion("test", "tool")
 	require.NoError(t, err)
-	assert.Equal(t, "1.8.0", version) // Should find v1.8.0 on page 2
+	assert.Equal(t, "v1.8.0", version) // Should find v1.8.0 on page 2
 	assert.Equal(t, 2, requestCount, "should have made 2 requests for pagination")
 }
 
@@ -734,8 +938,8 @@ func TestAquaRegistry_GetAvailableVersions_WithPagination(t *testing.T) {
 	versions, err := ar.GetAvailableVersions("test", "tool")
 	require.NoError(t, err)
 	require.Len(t, versions, 2) // Only v2.0.0 and v1.8.0
-	assert.Equal(t, "2.0.0", versions[0])
-	assert.Equal(t, "1.8.0", versions[1])
+	assert.Equal(t, "v2.0.0", versions[0])
+	assert.Equal(t, "v1.8.0", versions[1])
 	assert.Equal(t, 2, requestCount, "should have made 2 requests for pagination")
 }
 
@@ -2520,7 +2724,7 @@ func TestGetLatestVersion_GitHubTag(t *testing.T) {
 
 // TestGetLatestTag tests the getLatestTag function directly.
 func TestGetLatestTag(t *testing.T) {
-	t.Run("strips default v prefix when prefix is empty", func(t *testing.T) {
+	t.Run("preserves tag when metadata is unavailable", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`[{"name": "v2.0.0"}]`))
@@ -2530,7 +2734,7 @@ func TestGetLatestTag(t *testing.T) {
 		ar := NewAquaRegistry(WithGitHubBaseURL(ts.URL))
 		version, err := ar.getLatestTag("test", "tool", "", false)
 		require.NoError(t, err)
-		assert.Equal(t, "2.0.0", version)
+		assert.Equal(t, "v2.0.0", version)
 	})
 
 	t.Run("strips custom prefix", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -48,11 +49,11 @@ var vendorGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		path, err := vendoring.ComponentVersionPath(file, args[0])
+		path, declaringFile, err := vendoring.ComponentVersionPath(file, args[0])
 		if err != nil {
 			return err
 		}
-		return runVendorConfigGet(file, path)
+		return runVendorConfigGet(declaringFile, path)
 	},
 }
 
@@ -75,11 +76,11 @@ The source is matched by component name, so manifest ordering does not matter.`,
 		if err != nil {
 			return err
 		}
-		path, err := vendoring.ComponentVersionPath(file, args[0])
+		path, declaringFile, err := vendoring.ComponentVersionPath(file, args[0])
 		if err != nil {
 			return err
 		}
-		return runVendorConfigSet(file, path, args[1], atmosyaml.TypeString)
+		return runVendorConfigSet(declaringFile, path, args[1], atmosyaml.TypeString, false)
 	},
 }
 
@@ -102,6 +103,14 @@ func init() {
 
 	vendorCmd.AddCommand(vendorGetCmd)
 	vendorCmd.AddCommand(vendorSetCmd)
+	internal.RegisterCommandMetadata(
+		vendorGetCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/vendor/vendor-get"),
+	)
+	internal.RegisterCommandMetadata(
+		vendorSetCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/vendor/vendor-set"),
+	)
 }
 
 // resolveVendorFileFromCmd picks the vendor manifest to operate on: cmd's own --file override,

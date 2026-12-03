@@ -6,6 +6,31 @@ import (
 	"time"
 )
 
+func TestObserveExternalCountsChildTime(t *testing.T) {
+	EnableTracking(true)
+	UseSimpleTracking(true)
+	ResetForTesting()
+	t.Cleanup(func() {
+		EnableTracking(false)
+		ResetForTesting()
+	})
+	finish := Track(nil, "host-parent")
+	time.Sleep(2 * time.Millisecond)
+	ObserveExternal("plugin-registry", time.Millisecond)
+	time.Sleep(2 * time.Millisecond)
+	finish()
+	reg.mu.Lock()
+	parent := *reg.data["host-parent"]
+	external := *reg.data["plugin-registry"]
+	reg.mu.Unlock()
+	if external.Count != 1 || external.SelfTime != time.Millisecond {
+		t.Fatalf("external duration was not recorded: %+v", external)
+	}
+	if parent.Total-parent.SelfTime < time.Millisecond {
+		t.Fatalf("external duration was counted in the parent self time: %+v", parent)
+	}
+}
+
 func TestTrack(t *testing.T) {
 	// Reset registry for clean test.
 	reg = &registry{
@@ -790,9 +815,13 @@ func TestRecursiveFunctionTracking(t *testing.T) {
 		t.Errorf("expected total >= %v, got %v", expectedMinTime, metric.Total)
 	}
 
-	// Ensure the total time isn't massively inflated (should be less than 2 seconds for this test).
-	// Using 2 seconds instead of 1 to account for slower CI environments (e.g., Windows).
-	if metric.Total > 2*time.Second {
+	// Ensure the total time isn't massively inflated. The real inflation check is the
+	// Count assertion above -- Total already includes the full nested sleep chain even
+	// under the correct pattern, so this is a loose smoke check, not a precise timing
+	// assertion. Windows CI runners have coarse Sleep() granularity and scheduler jitter
+	// that can push 300 sleeps of 100µs well past a tight bound (observed: 2.24s against
+	// a 2s cap), so use a generous cap that still catches genuine multi-second hangs.
+	if metric.Total > 10*time.Second {
 		t.Errorf("total time suspiciously high: %v (may indicate counting issue)", metric.Total)
 	}
 }
@@ -988,8 +1017,10 @@ func TestYAMLConfigProcessingRecursion(t *testing.T) {
 		t.Errorf("expected total >= %v, got %v", expectedMinTime, metric.Total)
 	}
 
-	// Ensure total isn't massively inflated.
-	if metric.Total > 1*time.Second {
+	// Ensure total isn't massively inflated. See TestRecursiveFunctionTracking for why
+	// this is a loose smoke check (the Count assertion above is the real inflation
+	// detector) and why the cap needs generous headroom for Windows CI jitter.
+	if metric.Total > 5*time.Second {
 		t.Errorf("total time suspiciously high: %v", metric.Total)
 	}
 }

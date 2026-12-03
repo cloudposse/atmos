@@ -247,9 +247,11 @@ func candidateFromName(name string, planfilesConfig *schema.PlanfilesConfig, sou
 		// through into the loaded Atmos configuration, which is shared across every
 		// component in a run.
 		return StoreCandidate{
-			Name:    name,
-			Source:  source,
-			Options: StoreOptions{Type: spec.Type, Options: maps.Clone(spec.Options)},
+			Name:   name,
+			Source: source,
+			// Identity carries the store-level auth identity, if any, so callers can
+			// authenticate the store separately from the component.
+			Options: StoreOptions{Type: spec.Type, Options: maps.Clone(spec.Options), Identity: spec.Identity},
 		}, nil
 	}
 
@@ -292,7 +294,8 @@ func environmentCandidates() []StoreCandidate {
 		})
 	}
 
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
+	// Gitea Actions sets GITHUB_ACTIONS for compatibility but has no GitHub artifact API.
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITEA_ACTIONS") != "true" {
 		candidates = append(candidates, StoreCandidate{
 			Source: StoreSourceEnvironment,
 			Options: StoreOptions{

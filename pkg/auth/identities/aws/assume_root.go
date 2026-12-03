@@ -16,6 +16,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/duration"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -251,13 +252,13 @@ func (i *assumeRootIdentity) parseDurationSeconds() *int32 {
 		return nil
 	}
 
-	duration, err := time.ParseDuration(durationStr)
+	parsedDuration, err := duration.ParseDuration(durationStr)
 	if err != nil {
 		log.Warn("Invalid duration specified for assume root", principalDurationKey, durationStr)
 		return nil
 	}
 
-	seconds := int32(duration.Seconds())
+	seconds := int32(parsedDuration.Seconds())
 	if seconds > maxAssumeRootDuration {
 		log.Warn("Duration exceeds maximum for AssumeRoot (900s), using maximum", principalDurationKey, durationStr)
 		seconds = maxAssumeRootDuration
@@ -304,7 +305,7 @@ func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 
 	// Get AWS file environment variables.
 	// Uses realm for credential isolation between different repositories.
-	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
 	}
@@ -347,7 +348,7 @@ func (i *assumeRootIdentity) PrepareEnvironment(ctx context.Context, environ map
 	}
 
 	// Uses realm for credential isolation between different repositories.
-	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return environ, fmt.Errorf("failed to create AWS file manager: %w", err)
 	}
@@ -456,7 +457,7 @@ func (i *assumeRootIdentity) PostAuthenticate(ctx context.Context, params *types
 
 	// Setup AWS files using shared AWS cloud package.
 	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, "", params.Realm); err != nil {
+	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, filesBasePath(params.Manager, params.IdentityName), params.Realm); err != nil {
 		return errors.Join(errUtils.ErrAwsAuth, err)
 	}
 
@@ -467,7 +468,7 @@ func (i *assumeRootIdentity) PostAuthenticate(ctx context.Context, params *types
 		ProviderName: params.ProviderName,
 		IdentityName: params.IdentityName,
 		Credentials:  params.Credentials,
-		BasePath:     "",
+		BasePath:     filesBasePath(params.Manager, params.IdentityName),
 		Manager:      params.Manager,
 		Realm:        params.Realm,
 	}); err != nil {
@@ -493,7 +494,7 @@ func (i *assumeRootIdentity) CredentialsExist() (bool, error) {
 	}
 
 	// Uses realm for credential isolation between different repositories.
-	mgr, err := awsCloud.NewAWSFileManager("", i.realm)
+	mgr, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return false, err
 	}
@@ -555,8 +556,9 @@ func (i *assumeRootIdentity) Logout(ctx context.Context) error {
 
 	log.Debug("Logout assume-root identity", logKeyIdentity, i.name, "provider", providerName)
 
+	// Use the root provider's spec.files.base_path, where PostAuthenticate wrote the files.
 	// Uses realm for credential isolation between different repositories.
-	basePath := ""
+	basePath := filesBasePath(i.manager, i.name)
 	fileManager, err := awsCloud.NewAWSFileManager(basePath, i.realm)
 	if err != nil {
 		log.Debug("Failed to create file manager for logout", logKeyIdentity, i.name, "error", err)

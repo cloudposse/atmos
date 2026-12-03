@@ -10,13 +10,9 @@ components:
 
     # Planfile storage backends (registry pattern)
     planfiles:
-      # Select the local store by default. `default` takes precedence over
-      # `priority`, so the `--ci` upload hook writes to the filesystem store,
-      # which works in every environment. The cloud stores below need
-      # credentials that fork-PR CI and local runs do not have, and
-      # github/artifacts additionally requires the Actions runtime upload token
-      # (ACTIONS_RUNTIME_TOKEN), which GitHub withholds from `run:` steps.
-      default: "local"
+      # Reporter and upload/list tests must use local storage even when the runner
+      # supplies GitHub or AWS credentials. Priority selection has unit coverage.
+      default: local
 
       # Priority order used when `default` is unset. Stores are tried in order;
       # a store that cannot initialize in the current environment is skipped for

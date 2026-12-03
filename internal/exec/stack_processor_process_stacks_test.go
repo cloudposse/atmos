@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/secrets"
 )
 
 func TestProcessStackConfig_ErrorPaths(t *testing.T) {
@@ -396,11 +397,131 @@ func TestProcessStackConfig_ErrorPaths(t *testing.T) {
 			},
 			expectedError: errUtils.ErrGlobalMetadataFieldNotAllowed,
 		},
+		{
+			name: "invalid global retry section type",
+			config: map[string]any{
+				cfg.RetrySectionName: "invalid-not-a-map",
+			},
+			expectedError: errUtils.ErrInvalidGlobalRetrySection,
+		},
+		{
+			name: "invalid generate section type",
+			config: map[string]any{
+				cfg.GenerateSectionName: "invalid-not-a-map",
+			},
+			expectedError: errUtils.ErrInvalidGenerateSection,
+		},
+		{
+			name: "invalid secrets section type",
+			config: map[string]any{
+				cfg.SecretsSectionName: "invalid-not-a-map",
+			},
+			expectedError: errUtils.ErrInvalidComponentSecrets,
+		},
+		{
+			name: "invalid terraform generate section type",
+			config: map[string]any{
+				cfg.TerraformSectionName: map[string]any{
+					cfg.GenerateSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidTerraformGenerateSection,
+		},
+		{
+			name: "invalid terraform flags section type",
+			config: map[string]any{
+				cfg.TerraformSectionName: map[string]any{
+					cfg.FlagsSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidTerraformFlagsSection,
+		},
+		{
+			name: "invalid terraform source type",
+			config: map[string]any{
+				cfg.TerraformSectionName: map[string]any{
+					cfg.SourceSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidTerraformSource,
+		},
+		{
+			name: "invalid terraform provision type",
+			config: map[string]any{
+				cfg.TerraformSectionName: map[string]any{
+					cfg.ProvisionSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidTerraformProvision,
+		},
+		{
+			name: "invalid ansible command type",
+			config: map[string]any{
+				cfg.AnsibleSectionName: map[string]any{
+					cfg.CommandSectionName: 123,
+				},
+			},
+			expectedError: errUtils.ErrInvalidAnsibleCommand,
+		},
+		{
+			name: "invalid ansible vars type",
+			config: map[string]any{
+				cfg.AnsibleSectionName: map[string]any{
+					cfg.VarsSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidAnsibleVars,
+		},
+		{
+			name: "invalid ansible settings type",
+			config: map[string]any{
+				cfg.AnsibleSectionName: map[string]any{
+					cfg.SettingsSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidAnsibleSettings,
+		},
+		{
+			name: "invalid ansible env type",
+			config: map[string]any{
+				cfg.AnsibleSectionName: map[string]any{
+					cfg.EnvSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidAnsibleEnv,
+		},
+		{
+			name: "invalid ansible auth type",
+			config: map[string]any{
+				cfg.AnsibleSectionName: map[string]any{
+					cfg.AuthSectionName: "invalid",
+				},
+			},
+			expectedError: errUtils.ErrInvalidAnsibleAuth,
+		},
+		{
+			name: "invalid components.kubernetes type",
+			config: map[string]any{
+				cfg.ComponentsSectionName: map[string]any{
+					cfg.KubernetesComponentType: "invalid-not-a-map",
+				},
+			},
+			expectedError: errUtils.ErrInvalidConfig,
+		},
+		{
+			name: "invalid components.helm type",
+			config: map[string]any{
+				cfg.ComponentsSectionName: map[string]any{
+					cfg.HelmComponentType: "invalid-not-a-map",
+				},
+			},
+			expectedError: errUtils.ErrInvalidConfig,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := ProcessStackConfig(
+			_, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -710,6 +831,52 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 			},
 		},
 		{
+			// Global retry.max_attempts flowing into a component with no local
+			// retry of its own — same scope-inheritance behavior as global metadata.
+			name: "global retry inherited by component with no own retry",
+			config: map[string]any{
+				cfg.RetrySectionName: map[string]any{
+					"max_attempts": 5,
+					"conditions":   []any{"/Bad Gateway/"},
+				},
+				cfg.ComponentsSectionName: map[string]any{
+					cfg.TerraformComponentType: map[string]any{
+						"vpc": map[string]any{
+							cfg.VarsSectionName: map[string]any{"name": "vpc"},
+						},
+					},
+				},
+			},
+			validateResult: func(t *testing.T, result map[string]any) {
+				retry := resultComponentRetry(t, result, "vpc")
+				assert.EqualValues(t, 5, retry["max_attempts"])
+				assert.Equal(t, []any{"/Bad Gateway/"}, retry["conditions"])
+			},
+		},
+		{
+			// Component-local retry overrides the global default for the same key.
+			name: "component-local retry overrides global retry",
+			config: map[string]any{
+				cfg.RetrySectionName: map[string]any{
+					"max_attempts": 5,
+				},
+				cfg.ComponentsSectionName: map[string]any{
+					cfg.TerraformComponentType: map[string]any{
+						"vpc": map[string]any{
+							cfg.VarsSectionName: map[string]any{"name": "vpc"},
+							cfg.RetrySectionName: map[string]any{
+								"max_attempts": 9,
+							},
+						},
+					},
+				},
+			},
+			validateResult: func(t *testing.T, result map[string]any) {
+				retry := resultComponentRetry(t, result, "vpc")
+				assert.EqualValues(t, 9, retry["max_attempts"])
+			},
+		},
+		{
 			name: "config with auth section",
 			config: map[string]any{
 				cfg.AuthSectionName: map[string]any{
@@ -914,6 +1081,7 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 		{
 			name: "config with kubernetes section and component",
 			config: map[string]any{
+				cfg.SecretsSectionName: secretsSection("SHARED", nil),
 				cfg.KubernetesSectionName: map[string]any{
 					cfg.CommandSectionName: "kubectl",
 					cfg.VarsSectionName: map[string]any{
@@ -962,13 +1130,24 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 				assert.Equal(t, []any{"base"}, app[cfg.PathsSectionName])
 				assert.Equal(t, map[string]any{"deployment": "d.yaml"}, app[cfg.ManifestsSectionName])
 				assert.Equal(t, map[string]any{"engine": "kustomize"}, app[cfg.RenderSectionName])
+				secretsSection, ok := app[cfg.SecretsSectionName].(map[string]any)
+				require.True(t, ok, "stack-level secrets must flow into kubernetes components")
+				assert.Equal(t, string(secrets.ScopeStack), secretScopeOf(t, secretsSection, "SHARED"))
 			},
 		},
 		{
 			name: "config with helm section and component",
 			config: map[string]any{
+				cfg.SecretsSectionName: secretsSection("SHARED", nil),
 				cfg.HelmSectionName: map[string]any{
 					cfg.CommandSectionName: "helm",
+					cfg.ValuesSectionName: map[string]any{
+						"image":        map[string]any{"tag": "stable"},
+						"replicaCount": 1,
+					},
+					cfg.RepositoriesSectionName: []any{
+						map[string]any{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"},
+					},
 					cfg.VarsSectionName: map[string]any{
 						"namespace": "apps",
 					},
@@ -996,6 +1175,14 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 					cfg.GenerateSectionName: map[string]any{
 						"chart": map[string]any{"path": "generated"},
 					},
+					cfg.HelmReleaseSectionName: map[string]any{
+						cfg.HelmTimeoutSectionName: "10m",
+						cfg.HelmWaitSectionName: map[string]any{
+							cfg.HelmWaitStrategySectionName: "watcher",
+						},
+						cfg.HelmHistorySectionName: map[string]any{cfg.HelmHistoryMaxSectionName: 10},
+						cfg.HelmUpgradeSectionName: map[string]any{cfg.HelmOnFailureSectionName: "keep"},
+					},
 				},
 				cfg.ComponentsSectionName: map[string]any{
 					cfg.HelmComponentType: map[string]any{
@@ -1005,11 +1192,13 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 								"replicaCount": 2,
 							},
 							cfg.ValuesFilesSectionName: []any{"values.yaml"},
-							cfg.RepositoriesSectionName: []any{
-								map[string]any{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"},
-							},
 							cfg.RenderSectionName: map[string]any{
 								"output": map[string]any{"path": "rendered.yaml"},
+							},
+							cfg.HelmReleaseSectionName: map[string]any{
+								cfg.HelmTimeoutSectionName: "20m",
+								cfg.HelmWaitSectionName:    map[string]any{cfg.HelmWaitJobsSectionName: true},
+								cfg.HelmUpgradeSectionName: map[string]any{cfg.HelmOnFailureSectionName: "rollback"},
 							},
 						},
 					},
@@ -1023,17 +1212,29 @@ func TestProcessStackConfig_HappyPath(t *testing.T) {
 				app, ok := helm["app"].(map[string]any)
 				require.True(t, ok, "helm component 'app' must exist")
 				assert.Equal(t, "bitnami/nginx", app[cfg.ChartSectionName])
-				assert.Equal(t, map[string]any{"replicaCount": 2}, app[cfg.ValuesSectionName])
+				assert.Equal(t, map[string]any{
+					"image":        map[string]any{"tag": "stable"},
+					"replicaCount": 2,
+				}, app[cfg.ValuesSectionName])
 				assert.Equal(t, []any{"values.yaml"}, app[cfg.ValuesFilesSectionName])
 				assert.Equal(t, map[string]any{"output": map[string]any{"path": "rendered.yaml"}}, app[cfg.RenderSectionName])
 				assert.Equal(t, []any{map[string]any{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"}}, app[cfg.RepositoriesSectionName])
+				release := app[cfg.HelmReleaseSectionName].(map[string]any)
+				assert.Equal(t, "20m", release[cfg.HelmTimeoutSectionName])
+				assert.Equal(t, "watcher", release[cfg.HelmWaitSectionName].(map[string]any)[cfg.HelmWaitStrategySectionName])
+				assert.Equal(t, true, release[cfg.HelmWaitSectionName].(map[string]any)[cfg.HelmWaitJobsSectionName])
+				assert.Equal(t, 10, release[cfg.HelmHistorySectionName].(map[string]any)[cfg.HelmHistoryMaxSectionName])
+				assert.Equal(t, "rollback", release[cfg.HelmUpgradeSectionName].(map[string]any)[cfg.HelmOnFailureSectionName])
+				secretsSection, ok := app[cfg.SecretsSectionName].(map[string]any)
+				require.True(t, ok, "stack-level secrets must flow into helm components")
+				assert.Equal(t, string(secrets.ScopeStack), secretScopeOf(t, secretsSection, "SHARED"))
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := ProcessStackConfig(
+			result, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -1085,7 +1286,7 @@ func TestProcessStackConfig_HelmErrorPaths(t *testing.T) {
 				config = map[string]any{cfg.HelmSectionName: tt.helmSection}
 			}
 
-			_, err := ProcessStackConfig(
+			_, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -1144,7 +1345,7 @@ func TestProcessStackConfig_KubernetesErrorPaths(t *testing.T) {
 				config = map[string]any{cfg.KubernetesSectionName: tt.k8sSection}
 			}
 
-			_, err := ProcessStackConfig(
+			_, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -1201,7 +1402,7 @@ func TestProcessStackConfig_ComponentTypeFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := ProcessStackConfig(
+			result, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -1270,7 +1471,7 @@ func TestProcessStackConfig_CustomComponentTypeFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := ProcessStackConfig(
+			result, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -1351,7 +1552,7 @@ func TestProcessStackConfig_CustomComponentTypeGlobalMetadata(t *testing.T) {
 		},
 	}
 
-	result, err := ProcessStackConfig(
+	result, _, err := ProcessStackConfig(
 		atmosConfig,
 		"/test/stacks",
 		"/test/terraform",
@@ -1394,6 +1595,610 @@ func TestProcessStackConfig_CustomComponentTypeGlobalMetadata(t *testing.T) {
 	assert.Equal(t, []any{"prod"}, overrideMetadata["tags"], "custom component must still inherit global keys it doesn't override locally")
 }
 
+// TestProcessStackConfig_GlobalWorkspaceTemplate verifies that
+// terraform_workspace_template, like terraform_workspace_pattern, is accepted
+// in stack-root global metadata and reaches every component's metadata.
+func TestProcessStackConfig_GlobalWorkspaceTemplate(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	template := "{{ .vars.rgn }}-{{ .vars.account_name }}-{component}"
+
+	config := map[string]any{
+		cfg.MetadataSectionName: map[string]any{
+			"terraform_workspace_template": template,
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			"terraform": map[string]any{
+				"vpc": map[string]any{
+					cfg.VarsSectionName: map[string]any{"rgn": "ue1"},
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "components section should exist")
+	terraformSection, ok := components["terraform"].(map[string]any)
+	require.True(t, ok, "terraform components should be present")
+	vpc, ok := terraformSection["vpc"].(map[string]any)
+	require.True(t, ok, "vpc component should exist")
+	metadata, ok := vpc[cfg.MetadataSectionName].(map[string]any)
+	require.True(t, ok, "vpc must have a metadata section merged in from global, got: %v", vpc[cfg.MetadataSectionName])
+	assert.Equal(t, template, metadata["terraform_workspace_template"])
+}
+
+// TestProcessStackConfig_CustomComponentTypeGlobalRetry verifies that
+// stack-root global retry is merged into custom (non-built-in) component
+// types the same way it is for terraform/helmfile/etc., and that a custom
+// component's own local retry still wins on key conflicts. Custom types go
+// through the same builtInTypes passthrough loop as global metadata, so this
+// mirrors TestProcessStackConfig_CustomComponentTypeGlobalMetadata.
+func TestProcessStackConfig_CustomComponentTypeGlobalRetry(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.RetrySectionName: map[string]any{
+			"max_attempts": 5,
+			"conditions":   []any{"/Bad Gateway/"},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			"script": map[string]any{
+				"deploy-app": map[string]any{
+					cfg.VarsSectionName: map[string]any{"app_name": "myapp"},
+				},
+				"local-override": map[string]any{
+					cfg.VarsSectionName: map[string]any{"app_name": "otherapp"},
+					cfg.RetrySectionName: map[string]any{
+						// "max_attempts" conflicts with the global value and must win
+						// locally; global's "conditions" must still be inherited.
+						"max_attempts": 9,
+					},
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "components section should exist")
+	scriptSection, ok := components["script"].(map[string]any)
+	require.True(t, ok, "script components should be present")
+
+	deployApp, ok := scriptSection["deploy-app"].(map[string]any)
+	require.True(t, ok, "deploy-app component should exist")
+	deployRetry, ok := deployApp[cfg.RetrySectionName].(map[string]any)
+	require.True(t, ok, "deploy-app must have a retry section merged in from global, got: %v", deployApp[cfg.RetrySectionName])
+	assert.EqualValues(t, 5, deployRetry["max_attempts"], "custom component with no local retry must inherit global retry")
+	assert.Equal(t, []any{"/Bad Gateway/"}, deployRetry["conditions"])
+
+	localOverride, ok := scriptSection["local-override"].(map[string]any)
+	require.True(t, ok, "local-override component should exist")
+	overrideRetry, ok := localOverride[cfg.RetrySectionName].(map[string]any)
+	require.True(t, ok, "local-override must have a retry section, got: %v", localOverride[cfg.RetrySectionName])
+	assert.EqualValues(t, 9, overrideRetry["max_attempts"], "custom component's own retry must win over global on conflicting keys")
+	assert.Equal(t, []any{"/Bad Gateway/"}, overrideRetry["conditions"], "custom component must still inherit global keys it doesn't override locally")
+}
+
+// TestProcessStackConfig_CustomComponentTypeSettingsEnvMerge verifies that stack-root global
+// `settings:`/`env:` are merged into custom (non-built-in) component types the same way metadata
+// is (TestProcessStackConfig_CustomComponentTypeGlobalMetadata), with the component's own
+// settings/env taking precedence on conflicting keys. It also verifies that a custom-type entry
+// whose value isn't a map (e.g. malformed manifest content) is safely skipped rather than causing
+// a panic or an error, while a sibling well-formed custom type in the same stack is still
+// processed normally.
+func TestProcessStackConfig_CustomComponentTypeSettingsEnvMerge(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.SettingsSectionName: map[string]any{
+			"global_only":  "global",
+			"conflict_key": "global-value",
+		},
+		cfg.EnvSectionName: map[string]any{
+			"GLOBAL_ONLY":  "global",
+			"CONFLICT_ENV": "global-value",
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			"script": map[string]any{
+				"deploy-app": map[string]any{
+					cfg.VarsSectionName: map[string]any{"app_name": "myapp"},
+					cfg.SettingsSectionName: map[string]any{
+						"local_only":   "local",
+						"conflict_key": "local-value",
+					},
+					cfg.EnvSectionName: map[string]any{
+						"LOCAL_ONLY":   "local",
+						"CONFLICT_ENV": "local-value",
+					},
+				},
+			},
+			// Malformed: a custom type whose value is not a map. Must be skipped, not error.
+			"webhook": "not-a-map",
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "components section should exist")
+
+	// The malformed custom type must be skipped entirely, not fabricated as an empty map.
+	_, hasWebhook := components["webhook"]
+	assert.False(t, hasWebhook, "a custom type whose value isn't a map must be skipped")
+
+	scriptSection, ok := components["script"].(map[string]any)
+	require.True(t, ok, "script components should still be present despite the sibling malformed type")
+	deployApp, ok := scriptSection["deploy-app"].(map[string]any)
+	require.True(t, ok, "deploy-app component should exist")
+
+	settings, ok := deployApp[cfg.SettingsSectionName].(map[string]any)
+	require.True(t, ok, "deploy-app must have a merged settings section, got: %v", deployApp[cfg.SettingsSectionName])
+	assert.Equal(t, "global", settings["global_only"], "global-only setting must be inherited")
+	assert.Equal(t, "local", settings["local_only"], "component-local setting must be retained")
+	assert.Equal(t, "local-value", settings["conflict_key"], "component-local setting must win over global on conflict")
+
+	env, ok := deployApp[cfg.EnvSectionName].(map[string]any)
+	require.True(t, ok, "deploy-app must have a merged env section, got: %v", deployApp[cfg.EnvSectionName])
+	assert.Equal(t, "global", env["GLOBAL_ONLY"], "global-only env var must be inherited")
+	assert.Equal(t, "local", env["LOCAL_ONLY"], "component-local env var must be retained")
+	assert.Equal(t, "local-value", env["CONFLICT_ENV"], "component-local env var must win over global on conflict")
+}
+
+// TestProcessStackConfig_TerraformFlagsGlobalSectionMergeError verifies a structurally
+// ambiguous (colliding, YAML-normalized) stack-level `terraform: flags:` map surfaces as a
+// real merge error from the atmos.yaml-global + stack-level flags merge, mirroring
+// TestMergeComponentConfigurations_SectionMergeErrors' collidingSection() technique one
+// layer up, at ProcessStackConfig itself.
+func TestProcessStackConfig_TerraformFlagsGlobalSectionMergeError(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.TerraformSectionName: map[string]any{
+			cfg.FlagsSectionName: collidingSection(),
+		},
+	}
+
+	_, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrMergeKeyCollision)
+}
+
+// TestProcessStackConfig_TerraformFlagsGlobalSection verifies the stack-level
+// `terraform: flags:` block (globalTerraformSection[cfg.FlagsSectionName]) is picked up and
+// merged into a terraform component's final `flags:` section, with the component's own
+// `flags:` winning on a field present at both layers (mirrors the analogous
+// terraform-section-level vars/settings/env precedence tests).
+func TestProcessStackConfig_TerraformFlagsGlobalSection(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.TerraformSectionName: map[string]any{
+			cfg.FlagsSectionName: map[string]any{
+				"lock_timeout": "5m",
+				"parallelism":  float64(5),
+			},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.TerraformComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.VarsSectionName: map[string]any{"enabled": true},
+					cfg.FlagsSectionName: map[string]any{
+						"lock_timeout": "10m",
+					},
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "components section should exist")
+	terraformComponents, ok := components[cfg.TerraformComponentType].(map[string]any)
+	require.True(t, ok, "terraform components section should exist")
+	vpc, ok := terraformComponents["vpc"].(map[string]any)
+	require.True(t, ok, "vpc component should exist")
+
+	flags, ok := vpc[cfg.FlagsSectionName].(map[string]any)
+	require.True(t, ok, "vpc must have a merged flags section, got: %v", vpc[cfg.FlagsSectionName])
+	assert.Equal(t, "10m", flags["lock_timeout"], "component-level flags.lock_timeout must win over the stack-level terraform:flags: default")
+	assert.InEpsilon(t, float64(5), flags["parallelism"], 0, "stack-level terraform:flags:.parallelism must survive when the component doesn't override it")
+}
+
+// TestProcessStackConfig_HelmIsBuiltInNotCustomPassthrough verifies that `components.helm` is
+// processed only by the dedicated Helm parallel-processing path, not reprocessed by the
+// custom-component-type passthrough loop that follows it. The two paths merge stack-global
+// sections differently: the built-in Helm path merges global `auth:`/`hooks:` into the component
+// (via GlobalAuth/GlobalAndTerraformHooks), while the custom-type passthrough loop only merges
+// vars/settings/env/metadata and knows nothing about auth/hooks. If `components.helm` isn't listed
+// in `builtInTypes`, the passthrough loop treats "helm" as a custom type key present in
+// globalComponentsSection, reprocesses it, and clobbers `allComponents[cfg.HelmComponentType]` with
+// a version that lost the global auth/hooks merge — a regression for #2888's Stage 3 resolution,
+// which resolves deferred contexts against whatever ends up in allComponents.
+func TestProcessStackConfig_HelmIsBuiltInNotCustomPassthrough(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.AuthSectionName: map[string]any{
+			"role": "default-role",
+		},
+		cfg.HooksSectionName: map[string]any{
+			"before": []any{"global-hook"},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.HelmComponentType: map[string]any{
+				"app": map[string]any{
+					cfg.ChartSectionName: "bitnami/nginx",
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	helm, ok := components[cfg.HelmComponentType].(map[string]any)
+	require.True(t, ok, "result must contain helm components")
+	app, ok := helm["app"].(map[string]any)
+	require.True(t, ok, "helm component 'app' must exist")
+
+	// Only the built-in Helm processing path merges stack-global auth/hooks into the component.
+	// The custom-type passthrough loop does not touch these sections at all, so their absence
+	// here is the signal that `components.helm` was clobbered by that loop.
+	auth, ok := app[cfg.AuthSectionName].(map[string]any)
+	require.True(t, ok, "helm component 'app' must have a merged auth section from stack-global auth, got: %v", app[cfg.AuthSectionName])
+	assert.Equal(t, "default-role", auth["role"])
+
+	hooks, ok := app[cfg.HooksSectionName].(map[string]any)
+	require.True(t, ok, "helm component 'app' must have a merged hooks section from stack-global hooks, got: %v", app[cfg.HooksSectionName])
+	assert.Equal(t, []any{"global-hook"}, hooks["before"])
+}
+
+// TestProcessStackConfig_CloudFormationIsBuiltInNotCustomPassthrough guards the
+// same silent-section-drop failure mode as its Helm counterpart above, for the
+// aws/cloudformation component type.
+func TestProcessStackConfig_CloudFormationIsBuiltInNotCustomPassthrough(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.AuthSectionName: map[string]any{
+			"role": "default-role",
+		},
+		cfg.HooksSectionName: map[string]any{
+			"before": []any{"global-hook"},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName:  "template.yaml",
+					cfg.StackNameSectionName: "acme-plat-ue2-dev-vpc",
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	cloudformation, ok := components[cfg.CloudFormationComponentType].(map[string]any)
+	require.True(t, ok, "result must contain aws/cloudformation components")
+	vpc, ok := cloudformation["vpc"].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must exist")
+
+	// Only the built-in aws/cloudformation processing path merges stack-global
+	// auth/hooks into the component. The custom-type passthrough loop does not
+	// touch these sections at all, so their absence here is the signal that
+	// `components."aws/cloudformation"` was clobbered by that loop.
+	auth, ok := vpc[cfg.AuthSectionName].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must have a merged auth section from stack-global auth, got: %v", vpc[cfg.AuthSectionName])
+	assert.Equal(t, "default-role", auth["role"])
+
+	hooks, ok := vpc[cfg.HooksSectionName].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must have a merged hooks section from stack-global hooks, got: %v", vpc[cfg.HooksSectionName])
+	assert.Equal(t, []any{"global-hook"}, hooks["before"])
+}
+
+// TestProcessStackConfig_CloudFormationReceivesGlobalSecrets guards the
+// buildCloudFormationOpts closure's ComponentProcessorOptions.GlobalSecrets
+// wiring — terraform/helmfile/packer/ansible's equivalent builders already set
+// it, but aws/cloudformation's builder omitted it, so stack-level `secrets:`
+// silently never reached aws/cloudformation components at all.
+func TestProcessStackConfig_CloudFormationReceivesGlobalSecrets(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.SecretsSectionName: map[string]any{
+			"vars": map[string]any{
+				"DB_PASSWORD": map[string]any{"sops": "vault"},
+			},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName:  "template.yaml",
+					cfg.StackNameSectionName: "acme-plat-ue2-dev-vpc",
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	cloudformation, ok := components[cfg.CloudFormationComponentType].(map[string]any)
+	require.True(t, ok, "result must contain aws/cloudformation components")
+	vpc, ok := cloudformation["vpc"].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must exist")
+
+	secretsSection, ok := vpc[cfg.SecretsSectionName].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must have a merged secrets section from stack-global secrets, got: %v", vpc[cfg.SecretsSectionName])
+	vars, ok := secretsSection["vars"].(map[string]any)
+	require.True(t, ok, "secrets.vars must be a map")
+	_, ok = vars["DB_PASSWORD"].(map[string]any)
+	require.True(t, ok, "DB_PASSWORD must have flowed from stack-global secrets into the aws/cloudformation component")
+}
+
+// TestProcessStackConfig_CloudFormationReceivesGlobalRetry guards the
+// buildCloudFormationOpts closure's ComponentProcessorOptions.GlobalComponentRetry
+// wiring — terraform/helmfile/helm's equivalent builders already set it, but
+// aws/cloudformation's builder omitted it, so stack-root `retry:` silently
+// never reached aws/cloudformation components at all.
+func TestProcessStackConfig_CloudFormationReceivesGlobalRetry(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.RetrySectionName: map[string]any{
+			"max_attempts": 5,
+			"conditions":   []any{"/Bad Gateway/"},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName:  "template.yaml",
+					cfg.StackNameSectionName: "acme-plat-ue2-dev-vpc",
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	cloudformation, ok := components[cfg.CloudFormationComponentType].(map[string]any)
+	require.True(t, ok, "result must contain aws/cloudformation components")
+	vpc, ok := cloudformation["vpc"].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must exist")
+
+	retry, ok := vpc[cfg.RetrySectionName].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must have a merged retry section from stack-root retry, got: %v", vpc[cfg.RetrySectionName])
+	assert.EqualValues(t, 5, retry["max_attempts"])
+	assert.Equal(t, []any{"/Bad Gateway/"}, retry["conditions"])
+}
+
+// TestProcessStackConfig_CloudFormationAllSectionsSurvive guards all of the
+// section-whitelist plumbing sites at once (stack_processor_process_stacks.go,
+// _helpers.go, _helpers_extraction.go, _helpers_inheritance.go, _utils.go,
+// _cache.go, _merge.go): every first-class aws/cloudformation section must
+// survive end-to-end stack processing, since a silent drop at any one site is
+// otherwise invisible.
+func TestProcessStackConfig_CloudFormationAllSectionsSurvive(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName:              "template.yaml",
+					cfg.StackNameSectionName:             "acme-plat-ue2-dev-vpc",
+					cfg.ParametersSectionName:            map[string]any{"CidrBlock": "10.0.0.0/16"},
+					cfg.CapabilitiesSectionName:          []any{"CAPABILITY_IAM"},
+					cfg.TagsSectionName:                  map[string]any{"Team": "platform"},
+					cfg.StackPolicySectionName:           map[string]any{"file": "stack-policy.json"},
+					cfg.RoleArnSectionName:               "arn:aws:iam::123456789012:role/cfn-deploy",
+					cfg.NotificationArnsSectionName:      []any{"arn:aws:sns:us-east-2:123456789012:notify"},
+					cfg.DisableRollbackSectionName:       true,
+					cfg.TerminationProtectionSectionName: true,
+					cfg.TimeoutInMinutesSectionName:      30,
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	cloudformation, ok := components[cfg.CloudFormationComponentType].(map[string]any)
+	require.True(t, ok, "result must contain aws/cloudformation components")
+	vpc, ok := cloudformation["vpc"].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must exist")
+
+	assert.Equal(t, "template.yaml", vpc[cfg.TemplateSectionName])
+	assert.Equal(t, "acme-plat-ue2-dev-vpc", vpc[cfg.StackNameSectionName])
+	assert.Equal(t, map[string]any{"CidrBlock": "10.0.0.0/16"}, vpc[cfg.ParametersSectionName])
+	assert.Equal(t, []any{"CAPABILITY_IAM"}, vpc[cfg.CapabilitiesSectionName])
+	assert.Equal(t, map[string]any{"Team": "platform"}, vpc[cfg.TagsSectionName])
+	assert.Equal(t, map[string]any{"file": "stack-policy.json"}, vpc[cfg.StackPolicySectionName])
+	assert.Equal(t, "arn:aws:iam::123456789012:role/cfn-deploy", vpc[cfg.RoleArnSectionName])
+	assert.Equal(t, []any{"arn:aws:sns:us-east-2:123456789012:notify"}, vpc[cfg.NotificationArnsSectionName])
+	assert.Equal(t, true, vpc[cfg.DisableRollbackSectionName])
+	assert.Equal(t, true, vpc[cfg.TerminationProtectionSectionName])
+	assert.Equal(t, 30, vpc[cfg.TimeoutInMinutesSectionName])
+}
+
 // componentHooks extracts the merged hooks section for a terraform component
 // from a ProcessStackConfig result. It fails the test if the component or its
 // hooks section is missing, so inheritance assertions read cleanly.
@@ -1423,6 +2228,19 @@ func resultComponentMetadata(t *testing.T, result map[string]any, component stri
 	return metadata
 }
 
+func resultComponentRetry(t *testing.T, result map[string]any, component string) map[string]any {
+	t.Helper()
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	terraform, ok := components[cfg.TerraformComponentType].(map[string]any)
+	require.True(t, ok, "result must contain terraform components")
+	comp, ok := terraform[component].(map[string]any)
+	require.True(t, ok, "terraform component %q must exist", component)
+	retry, ok := comp[cfg.RetrySectionName].(map[string]any)
+	require.True(t, ok, "component %q must have a retry section, got: %v", component, comp[cfg.RetrySectionName])
+	return retry
+}
+
 // TestProcessStackConfig_HooksWrongScopeNotInherited locks in the scope
 // distinction that tripped up the original report: hooks belong at top-level
 // `terraform.hooks` (or global `hooks:`), NOT under `components.terraform.hooks`.
@@ -1449,7 +2267,7 @@ func TestProcessStackConfig_HooksWrongScopeNotInherited(t *testing.T) {
 		},
 	}
 
-	result, err := ProcessStackConfig(
+	result, _, err := ProcessStackConfig(
 		atmosConfig,
 		"/test/stacks",
 		"/test/terraform",
@@ -1480,4 +2298,375 @@ func TestProcessStackConfig_HooksWrongScopeNotInherited(t *testing.T) {
 		_, leaked := hooks["policy"]
 		assert.False(t, leaked, "component must NOT inherit a hook placed under components.terraform.hooks (wrong scope)")
 	}
+}
+
+// TestProcessStackConfig_ComponentMergeErrorPropagates verifies that a per-component merge
+// failure inside mergeComponentConfigurations (here: a deferred vars value at a nested path whose
+// parent segment is then overridden by a higher-precedence scalar, so the nil-processor
+// ApplyDeferredMerges write-back can no longer navigate to it — see
+// TestMergeComponentConfigurations_AuthDeferredWriteBackError for the same technique applied
+// directly) propagates all the way out through processComponentsInParallel and ProcessStackConfig,
+// for every component type that runs its own parallel processing pass.
+func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	deferredVars := map[string]any{
+		"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")},
+	}
+	overrideVars := map[string]any{
+		cfg.VarsSectionName: map[string]any{"nested": "concrete-scalar"},
+	}
+
+	tests := []struct {
+		name          string
+		globalSection string
+		componentType string
+	}{
+		{"helmfile", cfg.HelmfileSectionName, cfg.HelmfileComponentType},
+		{"packer", cfg.PackerSectionName, cfg.PackerComponentType},
+		{"ansible", cfg.AnsibleSectionName, cfg.AnsibleComponentType},
+		{"kubernetes", cfg.KubernetesSectionName, cfg.KubernetesComponentType},
+		{"helm", cfg.HelmSectionName, cfg.HelmComponentType},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := map[string]any{
+				tt.globalSection: map[string]any{
+					cfg.VarsSectionName: deferredVars,
+				},
+				cfg.ComponentsSectionName: map[string]any{
+					tt.componentType: map[string]any{
+						"my-component": overrideVars,
+					},
+				},
+			}
+
+			_, _, err := ProcessStackConfig(
+				atmosConfig,
+				"/test/stacks",
+				"/test/terraform",
+				"/test/helmfile",
+				"/test/packer",
+				"/test/ansible",
+				"test-stack.yaml",
+				config,
+				false,
+				false,
+				"",
+				map[string]map[string][]string{},
+				map[string]map[string]any{},
+				false,
+			)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+		})
+	}
+}
+
+// TestProcessStackConfig_CustomComponentTypeInvalidInherits verifies that a custom component
+// type's malformed metadata.inherits (must be a list of strings) surfaces as an error from
+// resolveCustomComponentInheritance/customComponentInheritsBases, propagated all the way out
+// through ProcessStackConfig.
+func TestProcessStackConfig_CustomComponentTypeInvalidInherits(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.ComponentsSectionName: map[string]any{
+			"script": map[string]any{
+				"deploy-app": map[string]any{
+					cfg.MetadataSectionName: map[string]any{
+						cfg.InheritsSectionName: "not-a-list",
+					},
+				},
+			},
+		},
+	}
+
+	_, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrInvalidComponentMetadataInherits)
+}
+
+// TestProcessStackConfig_ComponentValueNotAMap verifies that a single malformed component entry
+// (its value isn't a map) inside an otherwise-valid components.terraform section is caught by
+// buildComponentWork/processComponentsInParallel, rather than only being caught by the coarser
+// "is the whole components.terraform section a map" check.
+func TestProcessStackConfig_ComponentValueNotAMap(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.TerraformComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.VarsSectionName: map[string]any{"name": "vpc"},
+				},
+				"bad-component": "not-a-map",
+			},
+		},
+	}
+
+	_, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrInvalidComponentMapType)
+}
+
+// TestProcessStackConfig_CloudFormationErrorPaths covers the stack-global
+// aws/cloudformation section type-validation branches: command/vars/hooks/
+// settings/env/auth/dependencies/source/provision must each be the expected
+// type or ProcessStackConfig returns a precise error. Mirrors
+// TestProcessStackConfig_HelmErrorPaths for the aws/cloudformation section.
+func TestProcessStackConfig_CloudFormationErrorPaths(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	tests := []struct {
+		name              string
+		cloudFormationCfg map[string]any
+		expectedError     error
+	}{
+		{"invalid aws/cloudformation section type", nil, errUtils.ErrInvalidConfig},
+		{"invalid command type", map[string]any{cfg.CommandSectionName: 123}, errUtils.ErrInvalidComponentCommand},
+		{"invalid vars type", map[string]any{cfg.VarsSectionName: "x"}, errUtils.ErrInvalidVarsSection},
+		{"invalid hooks type", map[string]any{cfg.HooksSectionName: "x"}, errUtils.ErrInvalidHooksSection},
+		{"invalid settings type", map[string]any{cfg.SettingsSectionName: "x"}, errUtils.ErrInvalidSettingsSection},
+		{"invalid env type", map[string]any{cfg.EnvSectionName: "x"}, errUtils.ErrInvalidEnvSection},
+		{"invalid auth type", map[string]any{cfg.AuthSectionName: "x"}, errUtils.ErrInvalidAuthSection},
+		{"invalid dependencies type", map[string]any{cfg.DependenciesSectionName: "x"}, errUtils.ErrInvalidDependenciesSection},
+		{"invalid source type", map[string]any{cfg.SourceSectionName: "x"}, errUtils.ErrInvalidComponentSource},
+		{"invalid provision type", map[string]any{cfg.ProvisionSectionName: "x"}, errUtils.ErrInvalidComponentProvision},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var config map[string]any
+			if tt.cloudFormationCfg == nil {
+				config = map[string]any{cfg.CloudFormationSectionName: "invalid-not-a-map"}
+			} else {
+				config = map[string]any{cfg.CloudFormationSectionName: tt.cloudFormationCfg}
+			}
+
+			_, _, err := ProcessStackConfig(
+				atmosConfig,
+				"/test/stacks",
+				"/test/terraform",
+				"/test/helmfile",
+				"/test/packer",
+				"/test/ansible",
+				"test-stack.yaml",
+				config,
+				false,
+				false,
+				"",
+				map[string]map[string][]string{},
+				map[string]map[string]any{},
+				false,
+			)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, tt.expectedError)
+		})
+	}
+}
+
+// TestProcessStackConfig_CloudFormationGlobalSectionMerges verifies that a
+// stack-global `aws/cloudformation:` section (vars/settings/env/auth/
+// dependencies/hooks/command) actually merges into an aws/cloudformation
+// component's own sections, not just that ProcessStackConfig avoids erroring.
+// This is the happy-path counterpart to TestProcessStackConfig_CloudFormationErrorPaths:
+// together they cover every branch of the stack-global aws/cloudformation
+// section (stack_processor_process_stacks.go's "aws/cloudformation section" block).
+func TestProcessStackConfig_CloudFormationGlobalSectionMerges(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.CloudFormationSectionName: map[string]any{
+			cfg.CommandSectionName: "custom-cfn-runner",
+			cfg.VarsSectionName: map[string]any{
+				"region": "us-east-2",
+			},
+			cfg.HooksSectionName: map[string]any{
+				"before": []any{"cfn-global-hook"},
+			},
+			cfg.SettingsSectionName: map[string]any{
+				"some_setting": true,
+			},
+			cfg.EnvSectionName: map[string]any{
+				"CFN_GLOBAL_ENV": "1",
+			},
+			cfg.AuthSectionName: map[string]any{
+				"role": "cfn-global-role",
+			},
+			cfg.DependenciesSectionName: map[string]any{
+				"depends_on": []any{"vpc"},
+			},
+			cfg.SourceSectionName: map[string]any{
+				"uri": "github.com/example/templates",
+			},
+			cfg.ProvisionSectionName: map[string]any{
+				"kind": "cli",
+			},
+		},
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName:  "template.yaml",
+					cfg.StackNameSectionName: "acme-plat-ue2-dev-vpc",
+				},
+			},
+		},
+	}
+
+	result, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+	require.True(t, ok, "result must contain a components section")
+	cloudformation, ok := components[cfg.CloudFormationComponentType].(map[string]any)
+	require.True(t, ok, "result must contain aws/cloudformation components")
+	vpc, ok := cloudformation["vpc"].(map[string]any)
+	require.True(t, ok, "aws/cloudformation component 'vpc' must exist")
+
+	// Command flows straight through (not merged, just carried).
+	assert.Equal(t, "custom-cfn-runner", vpc[cfg.CommandSectionName])
+
+	vars, ok := vpc[cfg.VarsSectionName].(map[string]any)
+	require.True(t, ok, "vars section must be a merged map")
+	assert.Equal(t, "us-east-2", vars["region"])
+
+	hooks, ok := vpc[cfg.HooksSectionName].(map[string]any)
+	require.True(t, ok, "hooks section must be a merged map")
+	assert.Equal(t, []any{"cfn-global-hook"}, hooks["before"])
+
+	settings, ok := vpc[cfg.SettingsSectionName].(map[string]any)
+	require.True(t, ok, "settings section must be a merged map")
+	assert.Equal(t, true, settings["some_setting"])
+
+	env, ok := vpc[cfg.EnvSectionName].(map[string]any)
+	require.True(t, ok, "env section must be a merged map")
+	assert.Equal(t, "1", env["CFN_GLOBAL_ENV"])
+
+	auth, ok := vpc[cfg.AuthSectionName].(map[string]any)
+	require.True(t, ok, "auth section must be a merged map")
+	assert.Equal(t, "cfn-global-role", auth["role"])
+
+	dependencies, ok := vpc[cfg.DependenciesSectionName].(map[string]any)
+	require.True(t, ok, "dependencies section must be a merged map")
+	assert.Equal(t, []any{"vpc"}, dependencies["depends_on"])
+}
+
+// TestProcessStackConfig_CloudFormationComponentsSectionNotAMap verifies that
+// a malformed `components."aws/cloudformation"` section (not a map) is caught
+// by the aws/cloudformation parallel-processing block itself, mirroring the
+// same guard already covered for terraform/helm/etc.
+func TestProcessStackConfig_CloudFormationComponentsSectionNotAMap(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: "not-a-map",
+		},
+	}
+
+	_, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+}
+
+// TestProcessStackConfig_CloudFormationComponentValueNotAMap verifies that a
+// single malformed component entry inside an otherwise-valid
+// components."aws/cloudformation" section propagates the
+// processComponentsInParallel error out of ProcessStackConfig, mirroring
+// TestProcessStackConfig_ComponentValueNotAMap for the terraform type.
+func TestProcessStackConfig_CloudFormationComponentValueNotAMap(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	config := map[string]any{
+		cfg.ComponentsSectionName: map[string]any{
+			cfg.CloudFormationComponentType: map[string]any{
+				"vpc": map[string]any{
+					cfg.TemplateSectionName: "template.yaml",
+				},
+				"bad-component": "not-a-map",
+			},
+		},
+	}
+
+	_, _, err := ProcessStackConfig(
+		atmosConfig,
+		"/test/stacks",
+		"/test/terraform",
+		"/test/helmfile",
+		"/test/packer",
+		"/test/ansible",
+		"test-stack.yaml",
+		config,
+		false,
+		false,
+		"",
+		map[string]map[string][]string{},
+		map[string]map[string]any{},
+		false,
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrInvalidComponentMapType)
 }

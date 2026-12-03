@@ -25,7 +25,7 @@ import (
 // Installer manages skill installation.
 type Installer struct {
 	downloader    DownloaderInterface
-	validator     *Validator
+	validator     SkillValidator
 	localRegistry *LocalRegistry
 	atmosVersion  string
 }
@@ -153,15 +153,16 @@ func (i *Installer) moveSkillToInstallPath(tempDir, installPath string, force bo
 // registerSkill registers a skill in the local registry.
 func (i *Installer) registerSkill(metadata *SkillMetadata, sourceInfo *SourceInfo, installPath string, force bool) error {
 	installedSkill := &InstalledSkill{
-		Name:        metadata.Name,
-		DisplayName: metadata.GetDisplayName(),
-		Source:      sourceInfo.FullPath,
-		Version:     metadata.GetVersion(),
-		InstalledAt: time.Now(),
-		UpdatedAt:   time.Now(),
-		Path:        installPath,
-		IsBuiltIn:   false,
-		Enabled:     true,
+		Name:            metadata.Name,
+		DisplayName:     metadata.GetDisplayName(),
+		Source:          sourceInfo.FullPath,
+		Version:         metadata.GetVersion(),
+		InstalledAt:     time.Now(),
+		UpdatedAt:       time.Now(),
+		Path:            installPath,
+		IsBuiltIn:       false,
+		Enabled:         true,
+		MinAtmosVersion: metadata.GetMinAtmosVersion(),
 	}
 
 	if force {
@@ -259,7 +260,19 @@ func (i *Installer) installBundledSkill(available *AvailableSkill, opts InstallO
 		return err
 	}
 
-	if err := i.registerBundledSkill(available, installName, installPath); err != nil {
+	// Validate the materialized files before registering, so a bundled skill that
+	// fails the same compatibility/structure checks as a Git-sourced one is never
+	// left half-installed and registered. Bundled skills are Atmos's own, already-
+	// reviewed content, but the Atmos-version compatibility gate still applies (e.g.
+	// a skill built for a newer Atmos release installed against an older binary).
+	if err := i.validator.Validate(installPath, metadata); err != nil {
+		if removeErr := os.RemoveAll(installPath); removeErr != nil {
+			log.Warnf("Failed to remove invalid installation at %s: %v", installPath, removeErr)
+		}
+		return fmt.Errorf("skill validation failed: %w", err)
+	}
+
+	if err := i.registerBundledSkill(available, installName, installPath, metadata); err != nil {
 		return err
 	}
 
@@ -305,24 +318,46 @@ const (
 	outcomeInstalled batchInstallOutcome = iota // Freshly installed; wasn't registered before.
 	outcomeUpdated                              // Was already registered; --force reinstalled it.
 	outcomeSkipped                              // Was already registered; --force not set.
-	outcomeFailed                               // Install attempt failed (see the logged warning).
+	outcomeRejected                             // Failed compatibility/structure validation; an expected, per-skill skip.
+	outcomeFailed                               // Install attempt failed unexpectedly (see the logged warning).
 )
 
+// batchOutcomeTally is the per-outcome-type count from a batch install loop,
+// returned as a single struct (rather than four separate results) to stay
+// within revive's function-result-limit. Failed is reported separately from
+// Installed/Updated/Skipped (each occurrence already logged its own warning)
+// so callers can still surface an overall batch error instead of reporting
+// success while a skill silently never got updated. Rejected is kept
+// distinct from Failed: a skill that fails compatibility/structure
+// validation is an expected, per-skill outcome (e.g. a multi-skill package
+// with one skill requiring a newer Atmos version) and must not fail the
+// whole batch, unlike a genuine install-time error.
+type batchOutcomeTally struct {
+	Installed int
+	Updated   int
+	Skipped   int
+	Rejected  int
+	Failed    int
+}
+
 // tallyBatchOutcomes counts each outcome type from a batch install loop.
-func tallyBatchOutcomes(outcomes []batchInstallOutcome) (installed, updated, skipped int) {
+func tallyBatchOutcomes(outcomes []batchInstallOutcome) batchOutcomeTally {
+	var tally batchOutcomeTally
 	for _, outcome := range outcomes {
 		switch outcome {
 		case outcomeInstalled:
-			installed++
+			tally.Installed++
 		case outcomeUpdated:
-			updated++
+			tally.Updated++
 		case outcomeSkipped:
-			skipped++
+			tally.Skipped++
+		case outcomeRejected:
+			tally.Rejected++
 		case outcomeFailed:
-			// Already logged a warning; not counted in any tally.
+			tally.Failed++
 		}
 	}
-	return installed, updated, skipped
+	return tally
 }
 
 // formatBatchInstallSummary renders the final tally for a batch install as
@@ -422,7 +457,8 @@ func (i *Installer) installOneBundledSkill(available *AvailableSkill, opts *Inst
 		return outcomeSkipped
 	}
 
-	if _, err := readBundledMetadata(available.Name); err != nil {
+	metadata, err := readBundledMetadata(available.Name)
+	if err != nil {
 		log.Warnf("Skipping %s: %v", available.Name, err)
 		return outcomeFailed
 	}
@@ -433,7 +469,18 @@ func (i *Installer) installOneBundledSkill(available *AvailableSkill, opts *Inst
 		return outcomeFailed
 	}
 
-	if err := i.registerBundledSkill(available, installName, installPath); err != nil {
+	// See the matching comment in installBundledSkill: validate before
+	// registering so a skill that fails compatibility checks isn't left
+	// half-installed and registered.
+	if err := i.validator.Validate(installPath, metadata); err != nil {
+		log.Warnf("Skipping %s: skill validation failed: %v", available.Name, err)
+		if removeErr := os.RemoveAll(installPath); removeErr != nil {
+			log.Warnf("Failed to remove invalid installation at %s: %v", installPath, removeErr)
+		}
+		return outcomeRejected
+	}
+
+	if err := i.registerBundledSkill(available, installName, installPath, metadata); err != nil {
 		log.Warnf("Failed to register %s: %v", available.Name, err)
 		return outcomeFailed
 	}
@@ -514,18 +561,21 @@ func (i *Installer) prepareInstallPath(installPath, installName string, force bo
 
 // registerBundledSkill records an installed bundled skill in the local registry.
 // The installName is the name under which the skill is registered (it may differ
-// from available.Name when the skill was installed with --as).
-func (i *Installer) registerBundledSkill(available *AvailableSkill, installName, installPath string) error {
+// from available.Name when the skill was installed with --as). The metadata parameter is the
+// parsed SKILL.md frontmatter (already validated by the caller), used here only to
+// record its compatibility.atmos constraint for `skill list --detailed`.
+func (i *Installer) registerBundledSkill(available *AvailableSkill, installName, installPath string, metadata *SkillMetadata) error {
 	installedSkill := &InstalledSkill{
-		Name:        installName,
-		DisplayName: available.DisplayName,
-		Source:      available.Source,
-		Version:     available.Version,
-		InstalledAt: time.Now(),
-		UpdatedAt:   time.Now(),
-		Path:        installPath,
-		IsBuiltIn:   false,
-		Enabled:     true,
+		Name:            installName,
+		DisplayName:     available.DisplayName,
+		Source:          available.Source,
+		Version:         available.Version,
+		InstalledAt:     time.Now(),
+		UpdatedAt:       time.Now(),
+		Path:            installPath,
+		IsBuiltIn:       false,
+		Enabled:         true,
+		MinAtmosVersion: metadata.GetMinAtmosVersion(),
 	}
 	if err := i.localRegistry.Add(installedSkill); err != nil {
 		return fmt.Errorf("failed to register skill: %w", err)
@@ -611,6 +661,15 @@ func (i *Installer) installOneSkillFromPackage(skill discoveredSkill, sourceInfo
 		return outcomeSkipped
 	}
 
+	// Validate before copying into the install path, so a skill in the package that
+	// fails compatibility/structure checks (e.g. requires a newer Atmos than this
+	// binary) is rejected instead of silently registered like the single-skill and
+	// bundled paths always did.
+	if err := i.validator.Validate(skill.dir, skill.metadata); err != nil {
+		log.Warnf("Skipping %s: skill validation failed: %v", skillName, err)
+		return outcomeRejected
+	}
+
 	if err := os.MkdirAll(installPath, dirPermissions); err != nil {
 		log.Warnf("Failed to create directory for %s: %v", skillName, err)
 		return outcomeFailed
@@ -622,15 +681,16 @@ func (i *Installer) installOneSkillFromPackage(skill discoveredSkill, sourceInfo
 	}
 
 	installedSkill := &InstalledSkill{
-		Name:        skillName,
-		DisplayName: skill.metadata.GetDisplayName(),
-		Source:      sourceInfo.FullPath,
-		Version:     skill.metadata.GetVersion(),
-		InstalledAt: time.Now(),
-		UpdatedAt:   time.Now(),
-		Path:        installPath,
-		IsBuiltIn:   false,
-		Enabled:     true,
+		Name:            skillName,
+		DisplayName:     skill.metadata.GetDisplayName(),
+		Source:          sourceInfo.FullPath,
+		Version:         skill.metadata.GetVersion(),
+		InstalledAt:     time.Now(),
+		UpdatedAt:       time.Now(),
+		Path:            installPath,
+		IsBuiltIn:       false,
+		Enabled:         true,
+		MinAtmosVersion: skill.metadata.GetMinAtmosVersion(),
 	}
 
 	if err := i.localRegistry.Add(installedSkill); err != nil {
@@ -736,11 +796,8 @@ func copyEntry(srcPath, dstPath string, isDir bool) error {
 
 // Uninstall removes an installed skill.
 //
-// The basePath and clients arguments drive best-effort cleanup of any
-// per-client copies distributed by a prior install (see distributeToClients);
-// pass a nil/empty clients slice to skip client cleanup. Scope is the
-// distribution scope ("project" or "user") the client copies were installed
-// under.
+// Legacy registries own canonical paths only. Distributed copies have no ownership
+// evidence and remain in place until explicitly reinstalled through reconciliation.
 func (i *Installer) Uninstall(name string, force bool, basePath string, clients []string, scopes []string) error {
 	defer perf.Track(nil, "marketplace.Installer.Uninstall")()
 
@@ -768,26 +825,10 @@ func (i *Installer) Uninstall(name string, force bool, basePath string, clients 
 		return err
 	}
 
-	// 5. Best-effort cleanup of any distributed client copies.
-	skipped := removeClientCopies(basePath, name, clients, scopes)
+	// Legacy client copies are unowned; never infer ownership from their names.
 
 	ui.Successf("Skill %q uninstalled successfully", skill.DisplayName)
-	reportSkippedSymlinks(skipped)
 	return nil
-}
-
-// reportSkippedSymlinks prints a single aggregate note for client-distributed
-// copies left in place because they're symbolic links (see
-// removeClientCopies), instead of one warning line per skill.
-func reportSkippedSymlinks(count int) {
-	if count == 0 {
-		return
-	}
-	noun := "copy"
-	if count > 1 {
-		noun = "copies"
-	}
-	ui.Infof("%d client-distributed %s left in place (symbolic link, use `--path` to manage a plain directory instead)", count, noun)
 }
 
 // UninstallAll removes every installed skill. It mirrors `atmos mcp
@@ -821,7 +862,6 @@ func (i *Installer) UninstallAll(force bool, basePath string, clients []string, 
 	}
 
 	removed := 0
-	skippedSymlinks := 0
 	for _, skill := range installed {
 		if err := os.RemoveAll(skill.Path); err != nil {
 			log.Warnf("Failed to remove skill directory for %s: %v", skill.Name, err)
@@ -831,12 +871,10 @@ func (i *Installer) UninstallAll(force bool, basePath string, clients []string, 
 			log.Warnf("Failed to remove %s from registry: %v", skill.Name, err)
 			continue
 		}
-		skippedSymlinks += removeClientCopies(basePath, skill.Name, clients, scopes)
 		removed++
 	}
 
 	ui.Successf("%d skills uninstalled successfully", removed)
-	reportSkippedSymlinks(skippedSymlinks)
 	return nil
 }
 
@@ -855,6 +893,12 @@ func (i *Installer) Get(name string) (*InstalledSkill, error) {
 // LoadInstalledSkills loads all installed community skills into the skill registry.
 func (i *Installer) LoadInstalledSkills(registry *skills.Registry) error {
 	defer perf.Track(nil, "marketplace.Installer.LoadInstalledSkills")()
+
+	if dir, err := GetSkillsDir(); err == nil {
+		if err = loadOwnedSkills(registry, dir); err != nil {
+			log.Warnf("Failed to load owned user skills: %v", err)
+		}
+	}
 
 	for _, installed := range i.localRegistry.List() {
 		if !installed.Enabled {
@@ -906,10 +950,15 @@ func readSkillPromptWithReferences(skillDir string, metadata *SkillMetadata) (st
 		return "", err
 	}
 
+	// Confine referenced files to the installed skill even if its metadata changes.
+	root, err := os.OpenRoot(skillDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
 	// Append reference files if any.
 	for _, ref := range metadata.References {
-		refPath := filepath.Join(skillDir, ref)
-		refContent, err := os.ReadFile(refPath)
+		refContent, err := root.ReadFile(ref)
 		if err != nil {
 			log.Warnf("Failed to read reference file %q: %v", ref, err)
 			continue
@@ -1059,22 +1108,24 @@ func (i *Installer) runBatchInstallWithSpinner(
 		progressMsg = "Distributing to: " + description
 	}
 
-	var skipped int
+	var tally batchOutcomeTally
 	err := spinner.ExecWithSpinnerDynamic(progressMsg, func() (string, error) {
-		var installed, updated int
-		installed, updated, skipped = tallyBatchOutcomes(installFn(clients))
+		tally = tallyBatchOutcomes(installFn(clients))
 
 		skillsDir, dirErr := ResolveSkillsDir(opts.Path)
 		if dirErr != nil {
 			skillsDir = opts.Path
 		}
-		return formatBatchInstallSummary(installed, updated, skillsDir, description), nil
+		return formatBatchInstallSummary(tally.Installed, tally.Updated, skillsDir, description), nil
 	})
 	if err != nil {
 		return err
 	}
-	if skipped > 0 {
-		ui.Infof("%d already installed (use `--force` to reinstall)", skipped)
+	if tally.Skipped > 0 {
+		ui.Infof("%d already installed (use `--force` to reinstall)", tally.Skipped)
+	}
+	if tally.Failed > 0 {
+		return fmt.Errorf("%w: %d skill(s) failed (see warnings above)", ErrSkillBatchOperationFailed, tally.Failed)
 	}
 	return nil
 }

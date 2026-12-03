@@ -105,7 +105,7 @@ func emulatorStackNames(atmosConfig *schema.AtmosConfiguration, component ...str
 }
 
 func stackNamesForCompletion(atmosConfig *schema.AtmosConfiguration) ([]string, error) {
-	stacksMap, _, err := e.FindStacksMap(atmosConfig, false)
+	stacksMap, _, _, err := e.FindStacksMap(atmosConfig, false)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func stackNameForCompletion(atmosConfig *schema.AtmosConfiguration, stackFileNam
 	if pattern := e.GetStackNamePattern(atmosConfig); pattern != "" {
 		vars, _ := stackMap[cfg.VarsSectionName].(map[string]any)
 		context := cfg.GetContextFromVars(vars)
-		name, err := cfg.GetContextPrefix(stackFileName, context, pattern, stackFileName)
+		name, err := cfg.GetContextPrefix(stackFileName, &context, pattern, stackFileName)
 		if err == nil && name != "" {
 			return name, true
 		}

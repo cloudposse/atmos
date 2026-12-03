@@ -40,6 +40,8 @@ type sectionScope struct {
 // Keep this in sync with the extraction whitelist in internal/exec/stack_processor_process_stacks.go
 // (top-level) and stack_processor_process_stacks_helpers_extraction.go (component-level).
 var manifestSections = map[string]sectionScope{
+	"region":                    {topLevel: true}, // CloudFormation region default.
+	"timeout":                   {topLevel: true}, // CloudFormation operation deadline.
 	"import":                    {topLevel: true},
 	"name":                      {topLevel: true},
 	"terraform":                 {topLevel: true},
@@ -48,6 +50,7 @@ var manifestSections = map[string]sectionScope{
 	"ansible":                   {topLevel: true},
 	"kubernetes":                {topLevel: true},
 	"helm":                      {topLevel: true},
+	"aws/cloudformation":        {topLevel: true},
 	"components":                {topLevel: true},
 	"overrides":                 {topLevel: true},
 	"workflows":                 {topLevel: true},
@@ -73,6 +76,10 @@ var manifestSections = map[string]sectionScope{
 	"provision":                 {component: true},
 	"source":                    {component: true},
 	"version":                   {topLevel: true},
+	"required_version":          {component: true},
+	"required_providers":        {component: true},
+	"retry":                     {component: true},
+	"flags":                     {component: true},
 }
 
 // nonManifestSections are `*SectionName` constants that are NOT authored stack-manifest sections
@@ -93,15 +100,31 @@ var nonManifestSections = map[string]struct{}{
 	"values_files":       {}, // Native Helm component sub-field (chart values file paths).
 	"repositories":       {}, // Native Helm component sub-field (chart repositories).
 	"plugins":            {}, // Helm/Helmfile component sub-field (Helm CLI plugins list).
+	"release":            {}, // Native Helm release policy.
+	"install":            {}, // Native Helm install policy.
+	"upgrade":            {}, // Native Helm upgrade policy.
+	"delete":             {}, // Native Helm delete policy.
+	"on_failure":         {}, // Native Helm operation failure policy.
+	"cleanup_on_failure": {}, // Native Helm upgrade cleanup policy.
+	"wait":               {}, // Native Helm wait policy.
+	"strategy":           {}, // Native Helm wait strategy.
+	"jobs":               {}, // Native Helm job wait policy.
+	"history":            {}, // Native Helm history policy.
+	"max":                {}, // Native Helm history maximum.
+	"chart_hooks":        {}, // Native Helm chart-hook policy.
+	"crds":               {}, // Native Helm CRD policy.
+	"server_side_apply":  {}, // Native Helm server-side apply method.
+	"force_conflicts":    {}, // Native Helm server-side apply force-conflicts opt-in.
+	"dependency_update":  {}, // Native Helm invocation summary field; not stack-authored.
+	"create_namespace":   {}, // Native Helm component sub-field (modeled in helm_component_manifest); not a standalone section.
+	"kube_version":       {}, // Native Helm component sub-field (modeled in helm_component_manifest); not a standalone section.
+	"api_versions":       {}, // Native Helm component sub-field (modeled in helm_component_manifest); not a standalone section.
 	"workspace":          {}, // Terraform workspace (derived/metadata).
-	"required_version":   {}, // Introspected from Terraform, not authored.
-	"required_providers": {}, // Introspected from Terraform, not authored.
 	"inheritance":        {}, // Describe output.
 	"integrations":       {}, // atmos.yaml / describe output.
 	"github":             {}, // Sub-field of integrations.
 	"process_env":        {}, // Describe output (resolved process env).
 	"cli_args":           {}, // Describe output.
-	"retry":              {}, // Workflow/source retry sub-field, not a manifest section.
 	"tf_cli_vars":        {}, // Derived Terraform CLI vars.
 	"env_tf_cli_args":    {}, // Derived Terraform CLI env.
 	"env_tf_cli_vars":    {}, // Derived Terraform CLI env.
@@ -113,6 +136,21 @@ var nonManifestSections = map[string]struct{}{
 	"abstract":           {}, // metadata sub-field, not a top-level section.
 	"container":          {}, // Component-type key; container components are authored under `components.container.<name>` and modeled via the components schema, not as a standalone top-level section.
 	"emulator":           {}, // Component-type key; emulator components are authored under `components.emulator.<name>` and modeled via the components schema, not as a standalone top-level section.
+
+	// aws/cloudformation component sub-fields (modeled in aws_cloudformation_component_manifest,
+	// not as standalone top-level/component-generic sections — same treatment as Helm's chart/
+	// values/values_files/repositories above).
+	"path":                   {}, // aws/cloudformation component sub-field (file-based template reference).
+	"stack_name":             {},
+	"parameters":             {},
+	"capabilities":           {},
+	"tags":                   {},
+	"stack_policy":           {},
+	"role_arn":               {},
+	"notification_arns":      {},
+	"disable_rollback":       {},
+	"termination_protection": {},
+	"timeout_in_minutes":     {},
 }
 
 // knownSchemaGaps tracks sections that SHOULD be in the manifest schema but currently are not.
@@ -122,13 +160,9 @@ var nonManifestSections = map[string]struct{}{
 //
 // TODO(schema-reconciliation): close these gaps and delete the entries.
 //   - top-level `ansible` and global `auth` are not yet modeled (only component-level auth is).
-//   - native Helm is not yet modeled: top-level `helm` (default config for helm components, peer
-//     of `helmfile`/`kubernetes`) and the `helm_component_manifest` definition are missing.
-//     Tracked until the native-Helm manifest schema lands.
 var knownSchemaGaps = map[string]struct{}{
 	"topLevel:ansible": {},
 	"topLevel:auth":    {},
-	"topLevel:helm":    {},
 }
 
 // componentManifestDefs are the per-component-type manifest definitions whose `properties` model
@@ -136,6 +170,7 @@ var knownSchemaGaps = map[string]struct{}{
 var componentManifestDefs = []string{
 	"terraform_component_manifest",
 	"helmfile_component_manifest",
+	"helm_component_manifest",
 	"packer_component_manifest",
 }
 
