@@ -244,6 +244,10 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         # Output: VPC_ID=vpc-123, SUBNET_ID=subnet-456
         ```
 
+        If two outputs differ only in case (for example `port` and `PORT`), they would both become `PORT` and one value
+        would be lost, so the command fails with an error that names both outputs and writes nothing. Rename one of the
+        outputs, or run without `--uppercase`.
+
         Environment variable: `ATMOS_TERRAFORM_OUTPUT_UPPERCASE`
     </dd>
 
@@ -267,6 +271,13 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
 
         # Output: CONFIG_HOST=localhost, CONFIG_PORT=3000
         ```
+
+        A flattened name can match another output: `db = { host = "a" }` and an output named `db_host` both become
+        `db_host`, and `hosts = ["a"]` and `hosts_0` both become `hosts_0`. Instead of keeping one of the values, the
+        command fails with an error that names both outputs (for example `"db.host" and "db_host" both become
+        "db_host"`) and writes nothing, so a partial `--output-file` or `$GITHUB_OUTPUT` is never produced. The same
+        applies when `--uppercase` makes two flattened names equal. Rename one of the outputs, or run without
+        `--flatten`.
 
         Environment variable: `ATMOS_TERRAFORM_OUTPUT_FLATTEN`
     </dd>
