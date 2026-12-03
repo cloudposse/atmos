@@ -1,6 +1,7 @@
 package planfile
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/edition"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -23,6 +25,10 @@ const (
 
 	// LocalStoreType is the artifact store type for the local filesystem.
 	LocalStoreType = "local/dir"
+
+	// PriorityUnknownStoresBehavior is the edition journal key for rejecting
+	// `planfiles.priority` entries that name no defined store or store type.
+	PriorityUnknownStoresBehavior = "components.terraform.planfiles.priority_unknown_stores"
 
 	// DefaultLocalPath is the directory used by the built-in local fallback store.
 	DefaultLocalPath = ".atmos/planfiles"
@@ -140,7 +146,12 @@ func ResolveStoreCandidates(atmosConfig *schema.AtmosConfiguration, storeName st
 		return withAtmosConfig([]StoreCandidate{candidate}, atmosConfig), nil
 	}
 
-	configured, err := configuredCandidates(&planfilesConfig)
+	editionPin := ""
+	if atmosConfig != nil {
+		editionPin = atmosConfig.Edition
+	}
+
+	configured, err := configuredCandidates(&planfilesConfig, editionPin)
 	if err != nil {
 		return nil, err
 	}
@@ -157,14 +168,14 @@ func ResolveStoreCandidates(atmosConfig *schema.AtmosConfiguration, storeName st
 
 // configuredCandidates resolves the candidates selected by configuration.
 // Returns an empty slice when configuration does not select any store.
-func configuredCandidates(planfilesConfig *schema.PlanfilesConfig) ([]StoreCandidate, error) {
+func configuredCandidates(planfilesConfig *schema.PlanfilesConfig, editionPin string) ([]StoreCandidate, error) {
 	// `default` names a single store, so it takes precedence over the priority list.
 	if planfilesConfig.Default != "" {
 		return defaultCandidate(planfilesConfig)
 	}
 
 	if len(planfilesConfig.Priority) > 0 {
-		return priorityCandidates(planfilesConfig)
+		return priorityCandidates(planfilesConfig, editionPin)
 	}
 
 	return soleStoreCandidate(planfilesConfig)
@@ -187,19 +198,53 @@ func defaultCandidate(planfilesConfig *schema.PlanfilesConfig) ([]StoreCandidate
 }
 
 // priorityCandidates resolves every entry of `planfiles.priority`, in order.
-func priorityCandidates(planfilesConfig *schema.PlanfilesConfig) ([]StoreCandidate, error) {
+//
+// An entry that names neither a defined store nor a store type is a configuration
+// error. Projects pinned to an edition before PriorityUnknownStoresBehavior keep the
+// earlier behavior, where such an entry is skipped (now with a warning); if every
+// entry is skipped, selection still fails rather than falling back to environment
+// detection.
+func priorityCandidates(planfilesConfig *schema.PlanfilesConfig, editionPin string) ([]StoreCandidate, error) {
 	candidates := make([]StoreCandidate, 0, len(planfilesConfig.Priority))
 
 	for i, name := range planfilesConfig.Priority {
 		setting := fmt.Sprintf("components.terraform.planfiles.priority[%d]", i)
 		candidate, err := candidateFromName(name, planfilesConfig, StoreSourcePriority, setting)
-		if err != nil {
+		if err == nil {
+			candidates = append(candidates, candidate)
+			continue
+		}
+		skip, skipErr := skipUnknownPriorityEntry(err, editionPin)
+		if skipErr != nil {
+			return nil, skipErr
+		}
+		if !skip {
 			return nil, err
 		}
-		candidates = append(candidates, candidate)
+		log.Warn("Skipping unknown planfile store in planfiles.priority (edition pin keeps the earlier behavior)",
+			"store", name, "edition", editionPin, "error", err)
+	}
+
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("%w: no entry in components.terraform.planfiles.priority names a defined store or store type (%s)",
+			errUtils.ErrPlanfileStoreNotFound, strings.Join(planfilesConfig.Priority, ", "))
 	}
 
 	return candidates, nil
+}
+
+// skipUnknownPriorityEntry reports whether a priority entry that failed to resolve
+// should be skipped rather than fail selection. Only unknown names are eligible, and
+// only for projects pinned to an edition before PriorityUnknownStoresBehavior.
+func skipUnknownPriorityEntry(resolveErr error, editionPin string) (bool, error) {
+	if !errors.Is(resolveErr, errUtils.ErrPlanfileStoreNotFound) {
+		return false, nil
+	}
+	strict, err := edition.BehaviorChanged(editionPin, PriorityUnknownStoresBehavior)
+	if err != nil {
+		return false, err
+	}
+	return !strict, nil
 }
 
 // soleStoreCandidate resolves the lone entry of `planfiles.stores` when neither

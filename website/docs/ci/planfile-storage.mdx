@@ -61,14 +61,14 @@ Configuration decides where planfiles go. Atmos resolves candidates in this orde
 `priority` candidates, Atmos uses the first store that initializes successfully:
 
 <dl>
-  <dt>1. `--store` on the command line</dt>
-  <dd>Overrides configuration for that one `atmos terraform planfile` invocation. Accepts a store name or a store type (e.g. `aws/s3`).</dd>
+  <dt>1. `--store` or `ATMOS_PLANFILE_STORE`</dt>
+  <dd>Overrides configuration for `atmos terraform planfile` commands. Accepts a store name or a store type (e.g. `aws/s3`). The flag applies to one invocation; the environment variable applies to every planfile command that sees it, and the flag wins when both are set. Neither affects the `--ci` hooks.</dd>
 
   <dt>2. `planfiles.default`</dt>
   <dd>Names a single store, so it takes precedence over `priority` when both are set.</dd>
 
   <dt>3. `planfiles.priority`</dt>
-  <dd>Tried in the listed order. Atmos uses the first store that can be initialized in the current environment and skips ones that cannot — GitHub Artifacts without a token, S3 without credentials — so a single configuration works on a runner and on a laptop. GitHub Artifacts needs a token; CI plan uploads additionally need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`, while downloads from completed runs can use the API token alone. S3 needs the AWS credential chain or the store's Atmos `identity`. These checks do not verify remote bucket permissions.</dd>
+  <dd>Tried in the listed order. Atmos uses the first store that can be initialized in the current environment and skips ones that cannot — GitHub Artifacts without a token, S3 without credentials — so a single configuration works on a runner and on a laptop. GitHub Artifacts needs a token; CI plan uploads additionally need `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`, while downloads from completed runs can use the API token alone. S3 needs the AWS credential chain or the store's Atmos `identity`. These checks do not verify remote bucket permissions. The `--ci` hooks and the `atmos terraform planfile` commands apply the same checks, so both select the same store in the same environment.</dd>
 
   <dt>4. A single entry in `planfiles.stores`</dt>
   <dd>When exactly one store is defined and neither `default` nor `priority` selects one, that store is used.</dd>
@@ -88,7 +88,9 @@ Two consequences worth knowing:
   quietly upload to GitHub Artifacts instead of the S3 bucket you configured.
 - **Unresolvable names fail loudly.** An entry in `priority` (or in `default`) that is neither a key
   of `planfiles.stores` nor a store type is a configuration error listing the stores you did define,
-  so `priority: [s3]` without a matching `stores.s3` is caught instead of ignored.
+  so `priority: [s3]` without a matching `stores.s3` is caught instead of ignored. Projects pinned to an [edition](/cli/configuration/edition)
+  before `2026-12-02` keep the earlier behavior: an unknown `priority` entry is skipped with a
+  warning, and selection still fails if no entry names a defined store.
 
 Within a single command the selected store handles both upload and download, so a failure *while*
 uploading or downloading never switches stores.

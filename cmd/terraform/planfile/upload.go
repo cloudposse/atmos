@@ -124,7 +124,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create planfile store.
-	store, err := createStore(&atmosConfig, opts.Store)
+	store, err := createUploadStore(&atmosConfig, opts.Store)
 	if err != nil {
 		return err
 	}

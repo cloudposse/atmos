@@ -87,29 +87,6 @@ func seededPlanfileStores(t *testing.T) map[string]schema.PlanfileStoreSpec {
 	return stores
 }
 
-func TestPlanfileCredentialAvailability(t *testing.T) {
-	t.Run("GitHub token", func(t *testing.T) {
-		t.Setenv("ATMOS_CI_GITHUB_TOKEN", "fixture-token")
-		checker := planfileEnvironmentChecker{options: artifact.StoreOptions{Type: "github/artifacts"}}
-		assert.True(t, checker.IsAvailable(t.Context()))
-	})
-	t.Run("AWS default credential chain", func(t *testing.T) {
-		t.Setenv("AWS_ACCESS_KEY_ID", "fixture-access-key")
-		t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret-key")
-		t.Setenv("AWS_PROFILE", "")
-		t.Setenv("AWS_DEFAULT_PROFILE", "")
-		t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
-		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
-		checker := planfileEnvironmentChecker{options: artifact.StoreOptions{Type: "aws/s3"}}
-		assert.True(t, checker.IsAvailable(t.Context()))
-	})
-	t.Run("Atmos identity does not require ambient AWS credentials", func(t *testing.T) {
-		t.Setenv("AWS_PROFILE", "not-an-ambient-profile")
-		checker := planfileEnvironmentChecker{options: artifact.StoreOptions{Type: "aws/s3", Identity: "deployment"}}
-		assert.True(t, checker.IsAvailable(t.Context()))
-	})
-}
-
 // TestCreatePlanfileStore_PriorityIdentity preserves per-store authentication during priority selection.
 func TestCreatePlanfileStore_PriorityIdentity(t *testing.T) {
 	for _, tc := range []struct {

@@ -1,7 +1,6 @@
 package ci
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -225,24 +224,13 @@ func validateConfiguredStoreIdentities(atmosConfig *schema.AtmosConfiguration) e
 
 // prepareCandidateStore attaches the identity a candidate authenticates with and,
 // for `priority` entries, checks that its credentials are available in this
-// environment. An unavailable priority entry is skipped for the next one. A store
-// named by `default` (or the only configured store) bypasses the check, so a
-// missing credential surfaces as an error instead of a silent switch.
+// environment (see adapter.CheckPriorityAvailability, shared with the CLI).
 func prepareCandidateStore(source planfile.StoreSource, artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo, requireUpload bool) error {
 	// The candidate carries its store-level identity, if one is configured;
 	// otherwise the component's identity is used.
 	attachStoreIdentity(artOpts, info, artOpts.Identity)
 
-	if source != planfile.StoreSourcePriority {
-		return nil
-	}
-
-	checker := planfileEnvironmentChecker{options: *artOpts, requireUpload: requireUpload}
-	if !checker.IsAvailable(context.Background()) {
-		return fmt.Errorf("%w: credentials for %s are not available in this environment",
-			errUtils.ErrPlanfileStoreUnavailable, artOpts.Type)
-	}
-	return nil
+	return adapter.CheckPriorityAvailability(source, artOpts, requireUpload)
 }
 
 // defaultResolverFactory builds the resolver that bridges Atmos auth into

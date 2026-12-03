@@ -115,7 +115,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	// Create the store, keeping the resolved candidate so the columns below
 	// describe the store that is actually in use.
-	store, selected, err := resolveStore(&atmosConfig, opts.Store)
+	store, selected, err := resolveStore(&atmosConfig, opts.Store, false)
 	if err != nil {
 		return err
 	}

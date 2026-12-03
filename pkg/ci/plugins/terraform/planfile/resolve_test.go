@@ -116,6 +116,63 @@ func TestResolveStoreCandidates_Priority(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "components.terraform.planfiles.priority[1]")
 	})
+
+	// pinned builds a configuration pinned to an edition.
+	pinned := func(pin string, priority []string) *schema.AtmosConfiguration {
+		cfg := configWithStores("", priority, stores)
+		cfg.Edition = pin
+		return cfg
+	}
+
+	t.Run("earlier edition skips unknown priority entries", func(t *testing.T) {
+		clearStoreEnv(t)
+		t.Setenv("GITHUB_ACTIONS", "true")
+
+		candidates, err := ResolveStoreCandidates(pinned("2026-11-10", []string{"typo", "local"}), "")
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		assert.Equal(t, "local", candidates[0].Name)
+		assert.Equal(t, StoreSourcePriority, candidates[0].Source)
+	})
+
+	t.Run("earlier edition with only unknown entries still fails", func(t *testing.T) {
+		// Skipping every entry must not fall back to environment detection.
+		clearStoreEnv(t)
+		t.Setenv("GITHUB_ACTIONS", "true")
+
+		candidates, err := ResolveStoreCandidates(pinned("2026-11-10", []string{"typo", "missing"}), "")
+		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreNotFound)
+		assert.Nil(t, candidates)
+		assert.Contains(t, err.Error(), "typo, missing")
+	})
+
+	t.Run("earlier edition still rejects a store without a type", func(t *testing.T) {
+		// Only unknown names are skipped; a defined store that is invalid still errors.
+		clearStoreEnv(t)
+
+		cfg := configWithStores("", []string{"plans", "local"}, map[string]schema.PlanfileStoreSpec{
+			"plans": {Options: map[string]any{"bucket": "b"}},
+			"local": {Type: LocalStoreType},
+		})
+		cfg.Edition = "2026-11-10"
+		_, err := ResolveStoreCandidates(cfg, "")
+		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreInvalidArgs)
+	})
+
+	t.Run("edition on or after the change rejects unknown entries", func(t *testing.T) {
+		clearStoreEnv(t)
+
+		_, err := ResolveStoreCandidates(pinned("2026-12-02", []string{"typo", "local"}), "")
+		require.ErrorIs(t, err, errUtils.ErrPlanfileStoreNotFound)
+	})
+
+	t.Run("malformed edition pin is reported", func(t *testing.T) {
+		clearStoreEnv(t)
+
+		_, err := ResolveStoreCandidates(pinned("not-a-date", []string{"typo", "local"}), "")
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errUtils.ErrPlanfileStoreNotFound)
+	})
 }
 
 func TestResolveStoreCandidates_Default(t *testing.T) {

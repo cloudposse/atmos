@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci/artifact"
@@ -16,26 +17,23 @@ import (
 // current environment (e.g. GitHub Artifacts without a runtime token).
 var errStoreUnavailable = errors.New("backend unavailable")
 
-// stubBackend is a minimal artifact.Store used to observe which candidate won.
-type stubBackend struct {
-	artifact.Store
-	name string
-}
-
-func (s *stubBackend) Name() string { return s.name }
-
 // stubBackends installs a backend factory that succeeds only for the listed types
 // and records the options each attempt was made with.
 func stubBackends(t *testing.T, available ...string) *[]planfile.StoreOptions {
 	t.Helper()
 
+	ctrl := gomock.NewController(t)
 	attempts := &[]planfile.StoreOptions{}
 	original := newBackend
 	newBackend = func(opts artifact.StoreOptions) (artifact.Store, error) {
 		*attempts = append(*attempts, opts)
 		for _, storeType := range available {
 			if opts.Type == storeType {
-				return &stubBackend{name: opts.Type}, nil
+				// The generated mock reports the store type as its name so tests can
+				// observe which candidate won.
+				backend := artifact.NewMockStore(ctrl)
+				backend.EXPECT().Name().Return(opts.Type).AnyTimes()
+				return backend, nil
 			}
 		}
 		return nil, errStoreUnavailable

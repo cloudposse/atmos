@@ -4,9 +4,6 @@ tests:
   - name: "atmos terraform planfile list"
     enabled: true
     snapshot: false
-    # --store pins the local backend explicitly. The fixture already defaults to
-    # local, so this keeps the list command independent of the store config and
-    # never reaches a cloud backend that needs credentials this test lacks.
     description: "Verify 'atmos terraform planfile list' command exists and returns exit code 0."
     workdir: "fixtures/scenarios/native-ci"
     command: "atmos"
@@ -14,8 +11,6 @@ tests:
       - "terraform"
       - "planfile"
       - "list"
-      - "--store"
-      - "local"
     expect:
       exit_code: 0
 
