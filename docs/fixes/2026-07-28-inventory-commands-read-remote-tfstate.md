@@ -25,9 +25,9 @@ The issue names two command families. Only one still fails on `main`:
 
 ```console
 $ atmos describe stacks
- Error: failed to read Terraform state for component `global` in stack `dev`
-   in YAML function: `!terraform.state global data_bucket_name`
-   operation error S3: GetObject, ... StatusCode: 403, api error AccessDenied
+Error: failed to read Terraform state for component `global` in stack `dev`
+  in YAML function: `!terraform.state global data_bucket_name`
+  operation error S3: GetObject, ... StatusCode: 403, api error AccessDenied
 ```
 
 ## Root Cause
