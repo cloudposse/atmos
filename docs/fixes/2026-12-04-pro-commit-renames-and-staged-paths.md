@@ -1,4 +1,4 @@
-# Fix: `atmos pro commit` never turns a skipped, Git-paired rename into a bare deletion, and commits what is staged
+# Fix: `atmos pro commit` never turns a skipped move into a bare deletion, and commits what is staged
 
 **Date:** 2026-12-04
 
@@ -11,8 +11,9 @@ of the old path was still sent. The file disappeared from the branch with only a
 The command now pairs staged renames:
 - **Confident rename:** when its new path is skipped, the old file is kept and a warning says the rename was not
   committed.
-- **Weak pairing** (a moved file that was heavily edited, or an unrelated deletion that shares some content with a
-  skipped file): the command fails before submitting anything and names both paths.
+- **Anything else:** a skipped file next to a deletion that Git does not confidently pair with it (only partly similar,
+  or not similar at all) may be a moved and edited file or an unrelated deletion. The command fails before submitting
+  anything and lists the paths, with a hint for each case.
 
 File contents and types now come from the Git index instead of the working tree. This fixes the related problems
 listed on the issue, and others found in review:
@@ -58,7 +59,12 @@ The other problems came from reading the working tree instead of what was staged
       `Not committing the rename of OLD to NEW: NEW is skipped, so OLD is kept`.
     - **Weak (1% to 49%):** returns the new `ErrAmbiguousSkippedRename` (`errors/errors_configuration.go`) listing
       `OLD -> NEW (N% similar)`, with an explanation and hints, and nothing is submitted.
-    - **No pairing:** the deletion is unrelated and is committed as before.
+    - **No pairing:** if any staged file is skipped without a confident rename and there is a deletion that no rename
+      explains, the same error lists `skipped: NEW; deleted: OLD`. A move whose content was completely rewritten
+      cannot be paired by Git and would otherwise commit a bare deletion. Deletions are committed as usual when no
+      skipped file is left unexplained.
+    - The hints say to unstage both paths for a move (unstaging only the new path would leave the deletion staged),
+      and only the skipped file for an unrelated deletion.
   - `countRenamePairs` counts confident renames, so each counts once toward the limit.
 - New `pkg/pro/commit_staged.go`: `collectStagedContents` reads the index.
   - `git ls-files --stage -z --full-name` with literal, root-anchored pathspecs gives each entry's mode and blob.
@@ -89,8 +95,13 @@ The other problems came from reading the working tree instead of what was staged
     deletion plus a skipped file sharing some content. Both fail with `ErrAmbiguousSkippedRename` naming the paths, and
     submit nothing. With git's default threshold, the first case committed a bare deletion.
   - `TestBuildChanges_WeakPairingWithCommittedFileSendsBothSides`.
-  - `TestBuildChanges_SkippedRenameKeepsOtherChanges`, `TestBuildChanges_CommittableRenameSendsBothSides` and
-    `TestBuildChanges_UnrelatedSkippedAdditionKeepsDeletion`, in which an unrelated deletion is still committed.
+  - `TestBuildChanges_UnpairedDeletionWithSkippedFileFails`:
+    - a move into `.github/` whose content was completely rewritten (git reports no rename) now fails instead of
+      committing a bare deletion;
+    - an unrelated deletion next to a skipped file fails, and is committed after the skipped file alone is unstaged;
+    - a skipped file with no deletion is still skipped with a warning.
+  - `TestBuildChanges_SkippedRenameKeepsOtherChanges` (an unrelated deletion is still committed next to a confident
+    skipped rename) and `TestBuildChanges_CommittableRenameSendsBothSides`.
   - `TestParseRenames` (scores, spaces, other statuses, unparsable scores, truncated output) and
     `TestDetectStagedRenames_GitError`.
 - `pkg/pro/commit_staged_test.go`:
@@ -128,7 +139,7 @@ changed files can therefore carry more than 200 entries. The Atmos Pro API repor
 lower limit, and no files are lost.
 
 A file rewritten so completely that it shares no content with its old version can't be paired by Git. If its new
-path is committable, it is committed as a deletion plus a new file. If its new path is skipped (over 2 MiB, or under
-`.github/`), only the deletion of the old path is committed, exactly as for an unrelated deletion: the two cases are
-indistinguishable in the index, and withholding every deletion whenever an addition is skipped would drop unrelated
-deletions. The `atmos pro commit` docs state this limit.
+path is committable, it is committed as a deletion plus a new file. If its new path is skipped, the command fails
+instead, because the index cannot tell it from an unrelated deletion. An unrelated deletion next to a skipped file
+therefore needs one extra step: unstage the skipped file. This was a deliberate choice: never losing a file is
+preferred over committing a deletion that might belong to a move.

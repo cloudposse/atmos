@@ -48,15 +48,17 @@ Some staged files are not sent, each with a warning: files larger than 2 MiB; pa
 or are under `.github/` (to prevent workflow injection); and entries that are not regular files, such as symlinks and
 submodules, which the commit API cannot write. The rest of the staged changes are still committed.
 
-A skipped file never turns a rename that Git can pair into a bare deletion:
+A skipped file never turns a move into a bare deletion:
 
 - If the new path of a staged rename or move is skipped, the rename is not committed and the original file is kept.
-- If a staged deletion shares only part of its content with a skipped file (for example, a file that was moved under
-  `.github/` and heavily edited), Atmos cannot tell a move from an unrelated deletion. The command fails without
-  submitting anything and lists both paths. Keep the file at its old path, move it to a path that can be committed, or
-  unstage the skipped file.
-- A file rewritten so completely that it shares no content with its old version cannot be paired. If its new path is
-  skipped, only the deletion of the old path is committed, as with any unrelated deletion.
+- If a skipped file sits next to a staged deletion that Git does not confidently pair with it, Atmos cannot tell a
+  moved and edited file from an unrelated deletion. This includes a deletion that shares only part of its content
+  with the skipped file, and one that shares none at all (a move whose content was completely rewritten). The command
+  fails without submitting anything and lists the paths.
+  - If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or
+    move it to a path that can be committed. Unstaging only the new path would leave the deletion staged.
+  - If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command
+    again.
 
 A rename that Git detects with its default similarity (50% or more) counts as one changed file toward the limit of
 200. A weaker pairing counts as a deletion and an addition.

@@ -149,22 +149,67 @@ func TestBuildChanges_CommittableRenameSendsBothSides(t *testing.T) {
 	})
 }
 
-// TestBuildChanges_UnrelatedSkippedAdditionKeepsDeletion verifies that a skipped addition that is not the new path of
-// a rename does not affect an unrelated deletion: the deletion is still sent, as before.
-func TestBuildChanges_UnrelatedSkippedAdditionKeepsDeletion(t *testing.T) {
+// TestBuildChanges_UnpairedDeletionWithSkippedFileFails covers a skipped file next to a deletion that git cannot pair
+// with anything: a move whose content was completely rewritten, or an unrelated deletion. They cannot be told apart,
+// so the command fails before submitting (it no longer guesses that the deletion is unrelated). Unstaging only the
+// skipped file then commits the deletion, and a deletion with no skipped file next to it is committed as usual.
+func TestBuildChanges_UnpairedDeletionWithSkippedFileFails(t *testing.T) {
 	initTestIO(t)
 
-	withTempGitRepo(t, func(dir string) {
-		commitInitial(t, dir, map[string]string{"obsolete.tf": "old\n"})
-		runGit(t, dir, "rm", "obsolete.tf")
-		writeFile(t, dir, "new-big.bin", overLimitContent)
-		runGit(t, dir, "add", "new-big.bin")
+	t.Run("move into .github/ with the content completely rewritten", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			commitInitial(t, dir, map[string]string{"ci.yml": "alpha\nbeta\ngamma\n"})
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
+			runGit(t, dir, "mv", "ci.yml", ".github/workflows/ci.yml")
+			writeFile(t, dir, filepath.Join(".github", "workflows", "ci.yml"), "one\ntwo\nthree\nfour\n")
+			runGit(t, dir, "add", "-A")
 
-		changes, err := buildChanges()
-		require.NoError(t, err)
-		require.NotNil(t, changes)
-		assert.Empty(t, changes.Additions)
-		assert.Equal(t, []string{"obsolete.tf"}, deletionPaths(changes))
+			renames, err := detectStagedRenames()
+			require.NoError(t, err)
+			require.Empty(t, renames, "precondition: git cannot pair a completely rewritten move")
+
+			changes, err := buildChanges()
+			require.ErrorIs(t, err, errUtils.ErrAmbiguousSkippedRename)
+			assert.Contains(t, err.Error(), "skipped: .github/workflows/ci.yml; deleted: ci.yml")
+			assert.Nil(t, changes, "nothing is submitted")
+		})
+	})
+
+	t.Run("unrelated deletion next to a skipped file, then unstaging the skipped file", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			commitInitial(t, dir, map[string]string{"obsolete.tf": "old\n"})
+			runGit(t, dir, "rm", "obsolete.tf")
+			writeFile(t, dir, "new-big.bin", overLimitContent)
+			runGit(t, dir, "add", "new-big.bin")
+
+			changes, err := buildChanges()
+			require.ErrorIs(t, err, errUtils.ErrAmbiguousSkippedRename)
+			assert.Contains(t, err.Error(), "skipped: new-big.bin; deleted: obsolete.tf")
+			assert.Nil(t, changes)
+
+			// As the hint says: when the deletion is unrelated, unstage only the skipped file.
+			runGit(t, dir, "restore", "--staged", "new-big.bin")
+
+			changes, err = buildChanges()
+			require.NoError(t, err)
+			require.NotNil(t, changes)
+			assert.Empty(t, changes.Additions)
+			assert.Equal(t, []string{"obsolete.tf"}, deletionPaths(changes))
+		})
+	})
+
+	t.Run("a skipped file without any deletion is skipped with a warning as before", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			commitInitial(t, dir, map[string]string{"main.tf": "resource {}\n"})
+			writeFile(t, dir, "new-big.bin", overLimitContent)
+			writeFile(t, dir, "main.tf", "resource { changed = true }\n")
+			runGit(t, dir, "add", "-A")
+
+			changes, err := buildChanges()
+			require.NoError(t, err)
+			require.NotNil(t, changes)
+			assert.Equal(t, []string{"main.tf"}, additionPaths(changes))
+		})
 	})
 }
 

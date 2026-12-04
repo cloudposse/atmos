@@ -87,56 +87,99 @@ func countRenamePairs(additions, deletions []string, renames map[string]stagedRe
 	return count
 }
 
-// resolveSkippedRenames handles renames whose new path was staged but is not committed (skipped by the path rules or
-// the size limit), so that a rename never turns into a bare deletion of the old path:
-//   - a confident rename keeps its old file: the old path is removed from deletions, with a warning;
-//   - a weak pairing (a moved file that was heavily edited, or an unrelated deletion that shares some content with
-//     the skipped file) is ambiguous, so the command fails before submitting anything and names both paths.
+// resolveSkippedRenames makes sure a staged file that is skipped (over 2 MiB, not allowed by the path rules, or not a
+// regular file) never leaves a deletion that may belong to it in the commit:
+//   - a confident rename (git's default similarity) keeps its old file: the old path is removed from deletions, with a
+//     warning;
+//   - any other skipped file next to a deletion is ambiguous. A weak pairing may be a heavily edited move, and a
+//     deletion git cannot pair at all may be a move whose content was completely rewritten, or an unrelated deletion.
+//     They cannot be told apart, so the command fails before submitting anything and lists the paths.
 //
-// Deletions without any pairing are unrelated to the skipped files and stay in the commit.
+// Deletions are committed as usual when no skipped file is left unexplained.
 func resolveSkippedRenames(staged []string, committed []dtos.CommitFileAddition, renames map[string]stagedRename, deletions []string) ([]string, error) {
-	if len(renames) == 0 {
-		return deletions, nil
+	skipped := classifySkipped(staged, committed, renames)
+
+	remaining := make([]string, 0, len(deletions))
+	for _, p := range deletions {
+		if !skipped.keep[p] {
+			remaining = append(remaining, p)
+		}
 	}
+	unpaired := unpairedDeletions(remaining, renames)
+	if len(skipped.weak) > 0 || (len(skipped.unexplained) > 0 && len(unpaired) > 0) {
+		return nil, ambiguousSkippedRenameError(skipped.weak, skipped.unexplained, unpaired)
+	}
+	return remaining, nil
+}
+
+// skippedFiles classifies the staged files that are not committed.
+type skippedFiles struct {
+	// keep holds the old paths of confident renames whose new path is skipped.
+	keep map[string]bool
+	// weak lists weak pairings as `OLD -> NEW (N% similar)`.
+	weak []string
+	// unexplained lists skipped files that are not the new path of any detected rename.
+	unexplained []string
+}
+
+// classifySkipped sorts the staged files that are not committed by how they pair with deletions, and warns for each
+// confident rename that is not committed.
+func classifySkipped(staged []string, committed []dtos.CommitFileAddition, renames map[string]stagedRename) skippedFiles {
 	committedPaths := make(map[string]bool, len(committed))
 	for _, a := range committed {
 		committedPaths[a.Path] = true
 	}
-
-	keep := make(map[string]bool)
-	var ambiguous []string
+	result := skippedFiles{keep: make(map[string]bool)}
 	for _, newPath := range staged {
+		if committedPaths[newPath] {
+			continue
+		}
 		r, isRename := renames[newPath]
-		if !isRename || committedPaths[newPath] {
-			continue
+		switch {
+		case isRename && r.confident():
+			result.keep[r.oldPath] = true
+			ui.Warning(fmt.Sprintf("Not committing the rename of %s to %s: %s is skipped, so %s is kept", r.oldPath, newPath, newPath, r.oldPath))
+		case isRename:
+			result.weak = append(result.weak, fmt.Sprintf("%s -> %s (%d%% similar)", r.oldPath, newPath, r.score))
+		default:
+			result.unexplained = append(result.unexplained, newPath)
 		}
-		if !r.confident() {
-			ambiguous = append(ambiguous, fmt.Sprintf("%s -> %s (%d%% similar)", r.oldPath, newPath, r.score))
-			continue
-		}
-		keep[r.oldPath] = true
-		ui.Warning(fmt.Sprintf("Not committing the rename of %s to %s: %s is skipped, so %s is kept", r.oldPath, newPath, newPath, r.oldPath))
 	}
-	if len(ambiguous) > 0 {
-		return nil, ambiguousSkippedRenameError(ambiguous)
-	}
+	return result
+}
 
-	result := make([]string, 0, len(deletions))
+// unpairedDeletions returns the deletions that are not the old path of any detected rename.
+func unpairedDeletions(deletions []string, renames map[string]stagedRename) []string {
+	paired := make(map[string]bool, len(renames))
+	for _, r := range renames {
+		paired[r.oldPath] = true
+	}
+	var result []string
 	for _, p := range deletions {
-		if !keep[p] {
+		if !paired[p] {
 			result = append(result, p)
 		}
 	}
-	return result, nil
+	return result
 }
 
-// ambiguousSkippedRenameError explains that deletions may belong to skipped renames, listing each pair.
-func ambiguousSkippedRenameError(pairs []string) error {
-	sort.Strings(pairs)
+// ambiguousSkippedRenameError explains that deletions may belong to skipped files, listing the weak pairings, and the
+// skipped files and deletions git could not pair.
+func ambiguousSkippedRenameError(weak, skipped, unpaired []string) error {
+	var parts []string
+	if len(weak) > 0 {
+		sort.Strings(weak)
+		parts = append(parts, "partly similar: "+strings.Join(weak, ", "))
+	}
+	if len(skipped) > 0 && len(unpaired) > 0 {
+		sort.Strings(skipped)
+		sort.Strings(unpaired)
+		parts = append(parts, "skipped: "+strings.Join(skipped, ", ")+"; deleted: "+strings.Join(unpaired, ", "))
+	}
 	return errUtils.Build(errUtils.ErrAmbiguousSkippedRename).
-		WithCausef("%s", strings.Join(pairs, ", ")).
-		WithExplanation("Each listed deletion shares some content with a staged file that is skipped (over 2 MiB, or not allowed by the path rules). It may be a file that was moved and edited, so committing the deletion alone could remove the file from the branch. Nothing was submitted.").
-		WithHint("If it is a move, keep the file at its old path or move it to a path that can be committed.").
-		WithHint("If the deletion is unrelated, unstage the skipped file (`git restore --staged <path>`) and run the command again.").
+		WithCausef("%s", strings.Join(parts, "; ")).
+		WithExplanation("A staged file is skipped (over 2 MiB, not allowed by the path rules, or not a regular file) while a staged deletion may belong to it: it may be a file that was moved and edited, and committing the deletion alone would remove the file from the branch. Nothing was submitted.").
+		WithHint("If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or move it to a path that can be committed.").
+		WithHint("If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command again.").
 		Err()
 }
