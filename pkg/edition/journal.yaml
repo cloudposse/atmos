@@ -2,6 +2,13 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-02"
+  key: yaml_functions.terraform_state.degrade_inaccessible
+  kind: behavior
+  old: fail the command when a !terraform.state backend denies access or credentials are unavailable, in every error mode
+  new: degrade a !terraform.state value to (computed) in warn/silent error mode when an S3 or Azure backend denies access, AWS credentials are expired, invalid, or empty, or the AWS profile is not configured
+  description: Multi-account repositories can describe every stack without credentials for every account; strict mode still fails, and misconfigured backends, network errors, and manifest defects stay fatal in every mode.
+  ref: https://github.com/cloudposse/atmos/pull/2820
 - date: "2026-11-21"
   key: plugins.default_alias
   kind: behavior

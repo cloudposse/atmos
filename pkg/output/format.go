@@ -34,12 +34,11 @@ func FormatOutputs(outputs map[string]any, format Format) (string, error) {
 func FormatOutputsWithOptions(outputs map[string]any, format Format, opts FormatOptions) (string, error) {
 	defer perf.Track(nil, "output.FormatOutputsWithOptions")()
 
-	// Apply transformations in order: flatten first, then uppercase.
-	transformed := outputs
-	if opts.Flatten {
-		transformed = FlattenMap(transformed, "", opts.GetFlattenSeparator())
+	// Apply transformations in order: flatten first, then uppercase. Fails when two outputs map to the same key.
+	transformed, err := TransformOutputKeys(outputs, opts)
+	if err != nil {
+		return "", err
 	}
-	transformed = transformKeys(transformed, opts)
 
 	return formatWithOptions(transformed, format, opts)
 }
@@ -76,66 +75,6 @@ func formatWithOptions(transformed map[string]any, format Format, opts FormatOpt
 		WithExplanationf("Unsupported format %q.", format).
 		WithHintf("Supported formats: %s.", strings.Join(SupportedFormats, ", ")).
 		Err()
-}
-
-// transformKeys applies key transformations based on options.
-func transformKeys(outputs map[string]any, opts FormatOptions) map[string]any {
-	if !opts.Uppercase {
-		return outputs
-	}
-	transformed := make(map[string]any, len(outputs))
-	for k, v := range outputs {
-		transformed[strings.ToUpper(k)] = v
-	}
-	return transformed
-}
-
-// FlattenMap recursively flattens nested maps and arrays into a single-level map with compound keys.
-// For example: {"config": {"host": "localhost", "port": 3000}} becomes
-// {"config_host": "localhost", "config_port": 3000} with separator "_".
-// Arrays are flattened with numeric indices: {"hosts": ["a", "b"]} becomes
-// {"hosts_0": "a", "hosts_1": "b"}.
-func FlattenMap(m map[string]any, prefix, separator string) map[string]any {
-	defer perf.Track(nil, "output.FlattenMap")()
-
-	result := make(map[string]any)
-	flattenMapRecursive(m, prefix, separator, result)
-	return result
-}
-
-// flattenMapRecursive is the recursive helper for flattenMap.
-func flattenMapRecursive(m map[string]any, prefix, separator string, result map[string]any) {
-	for k, v := range m {
-		key := k
-		if prefix != "" {
-			key = prefix + separator + k
-		}
-		flattenValue(key, v, separator, result)
-	}
-}
-
-// flattenValue flattens a single value into the result map.
-func flattenValue(key string, v any, separator string, result map[string]any) {
-	switch val := v.(type) {
-	case map[string]any:
-		// Recursively flatten nested maps.
-		flattenMapRecursive(val, key, separator, result)
-	case []any:
-		// Flatten arrays with numeric indices.
-		flattenSlice(key, val, separator, result)
-	default:
-		// Scalar values are stored as-is.
-		result[key] = v
-	}
-}
-
-// flattenSlice flattens an array into the result map with numeric indices.
-// For example: {"hosts": ["a", "b"]} becomes {"hosts_0": "a", "hosts_1": "b"}.
-func flattenSlice(prefix string, slice []any, separator string, result map[string]any) {
-	for i, v := range slice {
-		key := fmt.Sprintf("%s%s%d", prefix, separator, i)
-		flattenValue(key, v, separator, result)
-	}
 }
 
 // FormatSingleValue formats a single terraform output value.
