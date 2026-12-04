@@ -63,8 +63,11 @@ The other problems came from reading the working tree instead of what was staged
       explains, the same error lists `skipped: NEW; deleted: OLD`. A move whose content was completely rewritten
       cannot be paired by Git and would otherwise commit a bare deletion. Deletions are committed as usual when no
       skipped file is left unexplained.
+    - Only confident renames explain a deletion. A weak pairing whose new path is committed can join the old path of a
+      completely rewritten move to an unrelated new file, so it does not count.
     - The hints say to unstage both paths for a move (unstaging only the new path would leave the deletion staged),
-      and only the skipped file for an unrelated deletion.
+      and only the skipped file for an unrelated deletion, then to retry without `--all` or an `--add` pattern that
+      matches the skipped file, which would stage it again.
   - `countRenamePairs` counts confident renames, so each counts once toward the limit.
 - New `pkg/pro/commit_staged.go`: `collectStagedContents` reads the index.
   - `git ls-files --stage -z --full-name` with literal, root-anchored pathspecs gives each entry's mode and blob.
@@ -141,5 +144,6 @@ lower limit, and no files are lost.
 A file rewritten so completely that it shares no content with its old version can't be paired by Git. If its new
 path is committable, it is committed as a deletion plus a new file. If its new path is skipped, the command fails
 instead, because the index cannot tell it from an unrelated deletion. An unrelated deletion next to a skipped file
-therefore needs one extra step: unstage the skipped file. This was a deliberate choice: never losing a file is
+therefore needs one extra step: unstage the skipped file and retry without `--all` or an `--add` pattern that matches
+it. This was a deliberate choice: never losing a file is
 preferred over committing a deletion that might belong to a move.

@@ -58,7 +58,7 @@ A skipped file never turns a move into a bare deletion:
   - If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or
     move it to a path that can be committed. Unstaging only the new path would leave the deletion staged.
   - If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command
-    again.
+    again without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.
 
 A rename that Git detects with its default similarity (50% or more) counts as one changed file toward the limit of
 200. A weaker pairing counts as a deletion and an addition.

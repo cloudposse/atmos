@@ -329,3 +329,36 @@ func TestBuildChanges_WeakPairingWithCommittedFileSendsBothSides(t *testing.T) {
 		assert.Equal(t, []string{"ci.yml"}, deletionPaths(changes))
 	})
 }
+
+// TestBuildChanges_WeakPairingDoesNotExplainDeletion covers a moved and completely rewritten file whose new path is
+// skipped, next to a committed new file that shares some content with the old file. Git pairs the old path weakly
+// with the committed file, but that pairing must not explain the deletion: the command fails instead of committing
+// the deletion while the moved file is skipped.
+func TestBuildChanges_WeakPairingDoesNotExplainDeletion(t *testing.T) {
+	initTestIO(t)
+
+	oldLines := "a1\na2\na3\na4\na5\na6\na7\na8\na9\na10\n"
+	// Shares 3 of its 10 lines with old.tf.
+	newLines := "a1\na2\na3\nb4\nb5\nb6\nb7\nb8\nb9\nb10\n"
+
+	withTempGitRepo(t, func(dir string) {
+		commitInitial(t, dir, map[string]string{"old.tf": oldLines})
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
+		runGit(t, dir, "mv", "old.tf", ".github/workflows/ci.yml")
+		writeFile(t, dir, filepath.Join(".github", "workflows", "ci.yml"), "name: CI\non: push\n")
+		writeFile(t, dir, "new.tf", newLines)
+		runGit(t, dir, "add", "-A")
+
+		renames, err := detectStagedRenames()
+		require.NoError(t, err)
+		weak, ok := renames["new.tf"]
+		require.True(t, ok, "precondition: git pairs old.tf with new.tf")
+		require.Equal(t, "old.tf", weak.oldPath)
+		require.False(t, weak.confident(), "precondition: the pairing is below git's default similarity")
+
+		changes, err := buildChanges()
+		require.ErrorIs(t, err, errUtils.ErrAmbiguousSkippedRename)
+		assert.Contains(t, err.Error(), "skipped: .github/workflows/ci.yml; deleted: old.tf")
+		assert.Nil(t, changes, "nothing is submitted")
+	})
+}

@@ -148,11 +148,15 @@ func classifySkipped(staged []string, committed []dtos.CommitFileAddition, renam
 	return result
 }
 
-// unpairedDeletions returns the deletions that are not the old path of any detected rename.
+// unpairedDeletions returns the deletions that are not the old path of a confident rename. A weak pairing does not
+// explain a deletion: git may pair a moved and completely rewritten file's old path with an unrelated new file that
+// shares some content, while the real new path is skipped.
 func unpairedDeletions(deletions []string, renames map[string]stagedRename) []string {
 	paired := make(map[string]bool, len(renames))
 	for _, r := range renames {
-		paired[r.oldPath] = true
+		if r.confident() {
+			paired[r.oldPath] = true
+		}
 	}
 	var result []string
 	for _, p := range deletions {
@@ -180,6 +184,6 @@ func ambiguousSkippedRenameError(weak, skipped, unpaired []string) error {
 		WithCausef("%s", strings.Join(parts, "; ")).
 		WithExplanation("A staged file is skipped (over 2 MiB, not allowed by the path rules, or not a regular file) while a staged deletion may belong to it: it may be a file that was moved and edited, and committing the deletion alone would remove the file from the branch. Nothing was submitted.").
 		WithHint("If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or move it to a path that can be committed.").
-		WithHint("If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command again.").
+		WithHint("If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command again without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.").
 		Err()
 }
