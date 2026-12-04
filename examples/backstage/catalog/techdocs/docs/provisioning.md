@@ -20,8 +20,8 @@ Terraform creates `atmos-backstage-dev-orders` in the local AWS emulator.
 ## State and cleanup
 
 CI keeps Terraform state in the runner's mounted local state directory, separately
-from the manual host runner. Use one execution path for a service; do not alternate
+from the host state used for [manual provisioning](manual-provisioning.md). Use one execution path for a service; do not alternate
 CI and manual apply against different state files.
 
-`atmos portal down` resets the entire demo, including the repository, buckets,
+`atmos backstage down` resets the entire demo, including the repository, buckets,
 runner registration, and Terraform state. It is not a per-service destroy command.

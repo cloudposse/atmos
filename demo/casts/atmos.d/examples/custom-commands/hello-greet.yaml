@@ -42,7 +42,7 @@ commands:
           - type: simulate
             text: "# steps can use native UI types: markdown, spinners, tables, toasts"
           - type: simulate
-            text: &status_cmd atmos deploy-status
+            text: &status_cmd atmos deploy status
           - type: shell
             name: deploy-status
             duration: 550ms
@@ -70,6 +70,7 @@ commands:
               "# custom commands extend the atmos CLI",
               "Hello world!",
               "Hello, Alice",
+              "atmos deploy status",
               "Deployment Status",
           ]:
               if needle not in plain:
