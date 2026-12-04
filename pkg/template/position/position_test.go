@@ -1,4 +1,4 @@
-package exec
+package position
 
 import (
 	"errors"
@@ -10,9 +10,9 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-// TestRemapReserializedTemplateError covers how a template error position in re-serialized text is mapped back to the
+// TestRemap covers how a template error position in re-serialized text is mapped back to the
 // source, and when it is removed instead.
-func TestRemapReserializedTemplateError(t *testing.T) {
+func TestRemap(t *testing.T) {
 	const name = "catalog/app.yaml.tmpl"
 	// Re-serialized text: keys sorted, comments dropped, quotes changed.
 	rendered := "components:\n  vars:\n    a: x\nimport:\n  - path: mixins/{{ .stage | default \"p\" }}\n"
@@ -164,7 +164,7 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 					input = tt.source
 				}
 			}
-			got := remapReserializedTemplateError(original, name, templateTexts{source: tt.source, input: input, parsed: tt.rendered})
+			got := Remap(original, name, Texts{Source: tt.source, Input: input, Parsed: tt.rendered})
 			require.Error(t, got)
 			assert.Equal(t, tt.want, got.Error())
 			assert.ErrorIs(t, got, original, "the original error stays reachable")
@@ -172,29 +172,29 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 	}
 }
 
-// TestRemapReserializedTemplateError_LeavesErrorUnchanged verifies the cases where nothing is rewritten: no error,
+// TestRemap_LeavesErrorUnchanged verifies the cases where nothing is rewritten: no error,
 // text that was not re-serialized, and a message without a position for this template.
-func TestRemapReserializedTemplateError_LeavesErrorUnchanged(t *testing.T) {
-	assert.NoError(t, remapReserializedTemplateError(nil, "t", templateTexts{source: "b", input: "a", parsed: "a"}))
+func TestRemap_LeavesErrorUnchanged(t *testing.T) {
+	assert.NoError(t, Remap(nil, "t", Texts{Source: "b", Input: "a", Parsed: "a"}))
 
 	err := errors.New(`template: t:9:3: boom`)
-	assert.Same(t, err, remapReserializedTemplateError(err, "t", templateTexts{source: "same", input: "same", parsed: "same"}), "text that was not re-serialized keeps its position")
-	assert.Same(t, err, remapReserializedTemplateError(err, "t", templateTexts{source: "source", input: "other"}), "no parsed text (protection failed) keeps the error")
+	assert.Same(t, err, Remap(err, "t", Texts{Source: "same", Input: "same", Parsed: "same"}), "text that was not re-serialized keeps its position")
+	assert.Same(t, err, Remap(err, "t", Texts{Source: "source", Input: "other"}), "no parsed text (protection failed) keeps the error")
 
 	other := errors.New(`template: other.tmpl:9:3: boom`)
-	assert.Same(t, other, remapReserializedTemplateError(other, "t", templateTexts{source: "b", input: "a", parsed: "a"}), "a position for another template is left alone")
+	assert.Same(t, other, Remap(other, "t", Texts{Source: "b", Input: "a", Parsed: "a"}), "a position for another template is left alone")
 
 	for _, msg := range []string{`template: t:99999999999999999999:3: boom`, `template: t:9:99999999999999999999: boom`} {
 		overflow := errors.New(msg)
-		assert.Same(t, overflow, remapReserializedTemplateError(overflow, "t", templateTexts{source: "b", input: "a", parsed: "a"}), "an unparsable position is left alone")
+		assert.Same(t, overflow, Remap(overflow, "t", Texts{Source: "b", Input: "a", Parsed: "a"}), "an unparsable position is left alone")
 	}
 }
 
-// TestRemapReserializedTemplateError_PreservesSentinel verifies that errors.Is still finds a sentinel wrapped by the
+// TestRemap_PreservesSentinel verifies that errors.Is still finds a sentinel wrapped by the
 // template error after its message is rewritten.
-func TestRemapReserializedTemplateError_PreservesSentinel(t *testing.T) {
+func TestRemap_PreservesSentinel(t *testing.T) {
 	wrapped := errors.Join(errUtils.ErrInvalidStackManifest, errors.New(`template: t:2:3: boom`))
-	got := remapReserializedTemplateError(wrapped, "t", templateTexts{source: "x", input: "a\nb: {{ .x }}\n", parsed: "a\nb: {{ .x }}\n"})
+	got := Remap(wrapped, "t", Texts{Source: "x", Input: "a\nb: {{ .x }}\n", Parsed: "a\nb: {{ .x }}\n"})
 	assert.ErrorIs(t, got, errUtils.ErrInvalidStackManifest)
 	assert.NotContains(t, got.Error(), "t:2:3")
 }

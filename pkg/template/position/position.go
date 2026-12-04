@@ -1,4 +1,6 @@
-package exec
+// Package position maps text/template error positions back to the source file of a template that was rendered from
+// derived text (re-serialized YAML or protected placeholders).
+package position
 
 import (
 	"regexp"
@@ -27,13 +29,13 @@ type templatePositionError struct {
 }
 
 func (e *templatePositionError) Error() string {
-	defer perf.Track(nil, "exec.templatePositionError.Error")()
+	defer perf.Track(nil, "position.templatePositionError.Error")()
 
 	return e.msg
 }
 
 func (e *templatePositionError) Unwrap() error {
-	defer perf.Track(nil, "exec.templatePositionError.Unwrap")()
+	defer perf.Track(nil, "position.templatePositionError.Unwrap")()
 
 	return e.err
 }
@@ -47,24 +49,26 @@ type templatePosition struct {
 	col int
 }
 
-// templateTexts are the versions of a template involved in rendering it.
-type templateTexts struct {
-	// source is the file as written.
-	source string
-	// input is the text passed to the renderer: the source, or the YAML re-serialized from it for an import with a
+// Texts are the versions of a template involved in rendering it.
+type Texts struct {
+	// Source is the file as written.
+	Source string
+	// Input is the text passed to the renderer: the source, or the YAML re-serialized from it for an import with a
 	// context (keys sorted, comments dropped).
-	input string
-	// parsed is the text text/template parsed: input after protection replaced auth, YAML literal, Starlark and
+	Input string
+	// Parsed is the text text/template parsed: input after protection replaced auth, YAML literal, Starlark and
 	// encoded-literal sections with placeholders. Error positions refer to it.
-	parsed string
+	Parsed string
 }
 
-// remapReserializedTemplateError makes the position in a template error refer to the source file when the text that
+// Remap makes the position in a template error refer to the source file when the text that
 // text/template parsed differs from it. The failing template action is located in the parsed text and in the source:
 // when it can be tied to exactly one evaluated source location, the position is rewritten to that location; otherwise
 // the position is removed, because a wrong position sends the user to an unrelated line.
-func remapReserializedTemplateError(err error, name string, texts templateTexts) error {
-	if err == nil || texts.parsed == "" || texts.parsed == texts.source {
+func Remap(err error, name string, texts Texts) error {
+	defer perf.Track(nil, "position.Remap")()
+
+	if err == nil || texts.Parsed == "" || texts.Parsed == texts.Source {
 		return err
 	}
 	msg := err.Error()
@@ -108,8 +112,8 @@ func findTemplatePosition(msg, name string) (templatePosition, bool) {
 
 // sourcePosition maps pos in the parsed text to a line and column in the source by the text of the template action at
 // pos. The column is -1 when pos has none, or when the action is spelled differently in the source.
-func sourcePosition(pos templatePosition, texts templateTexts, delims delimiters.Delimiters) (int, int, bool) {
-	lines := strings.Split(texts.parsed, "\n")
+func sourcePosition(pos templatePosition, texts Texts, delims delimiters.Delimiters) (int, int, bool) {
+	lines := strings.Split(texts.Parsed, "\n")
 	if pos.line < 1 || pos.line > len(lines) {
 		return 0, 0, false
 	}
@@ -121,7 +125,7 @@ func sourcePosition(pos templatePosition, texts templateTexts, delims delimiters
 	if !ok {
 		return 0, 0, false
 	}
-	source := texts.source
+	source := texts.Source
 	line := 1 + strings.Count(source[:match.index], "\n")
 	// Collapsing doubled quotes shifts offsets inside the action, so only the line is reliable then.
 	if pos.col < 0 || match.collapsed {
@@ -166,20 +170,20 @@ func actionAt(line string, col int, delims delimiters.Delimiters) (string, int, 
 }
 
 // evaluatedSourceMatch returns the only source location of action that was evaluated, if it can be determined.
-func evaluatedSourceMatch(texts templateTexts, action string) (sourceMatch, bool) {
+func evaluatedSourceMatch(texts Texts, action string) (sourceMatch, bool) {
 	// The action must occur exactly once both in the renderer input and in the parsed text. A repeated action (for
 	// example one an import context injected) cannot be told apart, and an occurrence that protection replaced (for
 	// example in auth identity env) was never evaluated, so the source occurrence might be that one.
-	if strings.Count(texts.parsed, action) != 1 || strings.Count(texts.input, action) != 1 {
+	if strings.Count(texts.Parsed, action) != 1 || strings.Count(texts.Input, action) != 1 {
 		return sourceMatch{}, false
 	}
-	match, ok := uniqueSourceMatch(texts.source, action)
+	match, ok := uniqueSourceMatch(texts.Source, action)
 	if !ok {
 		return sourceMatch{}, false
 	}
 	// After re-serialization, an action that only appears in a YAML comment of the source was never evaluated, so the
 	// failing action must be the source's only occurrence in a key or value.
-	if texts.input != texts.source && !singleYAMLScalarOccurrence(texts.source, action) {
+	if texts.Input != texts.Source && !singleYAMLScalarOccurrence(texts.Source, action) {
 		return sourceMatch{}, false
 	}
 	return match, true

@@ -34,7 +34,7 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
   returns the text that `text/template` parsed. Before rendering, auth, YAML literal, Starlark and encoded-literal
   sections are replaced with placeholders, so error positions refer to that protected text. This applies even when the
   YAML pre-pass did not run.
-- New `internal/exec/template_error_position.go` with `remapReserializedTemplateError`. When the parsed text differs
+- New package `pkg/template/position` (`position.go`) with `position.Remap` and `position.Texts`. When the parsed text differs
   from the source file, it reads the `NAME:LINE[:COL]` position for the template from the error message, then finds
   the template action at that position in the parsed text. The position is rewritten to the source position only when
   every check below passes; otherwise it is removed (`template: NAME: ...`), because a wrong position is worse than
@@ -50,8 +50,9 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
     because collapsing shifts offsets inside the action.
 
   The original error stays reachable through `Unwrap`, so `errors.Is` checks and the deferral decision are unaffected.
-- `internal/exec/stack_processor_utils.go`: the import template render uses `renderTemplate` and calls the mapping on
-  error, before any other handling.
+- `internal/exec/stack_processor_utils.go`: the import template render uses `renderTemplate` and calls
+  `position.Remap` on error, before any other handling. The mapping lives in its own package, independent of the stack
+  loader.
 - `website/docs/stacks/imports.mdx`: new "Default Values for Missing Context Keys" section. It explains why
   `{{ .key | default "x" }}` fails for a missing key, shows `{{ index . "key" | default "x" }}`, points to the per-import
   and global `ignore_missing_template_values` settings, and adds a tip on templates inside YAML comments (use
@@ -73,7 +74,7 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
   - `TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv`: an action supplied by the import context is not
     attributed to an identical action in `auth.identities.<name>.spec.env`, which protection keeps out of rendering.
     It failed without the renderer-input check.
-- New `internal/exec/template_error_position_test.go` covers:
+- New `pkg/template/position/position_test.go` covers:
   - mapping a line and column, and a line only (parse errors);
   - YAML single-quote escaping and folded scalars containing an apostrophe, which keep the line only;
   - removing the position when:
@@ -90,9 +91,9 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
     an unparsable number;
   - `errors.Is` through the rewritten error.
 
-  Every function in `template_error_position.go`, plus `processTmpl` and `renderTemplate`, has 100% statement
+  Every function in `pkg/template/position`, plus `processTmpl` and `renderTemplate`, has 100% statement
   coverage.
-- `go test ./internal/exec/` (full package), `./pkg/datafetcher/...` and `./pkg/schema/...` pass. `go build ./...`
+- `go test ./internal/exec/` (full package), `./pkg/template/position/`, `./pkg/datafetcher/...` and `./pkg/schema/...` pass. `go build ./...`
   succeeds and `atmos lint --changed` reports 0 issues.
 - Manual, with a build of this branch on the #1688 reproduction cases: the partial-context case now reports
   `monitoring.yaml.tmpl:2:29` (was `9:28`), and every other case (comment, `{{ range }}` template, per-import and global
