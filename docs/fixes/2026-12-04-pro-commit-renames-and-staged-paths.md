@@ -65,9 +65,10 @@ The other problems came from reading the working tree instead of what was staged
       skipped file is left unexplained.
     - Only confident renames explain a deletion. A weak pairing whose new path is committed can join the old path of a
       completely rewritten move to an unrelated new file, so it does not count.
-    - The hints say to unstage both paths for a move (unstaging only the new path would leave the deletion staged),
-      and only the skipped file for an unrelated deletion, then to retry without `--all` or an `--add` pattern that
-      matches the skipped file, which would stage it again.
+    - For a move, the hint says to unstage both paths (unstaging only the new path would leave the deletion staged)
+      and not to run the command again with `--all` or an `--add` pattern that matches either path, which would stage
+      the deletion again without the skipped file. For an unrelated deletion, it says to unstage only the skipped file
+      and retry without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.
   - `countRenamePairs` counts confident renames, so each counts once toward the limit.
 - New `pkg/pro/commit_staged.go`: `collectStagedContents` reads the index.
   - `git ls-files --stage -z --full-name` with literal, root-anchored pathspecs gives each entry's mode and blob.

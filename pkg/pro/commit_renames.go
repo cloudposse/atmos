@@ -183,7 +183,7 @@ func ambiguousSkippedRenameError(weak, skipped, unpaired []string) error {
 	return errUtils.Build(errUtils.ErrAmbiguousSkippedRename).
 		WithCausef("%s", strings.Join(parts, "; ")).
 		WithExplanation("A staged file is skipped (over 2 MiB, not allowed by the path rules, or not a regular file) while a staged deletion may belong to it: it may be a file that was moved and edited, and committing the deletion alone would remove the file from the branch. Nothing was submitted.").
-		WithHint("If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or move it to a path that can be committed.").
+		WithHint("If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or move it to a path that can be committed. Do not run the command again with `--all` or an `--add` pattern that matches either path: it would stage the deletion again, and without the skipped file it would be committed alone.").
 		WithHint("If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command again without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.").
 		Err()
 }
