@@ -1,0 +1,74 @@
+package exec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// loadStackWithImportedTemplate writes a stack manifest that imports catalog/tmpl.yaml.tmpl with the given import
+// context, loads it like stack processing does, and returns the error.
+func loadStackWithImportedTemplate(t *testing.T, importContext, template string) error {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	stack := "import:\n  - path: catalog/tmpl.yaml.tmpl\n    context:\n" + importContext
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
+
+	_, err := ProcessYAMLConfigFile(
+		&schema.AtmosConfiguration{}, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+		false, false, false, false, nil, nil, nil, nil, "",
+	)
+	return err
+}
+
+// TestImportTemplateErrorPositionPointsAtSourceFile reproduces the position bug found on issue #1688: with an import
+// context, the template is parsed as YAML and re-serialized before rendering (keys sorted, comments dropped), and the
+// error position referred to that re-serialized text instead of the user's file.
+func TestImportTemplateErrorPositionPointsAtSourceFile(t *testing.T) {
+	// The failing action is on line 2. After re-serialization `components:` sorts above `import:`, which moved it
+	// to line 9.
+	template := `import:
+  - path: 'catalog/mixins/{{ .monitoring_stage | default "production" }}'
+components:
+  terraform:
+    monitoring:
+      metadata:
+        component: mock
+      vars:
+        type: "{{ .monitoring_type }}"
+`
+	err := loadStackWithImportedTemplate(t, "      monitoring_type: wms\n", template)
+
+	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	msg := err.Error()
+	assert.Contains(t, msg, `catalog/tmpl.yaml.tmpl:2:`, "the position must point at the source line of the failing action")
+	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:9:`, "the re-serialized position must not be reported")
+	assert.Contains(t, msg, `map has no entry for key "monitoring_stage"`)
+}
+
+// TestImportTemplateErrorPositionUnchangedWithoutReserialization verifies that a template that is not valid YAML before
+// rendering skips the YAML pre-pass, so text/template already reports the source position and it is kept as-is.
+func TestImportTemplateErrorPositionUnchangedWithoutReserialization(t *testing.T) {
+	template := `components:
+  terraform:
+{{- range $n := list .name }}
+    "app/{{ $n }}":
+      vars:
+        name: "{{ $n }}"
+        # subnet: '{{ $.subnet_name }}'
+{{- end }}
+`
+	err := loadStackWithImportedTemplate(t, "      name: blue\n", template)
+
+	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	assert.Contains(t, err.Error(), `catalog/tmpl.yaml.tmpl:7:23:`, "line 7 holds the commented-out action")
+	assert.Contains(t, err.Error(), `map has no entry for key "subnet_name"`)
+}
