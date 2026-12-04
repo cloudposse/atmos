@@ -147,17 +147,33 @@ func buildChanges() (*dtos.CommitChanges, error) {
 		return nil, nil
 	}
 
-	if err := validateChangeCount(additions, deletions); err != nil {
+	renames, err := detectStagedRenames()
+	if err != nil {
+		return nil, fmt.Errorf("%w: renames: %w", errUtils.ErrFailedToDetectChanges, err)
+	}
+
+	if err := validateChangeCount(additions, deletions, renames); err != nil {
 		return nil, err
 	}
 
+	stagedAdditions := additions
 	additions = filterPaths(additions)
 	deletions = filterPaths(deletions)
 
-	fileAdditions, err := collectFileContents(additions)
+	// Git reports staged paths relative to the repository root, so read files from there; the command may run
+	// from a subdirectory.
+	repoRoot, err := gitRepoRoot()
+	if err != nil {
+		return nil, fmt.Errorf("%w: repository root: %w", errUtils.ErrFailedToDetectChanges, err)
+	}
+
+	fileAdditions, err := collectFileContents(repoRoot, additions)
 	if err != nil {
 		return nil, err
 	}
+
+	// A rename whose new path was skipped must not turn into a bare deletion of the old path.
+	deletions = keepSkippedRenameSources(stagedAdditions, fileAdditions, renames, deletions)
 
 	fileDeletions := buildDeletions(deletions)
 
@@ -205,9 +221,10 @@ func submitCommit(atmosConfig *schema.AtmosConfiguration, branch, message, comme
 	return nil
 }
 
-// validateChangeCount checks that the total number of changes does not exceed the limit.
-func validateChangeCount(additions, deletions []string) error {
-	totalChanges := len(additions) + len(deletions)
+// validateChangeCount checks that the total number of changed files does not exceed the limit.
+// A staged rename is reported as a deletion and an addition but is one changed file, so it counts once.
+func validateChangeCount(additions, deletions []string, renames map[string]string) error {
+	totalChanges := len(additions) + len(deletions) - countRenamePairs(additions, deletions, renames)
 	if totalChanges > maxChanges {
 		return errUtils.Build(errUtils.ErrTooManyChanges).
 			WithCausef("%d changed files exceeds the limit of %d", totalChanges, maxChanges).
@@ -297,8 +314,10 @@ func stageFiles(addPattern string, stageAll bool) error {
 }
 
 // detectChanges returns lists of added/modified and deleted file paths from the git index.
+// Type changes (T, for example a regular file replaced by a symlink) are reported as additions, so the new content
+// is considered like any other change.
 func detectChanges() (additions []string, deletions []string, err error) {
-	additions, err = gitDiffCachedNames("AM")
+	additions, err = gitDiffCachedNames("AMT")
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: additions: %w", errUtils.ErrFailedToDetectChanges, err)
 	}
@@ -369,15 +388,34 @@ func validatePath(p string) error {
 	return nil
 }
 
+// gitRepoRoot returns the top-level directory of the current Git repository.
+func gitRepoRoot() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // collectFileContents reads each file and base64-encodes its contents.
-// Files exceeding 2 MiB are skipped with a warning.
-func collectFileContents(paths []string) ([]dtos.CommitFileAddition, error) {
+// Paths are relative to root (the repository root, as git reports them) and are sent unchanged.
+// Files exceeding 2 MiB, and anything that is not a regular file (symlinks, directories, submodules), are
+// skipped with a warning.
+func collectFileContents(root string, paths []string) ([]dtos.CommitFileAddition, error) {
 	result := make([]dtos.CommitFileAddition, 0, len(paths))
 
 	for _, p := range paths {
-		info, err := os.Stat(p)
+		fullPath := filepath.Join(root, filepath.FromSlash(p))
+		// Lstat, not Stat: following a symlink would upload its target as a regular file, which replaces the link
+		// with a copy and can read a file outside the repository.
+		info, err := os.Lstat(fullPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to stat file %s: %w", p, err)
+		}
+
+		if !info.Mode().IsRegular() {
+			ui.Warning(fmt.Sprintf("Skipping %s: only regular files can be committed (not a symlink, directory, or submodule)", p))
+			continue
 		}
 
 		if info.Size() > maxFileSizeBytes {
@@ -385,7 +423,7 @@ func collectFileContents(paths []string) ([]dtos.CommitFileAddition, error) {
 			continue
 		}
 
-		contents, err := os.ReadFile(p)
+		contents, err := os.ReadFile(fullPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file %s: %w", p, err)
 		}

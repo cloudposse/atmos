@@ -39,6 +39,17 @@ configuration. You can optionally add `if: github.actor != 'atmos-pro[bot]'` to 
 for efficiency.
 :::
 
+:::note Skipped Files
+Some staged files are not sent, each with a warning: files larger than 2 MiB; paths that are absolute, contain `..`,
+or are under `.github/` (to prevent workflow injection); and anything that is not a regular file, such as a symlink or
+a submodule. Symlinks are skipped rather than followed, because the commit API can only write regular files. If the
+new path of a staged rename or move is skipped, the rename is not committed and the original file is kept, so a
+skipped rename never deletes the file from the branch. The rest of the staged changes are still committed.
+
+Staged paths are relative to the repository root, so the command can run from any directory in the repository. A
+rename counts as one changed file toward the limit of 200.
+:::
+
 ## Examples
 
 ```shell
