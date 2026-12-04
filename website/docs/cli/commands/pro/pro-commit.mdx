@@ -57,8 +57,9 @@ A skipped file never turns a move into a bare deletion:
   fails without submitting anything and lists the paths.
   - If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or
     move it to a path that can be committed. Unstaging only the new path would leave the deletion staged. Do not run
-    the command again with `--all` or an `--add` pattern that matches either path: it would stage the deletion again,
-    and without the skipped file the deletion would be committed alone.
+    the command again with an `--add` pattern that matches the old path but not the new one: it stages the deletion
+    again without the skipped file, so the deletion would be committed alone. `--all`, or a pattern that matches both
+    paths, stages both again, and the command fails the same way.
   - If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command
     again without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.
 
