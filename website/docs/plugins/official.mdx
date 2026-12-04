@@ -72,3 +72,7 @@ for credential validation and lifecycle details, or the
 ## Stack Adapter
 
 The experimental **`cloudposse/stack-adapter`** package exposes local Terraform Stacks HCL as Atmos Terraform components. Use `tfdeploy://` to import a deployment with its input values or `tfcomponent://` to reuse the components with values from an Atmos stack. You can also discover deployments by name. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks) for setup, state ownership, and a runnable example.
+
+## Terramate
+
+The **`cloudposse/terramate`** plugin uses Terramate’s Go configuration loader to discover existing stacks. Use directory filters for automatic inventory or import a directory with `terramate://live/prod/vpc` into a named Atmos stack. The initial release supports listing and describing components. Code generation, execution, state and orchestration remain in the Terramate workflow. See [Discover existing Terramate stacks](/migration/terramate#discover-existing-terramate-stacks).
