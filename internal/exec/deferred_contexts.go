@@ -31,7 +31,7 @@ type AllStacksDeferredContexts = component.AllStacksDeferredContexts
 func cloneComponentSectionWithOverrides(raw, overrides map[string]any) map[string]any {
 	defer perf.Track(nil, "exec.cloneComponentSectionWithOverrides")()
 
-	cloned := make(map[string]any, len(raw)+len(overrides))
+	cloned := make(map[string]any, max(len(raw), len(overrides)))
 	for k, v := range raw {
 		cloned[k] = v
 	}

@@ -415,7 +415,7 @@ func resolveTfmigrateComponentPath(atmosConfig *schema.AtmosConfiguration, info 
 }
 
 func buildTfmigrateEnv(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) ([]string, error) {
-	env := make([]string, 0, len(info.ComponentEnvSection)+22)
+	env := make([]string, 0, len(info.ComponentEnvSection))
 	for k, v := range info.ComponentEnvSection {
 		env = append(env, fmt.Sprintf("%s=%v", k, v))
 	}

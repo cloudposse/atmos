@@ -102,11 +102,18 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		result.ComponentOverridesSettings,
 	)
 
+	// Adapters may map a stack variable to a differently named module input.
+	// Resolve these after imports and mixins have supplied the stack variables,
+	// but before the component and its overrides are merged.
+	inputs, err := providerInputVars(atmosConfig, opts, result)
+	if err != nil {
+		return nil, nil, err
+	}
 	// Merge vars using deferred merge to handle YAML functions.
 	finalComponentVars, varsCtx, err := m.MergeWithDeferred(
 		mergeConfig,
 		[]map[string]any{
-			opts.GlobalVars,
+			inputs.values,
 			result.BaseComponentVars,
 			result.ComponentVars,
 			result.ComponentOverridesVars,
@@ -127,6 +134,7 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 	if err := m.ApplyDeferredMerges(varsCtx, finalComponentVars, mergeConfig, nil); err != nil {
 		return nil, nil, err
 	}
+	varsCtx.FieldConversions = inputs.conversions
 	deferredContexts[cfg.VarsSectionName] = varsCtx
 
 	// Merge settings using deferred merge to handle YAML functions.
