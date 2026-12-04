@@ -1,0 +1,65 @@
+---
+title: "fs.remove"
+sidebar_label: "fs.remove"
+sidebar_class_name: command
+description: Delete a file, an empty directory, or a directory tree.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `fs.remove` function deletes a file or an empty directory. Pass `recursive = True` to delete a directory
+    and everything in it, the same as `rm -rf`.
+</Intro>
+
+## Usage
+
+```python
+fs.remove(path, recursive = False)
+```
+
+## Arguments
+
+<dl>
+    <dt>`path`</dt>
+    <dd>
+        Required. The file or directory to delete. Path resolution matches
+        [`fs.read_file`](/functions/automation/fs.read_file). A symbolic link is removed itself; its target is
+        left in place. An empty path or a filesystem root such as `/` is rejected.
+    </dd>
+    <dt>`recursive`</dt>
+    <dd>
+        (Optional) Defaults to `False`: only a file, a symbolic link, or an empty directory can be removed, and a
+        missing path is an error. Pass `True` to delete a directory tree; a missing path then succeeds.
+    </dd>
+</dl>
+
+## Returns
+
+The value `None` after the path is gone.
+
+## Examples
+
+### Delete a generated file
+
+```python
+fs.remove("plan.out")
+```
+
+### Clean up a work directory, even when the script fails
+
+```python
+work = fs.mkdtemp()
+defer(fs.remove, work, recursive = True)
+```
+
+## Errors
+
+Without `recursive = True`, a missing path or a directory that is not empty raises an error. A permission
+failure, an empty path, or a filesystem root raises an error.
+
+## Related
+
+- [`fs.mkdir`](/functions/automation/fs.mkdir) and [`fs.mkdtemp`](/functions/automation/fs.mkdtemp) create directories.
+- [`fs.exists`](/functions/automation/fs.exists) checks whether a path exists.
+- [`defer`](/functions/automation/defer) runs cleanup when the script finishes.

@@ -39,7 +39,7 @@ func TestHTTP_EndToEndThroughExecutor(t *testing.T) {
 				Method:  "POST",
 				Headers: map[string]string{"Content-Type": "application/json"},
 				Body:    `{"env":"prod"}`,
-				Expect:  &schema.HTTPExpect{Status: []int{200}, Response: []string{`/"id"/`}},
+				Expect:  &schema.Expect{Status: []int{200}, Response: []string{`/"id"/`}},
 			},
 		},
 	}

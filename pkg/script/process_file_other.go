@@ -1,0 +1,18 @@
+//go:build !unix
+
+package script
+
+import "os"
+
+// noFollowFlag is zero where the platform has no O_NOFOLLOW; the Lstat checks still refuse links.
+const noFollowFlag = 0
+
+// nonBlockFlag is zero where the platform has no O_NONBLOCK for files.
+const nonBlockFlag = 0
+
+// chmodOpened sets the permissions by path on platforms such as Windows, where a descriptor opened
+// read-only cannot change file attributes. The caller has just confirmed that path names the
+// opened file, and on Windows the change only toggles the read-only attribute.
+func chmodOpened(_ *os.File, path string, mode os.FileMode) error {
+	return os.Chmod(path, mode)
+}

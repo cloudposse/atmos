@@ -1,0 +1,265 @@
+package starlark
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
+	"github.com/cloudposse/atmos/pkg/script"
+)
+
+// lockDir returns a temporary directory with symlinks resolved, so paths match what fs.lock
+// canonicalizes to (the in-process lock coordinator is keyed by path).
+func lockDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return dir
+}
+
+func runLockScript(ctx context.Context, dir, source string, env map[string]string) (script.Result, error) {
+	return New().Execute(ctx, script.Spec{WorkingDirectory: dir, Source: source, Env: env})
+}
+
+// holdLock keeps path locked until the returned release function runs.
+func holdLock(t *testing.T, path string) func() {
+	t.Helper()
+	release, err := filelock.New(path).Exclusive(t.Context())
+	require.NoError(t, err)
+	var released bool
+	t.Cleanup(func() {
+		if !released {
+			release()
+		}
+	})
+	return func() {
+		released = true
+		release()
+	}
+}
+
+func requireLockFree(t *testing.T, path string) {
+	t.Helper()
+	release, acquired, err := filelock.New(path).TryExclusive()
+	require.NoError(t, err)
+	require.True(t, acquired, "%s should be unlocked", path)
+	release()
+}
+
+func TestFSLockReturnsFunctionResultWithArguments(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	result, err := runLockScript(t.Context(), dir, `
+def work(a, b=0):
+    return a + b
+output = fs.lock("state.lock", work, args=[1], kwargs={"b": 2})
+`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "3", result.Value)
+	info, statErr := os.Stat(filepath.Join(dir, "state.lock"))
+	require.NoError(t, statErr, "relative lock paths resolve against the working directory")
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	requireLockFree(t, filepath.Join(dir, "state.lock"))
+}
+
+func TestFSLockHeldDuringFunctionAndDeferredCleanup(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	env := map[string]string{"LOCK": filepath.Join(dir, "a.lock")}
+
+	// A nested try on the same file fails while the function runs.
+	_, err := runLockScript(t.Context(), dir, `fs.lock(env["LOCK"], lambda: fs.lock(env["LOCK"], lambda: 1))`, env)
+	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
+	requireLockFree(t, env["LOCK"])
+
+	// A call deferred inside the function still holds the lock; the lock is released afterwards.
+	_, err = runLockScript(t.Context(), dir, `
+def check():
+    fs.lock(env["LOCK"], lambda: 1)
+
+def work():
+    defer(check)
+    return 1
+
+fs.lock(env["LOCK"], work)
+`, env)
+	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
+	requireLockFree(t, env["LOCK"])
+
+	// Once the call returns, the same script can lock the file again.
+	result, err := runLockScript(t.Context(), dir, `
+fs.lock(env["LOCK"], lambda: 1)
+output = fs.lock(env["LOCK"], lambda: 2)
+`, env)
+	require.NoError(t, err)
+	assert.Equal(t, "2", result.Value)
+}
+
+func TestFSLockReleasesAfterFunctionFailure(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	path := filepath.Join(dir, "fail.lock")
+	_, err := runLockScript(t.Context(), dir, `fs.lock(env["LOCK"], lambda: fail("boom"))`, map[string]string{"LOCK": path})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "boom")
+	requireLockFree(t, path)
+}
+
+func TestFSLockContentionReleasesPartialAcquisitions(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	first, second := filepath.Join(dir, "a.lock"), filepath.Join(dir, "b.lock")
+	holdLock(t, second)
+
+	_, err := runLockScript(t.Context(), dir, `fs.lock([env["B"], env["A"]], lambda: fail("must not run"))`,
+		map[string]string{"A": first, "B": second})
+	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
+	assert.Contains(t, err.Error(), second)
+	requireLockFree(t, first)
+}
+
+func TestFSLockDeduplicatesPathsAndAliases(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	real := filepath.Join(dir, "real")
+	require.NoError(t, os.Mkdir(real, 0o700))
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	result, err := runLockScript(t.Context(), dir, `
+output = fs.lock(["x.lock", "./x.lock", "real/y.lock", "alias/y.lock"], lambda: "ok")
+`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", result.Value)
+	requireLockFree(t, filepath.Join(real, "y.lock"))
+}
+
+// TestFSLockDeduplicatesFinalSymlink verifies that a lock file reached through a symlink and
+// directly is locked once. Locking it twice would self-deadlock with wait=True and report
+// contention without it.
+func TestFSLockDeduplicatesFinalSymlink(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	real := filepath.Join(dir, "real.lock")
+	require.NoError(t, os.WriteFile(real, nil, 0o600))
+	if err := os.Symlink(real, filepath.Join(dir, "alias.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// A dangling link to a lock file that does not exist yet must also resolve to its target.
+	if err := os.Symlink("later.lock", filepath.Join(dir, "pending.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, source := range []string{
+		`output = fs.lock(["alias.lock", "real.lock", "pending.lock", "later.lock"], lambda: "ok")`,
+		`output = fs.lock(["alias.lock", "real.lock", "pending.lock", "later.lock"], lambda: "ok", wait=True, timeout="2s")`,
+	} {
+		result, err := runLockScript(t.Context(), dir, source, nil)
+		require.NoError(t, err, source)
+		assert.Equal(t, "ok", result.Value)
+	}
+	requireLockFree(t, real)
+}
+
+func TestFSLockRejectsSymlinkLoop(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	if err := os.Symlink("b.lock", filepath.Join(dir, "a.lock")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink("a.lock", filepath.Join(dir, "b.lock")))
+	_, err := runLockScript(t.Context(), dir, `fs.lock("a.lock", lambda: 1)`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	assert.ErrorIs(t, err, errUtils.ErrFileLockSymlinkLoop)
+}
+
+func TestFSLockWaitTimesOut(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	path := filepath.Join(dir, "busy.lock")
+	holdLock(t, path)
+
+	start := time.Now()
+	_, err := runLockScript(t.Context(), dir, `fs.lock(env["LOCK"], lambda: 1, wait=True, timeout="100ms")`, map[string]string{"LOCK": path})
+	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
+	assert.Contains(t, err.Error(), "timed out")
+	assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
+}
+
+func TestFSLockWaitSucceedsAfterRelease(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	path := filepath.Join(dir, "later.lock")
+	release := holdLock(t, path)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		release()
+	}()
+	result, err := runLockScript(t.Context(), dir, `output = fs.lock(env["LOCK"], lambda: "got it", wait=True, timeout="10s")`, map[string]string{"LOCK": path})
+	require.NoError(t, err)
+	assert.Equal(t, "got it", result.Value)
+}
+
+func TestFSLockWaitHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	path := filepath.Join(dir, "cancel.lock")
+	holdLock(t, path)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err := runLockScript(ctx, dir, `fs.lock(env["LOCK"], lambda: 1, wait=True)`, map[string]string{"LOCK": path})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, errUtils.ErrFileLockHeld)
+}
+
+func TestFSLockCannotCreateLockFile(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	_, err := runLockScript(t.Context(), dir, `fs.lock("missing/dir/x.lock", lambda: 1)`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	require.NotErrorIs(t, err, errUtils.ErrFileLockHeld)
+
+	_, err = runLockScript(t.Context(), dir, `fs.lock("missing/dir/x.lock", lambda: 1, wait=True, timeout="1s")`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+}
+
+func TestFSLockInvalidArguments(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	for _, source := range []string{
+		`fs.lock([], lambda: 1)`,
+		`fs.lock("", lambda: 1)`,
+		`fs.lock([""], lambda: 1)`,
+		`fs.lock(42, lambda: 1)`,
+		`fs.lock([1], lambda: 1)`,
+		`fs.lock("x.lock", "not callable")`,
+		`fs.lock("x.lock", lambda: 1, timeout="1s")`,
+		`fs.lock("x.lock", lambda: 1, wait=True, timeout="soon")`,
+		`fs.lock("x.lock", lambda: 1, wait=True, timeout="0s")`,
+		`fs.lock("x.lock", lambda: 1, args=5)`,
+		`fs.lock("x.lock", lambda: 1, kwargs=[1])`,
+	} {
+		_, err := runLockScript(t.Context(), dir, source, nil)
+		require.Error(t, err, source)
+	}
+	require.NoFileExists(t, filepath.Join(dir, "x.lock"))
+}
+
+func TestFSLockCancelledBeforeStart(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := runLockScript(ctx, dir, `fs.lock("x.lock", lambda: 1)`, nil)
+	require.ErrorIs(t, err, context.Canceled)
+}

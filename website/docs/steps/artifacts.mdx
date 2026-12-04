@@ -28,7 +28,7 @@ If any `artifacts.paths` pattern matches nothing, the step always reruns — reg
 
 <dl>
   <dt>`paths`</dt>
-  <dd>List of glob patterns (relative to the step's working directory) for this step's expected output files. Named `paths`, not `files`, since artifacts aren't always known file-by-file (e.g. a directory glob).</dd>
+  <dd>List of glob patterns (relative to the step's working directory) for this step's expected output files. Named `paths`, not `files`, since artifacts aren't always known file-by-file (e.g. a directory glob). Each pattern supports the same templates and variables as the step's `command`, as described in [inputs: Templated paths](/steps/inputs#templated-paths), for example `bin/{{ .Arguments.target }}`.</dd>
 </dl>
 
 ## Facts exposed to `when`

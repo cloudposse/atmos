@@ -116,6 +116,16 @@ func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, i
 	effective := freshness.EffectiveWhen(step.When, declared)
 	cc := hookStepConditionContext(ctx, step)
 	if declaresFreshness(step) {
+		// The hook payload, inputs.sources and artifacts.paths included, was already rendered
+		// with the hook template data (see workflowStepFromHookPayload), so only check that no
+		// template text is left to be globbed literally.
+		delims, err := ctx.stepDelimiters()
+		if err != nil {
+			return false, err
+		}
+		if _, err := (freshness.PatternRenderer{StepName: step.Name, Delimiters: delims}).Apply(declared); err != nil {
+			return false, err
+		}
 		id := freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}
 		facts, err := p.checker.Compute(effective, declared, id)
 		if err != nil {

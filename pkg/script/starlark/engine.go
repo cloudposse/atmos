@@ -328,8 +328,9 @@ func (s *session) predeclared() starlark.StringDict {
 			"setenv":   starlark.NewBuiltin("os.setenv", s.setenv),
 		}),
 		"exec": module("exec", starlark.StringDict{
-			"run":   starlark.NewBuiltin("exec.run", s.exec),
-			"which": starlark.NewBuiltin("exec.which", s.which),
+			"pipeline": starlark.NewBuiltin("exec.pipeline", s.pipeline),
+			"run":      starlark.NewBuiltin("exec.run", s.exec),
+			"which":    starlark.NewBuiltin("exec.which", s.which),
 		}),
 		"log": module("log", s.logMembers()),
 		"ci":  s.ciModule(),

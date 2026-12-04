@@ -238,7 +238,7 @@ prerequisites, and result details shared with YAML steps.
   <dt id="steps-hint">`steps.hint`</dt>
   <dd>Display a hint. See the <a href="/steps/type/hint">hint step reference</a>.</dd>
   <dt id="steps-http">`steps.http`</dt>
-  <dd>Make an HTTP request; steps.webhook is an alias. See the <a href="/steps/type/http">http step reference</a>.</dd>
+  <dd>Make an HTTP request; steps.webhook is an alias. Pass `response_file` and `checksum` to stream and verify a download, and `check = False` to return a failed status or an unreachable endpoint (`status_code` `0`) as the result. See the <a href="/steps/type/http">http step reference</a>.</dd>
   <dt id="steps-input">`steps.input`</dt>
   <dd>Prompt for a line of text. See the <a href="/steps/type/input">input step reference</a>.</dd>
   <dt id="steps-join">`steps.join`</dt>
