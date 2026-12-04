@@ -209,3 +209,29 @@ func TestDetectStagedRenames_GitError(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, renames)
 }
+
+// TestBuildChanges_SkippedMoveWithEditsKeepsOldFile verifies that a file that was moved and also heavily edited
+// (below git's default 50% rename similarity) still keeps its old file when the new path is skipped, instead of being
+// committed as a bare deletion.
+func TestBuildChanges_SkippedMoveWithEditsKeepsOldFile(t *testing.T) {
+	initTestIO(t)
+
+	original := "name: CI\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: ubuntu-latest\n  c:\n    runs-on: ubuntu-latest\n  d:\n    runs-on: ubuntu-latest\n"
+	// About a third of the lines survive the edit.
+	edited := "name: CI\non: push\njobs:\n  lint:\n    runs-on: macos-latest\n    steps: [checkout, setup-go, golangci-lint, cache, upload]\n  test:\n    runs-on: windows-latest\n    steps: [checkout, setup-go, go-test, coverage, report, notify]\n"
+
+	withTempGitRepo(t, func(dir string) {
+		commitInitial(t, dir, map[string]string{"ci.yml": original, "main.tf": "resource {}\n"})
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
+		runGit(t, dir, "mv", "ci.yml", ".github/workflows/ci.yml")
+		writeFile(t, dir, filepath.Join(".github", "workflows", "ci.yml"), edited)
+		writeFile(t, dir, "main.tf", "resource { changed = true }\n")
+		runGit(t, dir, "add", "-A")
+
+		changes, err := buildChanges()
+		require.NoError(t, err)
+		require.NotNil(t, changes)
+		assert.Equal(t, []string{"main.tf"}, additionPaths(changes))
+		assert.Empty(t, changes.Deletions, "ci.yml is kept because its moved copy is skipped")
+	})
+}

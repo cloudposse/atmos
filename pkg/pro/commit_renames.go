@@ -13,12 +13,19 @@ import (
 // the status (for example R100), the old path, and the new path.
 const renameStatusFields = 3
 
+// renameSimilarity is the similarity at which a deletion and an addition are paired as a rename. Git's default (50%)
+// misses a file that was moved and also heavily edited, which would then look like an unrelated deletion and, if the
+// new path is skipped, be committed as a bare deletion. A low threshold pairs those too; pairing an unrelated file by
+// mistake only keeps that file (with a warning) when its supposed new path is skipped, so nothing is lost.
+const renameSimilarity = "1%"
+
 // detectStagedRenames returns the staged renames as a map from the new path to the old path. Additions and
 // deletions are detected with --no-renames, so a rename is reported as a deletion of the old path and an addition of
 // the new path. This pairs them again, including an explicit `git rm` and `git add` of the same content, which the
-// index records the same way as `git mv`.
+// index records the same way as `git mv`, and a moved file that was also edited (see renameSimilarity). Paths are
+// relative to the repository root even when diff.relative is set (--no-relative).
 func detectStagedRenames() (map[string]string, error) {
-	cmd := exec.Command("git", "diff", "--cached", "--name-status", "-M", "-z", "--diff-filter=R")
+	cmd := exec.Command("git", "diff", "--cached", "--name-status", "--no-relative", "-M"+renameSimilarity, "-z", "--diff-filter=R")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err

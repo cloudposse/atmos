@@ -332,9 +332,10 @@ func detectChanges() (additions []string, deletions []string, err error) {
 
 // gitDiffCachedNames runs git diff --cached --name-only with the given filter.
 // A rename is reported as a deletion and an addition (--no-renames), and paths
-// are read unquoted (-z).
+// are read unquoted (-z) and relative to the repository root even when
+// diff.relative is set (--no-relative).
 func gitDiffCachedNames(filter string) ([]string, error) {
-	args := []string{"diff", "--cached", "--name-only", "--no-renames", "-z", "--diff-filter=" + filter}
+	args := []string{"diff", "--cached", "--name-only", "--no-relative", "--no-renames", "-z", "--diff-filter=" + filter}
 	cmd := exec.Command("git", args...)
 	out, err := cmd.Output()
 	if err != nil {
@@ -394,7 +395,8 @@ func gitRepoRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	// Remove only the line terminator: the directory name itself may end with whitespace.
+	return strings.TrimRight(string(out), "\r\n"), nil
 }
 
 // collectFileContents reads each file and base64-encodes its contents.
