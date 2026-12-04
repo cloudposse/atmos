@@ -68,7 +68,8 @@ The other problems came from reading the working tree instead of what was staged
     - For a move, the hint says to unstage both paths (unstaging only the new path would leave the deletion staged)
       and not to run the command again with an `--add` pattern that matches the old path but not the new one, which
       stages the deletion again without the skipped file and would commit it alone. `--all`, or a pattern that matches
-      both paths, stages both again and the command fails the same way. For an unrelated deletion, it says to unstage only the skipped file
+      both paths, stages both again and the command fails the same way, unless the new path is ignored by
+      `.gitignore` (then only the deletion is staged). For an unrelated deletion, it says to unstage only the skipped file
       and retry without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.
   - `countRenamePairs` counts confident renames, so each counts once toward the limit.
 - New `pkg/pro/commit_staged.go`: `collectStagedContents` reads the index.
