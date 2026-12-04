@@ -68,6 +68,8 @@ vendor:
     When this setting is configured, relative [`targets`](/vendor/config/sources) in the manifest are resolved against the Atmos `base_path`
     as well — not against the directory containing the manifest. This means the manifest can live anywhere (for example, next to `atmos.yaml`
     in a configuration directory outside the project root) while vendored artifacts still land in the same tree as the components and stacks.
+    Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-04` keep resolving relative targets against the
+    directory containing the manifest.
 
     **Default:** `vendor.yaml`
 

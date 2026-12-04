@@ -1207,9 +1207,84 @@ func TestResolveVendorTargetBasePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, resolveVendorTargetBasePath(tt.atmosConfig, tt.vendorConfigFileName))
+			assert.Equal(t, tt.expected, resolveVendorTargetBasePath(tt.atmosConfig, tt.vendorConfigFileName, true))
 		})
 	}
+
+	// Editions pinned before vendorPathAnchorsBehavior keep every relative target next to the
+	// manifest, including the reported layout.
+	t.Run("earlier edition keeps targets relative to the manifest", func(t *testing.T) {
+		for _, tt := range tests {
+			assert.Equal(t, filepath.Dir(tt.vendorConfigFileName),
+				resolveVendorTargetBasePath(tt.atmosConfig, tt.vendorConfigFileName, false), tt.name)
+		}
+	})
+}
+
+// TestVendorDeclaringFileAnchors covers the edition gate for the vendor path anchors: unpinned
+// projects and pins on or after the journal date get the current anchors, earlier pins keep the old
+// ones, and a malformed pin is an error rather than a silent choice.
+func TestVendorDeclaringFileAnchors(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   *schema.AtmosConfiguration
+		expected bool
+		wantErr  bool
+	}{
+		{name: "nil config uses the current edition", config: nil, expected: true},
+		{name: "unpinned project uses the current anchors", config: &schema.AtmosConfiguration{}, expected: true},
+		{name: "pin on the change date uses the current anchors", config: &schema.AtmosConfiguration{Edition: "2026-12-04"}, expected: true},
+		{name: "pin the day before keeps the root-manifest anchors", config: &schema.AtmosConfiguration{Edition: "2026-12-03"}, expected: false},
+		{name: "year pin before the change keeps the root-manifest anchors", config: &schema.AtmosConfiguration{Edition: "2025"}, expected: false},
+		{name: "malformed pin is an error", config: &schema.AtmosConfiguration{Edition: "not-a-date"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := vendorDeclaringFileAnchors(tt.config)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+// TestRootManifestSources verifies root sources lose per-file provenance in a copy, so each file of a
+// directory-valued vendor.base_path keeps the root anchor, without mutating the caller's slice.
+func TestRootManifestSources(t *testing.T) {
+	original := []schema.AtmosVendorSource{
+		{Component: "vpc", BasePath: filepath.Join("project", "vendor")},
+		{Component: "eks", BasePath: filepath.Join("project", "vendor")},
+	}
+
+	roots := rootManifestSources(original)
+
+	require.Len(t, roots, 2)
+	assert.Equal(t, "vpc", roots[0].Component)
+	assert.Empty(t, roots[0].BasePath)
+	assert.Equal(t, "eks", roots[1].Component)
+	assert.Empty(t, roots[1].BasePath)
+	assert.Equal(t, filepath.Join("project", "vendor"), original[0].BasePath, "the caller's sources must not be modified")
+	assert.Equal(t, filepath.Join("project", "vendor"), original[1].BasePath, "the caller's sources must not be modified")
+	assert.Nil(t, rootManifestSources(nil))
+}
+
+// TestAnchorSourcesToRootManifest verifies the earlier-edition path: every source, imported or not,
+// falls back to the root manifest's directory.
+func TestAnchorSourcesToRootManifest(t *testing.T) {
+	rootDir := filepath.Join("repo", "root")
+	sources := []schema.AtmosVendorSource{
+		{Component: "mid", BasePath: filepath.Join(rootDir, "vendor")},
+		{Component: "root"},
+	}
+
+	anchorSourcesToRootManifest(sources)
+
+	assert.Equal(t, rootDir, resolveVendorSourceBasePath(&sources[0], rootDir))
+	assert.Equal(t, rootDir, resolveVendorSourceBasePath(&sources[1], rootDir))
 }
 
 // TestResolveVendorSourceBasePath covers which directory a relative local `source` is anchored to

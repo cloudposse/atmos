@@ -39,6 +39,9 @@ Relative [`targets`](/vendor/config/sources) behave differently on purpose: they
 source resolves them against the same root — the Atmos `base_path` when [`vendor.base_path`](/cli/configuration/vendor) is configured,
 otherwise the directory of the top-level manifest. Splitting a manifest into imports therefore never changes where components are vendored to.
 
+Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-04` resolve relative local sources in imported manifests,
+and relative targets, against the directory of the top-level manifest.
+
 ## Glob Pattern Support
 
 Import paths support [POSIX-style glob patterns](https://en.wikipedia.org/wiki/Glob_(programming)) for matching multiple files:

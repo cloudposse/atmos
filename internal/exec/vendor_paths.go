@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/cloudposse/atmos/pkg/edition"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -21,6 +23,26 @@ import (
 //
 // Sources are anchored per manifest so an imported manifest stays self-contained; targets are
 // anchored to a single root so splitting a manifest into imports never moves vendored artifacts.
+//
+// Both anchors changed for existing projects, so they are selected by edition: projects pinned
+// before vendorPathAnchorsBehavior keep resolving relative targets and every relative local source
+// against the root manifest's directory, as earlier releases did.
+
+// vendorPathAnchorsBehavior is the edition behavior key for the anchors described above.
+const vendorPathAnchorsBehavior = "vendor.relative_path_anchors"
+
+// vendorDeclaringFileAnchors reports whether the active edition uses the current anchors: relative
+// targets against the Atmos base path when `vendor.base_path` locates the manifest, and relative
+// local sources in imported manifests against the manifest that declares them. Unpinned projects
+// get the current anchors. A malformed pin or an unknown behavior key is returned as an error rather
+// than silently selecting either path.
+func vendorDeclaringFileAnchors(atmosConfig *schema.AtmosConfiguration) (bool, error) {
+	pin := ""
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	return edition.BehaviorChanged(pin, vendorPathAnchorsBehavior)
+}
 
 // getVendorDirToUse returns the appropriate vendor directory for file resolution. It prefers
 // the precomputed VendorDirAbsolutePath (set by AtmosConfigAbsolutePaths, the same mechanism
@@ -70,11 +92,12 @@ func resolveVendorConfigFilePath(atmosConfig *schema.AtmosConfiguration, vendorC
 // configuration expects them, not next to the manifest.
 //
 // Otherwise the manifest was discovered next to the working directory, and relative targets stay
-// relative to the manifest itself.
-func resolveVendorTargetBasePath(atmosConfig *schema.AtmosConfiguration, vendorConfigFileName string) string {
+// relative to the manifest itself. Editions pinned before vendorPathAnchorsBehavior
+// (declaringFileAnchors false) always resolve relative targets against the manifest's directory.
+func resolveVendorTargetBasePath(atmosConfig *schema.AtmosConfiguration, vendorConfigFileName string, declaringFileAnchors bool) string {
 	vendorConfigFilePath := filepath.Dir(vendorConfigFileName)
 
-	if atmosConfig == nil || atmosConfig.Vendor.BasePath == "" {
+	if !declaringFileAnchors || atmosConfig == nil || atmosConfig.Vendor.BasePath == "" {
 		return vendorConfigFilePath
 	}
 
@@ -86,7 +109,8 @@ func resolveVendorTargetBasePath(atmosConfig *schema.AtmosConfiguration, vendorC
 	}
 
 	if basePath != vendorConfigFilePath {
-		log.Debug("Resolving relative vendor targets against the Atmos base path",
+		log.Debug(
+			"Resolving relative vendor targets against the Atmos base path",
 			"vendor_config_file", vendorConfigFileName,
 			"vendor_base_path", atmosConfig.Vendor.BasePath,
 			"base_path", basePath,
@@ -104,12 +128,36 @@ func resolveVendorTargetBasePath(atmosConfig *schema.AtmosConfiguration, vendorC
 // Sources pulled in through `spec.imports` are merged into one flat list, so without the per-source
 // provenance recorded in BasePath they would all be anchored to the root manifest instead of the
 // imported manifest that declares them. Falls back to the root manifest's directory for sources
-// that carry no provenance.
+// that carry no provenance: root sources (see rootManifestSources) and, in editions pinned before
+// vendorPathAnchorsBehavior, every source (see anchorSourcesToRootManifest).
 func resolveVendorSourceBasePath(source *schema.AtmosVendorSource, vendorConfigFilePath string) string {
 	if source != nil && source.BasePath != "" {
 		return source.BasePath
 	}
 	return vendorConfigFilePath
+}
+
+// rootManifestSources returns a copy of the root manifest's sources without per-file provenance, so
+// they resolve against the root anchor (filepath.Dir of the configured manifest path) as they always
+// have. This matters when `vendor.base_path` names a directory: each manifest file in it is a root
+// manifest, and its relative local sources keep resolving against the directory's parent, not the
+// directory itself. Only sources merged in through `spec.imports` keep their declaring manifest's
+// directory.
+func rootManifestSources(sources []schema.AtmosVendorSource) []schema.AtmosVendorSource {
+	roots := slices.Clone(sources)
+	for i := range roots {
+		roots[i].BasePath = ""
+	}
+	return roots
+}
+
+// anchorSourcesToRootManifest drops per-file provenance from every source, restoring the anchor
+// used before vendorPathAnchorsBehavior: all relative local sources, imported or not, resolve
+// against the root manifest's directory.
+func anchorSourcesToRootManifest(sources []schema.AtmosVendorSource) {
+	for i := range sources {
+		sources[i].BasePath = ""
+	}
 }
 
 // resolveVendorTargetPath resolves a single templated target path against the vendor target base

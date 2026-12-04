@@ -227,9 +227,12 @@ func mergeVendorConfigFiles(configFiles []string) (schema.AtmosVendorConfig, err
 func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	defer perf.Track(nil, "exec.ExecuteAtmosVendorInternal")()
 
-	var err error
 	vendorConfigFilePath := filepath.Dir(params.vendorConfigFileName)
-	targetBasePath := resolveVendorTargetBasePath(params.atmosConfig, params.vendorConfigFileName)
+	declaringFileAnchors, err := vendorDeclaringFileAnchors(params.atmosConfig)
+	if err != nil {
+		return err
+	}
+	targetBasePath := resolveVendorTargetBasePath(params.atmosConfig, params.vendorConfigFileName, declaringFileAnchors)
 
 	// logInitialMessage applies displayPath to what it prints; params.vendorConfigFileName itself
 	// stays untouched (and possibly absolute) for the actual file/source resolution below.
@@ -237,16 +240,20 @@ func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	if len(params.atmosVendorSpec.Sources) == 0 && len(params.atmosVendorSpec.Imports) == 0 {
 		return fmt.Errorf("%w '%s'", ErrMissingVendorConfigDefinition, displayPath(params.vendorConfigFileName))
 	}
-	// Process imports and return all sources from all the imports and from `vendor.yaml`.
+	// Process imports and return all sources from all the imports and from `vendor.yaml`. Root
+	// sources keep the root anchor; only imported sources carry their declaring manifest's directory.
 	sources, _, err := processVendorImports(
 		params.atmosConfig,
 		params.vendorConfigFileName,
 		params.atmosVendorSpec.Imports,
-		params.atmosVendorSpec.Sources,
+		rootManifestSources(params.atmosVendorSpec.Sources),
 		[]string{params.vendorConfigFileName},
 	)
 	if err != nil {
 		return err
+	}
+	if !declaringFileAnchors {
+		anchorSourcesToRootManifest(sources)
 	}
 
 	if len(sources) == 0 {
