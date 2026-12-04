@@ -1162,8 +1162,8 @@ func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...st
 
 	// Try the expected path first (binDir/owner/repo/version/binaryName)
 	expectedPath := i.GetBinaryPath(owner, repo, version, name)
-	if _, err := os.Stat(expectedPath); err == nil {
-		return expectedPath, nil
+	if path, ok := installedBinaryPath(expectedPath); ok {
+		return path, nil
 	}
 
 	// Try the alternative path structure (binDir/version/binaryName) that was used in some installations
@@ -1174,8 +1174,8 @@ func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...st
 	}
 
 	alternativePath := filepath.Join(i.binDir, version, fallbackName)
-	if _, err := os.Stat(alternativePath); err == nil {
-		return alternativePath, nil
+	if path, ok := installedBinaryPath(alternativePath); ok {
+		return path, nil
 	}
 
 	// If neither path exists, return an error

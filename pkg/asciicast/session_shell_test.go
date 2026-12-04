@@ -3,9 +3,11 @@ package asciicast
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -300,9 +302,11 @@ func TestMarkPromptEscapes(t *testing.T) {
 	})
 }
 
-func TestFirstOutputLines(t *testing.T) {
-	assert.Equal(t, "no output", firstOutputLines("\r\n  \n"))
-	assert.Equal(t, "sh: --x: invalid option; Usage: sh", firstOutputLines("\r\nsh: --x: invalid option\r\nUsage: sh\r\nmore\r\n"))
+func TestShellOutputExcerpt(t *testing.T) {
+	const output = "\r\nsh: --x: invalid option\r\nUsage: sh\r\n \r\nmore\r\n"
+	assert.Equal(t, "no output", shellOutputExcerpt("\r\n  \n", firstOutputLines))
+	assert.Equal(t, "sh: --x: invalid option; Usage: sh", shellOutputExcerpt(output, firstOutputLines))
+	assert.Equal(t, "Usage: sh; more", shellOutputExcerpt(output, lastOutputLines))
 }
 
 // TestRunSessionReportsShellThatExitsAtStartup verifies a shell that exits
@@ -323,6 +327,65 @@ func TestRunSessionReportsShellThatExitsAtStartup(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrCastSessionShellExited)
 	assert.Contains(t, err.Error(), "exit status 3")
 	assert.Contains(t, err.Error(), "about to fail")
+}
+
+func TestFailedInputWaitsForShellDiagnostics(t *testing.T) {
+	for _, action := range []SessionAction{{Type: "write", Text: "hi"}, {Type: "key", Key: "enter"}} {
+		t.Run(action.Type, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reader, writer := io.Pipe()
+				require.NoError(t, reader.Close())
+				t.Cleanup(func() { _ = writer.Close() })
+				state := newWaitTestState()
+				appendSessionOutput(state, "ready\r\nprevious command\r\ncommand succeeded\r\n")
+				actionErr := runAction(t.Context(), &syncWriter{w: writer}, state, &action, &SessionOptions{})
+				require.ErrorIs(t, actionErr, io.ErrClosedPipe)
+
+				exitErr := errors.New("exit status 3")
+				proc := &sessionProcess{
+					kill: func() { t.Error("exiting shell was killed before diagnostics arrived") },
+					wait: func() error { return exitErr },
+				}
+				go func() {
+					time.Sleep(time.Millisecond)
+					appendSessionOutput(state, "failed to start tool\r\n\x1b[31mbad shell option\x1b[0m\r\n\r\n")
+					state.finishRead(io.EOF)
+				}()
+				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", actionErr)
+				require.ErrorIs(t, err, errUtils.ErrCastSessionShellExited)
+				require.ErrorIs(t, err, exitErr)
+				require.ErrorContains(t, err, "failed to start tool; bad shell option")
+				require.NotContains(t, err.Error(), "command succeeded")
+			})
+		})
+	}
+}
+
+func TestFailedInputReapsShellThatKeepsRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		outputClosed bool
+	}{
+		{"output still open", false},
+		{"output already closed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				killed := make(chan struct{})
+				proc := &sessionProcess{
+					kill: func() { close(killed) },
+					wait: newSessionProcessWait(func() error { <-killed; return nil }),
+				}
+				state := newWaitTestState()
+				if tc.outputClosed {
+					state.finishRead(io.EOF)
+				}
+				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", errSessionInputWrite)
+				require.ErrorIs(t, err, errSessionInputWrite)
+				require.NotErrorIs(t, err, errUtils.ErrCastSessionShellExited)
+			})
+		})
+	}
 }
 
 func TestFinishSessionWithDiagnosticsPreservesCauseAndOutput(t *testing.T) {

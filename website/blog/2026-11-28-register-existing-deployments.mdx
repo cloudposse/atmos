@@ -1,0 +1,45 @@
+---
+slug: register-existing-deployments
+title: "Bring an existing deployment into an Atmos stack"
+authors: [osterman]
+tags: [feature, dx]
+---
+
+You already have a Terraform root, Helm chart, or Packer template that works. The first question when trying Atmos is whether you can get the same plan, render, or build with the files you already use. You can now try it from your repository and let Atmos write the stack manifest. [Try Atmos with your tool](/quick-start/try-your-tool).
+
+<!--truncate-->
+
+## The Problem
+
+A Terraform root can produce different plans depending on the engine, workspace, and order of its variable files. Choosing a new environment name alone tells you little about which state a plan will use.
+
+## The Fix
+
+Run `atmos stack add` in a terminal to discover existing deployments. Choose a source, name the Atmos stack, and review the proposed files before saving. Atmos prints the next command for that component and stack. [Register an existing deployment](/cli/commands/stack/usage#register-an-existing-deployment).
+
+## How to Use It
+
+Suppose your initialized Terraform root is in `infra/network` and uses local state. From the repository root, run:
+
+```shell
+atmos stack add
+```
+
+Choose `infra/network`, enter `dev` for the Atmos stack, and accept `network` as the component name. If your usual plan uses extra varfiles, select them in the same order. After saving, run:
+
+```shell
+atmos terraform plan network -s dev
+```
+
+To register the same root for production, choose a second Atmos stack and its existing native workspace. For example, if production uses workspace `blue` and only automatically loaded variables:
+
+```shell
+atmos stack add ./infra/network -s prod --workspace blue
+atmos terraform plan network -s prod
+```
+
+For CloudFormation, run `atmos aws cfn init` from your template repository. Select one template and enter multiple AWS stack names to register independently deployable instances in a single Atmos stack. [Initialize CloudFormation stacks](/cli/commands/aws/cloudformation/init).
+
+## Get Involved
+
+If you have a project layout that discovery misses, share its directory structure and the native command you normally run in [Atmos discussions](https://github.com/orgs/cloudposse/discussions).
