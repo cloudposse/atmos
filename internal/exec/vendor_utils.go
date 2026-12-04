@@ -458,11 +458,11 @@ func resolveAtmosVendorSource(params *vendorSourceParams, indexSource int) (*atm
 	// their own provenance), not the root manifest -- see resolveVendorSourceBasePath.
 	sourceBasePath := resolveVendorSourceBasePath(src, params.vendorConfigFilePath)
 
-	useOciScheme, useLocalFileSystem, sourceIsLocalFile, err := determineSourceType(&uri, sourceBasePath)
+	st, err := determineSourceType(&uri, sourceBasePath)
 	if err != nil {
 		return nil, err
 	}
-	if !useLocalFileSystem {
+	if !st.UseLocalFileSystem {
 		if err := u.ValidateURI(uri); err != nil {
 			if strings.Contains(uri, "..") {
 				return nil, fmt.Errorf("invalid URI for component %s: %w: Please ensure the source is a valid local path", src.Component, err)
@@ -474,8 +474,8 @@ func resolveAtmosVendorSource(params *vendorSourceParams, indexSource int) (*atm
 	return &atmosVendorSourceResolution{
 		URI:               uri,
 		TemplateData:      tmplData,
-		PkgType:           install.DeterminePackageType(useOciScheme, useLocalFileSystem),
-		SourceIsLocalFile: sourceIsLocalFile,
+		PkgType:           install.DeterminePackageType(st.UseOciScheme, st.UseLocalFileSystem),
+		SourceIsLocalFile: st.SourceIsLocalFile,
 		RawVersion:        rawVersion,
 	}, nil
 }
@@ -526,11 +526,11 @@ func resolveTargetOverride(params *processTargetsParams, indexTarget int, tgt sc
 
 	// Recompute source classification from the re-resolved URI, since per-target version
 	// overrides may produce a URI with a different scheme or locality than the source-level URI.
-	useOciScheme, useLocalFileSystem, sourceIsLocalFile, err := determineSourceType(&effectiveURI, params.SourceBasePath)
+	st, err := determineSourceType(&effectiveURI, params.SourceBasePath)
 	if err != nil {
 		return nil, err
 	}
-	if !useLocalFileSystem {
+	if !st.UseLocalFileSystem {
 		if err := u.ValidateURI(effectiveURI); err != nil {
 			return nil, fmt.Errorf("invalid URI for component %s: %w", params.Source.Component, err)
 		}
@@ -541,8 +541,8 @@ func resolveTargetOverride(params *processTargetsParams, indexTarget int, tgt sc
 		version:           resolvedVersion,
 		rawVersion:        rawVersion,
 		tmplData:          tmplData,
-		pkgType:           install.DeterminePackageType(useOciScheme, useLocalFileSystem),
-		sourceIsLocalFile: sourceIsLocalFile,
+		pkgType:           install.DeterminePackageType(st.UseOciScheme, st.UseLocalFileSystem),
+		sourceIsLocalFile: st.SourceIsLocalFile,
 	}, nil
 }
 

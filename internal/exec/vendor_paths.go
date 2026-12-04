@@ -169,23 +169,32 @@ func resolveVendorTargetPath(targetBasePath, target string) string {
 	return filepath.Join(targetBasePath, target)
 }
 
-// determineSourceType classifies a vendor source URI as OCI, local, or remote. sourceBasePath is the
-// directory a relative local source is anchored to — the manifest that declared the source, see
-// resolveVendorSourceBasePath.
-func determineSourceType(uri *string, sourceBasePath string) (bool, bool, bool, error) {
-	// Determine if the URI is an OCI scheme, a local file, or remote
-	useLocalFileSystem := false
-	sourceIsLocalFile := false
-	useOciScheme := strings.HasPrefix(*uri, "oci://")
-	if useOciScheme {
+// vendorSourceType is how determineSourceType classifies a vendor source URI.
+type vendorSourceType struct {
+	// UseOciScheme is set when the URI uses the oci:// scheme (the prefix is stripped).
+	UseOciScheme bool
+	// UseLocalFileSystem is set when the URI names a local path.
+	UseLocalFileSystem bool
+	// SourceIsLocalFile is set when that local path is a single file rather than a directory.
+	SourceIsLocalFile bool
+}
+
+// determineSourceType classifies a vendor source URI as OCI, local, or remote. The sourceBasePath
+// argument is the directory a relative local source is anchored to: the manifest that declared the
+// source, see resolveVendorSourceBasePath.
+func determineSourceType(uri *string, sourceBasePath string) (vendorSourceType, error) {
+	var st vendorSourceType
+	// Determine if the URI is an OCI scheme, a local file, or remote.
+	if strings.HasPrefix(*uri, "oci://") {
+		st.UseOciScheme = true
 		*uri = strings.TrimPrefix(*uri, "oci://")
-		return useOciScheme, useLocalFileSystem, sourceIsLocalFile, nil
+		return st, nil
 	}
 
 	absPath, err := u.JoinPathAndValidate(sourceBasePath, *uri)
-	// if URI contain path traversal is path should be resolved
+	// If the URI contains path traversal, the path must resolve.
 	if err != nil && strings.Contains(*uri, "..") && !strings.HasPrefix(*uri, "file://") {
-		return useOciScheme, useLocalFileSystem, sourceIsLocalFile, fmt.Errorf("invalid source path '%s': %w", *uri, err)
+		return st, fmt.Errorf("invalid source path '%s': %w", *uri, err)
 	}
 	if err == nil {
 		// Write the anchored path back to the caller: the package is downloaded from this URI, so
@@ -194,25 +203,23 @@ func determineSourceType(uri *string, sourceBasePath string) (bool, bool, bool, 
 		// is now a filesystem path, and parsing it as a URL would read a Windows drive letter
 		// ("C:\...") as a scheme.
 		*uri = absPath
-		useLocalFileSystem = true
-		sourceIsLocalFile = u.FileExists(*uri)
-		return useOciScheme, useLocalFileSystem, sourceIsLocalFile, nil
+		st.UseLocalFileSystem = true
+		st.SourceIsLocalFile = u.FileExists(*uri)
+		return st, nil
 	}
 
 	parsedURL, err := url.Parse(*uri)
 	if err != nil {
-		return useOciScheme, useLocalFileSystem, sourceIsLocalFile, err
+		return st, err
 	}
-	if parsedURL.Scheme != "" {
-		if parsedURL.Scheme == "file" {
-			*uri, _ = vendor.ResolveFileURIPath(*uri)
-			if !filepath.IsAbs(*uri) {
-				*uri = filepath.Join(sourceBasePath, *uri)
-			}
-			useLocalFileSystem = true
-			sourceIsLocalFile = u.FileExists(*uri)
+	if parsedURL.Scheme == "file" {
+		*uri, _ = vendor.ResolveFileURIPath(*uri)
+		if !filepath.IsAbs(*uri) {
+			*uri = filepath.Join(sourceBasePath, *uri)
 		}
+		st.UseLocalFileSystem = true
+		st.SourceIsLocalFile = u.FileExists(*uri)
 	}
 
-	return useOciScheme, useLocalFileSystem, sourceIsLocalFile, nil
+	return st, nil
 }
