@@ -39,15 +39,23 @@ configuration. You can optionally add `if: github.actor != 'atmos-pro[bot]'` to 
 for efficiency.
 :::
 
-:::note Skipped Files
-Some staged files are not sent, each with a warning: files larger than 2 MiB; paths that are absolute, contain `..`,
-or are under `.github/` (to prevent workflow injection); and anything that is not a regular file, such as a symlink or
-a submodule. Symlinks are skipped rather than followed, because the commit API can only write regular files. If the
-new path of a staged rename or move (including a file that was moved and edited) is skipped, the rename is not committed and the original file is kept, so a
-skipped rename never deletes the file from the branch. The rest of the staged changes are still committed.
+:::note What Gets Committed
+The command commits the staged version of each file (from the Git index), not the working tree, so unstaged edits are
+never sent. It works from any directory in the repository.
 
-Staged paths are relative to the repository root, so the command can run from any directory in the repository. A
-rename counts as one changed file toward the limit of 200.
+Some staged files are not sent, each with a warning: files larger than 2 MiB; paths that are absolute, contain `..`,
+or are under `.github/` (to prevent workflow injection); and entries that are not regular files, such as symlinks and
+submodules, which the commit API cannot write. The rest of the staged changes are still committed.
+
+A skipped file never turns a rename into a bare deletion:
+
+- If the new path of a staged rename or move is skipped, the rename is not committed and the original file is kept.
+- If a staged deletion shares only part of its content with a skipped file (for example, a file that was moved under
+  `.github/` and heavily edited), Atmos cannot tell a move from an unrelated deletion. The command fails without
+  submitting anything and lists both paths. Keep the file at its old path, move it to a path that can be committed, or
+  unstage the skipped file.
+
+A rename counts as one changed file toward the limit of 200.
 :::
 
 ## Examples

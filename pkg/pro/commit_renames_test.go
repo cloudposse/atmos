@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
 )
 
@@ -173,23 +174,26 @@ func TestParseRenames(t *testing.T) {
 	tests := []struct {
 		name string
 		out  string
-		want map[string]string
+		want map[string]stagedRename
 	}{
-		{name: "empty output", out: "", want: map[string]string{}},
+		{name: "empty output", out: "", want: map[string]stagedRename{}},
 		{
-			name: "two renames, paths with spaces",
-			out:  "R100\x00old.tf\x00new.tf\x00R087\x00a b.yml\x00.github/a b.yml\x00",
-			want: map[string]string{"new.tf": "old.tf", ".github/a b.yml": "a b.yml"},
+			name: "two renames with scores, paths with spaces",
+			out:  "R100\x00old.tf\x00new.tf\x00R037\x00a b.yml\x00.github/a b.yml\x00",
+			want: map[string]stagedRename{
+				"new.tf":          {oldPath: "old.tf", score: 100},
+				".github/a b.yml": {oldPath: "a b.yml", score: 37},
+			},
 		},
 		{
-			name: "non-rename status is skipped",
-			out:  "M\x00x\x00y\x00R100\x00old\x00new\x00",
-			want: map[string]string{"new": "old"},
+			name: "non-rename status and unparsable score are skipped",
+			out:  "M\x00x\x00y\x00Rxx\x00a\x00b\x00R100\x00old\x00new\x00",
+			want: map[string]stagedRename{"new": {oldPath: "old", score: 100}},
 		},
 		{
 			name: "incomplete trailing record is ignored",
 			out:  "R100\x00old\x00new\x00R100\x00dangling\x00",
-			want: map[string]string{"new": "old"},
+			want: map[string]stagedRename{"new": {oldPath: "old", score: 100}},
 		},
 	}
 	for _, tt := range tests {
@@ -210,28 +214,73 @@ func TestDetectStagedRenames_GitError(t *testing.T) {
 	assert.Nil(t, renames)
 }
 
-// TestBuildChanges_SkippedMoveWithEditsKeepsOldFile verifies that a file that was moved and also heavily edited
-// (below git's default 50% rename similarity) still keeps its old file when the new path is skipped, instead of being
-// committed as a bare deletion.
-func TestBuildChanges_SkippedMoveWithEditsKeepsOldFile(t *testing.T) {
+// editedWorkflow is ciWorkflow after an edit that keeps about a third of its lines, below git's default rename
+// similarity.
+const (
+	ciWorkflow     = "name: CI\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: ubuntu-latest\n  c:\n    runs-on: ubuntu-latest\n  d:\n    runs-on: ubuntu-latest\n"
+	editedWorkflow = "name: CI\non: push\njobs:\n  lint:\n    runs-on: macos-latest\n    steps: [checkout, setup-go, golangci-lint, cache, upload]\n  test:\n    runs-on: windows-latest\n    steps: [checkout, setup-go, go-test, coverage, report, notify]\n"
+)
+
+// TestBuildChanges_WeakPairingWithSkippedFileFails covers a deletion that shares some content with a skipped staged
+// file, below git's default rename similarity. It may be a file that was moved and heavily edited (committing the
+// deletion alone would remove it from the branch) or an unrelated deletion (withholding it would silently drop it from
+// the commit). The two cannot be told apart, so the command fails before submitting and names both paths.
+func TestBuildChanges_WeakPairingWithSkippedFileFails(t *testing.T) {
 	initTestIO(t)
 
-	original := "name: CI\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: ubuntu-latest\n  c:\n    runs-on: ubuntu-latest\n  d:\n    runs-on: ubuntu-latest\n"
-	// About a third of the lines survive the edit.
-	edited := "name: CI\non: push\njobs:\n  lint:\n    runs-on: macos-latest\n    steps: [checkout, setup-go, golangci-lint, cache, upload]\n  test:\n    runs-on: windows-latest\n    steps: [checkout, setup-go, go-test, coverage, report, notify]\n"
+	tests := []struct {
+		name  string
+		stage func(t *testing.T, dir string)
+	}{
+		{
+			name: "moved into .github/ and heavily edited",
+			stage: func(t *testing.T, dir string) {
+				runGit(t, dir, "mv", "ci.yml", ".github/workflows/ci.yml")
+				writeFile(t, dir, filepath.Join(".github", "workflows", "ci.yml"), editedWorkflow)
+			},
+		},
+		{
+			name: "unrelated deletion and a skipped new file sharing some content",
+			stage: func(t *testing.T, dir string) {
+				runGit(t, dir, "rm", "ci.yml")
+				writeFile(t, dir, filepath.Join(".github", "workflows", "other.yml"), editedWorkflow)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withTempGitRepo(t, func(dir string) {
+				commitInitial(t, dir, map[string]string{"ci.yml": ciWorkflow, "main.tf": "resource {}\n"})
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
+				tt.stage(t, dir)
+				writeFile(t, dir, "main.tf", "resource { changed = true }\n")
+				runGit(t, dir, "add", "-A")
+
+				changes, err := buildChanges()
+				require.ErrorIs(t, err, errUtils.ErrAmbiguousSkippedRename)
+				assert.Contains(t, err.Error(), "ci.yml -> .github/workflows/")
+				assert.Nil(t, changes, "nothing is submitted")
+			})
+		})
+	}
+}
+
+// TestBuildChanges_WeakPairingWithCommittedFileSendsBothSides verifies that a weak pairing is harmless when the new
+// path is committed: the addition and the deletion are both sent.
+func TestBuildChanges_WeakPairingWithCommittedFileSendsBothSides(t *testing.T) {
+	initTestIO(t)
 
 	withTempGitRepo(t, func(dir string) {
-		commitInitial(t, dir, map[string]string{"ci.yml": original, "main.tf": "resource {}\n"})
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
-		runGit(t, dir, "mv", "ci.yml", ".github/workflows/ci.yml")
-		writeFile(t, dir, filepath.Join(".github", "workflows", "ci.yml"), edited)
-		writeFile(t, dir, "main.tf", "resource { changed = true }\n")
+		commitInitial(t, dir, map[string]string{"ci.yml": ciWorkflow})
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "workflows"), 0o755))
+		runGit(t, dir, "mv", "ci.yml", "workflows/ci.yml")
+		writeFile(t, dir, filepath.Join("workflows", "ci.yml"), editedWorkflow)
 		runGit(t, dir, "add", "-A")
 
 		changes, err := buildChanges()
 		require.NoError(t, err)
 		require.NotNil(t, changes)
-		assert.Equal(t, []string{"main.tf"}, additionPaths(changes))
-		assert.Empty(t, changes.Deletions, "ci.yml is kept because its moved copy is skipped")
+		assert.Equal(t, []string{"workflows/ci.yml"}, additionPaths(changes))
+		assert.Equal(t, []string{"ci.yml"}, deletionPaths(changes))
 	})
 }

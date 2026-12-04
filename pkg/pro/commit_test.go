@@ -239,58 +239,58 @@ func TestFilterPaths(t *testing.T) {
 }
 
 func TestCollectFileContents(t *testing.T) {
-	t.Run("reads and encodes files", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "modules", "test.tf")
-		content := []byte("resource \"aws_vpc\" \"main\" {}")
-		require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0o755))
-		err := os.WriteFile(filePath, content, 0o644)
-		require.NoError(t, err)
+	initTestIO(t)
 
-		// Paths are relative to the root, with forward slashes as git reports them, and are sent unchanged.
-		result, err := collectFileContents(tmpDir, []string{"modules/test.tf"})
-		require.NoError(t, err)
-		require.Len(t, result, 1)
-		assert.Equal(t, "modules/test.tf", result[0].Path)
+	t.Run("reads and encodes staged files", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			content := "resource \"aws_vpc\" \"main\" {}"
+			writeFile(t, dir, filepath.Join("modules", "test.tf"), content)
+			runGit(t, dir, "add", "-A")
 
-		decoded, err := base64.StdEncoding.DecodeString(result[0].Contents)
-		require.NoError(t, err)
-		assert.Equal(t, content, decoded)
+			// Paths are relative to the repository root, with forward slashes as git reports them, and are sent unchanged.
+			result, err := collectStagedContents([]string{"modules/test.tf"})
+			require.NoError(t, err)
+			require.Len(t, result, 1)
+			assert.Equal(t, "modules/test.tf", result[0].Path)
+
+			decoded, err := base64.StdEncoding.DecodeString(result[0].Contents)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(decoded))
+		})
 	})
 
 	t.Run("skips files exceeding size limit", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "large.bin")
-		// Create a file just over 2 MiB.
-		largeContent := make([]byte, maxFileSizeBytes+1)
-		err := os.WriteFile(filePath, largeContent, 0o644)
-		require.NoError(t, err)
+		withTempGitRepo(t, func(dir string) {
+			writeFile(t, dir, "large.bin", string(make([]byte, maxFileSizeBytes+1)))
+			runGit(t, dir, "add", "-A")
 
-		result, err := collectFileContents(tmpDir, []string{"large.bin"})
-		require.NoError(t, err)
-		assert.Empty(t, result)
+			result, err := collectStagedContents([]string{"large.bin"})
+			require.NoError(t, err)
+			assert.Empty(t, result)
+		})
 	})
 
 	t.Run("file at max size is included", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "exact.bin")
-		content := make([]byte, maxFileSizeBytes)
-		err := os.WriteFile(filePath, content, 0o644)
-		require.NoError(t, err)
+		withTempGitRepo(t, func(dir string) {
+			writeFile(t, dir, "exact.bin", string(make([]byte, maxFileSizeBytes)))
+			runGit(t, dir, "add", "-A")
 
-		result, err := collectFileContents(tmpDir, []string{"exact.bin"})
-		require.NoError(t, err)
-		require.Len(t, result, 1)
+			result, err := collectStagedContents([]string{"exact.bin"})
+			require.NoError(t, err)
+			require.Len(t, result, 1)
+		})
 	})
 
-	t.Run("nonexistent file returns error", func(t *testing.T) {
-		result, err := collectFileContents(t.TempDir(), []string{"nope.tf"})
-		require.Error(t, err)
-		assert.Nil(t, result)
+	t.Run("path not in the index returns error", func(t *testing.T) {
+		withTempGitRepo(t, func(_ string) {
+			result, err := collectStagedContents([]string{"nope.tf"})
+			require.ErrorIs(t, err, errUtils.ErrFailedToDetectChanges)
+			assert.Nil(t, result)
+		})
 	})
 
 	t.Run("empty input", func(t *testing.T) {
-		result, err := collectFileContents(t.TempDir(), []string{})
+		result, err := collectStagedContents([]string{})
 		require.NoError(t, err)
 		assert.Empty(t, result)
 	})

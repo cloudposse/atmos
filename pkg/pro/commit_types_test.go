@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,11 +40,15 @@ func TestValidateChangeCount_RenameCountsOnce(t *testing.T) {
 	require.ErrorIs(t, validateChangeCount(additions, deletions, nil), errUtils.ErrTooManyChanges)
 
 	// One of them is a rename, so there are 200 changed files.
-	renames := map[string]string{"new-0.tf": "old-0.tf"}
+	renames := map[string]stagedRename{"new-0.tf": {oldPath: "old-0.tf", score: 100}}
 	require.NoError(t, validateChangeCount(additions, deletions, renames))
 
+	// A weak pairing (below git's default similarity) is not a rename and counts as two changes.
+	weak := map[string]stagedRename{"new-0.tf": {oldPath: "old-0.tf", score: 30}}
+	require.ErrorIs(t, validateChangeCount(additions, deletions, weak), errUtils.ErrTooManyChanges)
+
 	// A rename whose old path is not among the deletions is not a pair and is counted normally.
-	require.ErrorIs(t, validateChangeCount(additions, deletions, map[string]string{"new-0.tf": "elsewhere.tf"}), errUtils.ErrTooManyChanges)
+	require.ErrorIs(t, validateChangeCount(additions, deletions, map[string]stagedRename{"new-0.tf": {oldPath: "elsewhere.tf", score: 100}}), errUtils.ErrTooManyChanges)
 }
 
 // TestBuildChanges_RenameCountsOnceEndToEnd verifies the rename count with a real staged rename.
@@ -123,17 +129,22 @@ func TestBuildChanges_SymlinksAreNotUploaded(t *testing.T) {
 	})
 }
 
-// TestCollectFileContents_SkipsNonRegularFiles verifies that a directory (as a submodule path would be) is skipped
-// with a warning instead of failing the whole command on the read.
-func TestCollectFileContents_SkipsNonRegularFiles(t *testing.T) {
+// TestCollectStagedContents_SkipsSubmodules verifies that a submodule (gitlink) entry is skipped with a warning
+// instead of failing the command.
+func TestCollectStagedContents_SkipsSubmodules(t *testing.T) {
 	initTestIO(t)
 
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "vendor", "module"), 0o755))
-	writeFile(t, root, "main.tf", "x\n")
+	withTempGitRepo(t, func(dir string) {
+		commitInitial(t, dir, map[string]string{"main.tf": "x\n"})
+		head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		runGit(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(string(head))+",vendor/module")
+		writeFile(t, dir, "main.tf", "y\n")
+		runGit(t, dir, "add", "main.tf")
 
-	result, err := collectFileContents(root, []string{"vendor/module", "main.tf"})
-	require.NoError(t, err)
-	require.Len(t, result, 1)
-	assert.Equal(t, "main.tf", result[0].Path)
+		result, err := collectStagedContents([]string{"main.tf", "vendor/module"})
+		require.NoError(t, err)
+		require.Len(t, result, 1)
+		assert.Equal(t, "main.tf", result[0].Path)
+	})
 }
