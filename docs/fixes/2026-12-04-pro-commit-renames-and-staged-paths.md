@@ -1,4 +1,4 @@
-# Fix: `atmos pro commit` never turns a skipped rename into a deletion, and commits exactly what is staged
+# Fix: `atmos pro commit` never turns a skipped, Git-paired rename into a bare deletion, and commits what is staged
 
 **Date:** 2026-12-04
 
@@ -127,5 +127,8 @@ A rename still sends two entries (a deletion and an addition) in the API request
 changed files can therefore carry more than 200 entries. The Atmos Pro API reports its own error if it enforces a
 lower limit, and no files are lost.
 
-A file rewritten so completely that it shares no content with its old version can't be paired. It is committed as a
-deletion plus a new file, like any other delete and add.
+A file rewritten so completely that it shares no content with its old version can't be paired by Git. If its new
+path is committable, it is committed as a deletion plus a new file. If its new path is skipped (over 2 MiB, or under
+`.github/`), only the deletion of the old path is committed, exactly as for an unrelated deletion: the two cases are
+indistinguishable in the index, and withholding every deletion whenever an addition is skipped would drop unrelated
+deletions. The `atmos pro commit` docs state this limit.
