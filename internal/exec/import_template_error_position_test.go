@@ -72,3 +72,19 @@ func TestImportTemplateErrorPositionUnchangedWithoutReserialization(t *testing.T
 	assert.Contains(t, err.Error(), `catalog/tmpl.yaml.tmpl:7:23:`, "line 7 holds the commented-out action")
 	assert.Contains(t, err.Error(), `map has no entry for key "subnet_name"`)
 }
+
+// TestImportTemplateErrorPositionNotAttributedToDroppedComment verifies that an action supplied by the import context
+// is not attributed to an identical action in a YAML comment, which the pre-pass dropped and never evaluated. The
+// position is removed instead.
+func TestImportTemplateErrorPositionNotAttributedToDroppedComment(t *testing.T) {
+	template := `# old: '{{ .missing }}'
+value: '{{ .payload }}'
+`
+	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+
+	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	msg := err.Error()
+	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
+	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:1:`, "the dropped comment on line 1 is not reported")
+	assert.Contains(t, msg, `map has no entry for key "missing"`)
+}

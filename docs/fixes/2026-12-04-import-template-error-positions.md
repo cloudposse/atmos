@@ -30,14 +30,27 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
 
 ## Changes
 
-- New `internal/exec/template_error_position.go` with `remapReserializedTemplateError`. When the rendered text differs
-  from the source, it reads the `NAME:LINE[:COL]` position for this template from the error message, finds the template
-  action at that position in the rendered text, and searches the source for the same action text. If the action occurs
-  exactly once (also trying YAML single-quote unescaping, `''` to `'`), the position is rewritten to the source line
-  and column, keeping the offset within the action. Otherwise the position is removed (`template: NAME: ...`), because
-  a wrong position is worse than none. The original error stays reachable through `Unwrap`, so `errors.Is` checks and
-  the deferral decision are unaffected.
-- `internal/exec/stack_processor_utils.go`: the import template render calls it on error, before any other handling.
+- `internal/exec/template_utils.go`: `processTmpl` is now a wrapper around the new `renderTemplate`, which also
+  returns the text that `text/template` parsed. Before rendering, auth, YAML literal, Starlark and encoded-literal
+  sections are replaced with placeholders, so error positions refer to that protected text. This applies even when the
+  YAML pre-pass did not run.
+- New `internal/exec/template_error_position.go` with `remapReserializedTemplateError`. When the parsed text differs
+  from the source file, it reads the `NAME:LINE[:COL]` position for the template from the error message, then finds
+  the template action at that position in the parsed text. The position is rewritten to the source position only when
+  every check below passes; otherwise it is removed (`template: NAME: ...`), because a wrong position is worse than
+  none.
+  - The action occurs exactly once in the parsed text. An action repeated there, such as one the import context
+    injected, cannot be told apart.
+  - It has exactly one source location, counting both its re-serialized spelling and the spelling with YAML's doubled
+    single quotes collapsed (`''` to `'`).
+  - After the YAML pre-pass, it is the source's only occurrence in a YAML key or value. Comments were dropped and never
+    evaluated, so an action that appears only in a comment does not count.
+  - The column keeps the offset within the action. When only the collapsed spelling matched, the column is dropped,
+    because collapsing shifts offsets inside the action.
+
+  The original error stays reachable through `Unwrap`, so `errors.Is` checks and the deferral decision are unaffected.
+- `internal/exec/stack_processor_utils.go`: the import template render uses `renderTemplate` and calls the mapping on
+  error, before any other handling.
 - `website/docs/stacks/imports.mdx`: new "Default Values for Missing Context Keys" section. It explains why
   `{{ .key | default "x" }}` fails for a missing key, shows `{{ index . "key" | default "x" }}`, points to the per-import
   and global `ignore_missing_template_values` settings, and adds a tip on templates inside YAML comments (use
@@ -54,11 +67,26 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
     `.monitoring_stage`.
   - `TestImportTemplateErrorPositionUnchangedWithoutReserialization`: a template that is not valid YAML before
     rendering skips the pre-pass, and its correct position (`7:23`) is kept.
-- New `internal/exec/template_error_position_test.go`: line and column mapping, line-only (parse error) mapping,
-  YAML single-quote escaping, and position removal for an action that appears twice, is missing from the source, is not
-  at the reported column, is unterminated, or whose line is out of range; a line-only position on a line with two
-  actions; no change for a nil error, text that was not re-serialized, another template's position, and an unparsable
-  number; `errors.Is` through the rewritten error. Every function in `template_error_position.go` has 100% statement
+  - `TestImportTemplateErrorPositionNotAttributedToDroppedComment`: an action supplied by the import context is not
+    attributed to an identical action in a dropped YAML comment, so the position is removed.
+- New `internal/exec/template_error_position_test.go` covers:
+  - mapping a line and column, and a line only (parse errors);
+  - YAML single-quote escaping and folded scalars containing an apostrophe, which keep the line only;
+  - removing the position when:
+    - the two spellings match different source locations;
+    - the context injects an action that otherwise appears only in a comment;
+    - the action is repeated in the parsed text;
+    - the source is not valid YAML after re-serialization;
+    - the action appears twice in the source, is missing from it, or is not at the reported column;
+    - the action is unterminated, or the line is out of range;
+    - a line-only position is on a line with two actions;
+  - protected text without re-serialization, where an action in a comment counts and the column follows the parsed
+    text;
+  - leaving the error unchanged for a nil error, unchanged text, missing parsed text, another template's position, and
+    an unparsable number;
+  - `errors.Is` through the rewritten error.
+
+  Every function in `template_error_position.go`, plus `processTmpl` and `renderTemplate`, has 100% statement
   coverage.
 - `go test ./internal/exec/` (full package), `./pkg/datafetcher/...` and `./pkg/schema/...` pass. `go build ./...`
   succeeds and `atmos lint --changed` reports 0 issues.

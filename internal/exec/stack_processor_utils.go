@@ -1350,10 +1350,11 @@ func processYAMLConfigFileWithContextInternal(
 		}
 
 		var tmplErr error
-		stackManifestTemplatesProcessed, tmplErr = processTmpl(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
+		var parsedTemplate string
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
 		if tmplErr != nil {
-			// The rendered text may be the re-serialized manifest, not the file; report positions in the file.
-			tmplErr = remapReserializedTemplateError(tmplErr, relativeFilePath, stackManifestTemplateInput, stackYamlConfig)
+			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
+			tmplErr = remapReserializedTemplateError(tmplErr, relativeFilePath, parsedTemplate, stackYamlConfig, stackManifestTemplateInput != stackYamlConfig)
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that

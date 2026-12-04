@@ -23,6 +23,8 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 		rendered string
 		msg      string
 		want     string
+		// keepComments models protected text that was not re-serialized, so source comments were rendered.
+		keepComments bool
 	}{
 		{
 			name:     "line and column map to the action in the source",
@@ -82,18 +84,67 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 			want:     `template: catalog/app.yaml.tmpl: boom`,
 		},
 		{
-			name:     "YAML single-quote escaping in the re-serialized action still maps",
+			name:     "YAML single-quote escaping maps the line only, since the offset inside the action changes",
 			source:   "a: \"{{ .x | default 'y' }}\"\n",
 			rendered: "b: c\na: '{{ .x | default ''y'' }}'\n",
 			msg:      `template: catalog/app.yaml.tmpl:2:7: boom`,
-			want:     `template: catalog/app.yaml.tmpl:1:7: boom`,
+			want:     `template: catalog/app.yaml.tmpl:1: boom`,
+		},
+		{
+			// The folded scalar is re-serialized single-quoted, which doubles the apostrophe.
+			name:     "folded scalar with an apostrophe maps the line only",
+			source:   "a: >-\n  {{ printf \"it's %s\" .missing }}\n",
+			rendered: "a: '{{ printf \"it''s %s\" .missing }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:1:23: executing "catalog/app.yaml.tmpl" at <.missing>: boom`,
+			want:     `template: catalog/app.yaml.tmpl:2: executing "catalog/app.yaml.tmpl" at <.missing>: boom`,
+		},
+		{
+			// The failing action from `a` matches the raw text of `b`; both spellings count, so this is ambiguous.
+			name:     "the two spellings at different source locations lose the position",
+			source:   "a: >-\n  {{ printf \"it's %s\" .missing }}\nb: >-\n  {{ printf \"it''s %s\" .missing }}\n",
+			rendered: "a: '{{ printf \"it''s %s\" .missing }}'\nb: '{{ printf \"it''''s %s\" .missing }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:1:23: boom`,
+			want:     `template: catalog/app.yaml.tmpl: boom`,
+		},
+		{
+			// The import context supplies the failing action, and the only source occurrence is a dropped comment
+			// that was never evaluated.
+			name:     "action injected by the context does not map to a dropped comment",
+			source:   "# {{ .missing }}\nvalue: '{{ .payload }}'\n",
+			rendered: "value: '{{ .missing }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:1:11: boom`,
+			want:     `template: catalog/app.yaml.tmpl: boom`,
+		},
+		{
+			name:     "action repeated in the parsed text loses its position",
+			source:   "a: '{{ .x }}'\nb: '{{ .p }}'\n",
+			rendered: "a: '{{ .x }}'\nb: '{{ .x }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:2:7: boom`,
+			want:     `template: catalog/app.yaml.tmpl: boom`,
+		},
+		{
+			name:     "source that is not valid YAML loses the position after re-serialization",
+			source:   "a: [{{ .x }}\n",
+			rendered: "z: 1\na: '{{ .x }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:2:7: boom`,
+			want:     `template: catalog/app.yaml.tmpl: boom`,
+		},
+		{
+			// Protection changes the parsed text without re-serialization. Comments are then rendered, so an action
+			// in a comment is a real occurrence, and the column follows the parsed text.
+			name:         "protected text without re-serialization maps to an action in a comment",
+			source:       "a: !literal some-long-value\n# {{ .missing }}\n",
+			rendered:     "a: __P0__\n#   {{ .missing }}\n",
+			msg:          `template: catalog/app.yaml.tmpl:2:8: boom`,
+			want:         `template: catalog/app.yaml.tmpl:2:6: boom`,
+			keepComments: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			original := errors.New(tt.msg)
-			got := remapReserializedTemplateError(original, name, tt.rendered, tt.source)
+			got := remapReserializedTemplateError(original, name, tt.rendered, tt.source, !tt.keepComments)
 			require.Error(t, got)
 			assert.Equal(t, tt.want, got.Error())
 			assert.ErrorIs(t, got, original, "the original error stays reachable")
@@ -104,17 +155,18 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 // TestRemapReserializedTemplateError_LeavesErrorUnchanged verifies the cases where nothing is rewritten: no error,
 // text that was not re-serialized, and a message without a position for this template.
 func TestRemapReserializedTemplateError_LeavesErrorUnchanged(t *testing.T) {
-	assert.NoError(t, remapReserializedTemplateError(nil, "t", "a", "b"))
+	assert.NoError(t, remapReserializedTemplateError(nil, "t", "a", "b", true))
 
 	err := errors.New(`template: t:9:3: boom`)
-	assert.Same(t, err, remapReserializedTemplateError(err, "t", "same", "same"), "text that was not re-serialized keeps its position")
+	assert.Same(t, err, remapReserializedTemplateError(err, "t", "same", "same", true), "text that was not re-serialized keeps its position")
+	assert.Same(t, err, remapReserializedTemplateError(err, "t", "", "source", true), "no parsed text (protection failed) keeps the error")
 
 	other := errors.New(`template: other.tmpl:9:3: boom`)
-	assert.Same(t, other, remapReserializedTemplateError(other, "t", "a", "b"), "a position for another template is left alone")
+	assert.Same(t, other, remapReserializedTemplateError(other, "t", "a", "b", true), "a position for another template is left alone")
 
 	for _, msg := range []string{`template: t:99999999999999999999:3: boom`, `template: t:9:99999999999999999999: boom`} {
 		overflow := errors.New(msg)
-		assert.Same(t, overflow, remapReserializedTemplateError(overflow, "t", "a", "b"), "an unparsable position is left alone")
+		assert.Same(t, overflow, remapReserializedTemplateError(overflow, "t", "a", "b", true), "an unparsable position is left alone")
 	}
 }
 
@@ -122,7 +174,7 @@ func TestRemapReserializedTemplateError_LeavesErrorUnchanged(t *testing.T) {
 // template error after its message is rewritten.
 func TestRemapReserializedTemplateError_PreservesSentinel(t *testing.T) {
 	wrapped := errors.Join(errUtils.ErrInvalidStackManifest, errors.New(`template: t:2:3: boom`))
-	got := remapReserializedTemplateError(wrapped, "t", "a\nb: {{ .x }}\n", "x")
+	got := remapReserializedTemplateError(wrapped, "t", "a\nb: {{ .x }}\n", "x", true)
 	assert.ErrorIs(t, got, errUtils.ErrInvalidStackManifest)
 	assert.NotContains(t, got.Error(), "t:2:3")
 }
