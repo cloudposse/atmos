@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -74,4 +75,45 @@ func TestCustomCommandStringFlagDefaultIsQuoted(t *testing.T) {
 
 	assert.Equal(t, `Replica count as a string (default "2")`, buildFlagDescription(cmd.PersistentFlags().Lookup("replicas")))
 	assert.Equal(t, "Count (default `3`)", buildFlagDescription(cmd.PersistentFlags().Lookup("count")))
+}
+
+func TestBareCustomCommandGroupUsage(t *testing.T) {
+	_ = NewTestKit(t)
+	root := &cobra.Command{Use: "atmos"}
+	group := schema.Command{Name: "secrets", Commands: []schema.Command{
+		{Name: "scan"}, {Name: "report"},
+	}}
+	require.NoError(t, processCustomCommands(schema.AtmosConfiguration{}, []schema.Command{group}, root))
+	root.SetArgs([]string{"secrets"})
+
+	originalExit := errUtils.OsExit
+	t.Cleanup(func() { errUtils.OsExit = originalExit })
+	errUtils.OsExit = func(code int) { panic(code) }
+	stdout, stderr := captureStdoutStderr(t, func() {
+		assert.PanicsWithValue(t, 1, func() { _ = root.Execute() })
+	})
+	assert.Empty(t, stdout)
+	for _, want := range []string{"Incorrect Usage", "atmos secrets", "requires a subcommand", "Valid subcommands", "scan", "report", "atmos secrets --help"} {
+		assert.Contains(t, stderr, want)
+	}
+}
+
+func TestCustomCommandWithoutStepsOrChildrenIsInvalid(t *testing.T) {
+	_ = NewTestKit(t)
+	root := &cobra.Command{Use: "atmos"}
+	commandConfig := &schema.Command{Name: "empty"}
+	command, err := createCustomCommand(&schema.AtmosConfiguration{}, commandConfig, root)
+	require.NoError(t, err)
+	root.AddCommand(command)
+
+	originalExit := errUtils.OsExit
+	t.Cleanup(func() { errUtils.OsExit = originalExit })
+	var exits []int
+	errUtils.OsExit = func(code int) { exits = append(exits, code) }
+	_, stderr := captureStdoutStderr(t, func() { command.PreRun(command, nil) })
+
+	assert.Equal(t, []int{1}, exits)
+	assert.Contains(t, stderr, "Invalid Command")
+	assert.Contains(t, stderr, "atmos empty")
+	assert.Contains(t, stderr, "no steps or subcommands configured")
 }
