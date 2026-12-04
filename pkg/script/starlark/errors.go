@@ -156,6 +156,10 @@ func scriptError(ctx context.Context, err error, projectRoot string) error {
 	if errors.As(err, &usage) {
 		return usage.Err
 	}
+	var refusal *script.HostRefusal
+	if errors.As(err, &refusal) {
+		return hostRefusalError(refusal, err)
+	}
 	cause := withContext(ctx, err)
 	recursion := isRecursionError(err)
 	if recursion && !errors.Is(err, errUtils.ErrStarlarkRecursionLimit) {
@@ -273,4 +277,23 @@ func evalDetail(err error, projectRoot string) string {
 		return fenced(backtraceText(eval, projectRoot))
 	}
 	return ""
+}
+
+// hostRefusalError reports a host refusal without a traceback. When deferred calls also failed,
+// combineDeferred has wrapped the refusal together with their failures; those failures stay in
+// the error chain and the message, after the refusal, so cleanup problems are not lost.
+func hostRefusalError(refusal *script.HostRefusal, err error) error {
+	var combined *failure
+	if !errors.As(err, &combined) || len(combined.causes) < 2 {
+		return refusal.Err
+	}
+	cleanup := combined.causes[1:]
+	messages := make([]string, 0, len(cleanup))
+	for _, failure := range cleanup {
+		messages = append(messages, failure.Error())
+	}
+	return errUtils.Build(refusal.Err).
+		WithCause(errors.Join(cleanup...)).
+		WithExplanation("Deferred calls also failed:\n" + strings.Join(messages, "\n")).
+		Err()
 }

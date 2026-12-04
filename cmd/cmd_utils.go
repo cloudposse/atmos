@@ -189,7 +189,8 @@ func processCustomCommandsWithWorkingDirectory(
 				// unusable, so it must not abort startup for every other command, including
 				// `--help`. Warn, and register a stub that reports the same error when the user
 				// invokes this command by name. Flag-name conflicts with built-in flags stay fatal.
-				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) {
+				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) ||
+					errors.Is(err, errUtils.ErrCustomCommandFlagConflict) {
 					stub := registerInvalidCustomCommand(parentCommand, commandConfig, err)
 					if err := processCustomCommandsWithWorkingDirectory(atmosConfig, commandConfig.Commands, stub, commandConfig.WorkingDirectory); err != nil {
 						return err
@@ -236,7 +237,7 @@ func customCommandLoadError(commandName string, loadErr error) error {
 // configuration is invalid. It takes any flags and arguments and fails with the stored error, so the
 // problem is reported when the user runs the command instead of being lost to a startup warning.
 func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *cobra.Command {
-	return &cobra.Command{
+	stub := &cobra.Command{
 		Use:                commandConfig.Name,
 		Aliases:            commandConfig.Aliases,
 		Hidden:             commandConfig.Internal,
@@ -251,6 +252,8 @@ func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *co
 			return cause
 		},
 	}
+	applyCustomCommandMetadata(stub, commandConfig)
+	return stub
 }
 
 // processCommandAliases registers command aliases from the provided configuration as subcommands of
@@ -360,6 +363,14 @@ func preCustomCommand(
 	args, _ = pkgFlags.SplitArgsAtDash(cmd, args)
 
 	if shouldRunDefaultSubcommand(args, commandConfig) {
+		return
+	}
+
+	// Ask for missing required arguments and flags that can be chosen from a list, before the
+	// checks below and Cobra's own required-flag check reject them.
+	args, err := promptForMissingCustomInputs(cmd, commandConfig, args)
+	if err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "")
 		return
 	}
 
@@ -583,6 +594,13 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
+			// Runs before Cobra checks required flags, so an env value satisfies `required`.
+			fromEnv, err := applyCustomFlagEnvironment(cmd)
+			if err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
+			warnDeprecatedCustomInputs(cmd, fromEnv)
 			preCustomCommand(cmd, args, parentCommand, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
@@ -595,6 +613,7 @@ func createCustomCommand(
 	}
 	customCommand.PersistentFlags().Bool("", false, doubleDashHint)
 	setCustomCommandArgumentsAnnotation(customCommand, commandConfig)
+	applyCustomCommandMetadata(customCommand, commandConfig)
 
 	// Add --identity flag to all custom commands to allow runtime override. Uses the shared
 	// flags.WithIdentityFlag() builder (rather than a hand-rolled PersistentFlags().String())
@@ -632,7 +651,16 @@ func customCommandArgsValidator(commandConfig *schema.Command) cobra.PositionalA
 		}
 	}
 
-	return pkgFlags.SeparatorAwareValidator(cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments)))
+	exact := cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments))
+	atMost := cobra.MaximumNArgs(len(commandConfig.Arguments))
+	return pkgFlags.SeparatorAwareValidator(func(cmd *cobra.Command, args []string) error {
+		// Missing required arguments that can all be chosen interactively are left to the prompt
+		// in PreRun; otherwise the count check reports them now.
+		if len(args) < requiredNoDefaultCount && customArgumentsCanBePrompted(cmd, commandConfig, len(args)) {
+			return atMost(cmd, args)
+		}
+		return exact(cmd, args)
+	})
 }
 
 // validateCustomCommandFlags checks for duplicate flags and type conflicts
@@ -778,6 +806,9 @@ func registerCustomCommandFlags(commandConfig *schema.Command, customCommand *co
 		}
 
 		registerFlag(customCommand, flag)
+		if err := applyCustomFlagMetadata(customCommand, flag); err != nil {
+			return err
+		}
 
 		if flag.Required {
 			if err := customCommand.MarkPersistentFlagRequired(flag.Name); err != nil {

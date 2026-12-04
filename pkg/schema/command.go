@@ -82,6 +82,20 @@ type Command struct {
 	// analogous to Just's `[private]` recipes or Task's `internal: true` tasks (maps to Cobra's
 	// Command.Hidden).
 	Internal bool `yaml:"internal,omitempty" json:"internal,omitempty" mapstructure:"internal"`
+	// LongDescription is the body of `atmos <name> --help`. Description stays the one-line
+	// summary shown in command listings; when LongDescription is empty, help shows Description.
+	LongDescription string `yaml:"long_description,omitempty" json:"long_description,omitempty" mapstructure:"long_description"`
+	// Examples lists usage examples shown in the EXAMPLES section of `atmos <name> --help`.
+	// Each entry is a shell snippet and may include `#` comment lines.
+	Examples []string `yaml:"examples,omitempty" json:"examples,omitempty" mapstructure:"examples"`
+	// Experimental marks the command experimental, the same way built-in experimental commands
+	// are marked: help shows an [EXPERIMENTAL] badge, and settings.experimental controls whether
+	// running it (or any of its subcommands) is allowed, warned about, or silent.
+	Experimental bool `yaml:"experimental,omitempty" json:"experimental,omitempty" mapstructure:"experimental"`
+	// Deprecated marks the command deprecated. The value is the message shown when the command
+	// runs (for example, "use `atmos deploy` instead"). A deprecated command stays runnable but
+	// is excluded from help listings and completion (maps to Cobra's Command.Deprecated).
+	Deprecated string `yaml:"deprecated,omitempty" json:"deprecated,omitempty" mapstructure:"deprecated"`
 }
 
 // CopyLoaderFields copies the loader-set ScriptSource and LiteralFields of every step, nested
@@ -155,6 +169,17 @@ type CommandFlag struct {
 	// Required and missing in an interactive terminal, the user is prompted to pick one instead
 	// of erroring, reusing pkg/flags/interactive.go's PromptForMissingRequired machinery.
 	Values []string `yaml:"values,omitempty" json:"values,omitempty" mapstructure:"values"`
+	// Internal excludes the flag from help output and completion while keeping it fully usable
+	// (maps to pflag's MarkHidden).
+	Internal bool `yaml:"internal,omitempty" json:"internal,omitempty" mapstructure:"internal"`
+	// Deprecated marks the flag deprecated. The value is the message shown when the flag is used
+	// (for example, "use --stack instead"). A deprecated flag still works but is excluded from
+	// help output (maps to pflag's MarkDeprecated).
+	Deprecated string `yaml:"deprecated,omitempty" json:"deprecated,omitempty" mapstructure:"deprecated"`
+	// Env names an environment variable that supplies the flag's value when the command line does
+	// not set it: the command line wins, then a nonempty Env value, then Default. An Env value
+	// satisfies Required and is parsed and validated exactly like a command-line value.
+	Env string `yaml:"env,omitempty" json:"env,omitempty" mapstructure:"env"`
 }
 
 // EffectiveProvides returns Provides, falling back to the deprecated SemanticType field
