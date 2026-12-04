@@ -88,3 +88,24 @@ value: '{{ .payload }}'
 	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:1:`, "the dropped comment on line 1 is not reported")
 	assert.Contains(t, msg, `map has no entry for key "missing"`)
 }
+
+// TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv verifies that an action supplied by the import
+// context is not attributed to an identical action in auth identity env, which protection keeps out of rendering.
+func TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv(t *testing.T) {
+	template := `auth:
+  identities:
+    service:
+      kind: aws/assume-role
+      spec:
+        env:
+          TOKEN: '{{ .missing }}'
+value: '{{ .payload }}'
+`
+	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+
+	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	msg := err.Error()
+	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
+	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:7:`, "the protected TOKEN on line 7 is not reported")
+	assert.Contains(t, msg, `map has no entry for key "missing"`)
+}

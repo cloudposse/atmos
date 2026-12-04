@@ -25,6 +25,8 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 		want     string
 		// keepComments models protected text that was not re-serialized, so source comments were rendered.
 		keepComments bool
+		// input overrides the renderer input when protection changed it into a different parsed text.
+		input string
 	}{
 		{
 			name:     "line and column map to the action in the source",
@@ -139,12 +141,30 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 			want:         `template: catalog/app.yaml.tmpl:2:6: boom`,
 			keepComments: true,
 		},
+		{
+			// The context injects the failing action through `{{ .payload }}`. Its only source occurrence is in auth
+			// identity env, which protection replaced before rendering, so it was never evaluated.
+			name:     "action in a protected source span is not attributed",
+			source:   "auth:\n  identities:\n    svc:\n      spec:\n        env:\n          TOKEN: '{{ .missing }}'\nvalue: '{{ .payload }}'\n",
+			input:    "auth:\n    identities:\n        svc:\n            spec:\n                env:\n                    TOKEN: '{{ .missing }}'\nvalue: '{{ .missing }}'\n",
+			rendered: "auth:\n    identities:\n        svc:\n            spec:\n                env:\n                    TOKEN: __P0__\nvalue: '{{ .missing }}'\n",
+			msg:      `template: catalog/app.yaml.tmpl:7:11: boom`,
+			want:     `template: catalog/app.yaml.tmpl: boom`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			original := errors.New(tt.msg)
-			got := remapReserializedTemplateError(original, name, tt.rendered, tt.source, !tt.keepComments)
+			// By default the parsed text is the re-serialized input, without protection.
+			input := tt.input
+			if input == "" {
+				input = tt.rendered
+				if tt.keepComments {
+					input = tt.source
+				}
+			}
+			got := remapReserializedTemplateError(original, name, templateTexts{source: tt.source, input: input, parsed: tt.rendered})
 			require.Error(t, got)
 			assert.Equal(t, tt.want, got.Error())
 			assert.ErrorIs(t, got, original, "the original error stays reachable")
@@ -155,18 +175,18 @@ func TestRemapReserializedTemplateError(t *testing.T) {
 // TestRemapReserializedTemplateError_LeavesErrorUnchanged verifies the cases where nothing is rewritten: no error,
 // text that was not re-serialized, and a message without a position for this template.
 func TestRemapReserializedTemplateError_LeavesErrorUnchanged(t *testing.T) {
-	assert.NoError(t, remapReserializedTemplateError(nil, "t", "a", "b", true))
+	assert.NoError(t, remapReserializedTemplateError(nil, "t", templateTexts{source: "b", input: "a", parsed: "a"}))
 
 	err := errors.New(`template: t:9:3: boom`)
-	assert.Same(t, err, remapReserializedTemplateError(err, "t", "same", "same", true), "text that was not re-serialized keeps its position")
-	assert.Same(t, err, remapReserializedTemplateError(err, "t", "", "source", true), "no parsed text (protection failed) keeps the error")
+	assert.Same(t, err, remapReserializedTemplateError(err, "t", templateTexts{source: "same", input: "same", parsed: "same"}), "text that was not re-serialized keeps its position")
+	assert.Same(t, err, remapReserializedTemplateError(err, "t", templateTexts{source: "source", input: "other"}), "no parsed text (protection failed) keeps the error")
 
 	other := errors.New(`template: other.tmpl:9:3: boom`)
-	assert.Same(t, other, remapReserializedTemplateError(other, "t", "a", "b", true), "a position for another template is left alone")
+	assert.Same(t, other, remapReserializedTemplateError(other, "t", templateTexts{source: "b", input: "a", parsed: "a"}), "a position for another template is left alone")
 
 	for _, msg := range []string{`template: t:99999999999999999999:3: boom`, `template: t:9:99999999999999999999: boom`} {
 		overflow := errors.New(msg)
-		assert.Same(t, overflow, remapReserializedTemplateError(overflow, "t", "a", "b", true), "an unparsable position is left alone")
+		assert.Same(t, overflow, remapReserializedTemplateError(overflow, "t", templateTexts{source: "b", input: "a", parsed: "a"}), "an unparsable position is left alone")
 	}
 }
 
@@ -174,7 +194,7 @@ func TestRemapReserializedTemplateError_LeavesErrorUnchanged(t *testing.T) {
 // template error after its message is rewritten.
 func TestRemapReserializedTemplateError_PreservesSentinel(t *testing.T) {
 	wrapped := errors.Join(errUtils.ErrInvalidStackManifest, errors.New(`template: t:2:3: boom`))
-	got := remapReserializedTemplateError(wrapped, "t", "a\nb: {{ .x }}\n", "x", true)
+	got := remapReserializedTemplateError(wrapped, "t", templateTexts{source: "x", input: "a\nb: {{ .x }}\n", parsed: "a\nb: {{ .x }}\n"})
 	assert.ErrorIs(t, got, errUtils.ErrInvalidStackManifest)
 	assert.NotContains(t, got.Error(), "t:2:3")
 }

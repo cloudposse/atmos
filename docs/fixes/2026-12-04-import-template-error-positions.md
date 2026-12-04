@@ -39,8 +39,9 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
   the template action at that position in the parsed text. The position is rewritten to the source position only when
   every check below passes; otherwise it is removed (`template: NAME: ...`), because a wrong position is worse than
   none.
-  - The action occurs exactly once in the parsed text. An action repeated there, such as one the import context
-    injected, cannot be told apart.
+  - The action occurs exactly once in the renderer input and once in the parsed text. An action repeated there, such
+    as one the import context injected, cannot be told apart. An occurrence that protection replaced, for example in
+    auth identity `spec.env`, was never evaluated, so a source match might be that one.
   - It has exactly one source location, counting both its re-serialized spelling and the spelling with YAML's doubled
     single quotes collapsed (`''` to `'`).
   - After the YAML pre-pass, it is the source's only occurrence in a YAML key or value. Comments were dropped and never
@@ -69,12 +70,15 @@ instead of always ignoring missing keys. It is documented behavior with opt-outs
     rendering skips the pre-pass, and its correct position (`7:23`) is kept.
   - `TestImportTemplateErrorPositionNotAttributedToDroppedComment`: an action supplied by the import context is not
     attributed to an identical action in a dropped YAML comment, so the position is removed.
+  - `TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv`: an action supplied by the import context is not
+    attributed to an identical action in `auth.identities.<name>.spec.env`, which protection keeps out of rendering.
+    It failed without the renderer-input check.
 - New `internal/exec/template_error_position_test.go` covers:
   - mapping a line and column, and a line only (parse errors);
   - YAML single-quote escaping and folded scalars containing an apostrophe, which keep the line only;
   - removing the position when:
     - the two spellings match different source locations;
-    - the context injects an action that otherwise appears only in a comment;
+    - the context injects an action that otherwise appears only in a comment, or only in a protected auth env value;
     - the action is repeated in the parsed text;
     - the source is not valid YAML after re-serialization;
     - the action appears twice in the source, is missing from it, or is not at the reported column;
