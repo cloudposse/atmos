@@ -368,3 +368,35 @@ func TestMapJSONSchemaType(t *testing.T) {
 		})
 	}
 }
+
+func TestBridgedTool_Parameters_ArrayItems(t *testing.T) {
+	nested := map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
+	object := map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer"}}}
+	cases := map[string]struct {
+		items any
+		want  map[string]any
+	}{
+		"declared": {object, object},
+		"nested":   {nested, nested},
+		"missing":  {nil, map[string]any{}},
+		"untyped":  {map[string]any{}, map[string]any{}},
+		"ref":      {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			prop := map[string]any{"type": "array"}
+			if tc.items != nil {
+				prop["items"] = tc.items
+			}
+			bt := NewBridgedTool("test", &mcpsdk.Tool{
+				Name:        "test",
+				InputSchema: map[string]any{"type": "object", "properties": map[string]any{"values": prop}},
+			}, nil)
+
+			params := bt.Parameters()
+			require.Len(t, params, 1)
+			assert.Equal(t, tc.want, params[0].ItemSchema())
+		})
+	}
+}
