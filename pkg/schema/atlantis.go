@@ -34,7 +34,12 @@ type AtlantisProjectAutoplanConfig struct {
 	WhenModified []string `yaml:"when_modified" json:"when_modified" mapstructure:"when_modified"`
 }
 
+type AtlantisAutodiscover struct {
+	Mode string `yaml:"mode" json:"mode" mapstructure:"mode"`
+}
+
 type AtlantisConfigOutput struct {
+	Autodiscover              *AtlantisAutodiscover   `yaml:"autodiscover,omitempty" json:"autodiscover,omitempty" mapstructure:"autodiscover"`
 	Version                   int                     `yaml:"version" json:"version" mapstructure:"version"`
 	Automerge                 bool                    `yaml:"automerge" json:"automerge" mapstructure:"automerge"`
 	DeleteSourceBranchOnMerge bool                    `yaml:"delete_source_branch_on_merge,omitempty" json:"delete_source_branch_on_merge,omitempty" mapstructure:"delete_source_branch_on_merge,omitempty"`
