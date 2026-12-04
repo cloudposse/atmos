@@ -683,3 +683,67 @@ func TestVendorPullTripleSlashNormalization(t *testing.T) {
 		os.RemoveAll(targetDir)
 	})
 }
+
+// TestVendorPullDirectoryVendorBasePathEarlierEdition verifies the earlier-edition anchor when
+// `vendor.base_path` names a directory: relative targets resolve against the directory's parent
+// (filepath.Dir of the configured path), not against the directory holding the manifest files and
+// not against the Atmos base_path. The directory sits two levels deep so all three differ.
+func TestVendorPullDirectoryVendorBasePathEarlierEdition(t *testing.T) {
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	writeFile := func(rel, content string) {
+		path := filepath.Join(tempDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	writeFile("config/src/vpc/main.tf", "# config src\n")
+	writeFile("atmos.yaml", fmt.Sprintf(`base_path: "%s"
+
+vendor:
+  base_path: "config/vendor"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir)))
+	pinEdition(t, filepath.Join(tempDir, "atmos.yaml"), editionBeforeVendorPathAnchors)
+
+	writeFile("config/vendor/vpc.yaml", `apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: vpc
+spec:
+  sources:
+    - component: "vpc"
+      source: "src/vpc"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tempDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	vpc, err := os.ReadFile(filepath.Join(tempDir, "config", "components", "terraform", "vpc", "main.tf"))
+	require.NoError(t, err, "an earlier edition should vendor relative to the parent of the vendor.base_path directory")
+	assert.Equal(t, "# config src\n", string(vpc))
+	assert.NoDirExists(t, filepath.Join(tempDir, "components", "terraform", "vpc"),
+		"an earlier edition should not vendor relative to the Atmos base_path")
+	assert.NoDirExists(t, filepath.Join(tempDir, "config", "vendor", "components"),
+		"an earlier edition should not vendor relative to the vendor.base_path directory itself")
+}
