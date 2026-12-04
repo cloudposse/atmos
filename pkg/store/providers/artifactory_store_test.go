@@ -366,7 +366,7 @@ func TestArtifactoryStore_GetKey(t *testing.T) {
 			key:  "config.json",
 			mockSetup: func(mockClient *MockArtifactoryClient) {
 				mockClient.EXPECT().DownloadFiles(gomock.Cond(func(params services.DownloadParams) bool {
-					return params.Pattern == "repo/prefix/config.json"
+					return params.Pattern == "repo/config.json"
 				})).Return(0, 1, fmt.Errorf("download failed"))
 			},
 			expectError: true,
@@ -375,10 +375,11 @@ func TestArtifactoryStore_GetKey(t *testing.T) {
 		{
 			name: "successful download appends json extension and parses JSON",
 			// No ".json" suffix; GetKey appends it before building the repo path.
+			// The store's configured prefix is not added to the key.
 			key: "config",
 			mockSetup: func(mockClient *MockArtifactoryClient) {
 				mockClient.EXPECT().DownloadFiles(gomock.Cond(func(params services.DownloadParams) bool {
-					return params.Pattern == "repo/prefix/config.json"
+					return params.Pattern == "repo/config.json"
 				})).DoAndReturn(
 					func(params ...services.DownloadParams) (int, int, error) {
 						return writeMockDownloadedFile(params[0].Target, params[0].Pattern, []byte(`{"test":"value"}`))

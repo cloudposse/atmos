@@ -333,7 +333,8 @@ func (s *SecretsManagerStore) GetRaw(stack string, component string, key string)
 	return s.getRawByID(secretID)
 }
 
-// GetKey retrieves a value by its raw secret id (optionally prefixed).
+// GetKey retrieves a value by its raw secret id. The key is used exactly as provided, without
+// the configured prefix, so !store.get can address secrets Atmos did not write.
 func (s *SecretsManagerStore) GetKey(key string) (any, error) {
 	if key == "" {
 		return nil, store.ErrEmptyKey
@@ -342,11 +343,7 @@ func (s *SecretsManagerStore) GetKey(key string) (any, error) {
 		return nil, err
 	}
 
-	secretID := key
-	if s.prefix != "" {
-		secretID = s.prefix + "/" + key
-	}
-	return s.getByID(secretID)
+	return s.getByID(key)
 }
 
 func (s *SecretsManagerStore) getByID(secretID string) (any, error) {
