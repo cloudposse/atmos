@@ -647,21 +647,13 @@ func loadMissingConfigDefaults(v *viper.Viper) error {
 		return err
 	}
 
-	// Also search git root for .atmos.d even with default config.
-	// This enables custom commands defined in .atmos.d at the repo root
-	// to work when running from any subdirectory.
-	if gitRoot := defaultConfigGitRootDir(""); gitRoot != "" {
-		log.Debug("Loading .atmos.d from git root", "path", gitRoot)
-		if err := mergeDefaultImports(gitRoot, v); err != nil {
-			if !errors.Is(err, errUtils.ErrAtmosDirConfigNotFound) {
-				return err
-			}
-			log.Trace("Failed to load .atmos.d from git root", "path", gitRoot, "error", err)
-			// Non-fatal: directory doesn't exist, continue with default config.
-		}
+	// Load standalone fragments from the working directory. mergeDefaultImports
+	// also checks the Git root first when it differs from the working directory.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
 	}
-
-	return nil
+	return mergeDefaultImports(cwd, v)
 }
 
 func applyProfileSelectionFallback(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) {

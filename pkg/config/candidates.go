@@ -199,12 +199,9 @@ func (r *candidateResolver) addDiscovered(cliConfigPath string) error {
 	}
 	r.addExplicitPaths(cliConfigPath)
 
-	// With no config file at all the loader falls back to the built-in defaults and still reads the
-	// git root's atmos.d (mergeDefaultImports on the git root).
+	// Without a base file the loader applies standalone fragments over its defaults.
 	if !r.hasExistingBase() {
-		if root := defaultConfigGitRootDir(r.wd); root != "" {
-			r.addAtmosD(root)
-		}
+		r.addAtmosD(r.wd)
 	}
 	return nil
 }
