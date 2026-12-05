@@ -39,14 +39,16 @@ func preConfigEditionPin() string {
 // mergeStandaloneImports loads atmos.d/.atmos.d fragments over the built-in defaults when no base
 // config file exists. The Git root's fragments load in every edition. The working directory's
 // fragments load afterwards, at higher precedence, from the config.standalone_fragments transition
-// onward. The pin is read after the Git root's fragments merge, so a pin declared there applies.
-func mergeStandaloneImports(cwd string, v *viper.Viper) error {
+// onward. The pin is read after the Git root's fragments merge, so a pin declared there applies;
+// a pin declared in a working-directory fragment cannot select whether that fragment loads.
+// It reports whether the working directory's fragments took part in loading.
+func mergeStandaloneImports(cwd string, v *viper.Viper) (bool, error) {
 	gitRoot := defaultConfigGitRootDir("")
 	if gitRoot != "" {
 		log.Debug("Loading .atmos.d from git root", "path", gitRoot)
 		if err := mergeDefaultImports(gitRoot, v); err != nil {
 			if !errors.Is(err, errUtils.ErrAtmosDirConfigNotFound) {
-				return err
+				return false, err
 			}
 			// Non-fatal: directory doesn't exist, continue with default config.
 			log.Trace("Failed to load .atmos.d from git root", "path", gitRoot, "error", err)
@@ -54,14 +56,15 @@ func mergeStandaloneImports(cwd string, v *viper.Viper) error {
 	}
 
 	enabled, err := standaloneFragmentsEnabled(resolveEditionPin(v))
-	if err != nil || !enabled {
-		return err
+	if err != nil || !enabled || shouldExcludePathForTesting(cwd) {
+		return false, err
 	}
-	if sameDirectory(gitRoot, cwd) || shouldExcludePathForTesting(cwd) {
-		return nil
+	if sameDirectory(gitRoot, cwd) {
+		// The Git root's fragments, already merged above, are the working directory's.
+		return true, nil
 	}
 	log.Trace("Checking for .atmos.d in working directory", "path", cwd)
-	return loadAtmosDFromDirectory(cwd, v)
+	return true, loadAtmosDFromDirectory(cwd, v)
 }
 
 // sameDirectory reports whether a and b name the same existing directory, following symlinks.

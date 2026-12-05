@@ -160,12 +160,14 @@ func activeProfileFiles(atmosConfig *schema.AtmosConfiguration) []string {
 }
 
 // standaloneCWDFragments reports whether the loader merged the working directory's fragments
-// because it used built-in defaults, which depends on the edition pin (see mergeStandaloneImports).
+// because it used built-in defaults (see mergeStandaloneImports). A loaded configuration records
+// that decision; it is not re-derived from the final edition, which a loaded fragment may have set.
+// Without a configuration, the decision is predicted from the --edition flag or ATMOS_EDITION.
 func standaloneCWDFragments(atmosConfig *schema.AtmosConfiguration) bool {
 	if atmosConfig == nil {
 		return standaloneFragmentsReported(preConfigEditionPin())
 	}
-	return atmosConfig.CliConfigPath == "" && standaloneFragmentsReported(atmosConfig.Edition)
+	return atmosConfig.StandaloneFragmentsLoaded
 }
 
 // fragmentDirsAscending returns the directories whose atmos.d/.atmos.d fragments

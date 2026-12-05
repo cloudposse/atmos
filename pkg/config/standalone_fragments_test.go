@@ -13,7 +13,7 @@ import (
 )
 
 // Compile-time sentinel: the tests below read these fields.
-var _ = schema.AtmosConfiguration{Edition: "", CliConfigPath: ""}
+var _ = schema.AtmosConfiguration{Edition: "", CliConfigPath: "", StandaloneFragmentsLoaded: false}
 
 const (
 	// The journal date of config.standalone_fragments.
@@ -102,6 +102,7 @@ func TestLoadConfig_StandaloneHomeFragmentsByEdition(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.pin, cfg.Edition)
 			assert.Empty(t, cfg.CliConfigPath, "no base config file exists")
+			assert.Equal(t, tt.loaded, cfg.StandaloneFragmentsLoaded)
 
 			candidates := candidatePaths(projectCandidates(t))
 			effective := EffectiveConfigFilesAscending(&cfg)
@@ -230,4 +231,32 @@ func TestSameDirectory(t *testing.T) {
 	if linked {
 		assert.True(t, sameDirectory(link, dir), "a symlink to the same directory matches")
 	}
+}
+
+// A pin declared in a working-directory fragment is read only after that fragment merges, so it
+// cannot exclude the fragment. Reporting must follow the loader's recorded decision rather than
+// the final pin, or it would hide a file that contributed configuration.
+func TestLoadConfig_StandalonePinInWorkingDirectoryFragment(t *testing.T) {
+	isolateCandidateEnv(t)
+	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "")
+	t.Setenv("ATMOS_EDITION", "")
+	home := os.Getenv("HOME")
+	t.Chdir(home)
+	fragment := writeFragment(t, home, "stacks.yaml",
+		"edition: \""+standaloneEarlierPin+"\"\nstacks:\n  base_path: custom-stacks\n")
+
+	cfg, err := LoadConfig(&schema.ConfigAndStacksInfo{})
+	require.NoError(t, err)
+	assert.Equal(t, standaloneEarlierPin, cfg.Edition, "the fragment's pin is the final pin")
+	assert.Equal(t, "custom-stacks", cfg.Stacks.BasePath, "the fragment still loaded")
+	assert.True(t, cfg.StandaloneFragmentsLoaded)
+	assert.Contains(t, EffectiveConfigFilesAscending(&cfg), fragment)
+}
+
+func TestEffectiveConfigFilesAscending_FollowsRecordedStandaloneDecision(t *testing.T) {
+	fragment := standaloneHome(t, "")
+
+	assert.Contains(t, EffectiveConfigFilesAscending(&schema.AtmosConfiguration{StandaloneFragmentsLoaded: true}), fragment)
+	assert.NotContains(t, EffectiveConfigFilesAscending(&schema.AtmosConfiguration{}), fragment,
+		"a configuration that did not merge the fragments must not report them")
 }
