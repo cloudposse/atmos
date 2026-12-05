@@ -857,6 +857,41 @@ components:
 The `iam_managed_policy_arns` and `iam_source_policy_documents` variables will be included in the component configuration only if the
 provided `context` object has the `iam_managed_policy_arns` and `iam_source_policy_documents` fields.
 
+## Default Values for Missing Context Keys
+
+By default, a template that reads a key missing from the import `context` fails with an error such as
+`map has no entry for key "monitoring_stage"`. This also applies when the value is piped to the Sprig `default` function:
+`{{ .monitoring_stage | default "production" }}` fails, because reading `.monitoring_stage` raises the error before
+`default` runs.
+
+To give an optional key a default value, read it with `index`, which returns no value for a missing key instead of
+failing:
+
+```yaml title="stacks/catalog/monitoring.yaml.tmpl"
+import:
+  - path: 'catalog/monitoring/mixins/{{ index . "monitoring_stage" | default "production" }}'
+```
+
+```yaml title="stacks/orgs/acme/plat/prod/us-east-2.yaml"
+import:
+  # `monitoring_stage` is not set, so the template imports `catalog/monitoring/mixins/production`
+  - path: catalog/monitoring.yaml.tmpl
+    context:
+      monitoring_type: wms
+```
+
+Alternatively, set `ignore_missing_template_values: true` on the import, or
+[`templates.settings.ignore_missing_template_values`](/cli/configuration/templates) in `atmos.yaml`. With either
+setting, a missing key no longer fails, so `{{ .monitoring_stage | default "production" }}` works as written.
+
+:::tip Templates in YAML comments
+Go templates are not YAML-aware, so a template inside a YAML comment can still be evaluated. When an import has a
+`context` and the file is valid YAML before rendering, Atmos parses it first and comments are dropped. A file that is
+only valid YAML after rendering (for example, one that uses `{{ range }}` to generate keys) is rendered as plain text,
+comments included. To disable a templated line, delete it or wrap it in a Go template comment
+(`{{/* ... */}}`) instead of a YAML `#` comment.
+:::
+
 ## Summary
 
 Imports with context let you parameterize entire configuration files and generate component variations from a single template — useful for patterns like [EKS blue-green deployments](https://aws.amazon.com/blogs/containers/kubernetes-cluster-upgrade-the-blue-green-deployment-strategy/).

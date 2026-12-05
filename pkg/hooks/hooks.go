@@ -13,6 +13,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/auth"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci"
 	_ "github.com/cloudposse/atmos/pkg/ci/plugins/cloudformation" // Register cloudformation CI plugin.
 	_ "github.com/cloudposse/atmos/pkg/ci/plugins/helm"           // Register helm CI plugin.
@@ -1083,7 +1085,16 @@ func RunCIHooks(opts *RunCIHooksOptions) error {
 		CommandError: opts.CommandError,
 		ExitCode:     opts.ExitCode,
 		Aggregate:    opts.Aggregate,
+		// Lets a planfile store's own identity authenticate when the component
+		// run has no auth manager.
+		PlanfileAuthManagerFactory: newPlanfileAuthManager,
 	})
+}
+
+// newPlanfileAuthManager builds the auth manager for planfile store identities.
+// It does not log in: an identity is authenticated when the store first uses it.
+func newPlanfileAuthManager(atmosConfig *schema.AtmosConfiguration) (authtypes.AuthManager, error) {
+	return auth.NewDefaultManager(&atmosConfig.Auth, atmosConfig.CliConfigPath)
 }
 
 // RunPerComponentHooksOptions configures a RunPerComponentHooks invocation for
