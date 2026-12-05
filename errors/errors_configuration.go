@@ -480,7 +480,6 @@ var (
 	ErrStepTimeout                   = errors.New("step timed out")
 	ErrStepTimeoutInvalid            = errors.New("invalid step timeout")
 	ErrStepInvalidOutputMode         = schemaPkg.ErrStepInvalidOutputMode
-	ErrCustomCommandEmpty            = errors.New("no steps or subcommands configured")
 	ErrCustomCommandArgumentMissing  = errors.New("missing required argument for custom command")
 	ErrCustomCommandFlagType         = errors.New("unsupported custom command flag type")
 	ErrCustomCommandFlagDefault      = errors.New("invalid default value for custom command flag")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,6 +94,7 @@ func TestBareCustomCommandGroupUsage(t *testing.T) {
 		assert.PanicsWithValue(t, 1, func() { _ = root.Execute() })
 	})
 	assert.Empty(t, stdout)
+	stderr = ansi.Strip(stderr)
 	for _, want := range []string{"Incorrect Usage", "atmos secrets", "requires a subcommand", "Valid subcommands", "scan", "report", "atmos secrets --help"} {
 		assert.Contains(t, stderr, want)
 	}
@@ -113,6 +115,7 @@ func TestCustomCommandWithoutStepsOrChildrenIsInvalid(t *testing.T) {
 	_, stderr := captureStdoutStderr(t, func() { command.PreRun(command, nil) })
 
 	assert.Equal(t, []int{1}, exits)
+	stderr = ansi.Strip(stderr)
 	assert.Contains(t, stderr, "Invalid Command")
 	assert.Contains(t, stderr, "atmos empty")
 	assert.Contains(t, stderr, "no steps or subcommands configured")

@@ -347,6 +347,15 @@ func processCommandAliases(
 	return nil
 }
 
+// emptyCustomCommandError identifies a command that can neither run nor dispatch.
+type emptyCustomCommandError struct {
+	commandPath string
+}
+
+func (e emptyCustomCommandError) Error() string {
+	return fmt.Sprintf("The `%s` command has no steps or subcommands configured.", e.commandPath)
+}
+
 // preCustomCommand is run before a custom command is executed.
 func preCustomCommand(
 	cmd *cobra.Command,
@@ -367,7 +376,7 @@ func preCustomCommand(
 			showErrorExampleFromMarkdown(cmd, "")
 			return
 		}
-		err := fmt.Errorf("`%s`: %w", cmd.CommandPath(), errUtils.ErrCustomCommandEmpty)
+		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
 		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
 		return
 	}
