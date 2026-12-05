@@ -9,6 +9,13 @@
   new: without a base atmos.yaml, load the Git root's fragments and then the working directory's atmos.d and .atmos.d fragments, including outside a Git repository
   description: Commands and settings in a standalone .atmos.d (for example ~/.atmos.d in a non-Git home directory) apply without a top-level atmos.yaml; earlier editions keep ignoring the working directory's fragments.
   ref: https://github.com/cloudposse/atmos/pull/3820
+- date: "2026-12-04"
+  key: vendor.relative_path_anchors
+  kind: behavior
+  old: resolve relative targets and every relative local source against the root vendor manifest's directory
+  new: resolve relative targets against the Atmos base_path when vendor.base_path locates the manifest, and relative local sources in imported manifests against the manifest that declares them
+  description: A vendor manifest kept next to atmos.yaml in a config directory vendors into the project tree, and imported manifests stay self-contained; earlier editions keep anchoring both to the root manifest's directory.
+  ref: https://github.com/cloudposse/atmos/pull/2833
 - date: "2026-12-02"
   key: yaml_functions.terraform_state.degrade_inaccessible
   kind: behavior
