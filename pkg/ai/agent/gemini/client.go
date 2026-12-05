@@ -56,11 +56,16 @@ func NewClient(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Cl
 			Err()
 	}
 
-	// Create Gemini client.
+	// Never send the API key in cleartext over http (except to a local loopback endpoint).
+	if err := base.ValidateProviderBaseURL(config.BaseURL, true); err != nil {
+		return nil, err
+	}
+
+	// Create Gemini client, honoring a custom base_url when configured.
 	timeout := requestTimeout(atmosConfig)
 	client, err := newGenaiClient(ctx, &genai.ClientConfig{
 		APIKey:      apiKey,
-		HTTPOptions: genai.HTTPOptions{Timeout: &timeout},
+		HTTPOptions: genai.HTTPOptions{Timeout: &timeout, BaseURL: config.BaseURL},
 	})
 	if err != nil {
 		return nil, errUtils.Build(errUtils.ErrAIClientCreation).
