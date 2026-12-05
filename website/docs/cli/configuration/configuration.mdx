@@ -327,6 +327,8 @@ Atmos automatically imports configuration fragments from special directories, en
 
 This means you can place shared custom commands at the repository root and they'll be available from any subdirectory, while still allowing project-specific overrides.
 
+When Atmos finds no `atmos.yaml` at all, it uses its built-in defaults and loads `.atmos.d/` and `atmos.d/` from the current working directory over the Git root's fragments. This also works outside a Git repository. For example, running Atmos from your home directory loads commands from `~/.atmos.d/` without a `~/atmos.yaml`. Projects pinned to an [edition](/cli/configuration/edition) before 2026-12-05 keep the earlier behavior, which loads only the Git root's fragments in this case.
+
 **How it works:**
 1. Atmos recursively discovers all `.yaml` and `.yml` files in these directories
 2. Files are sorted by directory depth (shallower first), then alphabetically

@@ -722,6 +722,8 @@ If ANY of these exist in current directory, user has intentionally set up local 
 
 When discovery finds no base config file, Atmos loads the built-in defaults and then reads `atmos.d/` and `.atmos.d/` in the working directory. For example, running Atmos from a non-Git home directory loads `~/.atmos.d/commands.yaml` without a `~/atmos.yaml`. Running from another directory uses that directory for this lookup. The separate user-wide config lookup checks `~/.atmos/atmos.yaml`.
 
+**Edition gate:** the working-directory lookup is the `config.standalone_fragments` behavior transition (journal date 2026-12-05). Projects pinned to an earlier edition keep the previous fallback, which loads only the Git root's `atmos.d/` and `.atmos.d/` and no fragments outside a Git repository. Unpinned projects and pins on or after the transition date load the working directory's fragments after the Git root's. The pin comes from `--edition`, `ATMOS_EDITION`, or an `edition:` key in a Git-root fragment. Config candidate discovery (`atmos doctor`) and effective-file reporting apply the same selection; candidate discovery does not parse configuration, so it reads only `--edition` and `ATMOS_EDITION`.
+
 ### Decision: Start with Approach A, Consider B Later
 
 **Rationale:**

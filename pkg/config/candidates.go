@@ -201,9 +201,21 @@ func (r *candidateResolver) addDiscovered(cliConfigPath string) error {
 
 	// Without a base file the loader applies standalone fragments over its defaults.
 	if !r.hasExistingBase() {
-		r.addAtmosD(r.wd)
+		r.addStandaloneAtmosD()
 	}
 	return nil
+}
+
+// addStandaloneAtmosD mirrors mergeStandaloneImports. The resolver does not parse configuration,
+// so it selects the edition behavior from the --edition flag or ATMOS_EDITION only.
+func (r *candidateResolver) addStandaloneAtmosD() {
+	if standaloneFragmentsReported(preConfigEditionPin()) {
+		r.addAtmosD(r.wd)
+		return
+	}
+	if root := defaultConfigGitRootDir(r.wd); root != "" {
+		r.addAtmosD(root)
+	}
 }
 
 // addAmbient adds the system-wide and per-user configs, which sit below project config.

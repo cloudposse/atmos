@@ -647,13 +647,14 @@ func loadMissingConfigDefaults(v *viper.Viper) error {
 		return err
 	}
 
-	// Load standalone fragments from the working directory. mergeDefaultImports
-	// also checks the Git root first when it differs from the working directory.
+	// Load standalone fragments: the Git root's first, then the working directory's when the
+	// edition enables it. This keeps custom commands defined in .atmos.d at the repo root
+	// working from any subdirectory.
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	return mergeDefaultImports(cwd, v)
+	return mergeStandaloneImports(cwd, v)
 }
 
 func applyProfileSelectionFallback(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) {

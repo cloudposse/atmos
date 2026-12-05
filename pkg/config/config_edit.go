@@ -117,8 +117,7 @@ func EffectiveConfigFilesAscending(atmosConfig *schema.AtmosConfiguration) []str
 	}
 
 	var files []string
-	useDefaults := atmosConfig == nil || atmosConfig.CliConfigPath == ""
-	for _, dir := range fragmentDirsAscending(cwd, cwdHasConfig || useDefaults) {
+	for _, dir := range fragmentDirsAscending(cwd, cwdHasConfig || standaloneCWDFragments(atmosConfig)) {
 		files = append(files, fragmentFiles(dir)...)
 	}
 	if root, err := ResolveEditableConfigFile(atmosConfig, ""); err == nil {
@@ -158,6 +157,15 @@ func activeProfileFiles(atmosConfig *schema.AtmosConfiguration) []string {
 		files = append(files, found...)
 	}
 	return files
+}
+
+// standaloneCWDFragments reports whether the loader merged the working directory's fragments
+// because it used built-in defaults, which depends on the edition pin (see mergeStandaloneImports).
+func standaloneCWDFragments(atmosConfig *schema.AtmosConfiguration) bool {
+	if atmosConfig == nil {
+		return standaloneFragmentsReported(preConfigEditionPin())
+	}
+	return atmosConfig.CliConfigPath == "" && standaloneFragmentsReported(atmosConfig.Edition)
 }
 
 // fragmentDirsAscending returns the directories whose atmos.d/.atmos.d fragments

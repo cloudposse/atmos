@@ -109,6 +109,17 @@ func gitRootConfigSearchDir(wd string) (string, error) {
 	return gitRoot, nil
 }
 
+// defaultConfigGitRootDir returns the git root whose `atmos.d` is loaded when no Atmos config file
+// exists at all (the loader then runs on built-in defaults), or "" when there is none.
+// The wd argument anchors the lookup; "" means the process working directory.
+func defaultConfigGitRootDir(wd string) string {
+	gitRoot, err := processGitRoot(wd, "!repo-root .")
+	if err != nil || gitRoot == "" || gitRoot == "." {
+		return ""
+	}
+	return gitRoot
+}
+
 // atmosDDirPath returns the path of the named default-imports directory (`atmos.d` or `.atmos.d`) under dirPath.
 func atmosDDirPath(dirPath, name string) string {
 	return filepath.Join(filepath.FromSlash(dirPath), name)

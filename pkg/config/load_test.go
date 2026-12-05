@@ -249,6 +249,7 @@ func TestLoadConfig_AtmosDMalformedYAMLHardFails(t *testing.T) {
 func TestLoadConfig_StandaloneHomeFragments(t *testing.T) {
 	isolateCandidateEnv(t)
 	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "")
+	t.Setenv("ATMOS_EDITION", "")
 	home := os.Getenv("HOME")
 	t.Chdir(home)
 
