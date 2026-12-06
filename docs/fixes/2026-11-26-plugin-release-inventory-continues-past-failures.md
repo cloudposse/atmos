@@ -56,7 +56,9 @@ flag keeps the previous stop-at-first-failure behavior.
   - New `completeInventoryRelease`: after a partial failure it reconciles the catalog (when `--catalog`
     is set) and presents the released packages, then returns the joined package errors so the command
     exits non-zero. Fail-fast, a run in which no package succeeded, and cancellation return the package
-    errors without touching the catalog or the output, which matches the previous behavior.
+    errors without touching the catalog or the output, which matches the previous behavior. If
+    reconciliation fails, the released packages are still presented and the catalog error is returned
+    with the package errors, so the operator has the list needed to repair the catalog.
   - Catalog decision: `reconcileReleasedCatalog` keeps only the selections of packages released in this
     run (`onlyPackages`, by package name). Packages that failed, never started, or were not part of this
     run's plan keep their existing catalog entry instead of a possibly unsigned or unverified version.
@@ -102,9 +104,11 @@ flag keeps the previous stop-at-first-failure behavior.
   (renamed `TestInventoryFailFastFailuresAlwaysCleanUpAndStop`) and asserts the new sentinel; in its
   `cleanup` case the completed check is now recorded. The success test asserts entry-paired results.
 - New `cmd/plugin/release_inventory_test.go`:
-  - `TestCompleteInventoryReleaseAfterPackageFailures` (9 cases): partial failure reconciles only the
-    released packages and presents; fail-fast, nothing released, and cancellation skip both;
-    catalog failure stops before output and keeps both errors; output errors are returned.
+  - `TestCompleteInventoryReleaseAfterPackageFailures` (11 cases): partial failure reconciles only the
+    released packages and presents; fail-fast, nothing released, and cancellation skip both; a
+    catalog failure still reports the released packages and returns the catalog error with the
+    package errors (also after a full release, and together with an output error); output errors
+    are returned.
   - `TestReleasedPackagesListsResultsInPlanOrder`, `TestOnlyPackagesKeepsReleasedSelections` (a failed
     package and one added after planning are both dropped),
     `TestFailFastRequiresInventory`, `TestReleaseCommandRegistersFailFast`.

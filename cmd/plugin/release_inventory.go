@@ -115,18 +115,19 @@ type inventoryCompletion struct {
 
 // completeInventoryRelease reconciles the catalog and reports the packages that were released.
 // After a partial failure the successful packages are still added to the catalog and reported,
-// and the package errors are returned so the command exits non-zero. Fail-fast mode, a run in
-// which no package succeeded, and cancellation return the package errors without either step.
+// and the package errors are returned so the command exits non-zero. A catalog reconciliation
+// error does not hide the report: the packages are already published, and the operator needs the
+// list to repair the catalog, so they are reported and both errors are returned. Fail-fast mode,
+// a run in which no package succeeded, and cancellation return the package errors without either step.
 func completeInventoryRelease(ctx context.Context, runErr error, c *inventoryCompletion) error {
 	if runErr != nil && (c.failFast || c.succeeded == 0 || ctx.Err() != nil) {
 		return runErr
 	}
+	var reconcileErr error
 	if c.catalog {
-		if err := c.reconcile(c.released); err != nil {
-			return errors.Join(runErr, err)
-		}
+		reconcileErr = c.reconcile(c.released)
 	}
-	return errors.Join(runErr, c.present())
+	return errors.Join(runErr, reconcileErr, c.present())
 }
 
 // releasedPackages returns the names of the packages released in this run, in plan order.

@@ -28,7 +28,8 @@ An inventory release now continues past a failing package:
 
 - Every other package is still built, published, and reported.
 - With `--catalog`, the catalog is reconciled for the packages that released. A failed package keeps
-  its existing catalog entry, so the catalog never lists a version from a failed release.
+  its existing catalog entry and adds no version from this run. If reconciliation itself fails, the
+  released packages are still listed along with the error.
 - The command still exits with an error that lists every failed package and how many packages did
   not complete, so CI stays red and all failures are visible in one place.
 - Cancellation, such as Ctrl-C or a stopped CI job, still ends the run immediately.

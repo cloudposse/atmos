@@ -99,8 +99,11 @@ problem in one package, such as a signing or registry error, cannot hold back th
 When the run finishes:
 
 - The packages that released are reported in the normal output, and with `--catalog` only they are
-  added to the catalog. Every other package, including a failed one, keeps its existing catalog entry;
-  the catalog never lists a version from a failed release.
+  added to the catalog. Every other package, including a failed one, keeps its existing catalog entry.
+  A package that failed in this run adds no version from this run. The catalog can still list an
+  accepted version of that package that another run published.
+- If catalog reconciliation fails, the packages that released are still reported, and the command
+  exits with both the package errors and the catalog error.
 - A package that published but whose temporary source checkout could not be cleaned up afterward still
   counts as released, and the cleanup problem is reported as an error.
 - The command exits with an error that lists every failed package and how many packages did not
