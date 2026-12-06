@@ -1111,11 +1111,11 @@ func TestGSMStore_GetKey_MoreCases(t *testing.T) {
 		assert.ErrorIs(t, err, storepkg.ErrResourceNotFound)
 	})
 
-	t.Run("prefix prepended and nil payload returns empty string", func(t *testing.T) {
+	t.Run("prefix not prepended and nil payload returns empty string", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		mc := NewMockGSMClient(ctrl)
 		mc.EXPECT().AccessSecretVersion(gomock.Any(), gomock.Cond(func(req *secretmanagerpb.AccessSecretVersionRequest) bool {
-			return req.Name == "projects/p/secrets/myprefix_k/versions/latest"
+			return req.Name == "projects/p/secrets/k/versions/latest"
 		})).Return(&secretmanagerpb.AccessSecretVersionResponse{}, nil) // Payload is nil.
 		s := newGSMStoreWithClient(mc, GSMStoreOptions{ProjectID: "p", Prefix: stringPtr("myprefix")})
 		v, err := s.GetKey("k")
