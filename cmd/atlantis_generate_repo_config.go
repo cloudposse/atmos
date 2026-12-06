@@ -39,6 +39,13 @@ func init() {
 		"Generate Atlantis projects for the specified components only (comma-separated values).",
 	)
 
+	// Share flag values so aliases can be mixed and repeated in command-line order.
+	flags := atlantisGenerateRepoConfigCmd.PersistentFlags()
+	flags.StringArray("labels", nil, "Select components matching every metadata label (repeatable, key=value or key:value)")
+	flags.Var(flags.Lookup("labels").Value, "label", "Alias for --labels, for example --label=atlantis:true")
+	flags.StringSlice("tags", nil, "Select components matching any metadata tag (repeatable or comma-separated)")
+	flags.Var(flags.Lookup("tags").Value, "tag", "Alias for --tags")
+
 	atlantisGenerateRepoConfigCmd.PersistentFlags().Bool(
 		"affected-only", false,
 		"Generate Atlantis projects only for the Atmos components changed between two Git commits.",
