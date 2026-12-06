@@ -251,6 +251,8 @@ var (
 	ErrAIDisabledInConfiguration    = errors.New("AI features are disabled in configuration")
 	ErrAIAPIKeyNotFound             = errors.New("API key not found in environment variable")
 	ErrAIInsecureBaseURL            = errors.New("insecure base_url: an API key would be sent in cleartext over http")
+	ErrAIInsecureRedirect           = errors.New("insecure redirect: an API key would be sent in cleartext over http")
+	ErrAITooManyRedirects           = errors.New("AI provider request stopped after too many redirects")
 	ErrAINoStackFilesFound          = errors.New("no stack files found")
 	ErrAIUnsupportedProvider        = errors.New("unsupported AI provider")
 	ErrAIClientNil                  = errors.New("AI client cannot be nil")
