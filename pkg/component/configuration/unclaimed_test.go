@@ -22,8 +22,8 @@ var _ = schema.Terraform{UnknownSections: []string{"guard"}}
 
 // Pins on each side of the transition. The day before the journal date keeps the old behavior.
 const (
-	legacyPin = "2026-11-26"
-	strictPin = "2026-11-27"
+	legacyPin = "2026-12-06"
+	strictPin = "2026-12-07"
 )
 
 // captureWarnings records warnings logged during one test and forgets the sections already warned

@@ -56,7 +56,7 @@ func TestAttachKeepsDeclaredPluginProviderSection(t *testing.T) {
 		"team_defaults": {Enabled: true, Options: map[string]any{"owner": "platform"}},
 	}
 	// Editions before the unknown-sections transition ignore the unrelated mapping.
-	atmos.Edition = "2026-11-26"
+	atmos.Edition = "2026-12-06"
 	require.NoError(t, configuration.Attach(t.Context(), atmos, "list"))
 	require.NotNil(t, atmos.ComponentConfigurations)
 	require.Contains(t, atmos.Components.Terraform.ConfigurationProviders, "hcl")

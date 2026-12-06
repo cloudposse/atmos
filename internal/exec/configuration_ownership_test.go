@@ -85,7 +85,7 @@ components:
 // unknown-sections transition it must still not select a configuration provider, fail stack
 // processing, or appear as a provider section.
 func TestUnknownEnabledTerraformSectionIsNotAProvider(t *testing.T) {
-	config, info := pinnedConfigurationProject(t, "2026-11-26", `    team_defaults:
+	config, info := pinnedConfigurationProject(t, "2026-12-06", `    team_defaults:
       enabled: true
       owner: platform
 `, `      vars:
@@ -107,12 +107,12 @@ func TestUnknownTerraformSectionsFailConfigurationLoading(t *testing.T) {
 		"unmarked mapping":   "    team_notes:\n      owner: platform\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, pin := range []string{"", "2026-11-27"} {
+			for _, pin := range []string{"", "2026-12-07"} {
 				info := writeConfigurationProject(t, pin, terraform, "      vars:\n        a: 1\n")
 				_, err := cfg.InitCliConfig(info, true)
 				require.ErrorIs(t, err, errUtils.ErrUnknownTerraformSection, "pin %q", pin)
 			}
-			config, _ := pinnedConfigurationProject(t, "2026-11-26", terraform, "      vars:\n        a: 1\n")
+			config, _ := pinnedConfigurationProject(t, "2026-12-06", terraform, "      vars:\n        a: 1\n")
 			require.False(t, config.HasComponentConfiguration())
 		})
 	}
