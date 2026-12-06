@@ -149,8 +149,9 @@ func TreeSHA256(root string) (string, error) {
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// RedactSource removes credentials and query strings before a source reaches a
-// lock, workdir receipt, log, or SBOM.
+// RedactSource removes credentials and non-ref query strings before a source
+// reaches a lock, workdir receipt, log, or SBOM. The ref is retained because it
+// can encode a Git version and must participate in vendor drift detection.
 func RedactSource(source string) string {
 	if source == "" {
 		return ""
@@ -162,9 +163,13 @@ func RedactSource(source string) string {
 		return forcing + "::" + RedactSource(rest)
 	}
 	if parsed, err := url.Parse(source); err == nil && parsed.Scheme != "" && parsed.Opaque == "" {
+		ref := parsed.Query().Get("ref")
 		parsed.User = nil
 		parsed.RawQuery = ""
 		parsed.ForceQuery = false
+		if ref != "" {
+			parsed.RawQuery = url.Values{"ref": {ref}}.Encode()
+		}
 		parsed.Fragment = ""
 		return parsed.String()
 	}
@@ -194,6 +199,12 @@ func isSchemeLetter(r rune) bool {
 // strips it. Bare usernames (scp-style "git@host:path") are preserved since
 // they identify the source rather than a credential.
 func redactFallback(source string) string {
+	_, rawQuery, _ := strings.Cut(source, "?")
+	ref := ""
+	if rawQuery != "" {
+		query, _ := url.ParseQuery(rawQuery)
+		ref = query.Get("ref")
+	}
 	source = strings.SplitN(source, "?", 2)[0]
 	prefix := ""
 	rest := source
@@ -210,6 +221,9 @@ func redactFallback(source string) string {
 	at := strings.LastIndex(authority, "@")
 	if at >= 0 && strings.Contains(authority[:at], ":") {
 		authority = authority[at+1:]
+	}
+	if ref != "" {
+		return prefix + authority + tail + "?" + url.Values{"ref": {ref}}.Encode()
 	}
 	return prefix + authority + tail
 }
