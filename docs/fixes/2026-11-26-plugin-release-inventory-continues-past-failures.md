@@ -40,10 +40,12 @@ flag keeps the previous stop-at-first-failure behavior.
     completed as `[]InventoryRelease` (entry plus release, in plan order), so each release stays paired
     with the entry that produced it.
   - `run` reports a failed `git worktree remove` separately from the release outcome. A package whose
-    release completed successfully (or passed `--check`) but whose worktree could not be removed is still recorded as
-    released, so it reaches the catalog and the output, and the cleanup failure is still reported as
-    that package's error (and stops the run under fail-fast). Before, the joined error discarded the
-    completed release. Found in review (CodeRabbit).
+    release completed successfully (or passed `--check`) but whose worktree could not be removed is still
+    kept in the results, and the cleanup failure is still reported as that package's error. Without
+    `--fail-fast`, a kept release reaches catalog reconciliation (when `--catalog` is set) and the output;
+    a `--check` run never reaches reconciliation because `--check` cannot be combined with `--catalog`.
+    With `--fail-fast`, the cleanup error stops the run and is returned before reconciliation or output.
+    Before, the joined error discarded the completed release. Found in review (CodeRabbit).
   - The error joins every package failure (`plugin release <name>: ...`) under a summary wrapping the
     new sentinel `ErrPluginInventoryRelease` (`plugin inventory release failed: N of M packages failed or
     did not run`). N counts packages with an error plus packages never started after cancellation or
@@ -57,8 +59,10 @@ flag keeps the previous stop-at-first-failure behavior.
     is set) and presents the released packages, then returns the joined package errors so the command
     exits non-zero. Fail-fast, a run in which no package succeeded, and cancellation return the package
     errors without touching the catalog or the output, which matches the previous behavior. If
-    reconciliation fails, the released packages are still presented and the catalog error is returned
-    with the package errors, so the operator has the list needed to repair the catalog.
+    reconciliation fails, presentation is still attempted and the catalog error is returned with the
+    package errors. The release list is printed only if presentation succeeds: if writing the CI plan
+    outputs (`writeReleasePlanOutputs`) fails first, that error is returned as well and the list is not
+    printed.
   - Catalog decision: `reconcileReleasedCatalog` keeps only the selections of packages released in this
     run (`onlyPackages`, by package name). Packages that failed, never started, or were not part of this
     run's plan keep their existing catalog entry instead of a possibly unsigned or unverified version.
