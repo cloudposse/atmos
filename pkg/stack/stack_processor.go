@@ -51,11 +51,12 @@ func ProcessYAMLConfigFiles(
 	if err != nil {
 		return listResult, mapResult, rawStackConfigs, err
 	}
-	listResult, err = plainYAMLDocuments(listResult)
+	plainStacks := yamlsource.PlainMap(mapResult)
+	listResult, err = plainStackDocuments(listResult, mapResult, plainStacks)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return listResult, yamlsource.PlainMap(mapResult), plainStackConfigs(rawStackConfigs), nil
+	return listResult, plainStacks, plainStackConfigs(rawStackConfigs), nil
 }
 
 // ProcessYAMLConfigFile takes a path to a YAML stack manifest, recursively

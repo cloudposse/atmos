@@ -75,10 +75,14 @@ Affected public entry points:
   single success return. `CreateSpaceliftStacks` now processes manifests with the internal
   `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
   converted result of `TransformStackConfigToSpaceliftStacks`.
-- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap` and rewrites its YAML documents
-  with `PlainTags` (new `pkg/stack/public_yaml.go`); documents that need no change are returned byte for
-  byte, and parse or encode failures are wrapped with the new static error
-  `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
+- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap`. Each of its YAML documents is
+  the YAML of one of those stack configs, so a document that needs a change is rendered again from the
+  converted config (new `pkg/stack/public_yaml.go`). The documents and the maps therefore agree exactly,
+  including which entry is kept when converted keys collide: `Plain` chooses it while the source
+  metadata is still available, and the YAML encoder's key order (which compares digit runs as numbers)
+  no longer matters. A document that matches no stack config falls back to `PlainTags`. Documents that
+  need no change are returned byte for byte, and parse or encode failures are wrapped with the new static
+  error `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as
   `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`, `pkg/config`,
   `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/utils/yq_utils.go`,
@@ -110,7 +114,9 @@ Affected public entry points:
   `PlainTags` on scalars, sequences, argument-less tags, core tags, embedded transports, transports
   inside tagged scalar and sequence arguments, and colliding mapping keys (checked against `PlainMap`),
   including a `RestoreTags` round trip. `TestPlainYAMLDocumentsDropCollidingConvertedKeys` checks that a
-  stack document with a tagged key and the same authored key still decodes.
+  stack document with a tagged key and the same authored key still decodes, and
+  `TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions` checks over 90 pairs of colliding transported
+  keys that the document keeps the same entry as the map.
 - `TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates` passes a `!env` value through
   an import `context` into a template in the imported file, which puts the transport inside ordinary
   text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.
