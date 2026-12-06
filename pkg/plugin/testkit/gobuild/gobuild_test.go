@@ -66,6 +66,8 @@ func TestIsTransientDownloadFailure(t *testing.T) {
 		{name: "compile error", output: compileError, want: false},
 		{name: "missing module version is not transient", output: `go: example.com/m@v9.9.9: reading https://proxy.golang.org/example.com/m/@v/v9.9.9.info: 404 Not Found`, want: false},
 		{name: "network words without a download", output: "./main.go:3:1: unexpected EOF", want: false},
+		{name: "download line and an unrelated compile error", output: "go: downloading example.com/dependency v1.0.0\n# example.com/app\n./main.go:4:1: syntax error: unexpected EOF, expected }", want: false},
+		{name: "download URL and network error on different lines", output: "go: example.com/m@v1.0.0: reading https://proxy.golang.org/example.com/m/@v/v1.0.0.mod: 404 Not Found\nmain.go:9:2: i/o timeout in a string literal", want: false},
 		{name: "empty output", output: "", want: false},
 	}
 	for _, tt := range tests {

@@ -8,6 +8,7 @@
 package gobuild
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"regexp"
@@ -29,10 +30,19 @@ var transientFailure = regexp.MustCompile(`(?i)(stream error|INTERNAL_ERROR|unex
 
 // IsTransientDownloadFailure reports whether go command output shows a failed download that is worth
 // retrying. Compile errors and other failures are not retried.
+//
+// The go command reports a failed download on one line that names the URL or module and the network
+// error, so both must appear on the same line. A "go: downloading" line followed by an unrelated
+// compile error such as "unexpected EOF" is not a download failure.
 func IsTransientDownloadFailure(output []byte) bool {
 	defer perf.Track(nil, "gobuild.IsTransientDownloadFailure")()
 
-	return downloadContext.Match(output) && transientFailure.Match(output)
+	for _, line := range bytes.Split(output, []byte("\n")) {
+		if downloadContext.Match(line) && transientFailure.Match(line) {
+			return true
+		}
+	}
+	return false
 }
 
 type options struct {
