@@ -92,17 +92,17 @@ func TestPlainYAMLDocuments(t *testing.T) {
 	untagged := "vars:\n  stage: dev\n"
 	tagged := "vars:\n  region: !env \"AWS_REGION\"\n  labels: !ci.labels [a, b]\n"
 
-	got, err := plainStackDocuments([]string{untagged, tagged}, nil, nil)
+	got, err := plainStackDocuments([]string{untagged, tagged}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, untagged, got[0], "a document without custom tags is returned byte for byte")
 	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n  labels: '!ci.labels [a, b]'\n", got[1])
 
-	got, err = plainStackDocuments(nil, nil, nil)
+	got, err = plainStackDocuments(nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 
-	_, err = plainStackDocuments([]string{"vars: [unclosed"}, nil, nil)
+	_, err = plainStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
 	require.Error(t, err, "a document that cannot be parsed is an error, not silently passed through")
 }
 
@@ -154,7 +154,7 @@ func TestPlainYAMLDocumentsConvertEmbeddedSources(t *testing.T) {
 	document, err := yaml.Marshal(map[string]any{"vars": map[string]any{"name": embedded}})
 	require.NoError(t, err)
 
-	got, err := plainStackDocuments([]string{string(document)}, nil, nil)
+	got, err := plainStackDocuments([]string{string(document)}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.NotContains(t, got[0], "atmos-yaml-source")
@@ -166,7 +166,7 @@ func TestPlainYAMLDocumentsConvertEmbeddedSources(t *testing.T) {
 }
 
 func TestPlainYAMLDocumentsWrapParseErrors(t *testing.T) {
-	_, err := plainStackDocuments([]string{"vars: [unclosed"}, nil, nil)
+	_, err := plainStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
 	require.ErrorIs(t, err, errUtils.ErrPublicYAMLConversion)
 }
 
@@ -202,7 +202,7 @@ func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *t
 
 func TestPlainYAMLDocumentsDropCollidingConvertedKeys(t *testing.T) {
 	document := "vars:\n  ? !env KEY\n  : from_tag\n  '!env KEY': authored\n  ? !env OTHER\n  : kept\n"
-	got, err := plainStackDocuments([]string{document}, nil, nil)
+	got, err := plainStackDocuments([]string{document}, nil, nil, nil)
 	require.NoError(t, err)
 	var decoded map[string]map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded), "the public document must decode:\n%s", got[0])
@@ -224,7 +224,7 @@ func TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions(t *testing.T) {
 			require.NoError(t, err)
 			plainStacks := yamlsource.PlainMap(stacks)
 
-			got, err := plainStackDocuments([]string{document}, stacks, plainStacks)
+			got, err := plainStackDocuments([]string{document}, []string{"dev"}, stacks, plainStacks)
 			require.NoError(t, err)
 			var decoded map[string]any
 			require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded))
@@ -235,7 +235,67 @@ func TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions(t *testing.T) {
 
 func TestPlainStackDocumentsFallBackWithoutAMatchingStack(t *testing.T) {
 	document := "vars:\n  region: !env \"AWS_REGION\"\n"
-	got, err := plainStackDocuments([]string{document}, map[string]any{"other": map[string]any{"a": 1}}, map[string]any{"other": map[string]any{"a": 1}})
+	got, err := plainStackDocuments([]string{document}, []string{"dev"}, map[string]any{"other": map[string]any{"a": 1}}, map[string]any{"other": map[string]any{"a": 1}})
 	require.NoError(t, err)
 	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n", got[0])
+}
+
+func TestPlainStackDocumentsPairEachDocumentWithItsOwnStack(t *testing.T) {
+	// Two stacks whose YAML is identical once tags are restored, but whose colliding keys come
+	// from different positions: Plain may keep a different entry in each, and each document must
+	// follow its own stack, not the other stack's rendering.
+	newStack := func(first, second int) map[string]any {
+		a := (yamlsource.Source{Tag: "!env", Argument: "KEY", File: "/stacks/x.yaml", Line: first}).Encode()
+		b := (yamlsource.Source{Tag: "!env", Argument: "KEY", File: "/stacks/x.yaml", Line: second}).Encode()
+		return map[string]any{"vars": map[string]any{a: "first line", b: "second line"}}
+	}
+	stacks := map[string]any{"one": newStack(1, 2), "two": newStack(2, 1)}
+	var documents []string
+	for _, name := range []string{"one", "two"} {
+		document, err := u.ConvertToYAML(stacks[name])
+		require.NoError(t, err)
+		documents = append(documents, document)
+	}
+	plainStacks := yamlsource.PlainMap(stacks)
+
+	got, err := plainStackDocuments(documents, []string{"one", "two"}, stacks, plainStacks)
+	require.NoError(t, err)
+	for i, name := range []string{"one", "two"} {
+		var decoded map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(got[i]), &decoded))
+		assert.Equal(t, plainStacks[name], decoded, "document %d follows stack %q", i, name)
+	}
+	assert.NotEqual(t, plainStacks["one"], plainStacks["two"], "the two stacks keep different entries")
+}
+
+func TestPlainStackDocumentsIgnoreAStackWhoseYAMLDiffers(t *testing.T) {
+	// a.yaml and a.yml share the name "a"; the map holds only one of them, so the other
+	// document must not be rendered from it.
+	document := "vars:\n  region: !env \"AWS_REGION\"\n"
+	stacks := map[string]any{"a": map[string]any{"vars": map[string]any{"region": "other"}}}
+	got, err := plainStackDocuments([]string{document}, []string{"a"}, stacks, stacks)
+	require.NoError(t, err)
+	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n", got[0])
+}
+
+func TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName(t *testing.T) {
+	// Two stack files with different content: each document must follow its own stack config.
+	project := sourcetest.WriteProject(t)
+	second := filepath.Join(project.StacksDir, "prod.yaml")
+	require.NoError(t, os.WriteFile(second, []byte("vars:\n  stage: prod\ncomponents:\n  terraform:\n    app:\n      vars:\n        region: !env PROD_REGION\n"), 0o600))
+	atmosConfig := loadProjectConfig(t, project)
+
+	list, stacks, _, err := ProcessYAMLConfigFiles(&atmosConfig, project.StacksDir, project.ComponentsDir,
+		"", "", "", []string{second, project.StackFile}, false, false, false)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	for i, name := range []string{"prod", "dev"} {
+		var document, expected map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(list[i]), &document))
+		encoded, err := yaml.Marshal(stacks[name])
+		require.NoError(t, err)
+		require.NoError(t, yaml.Unmarshal(encoded, &expected), "compare decoded values, not Go container types")
+		assert.Equal(t, expected, document, "document %d is stack %q", i, name)
+	}
+	assert.Equal(t, "!env PROD_REGION", appVars(t, stacks["prod"].(map[string]any))["region"])
 }

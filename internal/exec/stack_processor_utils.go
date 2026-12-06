@@ -597,6 +597,25 @@ type stackProcessResult struct {
 	err              error
 }
 
+// StackFileName returns the name under which ProcessYAMLConfigFiles stores the stack config of
+// filePath: the path relative to stacksBasePath (or to the file's directory when the base path
+// is empty) without the .yaml or .yml extension.
+func StackFileName(stacksBasePath, filePath string) string {
+	defer perf.Track(nil, "exec.StackFileName")()
+
+	stackBasePath := stacksBasePath
+	if len(stackBasePath) < 1 {
+		stackBasePath = filepath.Dir(filePath)
+	}
+	return strings.TrimSuffix(
+		strings.TrimSuffix(
+			u.TrimBasePathFromPath(stackBasePath+"/", filePath),
+			u.DefaultStackConfigFileExtension,
+		),
+		".yml",
+	)
+}
+
 // ProcessYAMLConfigFiles takes a list of paths to stack manifests, processes and deep-merges all imports, and returns a list of stack configs.
 func ProcessYAMLConfigFiles(
 	atmosConfig *schema.AtmosConfiguration,
@@ -658,13 +677,7 @@ func processYAMLConfigFilesWithOptions(
 				stackBasePath = filepath.Dir(p)
 			}
 
-			stackFileName := strings.TrimSuffix(
-				strings.TrimSuffix(
-					u.TrimBasePathFromPath(stackBasePath+"/", p),
-					u.DefaultStackConfigFileExtension,
-				),
-				".yml",
-			)
+			stackFileName := StackFileName(stacksBasePath, p)
 
 			// Each goroutine gets its own merge context to avoid data races.
 			// For single-file operations (like describe component), use the

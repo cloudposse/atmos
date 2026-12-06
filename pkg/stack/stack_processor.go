@@ -51,8 +51,12 @@ func ProcessYAMLConfigFiles(
 	if err != nil {
 		return listResult, mapResult, rawStackConfigs, err
 	}
+	names := make([]string, len(filePaths))
+	for i, filePath := range filePaths {
+		names[i] = exec.StackFileName(stacksBasePath, filePath)
+	}
 	plainStacks := yamlsource.PlainMap(mapResult)
-	listResult, err = plainStackDocuments(listResult, mapResult, plainStacks)
+	listResult, err = plainStackDocuments(listResult, names, mapResult, plainStacks)
 	if err != nil {
 		return nil, nil, nil, err
 	}

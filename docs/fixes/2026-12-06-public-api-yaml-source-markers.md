@@ -75,12 +75,16 @@ Affected public entry points:
   single success return. `CreateSpaceliftStacks` now processes manifests with the internal
   `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
   converted result of `TransformStackConfigToSpaceliftStacks`.
-- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap`. Each of its YAML documents is
-  the YAML of one of those stack configs, so a document that needs a change is rendered again from the
-  converted config (new `pkg/stack/public_yaml.go`). The documents and the maps therefore agree exactly,
-  including which entry is kept when converted keys collide: `Plain` chooses it while the source
-  metadata is still available, and the YAML encoder's key order (which compares digit runs as numbers)
-  no longer matters. A document that matches no stack config falls back to `PlainTags`. Documents that
+- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap`. The document at index `i` is
+  the YAML of the stack config of `filePaths[i]`, stored under the name the new
+  `exec.StackFileName` derives (extracted from `exec.ProcessYAMLConfigFiles`, which now uses it too).
+  A document that needs a change is paired with its own stack config by that name, never by content,
+  and rendered again from the converted config (new `pkg/stack/public_yaml.go`). The documents and the
+  maps therefore agree exactly, including which entry is kept when converted keys collide: `Plain`
+  chooses it while the source metadata is still available, and the YAML encoder's key order (which
+  compares digit runs as numbers) no longer matters. A document is rendered from its config only when
+  that config's YAML is the document itself (`a.yaml` and `a.yml` share a name); otherwise it falls
+  back to `PlainTags`. Documents that
   need no change are returned byte for byte, and parse or encode failures are wrapped with the new static
   error `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as
@@ -117,6 +121,10 @@ Affected public entry points:
   stack document with a tagged key and the same authored key still decodes, and
   `TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions` checks over 90 pairs of colliding transported
   keys that the document keeps the same entry as the map.
+  `TestPlainStackDocumentsPairEachDocumentWithItsOwnStack` uses two stacks whose YAML is identical once
+  tags are restored but whose maps keep different entries, `TestPlainStackDocumentsIgnoreAStackWhoseYAMLDiffers`
+  covers two files sharing a name, `TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName` runs two
+  stack files end to end, and `TestStackFileName` covers the extracted name helper.
 - `TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates` passes a `!env` value through
   an import `context` into a template in the imported file, which puts the transport inside ordinary
   text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.

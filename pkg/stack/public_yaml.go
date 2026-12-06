@@ -11,56 +11,55 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
-// plainStackDocuments returns the public form of the stack config YAML documents. Each
-// document is the YAML of one stack config in stacks, so a document that needs a change is
-// rendered again from that config's public form in plainStacks: the documents and the maps
-// then agree exactly, including which entry is kept when converted keys collide (Plain
-// chooses it while the source metadata is still available). A document that matches no
-// stack config falls back to plainYAMLDocument.
-func plainStackDocuments(documents []string, stacks, plainStacks map[string]any) ([]string, error) {
+// plainStackDocuments returns the public form of the stack config YAML documents.
+// The document at index i is the YAML of the stack config stored under names[i] in stacks, so a document
+// that needs a change is rendered again from that config's public form in plainStacks: the
+// documents and the maps then agree exactly, including which entry is kept when converted keys
+// collide (Plain chooses it while the source metadata is still available). Each document is
+// paired with its own stack by name, never by content, and only when the stack's YAML is the
+// document itself (two files can share a name, such as a.yaml and a.yml); otherwise the
+// document falls back to plainYAMLDocument.
+func plainStackDocuments(documents, names []string, stacks, plainStacks map[string]any) ([]string, error) {
 	if documents == nil {
 		return nil, nil
 	}
-	var rendered map[string]string
 	result := make([]string, len(documents))
 	for i, document := range documents {
 		plain, err := plainYAMLDocument(document)
 		if err != nil {
 			return nil, err
 		}
-		if plain == document {
-			result[i] = document
-			continue
-		}
-		if rendered == nil {
-			if rendered, err = renderPlainStacks(stacks, plainStacks); err != nil {
+		if plain != document && i < len(names) {
+			if rendered, ok, err := renderPlainStack(document, names[i], stacks, plainStacks); err != nil {
 				return nil, err
+			} else if ok {
+				plain = rendered
 			}
-		}
-		if fromMap, ok := rendered[document]; ok {
-			plain = fromMap
 		}
 		result[i] = plain
 	}
 	return result, nil
 }
 
-// renderPlainStacks maps the YAML of each stack config, as the stack processor writes it, to
-// the YAML of its public form.
-func renderPlainStacks(stacks, plainStacks map[string]any) (map[string]string, error) {
-	rendered := make(map[string]string, len(stacks))
-	for name, config := range stacks {
-		original, err := u.ConvertToYAML(config)
-		if err != nil {
-			return nil, conversionError(err)
-		}
-		plain, err := u.ConvertToYAML(plainStacks[name])
-		if err != nil {
-			return nil, conversionError(err)
-		}
-		rendered[original] = plain
+// renderPlainStack renders the public YAML of the stack config stored under name when that
+// config's YAML, as the stack processor writes it, is document.
+func renderPlainStack(document, name string, stacks, plainStacks map[string]any) (string, bool, error) {
+	config, ok := stacks[name]
+	if !ok {
+		return "", false, nil
 	}
-	return rendered, nil
+	original, err := u.ConvertToYAML(config)
+	if err != nil {
+		return "", false, conversionError(err)
+	}
+	if original != document {
+		return "", false, nil
+	}
+	plain, err := u.ConvertToYAML(plainStacks[name])
+	if err != nil {
+		return "", false, conversionError(err)
+	}
+	return plain, true, nil
 }
 
 // plainYAMLDocument rewrites one stack config YAML document so that explicit YAML function
