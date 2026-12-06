@@ -79,12 +79,13 @@ Affected public entry points:
   the YAML of the stack config of `filePaths[i]`, stored under the name the new
   `exec.StackFileName` derives (extracted from `exec.ProcessYAMLConfigFiles`, which now uses it too).
   A document that needs a change is paired with its own stack config by that name, never by content,
-  and rendered again from the converted config (new `pkg/stack/public_yaml.go`). The documents and the
-  maps therefore agree exactly, including which entry is kept when converted keys collide: `Plain`
-  chooses it while the source metadata is still available, and the YAML encoder's key order (which
-  compares digit runs as numbers) no longer matters. A document is rendered from its config only when
-  that config's YAML is the document itself (`a.yaml` and `a.yml` share a name); otherwise it falls
-  back to `PlainTags`. Documents that
+  and rendered again from the converted config (new `pkg/stack/public_yaml.go`). A document rendered
+  this way agrees exactly with its map entry, including which entry is kept when converted keys collide:
+  `Plain` chooses it while the source metadata is still available, and the YAML encoder's key order
+  (which compares digit runs as numbers) no longer matters. A document is rendered from its config only
+  when that config's YAML is the document itself. When two files share a name (`a.yaml` and `a.yml`
+  with different content), the map holds only one of them, so the other file's document cannot match
+  that entry; it is converted with `PlainTags` instead, which still removes every transport. Documents that
   need no change are returned byte for byte, and parse or encode failures are wrapped with the new static
   error `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as

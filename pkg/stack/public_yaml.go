@@ -13,12 +13,13 @@ import (
 
 // plainStackDocuments returns the public form of the stack config YAML documents.
 // The document at index i is the YAML of the stack config stored under names[i] in stacks, so a document
-// that needs a change is rendered again from that config's public form in plainStacks: the
-// documents and the maps then agree exactly, including which entry is kept when converted keys
-// collide (Plain chooses it while the source metadata is still available). Each document is
+// that needs a change is rendered again from that config's public form in plainStacks. A document
+// rendered this way agrees exactly with its map entry, including which entry is kept when converted
+// keys collide (Plain chooses it while the source metadata is still available). Each document is
 // paired with its own stack by name, never by content, and only when the stack's YAML is the
-// document itself (two files can share a name, such as a.yaml and a.yml); otherwise the
-// document falls back to plainYAMLDocument.
+// document itself. Two files can share a name (a.yaml and a.yml); the map then holds only one of
+// them, and the other file's document falls back to plainYAMLDocument, which still removes every
+// transport but cannot agree with a map entry that belongs to the other file.
 func plainStackDocuments(documents, names []string, stacks, plainStacks map[string]any) ([]string, error) {
 	if documents == nil {
 		return nil, nil
