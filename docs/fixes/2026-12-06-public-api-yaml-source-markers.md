@@ -51,14 +51,24 @@ Affected public entry points:
     references, so only containers on a path to a source are copied. Each pointer, map and slice is
     converted once: a value shared by several paths stays shared in the result, a cycle in the input
     becomes the same cycle in the copy, and trees of any depth are converted (there is no depth limit).
-    `PlainMap` is the `map[string]any` form.
+    Slices are identified by address, type and length, so slices of different lengths that share a
+    backing array are copied separately and their copies no longer share storage. Exported fields
+    promoted through an unexported embedded struct are converted too; an unexported embedded pointer is
+    left as is. `PlainMap` is the `map[string]any` form.
+  - Public output uses a formatter that also converts sources nested in another source's argument (for
+    example an `!env` value interpolated into an unevaluated `!template`). `Expression` keeps nested
+    sources for explicit evaluators and is unchanged.
   - A converted map key never replaces another entry: an authored key that already reads
     `"!tag argument"` keeps its value, and among converted keys that collide the one whose original
-    spelling sorts first wins, so the result does not depend on map iteration order.
+    spelling (formatted with `fmt.Sprint`) sorts first wins. This is deterministic whenever the
+    formatted spellings differ, which they always do for string keys; keys that format identically keep
+    map iteration order.
   - `PlainTags` is the YAML-node counterpart of `RestoreTags`: it turns each node tagged with an explicit
     function (a scalar or a flow sequence) into a plain string scalar, rewrites transports embedded in
-    other scalars (for example a template that interpolated a function value into text), keeps core tags
-    such as `!!str`, and reports whether anything changed.
+    other scalars (for example a template that interpolated a function value into text) and inside tagged
+    arguments (the elements of a sequence argument are converted before it is serialized), keeps core tags
+    such as `!!str`, and reports whether anything changed. In a mapping it applies the same key-collision
+    rule as `Plain`, so a converted key never duplicates another key and the document stays valid.
 - `pkg/describe`: the four public functions return their result through `publicResult`, which applies
   `PlainMap` and returns error results unchanged.
 - `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PlainMap` on its
@@ -96,8 +106,11 @@ Affected public entry points:
   unchanged inputs and unchanged neighbors returned without a copy, input isolation, authored strings
   and foreign markers left alone, pointer and map cycles (including a source reachable only through a
   cycle, from either start), branching pointer graphs, shared pointers and slices, a 1000-level tree,
-  and `PlainTags` on scalars, sequences, argument-less tags, core tags and embedded transports,
-  including a `RestoreTags` round trip.
+  fields promoted through an unexported embedded struct, sources nested in a `!template` argument, and
+  `PlainTags` on scalars, sequences, argument-less tags, core tags, embedded transports, transports
+  inside tagged scalar and sequence arguments, and colliding mapping keys (checked against `PlainMap`),
+  including a `RestoreTags` round trip. `TestPlainYAMLDocumentsDropCollidingConvertedKeys` checks that a
+  stack document with a tagged key and the same authored key still decodes.
 - `TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates` passes a `!env` value through
   an import `context` into a template in the imported file, which puts the transport inside ordinary
   text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.

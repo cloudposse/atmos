@@ -198,3 +198,13 @@ func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *t
 		assert.Equal(t, "!env AWS_REGION-suffix", appVars(t, config)["name"], "the map and the document agree")
 	}
 }
+
+func TestPlainYAMLDocumentsDropCollidingConvertedKeys(t *testing.T) {
+	document := "vars:\n  ? !env KEY\n  : from_tag\n  '!env KEY': authored\n  ? !env OTHER\n  : kept\n"
+	got, err := plainYAMLDocuments([]string{document})
+	require.NoError(t, err)
+	var decoded map[string]map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded), "the public document must decode:\n%s", got[0])
+	assert.Equal(t, map[string]any{"!env KEY": "authored", "!env OTHER": "kept"}, decoded["vars"],
+		"an authored key keeps its entry, as in the public maps")
+}

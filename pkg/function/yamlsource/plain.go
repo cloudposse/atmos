@@ -21,7 +21,9 @@ import (
 //
 // Each pointer, map, and slice is converted once, so a value shared by several
 // paths is converted once and stays shared in the result, and a cycle in the input
-// becomes the same cycle in the copy. Trees of any depth are converted.
+// becomes the same cycle in the copy. Trees of any depth are converted. Slices are
+// identified by address, type, and length: slices of different lengths that share a
+// backing array are copied separately, so their copies no longer share storage.
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
 func Plain(value any) any {
@@ -122,10 +124,21 @@ func (x *sourceIndex) exploreInline(rv reflect.Value, owner *indexNode) {
 		return
 	}
 	for i := range rv.NumField() {
-		if rv.Type().Field(i).IsExported() {
+		switch field := rv.Type().Field(i); {
+		case field.IsExported():
 			x.explore(rv.Field(i), owner)
+		case promotesFields(&field):
+			x.exploreInline(rv.Field(i), owner)
 		}
 	}
+}
+
+// promotesFields reports whether field is an unexported embedded struct whose exported
+// fields callers can still read through promotion (type Record struct{ hidden }).
+// An unexported embedded pointer is skipped: the copy could not replace it without
+// changing the input's pointee.
+func promotesFields(field *reflect.StructField) bool {
+	return field.Anonymous && !field.IsExported() && field.Type.Kind() == reflect.Struct
 }
 
 // exploreIdentity records a reference from owner to a pointer, map, or slice and explores it once.
@@ -241,14 +254,33 @@ func (c *converter) container(rv reflect.Value) (reflect.Value, bool) {
 	}
 }
 
+// readable is the public spelling of value: each source, including sources nested in
+// another source's argument (such as an !env value interpolated into a !template), becomes
+// "!tag argument". Expression keeps nested sources for explicit evaluators; public output
+// must not. Text without sources is unchanged.
+func readable(value string) string {
+	if source, ok := Decode(value); ok {
+		return readableSource(source)
+	}
+	// The resolver below never fails.
+	out, _ := Replace(value, func(_ string, source Source) (string, error) {
+		return readableSource(source), nil
+	})
+	return out
+}
+
+func readableSource(source Source) string {
+	return (Source{Tag: source.Tag, Argument: readable(source.Argument)}).Expression()
+}
+
 func plainString(rv reflect.Value) (reflect.Value, bool) {
 	text := rv.String()
-	readable := Expression(text)
-	if readable == text {
+	public := readable(text)
+	if public == text {
 		return rv, false
 	}
 	out := reflect.New(rv.Type()).Elem()
-	out.SetString(readable)
+	out.SetString(public)
 	return out, true
 }
 
@@ -321,7 +353,9 @@ type mapEntry struct {
 
 // mapValue converts keys and values. A converted key never replaces another entry: an
 // authored key that already reads "!tag argument" keeps its value, and among converted keys
-// that collide the one whose original spelling sorts first wins, so the result is deterministic.
+// that collide the one whose original spelling (formatted with fmt.Sprint) sorts first wins.
+// The choice is deterministic whenever those formatted spellings differ, which they always
+// do for string keys; keys that format identically keep map iteration order.
 func (c *converter) mapValue(rv reflect.Value) (reflect.Value, bool) {
 	if rv.IsNil() {
 		return rv, false
@@ -398,27 +432,35 @@ func (c *converter) sequence(rv, out reflect.Value) (reflect.Value, bool) {
 	return out, true
 }
 
-// structValue copies a struct and converts its exported fields. Unexported fields
-// keep their values: they cannot be set through reflection and are not part of a
-// public result.
+// structValue copies a struct and converts its exported fields, including exported fields
+// promoted through an unexported embedded struct. Other unexported fields keep their
+// values: they cannot be set through reflection and are not part of a public result.
 func (c *converter) structValue(rv reflect.Value) (reflect.Value, bool) {
 	out := reflect.New(rv.Type()).Elem()
 	out.Set(rv)
-	changed := false
-	for i := range rv.NumField() {
-		if !rv.Type().Field(i).IsExported() {
-			continue
-		}
-		field, fieldChanged := c.value(rv.Field(i))
-		if fieldChanged {
-			out.Field(i).Set(field)
-			changed = true
-		}
-	}
-	if !changed {
+	if !c.convertFields(rv, out) {
 		return rv, false
 	}
 	return out, true
+}
+
+// convertFields converts src's public fields into dst, an addressable copy of src.
+func (c *converter) convertFields(src, dst reflect.Value) bool {
+	changed := false
+	for i := range src.NumField() {
+		switch field := src.Type().Field(i); {
+		case field.IsExported():
+			converted, fieldChanged := c.value(src.Field(i))
+			if fieldChanged {
+				dst.Field(i).Set(converted)
+				changed = true
+			}
+		case promotesFields(&field):
+			// Exported fields of an unexported embedded struct remain settable.
+			changed = c.convertFields(src.Field(i), dst.Field(i)) || changed
+		}
+	}
+	return changed
 }
 
 // PlainTags is the YAML-node counterpart of Plain. It replaces each node that
@@ -437,19 +479,73 @@ func PlainTags(node *yaml.Node) bool {
 		plainTaggedNode(node)
 		return true
 	}
-	if node.Kind == yaml.ScalarNode {
-		readable := Expression(node.Value)
-		if readable == node.Value {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		text := readable(node.Value)
+		if text == node.Value {
 			return false
 		}
-		node.Value, node.Tag, node.Style = readable, "!!str", 0
+		node.Value, node.Tag, node.Style = text, "!!str", 0
 		return true
+	case yaml.MappingNode:
+		return plainMapping(node)
+	default:
+		changed := false
+		for _, child := range node.Content {
+			changed = PlainTags(child) || changed
+		}
+		return changed
 	}
+}
+
+// plainMapping converts a mapping's keys and values. A converted key never duplicates
+// another key, which would make the document invalid: it follows Plain's map rule, so an
+// authored key that already reads "!tag argument" keeps its entry, and among converted keys
+// that collide the first in document order wins (the encoder writes map keys sorted by their
+// original spelling, as Plain orders them).
+func plainMapping(node *yaml.Node) bool {
+	pairs := make([]mappingPair, 0, len(node.Content)/2)
 	changed := false
-	for _, child := range node.Content {
-		changed = PlainTags(child) || changed
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		keyChanged := PlainTags(key)
+		valueChanged := PlainTags(value)
+		changed = changed || keyChanged || valueChanged
+		pairs = append(pairs, mappingPair{key: key, value: value, converted: keyChanged})
+	}
+	if changed {
+		node.Content = dropCollidingKeys(pairs)
 	}
 	return changed
+}
+
+// mappingPair is one key and value of a mapping; converted marks a key that held a source.
+type mappingPair struct {
+	key, value *yaml.Node
+	converted  bool
+}
+
+// dropCollidingKeys returns the mapping content without converted keys that duplicate an
+// authored key or an earlier converted key.
+func dropCollidingKeys(pairs []mappingPair) []*yaml.Node {
+	authored := map[string]bool{}
+	for _, p := range pairs {
+		if !p.converted && p.key.Kind == yaml.ScalarNode {
+			authored[p.key.Value] = true
+		}
+	}
+	taken := map[string]bool{}
+	content := make([]*yaml.Node, 0, 2*len(pairs))
+	for _, p := range pairs {
+		if p.converted && p.key.Kind == yaml.ScalarNode {
+			if authored[p.key.Value] || taken[p.key.Value] {
+				continue
+			}
+			taken[p.key.Value] = true
+		}
+		content = append(content, p.key, p.value)
+	}
+	return content
 }
 
 // isFunctionTag reports whether tag is a local tag such as !env, not a core tag such as !!str.
@@ -458,12 +554,18 @@ func isFunctionTag(tag string) bool {
 }
 
 // plainTaggedNode turns a tagged scalar or flow sequence into the string "!tag argument".
+// Sources inside the argument are made readable too: a scalar argument is formatted like
+// any other text, and the elements of a collection argument are converted before it is
+// serialized, so the flow representation (such as [a, b]) stays valid YAML.
 func plainTaggedNode(node *yaml.Node) {
-	argument := node.Value
+	argument := readable(node.Value)
 	if node.Kind != yaml.ScalarNode {
 		untagged := *node
 		untagged.Tag = ""
 		untagged.Style = yaml.FlowStyle
+		for _, child := range untagged.Content {
+			PlainTags(child)
+		}
 		if encoded, err := yaml.Marshal(&untagged); err == nil {
 			argument = trimTrailingNewline(string(encoded))
 		}

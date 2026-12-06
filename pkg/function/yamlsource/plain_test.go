@@ -323,3 +323,71 @@ func TestPlainTagsMatchesRestoreTagsRoundTrip(t *testing.T) {
 	require.NoError(t, node.Decode(&decoded))
 	assert.Equal(t, Plain(values), decoded)
 }
+
+type hidden struct {
+	Name  string
+	inner string
+}
+
+// Record embeds an unexported struct whose exported field callers read as record.Name.
+type Record struct {
+	hidden
+	Label string
+}
+
+func TestPlainConvertsFieldsPromotedThroughUnexportedEmbeds(t *testing.T) {
+	record := Record{hidden: hidden{Name: marker("!env", "NAME"), inner: marker("!env", "PRIVATE")}, Label: "plain"}
+	got, ok := Plain(record).(Record)
+	require.True(t, ok)
+	assert.Equal(t, "!env NAME", got.Name, "the promoted field is converted")
+	assert.Equal(t, record.inner, got.inner, "unexported fields are copied unchanged")
+	assert.Equal(t, "plain", got.Label)
+	assert.True(t, strings.HasPrefix(record.Name, "!atmos-yaml-source:"), "the input is unchanged")
+
+	// A source reachable only through the promoted field is found by the index too.
+	pointer, ok := Plain(&record).(*Record)
+	require.True(t, ok)
+	assert.Equal(t, "!env NAME", pointer.Name)
+}
+
+func TestPlainConvertsSourcesNestedInArguments(t *testing.T) {
+	// An unevaluated !template whose argument interpolated an !env value.
+	nested := (Source{Tag: "!template", Argument: "prefix-" + marker("!env", "AWS_REGION")}).Encode()
+	assert.Equal(t, "!template prefix-!env AWS_REGION", Plain(nested))
+	assert.Equal(t, map[string]any{"v": "!template prefix-!env AWS_REGION"}, PlainMap(map[string]any{"v": nested}))
+	// Expression keeps the nested source for explicit evaluators.
+	assert.Contains(t, Expression(nested), "atmos-yaml-source")
+	assert.Equal(t, "!env QUOTED", Plain("!env QUOTED"), "an authored expression is unchanged")
+}
+
+func TestPlainTagsCleansSourcesInsideTaggedArguments(t *testing.T) {
+	scalar := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!template", Value: "prefix-" + marker("!env", "X")}
+	assert.True(t, PlainTags(scalar))
+	assert.Equal(t, "!template prefix-!env X", scalar.Value)
+
+	sequence := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!ci.labels", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "team-" + marker("!env", "TEAM")},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "it's"},
+	}}
+	assert.True(t, PlainTags(sequence))
+	assert.NotContains(t, sequence.Value, "atmos-yaml-source")
+	assert.Equal(t, "!ci.labels [team-!env TEAM, it's]", sequence.Value)
+	var labels []string
+	require.NoError(t, yaml.Unmarshal([]byte(strings.TrimPrefix(sequence.Value, "!ci.labels ")), &labels))
+	assert.Equal(t, []string{"team-!env TEAM", "it's"}, labels)
+}
+
+func TestPlainTagsAppliesTheMapKeyCollisionRule(t *testing.T) {
+	var document yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("? !env KEY\n: from_tag\n'!env KEY': authored\n? !env OTHER\n: kept\n"), &document))
+	assert.True(t, PlainTags(&document))
+	out, err := yaml.Marshal(&document)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, yaml.Unmarshal(out, &decoded), "the document has no duplicate keys:\n%s", out)
+	assert.Equal(t, map[string]any{"!env KEY": "authored", "!env OTHER": "kept"}, decoded)
+
+	// Plain applies the same rule to the equivalent Go map.
+	values := map[string]any{"!env KEY": "authored", marker("!env", "KEY"): "from_tag", marker("!env", "OTHER"): "kept"}
+	assert.Equal(t, decoded, PlainMap(values))
+}
