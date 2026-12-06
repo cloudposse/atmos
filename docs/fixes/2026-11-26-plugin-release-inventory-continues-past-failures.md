@@ -39,8 +39,8 @@ flag keeps the previous stop-at-first-failure behavior.
   - `RunInventory` now continues after a package fails and returns the packages whose release
     completed as `[]InventoryRelease` (entry plus release, in plan order), so each release stays paired
     with the entry that produced it.
-  - `run` reports a failed `git worktree remove` separately from the release outcome. A package that
-    published (or passed `--check`) but whose worktree could not be removed is still recorded as
+  - `run` reports a failed `git worktree remove` separately from the release outcome. A package whose
+    release completed successfully (or passed `--check`) but whose worktree could not be removed is still recorded as
     released, so it reaches the catalog and the output, and the cleanup failure is still reported as
     that package's error (and stops the run under fail-fast). Before, the joined error discarded the
     completed release. Found in review (CodeRabbit).

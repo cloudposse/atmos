@@ -103,7 +103,8 @@ When the run finishes:
   A package whose release failed in this run adds no version from this run. The catalog can still list
   an accepted version of that package that another run published. A cleanup failure is different: see
   the next item.
-- A package that published but whose temporary source checkout could not be cleaned up afterward still
+- A package whose release completed successfully (publication and any requested signing and public
+  verification) but whose temporary source checkout could not be cleaned up afterward still
   counts as released, so it is reported and, with `--catalog`, added to the catalog, and the cleanup problem is reported
   as an error.
 - If catalog reconciliation fails, the packages that released are still reported, and the command
