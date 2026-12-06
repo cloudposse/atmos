@@ -3,6 +3,8 @@ nav:
   - Overview: index.md
   - Request and provision: provisioning.md
   - Gitea CI/CD: cicd.md
+  - Follow a CI run: inspect-a-run.md
+  - Manual provisioning: manual-provisioning.md
 plugins:
   - techdocs-core
 

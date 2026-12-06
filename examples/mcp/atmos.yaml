@@ -212,13 +212,13 @@ auth:
       region: "us-east-1"
   identities:
     # Read-only identity for cost analysis and security assessment.
-    # Change the permission_set and account id to match your AWS organization.
+    # Change the permission set name and account ID to match your AWS organization.
     readonly:
       kind: aws/permission-set
       provider: aws-sso
       default: true
       principal:
-        permission_set: "ReadOnlyAccess"                 # ← Change this
+        name: "ReadOnlyAccess"                           # ← Change this
         account:
           id: "123456789012"                             # ← Change this
 
