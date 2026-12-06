@@ -59,3 +59,25 @@ func TestNewSimpleClient_RejectsInsecureBaseURL(t *testing.T) {
 	_, err := NewSimpleClient(atmosConfig)
 	assert.ErrorIs(t, err, errUtils.ErrAIInsecureBaseURL)
 }
+
+func TestNewSimpleClient_RejectsCleartextRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://gateway.example.invalid/redirected", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(server.Close)
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			Enabled: true,
+			Providers: map[string]*schema.AIProviderConfig{
+				"anthropic": {ApiKey: "test-key", BaseURL: server.URL},
+			},
+		},
+	}
+
+	client, err := NewSimpleClient(atmosConfig)
+	require.NoError(t, err)
+
+	_, err = client.SendMessage(context.Background(), "hello")
+	assert.ErrorIs(t, err, errUtils.ErrAIInsecureRedirect)
+}

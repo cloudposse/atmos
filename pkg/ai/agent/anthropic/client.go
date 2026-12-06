@@ -82,6 +82,8 @@ func NewSimpleClient(atmosConfig *schema.AtmosConfiguration) (*SimpleClient, err
 	opts := []option.RequestOption{
 		option.WithAPIKey(apiKey),
 		option.WithRequestTimeout(requestTimeout),
+		// Do not follow redirects that would send the API key in cleartext.
+		option.WithHTTPClient(base.NewProviderHTTPClient(0)),
 	}
 	// Honor a custom base_url (e.g. a proxy or compatible gateway) when configured.
 	if config.BaseURL != "" {

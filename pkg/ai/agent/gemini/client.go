@@ -65,6 +65,7 @@ func NewClient(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Cl
 	timeout := requestTimeout(atmosConfig)
 	client, err := newGenaiClient(ctx, &genai.ClientConfig{
 		APIKey:      apiKey,
+		HTTPClient:  base.NewProviderHTTPClient(timeout),
 		HTTPOptions: genai.HTTPOptions{Timeout: &timeout, BaseURL: config.BaseURL},
 	})
 	if err != nil {
