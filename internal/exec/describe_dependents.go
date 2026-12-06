@@ -366,8 +366,15 @@ func isDependencyMatch(p *dependencyMatchParams) bool {
 	if p.depSource == dependencySourceDependenciesComponents {
 		return matchNewFormatStack(p.dependsOn, p.args.Stack, p.stackName)
 	}
-	return matchLegacyStack(p.dependsOn, p.args.Stack, p.stackName) &&
-		matchLegacyContextFields(p.dependsOn, p.providedComponentVars, p.stackComponentVars)
+	if !matchLegacyStack(p.dependsOn, p.args.Stack, p.stackName) {
+		return false
+	}
+	if p.dependsOn.Stack != "" {
+		// An explicit stack pins the target stack on its own, as in the dependency graph and the
+		// new format: context fields are not compared.
+		return true
+	}
+	return matchLegacyContextFields(p.dependsOn, p.providedComponentVars, p.stackComponentVars)
 }
 
 // matchNewFormatStack checks stack matching for the new dependencies.components format.
