@@ -61,7 +61,15 @@ func (s *Operations) TerraformPlanDiff(atmosConfig *schema.AtmosConfiguration, i
 	// This is required to get the correct FinalComponent and ComponentFolderPrefix.
 	// Without this, plan-diff would look in the wrong directory when the component instance
 	// name differs from the actual component (e.g., "foobar-atmos-pro" with metadata.component: "foobar").
-	processedInfo, err := s.host.ProcessStacks(atmosConfig, *info, true, true, true, nil, nil)
+	// Authenticate first, as terraform execution does, so that YAML functions such as
+	// `!secret` and `!terraform.state` run with the selected identity's credentials.
+	authInfo := *info
+	authManager, err := s.host.SetupTerraformAuth(atmosConfig, &authInfo)
+	if err != nil {
+		return fmt.Errorf("failed to authenticate for plan-diff: %w", err)
+	}
+
+	processedInfo, err := s.host.ProcessStacks(atmosConfig, authInfo, true, true, true, nil, authManager)
 	if err != nil {
 		return fmt.Errorf("error processing stacks for plan-diff: %w", err)
 	}
