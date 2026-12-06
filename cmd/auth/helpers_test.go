@@ -307,28 +307,41 @@ func runProfileFlagAppliedRegressionTest(t *testing.T, commandName string) {
 func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
 
-	type flagSnapshot struct {
-		value   string
-		changed bool
+	restoreAfterTest := func(f *pflag.Flag) {
+		value, changed := f.Value.String(), f.Changed
+		t.Cleanup(func() {
+			if f.Value.String() != value {
+				assert.NoError(t, f.Value.Set(value), "restore --%s", f.Name)
+			}
+			f.Changed = changed
+		})
 	}
-	snapshot := map[string]flagSnapshot{}
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		snapshot[f.Name] = flagSnapshot{value: f.Value.String(), changed: f.Changed}
+	// Before the first ParseFlags, cmd.Flags() can omit the parent's --identity.
+	// Snapshot the inherited declaration itself so sibling commands see it restored.
+	cmd.LocalFlags().VisitAll(restoreAfterTest)
+	cmd.InheritedFlags().VisitAll(restoreAfterTest)
+}
+
+func TestResetAuthCmdFlagsRestoresFirstParse(t *testing.T) {
+	parent := &cobra.Command{Use: "auth"}
+	identity := parent.PersistentFlags().String(IdentityFlagName, "", "")
+	child := &cobra.Command{Use: "exec"}
+	format := child.Flags().String("format", "", "")
+	parent.AddCommand(child)
+	// A local flag that was already set should stay marked as changed.
+	assert.NoError(t, child.Flags().Set("format", "json"))
+
+	t.Run("parse flags", func(t *testing.T) {
+		resetAuthCmdFlags(t, child)
+		assert.NoError(t, child.ParseFlags([]string{"--identity=false", "--format=text"}))
+		assert.Equal(t, "false", *identity)
+		assert.Equal(t, "text", *format)
 	})
 
-	t.Cleanup(func() {
-		cmd.Flags().VisitAll(func(f *pflag.Flag) {
-			snap, ok := snapshot[f.Name]
-			if !ok {
-				return
-			}
-			// Best-effort restore: Set may fail for some custom Value types,
-			// but in that case we still reset Changed which is the more
-			// important pollution vector.
-			_ = f.Value.Set(snap.value)
-			f.Changed = snap.changed
-		})
-	})
+	assert.Empty(t, *identity)
+	assert.False(t, parent.PersistentFlags().Changed(IdentityFlagName))
+	assert.Equal(t, "json", *format)
+	assert.True(t, child.Flags().Changed("format"))
 }
 
 // captureStdout redirects os.Stdout to an os.Pipe for the duration of the
