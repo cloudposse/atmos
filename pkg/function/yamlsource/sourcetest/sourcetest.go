@@ -1,0 +1,121 @@
+// Package sourcetest provides fixtures for tests that check that public Go APIs never
+// return the YAML function source transport (see pkg/function/yamlsource).
+package sourcetest
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+
+	"github.com/cloudposse/atmos/pkg/perf"
+)
+
+const (
+	dirPermissions  = 0o755
+	filePermissions = 0o600
+)
+
+// StackManifest is a stack manifest whose component vars use explicit YAML function tags
+// with and without an argument, and one authored string that only looks like a function.
+const StackManifest = `vars:
+  stage: dev
+components:
+  terraform:
+    app:
+      vars:
+        vpc_id: !terraform.output vpc vpc_id
+        region: !env AWS_REGION
+        name: !template "app-name"
+        root: !repo-root
+        quoted: "!env QUOTED"
+`
+
+// Expected maps each var with an unevaluated function to the plain string a public API must
+// return for it. !repo-root is omitted: depending on the phase it can resolve while loading.
+var Expected = map[string]string{
+	"vpc_id": "!terraform.output vpc vpc_id",
+	"region": "!env AWS_REGION",
+	"name":   "!template app-name",
+	"quoted": "!env QUOTED",
+}
+
+// Project is a minimal Atmos project in a temporary directory.
+type Project struct {
+	// Dir is the project root; atmos.yaml uses it as base_path.
+	Dir string
+	// StacksDir is the absolute stacks directory.
+	StacksDir string
+	// ComponentsDir is the absolute Terraform components directory.
+	ComponentsDir string
+	// StackFile is the absolute path of the only stack manifest, dev.yaml.
+	StackFile string
+}
+
+// WriteProject writes a project with one stack ("dev") and one Terraform component ("app").
+func WriteProject(t *testing.T) Project {
+	defer perf.Track(nil, "sourcetest.WriteProject")()
+
+	t.Helper()
+	dir := t.TempDir()
+	project := Project{
+		Dir:           dir,
+		StacksDir:     filepath.Join(dir, "stacks"),
+		ComponentsDir: filepath.Join(dir, "components", "terraform"),
+		StackFile:     filepath.Join(dir, "stacks", "dev.yaml"),
+	}
+	app := filepath.Join(project.ComponentsDir, "app")
+	require.NoError(t, os.MkdirAll(app, dirPermissions))
+	require.NoError(t, os.MkdirAll(project.StacksDir, dirPermissions))
+	variables := "variable \"vpc_id\" {}\nvariable \"region\" {}\nvariable \"name\" {}\nvariable \"root\" {}\nvariable \"quoted\" {}\nvariable \"stage\" {}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(app, "main.tf"), []byte(variables), filePermissions))
+	require.NoError(t, os.WriteFile(project.StackFile, []byte(StackManifest), filePermissions))
+	atmosYAML := "base_path: \"" + filepath.ToSlash(dir) + `"
+components:
+  terraform:
+    base_path: components/terraform
+stacks:
+  base_path: stacks
+  included_paths: ["**/*"]
+  name_pattern: "{stage}"
+logs:
+  level: Warning
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(atmosYAML), filePermissions))
+	return project
+}
+
+// RequireNoTransport fails when value, serialized to YAML, still contains the source
+// transport or the absolute path of the project, which the transport would leak.
+func RequireNoTransport(t *testing.T, value any, project Project) {
+	defer perf.Track(nil, "sourcetest.RequireNoTransport")()
+
+	t.Helper()
+	out, err := yaml.Marshal(value)
+	require.NoError(t, err)
+	RequireNoTransportText(t, string(out), project)
+}
+
+// RequireNoTransportText is RequireNoTransport for text that is already serialized.
+func RequireNoTransportText(t *testing.T, text string, project Project) {
+	defer perf.Track(nil, "sourcetest.RequireNoTransportText")()
+
+	t.Helper()
+	require.NotContains(t, text, "atmos-yaml-source", "public results must not contain the internal source transport")
+	if project.Dir != "" {
+		require.NotContains(t, text, "eyJ0YWciOi", "public results must not contain encoded source metadata")
+	}
+}
+
+// RequireExpectedVars checks the vars that hold unevaluated functions.
+func RequireExpectedVars(t *testing.T, vars map[string]any) {
+	defer perf.Track(nil, "sourcetest.RequireExpectedVars")()
+
+	t.Helper()
+	require.NotNil(t, vars, "the component must have vars")
+	for name, want := range Expected {
+		require.Equal(t, want, vars[name], "var %q", name)
+	}
+}

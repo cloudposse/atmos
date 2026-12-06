@@ -10,12 +10,16 @@ import (
 
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
-	s "github.com/cloudposse/atmos/pkg/stack"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // CreateSpaceliftStacks takes a list of paths to YAML config files, processes and deep-merges all imports, and returns a map of Spacelift stack configs.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos call it (for example terraform-provider-utils,
+// data "utils_spacelift_stack_config"). Unevaluated YAML functions are returned as plain "!tag argument"
+// strings, never as Atmos's internal source transport.
 func CreateSpaceliftStacks(
 	stacksBasePath string,
 	terraformComponentsBasePath string,
@@ -34,7 +38,7 @@ func CreateSpaceliftStacks(
 	}
 
 	if len(filePaths) > 0 {
-		_, stacks, rawStackConfigs, err := s.ProcessYAMLConfigFiles(
+		_, stacks, rawStackConfigs, _, err := e.ProcessYAMLConfigFiles(
 			&atmosConfig,
 			stacksBasePath,
 			terraformComponentsBasePath,
@@ -63,7 +67,7 @@ func CreateSpaceliftStacks(
 			rawStackConfigs,
 		)
 	} else {
-		_, stacks, rawStackConfigs, err := s.ProcessYAMLConfigFiles(
+		_, stacks, rawStackConfigs, _, err := e.ProcessYAMLConfigFiles(
 			&atmosConfig,
 			atmosConfig.StacksBaseAbsolutePath,
 			atmosConfig.TerraformDirAbsolutePath,
@@ -102,7 +106,11 @@ func componentDeclaresDependenciesComponents(componentMap map[string]any) bool {
 	return ok
 }
 
-// TransformStackConfigToSpaceliftStacks takes a map of stack manifests and transforms it to a map of Spacelift stacks
+// TransformStackConfigToSpaceliftStacks takes a map of stack manifests and transforms it to a map of Spacelift stacks.
+//
+// PUBLIC API - DO NOT REMOVE. Each unevaluated YAML function, carried through the pipeline as an internal
+// source transport that holds a per-process id and the manifest path, is returned as the plain string
+// "!tag argument".
 func TransformStackConfigToSpaceliftStacks(
 	atmosConfig *schema.AtmosConfiguration,
 	stacks map[string]any,
@@ -453,5 +461,5 @@ func TransformStackConfigToSpaceliftStacks(
 		}
 	}
 
-	return res, nil
+	return yamlsource.PlainMap(res), nil
 }

@@ -56,5 +56,5 @@ func cloudConfig(backendConfig map[string]any, terraformWorkspace string) (map[s
 	}
 	ctx := schema.Context{TerraformWorkspace: terraformWorkspace}
 	backendConfigStrReplaced := cfg.ReplaceContextTokens(&ctx, backendConfigStr)
-	return u.UnmarshalYAML[schema.AtmosSectionMapType](backendConfigStrReplaced)
+	return u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](backendConfigStrReplaced)
 }

@@ -5,7 +5,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
-// ExecuteDescribeComponent describes component config and returns the final map of component configuration in the stack
+// ExecuteDescribeComponent describes component config and returns the final map of component configuration in the stack.
+//
+// PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions are returned as plain "!tag argument" strings.
 func ExecuteDescribeComponent(
 	component string,
 	stack string,
@@ -15,12 +17,12 @@ func ExecuteDescribeComponent(
 ) (map[string]any, error) {
 	defer perf.Track(nil, "describe.ExecuteDescribeComponent")()
 
-	return e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
+	return publicResult(e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		Component:            component,
 		Stack:                stack,
 		ProcessTemplates:     processTemplates,
 		ProcessYamlFunctions: processYamlFunctions,
 		Skip:                 skip,
 		AuthManager:          nil,
-	})
+	}))
 }

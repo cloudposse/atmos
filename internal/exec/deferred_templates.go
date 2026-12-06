@@ -44,7 +44,7 @@ func renderDeferredTemplateValue(value string, opts *deferredTemplateOptions) (a
 		}
 		return nil, err
 	}
-	result, err := u.UnmarshalYAML[map[string]any](rendered)
+	result, err := u.UnmarshalYAMLWithSources[map[string]any](rendered)
 	if err != nil {
 		return nil, err
 	}

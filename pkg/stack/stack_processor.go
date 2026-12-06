@@ -2,11 +2,18 @@ package stack
 
 import (
 	"github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // ProcessYAMLConfigFiles takes a list of paths to stack manifests, processes and deep-merges all imports, and returns a list of stack configs.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos call it (for example
+// terraform-provider-utils, data "utils_stack_config_yaml" and "utils_spacelift_stack_config").
+// An unevaluated YAML function is returned as the plain string "!tag argument" in every result:
+// the maps hold plain strings, and the YAML documents hold plain string scalars instead of
+// custom tags, so tools without Atmos tag support (such as Terraform's yamldecode) can read them.
 func ProcessYAMLConfigFiles(
 	atmosConfig *schema.AtmosConfiguration,
 	stacksBasePath string,
@@ -41,11 +48,21 @@ func ProcessYAMLConfigFiles(
 		processComponentDeps,
 		ignoreMissingFiles,
 	)
-	return listResult, mapResult, rawStackConfigs, err
+	if err != nil {
+		return listResult, mapResult, rawStackConfigs, err
+	}
+	listResult, err = plainYAMLDocuments(listResult)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return listResult, yamlsource.PlainMap(mapResult), plainStackConfigs(rawStackConfigs), nil
 }
 
 // ProcessYAMLConfigFile takes a path to a YAML stack manifest, recursively
 // processes and deep-merges all the imports, and returns the processing result.
+//
+// PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions in the result are returned as plain
+// "!tag argument" strings, never as Atmos's internal source transport.
 func ProcessYAMLConfigFile(
 	atmosConfig *schema.AtmosConfiguration,
 	basePath string,
@@ -64,7 +81,7 @@ func ProcessYAMLConfigFile(
 ) (*schema.StackManifestProcessingResult, error) {
 	defer perf.Track(atmosConfig, "stack.ProcessYAMLConfigFile")()
 
-	return exec.ProcessYAMLConfigFile(
+	result, err := exec.ProcessYAMLConfigFile(
 		atmosConfig,
 		basePath,
 		filePath,
@@ -80,4 +97,9 @@ func ProcessYAMLConfigFile(
 		parentHelmfileOverridesImports,
 		atmosManifestJsonSchemaFilePath,
 	)
+	if err != nil || result == nil {
+		return result, err
+	}
+	// Plain returns a value of the input's type: the same pointer, or a converted copy.
+	return yamlsource.Plain(result).(*schema.StackManifestProcessingResult), nil
 }

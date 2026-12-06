@@ -324,7 +324,7 @@ func GetTyped[T any](content []byte, path string) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	decoded, err := u.UnmarshalYAML[T](raw)
+	decoded, err := u.UnmarshalYAMLWithSources[T](raw)
 	if err != nil {
 		return zero, fmt.Errorf(errWrapFmt, ErrParseYAML, err)
 	}

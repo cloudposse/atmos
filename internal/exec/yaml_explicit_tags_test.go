@@ -99,7 +99,7 @@ func TestExplicitYAMLTagsMergeAndSerialization(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, text, "value: !env")
 	require.NotContains(t, text, "atmos-yaml-source:")
-	roundtrip, err := u.UnmarshalYAML[map[string]any](text)
+	roundtrip, err := u.UnmarshalYAMLWithSources[map[string]any](text)
 	require.NoError(t, err)
 	result, err := ProcessCustomYamlTags(config, roundtrip, "", nil, nil)
 	require.NoError(t, err)

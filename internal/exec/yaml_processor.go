@@ -174,7 +174,7 @@ func (p *TemplateAwareYAMLProcessor) ProcessYAMLFunctionString(value string) (an
 		return nil, fmt.Errorf("%w: failed to render deferred YAML function value: %w", errUtils.ErrRenderTemplate, err)
 	}
 
-	renderedMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](renderedWrapped)
+	renderedMap, err := u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](renderedWrapped)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to parse rendered deferred YAML function value: %w", errUtils.ErrRenderTemplate, err)
 	}

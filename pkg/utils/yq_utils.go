@@ -82,7 +82,7 @@ func EvaluateYqExpression(atmosConfig *schema.AtmosConfiguration, data any, yq s
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to marshal processed node: %w", err)
 	}
 
-	res, err := UnmarshalYAML[any](string(resultBytes))
+	res, err := UnmarshalYAMLWithSources[any](string(resultBytes))
 	if err != nil {
 		if !strings.Contains(trimmedResult, "\n") {
 			return trimmedResult, nil
@@ -271,7 +271,7 @@ func EvaluateYqExpressionWithType[T any](atmosConfig *schema.AtmosConfiguration,
 		return nil, fmt.Errorf("EvaluateYqExpressionWithType: failed to evaluate YQ expression '%s': %w", yq, err)
 	}
 
-	res, err := UnmarshalYAML[T](result)
+	res, err := UnmarshalYAMLWithSources[T](result)
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpressionWithType: failed to convert YAML to Go type: %w", err)
 	}

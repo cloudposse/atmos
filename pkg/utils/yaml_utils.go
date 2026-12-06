@@ -944,8 +944,31 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 	return false, hasLiteralFieldsKey
 }
 
-// UnmarshalYAML unmarshals YAML into a Go type.
+// UnmarshalYAML unmarshals YAML into a Go type for callers outside the configuration pipeline.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos (for example
+// terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
+// function tag that is not resolved while decoding is returned as the plain string
+// "!tag argument", never as the pipeline's internal source transport, which holds a
+// per-process id and the manifest path. Atmos code that re-parses rendered
+// configuration uses UnmarshalYAMLWithSources to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
+	defer perf.Track(nil, "utils.UnmarshalYAML")()
+
+	value, err := UnmarshalYAMLWithSources[T](input)
+	if err != nil {
+		return value, err
+	}
+	if plain, ok := yamlsource.Plain(value).(T); ok {
+		return plain, nil
+	}
+	return value, nil
+}
+
+// UnmarshalYAMLWithSources unmarshals YAML into a Go type, keeping each explicit YAML
+// function tag as the pipeline's source transport so a later phase can evaluate it.
+// Its results must not be returned from public APIs; see UnmarshalYAML.
+func UnmarshalYAMLWithSources[T any](input string) (T, error) {
 	return UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
 }
 

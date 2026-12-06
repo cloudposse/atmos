@@ -1,0 +1,97 @@
+# Fix: Public Go API returns internal `!atmos-yaml-source:` markers for YAML function tags
+
+**Date:** 2026-12-06
+
+## Summary
+
+Since v1.234.0 (#3463, edition key `yaml_functions.explicit_tags`), the Atmos YAML loader carries each
+explicit YAML function tag through the configuration pipeline as an internal source transport:
+
+```text
+!atmos-yaml-source:<per-process random id>:<base64 JSON: tag, absolute file path, line, column>:<argument>:atmos-yaml-source-end:<id>
+```
+
+The CLI converts the transport back before printing, but the public Go packages that other programs
+import did not. Programs that embed Atmos, such as `cloudposse/terraform-provider-utils`, received the
+transport for every YAML function that was not evaluated. The output changed on every run (the id is
+random per process), leaked the absolute path of the stack manifest, and forced callers to depend on
+Atmos internals. `stack.ProcessYAMLConfigFiles` also returned YAML documents with custom tags
+(`!env "AWS_REGION"`), which Terraform's `yamldecode()` rejects.
+
+Public APIs now return an unevaluated function as the plain string `"!tag argument"`, as in v1.227.0
+(issue #3833). The CLI and the internal pipeline are unchanged.
+
+## Context
+
+The transport is created in `pkg/utils/yaml_tag_walker.go` and `pkg/utils/yaml_utils.go` (gated by
+`ExplicitYAMLTags`) and removed only on CLI output paths (`u.ConvertToYAML` with `RestoreTags`, and
+`yamlsource.Display` in the JSON and yq paths). `pkg/describe`, `pkg/spacelift` and `pkg/stack` had no
+reference to `yamlsource`, and `yamlsource.Display` does not walk structs, so the typed provenance
+records in the `sources` section would have leaked even with `Display`.
+
+`utils.UnmarshalYAML` uses an empty `AtmosConfiguration` (the latest edition), so external callers could
+not avoid the transport by pinning an edition. Thirteen internal callers, however, rely on it keeping the
+transport when they re-parse rendered configuration.
+
+Affected public entry points:
+
+- `describe.ProcessComponentInStack`, `describe.ProcessComponentFromContext`,
+  `describe.ExecuteDescribeComponent`, `describe.ExecuteDescribeStacks`.
+- `spacelift.CreateSpaceliftStacks`, `spacelift.TransformStackConfigToSpaceliftStacks`.
+- `stack.ProcessYAMLConfigFiles` (maps and YAML documents), `stack.ProcessYAMLConfigFile`.
+- `utils.UnmarshalYAML`.
+
+## Changes
+
+- `pkg/function/yamlsource/plain.go` (new):
+  - `Plain` returns a value with every transport replaced by its `"!tag argument"` expression. It walks
+    maps, slices, arrays, pointers, interfaces and the exported fields of structs, keeps container and
+    named types, copies a container only when something inside it changes, never modifies its input,
+    and stops at a recursion depth of 256 so a pointer cycle cannot recurse forever. `PlainMap` is the
+    `map[string]any` form.
+  - `PlainTags` is the YAML-node counterpart of `RestoreTags`: it turns each node tagged with an explicit
+    function (a scalar or a flow sequence) into a plain string scalar and keeps core tags such as `!!str`.
+- `pkg/describe`: the four public functions return their result through `publicResult`, which applies
+  `PlainMap` and returns error results unchanged.
+- `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PlainMap` on its
+  single success return. `CreateSpaceliftStacks` now processes manifests with the internal
+  `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
+  converted result of `TransformStackConfigToSpaceliftStacks`.
+- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap` and rewrites its YAML documents
+  with `PlainTags` (new `pkg/stack/public_yaml.go`); documents without custom tags are returned byte for
+  byte. `ProcessYAMLConfigFile` converts its result.
+- `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as
+  `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`, `pkg/config`,
+  `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/utils/yq_utils.go`,
+  `pkg/yaml`) and two internal round-trip tests now use.
+- `pkg/secrets/scoped/stack.go` called the public `stack.ProcessYAMLConfigFile`; it now calls the internal
+  `exec.ProcessYAMLConfigFile`, so it keeps the transport it needs.
+- The public functions are marked `PUBLIC API - DO NOT REMOVE`, as in #2996.
+- New test helper package `pkg/function/yamlsource/sourcetest`: a minimal project whose manifest uses
+  `!terraform.output`, `!env`, `!template`, the argument-less `!repo-root` and an authored quoted
+  string, plus assertions that no transport or encoded metadata remains.
+
+## Validation
+
+- New regression tests run every public entry point listed above on that project and assert the plain
+  strings (`!terraform.output vpc vpc_id`, `!env AWS_REGION`, `!template app-name`, the unchanged
+  authored `!env QUOTED`) and the absence of `atmos-yaml-source` and encoded source metadata:
+  `pkg/describe/public_api_sources_test.go`, `pkg/spacelift/public_api_sources_test.go` (explicit and
+  discovered manifests), `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that
+  decode without custom tags, and error results), and `pkg/utils/yaml_unmarshal_public_test.go` (map,
+  typed map, struct and `any` targets, plus `UnmarshalYAMLWithSources` keeping the transport).
+- A temporary test confirmed that the internal `exec.ExecuteDescribeComponent`, which the public wrapper
+  returned unchanged before this fix, still contains the transport for the same project.
+- `pkg/function/yamlsource/plain_test.go` covers nested and typed containers, structs with unexported
+  fields, pointers, named string types, arrays, unchanged inputs returned without a copy, input
+  isolation, authored strings and foreign markers left alone, a pointer cycle, and `PlainTags` on
+  scalars, sequences, argument-less tags and core tags, including a `RestoreTags` round trip.
+- Patch coverage of the changed non-test lines: 97.1%. The uncovered lines are YAML encoder errors and a
+  parse error on YAML Atmos just produced.
+- `go test` passes for `pkg/function/yamlsource`, `pkg/utils`, `pkg/describe`, `pkg/spacelift`,
+  `pkg/stack/...`, `pkg/secrets/...`, `pkg/config/...`, `pkg/yaml/...`, `pkg/merge`,
+  `pkg/component/helm`, `pkg/terraform/backend`, `internal/exec/...` and `cmd/...`.
+
+## Follow-ups
+
+None.

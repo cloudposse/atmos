@@ -543,7 +543,7 @@ func ProcessTmplWithDatasources(
 			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
 			result = protectedAuthResult
 		}
-		resultMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](result)
+		resultMap, err := u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
 		}

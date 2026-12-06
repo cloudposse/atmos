@@ -1234,7 +1234,7 @@ func processStacks(
 				templateContext: componentTemplateContext, onWarning: onWarning,
 			})
 		} else if err == nil {
-			componentSectionConverted, err = u.UnmarshalYAML[schema.AtmosSectionMapType](componentSectionProcessed)
+			componentSectionConverted, err = u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](componentSectionProcessed)
 		}
 		if err != nil {
 			if !atmosConfig.Templates.Settings.Enabled {
