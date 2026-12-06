@@ -311,14 +311,21 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 		value   string
 		changed bool
 	}
-	snapshot := map[string]flagSnapshot{}
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		snapshot[f.Name] = flagSnapshot{value: f.Value.String(), changed: f.Changed}
+	// Snapshot by flag pointer and include the inherited flags. Persistent
+	// flags such as --identity belong to the parent `auth` command and are
+	// shared by every subcommand. Cobra copies them into a subcommand's
+	// Flags() only on its first ParseFlags call, so a snapshot of Flags()
+	// alone misses them on that call, and a value parsed there (for example
+	// --identity=false) would leak into later tests on sibling commands.
+	// InheritedFlags() merges them in first, so they are captured here.
+	snapshot := map[*pflag.Flag]flagSnapshot{}
+	visitLocalAndInheritedFlags(cmd, func(f *pflag.Flag) {
+		snapshot[f] = flagSnapshot{value: f.Value.String(), changed: f.Changed}
 	})
 
 	t.Cleanup(func() {
-		cmd.Flags().VisitAll(func(f *pflag.Flag) {
-			snap, ok := snapshot[f.Name]
+		visitLocalAndInheritedFlags(cmd, func(f *pflag.Flag) {
+			snap, ok := snapshot[f]
 			if !ok {
 				return
 			}
@@ -329,6 +336,21 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 			f.Changed = snap.changed
 		})
 	})
+}
+
+// visitLocalAndInheritedFlags calls fn once for every flag the command
+// accepts: its own flags and the persistent flags it inherits from its
+// parents.
+func visitLocalAndInheritedFlags(cmd *cobra.Command, fn func(*pflag.Flag)) {
+	seen := map[*pflag.Flag]bool{}
+	visit := func(f *pflag.Flag) {
+		if !seen[f] {
+			seen[f] = true
+			fn(f)
+		}
+	}
+	cmd.InheritedFlags().VisitAll(visit)
+	cmd.Flags().VisitAll(visit)
 }
 
 // captureStdout redirects os.Stdout to an os.Pipe for the duration of the
