@@ -308,7 +308,12 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
 
 	type flagSnapshot struct {
-		value   string
+		value string
+		// Slice is a copy of a slice flag's values. Slice flags are restored with
+		// pflag.SliceValue.Replace: Set parses its input as CSV and appends after the
+		// first call, so Set(String()) would turn "[]" into the value ["[]"].
+		slice   []string
+		isSlice bool
 		changed bool
 	}
 	// Snapshot by flag pointer and include the inherited flags. Persistent
@@ -320,7 +325,12 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 	// InheritedFlags() merges them in first, so they are captured here.
 	snapshot := map[*pflag.Flag]flagSnapshot{}
 	visitLocalAndInheritedFlags(cmd, func(f *pflag.Flag) {
-		snapshot[f] = flagSnapshot{value: f.Value.String(), changed: f.Changed}
+		snap := flagSnapshot{value: f.Value.String(), changed: f.Changed}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			snap.isSlice = true
+			snap.slice = append([]string(nil), sv.GetSlice()...)
+		}
+		snapshot[f] = snap
 	})
 
 	t.Cleanup(func() {
@@ -332,7 +342,11 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 			// Best-effort restore: Set may fail for some custom Value types,
 			// but in that case we still reset Changed which is the more
 			// important pollution vector.
-			_ = f.Value.Set(snap.value)
+			if sv, ok := f.Value.(pflag.SliceValue); ok && snap.isSlice {
+				_ = sv.Replace(snap.slice)
+			} else {
+				_ = f.Value.Set(snap.value)
+			}
 			f.Changed = snap.changed
 		})
 	})

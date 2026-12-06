@@ -39,7 +39,9 @@ helper problem came from the `--identity=false` tests that #3746 added.
   `cmd.Flags()`, and keys the snapshot by flag pointer. `InheritedFlags()` merges the parent's
   persistent flags before the first parse, so the cleanup restores `--identity` and other inherited
   flags to the values they had before the test. A new helper, `visitLocalAndInheritedFlags`, visits
-  each flag once.
+  each flag once. Slice flags, such as the root command's `--config`, are restored with
+  `pflag.SliceValue.Replace` from a copy of their values. `Set` parses CSV and appends, so restoring
+  the printed value `[]` with `Set` would leave the list as `["[]"]`.
 - `cmd/auth/helpers_reset_flags_test.go`: new regression tests that use a fresh parent command with
   a persistent `--identity` flag and two subcommands:
   - The first parse sets the inherited flag. After the test, the parent flag, the parsing command,
@@ -47,6 +49,8 @@ helper problem came from the `--identity=false` tests that #3746 added.
   - A later parse changes a local flag and an inherited flag. The cleanup restores both to their
     values from before the test, not to their defaults.
   - A test that does not parse flags leaves the flags unset.
+  - An inherited string-slice flag stays empty when it is not parsed, loses the parsed values after
+    the test, keeps a value set before the test, and a sibling command then sees only its own value.
 
 ## Validation
 
