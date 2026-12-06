@@ -106,6 +106,28 @@ func TestPlainReturnsUnchangedValuesAsIs(t *testing.T) {
 	assert.Equal(t, [2]string{"!env X", "y"}, Plain([2]string{marker("!env", "X"), "y"}))
 }
 
+func TestPlainKeepsUnchangedNeighborsOfChangedValues(t *testing.T) {
+	type record struct{ Name string }
+	nested := map[string]any{"x": 1}
+	input := map[string]any{
+		"source": marker("!env", "X"),
+		"nil":    nil,
+		"array":  [2]string{"a", "b"},
+		"record": record{Name: "plain"},
+		"empty":  []string{},
+		"bytes":  []byte("raw"),
+		"nested": nested,
+	}
+	got := PlainMap(input)
+	assert.Equal(t, "!env X", got["source"])
+	assert.Nil(t, got["nil"])
+	assert.Equal(t, [2]string{"a", "b"}, got["array"])
+	assert.Equal(t, record{Name: "plain"}, got["record"])
+	assert.Equal(t, []string{}, got["empty"])
+	assert.Equal(t, []byte("raw"), got["bytes"])
+	assert.Equal(t, reflect.ValueOf(nested).Pointer(), reflect.ValueOf(got["nested"]).Pointer(), "an unchanged map is shared, not copied")
+}
+
 func TestPlainLeavesAuthoredFunctionStringsAlone(t *testing.T) {
 	// A quoted expression is ordinary text and must not change.
 	assert.Equal(t, "!env AWS_REGION", Plain("!env AWS_REGION"))
@@ -114,7 +136,7 @@ func TestPlainLeavesAuthoredFunctionStringsAlone(t *testing.T) {
 	assert.Equal(t, foreign, Plain(foreign))
 }
 
-func TestPlainStopsAtPointerCycles(t *testing.T) {
+func TestPlainKeepsPointerCycles(t *testing.T) {
 	type node struct {
 		Name string
 		Next *node
@@ -124,6 +146,125 @@ func TestPlainStopsAtPointerCycles(t *testing.T) {
 	got, ok := Plain(cycle).(*node)
 	require.True(t, ok)
 	assert.Equal(t, "!env CYCLE", got.Name)
+	assert.Same(t, got, got.Next, "the copy has the same cycle")
+	assert.NotSame(t, cycle, got)
+	assert.Same(t, cycle, cycle.Next, "the input is unchanged")
+}
+
+func TestPlainConvertsBranchingPointerGraphsOnce(t *testing.T) {
+	// Each node points back to itself through two fields: without identity tracking the
+	// walk would branch at every level and never finish.
+	type node struct {
+		Name        string
+		Left, Right *node
+	}
+	root := &node{Name: marker("!env", "ROOT")}
+	root.Left, root.Right = root, root
+	got, ok := Plain(root).(*node)
+	require.True(t, ok)
+	assert.Equal(t, "!env ROOT", got.Name)
+	assert.Same(t, got, got.Left)
+	assert.Same(t, got, got.Right)
+
+	shared := &node{Name: marker("!env", "SHARED")}
+	pair := struct{ A, B *node }{A: shared, B: shared}
+	converted := Plain(pair).(struct{ A, B *node })
+	assert.Same(t, converted.A, converted.B, "a value shared by two paths stays shared")
+	assert.Equal(t, "!env SHARED", converted.A.Name)
+
+	unchanged := &node{Name: "plain"}
+	unchanged.Left = unchanged
+	assert.Same(t, unchanged, Plain(unchanged), "a cycle without sources is returned as is")
+}
+
+func TestPlainConvertsSourcesReachableOnlyThroughACycle(t *testing.T) {
+	type node struct {
+		Name string
+		Next *node
+	}
+	// From either start, the marker is reached only through the cycle; the copy must not keep
+	// a reference to an original node, which would still lead to the marker.
+	a := &node{Name: marker("!env", "A")}
+	b := &node{Name: "plain", Next: a}
+	a.Next = b
+	for name, start := range map[string]*node{"from a": a, "from b": b} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := Plain(start).(*node)
+			require.True(t, ok)
+			assert.NotSame(t, start, got)
+			assert.NotSame(t, start.Next, got.Next)
+			assert.Same(t, got, got.Next.Next, "the copy keeps the two-node cycle")
+			names := got.Name + " " + got.Next.Name
+			assert.Contains(t, names, "!env A")
+			assert.NotContains(t, names, "atmos-yaml-source")
+		})
+	}
+}
+
+func TestPlainConvertsDeepTrees(t *testing.T) {
+	const depth = 1000
+	leaf := map[string]any{"value": marker("!env", "DEEP")}
+	tree := leaf
+	for range depth {
+		tree = map[string]any{"child": tree}
+	}
+	got := PlainMap(tree)
+	for range depth {
+		got = got["child"].(map[string]any)
+	}
+	assert.Equal(t, "!env DEEP", got["value"])
+}
+
+func TestPlainKeepsMapCyclesAndSliceSharing(t *testing.T) {
+	cyclic := map[string]any{"value": marker("!env", "M")}
+	cyclic["self"] = cyclic
+	got := PlainMap(cyclic)
+	assert.Equal(t, "!env M", got["value"])
+	self, ok := got["self"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, reflect.ValueOf(got).Pointer(), reflect.ValueOf(self).Pointer(), "the copy has the same cycle")
+
+	list := []any{marker("!env", "S")}
+	pair := PlainMap(map[string]any{"a": list, "b": list})
+	assert.Equal(t, []any{"!env S"}, pair["a"])
+	assert.Equal(t, reflect.ValueOf(pair["a"]).Pointer(), reflect.ValueOf(pair["b"]).Pointer(), "a shared slice stays shared")
+}
+
+type stringPointer *string
+
+func TestPlainPreservesDefinedPointerTypes(t *testing.T) {
+	text := marker("!env", "P")
+	var value stringPointer = &text
+	got, ok := Plain(value).(stringPointer)
+	require.True(t, ok, "the defined pointer type is preserved")
+	assert.Equal(t, "!env P", *got)
+	assert.True(t, strings.HasPrefix(text, "!atmos-yaml-source:"), "the input is unchanged")
+}
+
+func TestPlainConvertsMapKeys(t *testing.T) {
+	got := PlainMap(map[string]any{marker("!env", "KEY"): "value", "plain": marker("!env", "V")})
+	assert.Equal(t, map[string]any{"!env KEY": "value", "plain": "!env V"}, got)
+
+	typed := Plain(map[any]any{marker("!env", "KEY"): 1}).(map[any]any)
+	assert.Equal(t, map[any]any{"!env KEY": 1}, typed)
+}
+
+func TestPlainMapKeyCollisionsAreDeterministic(t *testing.T) {
+	// An authored key that already reads "!env KEY" keeps its value.
+	authored := PlainMap(map[string]any{"!env KEY": "authored", marker("!env", "KEY"): "transported"})
+	assert.Equal(t, map[string]any{"!env KEY": "authored"}, authored)
+
+	// Among transported keys that collide, the one whose original spelling sorts first wins,
+	// whatever the map iteration order.
+	first := (Source{Tag: "!env", Argument: "KEY", File: "/a.yaml", Line: 1}).Encode()
+	second := (Source{Tag: "!env", Argument: "KEY", File: "/b.yaml", Line: 1}).Encode()
+	want := map[string]any{"!env KEY": "first"}
+	if second < first {
+		want = map[string]any{"!env KEY": "second"}
+	}
+	for range 20 {
+		assert.Equal(t, want, PlainMap(map[string]any{first: "first", second: "second"}))
+	}
 }
 
 func TestPlainTags(t *testing.T) {
@@ -137,7 +278,7 @@ func TestPlainTags(t *testing.T) {
   name: dev
 `), &document))
 
-	PlainTags(&document)
+	assert.True(t, PlainTags(&document))
 
 	out, err := yaml.Marshal(&document)
 	require.NoError(t, err)
@@ -152,7 +293,22 @@ func TestPlainTags(t *testing.T) {
 		"name":   "dev",
 	}, decoded["vars"])
 
-	PlainTags(nil)
+	assert.False(t, PlainTags(nil))
+}
+
+func TestPlainTagsConvertsEmbeddedSources(t *testing.T) {
+	var document yaml.Node
+	embedded := "prefix-" + marker("!env", "X") + "-suffix"
+	require.NoError(t, document.Encode(map[string]any{"name": embedded, "plain": "text"}))
+
+	assert.True(t, PlainTags(&document))
+	var decoded map[string]any
+	require.NoError(t, document.Decode(&decoded))
+	assert.Equal(t, map[string]any{"name": "prefix-!env X-suffix", "plain": "text"}, decoded)
+
+	var unchanged yaml.Node
+	require.NoError(t, unchanged.Encode(map[string]any{"plain": "text"}))
+	assert.False(t, PlainTags(&unchanged), "a document without sources reports no change")
 }
 
 func TestPlainTagsMatchesRestoreTagsRoundTrip(t *testing.T) {

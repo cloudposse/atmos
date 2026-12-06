@@ -45,12 +45,20 @@ Affected public entry points:
 
 - `pkg/function/yamlsource/plain.go` (new):
   - `Plain` returns a value with every transport replaced by its `"!tag argument"` expression. It walks
-    maps, slices, arrays, pointers, interfaces and the exported fields of structs, keeps container and
-    named types, copies a container only when something inside it changes, never modifies its input,
-    and stops at a recursion depth of 256 so a pointer cycle cannot recurse forever. `PlainMap` is the
-    `map[string]any` form.
+    map keys and values, slices, arrays, pointers, interfaces and the exported fields of structs, keeps
+    container, named and defined pointer types, and never modifies its input. It first indexes every
+    pointer, map and slice reachable from the input and propagates "reaches a source" along the
+    references, so only containers on a path to a source are copied. Each pointer, map and slice is
+    converted once: a value shared by several paths stays shared in the result, a cycle in the input
+    becomes the same cycle in the copy, and trees of any depth are converted (there is no depth limit).
+    `PlainMap` is the `map[string]any` form.
+  - A converted map key never replaces another entry: an authored key that already reads
+    `"!tag argument"` keeps its value, and among converted keys that collide the one whose original
+    spelling sorts first wins, so the result does not depend on map iteration order.
   - `PlainTags` is the YAML-node counterpart of `RestoreTags`: it turns each node tagged with an explicit
-    function (a scalar or a flow sequence) into a plain string scalar and keeps core tags such as `!!str`.
+    function (a scalar or a flow sequence) into a plain string scalar, rewrites transports embedded in
+    other scalars (for example a template that interpolated a function value into text), keeps core tags
+    such as `!!str`, and reports whether anything changed.
 - `pkg/describe`: the four public functions return their result through `publicResult`, which applies
   `PlainMap` and returns error results unchanged.
 - `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PlainMap` on its
@@ -58,8 +66,9 @@ Affected public entry points:
   `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
   converted result of `TransformStackConfigToSpaceliftStacks`.
 - `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap` and rewrites its YAML documents
-  with `PlainTags` (new `pkg/stack/public_yaml.go`); documents without custom tags are returned byte for
-  byte. `ProcessYAMLConfigFile` converts its result.
+  with `PlainTags` (new `pkg/stack/public_yaml.go`); documents that need no change are returned byte for
+  byte, and parse or encode failures are wrapped with the new static error
+  `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as
   `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`, `pkg/config`,
   `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/utils/yq_utils.go`,
@@ -83,9 +92,15 @@ Affected public entry points:
 - A temporary test confirmed that the internal `exec.ExecuteDescribeComponent`, which the public wrapper
   returned unchanged before this fix, still contains the transport for the same project.
 - `pkg/function/yamlsource/plain_test.go` covers nested and typed containers, structs with unexported
-  fields, pointers, named string types, arrays, unchanged inputs returned without a copy, input
-  isolation, authored strings and foreign markers left alone, a pointer cycle, and `PlainTags` on
-  scalars, sequences, argument-less tags and core tags, including a `RestoreTags` round trip.
+  fields, pointers, defined pointer types, named string types, arrays, map keys and key collisions,
+  unchanged inputs and unchanged neighbors returned without a copy, input isolation, authored strings
+  and foreign markers left alone, pointer and map cycles (including a source reachable only through a
+  cycle, from either start), branching pointer graphs, shared pointers and slices, a 1000-level tree,
+  and `PlainTags` on scalars, sequences, argument-less tags, core tags and embedded transports,
+  including a `RestoreTags` round trip.
+- `TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates` passes a `!env` value through
+  an import `context` into a template in the imported file, which puts the transport inside ordinary
+  text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.
 - Patch coverage of the changed non-test lines: 97.1%. The uncovered lines are YAML encoder errors and a
   parse error on YAML Atmos just produced.
 - `go test` passes for `pkg/function/yamlsource`, `pkg/utils`, `pkg/describe`, `pkg/spacelift`,

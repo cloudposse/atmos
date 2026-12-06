@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -8,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource/sourcetest"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -128,4 +131,70 @@ func TestPublicStackAPIsReturnProcessingErrors(t *testing.T) {
 		map[string]map[string]any{}, nil, false, false, false, false, nil, nil, nil, nil, "")
 	require.Error(t, err)
 	assert.Nil(t, result)
+}
+
+// hasFunctionTag reports whether any node carries a local tag such as !env (not a core tag such as !!str).
+func hasFunctionTag(node *yaml.Node) bool {
+	if len(node.Tag) > 1 && node.Tag[0] == '!' && node.Tag[1] != '!' {
+		return true
+	}
+	for _, child := range node.Content {
+		if hasFunctionTag(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPlainYAMLDocumentsConvertEmbeddedSources(t *testing.T) {
+	// A template that interpolates a function value into text leaves the source inside an
+	// ordinary scalar; the document must read the same as the converted map.
+	embedded := "prefix-" + (yamlsource.Source{Tag: "!env", Argument: "AWS_REGION", File: "/abs/stacks/dev.yaml"}).Encode() + "-suffix"
+	document, err := yaml.Marshal(map[string]any{"vars": map[string]any{"name": embedded}})
+	require.NoError(t, err)
+
+	got, err := plainYAMLDocuments([]string{string(document)})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.NotContains(t, got[0], "atmos-yaml-source")
+	var decoded map[string]map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded))
+	assert.Equal(t, "prefix-!env AWS_REGION-suffix", decoded["vars"]["name"])
+	assert.Equal(t, yamlsource.PlainMap(map[string]any{"name": embedded})["name"], decoded["vars"]["name"],
+		"the document and the map agree")
+}
+
+func TestPlainYAMLDocumentsWrapParseErrors(t *testing.T) {
+	_, err := plainYAMLDocuments([]string{"vars: [unclosed"})
+	require.ErrorIs(t, err, errUtils.ErrPublicYAMLConversion)
+}
+
+func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *testing.T) {
+	// An import context value tagged with !env is rendered into ordinary text by the imported
+	// template, so the source ends up inside a plain scalar of the YAML document.
+	project := sourcetest.WriteProject(t)
+	catalog := filepath.Join(project.StacksDir, "catalog")
+	require.NoError(t, os.MkdirAll(catalog, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(catalog, "app.yaml"),
+		[]byte("components:\n  terraform:\n    app:\n      vars:\n        name: \"{{ .region }}-suffix\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(project.StackFile,
+		[]byte("import:\n  - path: catalog/app\n    context:\n      region: !env AWS_REGION\nvars:\n  stage: dev\n"), 0o600))
+	atmosConfig := loadProjectConfig(t, project)
+
+	list, stacks, _, err := ProcessYAMLConfigFiles(&atmosConfig, project.StacksDir, project.ComponentsDir,
+		"", "", "", []string{project.StackFile}, false, false, false)
+	require.NoError(t, err)
+
+	require.Len(t, list, 1)
+	sourcetest.RequireNoTransportText(t, list[0], project)
+	var document map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(list[0]), &document))
+	assert.Equal(t, "!env AWS_REGION-suffix", appVars(t, document)["name"])
+
+	require.Len(t, stacks, 1)
+	for _, stackConfig := range stacks {
+		config, ok := stackConfig.(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "!env AWS_REGION-suffix", appVars(t, config)["name"], "the map and the document agree")
+	}
 }
