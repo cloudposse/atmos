@@ -9,10 +9,8 @@ A failed test made the whole Tests workflow fail, also in the merge queue. This 
 causes. It changes only test code and a new test helper package. Atmos itself does not change.
 
 1. Plugin builds failed when a download from the Go module proxy was interrupted.
-2. A streaming test required a strictly earlier timestamp, and on Windows two readings of the clock
-   can be equal.
-3. A plugin call-timeout test waited for the plugin to start its command, but the 500ms budget could
-   end before the command started.
+2. A streaming test required a strictly earlier timestamp, and on Windows two readings of the clock can be equal.
+3. A plugin call-timeout test waited for the plugin to start its command, but the 500ms budget could end before the command started.
 
 ## Context
 
