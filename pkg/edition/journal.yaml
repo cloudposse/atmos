@@ -2,6 +2,13 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-05"
+  key: config.standalone_fragments
+  kind: behavior
+  old: without a base atmos.yaml, load only the Git root's atmos.d and .atmos.d fragments, and none outside a Git repository
+  new: without a base atmos.yaml, load the Git root's fragments and then the working directory's atmos.d and .atmos.d fragments, including outside a Git repository
+  description: Commands and settings in a standalone .atmos.d (for example ~/.atmos.d in a non-Git home directory) apply without a top-level atmos.yaml; earlier editions keep ignoring the working directory's fragments.
+  ref: https://github.com/cloudposse/atmos/pull/3820
 - date: "2026-12-04"
   key: vendor.relative_path_anchors
   kind: behavior
