@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/condition"
 	"github.com/cloudposse/atmos/pkg/hashfile"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -315,7 +316,23 @@ func (c *Checker) Compute(effectiveWhen schema.Condition, declared StepDeclarati
 		return Facts{}, err
 	}
 
+	if sourcesMatchNothing(needs, sourcePatterns, result) {
+		// A sources checksum over zero files never changes, so trusting it would skip the step
+		// forever, even after the file the author meant to track is edited. Run the step instead.
+		log.Warn("Step inputs.sources match no files, so the step runs instead of being skipped",
+			"step", id.StepName, "sources", sourcePatterns)
+		facts.ChecksumChanged = true
+		facts.TimestampChanged = true
+	}
+
 	return facts, nil
+}
+
+// sourcesMatchNothing reports whether the step declares inputs.sources patterns that together
+// match zero files while its `when:` reads checksum.changed or timestamp.changed. A step without
+// inputs.sources (artifacts-only) is never reported.
+func sourcesMatchNothing(needs freshnessNeeds, sourcePatterns []string, result globResult) bool {
+	return (needs.checksum || needs.timestamp) && len(sourcePatterns) > 0 && len(result.sourceMatches) == 0
 }
 
 // RecordSuccess persists the current sources checksum for the next run's comparison. Call ONLY

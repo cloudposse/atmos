@@ -36,6 +36,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/expect"
 	pkgFlags "github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/installer"
 	ioLayer "github.com/cloudposse/atmos/pkg/io"
@@ -1072,6 +1073,11 @@ func executeCustomCommand(
 	for wi := range commandConfig.Steps {
 		workflowSteps[wi] = commandConfig.Steps[wi].ToWorkflowStep()
 	}
+	// Custom commands run every step in the foreground: reject workflow-only fields first.
+	if err := workflowPkg.ValidateCustomCommandSteps(commandConfig.Name, workflowSteps); err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
+		return
+	}
 	if err := schema.ValidateWorkflowSteps(workflowSteps); err != nil {
 		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
 		return
@@ -1177,6 +1183,17 @@ func executeCustomCommand(
 			}
 		}
 
+		// Prepare template data. Built ahead of the when: check so templated inputs.sources and
+		// artifacts.paths render with the same Arguments/Flags/env data the step's command uses.
+		data := map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+
 		conditionCtx := customCommandConditionContext(customCommandConditionParams{
 			commandConfig: commandConfig,
 			step:          &step,
@@ -1189,6 +1206,14 @@ func executeCustomCommand(
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+			stepVars.SetTemplateData(data)
+			renderer := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), stepVars.UntemplatedValues(commandConditionEnv))
+			rendered, renderErr := renderer.Apply(declared)
+			if renderErr != nil {
+				exitOrRecordDependencyErr(cmd, renderErr, "", "")
+				return
+			}
+			declared = rendered
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -1209,16 +1234,6 @@ func executeCustomCommand(
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
 			continue
-		}
-
-		// Prepare template data
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
 		}
 
 		// If the custom command defines 'component' section with a custom component type,
@@ -1454,13 +1469,24 @@ func executeCustomCommand(
 		// CI / when disabled), labeled with the step name or command. Exec steps
 		// run bare because a successful Unix exec never returns to close a group.
 		var commandResult *stepPkg.StepResult
+		// commandExpect holds the compiled `expect:` of a shell step. Each attempt checks it after
+		// the command exits 0; a mismatch is retried only when the step sets `retry:`.
+		var commandExpect *expect.Matcher
+		if stepType == "shell" {
+			shellStep := step.ToWorkflowStep()
+			var expectErr error
+			if commandExpect, expectErr = stepPkg.CompileCommandExpect(&shellStep); expectErr != nil {
+				exitOrRecordDependencyErr(cmd, expectErr, "", "")
+				return
+			}
+		}
 		runCommandStep := func(run func(stdout, stderr io.Writer) error) error {
 			var options []stepPkg.CommandResultOption
 			if step.Name == "" && step.Retry != nil && len(step.Retry.Conditions) > 0 {
 				options = append(options, stepPkg.WithUnnamedCommandOutput())
 			}
 			var runErr error
-			commandResult, runErr = stepPkg.ExecuteCommandResult(step.Name, run, options...)
+			commandResult, runErr = stepPkg.ExecuteExpectedCommandResult(step.Name, commandExpect, run, options...)
 			return stepPkg.WithStepOutput(runErr, commandResult)
 		}
 		// Use cmd.Context() so cancellation (e.g. Ctrl-C on the top-level Cobra invocation)
@@ -1732,7 +1758,7 @@ func executeCustomCommand(
 			// fatal: it must not fail an otherwise-successful step. Gated on Artifacts too (not
 			// just Inputs): an artifacts-only step still needs a recorded (empty) sources hash,
 			// or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, stepFreshnessName(step.Name, i)); recErr != nil {
+			if recErr := freshnessChecker.RecordSuccess(declared.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, stepFreshnessName(step.Name, i)); recErr != nil {
 				log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
 			}
 		}

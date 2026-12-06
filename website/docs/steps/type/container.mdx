@@ -43,7 +43,7 @@ This step type is different from the step-level [`container`](/steps/container) 
   <dd>Parameters for the chosen `action`. The accepted fields depend on the action: see [Build](#build), [Push](#push), [Run](#run), and [Inspect](#inspect).</dd>
 
   <dt>`background`</dt>
-  <dd>For `action: run`, start the container detached as a long-running service and continue the workflow. See [Background services](#background-services).</dd>
+  <dd>For `action: run`, start the container detached as a long-running service and continue the workflow. See [Background services](#background-services). `type: shell` steps also accept `background`; see [background processes](/steps/type/shell#background-processes).</dd>
 </dl>
 
 The `provider` (`auto`, `docker`, or `podman`; auto-detected when `auto` or omitted) and `runtime_auto_start` (start the Podman machine when no runtime is running) keys stay at the top level of the step, alongside `action` and `with`.
@@ -478,6 +478,8 @@ You can also gate readiness explicitly with a [`wait`](/steps/type/wait) step (`
 ### Teardown
 
 Stop and remove a background service with a [`cancel`](/steps/type/cancel) step (`{ type: cancel, for: emulator }`). If you never cancel it explicitly, Atmos automatically tears down all background services when the workflow ends — including on failure — so a crashed workflow does not leave orphaned containers behind.
+
+A `type: shell` step can run in the background too, with a `ready` output pattern in place of a health check. See [background processes](/steps/type/shell#background-processes).
 
 <dl>
   <dt>`background`</dt>

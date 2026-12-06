@@ -103,6 +103,9 @@ In this example, `spin` is the value of `steps[].type`. The fields `title`, `com
   <dt>[`inputs`](/steps/inputs)</dt>
   <dd>Declare this step's freshness sources (`sources`) so Atmos can skip the step when nothing has changed since it last ran successfully. Pair with [`artifacts`](/steps/artifacts) (outputs) and [`preconditions`](/steps/preconditions) (required tools) — three separate sibling fields.</dd>
 
+  <dt>[`expect`](/steps/expect)</dt>
+  <dd>Define success beyond a clean exit: output patterns for `shell` steps, status and body for `http` steps. Pair with [`retry`](/steps/retry) to poll.</dd>
+
   <dt>[`artifacts`](/steps/artifacts)</dt>
   <dd>Declare this step's expected output files.</dd>
 
@@ -114,6 +117,12 @@ In this example, `spin` is the value of `steps[].type`. The fields `title`, `com
 
   <dt>`working_directory`</dt>
   <dd>Step-level working directory override. See [working_directory](/steps/working-directory).</dd>
+
+  <dt>`background`</dt>
+  <dd>Start a `container` (`action: run`) or `shell` step and continue the workflow while it keeps running. See [container services](/steps/type/container#background-services) and [shell processes](/steps/type/shell#background-processes).</dd>
+
+  <dt>`ready`</dt>
+  <dd>The output that means a background `shell` step is up: a pattern or a mapping of `stdout`, `stderr`, and `output` patterns. See [background processes](/steps/type/shell#background-processes).</dd>
 
   <dt>`retry`</dt>
   <dd>Retry policy for the step. See [retry](/steps/retry).</dd>

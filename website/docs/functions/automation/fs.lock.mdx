@@ -1,0 +1,119 @@
+---
+title: "fs.lock"
+sidebar_position: 18
+sidebar_label: "fs.lock"
+sidebar_class_name: command
+description: Hold an exclusive advisory lock on one or more lock files while a function runs.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `fs.lock` function holds an exclusive lock on one or more lock files while a function runs, then releases
+    them. Use it so two scripts, workflow runs, or CI jobs on the same machine never run a critical section, such
+    as a database backup or a shared cache update, at the same time.
+</Intro>
+
+## Usage
+
+```python
+fs.lock(paths, function, args = None, kwargs = None, wait = False, timeout = "")
+```
+
+## Arguments
+
+<dl>
+    <dt>`paths`</dt>
+    <dd>
+        Required. A lock file path, or a non-empty list of lock file paths. Paths resolve like
+        [`fs.read_file`](/functions/automation/fs.read_file). A lock file that does not exist is created with mode
+        `0o600`; its parent directory must exist. Duplicate paths count once.
+    </dd>
+    <dt>`function`</dt>
+    <dd>Required. The function to run while the locks are held.</dd>
+    <dt>`args`</dt>
+    <dd>(Optional) A list of positional arguments passed to `function`.</dd>
+    <dt>`kwargs`</dt>
+    <dd>(Optional) A dictionary of keyword arguments passed to `function`.</dd>
+    <dt>`wait`</dt>
+    <dd>
+        (Optional) Defaults to `False`: the call fails immediately when another holder has a lock. Pass `True` to
+        wait until every lock is free.
+    </dd>
+    <dt>`timeout`</dt>
+    <dd>
+        (Optional) A positive duration such as `"30s"` or `"5m"` that bounds the wait. It requires `wait = True`.
+        Without it, `wait = True` waits until the lock frees or the script is canceled.
+    </dd>
+</dl>
+
+## Returns
+
+The value that `function` returns.
+
+## Behavior
+
+- Locks are exclusive and advisory. They coordinate processes that lock the same file; a program that never asks for the lock is not blocked.
+- Locks coordinate processes on one host. They are not a distributed lock across machines.
+- Locking uses the operating system's file locks on Linux, macOS, and Windows.
+- With several paths, Atmos acquires them in sorted order of their resolved paths, so scripts that lock the same set never deadlock, whatever order each lists them in.
+- When any lock cannot be acquired, the locks already acquired are released and the call fails.
+- `function` runs with its own [`defer`](/functions/automation/defer) stack. Deferred calls it registered run while the locks are still held, and the locks release afterward, even when `function` fails.
+
+## Examples
+
+### Serialize a backup
+
+```python
+def backup():
+    exec.pipeline([["pg_dumpall"], ["gzip", "-9"]], stdout_file = "backup.sql.gz", mode = 0o600)
+    return fs.digest("backup.sql.gz")
+
+checksum = fs.lock("backup.lock", backup, wait = True, timeout = "10m")
+```
+
+### Fail fast when another run is active
+
+```python
+def deploy(env):
+    exec.run(["./deploy.sh", env])
+
+fs.lock(".locks/deploy.lock", deploy, args = ["prod"])
+```
+
+The call fails at once with an error that points to `wait = True` when another holder has the lock.
+
+### Lock several files
+
+```python
+def rotate():
+    exec.run(["./rotate-credentials.sh"])
+
+fs.lock(["state/db.lock", "state/cache.lock"], rotate, wait = True, timeout = "2m")
+```
+
+### Clean up while the lock is held
+
+```python
+def build():
+    scratch = "build/scratch"
+    exec.run(["mkdir", "-p", scratch])
+    defer(exec.run, ["rm", "-rf", scratch])
+    exec.run(["./build.sh", scratch])
+
+fs.lock("build.lock", build, wait = True)
+```
+
+## Errors
+
+- A lock held by another holder fails with an error that suggests `wait = True`, unless `wait = True` is set.
+- A wait that exceeds `timeout` fails.
+- Empty `paths`, an empty path entry, a `timeout` without `wait = True`, or a `timeout` that is not a positive duration raises an argument error.
+- A lock file that cannot be created or opened, such as one in a missing directory, raises an error.
+- An error raised by `function` propagates after the locks release.
+
+## Related
+
+- [`defer`](/functions/automation/defer) registers cleanup that runs when a function finishes.
+- [`steps.parallel`](/functions/automation/steps.parallel) runs tasks concurrently inside one script.
+- [`fs.write_file`](/functions/automation/fs.write_file) writes files.

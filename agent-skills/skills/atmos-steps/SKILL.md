@@ -87,6 +87,8 @@ Important shared fields:
 - `identity`: Atmos identity used when the step runs.
 - `when`: Declarative condition for whether the step runs.
 - `needs`: Dependency names for concurrent control steps.
+- `expect`: Success criteria beyond a clean exit. `type: shell` accepts `expect: {stdout: [...], stderr: [...], output: [...]}` (regexes, optionally `/.../`, multiline; every list set needs one match; `output` is stdout then stderr), checked after exit 0 on masked output; `tty`/`interactive` shell steps cannot use it. `http` steps use `expect.status` and `expect.response` instead. A mismatch fails the step and is retried only when the step sets `retry:`, whatever `retry.conditions` say. Poll with `expect` plus `retry`, for example `command: aws rds describe-db-instances ... --output text`, `expect: {output: ["/^available$/"]}`, `retry: {max_elapsed_time: 20m, initial_delay: 15s}`.
+- `background` and `ready`: `type: shell` steps accept `background: true` (as `type: container` with `action: run` does) to start a long-running command and continue. `ready` is a regex string (matched against stdout then stderr, multiline) or a mapping of `stdout`/`stderr`/`output` to a pattern or list. On a background shell step `timeout` bounds only the wait for readiness (default 90s, requires `ready`) and never kills the process. Atmos holds the next foreground step until the process is ready; `wait`, `wait-all`, and `cancel` target it by `name`, and Atmos stops it when the workflow ends. Not allowed on a background shell step: `retry`, `expect`, `output: viewport`, step `container:`, `tty`, `interactive`; `ready` only on top-level background shell steps. Example: `command: kubectl port-forward svc/api 8080:80`, `background: true`, `ready: "^Forwarding from"`, `timeout: 30s`.
 - `timeout`: Duration limit for supported steps. Every overrun reads `step timed out` (`Step '<name>' (type <t>) did not finish within its timeout of <d>`). `sleep` and `http` give `timeout:` their own meaning (duration, per-request limit).
 - `tty` and `interactive`: Terminal handoff for commands that need it.
 
@@ -103,6 +105,11 @@ reference. Current canonical step types include:
 - UI and output: `toast`, `markdown`, `spin`, `table`, `pager`, `format`,
   `join`, `style`, `log`, `junit`, `hint`, `alert`, `say`, `title`, `clear`,
   `linebreak`, `stage`, `sleep`, `env`, `exit`.
+
+For `http` downloads, set `response_file` (streams to disk, replaced only on
+success) and `checksum: sha256:<hex>`; an in-memory body over 4 MiB fails.
+Set `check: false` to return an unexpected status, or `status_code: 0` with
+`metadata.error` for an unreachable endpoint, instead of failing the step.
 
 Use `webhook` only as the `http` alias and `assert` only as the `require` alias;
 document and configure the canonical names unless compatibility requires an alias.

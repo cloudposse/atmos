@@ -1,11 +1,19 @@
-// Package background supervises workflow steps marked `background: true`: a step
-// starts and the workflow continues while Atmos keeps it alive, later waiting for
-// it to become ready (`wait`/`wait-all`) or tearing it down (`cancel`).
+// Package background supervises long-running work started in the background: a
+// workflow step marked `background: true`, or a Starlark `exec.run(..., background=True)`
+// call. The work starts and the caller continues while Atmos keeps it alive, later
+// waiting for it to become ready (`wait`/`wait-all`, `wait_ready()`) or tearing it
+// down (`cancel`, `cancel()`, or the implicit teardown at the end of the scope).
 //
-// The package is intentionally generic. v1 ships a single container-backed Runner
-// (the container runtime is the supervisor, so no goroutine is needed); a future
-// shell/process Runner can implement the same Runner/Handle interfaces — backed by
-// a goroutine and a readiness probe — without changing the workflow orchestration.
+// The package is intentionally generic. Two kinds of Handle exist:
+//   - container services, started by the container Runner in pkg/workflow; the
+//     container runtime is the supervisor, so no goroutine is needed.
+//   - processes, supervised here by StartProcess: a goroutine runs the process, its
+//     output is kept in a bounded tail, a readiness check (pkg/expect) is evaluated as
+//     output arrives, and Stop cancels the process's context, which terminates only the
+//     process group that was started, then waits for it to exit. The workflow shell
+//     Runner and Starlark both use it.
+//
+// Dispatcher routes a workflow step to the Runner registered for its step type.
 package background
 
 import (

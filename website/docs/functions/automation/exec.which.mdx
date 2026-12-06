@@ -18,7 +18,7 @@ import Intro from '@site/src/components/Intro'
 ## Usage
 
 ```python
-exec.which(name)
+exec.which(name, path = None)
 ```
 
 ## Arguments
@@ -29,6 +29,13 @@ exec.which(name)
         Required. The program name, such as `"terraform"`. A name that contains a path separator,
         such as `"./scripts/deploy"`, resolves relative to the script's working directory instead of
         being searched on `PATH`. An empty name is an error.
+    </dd>
+    <dt>`path`</dt>
+    <dd>
+        (Optional) A `PATH`-style list of directories to search instead of the script's own `PATH`, separated
+        with the platform's list separator (`:` on Linux and macOS, `;` on Windows). Use it to check what
+        another tool will find in the `PATH` you are about to give it. On Windows, `PATHEXT` still applies, so
+        `"git"` finds `git.exe`. Defaults to `None`, which searches the effective `PATH`.
     </dd>
 </dl>
 
@@ -44,6 +51,16 @@ Changes made with [`os.setenv`](/functions/automation/os.setenv) affect the sear
 It does not consult the shell, so aliases and shell functions are never found.
 
 ## Examples
+
+### Look up a program in the PATH another tool will use
+
+```python
+separator = ";" if os.platform == "windows" else ":"
+tool_path = "/opt/toolchain/bin" + separator + os.getenv("PATH", "")
+pip = exec.which("pip", path = tool_path)
+if pip == None:
+    fail("pip is not available in the package manager's PATH")
+```
 
 ### Check prerequisites before running anything
 

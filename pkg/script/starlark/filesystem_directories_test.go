@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/script"
@@ -58,6 +60,28 @@ defer(fs.remove, path, recursive=True)
 output = fs.stat(path).is_dir`})
 	require.NoError(t, err)
 	require.Equal(t, "true", result.Value)
+}
+
+// TestTemporaryDirectoryIsAbsoluteWithRelativeTempDir verifies that fs.mkdtemp returns an
+// absolute path when the temporary directory setting is relative, so later fs calls resolved
+// against the script's working directory still find it.
+func TestTemporaryDirectoryIsAbsoluteWithRelativeTempDir(t *testing.T) {
+	processDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(processDir, "tmp"), 0o700))
+	t.Chdir(processDir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("TMP", "tmp")
+		t.Setenv("TEMP", "tmp")
+	} else {
+		t.Setenv("TMPDIR", "tmp")
+	}
+	result, err := New().Execute(t.Context(), script.Spec{WorkingDirectory: t.TempDir(), Source: `path = fs.mkdtemp()
+fs.write_file(path + "/data", "payload")
+output = path`})
+	require.NoError(t, err)
+	path := result.Value
+	assert.True(t, filepath.IsAbs(path), "fs.mkdtemp returned %q", path)
+	assert.FileExists(t, filepath.Join(path, "data"))
 }
 
 func TestDirectoryOperationsDoNotFollowRemovalSymlink(t *testing.T) {

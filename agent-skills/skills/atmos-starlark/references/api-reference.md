@@ -43,7 +43,7 @@ more depth. If a name is not listed here, check that page before concluding it d
 
 ## Processes
 
-- `exec.run(argv, working_directory=, env={...}, output="stream", check=True, timeout="", retry=None, stdin=None)`: argv-based
+- `exec.run(argv, working_directory=, env={...}, output="stream", check=True, timeout="", retry=None, stdin=None, expect=None, stdout_file="", stdin_file="", mode=None, background=False, ready=None)`: argv-based
   child process; returns a result with `.stdout`, `.stderr`, `.exit_code`, and `.data` (stdout
   decoded as JSON on first access; reading it on non-JSON stdout fails). `timeout="30s"` bounds the
   whole call, and `retry={"max_attempts": 3, "initial_delay": "1s", "conditions": [regex, ...]}`
@@ -58,7 +58,31 @@ more depth. If a name is not listed here, check that page before concluding it d
   environment. Relative `working_directory` resolves against the current script directory, including `os.chdir` changes.
   `stdin` accepts a string or `None`: exact bytes, no added newline, replayed fully for each retry;
   absent/`None` gives EOF. Input is not included in command diagnostics.
-- `exec.which(name)`: absolute path of the executable `exec.run` would start for `name`, or `None`.
+  `env` values may be `None` to remove an inherited variable. `stdout_file=path` writes stdout straight to a
+  file (never held in memory; `result.stdout` is `""`) with permissions `mode=` (default `0o600`, requires
+  `stdout_file`). `stdin_file=path` reads stdin from a file and is exclusive with `stdin=`.
+  `expect={"stdout": [...], "stderr": [...], "output": [...]}` lists regex patterns (optionally `/.../`, multiline,
+  `output` = stdout then stderr); every list set needs one match, checked after exit 0. A mismatch fails and is
+  retried only when `retry=` is passed, regardless of `retry.conditions`. `expect.stdout` and `expect.output`
+  cannot combine with `stdout_file`. `component.exec` takes the same arguments.
+- `exec.run(argv, background=True, ready=None, ...)` returns a `process_handle` instead of a result. `ready` is a
+  regex string (matched against stdout then stderr, multiline) or `{"stdout": ..., "stderr": ..., "output": ...}`
+  with a pattern or list per key; it requires `background=True`. Handle methods: `wait_ready(timeout=None)` returns
+  the handle and raises when the process exits before ready (with its exit code), never started, or is not ready in
+  time (the timeout does not stop it); `wait()` returns the usual result and applies `check=` (after `cancel()` it
+  returns without checking; stdout/stderr are the last 1 MiB); `cancel()` is idempotent and stops only the process
+  group Atmos started, leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
+  still-running process is cancelled through the defer stack when the script or task ends (also on `fail()` and
+  Ctrl-C); defers registered later run first. Invalid: `ready` without `background`; `background` with `timeout=`
+  (use `wait_ready(timeout=)`), `retry=`, `expect=`, or `output="viewport"`; a stdout-reading `ready` with
+  `stdout_file`. Start failures surface at `wait_ready()` (when `ready` is set) or `wait()`.
+- `exec.pipeline(stages, working_directory=, env=, output="stream", check=True, timeout="", stdout_file="", stdin_file="", mode=None)`:
+  runs `stages` (a list of argv lists) connected by operating-system pipes; data passed between stages never enters Atmos memory, but Atmos keeps the last
+  stage's stdout (even with `output="stream"`) unless `stdout_file` is set, and always keeps every stage's stderr. Result:
+  `stdout` (last stage), `stderr` (all stages), `exit_code` (last nonzero stage, like `pipefail`), `exit_codes`
+  (every stage), and `data`. `check=True` fails naming the failed stages (0-based). `timeout` or cancellation kills
+  and reaps every stage. No `retry` or `expect`: a pipeline that writes a file is not safe to repeat.
+- `exec.which(name, path=None)`: absolute path of the executable `exec.run` would start for `name`, or `None`. `path=` searches the given PATH-style list (platform separator; PATHEXT still applies on Windows) instead of the script PATH.
   Searches the same `PATH` as `exec.run` (including `dependencies.tools` directories); a name with a
   path separator resolves relative to the working directory. Use it for prerequisite checks instead of
   running a tool just to see whether it exists.
@@ -182,6 +206,21 @@ more depth. If a name is not listed here, check that page before concluding it d
   Paths resolve like `fs.read_file`; parent directories must exist. Default creation fails if the destination
   exists. Explicit overwrite atomically replaces contents and preserves existing permissions, rejecting symlink and nonregular destinations. Mode applies to new files,
   subject to operating system permission rules and umask.
+- `fs.mkdir(path, parents=False, mode=0o700)`: create a directory (the mode applies on Linux and macOS; on Windows access follows the parent directory's ACL). `parents=True` creates missing parents and
+  succeeds when the directory exists (`mkdir -p`); never shell out to `mkdir`.
+- `fs.mkdtemp(prefix="atmos-", dir="")`: create a uniquely named directory and return its absolute path. It is owner-only (`0o700`) on Linux and macOS; on Windows access follows the parent directory's ACL.
+- `fs.remove(path, recursive=False)`: delete a file, symlink, or empty directory; `recursive=True` deletes a tree
+  and succeeds when the path is missing (`rm -rf`). Empty paths and filesystem roots are rejected.
+- `fs.digest(path, algorithm="sha256")`: streams the file through `md5`, `sha1`, `sha256`, or `sha512` and returns
+  lowercase hex, never loading the file into memory. Paths resolve like `fs.read_file`. Prefer it over
+  `digest.sha256(fs.read_file(path))` for large files.
+- `fs.lock(paths, function, args=None, kwargs=None, wait=False, timeout="")`: holds an exclusive advisory lock on
+  one lock file or a list of them (created `0o600` when missing; parent must exist) while `function` runs, and
+  returns its value. Locks are acquired in sorted canonical order, so scripts locking the same set never
+  deadlock, and a partial acquisition is released on failure. `wait=False` fails at once when another holder has
+  a lock; `wait=True` blocks, bounded by `timeout` (which requires `wait=True`). `function` has its own `defer`
+  stack, which runs while the locks are still held. Locks coordinate processes on one host (not a distributed
+  lock) and are advisory: other programs must lock the same file too.
 - `yaml.decode(content)`: one YAML data document as dictionaries, lists, and scalars;
   empty input returns `None`. Mapping keys must be strings. Duplicate keys, multiple
   documents, non-finite numbers, and recursive aliases fail. Tags do not execute

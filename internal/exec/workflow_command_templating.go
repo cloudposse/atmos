@@ -1,8 +1,11 @@
 package exec
 
 import (
+	"maps"
+
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -78,4 +81,42 @@ func resolveWorkflowStepEnv(envMap map[string]string, baseEnv []string) (map[str
 		resolved[key] = rendered
 	}
 	return resolved, nil
+}
+
+// workflowFreshnessEnvParams groups the environment layers a workflow step's command renders with.
+type workflowFreshnessEnvParams struct {
+	workflowEnv   map[string]string
+	persistentEnv map[string]string
+	baseEnv       []string
+}
+
+// renderWorkflowFreshnessDeclarations renders the inputs.sources and artifacts.paths of a workflow
+// step with the variables its command renders with (see resolveWorkflowStepCommand): prior step
+// results, flags, and the step environment (base, workflow, env-step, and step `env:` layers) as
+// {{ .env.* }}. The environment is assembled the same way the step's command sees it, minus
+// identity credentials, which are only fetched for steps that run. An env layer that fails to
+// render is left out here; the step reports that error when it runs.
+func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params workflowFreshnessEnvParams, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
+	defer perf.Track(nil, "exec.renderWorkflowFreshnessDeclarations")()
+
+	if stepExecutorState == nil {
+		return freshness.PatternRenderer{StepName: step.Name}.Apply(declared)
+	}
+	renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
+	workflowEnv, stepEnv, err := resolveWorkflowStepEnvs(params.workflowEnv, renderStepEnv, params.baseEnv)
+	if err != nil {
+		workflowEnv, stepEnv = nil, nil
+	}
+	if len(literalStepEnv) > 0 {
+		if stepEnv == nil {
+			stepEnv = make(map[string]string, len(literalStepEnv))
+		}
+		maps.Copy(stepEnv, literalStepEnv)
+	}
+	env, err := prepareStepEnvironment(params.baseEnv, "", step.Name, nil, workflowEnv, params.persistentEnv, stepEnv)
+	if err != nil {
+		env = params.baseEnv
+	}
+	renderer := stepExecutorState.Variables().FreshnessPatternRenderer(step.Name, envpkg.SliceToMap(env))
+	return renderer.Apply(declared)
 }

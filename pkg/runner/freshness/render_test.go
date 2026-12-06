@@ -1,0 +1,206 @@
+package freshness
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
+)
+
+// replaceRender is a RenderFunc that substitutes fixed template text, standing in for the host's
+// template engine.
+func replaceRender(replacements map[string]string) RenderFunc {
+	return func(pattern string) (string, error) {
+		for from, to := range replacements {
+			pattern = strings.ReplaceAll(pattern, from, to)
+		}
+		return pattern, nil
+	}
+}
+
+func TestPatternRenderer_RendersSourcesAndArtifactsWithoutMutatingInput(t *testing.T) {
+	declared := StepDeclarations{
+		Inputs:        &schema.Inputs{Sources: []string{"builds/{{ .Arguments.target }}/**", "static/*.txt"}},
+		Artifacts:     &schema.Artifacts{Paths: []string{"out/{{ .Arguments.target }}.bin"}},
+		Preconditions: &schema.Preconditions{Tools: []string{"go"}},
+	}
+	r := PatternRenderer{StepName: "build", Render: replaceRender(map[string]string{"{{ .Arguments.target }}": "api"})}
+
+	got, err := r.Apply(declared)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"builds/api/**", "static/*.txt"}, got.Inputs.Sources)
+	assert.Equal(t, []string{"out/api.bin"}, got.Artifacts.Paths)
+	assert.Same(t, declared.Preconditions, got.Preconditions)
+	// The step's own declarations keep the template text, so the next run renders it again.
+	assert.Equal(t, "builds/{{ .Arguments.target }}/**", declared.Inputs.Sources[0])
+	assert.Equal(t, "out/{{ .Arguments.target }}.bin", declared.Artifacts.Paths[0])
+}
+
+func TestPatternRenderer_OnlyRendersPatternsWithTheOpeningDelimiter(t *testing.T) {
+	calls := 0
+	r := PatternRenderer{StepName: "s", Render: func(p string) (string, error) {
+		calls++
+		return p, nil
+	}}
+	got, err := r.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src/**/*.go", "{a,b}.txt"}}})
+	require.NoError(t, err)
+	assert.Equal(t, 0, calls)
+	assert.Equal(t, []string{"src/**/*.go", "{a,b}.txt"}, got.Inputs.Sources)
+}
+
+func TestPatternRenderer_NilDeclarationsStayNil(t *testing.T) {
+	got, err := PatternRenderer{StepName: "s"}.Apply(StepDeclarations{})
+	require.NoError(t, err)
+	assert.Nil(t, got.Inputs)
+	assert.Nil(t, got.Artifacts)
+}
+
+func TestPatternRenderer_RenderErrorNamesStepFieldAndPattern(t *testing.T) {
+	r := PatternRenderer{StepName: "build", Render: func(string) (string, error) {
+		return "", errUtils.ErrTemplateEvaluation
+	}}
+	_, err := r.Apply(StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out/{{ .bad }}"}}})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)
+	assert.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
+	assert.Contains(t, err.Error(), `step "build"`)
+	assert.Contains(t, err.Error(), FieldArtifactsPaths)
+	assert.Contains(t, err.Error(), `"out/{{ .bad }}"`)
+}
+
+func TestPatternRenderer_LeftoverDelimiterFails(t *testing.T) {
+	// Nil Render models a host that already rendered the step: template text left in a pattern
+	// must fail instead of being globbed literally.
+	_, err := PatternRenderer{StepName: "hook-step"}.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .x }}/*.go"}}})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)
+	assert.Contains(t, err.Error(), FieldInputsSources)
+	assert.Contains(t, err.Error(), `step "hook-step"`)
+
+	// A render that produces template text again fails the same way.
+	r := PatternRenderer{StepName: "s", Render: func(p string) (string, error) { return p, nil }}
+	_, err = r.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .x }}"}}})
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)
+}
+
+func TestPatternRenderer_UsesConfiguredDelimiters(t *testing.T) {
+	delims := delimiters.Delimiters{Left: "[[", Right: "]]"}
+	r := PatternRenderer{StepName: "s", Delimiters: delims, Render: replaceRender(map[string]string{"[[ .t ]]": "api"})}
+	got, err := r.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"[[ .t ]]/*.go", "{{ literal }}"}}})
+	require.NoError(t, err)
+	// "{{" is plain text under the "[[ ]]" pair, so it is kept as written.
+	assert.Equal(t, []string{"api/*.go", "{{ literal }}"}, got.Inputs.Sources)
+
+	_, err = PatternRenderer{StepName: "s", Delimiters: delims}.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"[[ .t ]]"}}})
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)
+}
+
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	previous := log.GetLevel()
+	log.SetLevel(log.WarnLevel)
+	t.Cleanup(func() { log.SetLevel(previous) })
+	return &buf
+}
+
+func TestCompute_ZeroMatchSourcesRunTheStepAndWarn(t *testing.T) {
+	tmpDir := t.TempDir()
+	artifact := filepath.Join(tmpDir, "app")
+	require.NoError(t, os.WriteFile(artifact, []byte("bin"), 0o644))
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: map[string][]string{"app": {artifact}}}), WithStateStore(newFakeStateStore()))
+	inputs := &schema.Inputs{Sources: []string{"missing/*.go"}}
+	artifacts := &schema.Artifacts{Paths: []string{"app"}}
+
+	for _, tc := range []struct {
+		name string
+		when schema.Condition
+	}{
+		{name: "checksum", when: checksumChangedCondition(t)},
+		{name: "timestamp", when: timestampChangedCondition(t)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := captureWarnings(t)
+			require.NoError(t, checker.RecordSuccess(inputs, tmpDir, tmpDir, "cmd:x", "build"))
+			facts, err := computeFor(checker, tc.when, inputs, artifacts, nil, tmpDir, tmpDir, "cmd:x", "build")
+			require.NoError(t, err)
+			assert.True(t, facts.ChecksumChanged, "a sources checksum over zero files must not skip the step")
+			assert.True(t, facts.TimestampChanged)
+			assert.Contains(t, buf.String(), "match no files")
+			assert.Contains(t, buf.String(), "build")
+			assert.Contains(t, buf.String(), "missing/*.go")
+		})
+	}
+}
+
+func TestCompute_MatchingSourcesDoNotWarn(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	require.NoError(t, os.WriteFile(src, []byte("package main"), 0o644))
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: map[string][]string{"*.go": {src}}}), WithStateStore(newFakeStateStore()))
+	inputs := &schema.Inputs{Sources: []string{"*.go"}}
+	buf := captureWarnings(t)
+
+	require.NoError(t, checker.RecordSuccess(inputs, tmpDir, tmpDir, "cmd:x", "build"))
+	facts, err := computeFor(checker, checksumChangedCondition(t), inputs, nil, nil, tmpDir, tmpDir, "cmd:x", "build")
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged)
+	assert.Empty(t, buf.String())
+}
+
+func TestCompute_ArtifactsOnlyStepIsNotAffectedByZeroMatchBackstop(t *testing.T) {
+	tmpDir := t.TempDir()
+	artifact := filepath.Join(tmpDir, "app")
+	require.NoError(t, os.WriteFile(artifact, []byte("bin"), 0o644))
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: map[string][]string{"app": {artifact}}}), WithStateStore(newFakeStateStore()))
+	artifacts := &schema.Artifacts{Paths: []string{"app"}}
+	buf := captureWarnings(t)
+
+	require.NoError(t, checker.RecordSuccess(nil, tmpDir, tmpDir, "cmd:x", "gen"))
+	facts, err := computeFor(checker, checksumChangedCondition(t), nil, artifacts, nil, tmpDir, tmpDir, "cmd:x", "gen")
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "an artifacts-only step still skips once its artifacts exist")
+	assert.Empty(t, buf.String())
+}
+
+func TestRecordSuccess_KeysStateByRenderedPatterns(t *testing.T) {
+	tmpDir := t.TempDir()
+	api := filepath.Join(tmpDir, "api.go")
+	web := filepath.Join(tmpDir, "web.go")
+	require.NoError(t, os.WriteFile(api, []byte("api"), 0o644))
+	require.NoError(t, os.WriteFile(web, []byte("web"), 0o644))
+	checker := NewChecker(
+		WithGlobber(fakeGlobber{matches: map[string][]string{"api.go": {api}, "web.go": {web}}}),
+		WithStateStore(newFakeStateStore()),
+	)
+	raw := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .t }}.go"}}}
+	render := func(target string) StepDeclarations {
+		got, err := PatternRenderer{StepName: "build", Render: replaceRender(map[string]string{"{{ .t }}": target})}.Apply(raw)
+		require.NoError(t, err)
+		return got
+	}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+	when := checksumChangedCondition(t)
+
+	apiDecl := render("api")
+	require.NoError(t, checker.RecordSuccess(apiDecl.Inputs, tmpDir, tmpDir, id.Scope, id.StepName))
+	facts, err := checker.Compute(when, apiDecl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "the recorded state must match the rendered patterns the check uses")
+
+	// Selecting another target is a different state key, so its first run executes.
+	facts, err = checker.Compute(when, render("web"), id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged)
+}

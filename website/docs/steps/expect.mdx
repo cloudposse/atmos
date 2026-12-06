@@ -1,0 +1,93 @@
+---
+title: expect
+sidebar_label: expect
+sidebar_position: 17
+slug: /steps/expect
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+The step-level `expect` field defines what success looks like beyond a clean exit: the output a command must print, or the status and body an HTTP response must have. Pair it with [`retry`](/steps/retry) to turn a step into a poller.
+</Intro>
+
+```yaml
+steps:
+  - name: wait-for-database
+    type: shell
+    command: >-
+      aws rds describe-db-instances
+      --db-instance-identifier app
+      --query 'DBInstances[0].DBInstanceStatus'
+      --output text
+    expect:
+      output:
+        - /^available$/
+    retry:
+      max_elapsed_time: 20m
+      initial_delay: 15s
+      backoff_strategy: constant
+```
+
+`expect` says what success looks like, and `retry` says what happens when an attempt falls short. Atmos cannot know that a command is safe to repeat, so a `shell` step retries an unmet expectation only when it sets `retry`.
+
+## Command output
+
+A [`shell`](/steps/type/shell) step accepts these fields:
+
+<dl>
+  <dt>`expect.stdout`</dt>
+  <dd>Patterns matched against the command's standard output.</dd>
+
+  <dt>`expect.stderr`</dt>
+  <dd>Patterns matched against the command's standard error.</dd>
+
+  <dt>`expect.output`</dt>
+  <dd>Patterns matched against standard output followed by standard error.</dd>
+</dl>
+
+Atmos checks the output after the command exits with code 0, on the masked output. A command that exits nonzero fails with its own error.
+
+- Each pattern is a regular expression, optionally written between slashes (`/^ready$/`).
+- Spaces and tabs in a pattern are literal, with or without slashes, so `" ready "` only matches `ready` with a space on each side; only a trailing line break, such as the one a YAML block scalar adds, is ignored.
+- Each field takes a list of patterns or a single pattern string.
+- Patterns match in multiline mode, so `^` and `$` anchor at line boundaries.
+- Every list you set needs at least one matching pattern. With `stdout` and `stderr` both set, each list must match.
+- A step with `tty` or `interactive` captures no output, so it cannot set `expect`.
+- A shell step rejects `expect.status` and `expect.response`.
+
+A mismatch fails the step with an error that shows the output. When the step sets `retry`, Atmos runs it again, whatever `retry.conditions` say, until the expectation holds or the policy runs out.
+
+## HTTP responses
+
+An [`http`](/steps/type/http) step accepts these fields:
+
+<dl>
+  <dt>`expect.status`</dt>
+  <dd>Acceptable HTTP status codes. Defaults to any `2xx`.</dd>
+
+  <dt>`expect.response`</dt>
+  <dd>Patterns of which the response body must match at least one.</dd>
+</dl>
+
+```yaml
+steps:
+  - name: health
+    type: http
+    url: "{{ .env.HEALTH_URL }}"
+    expect:
+      status: [200]
+      response:
+        - /"status"\s*:\s*"ok"/
+    retry:
+      max_attempts: 10
+      initial_delay: 2s
+```
+
+An `http` step rejects `expect.stdout`, `expect.stderr`, and `expect.output`. For `GET`, `HEAD`, and `OPTIONS`, a retry policy also retries a response that fails the expectation. See [`http`](/steps/type/http#polling) for the details.
+
+## Related
+
+- [`retry`](/steps/retry) controls how often and how long a step repeats.
+- [`shell`](/steps/type/shell) and [`http`](/steps/type/http) are the step types that accept `expect`.
+- [`exec.run`](/functions/automation/exec.run#expect-output) takes the same command patterns in a script.

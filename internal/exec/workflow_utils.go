@@ -30,6 +30,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/expect"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/process"
@@ -462,7 +463,12 @@ func ExecuteWorkflow(
 	if bgStack == "" {
 		bgStack = "run-" + uuid.NewString()[:bgRunIDLen]
 	}
-	bgRunner := &workflowPkg.ContainerRunner{Stack: bgStack, DryRun: dryRun}
+	// Background steps are started by the runner registered for their type: container services by
+	// the container runtime, shell steps by the process supervisor in pkg/background.
+	bgRunner := background.NewDispatcher(map[string]background.Runner{
+		"container":          &workflowPkg.ContainerRunner{Stack: bgStack, DryRun: dryRun},
+		schema.TaskTypeShell: &workflowPkg.ShellRunner{DryRun: dryRun},
+	})
 	defer func() {
 		if stopErr := bgRegistry.StopAll(runCtx); stopErr != nil {
 			retErr = errors.Join(retErr, stopErr)
@@ -633,6 +639,12 @@ func ExecuteWorkflow(
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+			envLayers := workflowFreshnessEnvParams{workflowEnv: workflowDefinition.Env, persistentEnv: persistentEnv, baseEnv: baseEnv}
+			rendered, renderErr := renderWorkflowFreshnessDeclarations(&step, envLayers, declared)
+			if renderErr != nil {
+				return renderErr
+			}
+			declared = rendered
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -787,9 +799,12 @@ func ExecuteWorkflow(
 		}
 
 		var commandResult *stepPkg.StepResult
+		// commandExpect holds the compiled `expect:` of a shell step. Each attempt checks it after
+		// the command exits 0; a mismatch is retried only when the step sets `retry:`.
+		var commandExpect *expect.Matcher
 		runCommandStep := func(run func(stdout, stderr io.Writer) error) error {
 			var runErr error
-			commandResult, runErr = stepPkg.ExecuteCommandResult(step.Name, run)
+			commandResult, runErr = stepPkg.ExecuteExpectedCommandResult(step.Name, commandExpect, run)
 			return stepPkg.WithStepOutput(runErr, commandResult)
 		}
 		// One option set for every extended-step call below so toolchain PATH and the
@@ -825,10 +840,16 @@ func ExecuteWorkflow(
 			handled := true
 			switch {
 			case step.BackgroundAsync:
-				// Start the container service detached (non-blocking): consecutive background
-				// steps come up concurrently. Readiness is enforced by the implicit gate before
-				// the next foreground step (and by `wait`/`wait-all`).
-				err = workflowPkg.StartBackground(runCtx, bgRegistry, bgRunner, &steps[stepIdx], stepEnv)
+				// Start the container service or shell process detached (non-blocking): consecutive
+				// background steps come up concurrently. Readiness is enforced by the implicit gate
+				// before the next foreground step (and by `wait`/`wait-all`).
+				var bgStep *schema.WorkflowStep
+				bgStep, err = workflowPkg.PrepareBackgroundStep(workflowDefinition, &step, command, workDir, func(raw string) (string, error) {
+					return stepVars().ResolveStepField(&step, "timeout", raw)
+				})
+				if err == nil {
+					err = workflowPkg.StartBackground(runCtx, bgRegistry, bgRunner, bgStep, stepEnv)
+				}
 			case commandType == schema.TaskTypeWait:
 				err = workflowPkg.WaitBackground(runCtx, bgRegistry, step.For)
 				if err == nil {
@@ -883,6 +904,15 @@ func ExecuteWorkflow(
 				// steps keep the existing masked shell-interpreter behavior.
 				stepPkg.RenderCommand(&step, workflowDefinition, command)
 				commandName := fmt.Sprintf("%s-step-%d", workflow, stepIdx)
+				// A bad `expect` fails the step before the command runs.
+				commandExpect, err = stepPkg.CompileCommandExpect(&step)
+				if err != nil {
+					break
+				}
+				if dryRun {
+					// A dry run does not run the command, so there is no output to check.
+					commandExpect = nil
+				}
 				switch {
 				case workflowPkg.StepContainerOverride(&step):
 					// One deadline bounds the whole step, retries and backoff included.
@@ -1161,7 +1191,7 @@ func ExecuteWorkflow(
 			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
 			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
 			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
+			if recErr := freshnessChecker.RecordSuccess(declared.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
 				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
 			}
 		}
