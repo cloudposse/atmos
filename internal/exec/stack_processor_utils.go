@@ -29,6 +29,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -280,20 +281,7 @@ func computeStackFileName(atmosConfig *schema.AtmosConfiguration, filePath strin
 	}
 
 	// Remove known stack/template suffixes (longest first to handle .yaml.tmpl correctly).
-	for _, suffix := range []string{
-		u.YamlTemplateExtension, // .yaml.tmpl
-		u.YmlTemplateExtension,  // .yml.tmpl
-		u.YamlFileExtension,     // .yaml
-		u.YmlFileExtension,      // .yml
-	} {
-		if strings.HasSuffix(rel, suffix) {
-			rel = strings.TrimSuffix(rel, suffix)
-
-			break
-		}
-	}
-
-	return rel
+	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension)
 }
 
 // buildLocalsResult builds an extractLocalsResult from raw config and resolved locals context.
@@ -635,7 +623,22 @@ func processYAMLConfigFilesWithOptions(
 ) ([]string, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
 	defer perf.Track(atmosConfig, "exec.processYAMLConfigFilesWithOptions")()
 
-	count := len(filePaths)
+	inputs, err := expandManifestInputs(filePaths, atmosConfig != nil && atmosConfig.TrackProvenance, ignoreMissingFiles, loadOptions)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if loadOptions != nil && loadOptions.selectedStack != "" {
+		inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
+			if input.document == nil || input.document.Name == "" {
+				return false
+			}
+			name, err := cfg.StaticStackManifestName(atmosConfig, input.path, input.document.Name)
+			relative := u.TrimBasePathFromPath(stacksBasePath+"/", input.path)
+			physical := trimStackSuffix(relative, manifest.HCLExtension)
+			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
+		})
+	}
+	count := len(inputs)
 	listResult := make([]string, count)
 	mapResult := make(map[string]any, count)
 	rawStackConfigs := make(map[string]map[string]any, count)
@@ -649,8 +652,10 @@ func processYAMLConfigFilesWithOptions(
 	// The results buffer holds every worker's result even if collection stops early.
 	defer wg.Wait()
 
-	for i, filePath := range filePaths {
-		go func(i int, p string) {
+	for i, input := range inputs {
+		go func(i int, input stackManifestInput) {
+			p := input.path
+			loadOptions := input.options(loadOptions)
 			defer wg.Done()
 
 			stackBasePath := stacksBasePath
@@ -658,13 +663,11 @@ func processYAMLConfigFilesWithOptions(
 				stackBasePath = filepath.Dir(p)
 			}
 
-			stackFileName := strings.TrimSuffix(
-				strings.TrimSuffix(
-					u.TrimBasePathFromPath(stackBasePath+"/", p),
-					u.DefaultStackConfigFileExtension,
-				),
-				".yml",
-			)
+			stackFileName := u.TrimBasePathFromPath(stackBasePath+"/", p)
+			stackFileName = trimStackSuffix(stackFileName, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
+			if input.multiple {
+				stackFileName += "#" + input.document.Name
+			}
 
 			// Each goroutine gets its own merge context to avoid data races.
 			// For single-file operations (like describe component), use the
@@ -767,7 +770,7 @@ func processYAMLConfigFilesWithOptions(
 				deferredContexts: deferredContexts,
 				err:              nil,
 			}
-		}(i, filePath)
+		}(i, input)
 	}
 
 	// Close results channel when all goroutines complete.
@@ -865,6 +868,8 @@ type StackSourceReader interface {
 // StackLoadOptions tunes how ProcessYAMLConfigFileWithOptions loads a manifest and its imports.
 // The zero value matches ProcessYAMLConfigFile with empty parent context.
 type StackLoadOptions struct {
+	selectedStack string
+	input         stackManifestInput
 	// Reader supplies the content of the manifest and of every manifest it imports, in place of the
 	// cached read from disk. Import resolution, such as glob expansion, still looks at the file system.
 	Reader StackSourceReader
@@ -888,6 +893,10 @@ func ProcessYAMLConfigFileWithOptions(
 ) (*schema.StackManifestProcessingResult, error) {
 	defer perf.Track(atmosConfig, "exec.ProcessYAMLConfigFileWithOptions")()
 
+	return processManifestWithOptions(atmosConfig, basePath, filePath, &options, "")
+}
+
+func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath, filePath string, options *StackLoadOptions, schemaPath string) (*schema.StackManifestProcessingResult, error) {
 	result, _, err := processYAMLConfigFileWithContextInternal(
 		atmosConfig,
 		basePath,
@@ -906,9 +915,9 @@ func ProcessYAMLConfigFileWithOptions(
 		map[string]any{},
 		map[string]any{},
 		map[string]any{},
-		"",
+		schemaPath,
 		nil,
-		&options,
+		options,
 	)
 	return result, err
 }
@@ -1267,16 +1276,7 @@ func processYAMLConfigFileWithContextInternal(
 	finalHelmfileOverrides := map[string]any{}
 
 	// Use uncached file reads when provenance tracking is enabled to ensure YAML position tracking works correctly.
-	var stackYamlConfig string
-	var err error
-	switch {
-	case loadOptions != nil && loadOptions.Reader != nil:
-		stackYamlConfig, err = readStackSource(loadOptions.Reader, filePath)
-	case atmosConfig != nil && atmosConfig.TrackProvenance:
-		stackYamlConfig, err = GetFileContentWithoutCache(filePath)
-	default:
-		stackYamlConfig, err = GetFileContent(filePath)
-	}
+	stackYamlConfig, hclPositions, err := manifestSource(filePath, atmosConfig.TrackProvenance, loadOptions)
 	// If the file does not exist (`err != nil`), and `ignoreMissingFiles = true`, don't return the error.
 	//
 	// `ignoreMissingFiles = true` is used when executing `atmos describe affected` command.
@@ -1287,7 +1287,7 @@ func processYAMLConfigFileWithContextInternal(
 	// Set it to `true` to ignore the imported manifest if it does not exist, and don't throw an error.
 	// This is useful when generating Atmos manifests using other tools, but the imported files are not present yet at the generation time.
 	if err != nil {
-		if !guard.IsPolicyError(err) && (ignoreMissingFiles || skipIfMissing) {
+		if !guard.IsPolicyError(err) && !errors.Is(err, errUtils.ErrInvalidStackManifest) && (ignoreMissingFiles || skipIfMissing) {
 			return emptyStackManifestProcessingResult(), nil, nil
 		} else {
 			return nil, nil, err
@@ -1397,6 +1397,10 @@ func processYAMLConfigFileWithContextInternal(
 		}
 	}
 
+	if hclPositions != nil {
+		positions = hclPositions
+	}
+
 	// A null mapping key (`null:` or `~:`) would panic JSON Schema validation and merging below.
 	if err := checkStackManifestNullKeys(stackConfigMap, relativeFilePath); err != nil {
 		return nil, nil, err
@@ -1483,7 +1487,9 @@ func processYAMLConfigFileWithContextInternal(
 				// failure, regardless of that unrelated global setting.
 				var manifestNode yaml.Node
 				var errorPositions u.PositionMap
-				if yaml.Unmarshal([]byte(stackManifestTemplatesProcessed), &manifestNode) == nil {
+				if hclPositions != nil {
+					errorPositions = hclPositions
+				} else if yaml.Unmarshal([]byte(stackManifestTemplatesProcessed), &manifestNode) == nil {
 					errorPositions = u.ExtractYAMLPositions(&manifestNode, true)
 				}
 				// GCC-style lines already carry the file path per violation, so
@@ -1655,7 +1661,7 @@ func processYAMLConfigFileWithContextInternal(
 			if importErr != nil {
 				return nil, nil, importErr
 			}
-			if err := configurationadapter.MergeImportUnitSources(relativeFilePath, importedUnitSources, configurationadapter.ImportUnitSources(fragment)); err != nil {
+			if err := configurationadapter.MergeImportUnitSources(fmt.Sprintf("%s, import %s", relativeFilePath, imp), importedUnitSources, configurationadapter.ImportUnitSources(fragment)); err != nil {
 				return nil, nil, err
 			}
 			unitFragments = append(unitFragments, fragment)
@@ -1705,37 +1711,7 @@ func processYAMLConfigFileWithContextInternal(
 			importMatches = remoteMatches
 		} else {
 			// Local import - handle extension resolution and glob matching.
-			impWithExt := imp
-			ext := filepath.Ext(imp)
-			if ext == "" {
-				extensions := []string{
-					u.YamlFileExtension,
-					u.YmlFileExtension,
-					u.YamlTemplateExtension,
-					u.YmlTemplateExtension,
-				}
-
-				found := false
-				for _, extension := range extensions {
-					testPath := filepath.Join(basePath, imp+extension)
-					if _, err := os.Stat(testPath); err == nil {
-						impWithExt = imp + extension
-						found = true
-						break
-					}
-				}
-
-				if !found {
-					// Default to .yaml if no file is found.
-					impWithExt = imp + u.DefaultStackConfigFileExtension
-				}
-			} else if ext == u.YamlFileExtension || ext == u.YmlFileExtension {
-				// Check if there's a template version of this file.
-				templatePath := impWithExt + u.TemplateExtension
-				if _, err := os.Stat(filepath.Join(basePath, templatePath)); err == nil {
-					impWithExt = templatePath
-				}
-			}
+			impWithExt := stackimports.WithImportExtension(basePath, imp)
 
 			impWithExtPath := filepath.Join(basePath, impWithExt)
 
@@ -1746,12 +1722,12 @@ func processYAMLConfigFileWithContextInternal(
 
 			// Find all import matches in the glob.
 			var err error
-			localMatches, err := u.GetGlobMatches(impWithExtPath)
+			localMatches, err := localStackImportMatches(impWithExtPath)
 			if err != nil || len(localMatches) == 0 {
 				// Retry (b/c we are using `doublestar` library and it sometimes has issues reading many files in a Docker container).
 				// TODO: review `doublestar` library.
 
-				localMatches, err = u.GetGlobMatches(impWithExtPath)
+				localMatches, err = localStackImportMatches(impWithExtPath)
 				if err != nil || len(localMatches) == 0 {
 					// The import was not found -> check if the import is a Go template; if not, return the error.
 					isGolangTemplate, err2 := IsGolangTemplate(atmosConfig, imp)

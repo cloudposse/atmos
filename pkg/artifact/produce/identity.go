@@ -86,7 +86,7 @@ func mergeLabels(producer, explicit map[string]string) map[string]string {
 	if len(producer) == 0 && len(explicit) == 0 {
 		return nil
 	}
-	merged := make(map[string]string, len(producer)+len(explicit))
+	merged := make(map[string]string, max(len(producer), len(explicit)))
 	for key, value := range producer {
 		merged[key] = value
 	}

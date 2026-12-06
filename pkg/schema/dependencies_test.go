@@ -388,7 +388,7 @@ func TestDependencies_Normalize_NameAlias(t *testing.T) {
 func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 	t.Run("Files sibling key mirrors into Components", func(t *testing.T) {
 		d := &Dependencies{
-			Files: []string{"configs/lambda.json", "configs/db.json"},
+			Files: []DependencyPath{{Path: "configs/lambda.json"}, {Path: "configs/db.json"}},
 		}
 		require.NoError(t, d.Normalize())
 
@@ -398,12 +398,12 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 		assert.Equal(t, "file", d.Components[1].Kind)
 		assert.Equal(t, "configs/db.json", d.Components[1].Path)
 		// Files slice is preserved.
-		assert.Equal(t, []string{"configs/lambda.json", "configs/db.json"}, d.Files)
+		assert.Equal(t, []DependencyPath{{Path: "configs/lambda.json"}, {Path: "configs/db.json"}}, d.Files)
 	})
 
 	t.Run("Folders sibling key mirrors into Components", func(t *testing.T) {
 		d := &Dependencies{
-			Folders: []string{"src/lambda/handler"},
+			Folders: []DependencyPath{{Path: "src/lambda/handler"}},
 		}
 		require.NoError(t, d.Normalize())
 
@@ -422,8 +422,8 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 		}
 		require.NoError(t, d.Normalize())
 
-		assert.Equal(t, []string{"configs/lambda.json"}, d.Files)
-		assert.Equal(t, []string{"src/handler"}, d.Folders)
+		assert.Equal(t, []DependencyPath{{Path: "configs/lambda.json"}}, d.Files)
+		assert.Equal(t, []DependencyPath{{Path: "src/handler"}}, d.Folders)
 		// Components slice retains all entries (no deletion of inline file/folder).
 		require.Len(t, d.Components, 3)
 	})
@@ -432,8 +432,8 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 		// v2 surface
 		v2 := &Dependencies{
 			Components: []ComponentDependency{{Name: "vpc"}},
-			Files:      []string{"configs/lambda.json"},
-			Folders:    []string{"src/handler"},
+			Files:      []DependencyPath{{Path: "configs/lambda.json"}},
+			Folders:    []DependencyPath{{Path: "src/handler"}},
 		}
 		require.NoError(t, v2.Normalize())
 
@@ -464,7 +464,7 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 
 	t.Run("dedupes paths declared via both sibling and inline", func(t *testing.T) {
 		d := &Dependencies{
-			Files: []string{"configs/shared.json"},
+			Files: []DependencyPath{{Path: "configs/shared.json"}},
 			Components: []ComponentDependency{
 				{Kind: "file", Path: "configs/shared.json"},
 			},
@@ -472,13 +472,13 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 		require.NoError(t, d.Normalize())
 
 		// Files should appear exactly once in the typed view.
-		assert.Equal(t, []string{"configs/shared.json"}, d.Files)
+		assert.Equal(t, []DependencyPath{{Path: "configs/shared.json"}}, d.Files)
 	})
 
 	t.Run("empty path strings are skipped during sibling mirroring", func(t *testing.T) {
 		d := &Dependencies{
-			Files:   []string{""},
-			Folders: []string{""},
+			Files:   []DependencyPath{{Path: ""}},
+			Folders: []DependencyPath{{Path: ""}},
 		}
 		require.NoError(t, d.Normalize())
 		assert.Empty(t, d.Components, "empty paths should not produce Components entries")
@@ -502,8 +502,8 @@ func TestDependencies_Normalize_FilesFoldersSiblings(t *testing.T) {
 	t.Run("is idempotent — calling twice produces the same result", func(t *testing.T) {
 		d := &Dependencies{
 			Components: []ComponentDependency{{Component: "vpc"}},
-			Files:      []string{"configs/lambda.json"},
-			Folders:    []string{"src/handler"},
+			Files:      []DependencyPath{{Path: "configs/lambda.json"}},
+			Folders:    []DependencyPath{{Path: "src/handler"}},
 		}
 		require.NoError(t, d.Normalize())
 		first := append([]ComponentDependency(nil), d.Components...)

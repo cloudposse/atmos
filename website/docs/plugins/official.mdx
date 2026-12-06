@@ -2,7 +2,7 @@
 title: Official Plugins
 sidebar_label: Official Plugins
 slug: /plugins/official
-description: Discover native Atmos plugin packages maintained by Cloud Posse, including secret-store authentication with auth-secrets.
+description: Discover native Atmos plugin packages maintained by Cloud Posse, including Stack Adapter for Terraform Stacks HCL and auth-secrets for secret-store authentication.
 ---
 
 import Intro from '@site/src/components/Intro'
@@ -68,3 +68,7 @@ identity when running an Atmos command that supports identities.
 See the [package README](https://github.com/cloudposse/atmos/tree/main/plugins/auth-secrets)
 for credential validation and lifecycle details, or the
 [official release guide](https://github.com/cloudposse/atmos/tree/main/plugins) for maintainer instructions.
+
+## Stack Adapter
+
+The experimental **`cloudposse/stack-adapter`** package exposes local Terraform Stacks HCL as Atmos Terraform components. Use `tfdeploy://` to import a deployment with its input values or `tfcomponent://` to reuse the components with values from an Atmos stack. You can also discover deployments by name. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks) for setup, state ownership, and a runnable example.

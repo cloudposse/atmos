@@ -77,6 +77,9 @@ type ComponentDependency struct {
 	// `dependencies.folders`.
 	Path string `yaml:"path,omitempty" json:"path,omitempty" mapstructure:"path"`
 
+	// LiteralPath preserves the exact spelling of a filesystem dependency during normalization.
+	LiteralPath bool `yaml:"-" json:"-" mapstructure:"-"`
+
 	// Legacy context fields from settings.depends_on format.
 
 	// These are only populated when reading from the deprecated settings.depends_on format.
@@ -127,12 +130,12 @@ type Dependencies struct {
 	Components []ComponentDependency `yaml:"components,omitempty" json:"components,omitempty" mapstructure:"components"`
 	// Files lists file paths whose changes mark the declaring component as
 	// affected by `atmos describe affected`. Each entry may be a plain string
-	// (the file path) or, in the future, an object with additional options.
-	Files []string `yaml:"files,omitempty" json:"files,omitempty" mapstructure:"files"`
+	// (a path pattern) or an object containing a literal path.
+	Files []DependencyPath `yaml:"files,omitempty" json:"files,omitempty" mapstructure:"files"`
 	// Folders lists folder paths whose changes mark the declaring component as
 	// affected by `atmos describe affected`. Each entry may be a plain string
-	// (the folder path) or, in the future, an object with additional options.
-	Folders []string `yaml:"folders,omitempty" json:"folders,omitempty" mapstructure:"folders"`
+	// (a path pattern) or an object containing a literal path.
+	Folders []DependencyPath `yaml:"folders,omitempty" json:"folders,omitempty" mapstructure:"folders"`
 	// Commands lists named custom commands that must complete before this command/workflow
 	// runs its own steps. Resolved and executed concurrently by pkg/taskgraph, sharing the
 	// same generic DAG scheduler used by `parallel`/`matrix` `needs:` and Terraform's
@@ -446,35 +449,35 @@ func unresolvedRequiredValue(value any, leftDelim string) bool {
 // idempotent and prevents duplicates when a path is declared in both the
 // inline `kind: file/folder` shape and the sibling `files`/`folders` keys.
 func (d *Dependencies) mirrorSiblingsIntoComponents() {
-	existingFiles := make(map[string]struct{})
-	existingFolders := make(map[string]struct{})
+	existingFiles := make(map[DependencyPath]struct{})
+	existingFolders := make(map[DependencyPath]struct{})
 	for i := range d.Components {
 		switch {
 		case d.Components[i].IsFileDependency():
-			existingFiles[d.Components[i].Path] = struct{}{}
+			existingFiles[DependencyPath{d.Components[i].Path, d.Components[i].LiteralPath}] = struct{}{}
 		case d.Components[i].IsFolderDependency():
-			existingFolders[d.Components[i].Path] = struct{}{}
+			existingFolders[DependencyPath{d.Components[i].Path, d.Components[i].LiteralPath}] = struct{}{}
 		}
 	}
 	for _, p := range d.Files {
-		if p == "" {
+		if p.Path == "" {
 			continue
 		}
 		if _, ok := existingFiles[p]; ok {
 			continue
 		}
 		existingFiles[p] = struct{}{}
-		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFile, Path: p})
+		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFile, Path: p.Path, LiteralPath: p.Literal})
 	}
 	for _, p := range d.Folders {
-		if p == "" {
+		if p.Path == "" {
 			continue
 		}
 		if _, ok := existingFolders[p]; ok {
 			continue
 		}
 		existingFolders[p] = struct{}{}
-		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFolder, Path: p})
+		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFolder, Path: p.Path, LiteralPath: p.Literal})
 	}
 }
 
@@ -486,24 +489,25 @@ func (d *Dependencies) backfillTypedSlicesFromInline() {
 	existingFolders := pathSet(d.Folders)
 	for i := range d.Components {
 		entry := &d.Components[i]
+		path := DependencyPath{entry.Path, entry.LiteralPath}
 		switch {
 		case entry.IsFileDependency():
-			if _, ok := existingFiles[entry.Path]; !ok {
-				d.Files = append(d.Files, entry.Path)
-				existingFiles[entry.Path] = struct{}{}
+			if _, ok := existingFiles[path]; !ok {
+				d.Files = append(d.Files, path)
+				existingFiles[path] = struct{}{}
 			}
 		case entry.IsFolderDependency():
-			if _, ok := existingFolders[entry.Path]; !ok {
-				d.Folders = append(d.Folders, entry.Path)
-				existingFolders[entry.Path] = struct{}{}
+			if _, ok := existingFolders[path]; !ok {
+				d.Folders = append(d.Folders, path)
+				existingFolders[path] = struct{}{}
 			}
 		}
 	}
 }
 
-// pathSet returns a set keyed by string for cheap dedup membership checks.
-func pathSet(paths []string) map[string]struct{} {
-	out := make(map[string]struct{}, len(paths))
+// pathSet returns a set keyed by path and matching mode for cheap dedup membership checks.
+func pathSet(paths []DependencyPath) map[DependencyPath]struct{} {
+	out := make(map[DependencyPath]struct{}, len(paths))
 	for _, p := range paths {
 		out[p] = struct{}{}
 	}

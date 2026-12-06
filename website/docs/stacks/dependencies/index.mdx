@@ -273,6 +273,8 @@ components:
 
 The `dependencies.files` and `dependencies.folders` sibling keys declare path-based dependencies. When `atmos describe affected` detects a change to one of these paths, the declaring component is marked as affected — even when no component code or stack configuration changed.
 
+A string entry accepts glob patterns. To watch a filename or directory containing literal glob characters, use an object such as `{literal: "shared/env[1].yaml"}`.
+
 Use this to wire components to external assets like Lambda source code, configuration files, or schema definitions that live outside the component directory.
 
 <File title="stacks/catalog/lambda.yaml">

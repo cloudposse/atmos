@@ -1,0 +1,128 @@
+package exec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	m "github.com/cloudposse/atmos/pkg/merge"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+func TestTypedStackVariableBindings(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	config.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{"adapter": {Enabled: true}}
+	binding := map[string]any{"name": "flag", "type": `"bool"`}
+	result := &ComponentProcessorResult{ComponentSettings: map[string]any{"configuration": map[string]any{
+		"provider": "adapter", "stack_variable_inputs": map[string]any{"enabled": binding},
+	}}}
+	opts := &ComponentProcessorOptions{ComponentType: "terraform", GlobalVars: map[string]any{"flag": "invalid"}}
+	_, err := providerInputVars(config, opts, result)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	result.ComponentVars = map[string]any{"enabled": true}
+	inputs, err := providerInputVars(config, opts, result)
+	require.NoError(t, err)
+	require.NotContains(t, inputs.values, "enabled")
+
+	result.ComponentVars = nil
+	value := (yamlsource.Source{Tag: "!env", Argument: "ATMOS_BINDING_TEST"}).Encode()
+	opts.GlobalVars["flag"] = value
+	inputs, err = providerInputVars(config, opts, result)
+	require.NoError(t, err)
+	require.Equal(t, value, inputs.values["enabled"])
+	info := &schema.ConfigAndStacksInfo{ComponentSection: map[string]any{"vars": inputs.values}, DeferredMergeContexts: ComponentDeferredContexts{"vars": &m.DeferredMergeContext{FieldConversions: inputs.conversions}}}
+	_, finish := prepareConfigurationValues(config, info, nil, nil)
+	require.NoError(t, finish())
+	require.Equal(t, value, inputs.values["enabled"])
+	t.Setenv("ATMOS_BINDING_TEST", "false")
+	info.ComponentSection, err = ProcessCustomYamlTags(config, info.ComponentSection, "prod", nil, info)
+	require.NoError(t, err)
+	require.Equal(t, "false", info.ComponentSection["vars"].(map[string]any)["enabled"])
+	require.NoError(t, finish())
+	require.Equal(t, false, info.ComponentSection["vars"].(map[string]any)["enabled"])
+}
+
+func TestBoundObjectDefaults(t *testing.T) {
+	constraint := `object({region=optional(string,"us-east-1")})`
+	for _, tc := range []struct {
+		input map[string]any
+		want  string
+	}{
+		{map[string]any{}, "us-east-1"},
+		{map[string]any{"region": nil}, "us-east-1"},
+		{map[string]any{"region": "us-west-2"}, "us-west-2"},
+	} {
+		got, err := convertBoundInput(tc.input, `["object",{"region":"string"},["region"]]`, constraint)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"region": tc.want}, got)
+	}
+}
+
+func TestSelectPhysicalHCLManifest(t *testing.T) {
+	root, err := filepath.Abs("testdata/native-hcl")
+	require.NoError(t, err)
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, StackConfigFilesAbsolutePaths: []string{filepath.Join(root, "environments.atmos.hcl")}}
+	for _, tc := range []struct {
+		filter string
+		want   []string
+	}{
+		{"environments", []string{"dev-stack", "staging-stack"}},
+		{"dev-stack", []string{"dev-stack"}},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			got, err := ExecuteDescribeStacksWithEvalSections(config, tc.filter, nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: true}, nil)
+			require.NoError(t, err)
+			require.Len(t, got, len(tc.want))
+			for _, name := range tc.want {
+				require.Contains(t, got, name)
+			}
+		})
+	}
+}
+
+func TestStackVariableTypeAfterEvaluation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
+	t.Setenv("ATMOS_BINDING_TEST", "false")
+	require.NoError(t, os.Mkdir("stacks", 0o700))
+	require.NoError(t, os.MkdirAll("components/terraform/app", 0o700))
+	require.NoError(t, os.WriteFile("atmos.yaml", []byte(`base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["**/*"]
+components:
+  terraform:
+    base_path: components/terraform
+`), 0o600))
+	require.NoError(t, os.WriteFile("stacks/prod.yaml", []byte(`name: prod
+vars:
+  flag: !env ATMOS_BINDING_TEST
+components:
+  terraform:
+    app:
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled:
+              name: flag
+              type: '"bool"'
+`), 0o600))
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	config.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{"adapter": {Enabled: true}}
+	ClearFindStacksMapCache()
+	t.Cleanup(ClearFindStacksMapCache)
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, false, info.ComponentVarsSection["enabled"])
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, false, app["vars"].(map[string]any)["enabled"])
+}

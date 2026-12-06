@@ -81,7 +81,7 @@ func keygenScopeSections(scope secretScope) ([]map[string]any, error) {
 
 func mergeKeygenProviders(atmosConfig *schema.AtmosConfiguration, definitions map[string]schema.SecretProviderConfig) {
 	// Copy the map so a scoped override cannot mutate the global configuration.
-	merged := make(map[string]schema.SecretProviderConfig, len(atmosConfig.Secrets.Providers)+len(definitions))
+	merged := make(map[string]schema.SecretProviderConfig, max(len(atmosConfig.Secrets.Providers), len(definitions)))
 	for name, definition := range atmosConfig.Secrets.Providers {
 		merged[name] = definition
 	}
