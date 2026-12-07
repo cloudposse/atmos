@@ -2,6 +2,7 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,7 +105,11 @@ func TestPlanfileCredentialAvailability(t *testing.T) {
 	})
 	t.Run("Atmos identity does not require ambient AWS credentials", func(t *testing.T) {
 		t.Setenv("AWS_PROFILE", "not-an-ambient-profile")
-		checker := planfileEnvironmentChecker{options: artifact.StoreOptions{Type: "aws/s3", Identity: "deployment"}}
+		config := &schema.AtmosConfiguration{}
+		config.Auth.Identities = map[string]schema.Identity{"deployment": {Kind: "aws/assume-role"}}
+		checker := planfileEnvironmentChecker{options: artifact.StoreOptions{
+			Type: "aws/s3", Identity: "deployment", AtmosConfig: config, Resolver: &capturingPlanfileResolver{},
+		}}
 		assert.True(t, checker.IsAvailable(t.Context()))
 	})
 }
@@ -127,7 +132,10 @@ func TestCreatePlanfileStore_PriorityIdentity(t *testing.T) {
 			}
 			t.Cleanup(func() { defaultResolverFactory = original })
 			config := &schema.AtmosConfiguration{}
-			config.Auth.Identities = map[string]schema.Identity{"aws-backend": {}}
+			config.Auth.Identities = map[string]schema.Identity{
+				"aws-backend": {Kind: "aws/permission-set"},
+				"azure-plan":  {Kind: "azure/subscription"},
+			}
 			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
 				Priority: []string{"s3", "local"},
 				Stores: map[string]schema.PlanfileStoreSpec{
@@ -152,4 +160,278 @@ func TestCreatePlanfileStore_PriorityIdentity(t *testing.T) {
 			assert.Equal(t, tc.identity, resolver.gotIdentity)
 		})
 	}
+}
+
+// TestCreatePlanfileStore_NonAWSComponentIdentity verifies that a component identity
+// which cannot produce AWS credentials does not make an S3 priority entry look
+// available. It would be selected and then fail on its first request, blocking the
+// local fallback.
+func TestCreatePlanfileStore_NonAWSComponentIdentity(t *testing.T) {
+	original := defaultResolverFactory
+	defaultResolverFactory = func(_ authtypes.AuthManager, _ *schema.ConfigAndStacksInfo) store.AuthContextResolver {
+		return &capturingPlanfileResolver{}
+	}
+	t.Cleanup(func() { defaultResolverFactory = original })
+
+	config := &schema.AtmosConfiguration{}
+	config.Auth.Identities = map[string]schema.Identity{
+		"aws-plan":   {Kind: "aws/assume-role"},
+		"azure-plan": {Kind: "azure/subscription"},
+	}
+	config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+		Priority: []string{"s3", "local"},
+		Stores: map[string]schema.PlanfileStoreSpec{
+			"s3":    {Type: "aws/s3", Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+			"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+		},
+	}
+
+	for _, tc := range []struct{ identity, want string }{
+		{identity: "azure-plan", want: "local/dir"},
+		// Negative path: an AWS component identity still selects S3.
+		{identity: "aws-plan", want: "aws/s3"},
+	} {
+		t.Run(tc.identity, func(t *testing.T) {
+			selected, err := createPlanfileStore(ExecuteOptions{
+				AtmosConfig: config,
+				Info:        &schema.ConfigAndStacksInfo{Identity: tc.identity, AuthManager: &planfileIdentityStubAuthManager{}},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, selected.Name())
+		})
+	}
+}
+
+func TestPlanfileCredentialAvailability_Identity(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	config.Auth.Identities = map[string]schema.Identity{
+		"aws-deploy": {Kind: "aws/permission-set"},
+		"azure-plan": {Kind: "azure/subscription"},
+	}
+	resolver := &capturingPlanfileResolver{}
+
+	// An attached identity is what the backend uses, so it alone decides availability.
+	for name, tc := range map[string]struct {
+		opts artifact.StoreOptions
+		want bool
+	}{
+		"AWS identity with a resolver": {artifact.StoreOptions{Type: "aws/s3", Identity: "aws-deploy", AtmosConfig: config, Resolver: resolver}, true},
+		"non-AWS identity":             {artifact.StoreOptions{Type: "aws/s3", Identity: "azure-plan", AtmosConfig: config, Resolver: resolver}, false},
+		"undefined identity":           {artifact.StoreOptions{Type: "aws/s3", Identity: "missing", AtmosConfig: config, Resolver: resolver}, false},
+		"no resolver":                  {artifact.StoreOptions{Type: "aws/s3", Identity: "aws-deploy", AtmosConfig: config}, false},
+		"no Atmos configuration":       {artifact.StoreOptions{Type: "aws/s3", Identity: "aws-deploy", Resolver: resolver}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checker := planfileEnvironmentChecker{options: tc.opts}
+			assert.Equal(t, tc.want, checker.IsAvailable(t.Context()))
+		})
+	}
+}
+
+// TestCreatePlanfileStore_UsesSharedSelection verifies the CI hooks select through
+// SelectPlanfileStore, the selection the `atmos terraform planfile` commands also
+// use, so both pick the same store (see TestSelectStore_MatchesCIHookSelection in
+// cmd/terraform/planfile).
+func TestCreatePlanfileStore_UsesSharedSelection(t *testing.T) {
+	for _, tc := range []struct {
+		event         string
+		requireUpload bool
+	}{
+		{event: "after.terraform.plan", requireUpload: true},
+		{event: "before.terraform.apply"},
+		{event: "before.terraform.deploy"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			// With a token but no Actions runtime API, uploads skip GitHub while reads use it.
+			for _, name := range []string{"ATMOS_CI_GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "ATMOS_PLANFILE_BUCKET"} {
+				t.Setenv(name, "")
+			}
+			t.Setenv("GITHUB_TOKEN", "fixture-token")
+			config := &schema.AtmosConfiguration{}
+			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+				Priority: []string{"github", "primary"},
+				Stores:   seededPlanfileStores(t),
+			}
+			config.Components.Terraform.Planfiles.Stores["github"] = schema.PlanfileStoreSpec{
+				Type: "github/artifacts", Options: map[string]any{"owner": "example", "repo": "repo"},
+			}
+
+			hook, err := createPlanfileStore(ExecuteOptions{AtmosConfig: config, Event: tc.event})
+			require.NoError(t, err)
+			shared, err := SelectPlanfileStore(config, WithPlanfileUpload(tc.requireUpload))
+			require.NoError(t, err)
+
+			assert.Equal(t, shared.Store.Name(), hook.Name())
+			want := "github/artifacts"
+			if tc.requireUpload {
+				want = "local/dir"
+			}
+			assert.Equal(t, want, hook.Name())
+		})
+	}
+}
+
+func TestSelectPlanfileStore_ExplicitStore(t *testing.T) {
+	t.Setenv("ATMOS_PLANFILE_BUCKET", "env-bucket")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	config := &schema.AtmosConfiguration{}
+	config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+		Default: "primary",
+		Stores:  seededPlanfileStores(t),
+	}
+
+	t.Run("configured name overrides default and environment", func(t *testing.T) {
+		selected, err := SelectPlanfileStore(config, WithPlanfileStoreName("secondary"))
+		require.NoError(t, err)
+		exists, err := selected.Store.Exists(context.Background(), "secondary")
+		require.NoError(t, err)
+		assert.True(t, exists, "the secondary store must be selected")
+	})
+
+	t.Run("store type is used directly", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		selected, err := SelectPlanfileStore(config, WithPlanfileStoreName("local/dir"))
+		require.NoError(t, err)
+		assert.Equal(t, "local/dir", selected.Options.Type)
+		assert.Empty(t, selected.Options.Options)
+	})
+
+	t.Run("selected options do not alias the configuration", func(t *testing.T) {
+		selected, err := SelectPlanfileStore(config)
+		require.NoError(t, err)
+		want := config.Components.Terraform.Planfiles.Stores["primary"].Options["path"]
+		selected.Options.Options["path"] = "changed"
+		assert.Equal(t, want, config.Components.Terraform.Planfiles.Stores["primary"].Options["path"])
+	})
+}
+
+// TestCreatePlanfileStore_StoreIdentityWithoutComponentAuth verifies that a store's
+// own identity is authenticated when the component run has no auth manager. The CI
+// hooks pass an auth manager factory; without it the S3 entry has no resolver, is
+// treated as unavailable, and the plan would go to the local fallback instead.
+func TestCreatePlanfileStore_StoreIdentityWithoutComponentAuth(t *testing.T) {
+	errFactory := errors.New("factory failed")
+
+	for _, tc := range []struct {
+		name          string
+		info          *schema.ConfigAndStacksInfo
+		storeIdentity string
+		noFactory     bool
+		factoryErr    error
+		wantStore     string
+		wantFactory   int
+		wantError     error
+	}{
+		{name: "no component info", storeIdentity: "aws-backend", wantStore: "aws/s3", wantFactory: 1},
+		{name: "component identity without auth manager", info: &schema.ConfigAndStacksInfo{Identity: "azure-plan"}, storeIdentity: "aws-backend", wantStore: "aws/s3", wantFactory: 1},
+		{name: "component auth manager is reused", info: &schema.ConfigAndStacksInfo{AuthManager: &planfileIdentityStubAuthManager{}}, storeIdentity: "aws-backend", wantStore: "aws/s3"},
+		{name: "no store identity", wantStore: "local/dir"},
+		{name: "no factory", storeIdentity: "aws-backend", noFactory: true, wantStore: "local/dir"},
+		{name: "factory error", storeIdentity: "aws-backend", factoryErr: errFactory, wantFactory: 1, wantError: errUtils.ErrFailedToInitializeAuthManager},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &capturingPlanfileResolver{}
+			original := defaultResolverFactory
+			defaultResolverFactory = func(_ authtypes.AuthManager, _ *schema.ConfigAndStacksInfo) store.AuthContextResolver {
+				return resolver
+			}
+			t.Cleanup(func() { defaultResolverFactory = original })
+
+			config := &schema.AtmosConfiguration{}
+			config.Auth.Identities = map[string]schema.Identity{
+				"aws-backend": {Kind: "aws/permission-set"},
+				"azure-plan":  {Kind: "azure/subscription"},
+			}
+			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+				Priority: []string{"s3", "local"},
+				Stores: map[string]schema.PlanfileStoreSpec{
+					"s3":    {Type: "aws/s3", Identity: tc.storeIdentity, Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+					"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+				},
+			}
+
+			factoryCalls := 0
+			opts := ExecuteOptions{Event: "after.terraform.plan", AtmosConfig: config, Info: tc.info}
+			if !tc.noFactory {
+				opts.PlanfileAuthManagerFactory = func(*schema.AtmosConfiguration) (authtypes.AuthManager, error) {
+					factoryCalls++
+					if tc.factoryErr != nil {
+						return nil, tc.factoryErr
+					}
+					return &planfileIdentityStubAuthManager{}, nil
+				}
+			}
+
+			selected, err := createPlanfileStore(opts)
+			assert.Equal(t, tc.wantFactory, factoryCalls)
+			if tc.wantError != nil {
+				require.ErrorIs(t, err, tc.wantError)
+				require.ErrorIs(t, err, errFactory)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStore, selected.Name())
+			if tc.info != nil && tc.wantFactory > 0 {
+				assert.Nil(t, tc.info.AuthManager, "the caller's info must not be changed")
+			}
+			if tc.wantStore == "aws/s3" {
+				// The resolver stops before a network request and records the store identity.
+				_, err = selected.Exists(t.Context(), "plan")
+				require.Error(t, err)
+				assert.Equal(t, tc.storeIdentity, resolver.gotIdentity)
+			}
+		})
+	}
+}
+
+// TestCreatePlanfileStore_DisabledComponentIdentity verifies that a component run
+// with auth disabled (`--identity=false`) selects a `priority` S3 store from ambient
+// credentials, as the `atmos terraform planfile` commands do. Recording the disabled
+// value as the store identity made CI skip S3 and upload to the local fallback.
+func TestCreatePlanfileStore_DisabledComponentIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info *schema.ConfigAndStacksInfo
+	}{
+		{name: "disabled identity value", info: &schema.ConfigAndStacksInfo{Identity: identityDisabledValue}},
+		{name: "unresolved selection value", info: &schema.ConfigAndStacksInfo{Identity: identitySelectValue}},
+		{name: "auth disabled", info: &schema.ConfigAndStacksInfo{Identity: "aws-backend", AuthDisabled: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AWS_ACCESS_KEY_ID", "fixture-access-key")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret-key")
+			t.Setenv("AWS_PROFILE", "")
+			t.Setenv("AWS_DEFAULT_PROFILE", "")
+			t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+
+			config := &schema.AtmosConfiguration{}
+			config.Auth.Identities = map[string]schema.Identity{"aws-backend": {Kind: "aws/permission-set"}}
+			config.Components.Terraform.Planfiles = schema.PlanfilesConfig{
+				Priority: []string{"s3", "local"},
+				Stores: map[string]schema.PlanfileStoreSpec{
+					"s3":    {Type: "aws/s3", Options: map[string]any{"bucket": "plans", "region": "us-east-1"}},
+					"local": {Type: "local/dir", Options: map[string]any{"path": t.TempDir()}},
+				},
+			}
+
+			selected, err := SelectPlanfileStore(config, WithPlanfileStoreInfo(tc.info), WithPlanfileUpload(true))
+			require.NoError(t, err)
+			assert.Equal(t, "aws/s3", selected.Options.Type)
+			assert.Empty(t, selected.Options.Identity, "the store must use the default credential chain")
+
+			// The CLI, which has no component identity, selects the same store.
+			cli, err := SelectPlanfileStore(config, WithPlanfileUpload(true))
+			require.NoError(t, err)
+			assert.Equal(t, selected.Options.Type, cli.Options.Type)
+		})
+	}
+
+	t.Run("a store's own identity still applies", func(t *testing.T) {
+		assert.Empty(t, componentStoreIdentity(&schema.ConfigAndStacksInfo{Identity: identityDisabledValue}))
+		assert.Equal(t, "azure-plan", componentStoreIdentity(&schema.ConfigAndStacksInfo{Identity: "azure-plan"}))
+		opts := artifact.StoreOptions{}
+		attachStoreIdentity(&opts, &schema.ConfigAndStacksInfo{Identity: identityDisabledValue}, "aws-backend")
+		assert.Equal(t, "aws-backend", opts.Identity)
+	})
 }

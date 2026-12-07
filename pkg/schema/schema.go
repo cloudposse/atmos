@@ -197,6 +197,11 @@ type AtmosConfiguration struct {
 	// FIRST --config file's directory regardless of which file actually declared it). Transient,
 	// populated during LoadConfig, never serialized.
 	ProfilesBasePathConfigDir string `yaml:"-" json:"-" mapstructure:"-"`
+	// StandaloneFragmentsLoaded reports whether LoadConfig, having found no base config file,
+	// merged the working directory's atmos.d/.atmos.d fragments over its built-in defaults.
+	// Effective-file reporting reads this decision instead of re-deriving it from the final
+	// edition pin, which a loaded fragment may have changed. Transient, never serialized.
+	StandaloneFragmentsLoaded bool `yaml:"-" json:"-" mapstructure:"-"`
 	// ActiveProfiles lists the profiles LoadConfig applied (--profile, ATMOS_PROFILE, or
 	// profiles.default), exactly as typed, without duplicates, in activation order. Transient,
 	// populated during LoadConfig, never serialized.
@@ -2727,6 +2732,11 @@ type AtmosVendorSource struct {
 	Tags          []string           `yaml:"tags" json:"tags" mapstructure:"tags"`
 	Retry         *RetryConfig       `yaml:"retry,omitempty" json:"retry,omitempty" mapstructure:"retry"`
 	Constraints   *VendorConstraints `yaml:"constraints,omitempty" json:"constraints,omitempty" mapstructure:"constraints"`
+	// BasePath is the directory of the vendor manifest that declared this source. Atmos sets it
+	// while reading manifests so that a relative local `source` stays anchored to the file that
+	// declares it, even after sources from imported manifests are merged into one flat list.
+	// Not part of the user-facing schema — it is never read from or written to YAML/JSON.
+	BasePath string `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // VendorConstraints controls which upstream versions `atmos vendor update` may

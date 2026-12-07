@@ -348,11 +348,19 @@ func processCommandAliases(
 	return nil
 }
 
+// emptyCustomCommandError identifies a command that can neither run nor dispatch.
+type emptyCustomCommandError struct {
+	commandPath string
+}
+
+func (e emptyCustomCommandError) Error() string {
+	return fmt.Sprintf("The `%s` command has no steps or subcommands configured.", e.commandPath)
+}
+
 // preCustomCommand is run before a custom command is executed.
 func preCustomCommand(
 	cmd *cobra.Command,
 	args []string,
-	parentCommand *cobra.Command,
 	commandConfig *schema.Command,
 ) {
 	var sb strings.Builder
@@ -364,25 +372,14 @@ func preCustomCommand(
 		return
 	}
 
-	// checking for zero arguments in config
-	if len(commandConfig.Arguments) == 0 {
-		if len(commandConfig.Steps) > 0 {
-			// do nothing here; let the code proceed
-		} else if len(commandConfig.Commands) > 0 {
-			// show sub-commands
-			sb.WriteString("Available command(s):\n")
-			for i, c := range commandConfig.Commands {
-				sb.WriteString(
-					fmt.Sprintf("%d. %s %s %s\n", i+1, parentCommand.Use, commandConfig.Name, c.Name),
-				)
-			}
-			ui.Writeln(sb.String())
-			errUtils.Exit(1)
-		} else {
-			// truly invalid, nothing to do
-			er := errors.New(fmt.Sprintf("The `%s` command has no steps or subcommands configured.", cmd.CommandPath()))
-			errUtils.CheckErrorPrintAndExit(er, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+	if len(commandConfig.Arguments) == 0 && len(commandConfig.Steps) == 0 {
+		if len(commandConfig.Commands) > 0 {
+			showErrorExampleFromMarkdown(cmd, "")
+			return
 		}
+		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
+		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		return
 	}
 
 	// Check on many arguments required and have no default value
@@ -584,7 +581,7 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
-			preCustomCommand(cmd, args, parentCommand, commandConfig)
+			preCustomCommand(cmd, args, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
 			positionalArgs, trailingArgs := pkgFlags.SplitArgsAtDash(cmd, args)
