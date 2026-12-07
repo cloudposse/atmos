@@ -28,4 +28,6 @@ When using map syntax for `.tf` files, Atmos automatically handles:
   ```
   This generates `terraform { required_version = ">= 1.0.0" }`
 
-For blocks that need HCL expressions (like `value = var.app_name`), use string templates instead of map syntax.
+Inside a resource block, Atmos renders a nested map as an attribute assignment.
+Use a string template when Terraform requires a nested block such as
+`lifecycle { prevent_destroy = true }`, or an expression such as `value = var.app_name`.

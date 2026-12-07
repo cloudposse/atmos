@@ -19,7 +19,7 @@ steps:
 
 - `{{ .steps.<name>.value }}` — Primary value from step
 - `{{ .steps.<name>.values }}` — Array of values (multi-select)
-- `{{ .steps.<name>.metadata.<key> }}` — Metadata (exit_code, stdout, stderr)
+- `{{ .steps.<name>.metadata.<key> }}` — Step-specific metadata. Shell steps expose `exit_code`. Control steps expose `status` and `canceled`.
 - `{{ .steps.<name>.skipped }}` — Whether step was skipped
 - `{{ .steps.<name>.error }}` — Error message if failed
 - `{{ .env.<VAR> }}` — Environment variables

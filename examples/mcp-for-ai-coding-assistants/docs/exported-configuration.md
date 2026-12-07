@@ -18,18 +18,22 @@
       ],
       "env": {
         "AWS_REGION": "us-east-1",
-        "FASTMCP_LOG_LEVEL": "ERROR",
-        "PATH": "<toolchain path>:..."
+        "FASTMCP_LOG_LEVEL": "ERROR"
       }
     }
   }
 }
 ```
 
-Two things to notice:
+The `aws-pricing` server declares the `readonly` identity, so Atmos wraps its
+command with `atmos auth exec -i readonly --` to supply AWS credentials.
 
-1. Servers **with** `identity` (`aws-pricing` and the rest) get wrapped in
-    `atmos auth exec -i readonly --`. When the AI CLI starts the subprocess, Atmos Auth
-    resolves credentials and writes them into the subprocess environment.
-2. Every server's `env.PATH` includes the Atmos toolchain directory so `uvx` resolves
-    regardless of the user's system `PATH`.
+The export copies the server’s configured environment variables. This example
+leaves `PATH` to the client environment. To use the pinned `uvx` from a Bash
+shell, run these commands in the example directory and launch the client
+from that shell:
+
+```shell
+atmos toolchain install
+eval "$(atmos toolchain env --format bash)"
+```
