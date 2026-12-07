@@ -1,0 +1,56 @@
+package tmloader
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeProject(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLoadMixedProject(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"shared/defaults.hcl":      "globals { region = \"west\" }",
+		"live/import.tm":           "import { source = \"/shared/defaults.hcl\" }",
+		"live/stack.tm.hcl":        "stack { name = tm_upper(\"network\") }",
+		"live/terragrunt.hcl":      "invalid HCL for a different tool",
+		"archived/.tmskip":         "",
+		"archived/nested/stack.tm": "invalid configuration",
+	})
+	stacks, err := LoadStacks(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stacks) != 1 || stacks[0].Name != "NETWORK" || stacks[0].Dir.String() != "/live" {
+		t.Fatalf("unexpected stacks: %+v", stacks)
+	}
+	writeProject(t, root, map[string]string{"shared/defaults.hcl": "invalid import body"})
+	if _, err := LoadStacks(t.Context(), root); err == nil {
+		t.Fatal("accepted an invalid imported configuration")
+	}
+}
+
+func TestDuplicateIDsAcrossDirectories(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"a/stack.tm": "stack { id = \"Network\" }",
+		"b/stack.tm": "stack { id = \"network\" }",
+	})
+	_, err := LoadStacks(t.Context(), root)
+	if err == nil || !strings.Contains(err.Error(), "same ID") {
+		t.Fatalf("wanted duplicate ID error, got %v", err)
+	}
+}

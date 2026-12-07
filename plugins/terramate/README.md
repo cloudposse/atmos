@@ -1,6 +1,6 @@
 # Terramate
 
-The `cloudposse/terramate` plugin adds Terramate stacks to Atmos inventory. The native plugin loads the Atmos base directory as a Terramate project through Terramate's Go configuration package. Discovery works without a Terramate CLI installation.
+The `cloudposse/terramate` plugin adds Terramate stacks to Atmos inventory. The native plugin loads the Atmos base directory as a Terramate project with a Cloud Posse–maintained extraction of Terramate’s Go configuration parser. The [loader source and fork history](internal/tmloader/README.md) identify the upstream revision, license, and local changes. Discovery works without a Terramate CLI installation.
 
 To try a local build, run `atmos plugin build ./plugins/terramate` from the repository root and configure the package in your project's `atmos.yaml`.
 

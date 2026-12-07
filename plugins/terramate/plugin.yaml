@@ -4,7 +4,10 @@ metadata:
   name: cloudposse/terramate
   version: 0.1.0
   display_name: Terramate
-  description: Discover Terramate stacks using the native Terramate configuration loader
+  description: >-
+    Discover Terramate stacks using an MPL-2.0 loader derived from Terramate.
+    Its source is in plugins/terramate/internal/tmloader at the matching revision
+    of the Atmos repository linked below.
   author: Cloud Posse
   repository: https://github.com/cloudposse/atmos
 spec:

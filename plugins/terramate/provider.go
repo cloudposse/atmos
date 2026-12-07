@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/cloudposse/atmos/plugins/terramate/internal/tmloader"
 	"github.com/cloudposse/atmos/sdk/component"
 	pb "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
-	"github.com/terramate-io/terramate/config"
 	"github.com/zclconf/go-cty/cty"
 	"google.golang.org/grpc/codes"
 )
@@ -34,11 +34,7 @@ func (*provider) Discover(ctx context.Context, r *pb.DiscoverComponentsRequest) 
 		}
 		requested[dir] = false
 	}
-	root, err := config.LoadRoot(r.RootDirectory, false)
-	if err != nil {
-		return nil, fmt.Errorf("load Terramate project: %w", err)
-	}
-	stacks, err := config.LoadAllStacks(root, root.Tree())
+	stacks, err := tmloader.LoadStacks(ctx, r.RootDirectory)
 	if err != nil {
 		return nil, fmt.Errorf("load Terramate stacks: %w", err)
 	}
@@ -47,7 +43,7 @@ func (*provider) Discover(ctx context.Context, r *pb.DiscoverComponentsRequest) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		dir := path.Clean(stack.RelPath())
+		dir := path.Clean(strings.TrimPrefix(stack.Dir.String(), "/"))
 		if len(requested) > 0 {
 			if _, ok := requested[dir]; !ok {
 				continue
@@ -66,7 +62,7 @@ func (*provider) Discover(ctx context.Context, r *pb.DiscoverComponentsRequest) 
 				continue
 			}
 		}
-		unit, err := instance(stack.Stack, dir, r.GetInvocation().GetEnvironment()["ATMOS_TERRAFORM_BINARY"])
+		unit, err := instance(stack, dir, r.GetInvocation().GetEnvironment()["ATMOS_TERRAFORM_BINARY"])
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +91,7 @@ func matches(patterns []string, dir string, fallback bool) (bool, error) {
 	return fallback, nil
 }
 
-func instance(stack *config.Stack, dir, binary string) (*pb.DiscoveredComponent, error) {
+func instance(stack *tmloader.Stack, dir, binary string) (*pb.DiscoveredComponent, error) {
 	parent := strings.ReplaceAll(path.Dir(dir), "/", "-")
 	if parent == "." {
 		parent = "terramate"
