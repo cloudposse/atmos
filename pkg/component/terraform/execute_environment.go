@@ -362,6 +362,17 @@ func (e *Executor) setupTerraformAuth(atmosConfig *schema.AtmosConfiguration, in
 		return nil, err
 	}
 
+	// Auth explicitly disabled (--identity=false / ATMOS_IDENTITY=false): the command runs on
+	// the caller's ambient credentials, so skip component auth resolution. Resolving it would
+	// reject a component default identity that is absent from the global auth config, failing
+	// a run that never uses that identity.
+	if cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		log.Debug("Authentication disabled, skipping component auth config resolution",
+			"stack", info.Stack, "component", info.ComponentFromArg)
+		info.AuthManager = nil
+		return nil, nil
+	}
+
 	// Get merged auth config (global + component-specific if stack/component are set).
 	// getMergedAuthConfig logs on debug when falling back to global config after an error.
 	mergedAuthConfig, err := e.services.DefaultMergedAuthConfigGetter(atmosConfig, info)

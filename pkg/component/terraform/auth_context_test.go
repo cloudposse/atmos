@@ -161,6 +161,32 @@ func TestSetupTerraformAuthResolvesConfigurationFailures(t *testing.T) {
 	}
 }
 
+// TestSetupTerraformAuthDisabledSkipsComponentAuthResolution verifies --identity=false and
+// ATMOS_IDENTITY=false skip component auth resolution, so a component default identity that is
+// absent from the global auth config does not fail a run that authenticates as no identity.
+func TestSetupTerraformAuthDisabledSkipsComponentAuthResolution(t *testing.T) {
+	for _, disabled := range []string{cfg.IdentityFlagDisabledValue, "FALSE", "0", "no", "off"} {
+		t.Run(disabled, func(t *testing.T) {
+			info := &schema.ConfigAndStacksInfo{Identity: disabled, Stack: "dev", ComponentFromArg: "vpc"}
+			config := &schema.AtmosConfiguration{}
+			executor := &Executor{services: Services{
+				DefaultMergedAuthConfigGetter: func(*schema.AtmosConfiguration, *schema.ConfigAndStacksInfo) (*schema.AuthConfig, error) {
+					t.Fatal("component auth config must not be resolved when auth is disabled")
+					return nil, nil
+				},
+				DefaultAuthManagerCreator: func(string, *schema.AuthConfig, string, *schema.AtmosConfiguration, auth.ReExecContext) (auth.AuthManager, error) {
+					t.Fatal("auth manager must not be created when auth is disabled")
+					return nil, nil
+				},
+			}}
+			manager, err := executor.setupTerraformAuth(config, info)
+			require.NoError(t, err)
+			assert.Nil(t, manager)
+			assert.Nil(t, info.AuthManager)
+		})
+	}
+}
+
 // TestSetupTerraformAuthThreadsTargetStack verifies nested store authentication inherits the selected stack and identity.
 func TestSetupTerraformAuthThreadsTargetStack(t *testing.T) {
 	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
