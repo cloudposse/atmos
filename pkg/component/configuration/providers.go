@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -74,6 +75,20 @@ func selectProviders(ctx context.Context, config *schema.AtmosConfiguration) err
 		log.Debug("Could not determine the configuration providers of the plugin packages; keeping every section under components.terraform", "error", err)
 		return nil
 	}
+	kept, unclaimed := partitionSections(sections, unknown, unmarked, exported)
+	slices.Sort(unclaimed)
+	// Change the configuration only once it is accepted, so a rejected configuration keeps its sections.
+	if err := reportUnclaimedSections(config.Edition, unclaimed); err != nil {
+		return err
+	}
+	config.Components.Terraform.ConfigurationProviders = kept
+	return nil
+}
+
+// partitionSections returns the provider sections that select an exported provider and the sections
+// that no provider claims: provider sections whose provider is not exported, and unmarked sections not
+// named after an export. The input map is not modified.
+func partitionSections(sections map[string]schema.ComponentConfiguration, unknown, unmarked []string, exported map[string]bool) (map[string]schema.ComponentConfiguration, []string) {
 	kept := maps.Clone(sections)
 	var unclaimed []string
 	for _, section := range unknown {
@@ -86,15 +101,28 @@ func selectProviders(ctx context.Context, config *schema.AtmosConfiguration) err
 		delete(kept, section)
 		unclaimed = append(unclaimed, section)
 	}
-	config.Components.Terraform.ConfigurationProviders = kept
 	// An unmarked section is not enabled, but a section named after a provider is still the provider's.
 	for _, section := range unmarked {
-		if !exported[section] {
+		if !namedAfterExport(section, exported) {
 			unclaimed = append(unclaimed, section)
 		}
 	}
-	slices.Sort(unclaimed)
-	return reportUnclaimedSections(config.Edition, unclaimed)
+	return kept, unclaimed
+}
+
+// namedAfterExport reports whether an unmarked section is named after a configuration provider that an
+// enabled plugin package exports. Viper lowercases configuration keys, but export names keep their
+// spelling, so the names are compared without regard to case.
+func namedAfterExport(section string, exported map[string]bool) bool {
+	if exported[section] {
+		return true
+	}
+	for name := range exported {
+		if strings.EqualFold(name, section) {
+			return true
+		}
+	}
+	return false
 }
 
 // providerCandidates returns the sections that a built-in provider does not account for: provider

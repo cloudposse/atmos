@@ -148,6 +148,51 @@ func TestClaimedSectionsAreNeverReported(t *testing.T) {
 	}
 }
 
+// Viper lowercases configuration keys, so an unmarked section named after a mixed-case export is
+// recorded in lowercase and must still be the export's.
+func TestUnmarkedSectionMatchesMixedCaseExport(t *testing.T) {
+	for _, pin := range []string{"", legacyPin} {
+		t.Run(pin, func(t *testing.T) {
+			output := captureWarnings(t)
+			useCatalog(t, func(context.Context, *schema.AtmosConfiguration) (map[string]bool, bool, error) {
+				return map[string]bool{"Acme/HCL": true}, true, nil
+			})
+			config := pinnedConfig(pin, nil, "acme/hcl")
+			require.NoError(t, selectProviders(t.Context(), config))
+			require.Empty(t, output.String())
+		})
+	}
+}
+
+// Negative path: case-insensitive matching applies to section names, not to other spellings.
+func TestUnmarkedSectionDoesNotMatchADifferentExport(t *testing.T) {
+	captureWarnings(t)
+	useCatalog(t, func(context.Context, *schema.AtmosConfiguration) (map[string]bool, bool, error) {
+		return map[string]bool{"Acme/HCL": true}, true, nil
+	})
+	err := selectProviders(t.Context(), pinnedConfig("", nil, "acme/hcl2"))
+	require.ErrorIs(t, err, errUtils.ErrUnknownTerraformSection)
+	require.Contains(t, cockroach.FlattenDetails(err), "`components.terraform.acme/hcl2`")
+}
+
+// A rejected configuration keeps its sections, so a retry with the same configuration is rejected again
+// instead of starting the remaining providers.
+func TestRejectedConfigurationKeepsItsSections(t *testing.T) {
+	captureWarnings(t)
+	useCatalog(t, func(context.Context, *schema.AtmosConfiguration) (map[string]bool, bool, error) {
+		return map[string]bool{"custom-plugin": true}, true, nil
+	})
+	config := pinnedConfig("", map[string]schema.ComponentConfiguration{
+		"custom":        {Enabled: true, Provider: "custom-plugin"},
+		"team_defaults": {Enabled: true},
+	})
+	for range 2 {
+		require.ErrorIs(t, selectProviders(t.Context(), config), errUtils.ErrUnknownTerraformSection)
+		require.Contains(t, config.Components.Terraform.ConfigurationProviders, "team_defaults")
+		require.Contains(t, config.Components.Terraform.ConfigurationProviders, "custom")
+	}
+}
+
 // When the exports of an enabled package are unknown, nothing is reported: the package might claim
 // the section, and its provider reports the problem once installed.
 func TestUnknownExportsReportNothing(t *testing.T) {
