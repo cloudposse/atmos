@@ -5,12 +5,40 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCheckProjectSystemTFLint(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX executable")
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	cfg := &schema.AtmosConfiguration{BasePathAbsolute: root, Toolchain: schema.Toolchain{
+		Install: schema.ToolchainInstallNever, InstallPath: filepath.Join(root, "tools"),
+		Prefer: []string{"atmos"}, Aliases: map[string]string{"lint": "system:terraform-linters/tflint"},
+	}}
+	pin := filepath.Join(cfg.Toolchain.InstallPath, "bin", "terraform-linters", "tflint", "0.59.1", Command)
+	require.NoError(t, os.MkdirAll(filepath.Dir(pin), 0o700))
+	require.NoError(t, os.WriteFile(pin, []byte("#!/bin/sh\nexit 0\n"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".tool-versions"), []byte("lint 0.59.1\nother/project 3\n"), 0o600))
+	path, err := checkTFLintAvailableImpl(cfg)
+	require.NoError(t, err)
+	require.NotEmpty(t, path)
+	first, _, _ := strings.Cut(path, string(os.PathListSeparator))
+	actual, err := os.Stat(filepath.Join(first, Command))
+	require.NoError(t, err)
+	expected, err := os.Stat(pin)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(expected, actual))
+}
 
 func TestExecuteWithOnlyComponentDeclaredTFLint(t *testing.T) {
 	if runtime.GOOS == "windows" {

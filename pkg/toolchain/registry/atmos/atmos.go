@@ -144,9 +144,35 @@ func parseToolAsset(tool *registry.Tool, toolType string, config map[string]any)
 		return parseHTTPAsset(tool, config)
 	case "github_release":
 		return parseGitHubReleaseAsset(tool, config)
+	case "system":
+		return parseSystemManagers(tool, config)
 	default:
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalidToolConfig, toolType)
 	}
+}
+
+// parseSystemManagers preserves package IDs verbatim, including Nix flake
+// attributes and versioned Homebrew formula names.
+func parseSystemManagers(tool *registry.Tool, config map[string]any) error {
+	raw, ok := config["managers"].(map[string]any)
+	if !ok || len(raw) == 0 {
+		return fmt.Errorf("%w: type=system requires a nonempty managers map", ErrInvalidToolConfig)
+	}
+	tool.Managers = make(map[string]string, len(raw))
+	for manager, value := range raw {
+		switch manager {
+		case "apt", "apk", "brew", "nix", "atmos":
+		default:
+			return fmt.Errorf("%w: unknown package manager %q", ErrInvalidToolConfig, manager)
+		}
+		name, ok := value.(string)
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			return fmt.Errorf("%w: expected a package name for manager %q", ErrInvalidToolConfig, manager)
+		}
+		tool.Managers[manager] = name
+	}
+	tool.NoAsset = true
+	return nil
 }
 
 // parseHTTPAsset parses the URL field for HTTP type tools.
@@ -348,9 +374,9 @@ func (ar *AtmosRegistry) GetToolWithVersion(owner, repo, version string) (*regis
 	}
 
 	// Set version on the tool.
-	tool.Version = version
-
-	return tool, nil
+	copy := *tool
+	copy.Version = version
+	return &copy, nil
 }
 
 // GetLatestVersion is not supported for inline registries.
@@ -358,7 +384,7 @@ func (ar *AtmosRegistry) GetToolWithVersion(owner, repo, version string) (*regis
 func (ar *AtmosRegistry) GetLatestVersion(owner, repo string) (string, error) {
 	defer perf.Track(nil, "atmos.AtmosRegistry.GetLatestVersion")()
 
-	return "", fmt.Errorf("%w: inline registries do not support version queries", registry.ErrNoVersionsFound)
+	return "", fmt.Errorf("%w: inline registries do not support version queries", registry.ErrVersionQueryUnsupported)
 }
 
 // LoadLocalConfig is a no-op for inline registries.
@@ -373,23 +399,44 @@ func (ar *AtmosRegistry) LoadLocalConfig(configPath string) error {
 func (ar *AtmosRegistry) Search(ctx context.Context, query string, opts ...registry.SearchOption) ([]*registry.Tool, error) {
 	defer perf.Track(nil, "atmos.AtmosRegistry.Search")()
 
+	var config registry.SearchConfig
+	for _, opt := range opts {
+		opt(&config)
+	}
+	tools, err := ar.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var results []*registry.Tool
 	queryLower := strings.ToLower(query)
-
-	for _, tool := range ar.tools {
-		// Simple substring matching on repo name and owner.
-		if strings.Contains(strings.ToLower(tool.RepoName), queryLower) ||
-			strings.Contains(strings.ToLower(tool.RepoOwner), queryLower) {
+	for _, tool := range tools {
+		id := strings.ToLower(tool.RepoOwner + "/" + tool.RepoName)
+		if strings.Contains(id, queryLower) || matchesManagerPackage(tool, queryLower) {
 			results = append(results, tool)
 		}
 	}
-
+	results = results[min(max(config.Offset, 0), len(results)):]
+	if config.Limit > 0 && config.Limit < len(results) {
+		results = results[:config.Limit]
+	}
 	return results, nil
+}
+
+func matchesManagerPackage(tool *registry.Tool, queryLower string) bool {
+	for _, name := range tool.Managers {
+		if strings.Contains(strings.ToLower(name), queryLower) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListAll returns all tools defined in the inline registry.
 func (ar *AtmosRegistry) ListAll(ctx context.Context, opts ...registry.ListOption) ([]*registry.Tool, error) {
 	defer perf.Track(nil, "atmos.AtmosRegistry.ListAll")()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	config := &registry.ListConfig{}
 	for _, opt := range opts {
 		opt(config)

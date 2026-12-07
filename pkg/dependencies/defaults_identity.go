@@ -1,6 +1,7 @@
 package dependencies
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -16,12 +17,15 @@ import (
 // The registry-backed resolver is created lazily, only for bare names that the
 // offline rules cannot place.
 type toolIdentity struct {
-	aliases map[string]string
-	resolve func(tool string) (owner, repo string, err error)
-	find    func(owner, repo, version string, binaryName ...string) (string, error)
-	list    func(owner, repo string) ([]string, error)
-	locator *toolchain.Installer
-	config  *schema.AtmosConfiguration
+	localOnly        bool
+	installedSystems map[string]*toolchain.SystemSelection
+	localIDs         map[string]string
+	aliases          map[string]string
+	resolve          func(tool string) (owner, repo string, err error)
+	find             func(owner, repo, version string, binaryName ...string) (string, error)
+	list             func(owner, repo string) ([]string, error)
+	locator          *toolchain.Installer
+	config           *schema.AtmosConfiguration
 }
 
 // newToolIdentity combines configured aliases with injectable tool and installed-version lookups.
@@ -69,14 +73,35 @@ func (t *toolIdentity) offline(tool string) (string, bool) {
 
 // identity resolves a tool name to "owner/repo", trying the offline rules first
 // and the registry-backed resolver second.
-func (t *toolIdentity) identity(tool string) (string, error) {
-	if id, ok := t.offline(tool); ok {
+func (t *toolIdentity) identity(tool, version string, localOnly bool) (string, error) {
+	target, system, err := t.declarationIdentity(tool)
+	if err != nil {
+		return "", err
+	}
+	if _, _, ok := splitOwnerRepo(target); ok {
+		return target, nil
+	}
+	if system {
+		return target, nil
+	}
+	if localOnly && t.resolve == nil {
+		owner, repo, err := t.installer().ResolveInstalledIdentity(tool, version)
+		if err != nil {
+			return "", err
+		}
+		id := owner + "/" + repo
+		if t.localIDs == nil {
+			t.localIDs = make(map[string]string)
+		}
+		t.localIDs[tool] = id
 		return id, nil
 	}
+	var owner, repo string
 	if t.resolve == nil {
-		t.resolve = t.installer().GetResolver().Resolve
+		owner, repo, err = t.installer().ParseToolSpecWithVersion(tool, version)
+	} else {
+		owner, repo, err = t.resolve(tool)
 	}
-	owner, repo, err := t.resolve(tool)
 	if err != nil {
 		return "", err
 	}
@@ -87,6 +112,21 @@ func (t *toolIdentity) identity(tool string) (string, error) {
 // requested version, and whether there is one. A concrete version must be on
 // disk exactly. A constraint (for example `~>1.9.0`) resolves to the highest
 // installed version that satisfies it. Nothing is ever downloaded.
+func (t *toolIdentity) installedKey(key, id, version string) (string, bool) {
+	s, err := toolchain.ResolveInstalledSystem(context.Background(), t.config, key, version)
+	if err != nil {
+		return "", false
+	}
+	if s != nil {
+		if t.installedSystems == nil {
+			t.installedSystems = make(map[string]*toolchain.SystemSelection)
+		}
+		t.installedSystems[key] = s
+		return version, s.Ready
+	}
+	return t.installedVersion(id, version)
+}
+
 func (t *toolIdentity) installedVersion(identity, version string) (string, bool) {
 	owner, repo, ok := splitOwnerRepo(identity)
 	if !ok {
@@ -148,7 +188,10 @@ func (t *toolIdentity) groupSelected(group *defaultGroup, selected []string) boo
 //     or to k's own alias target (tofu -> opentofu/opentofu).
 //  3. k resolves to owner/repo and repo == c (hashicorp/terraform provides terraform).
 func (t *toolIdentity) keyMatchesExecutable(key, exe string) bool {
-	if key == exe {
+	if id, _, err := t.declarationIdentity(key); err == nil && filepath.Base(id) == exe {
+		return true
+	}
+	if strings.TrimPrefix(key, "system:") == exe {
 		return true
 	}
 	keyID, keyOK := t.offline(key)
@@ -174,4 +217,9 @@ func normalizeExecutable(executable string) string {
 		return strings.TrimSuffix(executable, filepath.Ext(executable))
 	}
 	return executable
+}
+
+func (t *toolIdentity) withInstalledSelections(cfg *envConfig) {
+	cfg.localIDs = t.localIDs
+	cfg.installedSystems = t.installedSystems
 }

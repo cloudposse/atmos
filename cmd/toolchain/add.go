@@ -20,7 +20,8 @@ var addCmd = &cobra.Command{
 	Use:   "add <tool[@version]>...",
 	Short: "Add tools to .tool-versions file",
 	Long: `Add one or more tools and versions to the .tool-versions file.
-If version is omitted, defaults to "latest".
+If version is omitted, system packages default to "present" and native tools to "latest".
+A system package accepts one pin. Use --default to replace it.
 
 By default, adding a version to a tool that's already configured appends it
 alongside the existing version(s) rather than replacing the default. Use
@@ -66,6 +67,11 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		// Default to "latest" if no version specified.
 		if version == "" {
 			version = "latest"
+			if recipe, err := toolchain.SystemRecipe(toolchain.GetAtmosConfig(), tool); err != nil {
+				return err
+			} else if recipe != nil {
+				version = "present"
+			}
 		}
 		if err := toolchain.AddToolVersion(tool, version, setAsDefault); err != nil {
 			// WithCause (not a second %w) extracts and re-attaches hints/details from err

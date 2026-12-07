@@ -1,6 +1,7 @@
 package dependencies
 
 import (
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -27,7 +28,8 @@ var constraintOperatorTokens = map[string]bool{
 
 // defaultGroup is the set of manifest keys that identify one tool.
 type defaultGroup struct {
-	identity string
+	identity  string
+	systemKey string
 	// keys are the manifest keys, sorted. The first is the representative key
 	// handed to the installer.
 	keys    []string
@@ -35,7 +37,12 @@ type defaultGroup struct {
 }
 
 // key returns the first sorted manifest key as the group's deterministic representative.
-func (g *defaultGroup) key() string { return g.keys[0] }
+func (g *defaultGroup) key() string {
+	if g.systemKey != "" {
+		return g.systemKey
+	}
+	return g.keys[0]
+}
 
 // sortedKeys returns the keys of m in sorted order for deterministic output.
 func sortedKeys(m map[string]string) []string {
@@ -72,32 +79,25 @@ func usableDefaults(manifest map[string]string) map[string]string {
 // groupDefaults collapses manifest entries that identify the same tool. Entries
 // whose tool cannot be resolved, or that an explicit dependency overrides, are
 // skipped. The same tool pinned to two different versions is an error.
-func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity) ([]defaultGroup, error) {
+func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity, req planRequest) ([]defaultGroup, error) {
 	byIdentity := make(map[string]int, len(usable))
 	var groups []defaultGroup
+	hostIDs := ids.hostIdentities(usable)
 	for _, tool := range sortedKeys(usable) {
-		id, err := ids.identity(tool)
-		if err != nil {
-			log.Debug("Skipping .tool-versions entry: tool cannot be resolved", logKeyTool, tool, "error", err)
-			continue
-		}
-		if overridden[id] {
-			log.Debug("Skipping .tool-versions entry: overridden by an explicit dependency", logKeyTool, tool)
+		id, system := ids.defaultIdentity(tool, usable[tool], req, hostIDs, overridden)
+		if id == "" {
 			continue
 		}
 		version := usable[tool]
 		idx, seen := byIdentity[id]
 		if !seen {
 			byIdentity[id] = len(groups)
-			groups = append(groups, defaultGroup{identity: id, keys: []string{tool}, version: version})
-			continue
+			groups = append(groups, defaultGroup{identity: id, version: version})
+			idx = len(groups) - 1
 		}
-		group := &groups[idx]
-		if group.version != version {
-			return nil, versionConflictError(id, group.keys[0], group.version, tool, version)
+		if err := groups[idx].add(tool, version, system); err != nil {
+			return nil, err
 		}
-		group.keys = append(group.keys, tool)
-		slices.Sort(group.keys)
 	}
 	return groups, nil
 }
@@ -111,4 +111,56 @@ func versionConflictError(identity, firstKey, firstVersion, secondKey, secondVer
 		WithContext(logKeyTool, identity).
 		WithContext("entries", firstKey+", "+secondKey).
 		Err()
+}
+
+func (ids *toolIdentity) hostIdentities(usable map[string]string) map[string]bool {
+	hostIDs := make(map[string]bool)
+	for tool := range usable {
+		id, system, err := ids.declarationIdentity(tool)
+		if system && err == nil {
+			hostIDs[id] = true
+		}
+	}
+	return hostIDs
+}
+
+func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hostIDs, overridden map[string]bool) (string, bool) {
+	raw, system, err := ids.declarationIdentity(tool)
+	if err != nil || overridden[raw] {
+		return "", false
+	}
+	selected := req.use == manifestSelected && slices.ContainsFunc(req.selected, func(exe string) bool { return ids.keyMatchesExecutable(tool, exe) })
+	localOnly := req.use != manifestInstallAll && !selected
+	id := raw
+	switch {
+	case hostIDs[raw]:
+	case hostIDs[path.Base(raw)]:
+		id = path.Base(raw)
+	default:
+		id, err = ids.identity(tool, version, localOnly)
+	}
+	if err != nil {
+		log.Debug("Skipping .tool-versions entry: tool cannot be resolved", logKeyTool, tool, "error", err)
+		return "", false
+	}
+	if overridden[id] {
+		log.Debug("Skipping .tool-versions entry: overridden by an explicit dependency", logKeyTool, tool)
+		return "", false
+	}
+	return id, system
+}
+
+func (g *defaultGroup) add(tool, version string, system bool) error {
+	if g.version != version {
+		compatible, err := compatibleVersion(g.version, version)
+		if err != nil {
+			return versionConflictError(g.identity, g.keys[0], g.version, tool, version)
+		}
+		g.version = compatible
+	}
+	if system && g.systemKey == "" {
+		g.systemKey = tool
+	}
+	g.keys = append(g.keys, tool)
+	return nil
 }

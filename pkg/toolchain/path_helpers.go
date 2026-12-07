@@ -1,6 +1,8 @@
 package toolchain
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,6 +104,8 @@ func appendUniqueDirs(pathEntries []string, seen map[string]struct{}, dirs []str
 func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLocator, relativeFlag bool) ([]string, []ToolPath, error) {
 	var pathEntries []string
 	var toolPaths []ToolPath
+	headerReady := false
+	var hostEntries []string
 	seen := make(map[string]struct{}) // Track seen paths to avoid duplicates.
 
 	for toolName, versions := range toolVersions.Tools {
@@ -111,8 +115,36 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 
 		version := versions[0] // Default version.
 
+		s, err := ResolveInstalledSystem(context.Background(), GetAtmosConfig(), toolName, version)
+		if errors.Is(err, errSystemUnavailable) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if s != nil && !s.Ready {
+			continue
+		}
+		if s != nil {
+			if s.Binary == "" {
+				headerReady = true
+				continue
+			}
+			dir, err := SystemBinaryDir(s.Binary)
+			if err != nil {
+				return nil, nil, err
+			}
+			hostEntries = appendUniqueDirs(hostEntries, seen, []string{dir})
+			toolPaths = append(toolPaths, ToolPath{Tool: toolName, Version: version, Path: dir})
+			continue
+		}
 		// Resolve tool name to owner/repo using ParseToolSpec for consistency.
-		owner, repo, err := locator.ParseToolSpec(toolName)
+		var owner, repo string
+		if inst, ok := locator.(*Installer); ok {
+			owner, repo, err = inst.ResolveInstalledIdentity(toolName, version)
+		} else {
+			owner, repo, err = locator.ParseToolSpec(toolName)
+		}
 		if err != nil {
 			// Skip tools that can't be resolved.
 			continue
@@ -120,6 +152,9 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 
 		// Find the actual binary path (handles path inconsistencies).
 		binaryPath, err := locator.FindBinaryPath(owner, repo, version)
+		if errors.Is(err, errUtils.ErrFrozenLockfile) {
+			return nil, nil, err
+		}
 		if err != nil {
 			// Tool not installed, skip it.
 			continue
@@ -140,7 +175,7 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 		toolPaths = append(toolPaths, ToolPath{Tool: toolName, Version: version, Path: dirPath})
 	}
 
-	if len(pathEntries) == 0 {
+	if len(pathEntries) == 0 && len(hostEntries) == 0 && !headerReady {
 		return nil, nil, errUtils.Build(ErrToolNotFound).
 			WithExplanation("no installed tools found from tool-versions file").
 			WithHint("Run 'atmos toolchain add <tool@version>' to add and install tools").
@@ -149,6 +184,8 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 
 	// Sort for consistent output.
 	sort.Strings(pathEntries)
+	sort.Strings(hostEntries)
+	pathEntries = append(hostEntries, pathEntries...)
 	sort.Slice(toolPaths, func(i, j int) bool {
 		return toolPaths[i].Tool < toolPaths[j].Tool
 	})

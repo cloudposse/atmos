@@ -14859,6 +14859,44 @@
     },
     "Toolchain": {
       "properties": {
+        "prefer": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "host",
+                      "brew",
+                      "apt",
+                      "apk",
+                      "nix",
+                      "atmos"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Prefer orders eligible installers for system requirements. The default is host, then atmos."
+        },
         "install_path": {
           "anyOf": [
             {
@@ -15137,7 +15175,7 @@
               "type": "null"
             }
           ],
-          "description": "aqua, atmos, url"
+          "description": "aqua, atmos, mise"
         },
         "source": {
           "anyOf": [

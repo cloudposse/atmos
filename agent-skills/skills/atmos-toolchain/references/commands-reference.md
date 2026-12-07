@@ -34,6 +34,17 @@ atmos toolchain install jq                     # Bootstrap a repo-wide default t
 
 ---
 
+## atmos toolchain packages
+
+Inspect a mixed manifest or install only its system requirements.
+
+```shell
+atmos toolchain packages status
+atmos toolchain packages install --dry-run
+atmos toolchain packages install --max-concurrency 2
+atmos toolchain info system:jq --output json
+```
+
 ## atmos toolchain update
 
 Update one or more tools to their newest available version. If no tools are given, every tool in
@@ -126,7 +137,7 @@ atmos toolchain get [tool]
 
 ## atmos toolchain list
 
-Show installed tools with version, size, and installation date.
+Show configured tools and their installed status. Filter with `--installed-only` or `--pending-only`. Host packages may have no executable, size or installation date.
 
 ```shell
 atmos toolchain list
@@ -275,6 +286,7 @@ atmos toolchain registry list [name]
 ```shell
 atmos toolchain registry list              # List all registries
 atmos toolchain registry list aqua         # List tools in aqua registry
+atmos toolchain registry list mise-public --limit 10
 ```
 
 ---

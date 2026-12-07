@@ -1,6 +1,8 @@
 package toolchain
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -12,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/data"
+	"github.com/cloudposse/atmos/pkg/github"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -20,6 +23,8 @@ import (
 // ToolVersionInfo is the --format=json output shape for a single resolved tool version
 // (i.e. `atmos toolchain get <tool> --format=json`, without --all).
 type ToolVersionInfo struct {
+	Backend   string `json:"backend,omitempty" yaml:"backend,omitempty"`
+	Source    string `json:"source,omitempty" yaml:"source,omitempty"`
 	Tool      string `json:"tool" yaml:"tool"`
 	Version   string `json:"version" yaml:"version"`
 	Installed bool   `json:"installed" yaml:"installed"`
@@ -34,6 +39,9 @@ type ToolVersionListEntry struct {
 
 // ToolVersionList is the --format=json output shape for `atmos toolchain get <tool> --all --format=json`.
 type ToolVersionList struct {
+	Backend        string                 `json:"backend,omitempty" yaml:"backend,omitempty"`
+	Enumeration    string                 `json:"enumeration,omitempty" yaml:"enumeration,omitempty"`
+	Source         string                 `json:"source,omitempty" yaml:"source,omitempty"`
 	Tool           string                 `json:"tool" yaml:"tool"`
 	DefaultVersion string                 `json:"default_version,omitempty" yaml:"default_version,omitempty"`
 	Versions       []ToolVersionListEntry `json:"versions" yaml:"versions"`
@@ -57,16 +65,28 @@ func ListToolVersions(showAll bool, limit int, toolName, format string) error {
 		return listConfiguredToolVersions(showAll, limit, format)
 	}
 
+	selection, err := inspectSystem(toolName, "")
+	if err != nil {
+		return err
+	}
+	if selection != nil {
+		list, err := selection.versionList(showAll, limit)
+		if err != nil {
+			return err
+		}
+		return printNamedVersionList(&list, showAll, format)
+	}
 	filePath := GetToolVersionsFilePath()
 	installer := NewInstaller()
 
-	owner, repo, err := installer.ParseToolSpec(toolName)
+	pin := getDefaultFromFile(filePath, toolName, toolName)
+	installer, owner, repo, err := installer.BindToolSpec(toolName, pin)
 	if err != nil {
 		return fmt.Errorf("invalid tool name: %w", err)
 	}
 	resolvedKey := owner + "/" + repo
 
-	versions, defaultVersion, err := getVersions(&versionOptions{showAll, limit, owner, repo, toolName, resolvedKey, filePath})
+	versions, defaultVersion, err := getVersions(installer, &versionOptions{showAll, limit, owner, repo, toolName, resolvedKey, filePath})
 	if err != nil {
 		return err
 	}
@@ -74,12 +94,16 @@ func ListToolVersions(showAll bool, limit int, toolName, format string) error {
 	versions = dedupeAndSort(versions)
 	installed := markInstalled(installer, owner, repo, versions)
 
+	source, backend := installer.BoundSource()
 	switch format {
 	case "plain":
 		return printVersionsPlain(defaultVersion)
 	case "json":
-		return printVersionsJSON(resolvedKey, showAll, versions, defaultVersion, installed)
+		return printVersionsJSON(ToolVersionInfo{Tool: resolvedKey, Source: source, Backend: backend, Version: defaultVersion, Installed: installed[defaultVersion]}, showAll, versions, installed)
 	default:
+		if backend != "" {
+			ui.Writef("Source %s %s\n", source, backend)
+		}
 		installedStyle, notInstalledStyle := selectStyles()
 		printVersionsTable(versions, defaultVersion, installed, &installedStyle, &notInstalledStyle)
 		return nil
@@ -96,13 +120,27 @@ type versionOptions struct {
 	FilePath    string
 }
 
-func getVersions(opts *versionOptions) ([]string, string, error) {
+func getVersions(installer *Installer, opts *versionOptions) ([]string, string, error) {
+	primaryKey, alternateKey := opts.ResolvedKey, opts.ToolName
+	_, backend := installer.BoundSource()
+	if backend != "" {
+		// A qualified declaration can select a different recipe than its canonical ID.
+		primaryKey, alternateKey = opts.ToolName, opts.ResolvedKey
+	}
 	if opts.ShowAll {
-		allVersions, err := fetchAllGitHubVersions(opts.Owner, opts.Repo, opts.Limit)
+		defaultVersion := getDefaultFromFile(opts.FilePath, primaryKey, alternateKey)
+		source, prefix := "", ""
+		if backend != "" {
+			recipe, err := installer.FindTool(opts.Owner, opts.Repo, defaultVersion)
+			if err != nil {
+				return nil, "", err
+			}
+			source, prefix = recipe.VersionSource, recipe.VersionPrefix
+		}
+		allVersions, err := nativeRecipeVersions(context.Background(), opts.Owner, opts.Repo, versionSource{source, prefix}, opts.Limit)
 		if err != nil {
 			return nil, "", fmt.Errorf("failed to fetch versions from GitHub: %w", err)
 		}
-		defaultVersion := getDefaultFromFile(opts.FilePath, opts.ResolvedKey, opts.ToolName)
 		return allVersions, defaultVersion, nil
 	}
 
@@ -111,9 +149,9 @@ func getVersions(opts *versionOptions) ([]string, string, error) {
 		return nil, "", fmt.Errorf("failed to load .tool-versions: %w", err)
 	}
 
-	fileVersions, exists := toolVersions.Tools[opts.ResolvedKey]
+	fileVersions, exists := toolVersions.Tools[primaryKey]
 	if !exists {
-		fileVersions, exists = toolVersions.Tools[opts.ToolName]
+		fileVersions, exists = toolVersions.Tools[alternateKey]
 		if !exists {
 			return nil, "", fmt.Errorf("%w: tool '%s' not found in %s", ErrToolNotFound, opts.ToolName, opts.FilePath)
 		}
@@ -122,6 +160,48 @@ func getVersions(opts *versionOptions) ([]string, string, error) {
 		return nil, "", fmt.Errorf("%w: no versions configured for tool '%s' in %s", ErrNoVersionsFound, opts.ToolName, opts.FilePath)
 	}
 	return fileVersions, fileVersions[0], nil
+}
+
+var errUnsupportedVersionSource = errors.New("version enumeration unavailable")
+
+type versionSource struct{ kind, prefix string }
+
+func nativeRecipeVersions(ctx context.Context, owner, repo string, source versionSource, limit int) ([]string, error) {
+	switch source.kind {
+	case "", "github_release":
+		return nativeReleaseVersions(owner, repo, source.prefix, limit)
+	case "github_tag":
+		tags, err := github.ListToolchainTags(ctx, owner, repo)
+		if err != nil {
+			return nil, err
+		}
+		versions := make([]string, 0, len(tags))
+		for _, tag := range tags {
+			version, ok := strings.CutPrefix(tag.GetName(), source.prefix)
+			if !ok || version == "" {
+				continue
+			}
+			versions = append(versions, version)
+			if limit > 0 && len(versions) == limit {
+				break
+			}
+		}
+		return versions, nil
+	default:
+		return nil, fmt.Errorf("%w for %s", errUnsupportedVersionSource, source.kind)
+	}
+}
+
+func nativeReleaseVersions(owner, repo, prefix string, limit int) ([]string, error) {
+	versions, err := fetchAllGitHubVersions(owner, repo, limit)
+	if err != nil {
+		return nil, err
+	}
+	versions = slices.Clone(versions)
+	for i, version := range versions {
+		versions[i] = strings.TrimPrefix(version, prefix)
+	}
+	return versions, nil
 }
 
 func getDefaultFromFile(filePath, resolvedKey, toolName string) string {
@@ -193,28 +273,24 @@ func printVersionsPlain(defaultVersion string) error {
 }
 
 // printVersionsJSON writes structured tool-version data to the data channel (stdout).
-func printVersionsJSON(resolvedKey string, showAll bool, versions []string, defaultVersion string, installed map[string]bool) error {
+func printVersionsJSON(info ToolVersionInfo, showAll bool, versions []string, installed map[string]bool) error {
 	if showAll {
 		entries := make([]ToolVersionListEntry, 0, len(versions))
 		for _, v := range versions {
 			entries = append(entries, ToolVersionListEntry{
 				Version:   v,
 				Installed: installed[v],
-				Default:   v == defaultVersion,
+				Default:   v == info.Version,
 			})
 		}
 		return data.WriteJSON(ToolVersionList{
-			Tool:           resolvedKey,
-			DefaultVersion: defaultVersion,
+			Source: info.Source, Backend: info.Backend, Tool: info.Tool,
+			DefaultVersion: info.Version,
 			Versions:       entries,
 		})
 	}
 
-	return data.WriteJSON(ToolVersionInfo{
-		Tool:      resolvedKey,
-		Version:   defaultVersion,
-		Installed: installed[defaultVersion],
-	})
+	return data.WriteJSON(info)
 }
 
 // sortVersionsSemver sorts versions in semantic version order.
@@ -271,4 +347,18 @@ func isSpecialVersion(version string) bool {
 	}
 
 	return false
+}
+
+func printNamedVersionList(list *ToolVersionList, showAll bool, format string) error {
+	switch format {
+	case "json":
+		if showAll {
+			return data.WriteJSON(list)
+		}
+		return data.WriteJSON(configuredDefaultVersions([]ToolVersionList{*list})[0])
+	case "plain":
+		return printVersionsPlain(list.DefaultVersion)
+	default:
+		return printConfiguredToolVersions([]ToolVersionList{*list}, showAll, format)
+	}
 }

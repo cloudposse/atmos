@@ -19,6 +19,18 @@ func ListTags(ctx context.Context, owner, repo string) ([]*github.RepositoryTag,
 	log.Debug("Fetching tags from GitHub API", logFieldOwner, owner, logFieldRepo, repo)
 
 	client, _ := newGitHubClient(ctx)
+	return listTags(ctx, client, owner, repo)
+}
+
+// ListToolchainTags lists tags on the configured toolchain GitHub host.
+func ListToolchainTags(ctx context.Context, owner, repo string) ([]*github.RepositoryTag, error) {
+	defer perf.Track(nil, "github.ListToolchainTags")()
+
+	client, _ := newToolchainGitHubClient(ctx)
+	return listTags(ctx, client, owner, repo)
+}
+
+func listTags(ctx context.Context, client *github.Client, owner, repo string) ([]*github.RepositoryTag, error) {
 	var allTags []*github.RepositoryTag
 	page := 1
 	for {

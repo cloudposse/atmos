@@ -78,6 +78,20 @@ dependencies are installed and injected into that execution context and can over
 defaults. Do not rely on `.tool-versions` alone when CI or a stack requires a specific Terraform,
 OpenTofu, scanner, or generator version.
 
+### System packages
+
+Use `system:jq 1.7.1` in the project manifest for a host package with an
+eligible Atmos binary fallback. An inline system recipe can map one alias to
+different distro packages (for example, apt `libssl-dev` and apk `openssl-dev`).
+Use `present` for headers or any installed version. System requirements accept
+one pin. Replace it with `atmos toolchain add --default system:jq@1.8.0`.
+
+Inspect the plan with `atmos toolchain packages status` or
+`atmos toolchain packages install --dry-run`. Changing the host package database
+requires explicit installation. For a component-specific requirement use the
+same selector or recipe alias under `dependencies.tools`. Use
+`atmos toolchain info system:jq --output json` to inspect the provider.
+
 ### Where to Declare a Tool
 
 | Need | Preferred declaration |

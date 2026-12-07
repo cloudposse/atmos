@@ -148,3 +148,26 @@ func TestInvalidToolchainInstallFailsCLIConfigLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestToolchainPreferenceAtConfigLoad(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		want  []string
+	}{
+		{"[nix, host, atmos]", []string{"nix", "host", "atmos"}},
+		{"[brew, apt, apk]", []string{"brew", "apt", "apk"}},
+		{"[mise]", nil},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			writeEditionTestConfig(t, "base_path: ./\ntoolchain:\n  prefer: "+tt.input+"\n")
+			cfg, err := InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+			if tt.want == nil {
+				require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+				require.ErrorContains(t, err, "toolchain.prefer")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.Toolchain.Prefer)
+		})
+	}
+}

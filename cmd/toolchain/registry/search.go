@@ -87,18 +87,11 @@ func validateSearchFormat(format string) error {
 
 // createSearchRegistry creates a registry based on the name.
 func createSearchRegistry(registryName string) (toolchainregistry.ToolRegistry, error) {
-	if registryName == "" {
-		// Use default aqua registry for MVP.
-		return toolchain.NewAquaRegistry(), nil
+	config := toolchain.GetAtmosConfig()
+	if registryName != "" {
+		return toolchainregistry.LoadNamedFromConfig(config, registryName)
 	}
-
-	switch registryName {
-	case "aqua-public", "aqua":
-		return toolchain.NewAquaRegistry(), nil
-	default:
-		return nil, fmt.Errorf("%w: '%s' (supported registries: 'aqua-public', 'aqua')",
-			toolchainregistry.ErrUnknownRegistry, registryName)
-	}
+	return toolchainregistry.LoadFromConfig(config)
 }
 
 // displaySearchTable displays search results in table format.
@@ -209,7 +202,38 @@ func performSearch(ctx context.Context, reg toolchainregistry.ToolRegistry, quer
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
+	if flags.installedOnly || flags.availableOnly {
+		installer := toolchain.NewInstaller()
+		filtered := results[:0]
+		for _, t := range results {
+			installed, err := searchResultInstalled(ctx, installer, t)
+			if err != nil {
+				return nil, err
+			}
+			if installed == flags.installedOnly {
+				filtered = append(filtered, t)
+			}
+		}
+		results = filtered
+	}
 	return results, nil
+}
+
+func searchResultInstalled(ctx context.Context, installer *toolchain.Installer, t *toolchainregistry.Tool) (bool, error) {
+	if t.Type == "system" {
+		s, err := toolchain.ResolveInstalledSystem(ctx, toolchain.GetAtmosConfig(), t.RepoOwner+"/"+t.RepoName, "")
+		return s != nil && s.Ready, err
+	}
+	versions, err := installer.ListInstalledVersions(t.RepoOwner, t.RepoName)
+	if err != nil {
+		return false, err
+	}
+	for _, version := range versions {
+		if _, err := installer.FindBinaryPath(t.RepoOwner, t.RepoName, version, t.BinaryName); err == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // outputSearchResults outputs search results in the specified format.
@@ -303,9 +327,12 @@ func buildSearchRows(tools []*toolchainregistry.Tool, toolVersions *toolchain.To
 // buildSingleSearchRow creates a searchRow for a single tool.
 func buildSingleSearchRow(tool *toolchainregistry.Tool, toolVersions *toolchain.ToolVersions, installer *toolchain.Installer) searchRow {
 	toolName := fmt.Sprintf("%s/%s", tool.RepoOwner, tool.RepoName)
+	if tool.Type == "mise" {
+		toolName = "mise:" + tool.Name
+	}
 	row := searchRow{
 		toolName: toolName,
-		toolType: tool.Type,
+		toolType: catalogType(tool),
 		registry: tool.Registry,
 	}
 
@@ -315,6 +342,13 @@ func buildSingleSearchRow(tool *toolchainregistry.Tool, toolVersions *toolchain.
 
 	row.status = getSearchStatusIndicator(row.isInstalled, row.isInConfig)
 	return row
+}
+
+func catalogType(tool *toolchainregistry.Tool) string {
+	if tool.Backend != "" {
+		return tool.Type + " (" + tool.Backend + ")"
+	}
+	return tool.Type
 }
 
 // checkSearchToolStatus checks if a tool is in config and installed.
@@ -368,8 +402,8 @@ func updateSearchColumnWidths(widths searchColumnWidths, tool *toolchainregistry
 	if len(toolName) > widths.toolName {
 		widths.toolName = len(toolName)
 	}
-	if len(tool.Type) > widths.toolType {
-		widths.toolType = len(tool.Type)
+	if size := len(catalogType(tool)); size > widths.toolType {
+		widths.toolType = size
 	}
 	if len(tool.Registry) > widths.registry {
 		widths.registry = len(tool.Registry)

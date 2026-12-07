@@ -56,6 +56,18 @@ Found 15 tools matching 'terraform':
   └───┴──────────────┴────────────┴───────────────┘
 ```
 
+### Search by shorthand or host package name
+
+```shell
+atmos toolchain registry search jq --registry mise-public
+atmos toolchain info mise:jq --output json
+atmos toolchain search libssl-dev
+```
+
+A named search shows that catalog's definition. For an inline system recipe,
+a manager's package name can find the project requirement even when the
+declared names differ.
+
 ### Limit Results
 
 ```shell

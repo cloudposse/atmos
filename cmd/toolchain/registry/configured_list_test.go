@@ -55,3 +55,36 @@ func (s *registryListStreams) Output() io.Writer    { return s.output }
 func (s *registryListStreams) Error() io.Writer     { return io.Discard }
 func (s *registryListStreams) RawOutput() io.Writer { return s.output }
 func (s *registryListStreams) RawError() io.Writer  { return io.Discard }
+
+func TestSearchConfiguredManagerPackageName(t *testing.T) {
+	old := toolchain.GetAtmosConfig()
+	t.Cleanup(func() { toolchain.SetAtmosConfig(old) })
+	toolchain.SetAtmosConfig(&schema.AtmosConfiguration{Toolchain: schema.Toolchain{
+		Registries: []schema.ToolchainRegistry{{
+			Name: "project", Type: "atmos", Tools: map[string]any{
+				"project/headers": map[string]any{
+					"type": "system", "managers": map[string]any{"apt": "libssl-dev"},
+				},
+			},
+		}},
+	}})
+	for _, name := range []string{"", "project"} {
+		reg, err := createSearchRegistry(name)
+		require.NoError(t, err)
+		matches, err := performSearch(context.Background(), reg, "libssl-dev", searchFlags{})
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		require.Equal(t, "headers", matches[0].RepoName)
+	}
+}
+
+func TestMiseDiscoveryTable(t *testing.T) {
+	tool := &toolchainregistry.Tool{Name: "demo", Type: "mise", Backend: "aqua:upstream/demo", Registry: "catalog", RepoOwner: "upstream", RepoName: "demo"}
+	rows, widths := buildSearchRows([]*toolchainregistry.Tool{tool}, nil, nil)
+	require.Equal(t, "mise:demo", rows[0].toolName)
+	require.Equal(t, "mise (aqua:upstream/demo)", rows[0].toolType)
+	require.GreaterOrEqual(t, widths.toolType, len(rows[0].toolType))
+	listed, w := buildToolRows([]*toolchainregistry.Tool{tool}, nil, nil)
+	require.Equal(t, rows[0].toolType, listed[0].toolType)
+	require.GreaterOrEqual(t, w.tType, len(listed[0].toolType))
+}

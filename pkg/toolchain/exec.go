@@ -1,12 +1,17 @@
 package toolchain
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -55,7 +60,7 @@ func RunExecCommandWithOptions(installer ToolRunner, args []string, dryRun bool)
 
 	toolSpec := args[0]
 	remainingArgs := args[1:]
-	tool, _, err := ParseToolVersionArg(toolSpec)
+	tool, version, err := ParseToolVersionArg(toolSpec)
 	if err != nil {
 		return err
 	}
@@ -63,12 +68,7 @@ func RunExecCommandWithOptions(installer ToolRunner, args []string, dryRun bool)
 		return fmt.Errorf("%w: missing tool name", ErrInvalidToolSpec)
 	}
 
-	_, _, err = installer.GetResolver().Resolve(tool)
-	if err != nil {
-		return fmt.Errorf("invalid tool name: %w", err)
-	}
-
-	binaryPath, err := ensureToolInstalled(installer, toolSpec)
+	binaryPath, dir, err := resolveExecPath(installer, toolSpec, tool, version)
 	if err != nil {
 		return err
 	}
@@ -81,19 +81,23 @@ func RunExecCommandWithOptions(installer ToolRunner, args []string, dryRun bool)
 	}
 
 	// Replace the current process with the tool binary.
-	return execFunc(binaryPath, execArgs, os.Environ())
+	return execFunc(binaryPath, execArgs, envpkg.UpdateEnvironmentPath(os.Environ(), dir))
 }
 
 // ensureToolInstalled checks if the binary exists, otherwise installs it.
 // The installer parameter is injected for better testability.
 func ensureToolInstalled(_ ToolRunner, tool string) (string, error) {
 	binaryPath, err := findBinaryPath(tool)
-	if err == nil && binaryPath != "" {
-		if _, statErr := os.Stat(binaryPath); !os.IsNotExist(statErr) {
-			return binaryPath, nil
-		}
+	if err == nil {
+		return binaryPath, nil
+	}
+	if !errors.Is(err, ErrToolNotFound) && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 
+	if config := GetAtmosConfig(); config != nil && config.Toolchain.EffectiveInstall() == schema.ToolchainInstallNever {
+		return "", fmt.Errorf("%w: %s is not installed", ErrToolNotFound, tool)
+	}
 	ui.Toastf("🔧", "Tool %s is not installed. Installing automatically...", tool)
 	// Installing an execution dependency must not change project declarations.
 	if installErr := RunAutomaticInstall(tool); installErr != nil {
@@ -102,4 +106,40 @@ func ensureToolInstalled(_ ToolRunner, tool string) (string, error) {
 	}
 
 	return findBinaryPath(tool)
+}
+
+func systemExecPath(cfg *schema.AtmosConfiguration, selection *SystemSelection, tool string) (string, string, error) {
+	path, err := EnsureSystemDependency(cfg, selection, true)
+	if err != nil {
+		return "", "", err
+	}
+	if path == "" {
+		return "", "", fmt.Errorf("%w: %s provides no executable; use toolchain packages status", ErrToolNotFound, tool)
+	}
+	dir, err := SystemBinaryDir(path)
+	return path, dir, err
+}
+
+func resolveExecPath(installer ToolRunner, toolSpec, tool, version string) (string, string, error) {
+	cfg := GetAtmosConfig()
+	var selection *SystemSelection
+	var err error
+	if cfg != nil && cfg.Toolchain.EffectiveInstall() == schema.ToolchainInstallNever {
+		selection, err = ResolveInstalledSystem(context.Background(), cfg, tool, version)
+	} else {
+		selection, err = ResolveSystem(context.Background(), cfg, tool, version, false)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if selection != nil {
+		return systemExecPath(cfg, selection, tool)
+	}
+	if _, real := installer.(*Installer); !real {
+		if _, _, err := installer.GetResolver().Resolve(tool); err != nil {
+			return "", "", fmt.Errorf("invalid tool name: %w", err)
+		}
+	}
+	path, err := ensureToolInstalled(installer, toolSpec)
+	return path, filepath.Dir(path), err
 }

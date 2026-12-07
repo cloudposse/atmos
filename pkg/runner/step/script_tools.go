@@ -30,7 +30,7 @@ func ScriptToolInstaller(config *schema.AtmosConfiguration) script.ToolInstaller
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		environment, err := dependencies.NewEnvironmentFromDeps(config, tools)
+		environment, err := dependencies.ForExplicitDependencies(config, tools)
 		if err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ type ConfiguredRegistryInfo struct {
 	Name     string `json:"name" yaml:"name"`
 	Type     string `json:"type" yaml:"type"`
 	Priority int    `json:"priority" yaml:"priority"`
+	Source   string `json:"source,omitempty" yaml:"source,omitempty"`
 }
 
 // ConfiguredRegistries lists the registries used by LoadFromConfig.
@@ -22,10 +23,10 @@ func ConfiguredRegistries(config *schema.AtmosConfiguration) []ConfiguredRegistr
 		result = append(result, ConfiguredRegistryInfo{Name: "atmos-builtin", Type: "atmos", Priority: BuiltinAtmosRegistryPriority})
 	}
 	if config == nil || len(config.Toolchain.Registries) == 0 {
-		return append(result, ConfiguredRegistryInfo{Name: "aqua-public", Type: "aqua", Priority: 10})
+		return append(result, ConfiguredRegistryInfo{Name: defaultMiseName, Type: "mise", Priority: 50, Source: defaultMiseSource}, ConfiguredRegistryInfo{Name: "aqua-public", Type: "aqua", Priority: 10})
 	}
 	for _, entry := range config.Toolchain.Registries {
-		result = append(result, ConfiguredRegistryInfo{Name: entry.Name, Type: entry.Type, Priority: entry.Priority})
+		result = append(result, ConfiguredRegistryInfo{Name: entry.Name, Type: entry.Type, Priority: entry.Priority, Source: entry.Source})
 	}
 	return result
 }
@@ -35,10 +36,13 @@ func ConfiguredRegistries(config *schema.AtmosConfiguration) []ConfiguredRegistr
 func LoadNamedFromConfig(config *schema.AtmosConfiguration, name string) (ToolRegistry, error) {
 	defer perf.Track(config, "registry.LoadNamedFromConfig")()
 	if entry := findConfiguredRegistry(config, name); entry != nil {
-		return createRegistry(entry)
+		return configuredRegistry(config, entry)
 	}
 
 	switch name {
+	case "mise", defaultMiseName:
+		source := defaultMiseConfig()
+		return configuredRegistry(config, &source)
 	case "aqua", "aqua-public":
 		if reg := DefaultRegistry(); reg != nil {
 			return reg, nil

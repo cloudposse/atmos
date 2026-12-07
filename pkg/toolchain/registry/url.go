@@ -2,11 +2,13 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/expr-lang/expr"
 	goversion "github.com/hashicorp/go-version"
@@ -28,6 +30,8 @@ const (
 // 1. Single index file (source ends with .yaml/.yml) - all packages in one file.
 // 2. Directory structure (source ends with / or no extension) - per-tool registry files.
 type URLRegistry struct {
+	loadOnce   sync.Once
+	indexErr   error
 	baseURL    string
 	ref        string // Git ref (tag, branch, commit) for pinning registry version.
 	client     httpClient.Client
@@ -40,6 +44,13 @@ type URLRegistry struct {
 // If ref is provided and the URL is a GitHub raw content URL, the ref will be
 // substituted into the URL path to fetch from that specific Git ref.
 func NewURLRegistry(baseURL string, ref string) *URLRegistry {
+	defer perf.Track(nil, "registry.NewURLRegistry")()
+	reg := newURLRegistry(baseURL, ref)
+	reg.ensureIndex()
+	return reg
+}
+
+func newURLRegistry(baseURL, ref string) *URLRegistry {
 	defer perf.Track(nil, "registry.NewURLRegistry")()
 
 	// Apply ref to GitHub raw URLs if provided.
@@ -57,16 +68,19 @@ func NewURLRegistry(baseURL string, ref string) *URLRegistry {
 		isIndexURL: isIndexFile,
 	}
 
-	// If it's an index file, fetch and cache all packages upfront.
-	if isIndexFile {
-		if err := reg.loadIndex(); err != nil {
-			// Log error but don't fail - will fall back to per-tool lookup.
-			// Note: We can't return error from constructor, so we just mark it as non-index.
-			reg.isIndexURL = false
-		}
-	}
-
 	return reg
+}
+
+func (ur *URLRegistry) ensureIndex() {
+	ur.loadOnce.Do(func() {
+		if !ur.isIndexURL {
+			return
+		}
+		ur.indexErr = ur.loadIndex()
+		if errors.Is(ur.indexErr, ErrToolNotFound) {
+			ur.isIndexURL = false
+		}
+	})
 }
 
 // applyGitHubRef transforms a GitHub URL to a raw content URL at a specific Git ref.
@@ -156,14 +170,41 @@ func parseOwnerRepoPath(urlPath string) (ownerRepoPath, bool) {
 	return ownerRepoPath{owner: parts[0], repo: parts[1], path: path}, true
 }
 
+// ResolveShortName discovers a binary or repository name in an Aqua index.
+func (ur *URLRegistry) ResolveShortName(name string) (string, string, error) {
+	defer perf.Track(nil, "registry.URLRegistry.ResolveShortName")()
+	ur.ensureIndex()
+	if ur.indexErr != nil {
+		return "", "", ur.indexErr
+	}
+	var found *Tool
+	for _, t := range ur.indexCache {
+		if t.Name != name && t.RepoName != name {
+			continue
+		}
+		if found != nil {
+			return "", "", fmt.Errorf("%w: ambiguous Aqua short name %q in %s", ErrInvalidToolSpec, name, ur.baseURL)
+		}
+		found = t
+	}
+	if found == nil {
+		return "", "", ErrToolNotFound
+	}
+	return found.RepoOwner, found.RepoName, nil
+}
+
 // GetTool fetches tool metadata from the custom URL.
 func (ur *URLRegistry) GetTool(owner, repo string) (*Tool, error) {
 	defer perf.Track(nil, "registry.URLRegistry.GetTool")()
 
+	ur.ensureIndex()
 	cacheKey := fmt.Sprintf("%s/%s", owner, repo)
 
 	// If using index file, check index cache first.
 	if ur.isIndexURL {
+		if ur.indexErr != nil {
+			return nil, ur.indexErr
+		}
 		if tool, ok := ur.indexCache[cacheKey]; ok {
 			return tool, nil
 		}
@@ -189,6 +230,9 @@ func (ur *URLRegistry) GetTool(owner, repo string) (*Tool, error) {
 			// Cache the result.
 			ur.cache[cacheKey] = tool
 			return tool, nil
+		}
+		if !errors.Is(err, ErrToolNotFound) {
+			return nil, err
 		}
 	}
 
@@ -229,7 +273,7 @@ func (ur *URLRegistry) GetLatestVersion(owner, repo string) (string, error) {
 	defer perf.Track(nil, "registry.URLRegistry.GetLatestVersion")()
 
 	return "", fmt.Errorf("%w: URL registries do not support version queries",
-		ErrNoVersionsFound)
+		ErrVersionQueryUnsupported)
 }
 
 // LoadLocalConfig is a no-op for URL registries.
@@ -253,6 +297,9 @@ func (ur *URLRegistry) fetchFromURL(url string) (*Tool, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: %s", ErrToolNotFound, url)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrHTTPRequest, resp.StatusCode, url)
 	}
@@ -264,7 +311,7 @@ func (ur *URLRegistry) fetchFromURL(url string) (*Tool, error) {
 
 	// Parse the registry file (Aqua format).
 	var registryFile struct {
-		Packages []AquaPackage `yaml:"packages"`
+		Packages []Tool `yaml:"packages"`
 	}
 
 	if err := yaml.Unmarshal(data, &registryFile); err != nil {
@@ -275,29 +322,20 @@ func (ur *URLRegistry) fetchFromURL(url string) (*Tool, error) {
 		return nil, fmt.Errorf("%w: no packages found in registry file", ErrNoPackagesInRegistry)
 	}
 
-	// Convert first package to Tool.
-	pkg := registryFile.Packages[0]
-	tool := &Tool{
-		Name:             pkg.RepoName,
-		Type:             pkg.Type,
-		RepoOwner:        pkg.RepoOwner,
-		RepoName:         pkg.RepoName,
-		URL:              pkg.URL,
-		Format:           pkg.Format,
-		VersionOverrides: pkg.VersionOverrides,
-	}
+	return normalizeURLTool(&registryFile.Packages[0]), nil
+}
 
-	// Handle github_release and http type - both use URL as Asset.
-	if pkg.Type == "github_release" || pkg.Type == "http" {
-		tool.Asset = pkg.URL
+func normalizeURLTool(tool *Tool) *Tool {
+	if tool.Name == "" {
+		tool.Name = tool.RepoName
 	}
-
-	if pkg.BinaryName != "" {
-		tool.Name = pkg.BinaryName
-		tool.BinaryName = pkg.BinaryName
+	if tool.BinaryName != "" {
+		tool.Name = tool.BinaryName
 	}
-
-	return tool, nil
+	if tool.Asset == "" {
+		tool.Asset = tool.URL
+	}
+	return tool
 }
 
 // loadIndex fetches and caches all packages from an index file.
@@ -316,6 +354,9 @@ func (ur *URLRegistry) loadIndex() error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("%w: %s", ErrToolNotFound, ur.baseURL)
+		}
 		return fmt.Errorf("%w: HTTP %d: %s", ErrHTTPRequest, resp.StatusCode, ur.baseURL)
 	}
 
@@ -326,7 +367,7 @@ func (ur *URLRegistry) loadIndex() error {
 
 	// Parse the index file (Aqua format with multiple packages).
 	var indexFile struct {
-		Packages []AquaPackage `yaml:"packages"`
+		Packages []Tool `yaml:"packages"`
 	}
 
 	if err := yaml.Unmarshal(data, &indexFile); err != nil {
@@ -342,32 +383,10 @@ func (ur *URLRegistry) loadIndex() error {
 }
 
 // cachePackages caches all packages from the index file.
-func (ur *URLRegistry) cachePackages(packages []AquaPackage) {
+func (ur *URLRegistry) cachePackages(packages []Tool) {
 	for i := range packages {
-		pkg := &packages[i]
-		tool := &Tool{
-			Name:             pkg.RepoName,
-			Type:             pkg.Type,
-			RepoOwner:        pkg.RepoOwner,
-			RepoName:         pkg.RepoName,
-			URL:              pkg.URL,
-			Format:           pkg.Format,
-			VersionOverrides: pkg.VersionOverrides,
-		}
-
-		// Handle github_release and http type - both use URL as Asset.
-		if pkg.Type == "github_release" || pkg.Type == "http" {
-			tool.Asset = pkg.URL
-		}
-
-		if pkg.BinaryName != "" {
-			tool.Name = pkg.BinaryName
-			tool.BinaryName = pkg.BinaryName
-		}
-
-		// Cache using owner/repo format.
-		cacheKey := fmt.Sprintf("%s/%s", pkg.RepoOwner, pkg.RepoName)
-		ur.indexCache[cacheKey] = tool
+		tool := normalizeURLTool(&packages[i])
+		ur.indexCache[tool.RepoOwner+"/"+tool.RepoName] = tool
 	}
 }
 

@@ -1,0 +1,35 @@
+---
+slug: toolchain-system-packages
+title: "Use local package managers with the Atmos toolchain"
+authors: [osterman]
+tags: [feature]
+---
+
+OpenSSL development headers have different package names on Debian and Alpine. Even for a tool with the same name everywhere, such as jq, each distribution may offer a different version. A project can now declare what it needs once and let Atmos check what each machine can supply.
+
+<!--truncate-->
+
+## The Problem
+
+A tool version file can pin a binary, but a build may also need headers from the operating system. Maintaining separate setup scripts makes it harder to tell whether a laptop and a CI runner satisfy the same requirements.
+
+## The Fix
+
+System requirements in `.tool-versions` support Homebrew, apt, apk and Nix. Atmos can reuse an installed package, batch missing packages into a manager transaction, or fall back to a verified native binary for a compatible pin. Projects can also discover Aqua-backed binaries using names from the mise registry.
+
+## How to Use It
+
+Declare a requirement, inspect the selection, and preview the exact install command before changing the host.
+
+```shell
+atmos toolchain add system:jq@1.7.1
+atmos toolchain packages status
+atmos toolchain packages install --dry-run
+atmos toolchain packages install
+```
+
+Use `present` for a requirement that accepts the installed version. For headers, map the same project name to `libssl-dev` on apt and `openssl-dev` on apk in a system recipe. [System package configuration](/cli/commands/toolchain/packages)
+
+## Get Involved
+
+Which packages do you currently install in a separate bootstrap script? Share your configuration in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

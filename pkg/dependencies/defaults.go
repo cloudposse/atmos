@@ -2,7 +2,6 @@ package dependencies
 
 import (
 	"fmt"
-	"maps"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -118,6 +117,7 @@ func newEnvironmentWithDefaults(
 		opt(cfg)
 	}
 	ids := newToolIdentity(atmosConfig, cfg)
+	ids.localOnly = req.installedOnly || policy == schema.ToolchainInstallNever
 	plan, err := planToolDefaults(manifest, explicit, planRequest{use: use, selected: req.selected}, ids)
 	if err != nil {
 		return nil, fmt.Errorf("failed to overlay tool defaults: %w", err)
@@ -127,33 +127,38 @@ func newEnvironmentWithDefaults(
 			return nil, err
 		}
 	}
-	return newEnvironmentWithPresent(atmosConfig, plan.install, plan.present, opts...)
+	return newEnvironmentWithPresent(atmosConfig, plan.install, plan.present, append(opts, ids.withInstalledSelections)...)
 }
 
 // planToolDefaults decides which manifest entries are installed, which are
 // PATH-only, and which are dropped. Neither input map is mutated, including when
 // the installer later resolves version ranges in the returned install map.
 func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids *toolIdentity) (*toolPlan, error) {
-	plan := &toolPlan{
-		install: make(map[string]string, len(explicit)),
-		present: map[string]string{},
+	install, err := ids.mergeScope(nil, explicit)
+	if err != nil {
+		return nil, err
 	}
-	maps.Copy(plan.install, explicit)
-
+	plan := &toolPlan{install: install, present: map[string]string{}}
 	usable := usableDefaults(manifest)
-	// An explicit key always overrides the manifest entry with the same key.
-	for tool := range explicit {
+	for tool := range install {
 		delete(usable, tool)
+		id, system, _ := ids.declarationIdentity(tool)
+		if system {
+			for key := range usable {
+				if ids.keyMatchesExecutable(key, id) {
+					delete(usable, key)
+				}
+			}
+		}
 	}
 	if len(usable) == 0 {
 		return plan, nil
 	}
-
-	overridden, err := explicitIdentities(explicit, ids)
+	overridden, err := explicitIdentities(install, ids)
 	if err != nil {
 		return nil, err
 	}
-	groups, err := groupDefaults(usable, overridden, ids)
+	groups, err := groupDefaults(usable, overridden, ids, req)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +169,7 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 			plan.install[group.key()] = group.version
 			continue
 		}
-		if version, ok := ids.installedVersion(group.identity, group.version); ok {
+		if version, ok := ids.installedKey(group.key(), group.identity, group.version); ok {
 			plan.present[group.key()] = version
 		}
 	}
@@ -177,11 +182,13 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 func explicitIdentities(explicit map[string]string, ids *toolIdentity) (map[string]bool, error) {
 	identities := make(map[string]bool, len(explicit))
 	for tool := range explicit {
-		id, err := ids.identity(tool)
+		id, err := ids.identity(tool, explicit[tool], ids.localOnly)
 		if err != nil {
 			return nil, fmt.Errorf("resolve dependency %q: %w", tool, err)
 		}
 		identities[id] = true
+		raw, _, _ := ids.declarationIdentity(tool)
+		identities[raw] = true
 	}
 	return identities, nil
 }

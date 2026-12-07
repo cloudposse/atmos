@@ -297,3 +297,28 @@ func TestResolveShortName_ErrorMessage(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "owner/repo"),
 		"ambiguity error should suggest the full owner/repo form, got %q", err.Error())
 }
+
+func TestMiseOfflineAquaIdentity(t *testing.T) {
+	t.Parallel()
+	srv := makeIndexServer(t, `packages:
+  - type: github_release
+    repo_owner: trusted
+    repo_name: fixture
+`)
+	ar := newTestAquaRegistry(t, srv.URL)
+	_, _, err := ar.ResolveCachedShortName("fixture")
+	require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
+	_, _, err = ar.ResolveShortName("fixture")
+	require.NoError(t, err)
+	srv.Close()
+	// A fresh resolver with the same cache has no in-memory index.
+	fresh := newTestAquaRegistry(t, srv.URL)
+	fresh.cacheStore = ar.cacheStore
+	for _, reg := range []*AquaRegistry{ar, fresh} {
+		o, r, err := reg.ResolveCachedShortName("fixture")
+		require.NoError(t, err)
+		require.Equal(t, "trusted/fixture", o+"/"+r)
+		_, _, err = reg.ResolveCachedShortName("other")
+		require.ErrorIs(t, err, registry.ErrToolNotFound)
+	}
+}

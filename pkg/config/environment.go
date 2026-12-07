@@ -235,6 +235,13 @@ func processTerraformModeEnvVars(atmosConfig *schema.AtmosConfiguration) error {
 	if err := normalizeConfiguredToolchainInstall(atmosConfig); err != nil {
 		return err
 	}
+	for _, manager := range atmosConfig.Toolchain.Prefer {
+		switch manager {
+		case "host", "brew", "apt", "apk", "nix", "atmos":
+		default:
+			return fmt.Errorf("%w: unknown toolchain.prefer manager %q (expected host, brew, apt, apk, nix, or atmos)", errUtils.ErrInvalidConfig, manager)
+		}
+	}
 
 	if err := setInitEnumEnvVar("ATMOS_COMPONENTS_TERRAFORM_INIT_RECONFIGURE", foundEnvVarMessage,
 		schema.TerraformInitReconfigure.IsValid, errUtils.ErrInvalidInitReconfigure, &atmosConfig.Components.Terraform.Init.Reconfigure); err != nil {

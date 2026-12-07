@@ -221,6 +221,14 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 			toolVersions = &ToolVersions{Tools: make(map[string][]string)}
 		}
 
+		recipe, err := SystemRecipe(GetAtmosConfig(), tool)
+		if err != nil {
+			return err
+		}
+		if recipe != nil {
+			return addSystemPin(filePath, toolVersions, tool, version, asDefault)
+		}
+
 		installer := NewInstaller()
 		resolver := installer.GetResolver()
 		if duplicateKey := findDuplicateKey(toolVersions, tool, version, resolver); duplicateKey != "" {
@@ -551,4 +559,19 @@ func RemoveToolFromVersions(filePath, tool, version string) error {
 		delete(toolVersions.Tools, tool)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+func addSystemPin(filePath string, toolVersions *ToolVersions, tool, version string, asDefault bool) error {
+	if err := validateSystemPin(version); err != nil {
+		return err
+	}
+	old := toolVersions.Tools[tool]
+	if len(old) == 1 && old[0] == version {
+		return nil
+	}
+	if len(old) > 0 && !asDefault {
+		return fmt.Errorf("%w: %s already requires %s; use add --default to replace it", ErrInvalidToolSpec, tool, strings.Join(old, " "))
+	}
+	toolVersions.Tools[tool] = []string{version}
+	return saveToolVersionsUnlocked(filePath, toolVersions)
 }

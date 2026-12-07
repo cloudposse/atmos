@@ -2,11 +2,14 @@ package toolchain
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -128,33 +131,89 @@ func tallyLockOutcomes(outcomes []lockOutcome) int {
 func resolveLockTargets(toolVersions *ToolVersions, toolNames []string) ([]toolInfo, error) {
 	installer := NewInstaller()
 
-	if len(toolNames) == 0 {
-		targets := buildToolList(installer, toolVersions)
-		sort.Slice(targets, func(i, j int) bool {
-			if targets[i].owner != targets[j].owner {
-				return targets[i].owner < targets[j].owner
-			}
-			if targets[i].repo != targets[j].repo {
-				return targets[i].repo < targets[j].repo
-			}
-			return targets[i].version < targets[j].version
-		})
-		return targets, nil
+	all := len(toolNames) == 0
+	if all {
+		toolNames = slices.Sorted(maps.Keys(toolVersions.Tools))
 	}
-
 	targets := make([]toolInfo, 0, len(toolNames))
 	for _, name := range toolNames {
-		resolvedKey, version, found := LookupToolVersion(name, toolVersions, installer.GetResolver())
-		if !found {
-			return nil, fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
+		key := name
+		versions := toolVersions.Tools[key]
+		if !all {
+			id, v, found := LookupToolVersion(name, toolVersions, installer.GetResolver())
+			if !found {
+				return nil, fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
+			}
+			key, versions = id, []string{v}
 		}
-		owner, repo, err := installer.ParseToolSpec(resolvedKey)
-		if err != nil {
-			return nil, fmt.Errorf("%w: failed to resolve tool '%s': %w", errUtils.ErrInvalidToolSpec, name, err)
+		for _, v := range versions {
+			target, err := lockTarget(installer, key, v, all)
+			if err != nil {
+				return nil, err
+			}
+			if target != nil && !slices.Contains(targets, *target) {
+				targets = append(targets, *target)
+			}
 		}
-		targets = append(targets, toolInfo{name: resolvedKey, version: version, owner: owner, repo: repo})
+	}
+	if all {
+		sort.Slice(targets, func(i, j int) bool {
+			a, b := targets[i], targets[j]
+			if a.owner != b.owner {
+				return a.owner < b.owner
+			}
+			if a.repo != b.repo {
+				return a.repo < b.repo
+			}
+			return a.version < b.version
+		})
 	}
 	return targets, nil
+}
+
+// System packages have no artifact lock. When permitted, lock their exact
+// native fallback so a frozen install can use it on another host.
+func lockTarget(inst *Installer, name, version string, all bool) (*toolInfo, error) {
+	cfg := GetAtmosConfig()
+	recipe, err := SystemRecipe(cfg, name)
+	if err != nil {
+		return nil, err
+	}
+	if recipe != nil {
+		selection, err := nativeLockSelection(cfg, name, version, recipe.Managers["atmos"])
+		if err != nil {
+			return nil, err
+		}
+		if selection.Manager == "" {
+			return unavailableLockTarget(name, version, all)
+		}
+		name, version = recipe.Managers["atmos"], selection.Pin
+	}
+	owner, repo, err := inst.ParseToolSpecWithVersion(name, version)
+	if err != nil {
+		if all && recipe == nil {
+			return nil, nil
+		} // Preserve aggregate lock's handling of unknown native names.
+		return nil, fmt.Errorf("%w: failed to resolve tool '%s': %w", errUtils.ErrInvalidToolSpec, name, err)
+	}
+	return &toolInfo{name: name, owner: owner, repo: repo, version: version}, nil
+}
+
+func nativeLockSelection(cfg *schema.AtmosConfiguration, name, version, target string) (*SystemSelection, error) {
+	selection := &SystemSelection{Name: name, Request: version}
+	if target == "" || (cfg != nil && len(cfg.Toolchain.Prefer) > 0 && !slices.Contains(cfg.Toolchain.Prefer, "atmos")) {
+		return selection, nil
+	}
+	return selection, selectNative(cfg, selection, target, false)
+}
+
+func unavailableLockTarget(name, version string, all bool) (*toolInfo, error) {
+	message := fmt.Sprintf("%s@%s has no lockable native fallback", name, version)
+	if all {
+		ui.Warning(message)
+		return nil, nil
+	}
+	return nil, fmt.Errorf("%w: %s", ErrInvalidToolSpec, message)
 }
 
 // lockOneTool resolves tool's version (handling "latest"), fetches its registry metadata,
@@ -171,6 +230,13 @@ func lockOneTool(tool toolInfo) lockOutcome {
 		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: failed to resolve version: %v", label, tool.version, err)}
 	}
 
+	if tool.name != "" {
+		bound, _, _, err := installer.BindToolSpec(tool.name, resolvedVersion)
+		if err != nil {
+			return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, resolvedVersion, err)}
+		}
+		installer = bound
+	}
 	registryTool, err := installer.FindTool(tool.owner, tool.repo, resolvedVersion)
 	if err != nil {
 		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, resolvedVersion, err)}

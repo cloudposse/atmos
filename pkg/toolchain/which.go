@@ -1,12 +1,14 @@
 package toolchain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const versionSplit = "@"
@@ -33,28 +35,51 @@ func findBinaryPath(toolNameFull string) (string, error) {
 		version = parts[1]
 	}
 
+	if selection, err := ResolveInstalledSystem(context.Background(), GetAtmosConfig(), toolName, version); err != nil || selection != nil {
+		if err != nil {
+			return "", err
+		}
+		if !selection.Ready {
+			return "", fmt.Errorf("%w: %s is not installed", ErrToolNotFound, toolName)
+		}
+		if selection.Binary == "" {
+			return "", fmt.Errorf("%w: %s provides no executable; use toolchain packages status", ErrToolNotFound, toolName)
+		}
+		return selection.Binary, nil
+	}
+
 	// Look up the tool using the resolver, so aliases (e.g. "helm") match
 	// entries stored under their canonical owner/repo key ("helm/helm") and
 	// vice versa. The write side already canonicalizes for dedup — this keeps
 	// the read side symmetric.
-	installer := NewInstaller()
-	resolvedKey := toolName
+	config := GetAtmosConfig()
+	installer := NewInstallerForConfig(config)
+	offline := config != nil && config.Toolchain.EffectiveInstall() == schema.ToolchainInstallNever
 	if version == "" {
 		toolVersions, err := LoadToolVersions(GetToolVersionsFilePath())
 		if err != nil {
 			return "", fmt.Errorf("failed to load .tool-versions file: %w", err)
 		}
-		key, defaultVersion, found := LookupToolVersion(toolName, toolVersions, installer.GetResolver())
+		resolver := installer.GetResolver()
+		if offline {
+			resolver = installedNameResolver{installer}
+		}
+		_, defaultVersion, found := LookupToolVersion(toolName, toolVersions, resolver)
 		if !found {
 			return "", fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, toolName)
 		}
 		// The first declared version is the default; explicit versions need no manifest.
-		resolvedKey, version = key, defaultVersion
+		version = defaultVersion
 	}
 
-	// Derive owner/repo from the resolved key, not the user input, so a raw
-	// alias lookup finds the correct install path.
-	owner, repo, err := installer.ParseToolSpec(resolvedKey)
+	// Bind the original selector after choosing the version so backend and registry preferences survive alias lookup.
+	var owner, repo string
+	var err error
+	if offline {
+		owner, repo, err = installer.ResolveInstalledIdentity(toolName, version)
+	} else {
+		installer, owner, repo, err = installer.BindToolSpec(toolName, version)
+	}
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve tool '%s': %w", toolName, err)
 	}
@@ -64,4 +89,12 @@ func findBinaryPath(toolNameFull string) (string, error) {
 		return "", fmt.Errorf("%w: tool '%s' is configured but not installed", err, toolName)
 	}
 	return binaryPath, err
+}
+
+type installedNameResolver struct{ installer *Installer }
+
+func (r installedNameResolver) Resolve(name string) (string, string, error) {
+	defer perf.Track(nil, "toolchain.installedNameResolver.Resolve")()
+
+	return r.installer.ResolveInstalledIdentity(name, "")
 }

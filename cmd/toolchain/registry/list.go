@@ -157,7 +157,11 @@ func listConfiguredRegistries(_ context.Context, opts *ListOptions) error {
 	var message strings.Builder
 	message.WriteString("**Available registries:**\n\n")
 	for _, reg := range registries {
-		fmt.Fprintf(&message, "  - %s (%s, priority: %d)\n", reg.Name, reg.Type, reg.Priority)
+		fmt.Fprintf(&message, "  - %s (%s, priority: %d)", reg.Name, reg.Type, reg.Priority)
+		if reg.Source != "" {
+			fmt.Fprintf(&message, " %s", reg.Source)
+		}
+		message.WriteString("\n")
 	}
 	ui.MarkdownMessage(message.String())
 	return nil
@@ -331,7 +335,7 @@ func buildSingleToolRow(tool *toolchainregistry.Tool, toolVersions *toolchain.To
 	row := toolRow{
 		owner:    tool.RepoOwner,
 		repo:     tool.RepoName,
-		toolType: tool.Type,
+		toolType: catalogType(tool),
 	}
 
 	if toolVersions != nil && toolVersions.Tools != nil {
@@ -396,8 +400,8 @@ func updateColumnWidths(widths columnWidths, tool *toolchainregistry.Tool) colum
 	if len(tool.RepoName) > widths.repo {
 		widths.repo = len(tool.RepoName)
 	}
-	if len(tool.Type) > widths.tType {
-		widths.tType = len(tool.Type)
+	if size := len(catalogType(tool)); size > widths.tType {
+		widths.tType = size
 	}
 	return widths
 }

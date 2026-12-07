@@ -140,23 +140,16 @@ func NewInstaller(atmosConfig *schema.AtmosConfiguration, opts ...InstallerOptio
 	// Use the same path logic as toolchain installation to ensure binary detection
 	// uses the same directory where tools are actually installed.
 	// Honor explicit InstallPath from passed config; otherwise use toolchain's default path.
-	toolsDir := toolchain.GetInstallPath()
-	if atmosConfig != nil && atmosConfig.Toolchain.InstallPath != "" {
-		toolsDir = atmosConfig.Toolchain.InstallPath
-		if atmosConfig.BasePathAbsolute != "" && !filepath.IsAbs(toolsDir) {
-			toolsDir = filepath.Join(atmosConfig.BasePathAbsolute, toolsDir)
-		}
+	tcInstaller := toolchain.NewInstallerForConfig(atmosConfig)
+	batchInstall := func(specs []string, reinstall bool) error {
+		return toolchain.RunAutomaticInstallBatchForConfig(atmosConfig, specs, reinstall)
 	}
-	binDir := filepath.Join(toolsDir, "bin")
-
-	// Create toolchain installer with correct binDir for binary path detection.
-	tcInstaller := toolchain.NewInstaller(toolchain.WithBinDir(binDir), toolchain.WithAtmosConfig(atmosConfig))
 
 	inst := &Installer{
 		atmosConfig:            atmosConfig,
 		resolver:               tcInstaller.GetResolver(),
-		installFunc:            func(spec string, _, _, _, _ bool) error { return toolchain.RunAutomaticInstall(spec) },
-		batchInstallFunc:       toolchain.RunAutomaticInstallBatch,
+		installFunc:            func(spec string, _, _, _, _ bool) error { return batchInstall([]string{spec}, false) },
+		batchInstallFunc:       batchInstall,
 		fileExistsFunc:         fileExists,
 		binaryPathFinder:       tcInstaller, // Uses FindBinaryPath() for proper binary detection.
 		versionLister:          aqua.NewAquaRegistry(),
@@ -258,7 +251,7 @@ func (i *Installer) findInstalledMatch(tool, constraintStr string) (string, bool
 		return "", false
 	}
 
-	owner, repo, err := i.resolver.Resolve(tool)
+	owner, repo, err := resolveToolVersion(i.resolver, tool, constraintStr)
 	if err != nil {
 		return "", false
 	}
@@ -297,7 +290,7 @@ func (i *Installer) resolveOneConstraint(tool, version string) (string, error) {
 	}
 
 	// Resolve tool name to owner/repo for the version listing API.
-	owner, repo, err := i.resolver.Resolve(tool)
+	owner, repo, err := resolveToolVersion(i.resolver, tool, version)
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrDependencyResolution).
 			WithCause(err).
@@ -442,7 +435,7 @@ func (i *Installer) isToolInstalled(tool string, version string) bool {
 	defer perf.Track(i.atmosConfig, "dependencies.Installer.isToolInstalled")()
 
 	// Resolve tool to owner/repo using the shared resolver.
-	owner, repo, err := i.resolver.Resolve(tool)
+	owner, repo, err := resolveToolVersion(i.resolver, tool, version)
 	if err != nil {
 		return false
 	}
@@ -471,7 +464,7 @@ func (i *Installer) ResolveExecutablePath(deps map[string]string, executable str
 
 	// Try to find the executable in toolchain-installed dependencies.
 	for tool, version := range deps {
-		owner, repo, err := i.resolver.Resolve(tool)
+		owner, repo, err := resolveToolVersion(i.resolver, tool, version)
 		if err != nil {
 			continue
 		}
@@ -583,18 +576,8 @@ func BuildToolchainPATH(atmosConfig *schema.AtmosConfiguration, dependencies map
 	// Use the same path logic as toolchain installation to ensure PATH points
 	// to where tools are actually installed (XDG by default, or configured path).
 	// Honor explicit InstallPath from passed config; otherwise use toolchain's default path.
-	toolsDir := toolchain.GetInstallPath()
-	if atmosConfig != nil && atmosConfig.Toolchain.InstallPath != "" {
-		toolsDir = atmosConfig.Toolchain.InstallPath
-		if atmosConfig.BasePathAbsolute != "" && !filepath.IsAbs(toolsDir) {
-			toolsDir = filepath.Join(atmosConfig.BasePathAbsolute, toolsDir)
-		}
-	}
-	binDir := filepath.Join(toolsDir, "bin")
-
-	// Bind a locator to the resolved bin dir so onedir manifest lookups
-	// (FindBinaryPath/GetBinaryPaths) target where the tools were installed.
-	locator := toolchain.NewInstallerWithBinDir(binDir)
+	binDir := filepath.Join(toolchain.GetInstallPathForConfig(atmosConfig), "bin")
+	locator := toolchain.NewInstallerForConfig(atmosConfig)
 	resolver := locator.GetResolver()
 
 	paths := collectToolchainDirs(locator, resolver, binDir, dependencies)
@@ -633,7 +616,7 @@ func collectToolchainDirs(locator *toolchain.Installer, resolver toolchain.ToolR
 	for _, tool := range slices.Sorted(maps.Keys(dependencies)) {
 		version := dependencies[tool]
 		// Resolve tool to owner/repo using the shared resolver.
-		owner, repo, err := resolver.Resolve(tool)
+		owner, repo, err := resolveToolVersion(resolver, tool, version)
 		if err != nil {
 			continue // Skip invalid tools.
 		}
@@ -678,4 +661,12 @@ func UpdatePathForTools(atmosConfig *schema.AtmosConfiguration, dependencies map
 	}
 
 	return nil
+}
+
+// resolveToolVersion honors version-bounded registry selections for the concrete native resolver.
+func resolveToolVersion(resolver toolchain.ToolResolver, tool, version string) (string, string, error) {
+	if pinned, ok := resolver.(*toolchain.DefaultToolResolver); ok {
+		return pinned.ResolveVersion(tool, version)
+	}
+	return resolver.Resolve(tool)
 }
