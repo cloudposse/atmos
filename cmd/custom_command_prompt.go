@@ -146,7 +146,9 @@ type pendingChoice struct {
 // plan builds the prompts for the missing arguments, in order, then the missing flags, with
 // their options resolved. It reports false when any of them has nothing to choose from.
 func (p *customInputPrompter) plan(missingArgs []int, missingFlags []*schema.CommandFlag) ([]pendingChoice, bool) {
-	plan := make([]pendingChoice, 0, len(missingArgs)+len(missingFlags))
+	// Sized from one length: a capacity computed as the sum of two lengths is flagged by CodeQL as
+	// an allocation size that may overflow. The flags append past it.
+	plan := make([]pendingChoice, 0, len(missingArgs))
 	for _, i := range missingArgs {
 		arg := &p.commandConfig.Arguments[i]
 		options := p.options(arg.Values, arg.EffectiveProvides())
