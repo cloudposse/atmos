@@ -173,7 +173,7 @@ func mergeMetadata(defaults, explicit artifact.Metadata) artifact.Metadata {
 		merged.Description = defaults.Description
 	}
 	if len(defaults.Labels) > 0 || len(explicit.Labels) > 0 {
-		merged.Labels = make(map[string]string, len(defaults.Labels)+len(explicit.Labels))
+		merged.Labels = make(map[string]string, max(len(defaults.Labels), len(explicit.Labels)))
 		for key, value := range defaults.Labels {
 			merged.Labels[key] = value
 		}

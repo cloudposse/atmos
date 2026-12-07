@@ -80,7 +80,7 @@ func printHelmfileComponentPreview(info *schema.ConfigAndStacksInfo, selected *t
 }
 
 func printHelmfilePreview(command string, args []string) {
-	parts := make([]string, 0, len(args)+1)
+	parts := make([]string, 0, len(args))
 	parts = append(parts, shellescape.Quote(iolib.MaskString(command)))
 	for _, arg := range args {
 		parts = append(parts, shellescape.Quote(iolib.MaskString(arg)))

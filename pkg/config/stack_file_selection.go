@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
@@ -51,7 +52,13 @@ func physicalStackName(base, file string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(filepath.ToSlash(relative), ".yaml"), ".yml")
+	path := filepath.ToSlash(relative)
+	for _, ext := range []string{".yaml", ".yml", manifest.HCLExtension} {
+		if name, ok := strings.CutSuffix(path, ext); ok {
+			return name
+		}
+	}
+	return path
 }
 
 // staticManifestName reads only a plain explicit name. Unknown or malformed

@@ -638,6 +638,11 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 			return err
 		}
 		componentSection = info.ComponentSection
+	} else if p.processTemplates {
+		info.DeferredMergeContexts = p.deferredContexts[stackFileName][typeName][componentName]
+		if err := applyResolvedInputTypes(&info, p.evaluationSections(&info)); err != nil {
+			return err
+		}
 	}
 	if hasLiteralMocks {
 		componentSection[cfg.MocksSectionName] = literalMocks
@@ -864,7 +869,8 @@ const (
 // shouldFilterByStack returns true when the component should be skipped because it
 // does not belong to the requested stack filter.  An empty filterByStack means no filtering.
 func shouldFilterByStack(filterByStack, stackFileName, stackName string) bool {
-	return filterByStack != "" && filterByStack != stackFileName && filterByStack != stackName
+	// Multi-document HCL manifests use physical-path#document-name as their internal key.
+	return filterByStack != "" && filterByStack != stackFileName && filterByStack != stackName && stackFileName != filterByStack+"#"+stackName
 }
 
 // scopeDecision reports whether a component is in scope for this processor's

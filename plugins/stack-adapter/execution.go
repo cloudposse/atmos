@@ -129,6 +129,7 @@ func prepare(r *pb.ComponentRequest) (*pb.PrepareComponentResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	stack.engine = engine(r.GetInvocation().GetEnvironment())
 	content, err := stack.providerFile(root.FS(), filepath.ToSlash(filepath.Clean(modulePath)), block, vars, nil)
 	if err != nil {
 		return nil, err

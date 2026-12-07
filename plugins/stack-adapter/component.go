@@ -19,6 +19,7 @@ import (
 
 func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, vars cty.Value) (*pb.DiscoveredComponent, error) {
 	b := s.components[name]
+	restrictions := slices.Concat(s.restrictions, s.deploymentRestrictions[deployment])
 	attrs := b.Body.Attributes
 	source := attrs["source"]
 	if source == nil {
@@ -43,7 +44,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 		return &pb.ComponentAddress{Stack: deployment, Component: component, ComponentType: "terraform"}
 	}
 	unit := &pb.DiscoveredComponent{Provider: provider, Engine: "terraform", Address: address(name), Source: path.Join(dir, ".stack-adapter", provider, deployment, name)}
-	deps := map[string]pb.ComponentDependency_Kind{}
+	deps := map[string]*pb.ComponentDependency{}
 	if a := attrs["depends_on"]; a != nil {
 		list, d := hcl.ExprList(a.Expr)
 		if d.HasErrors() {
@@ -58,7 +59,9 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 			if !ok {
 				return nil, fmt.Errorf("%s: expected component dependency", expr.Range())
 			}
-			deps[target] = pb.ComponentDependency_ORDER
+			edge := &pb.ComponentDependency{Target: address(target), Kind: pb.ComponentDependency_ORDER}
+			deps[target] = edge
+			s.origins[edge] = expr.Range()
 		}
 	}
 	inputs := map[string]cty.Value{}
@@ -83,7 +86,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 			if attr, ok := t[1].(hcl.TraverseAttr); ok && s.inheritable[attr.Name] {
 				binding := map[string]cty.Value{"name": cty.StringVal(attr.Name)}
 				if typeAttr := s.variables[attr.Name].Body.Attributes["type"]; typeAttr != nil {
-					typ, diags := typeexpr.TypeConstraint(typeAttr.Expr)
+					typ, defaults, diags := typeexpr.TypeConstraintWithDefaults(typeAttr.Expr)
 					if diags.HasErrors() {
 						return diags
 					}
@@ -92,6 +95,9 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 						return err
 					}
 					binding["type"] = cty.StringVal(string(encoded))
+					if defaults != nil {
+						binding["type_constraint"] = cty.StringVal(s.typeConstraints[attr.Name])
+					}
 				}
 				fallback := vars.GetAttr(attr.Name)
 				if fallback.IsKnown() {
@@ -110,7 +116,9 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 			if !ok {
 				return fmt.Errorf("%s: expected output attribute", expr.Range())
 			}
-			deps[target] = pb.ComponentDependency_OUTPUT
+			edge := &pb.ComponentDependency{Target: address(target), Kind: pb.ComponentDependency_OUTPUT}
+			deps[target] = edge
+			s.origins[edge] = expression.Range()
 			outputInputs[input] = cty.ObjectVal(map[string]cty.Value{"component": cty.StringVal(target), "output": cty.StringVal(output.Name)})
 		} else {
 			v, d := expression.Value(&hcl.EvalContext{Variables: map[string]cty.Value{"var": vars}})
@@ -118,7 +126,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 				return d
 			}
 			if !v.IsWhollyKnown() {
-				if len(s.restrictions) > 0 {
+				if len(restrictions) > 0 {
 					return nil
 				}
 				return fmt.Errorf("%s: expression requires explicit import or deployment inputs", expr.Range())
@@ -145,7 +153,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 			}
 		}
 	}
-	if len(s.restrictions) == 0 {
+	if len(restrictions) == 0 {
 		if _, err := s.providerFile(project, modulePath, b, vars, bindInput); err != nil {
 			return nil, err
 		}
@@ -154,7 +162,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 		if s.components[target] == nil {
 			return nil, fmt.Errorf("%s: unknown component %s", b.TypeRange, target)
 		}
-		unit.Dependencies = append(unit.Dependencies, &pb.ComponentDependency{Target: address(target), Kind: deps[target]})
+		unit.Dependencies = append(unit.Dependencies, deps[target])
 	}
 	for _, file := range s.files {
 		unit.Sources = append(unit.Sources, &pb.ComponentSource{Path: file, Kind: pb.ComponentSource_FILE})
@@ -162,8 +170,8 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 	unit.Sources = append(unit.Sources, &pb.ComponentSource{Kind: pb.ComponentSource_DIRECTORY, Path: modulePath})
 	var err error
 	fields := map[string]cty.Value{"stack_variable_inputs": cty.ObjectVal(bindings), "hcl_root": cty.StringVal(dir), "hcl_digest": cty.StringVal(s.digest), "hcl_deployment": cty.StringVal(deployment)}
-	if len(s.restrictions) > 0 {
-		fields["execution_restriction"] = cty.StringVal(strings.Join(s.restrictions, "; "))
+	if len(restrictions) > 0 {
+		fields["execution_restriction"] = cty.StringVal(strings.Join(restrictions, "; "))
 	}
 	files := make([]cty.Value, 0, len(s.files))
 	for _, file := range s.files {

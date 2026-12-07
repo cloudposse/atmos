@@ -6,6 +6,7 @@ sidebar_class_name: hidden
 description: Advanced stack configuration techniques
 id: stacks
 slug: /stacks
+stackExamples: auto
 ---
 import Intro from '@site/src/components/Intro'
 import DocCardList from '@theme/DocCardList'
@@ -38,7 +39,28 @@ stack "prod" {
 }
 ```
 
-Each named block declares a separate Atmos stack. A reusable catalog file can contain a single anonymous `stack` block or plain manifest sections. Use literal values for HCL attributes. With Stack Adapter enabled, a native manifest can also import a Terraform Stacks deployment through `tfdeploy://`. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks).
+Each named block declares a separate Atmos stack. A reusable catalog file can contain a single anonymous `stack` block or plain manifest sections. With Stack Adapter enabled, a native manifest can also import a Terraform Stacks deployment through `tfdeploy://`. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks).
+
+### Functions in native HCL
+
+Prefix Atmos functions with `atmos::` and replace each dot in the YAML tag name with `::`. Hyphens are preserved, as in `atmos::repo-root()`. Both formats use the same stack function handlers, so imports, overrides, state lookups, and skipped functions follow the same rules.
+
+```yaml
+components:
+  terraform:
+    app:
+      vars:
+        region: !env AWS_REGION
+        vpc_cidr: !terraform.state network production .cidr
+```
+
+Use an Atmos call as an entire value, including a list element or an object field. For complex shell commands or queries, pass the full YAML tag argument text as one HCL string. Functions that accept a YAML sequence or mapping accept the corresponding HCL collection, for example `atmos::append(["private"])`.
+
+Pure functions can be nested and used in Atmos call arguments, for example `atmos::env(upper("aws_region"))`. Pure expressions run while the manifest loads. An Atmos call used inside a pure expression or string interpolation cannot be resolved at that point. Atmos supports these pure functions.
+
+- **Strings** — `format`, `join`, `lower`, `split`, `trimspace`, `upper`.
+- **Collections** — `concat`, `contains`, `distinct`, `flatten`, `keys`, `merge`, `sort`, `values`.
+- **Numbers and JSON** — `min`, `max`, `jsondecode`, `jsonencode`.
 
 ## Configuration Sections
 
