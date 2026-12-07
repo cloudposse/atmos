@@ -63,6 +63,10 @@ const (
 	flagAnnotationValues     = "atmos.io/values"
 	flagAnnotationDeprecated = "atmos.io/deprecated"
 	flagAnnotationCommand    = "atmos.io/command"
+	// The prompt for a missing required flag reads its title and option source from these, so an
+	// inherited required flag is prompted for on the child command like one of its own.
+	flagAnnotationDescription = "atmos.io/description"
+	flagAnnotationProvides    = "atmos.io/provides"
 )
 
 // applyCustomFlagMetadata hides a registered custom command flag that is `internal` or
@@ -90,7 +94,7 @@ func applyCustomFlagMetadata(cmd *cobra.Command, flag *schema.CommandFlag) error
 }
 
 // customFlagAnnotations returns the annotations that carry a flag's owning command, `env`,
-// `values`, and deprecation message.
+// `values`, deprecation message, prompt title, and the kind of value it provides.
 func customFlagAnnotations(commandName string, flag *schema.CommandFlag) map[string][]string {
 	annotations := map[string][]string{flagAnnotationCommand: {commandName}}
 	if flag.Env != "" {
@@ -101,6 +105,16 @@ func customFlagAnnotations(commandName string, flag *schema.CommandFlag) map[str
 	}
 	if flag.Deprecated != "" {
 		annotations[flagAnnotationDeprecated] = []string{flag.Deprecated}
+	}
+	description := flag.Description
+	if description == "" {
+		description = flag.Usage
+	}
+	if description != "" {
+		annotations[flagAnnotationDescription] = []string{description}
+	}
+	if provides := flag.EffectiveProvides(); provides != "" {
+		annotations[flagAnnotationProvides] = []string{provides}
 	}
 	return annotations
 }

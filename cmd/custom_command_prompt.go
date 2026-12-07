@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	pkgFlags "github.com/cloudposse/atmos/pkg/flags"
@@ -55,16 +56,32 @@ func missingCustomArguments(commandConfig *schema.Command, supplied int) []int {
 	return missing
 }
 
-// missingCustomFlags returns the required flags of the command that neither the command line nor
-// an `env` variable set.
-func missingCustomFlags(cmd *cobra.Command, commandConfig *schema.Command) []*schema.CommandFlag {
-	var missing []*schema.CommandFlag
-	for i := range commandConfig.Flags {
-		flag := &commandConfig.Flags[i]
-		registered := cmd.PersistentFlags().Lookup(flag.Name)
-		if flag.Required && registered != nil && !registered.Changed {
-			missing = append(missing, flag)
+// missingFlag is a required custom command flag, the command's own or inherited from a parent
+// custom command, that the run has not set.
+type missingFlag struct {
+	flag        *pflag.Flag
+	values      []string
+	provides    string
+	description string
+	env         string
+}
+
+// missingCustomFlags returns the required flags the run sees, its own and those inherited from
+// parent custom commands, that neither the command line nor an `env` variable set. Cobra checks
+// inherited required flags too, so they are prompted for like the command's own.
+func missingCustomFlags(cmd *cobra.Command) []missingFlag {
+	var missing []missingFlag
+	for _, flag := range customFlagsOf(cmd) {
+		if flag.Changed || flagAnnotation(flag, cobra.BashCompOneRequiredFlag) != annotationValueTrue {
+			continue
 		}
+		missing = append(missing, missingFlag{
+			flag:        flag,
+			values:      flag.Annotations[flagAnnotationValues],
+			provides:    flagAnnotation(flag, flagAnnotationProvides),
+			description: flagAnnotation(flag, flagAnnotationDescription),
+			env:         flagAnnotation(flag, flagAnnotationEnv),
+		})
 	}
 	return missing
 }
@@ -96,7 +113,7 @@ func promptForMissingCustomInputs(cmd *cobra.Command, commandConfig *schema.Comm
 		return args, nil
 	}
 	missingArgs := missingCustomArguments(commandConfig, len(args))
-	missingFlags := missingCustomFlags(cmd, commandConfig)
+	missingFlags := missingCustomFlags(cmd)
 	if len(missingArgs) == 0 && len(missingFlags) == 0 || !allCustomInputsPromptable(commandConfig, missingArgs, missingFlags) {
 		return args, nil
 	}
@@ -113,7 +130,7 @@ func promptForMissingCustomInputs(cmd *cobra.Command, commandConfig *schema.Comm
 }
 
 // allCustomInputsPromptable reports whether every missing argument and flag can be chosen from a list.
-func allCustomInputsPromptable(commandConfig *schema.Command, missingArgs []int, missingFlags []*schema.CommandFlag) bool {
+func allCustomInputsPromptable(commandConfig *schema.Command, missingArgs []int, missingFlags []missingFlag) bool {
 	for _, i := range missingArgs {
 		arg := &commandConfig.Arguments[i]
 		if !customInputPromptable(commandConfig, arg.Values, arg.EffectiveProvides()) {
@@ -121,7 +138,7 @@ func allCustomInputsPromptable(commandConfig *schema.Command, missingArgs []int,
 		}
 	}
 	for _, flag := range missingFlags {
-		if !customInputPromptable(commandConfig, flag.Values, flag.EffectiveProvides()) {
+		if !customInputPromptable(commandConfig, flag.values, flag.provides) {
 			return false
 		}
 	}
@@ -136,16 +153,16 @@ type customInputPrompter struct {
 	stacksMap     map[string]any
 }
 
-// pendingChoice is one prompt to show: for the argument at argIndex, or for flagName.
+// pendingChoice is one prompt to show: for the argument at argIndex, or for flag.
 type pendingChoice struct {
 	prompt   pkgFlags.ChoicePrompt
 	argIndex int
-	flagName string
+	flag     *pflag.Flag
 }
 
 // plan builds the prompts for the missing arguments, in order, then the missing flags, with
 // their options resolved. It reports false when any of them has nothing to choose from.
-func (p *customInputPrompter) plan(missingArgs []int, missingFlags []*schema.CommandFlag) ([]pendingChoice, bool) {
+func (p *customInputPrompter) plan(missingArgs []int, missingFlags []missingFlag) ([]pendingChoice, bool) {
 	// Sized from one length: a capacity computed as the sum of two lengths is flagged by CodeQL as
 	// an allocation size that may overflow. The flags append past it.
 	plan := make([]pendingChoice, 0, len(missingArgs))
@@ -160,24 +177,22 @@ func (p *customInputPrompter) plan(missingArgs []int, missingFlags []*schema.Com
 			Hint: pkgFlags.ArgumentSkipHint(i), Options: options,
 		}})
 	}
-	for _, flag := range missingFlags {
-		options := p.options(flag.Values, flag.EffectiveProvides())
+	for _, missing := range missingFlags {
+		options := p.options(missing.values, missing.provides)
 		if len(options) == 0 {
 			return nil, false
 		}
-		description := flag.Description
-		if description == "" {
-			description = flag.Usage
-		}
-		plan = append(plan, pendingChoice{argIndex: -1, flagName: flag.Name, prompt: pkgFlags.ChoicePrompt{
-			Name: flag.Name, Title: pkgFlags.ChoiceTitle(description, flag.Name),
-			Hint: pkgFlags.FlagSkipHint(flag.Name, flag.Shorthand, flag.Env), Options: options,
+		name := missing.flag.Name
+		plan = append(plan, pendingChoice{argIndex: -1, flag: missing.flag, prompt: pkgFlags.ChoicePrompt{
+			Name: name, Title: pkgFlags.ChoiceTitle(missing.description, name),
+			Hint: pkgFlags.FlagSkipHint(name, missing.flag.Shorthand, missing.env), Options: options,
 		}})
 	}
 	return plan, true
 }
 
-// ask shows each planned prompt. A chosen flag is set, which satisfies `required`. Chosen
+// ask shows each planned prompt. A chosen flag is set on the flag itself, which satisfies
+// `required` for an inherited flag as for one of the command's own. Chosen
 // arguments fill args up to the last missing one, and the optional arguments in between get
 // their defaults. A cancelled prompt stops without filling anything in.
 func (p *customInputPrompter) ask(args []string, plan []pendingChoice) ([]string, error) {
@@ -188,10 +203,11 @@ func (p *customInputPrompter) ask(args []string, plan []pendingChoice) ([]string
 		if err != nil {
 			return args, promptCancelled(err)
 		}
-		if choice.flagName != "" {
-			if err := p.cmd.PersistentFlags().Set(choice.flagName, value); err != nil {
+		if choice.flag != nil {
+			if err := choice.flag.Value.Set(value); err != nil {
 				return args, err
 			}
+			choice.flag.Changed = true
 			continue
 		}
 		chosen[choice.argIndex] = value

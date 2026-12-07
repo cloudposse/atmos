@@ -80,6 +80,17 @@ Review of the change on PR #3793 found seven more problems, fixed here too:
   CSV field, so it stays one list element.
 - Prompt tests clear the fixtures' `env` variables, so an inherited value cannot skip an expected prompt.
 
+A second review round found two more:
+
+- `cmd/custom_command_prompt.go`, `cmd/custom_command_metadata.go`: a required flag inherited from a parent
+  custom command is now prompted for on the child command. Before, the prompt looked only at the child's own
+  flags, so a child run without the parent's required flag failed with Cobra's `required flag(s)` error even
+  when the flag had `values:` to choose from. The flag's prompt title and value source are now recorded on the
+  flag, and a chosen value is set on the flag object itself.
+- `pkg/script/starlark/errors.go`: a host refusal is reported as the primary error only when the script body
+  raised it. When the body failed and a deferred call then raised a refusal, the body's error is reported as
+  before, with the refusal kept in the chain.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -102,6 +113,8 @@ Review of the change on PR #3793 found seven more problems, fixed here too:
 - Review fixes: regression tests for each item, plus an end-to-end run where `DEPLOY_STACK=dev atmos deploy app`
   satisfies the parent's required `--stack` on the child path and `DEPLOY_STACK=` still reports it missing. The
   prompt tests pass with `DEPLOY_REGION=east PR_ENV=prod` set in the environment.
+- Second review round: `TestCustomCommandPromptsForInheritedRequiredFlag` and
+  `TestScriptErrorKeepsBodyErrorWhenCleanupRefuses`.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

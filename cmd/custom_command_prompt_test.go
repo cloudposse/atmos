@@ -203,3 +203,36 @@ func TestCustomCommandNoPromptWhenAnyInputHasNoOptions(t *testing.T) {
 	assert.Empty(t, args)
 	assert.Empty(t, rec.prompts, "with no stacks to list, nothing is asked, not even the arguments that have values")
 }
+
+func TestCustomCommandPromptsForInheritedRequiredFlag(t *testing.T) {
+	rec := stubCustomPrompts(t, true, nil)
+	t.Setenv("PR_PARENT_REGION", "")
+	commands := []schema.Command{{
+		Name: "pr-parent",
+		Flags: []schema.CommandFlag{{
+			Name: "region", Shorthand: "r", Description: "Region to deploy to", Required: true,
+			Values: []string{"east", "west"}, Env: "PR_PARENT_REGION",
+		}},
+		Commands: []schema.Command{{Name: "pr-child", Steps: schema.Tasks{{Type: "shell", Command: "true"}}}},
+	}}
+	parent := registerMetadataTestCommands(t, commands, "pr-parent")
+	child := findSubcommand(parent, "pr-child")
+	require.NotNil(t, child)
+	resetCustomFlags(parent)
+
+	_, err := runUpToRun(t, child, nil)
+	require.NoError(t, err, "the chosen value satisfies the parent's required flag on the child path")
+	assert.Equal(t, "west", child.Flag("region").Value.String())
+	require.Len(t, rec.prompts, 1)
+	assert.Equal(t, pkgFlags.ChoicePrompt{
+		Name: "region", Title: "Region to deploy to", Options: []string{"east", "west"},
+		Hint: "Pass --region (-r) or set PR_PARENT_REGION to skip this prompt · esc to cancel",
+	}, rec.prompts[0])
+
+	// Set on the command line, the inherited flag is not asked for.
+	rec.prompts = nil
+	resetCustomFlags(parent)
+	_, err = runUpToRun(t, child, []string{"--region", "east"})
+	require.NoError(t, err)
+	assert.Empty(t, rec.prompts)
+}

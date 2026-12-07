@@ -40,3 +40,16 @@ func TestScriptErrorKeepsDeferredFailuresWithHostRefusal(t *testing.T) {
 	assert.NotErrorIs(t, err, errUtils.ErrStarlark, "still not reported as a script failure")
 	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "Deferred calls also failed")
 }
+
+func TestScriptErrorKeepsBodyErrorWhenCleanupRefuses(t *testing.T) {
+	errBody := errors.New("body failed")
+	refusal := errUtils.Build(errUtils.ErrExperimentalDisabled).Err()
+
+	combined := combineDeferred(errBody, []error{&script.HostRefusal{Err: refusal}})
+	err := scriptError(context.Background(), combined, "")
+
+	require.ErrorIs(t, err, errBody, "the body's error stays the primary failure")
+	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled, "the cleanup refusal stays in the chain")
+	assert.ErrorIs(t, err, errUtils.ErrStarlark, "reported as a script failure, not as the cleanup's refusal")
+	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "body failed")
+}
