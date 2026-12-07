@@ -17,6 +17,7 @@ func TestInventory(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for file, contents := range map[string]string{
+		"live-prod/vpc/stack.tm":    "stack {}",
 		"live/prod/vpc/custom.tm":   "stack {\n name = \"Production network\"\n tags = [\"network\"]\n}\n",
 		"live/dev/vpc/stack.tm.hcl": "stack {}",
 		"live/empty/config.tm.hcl":  "globals { region = \"west\" }",
@@ -48,6 +49,12 @@ func TestInventory(t *testing.T) {
 	}
 	if v.GetAttr("settings").GetAttr("terramate").GetAttr("name").AsString() != "Production network" || v.GetAttr("metadata").GetAttr("tags").LengthInt() != 1 {
 		t.Fatal(v)
+	}
+	// Both candidate sources must reach the host so it can suppress imports first.
+	req.IncludePaths = []string{"**"}
+	r, err = p.Discover(t.Context(), req)
+	if err != nil || len(r.GetComponents()) != 2 {
+		t.Fatalf("overlapping derived addresses: %v %v", r, err)
 	}
 	req.Imports = []string{"terramate://live/dev/vpc"}
 	r, err = p.Discover(context.Background(), req)

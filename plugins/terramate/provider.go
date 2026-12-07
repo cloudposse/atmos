@@ -43,7 +43,6 @@ func (*provider) Discover(ctx context.Context, r *pb.DiscoverComponentsRequest) 
 		return nil, fmt.Errorf("load Terramate stacks: %w", err)
 	}
 	result := &pb.DiscoverComponentsResponse{}
-	seen := map[[2]string]string{}
 	for _, stack := range stacks {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -71,11 +70,6 @@ func (*provider) Discover(ctx context.Context, r *pb.DiscoverComponentsRequest) 
 		if err != nil {
 			return nil, err
 		}
-		key := [2]string{unit.Address.Stack, unit.Address.Component}
-		if prev, ok := seen[key]; ok {
-			return nil, fmt.Errorf("duplicate Atmos address %s/%s for %s and %s", key[0], key[1], prev, dir)
-		}
-		seen[key] = dir
 		result.Components = append(result.Components, unit)
 	}
 	for dir, found := range requested {
