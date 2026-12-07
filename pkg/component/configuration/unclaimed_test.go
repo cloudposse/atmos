@@ -164,6 +164,48 @@ func TestUnmarkedSectionMatchesMixedCaseExport(t *testing.T) {
 	}
 }
 
+// A provider section named after a mixed-case export is recorded in lowercase. It is kept and selects
+// the export by its exact name, which the session and the plugin bootstrap look up.
+func TestProviderSectionMatchesMixedCaseExport(t *testing.T) {
+	for _, pin := range []string{"", legacyPin} {
+		t.Run(pin, func(t *testing.T) {
+			output := captureWarnings(t)
+			useCatalog(t, func(context.Context, *schema.AtmosConfiguration) (map[string]bool, bool, error) {
+				return map[string]bool{"Acme/HCL": true, "hcl": true}, true, nil
+			})
+			sections := map[string]schema.ComponentConfiguration{
+				"acme/hcl": {Enabled: true},
+				"hcl":      {Enabled: true},
+			}
+			config := pinnedConfig(pin, sections)
+			require.NoError(t, selectProviders(t.Context(), config))
+			require.Empty(t, output.String())
+			kept := config.Components.Terraform.ConfigurationProviders
+			require.Equal(t, "Acme/HCL", kept["acme/hcl"].Provider)
+			require.True(t, config.SelectsConfigurationProvider("Acme/HCL"))
+			// A section that matches its export exactly gains no provider selector.
+			require.Empty(t, kept["hcl"].Provider)
+			// The caller's map is not modified.
+			require.Empty(t, sections["acme/hcl"].Provider)
+		})
+	}
+}
+
+// An explicit provider selector keeps its exact spelling: a selector that differs from the export
+// only in case selects no provider.
+func TestProviderSelectorIsCaseSensitive(t *testing.T) {
+	captureWarnings(t)
+	useCatalog(t, func(context.Context, *schema.AtmosConfiguration) (map[string]bool, bool, error) {
+		return map[string]bool{"Acme/HCL": true}, true, nil
+	})
+	config := pinnedConfig("", map[string]schema.ComponentConfiguration{
+		"hcl": {Enabled: true, Provider: "acme/hcl"},
+	})
+	err := selectProviders(t.Context(), config)
+	require.ErrorIs(t, err, errUtils.ErrUnknownTerraformSection)
+	require.Contains(t, cockroach.FlattenDetails(err), "`components.terraform.hcl`")
+}
+
 // Negative path: case-insensitive matching applies to section names, not to other spellings.
 func TestUnmarkedSectionDoesNotMatchADifferentExport(t *testing.T) {
 	captureWarnings(t)

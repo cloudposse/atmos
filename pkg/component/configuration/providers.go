@@ -87,42 +87,56 @@ func selectProviders(ctx context.Context, config *schema.AtmosConfiguration) err
 
 // partitionSections returns the provider sections that select an exported provider and the sections
 // that no provider claims: provider sections whose provider is not exported, and unmarked sections not
-// named after an export. The input map is not modified.
+// named after an export. A kept section named after an export in a different case selects the export
+// by its exact name. The input map is not modified.
 func partitionSections(sections map[string]schema.ComponentConfiguration, unknown, unmarked []string, exported map[string]bool) (map[string]schema.ComponentConfiguration, []string) {
 	kept := maps.Clone(sections)
 	var unclaimed []string
 	for _, section := range unknown {
 		settings := sections[section]
-		name := providerName(section, &settings)
-		if exported[name] {
+		if name, claimed := selectedExport(section, &settings, exported); claimed {
+			if name != providerName(section, &settings) {
+				settings.Provider = name
+				kept[section] = settings
+			}
 			continue
 		}
-		log.Debug("Dropping a section under components.terraform that selects no known configuration provider", "section", section, "provider", name)
+		log.Debug("Dropping a section under components.terraform that selects no known configuration provider", "section", section, "provider", providerName(section, &settings))
 		delete(kept, section)
 		unclaimed = append(unclaimed, section)
 	}
 	// An unmarked section is not enabled, but a section named after a provider is still the provider's.
 	for _, section := range unmarked {
-		if !namedAfterExport(section, exported) {
+		if _, claimed := exportNamed(section, exported); !claimed {
 			unclaimed = append(unclaimed, section)
 		}
 	}
 	return kept, unclaimed
 }
 
-// namedAfterExport reports whether an unmarked section is named after a configuration provider that an
-// enabled plugin package exports. Viper lowercases configuration keys, but export names keep their
-// spelling, so the names are compared without regard to case.
-func namedAfterExport(section string, exported map[string]bool) bool {
-	if exported[section] {
-		return true
+// selectedExport returns the exported provider a provider section selects. An explicit `provider:`
+// selector must match an export exactly. A section without one is named after its provider, and is
+// matched as exportNamed describes.
+func selectedExport(section string, settings *schema.ComponentConfiguration, exported map[string]bool) (string, bool) {
+	if settings.Provider != "" {
+		return settings.Provider, exported[settings.Provider]
 	}
-	for name := range exported {
-		if strings.EqualFold(name, section) {
-			return true
+	return exportNamed(section, exported)
+}
+
+// exportNamed returns the exported provider a section is named after. Viper lowercases configuration
+// keys, but export names keep their spelling, so a section name is compared with the exports without
+// regard to case. An exact match wins; otherwise the first match in sorted order, so the result is stable.
+func exportNamed(section string, exported map[string]bool) (string, bool) {
+	if exported[section] {
+		return section, true
+	}
+	for _, name := range slices.Sorted(maps.Keys(exported)) {
+		if exported[name] && strings.EqualFold(name, section) {
+			return name, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // providerCandidates returns the sections that a built-in provider does not account for: provider
