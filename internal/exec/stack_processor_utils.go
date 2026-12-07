@@ -399,6 +399,13 @@ func processStructuredTemplateRefs(value any, context map[string]any) any {
 			return typed
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
+			// A value that is itself still a template (e.g. an import `context` value such as
+			// "{{ .vars.root_domain }}") must not be pasted into the template source: it would be
+			// executed here against this narrow context. Keep the original reference so the value is
+			// rendered once, and its own template is left for the later pass that has the full context.
+			if str, isStr := resolved.(string); isStr && strings.Contains(str, "{{") {
+				return typed
+			}
 			return resolved
 		}
 		return typed
