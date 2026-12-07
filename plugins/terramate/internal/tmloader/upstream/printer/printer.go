@@ -177,7 +177,7 @@ func inspectDetailedError(err *errors.DetailedError) (title string, items []stri
 		}
 		items = append(t, items...)
 	})
-	return
+	return title, items
 }
 
 func fprintln(w io.Writer, a ...any) {
