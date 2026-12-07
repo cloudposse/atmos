@@ -102,8 +102,9 @@ atmos.pro("commit", flags = {"message": "terraform fmt", "add": "*.tf"})
 This runs `atmos pro commit --add=*.tf --message=terraform fmt`, which stages changed Terraform files and creates
 the commit through the Atmos Pro GitHub App, so the commit triggers the next CI run. The Git index selects which paths
 the commit includes, including paths staged before this call; `--add` only limits what this call stages. Atmos Pro
-reads the contents of added and modified files from the working tree, so unstaged edits to an already staged path are
-committed too. Start from a clean index when the commit should contain only the formatted files. The `all` flag (`--all`) instead
+commits the staged version of each file from the Git index. `--add` stages the matching files first, so their current
+edits are included, but an edit to another path is only committed if it was staged before the call; stage later edits
+before running the command. Start from a clean index when the commit should contain only the formatted files. The `all` flag (`--all`) instead
 stages every change with `git add -A`, so use it only when the whole working tree belongs in the commit.
 
 ### Continue when a stack is already locked

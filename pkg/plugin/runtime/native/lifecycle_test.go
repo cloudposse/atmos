@@ -187,11 +187,18 @@ func TestCallTimeoutStopsPluginAndReportsDeadline(t *testing.T) {
 }
 
 func TestCallerDeadlineIsReportedAsPluginTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
+	// The caller's deadline passes only once the plugin is running its command. A fixed short
+	// timeout could pass before the plugin starts, which is slow under the race detector.
+	ctx := newExpiringContext(t.Context())
 	handle, directory := startFake(t, t.Context(), fakeplugin.ModeHang)
 	pids, result := runHanging(t, handle, directory, ctx)
-	require.ErrorIs(t, <-result, errUtils.ErrPluginTimeout)
+	ctx.expire()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, errUtils.ErrPluginTimeout)
+	case <-time.After(eventually):
+		t.Fatal("Invoke must return after the caller's deadline passes")
+	}
 	requireGone(t, pids)
 }
 
