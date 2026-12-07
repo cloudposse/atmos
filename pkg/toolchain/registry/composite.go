@@ -118,11 +118,16 @@ func (cr *CompositeRegistry) LoadLocalConfig(configPath string) error {
 func (cr *CompositeRegistry) Search(ctx context.Context, query string, opts ...SearchOption) ([]*Tool, error) {
 	defer perf.Track(nil, "registry.CompositeRegistry.Search")()
 
-	// Collect results from all registries.
+	var config SearchConfig
+	for _, opt := range opts {
+		opt(&config)
+	}
+	// Apply pagination once, after merging all providers in priority order.
+	childOptions := []SearchOption{WithOffset(0), WithLimit(0), WithInstalledOnly(config.InstalledOnly), WithAvailableOnly(config.AvailableOnly)}
 	seen := map[string]bool{}
 	var combined []*Tool
 	for _, pr := range cr.registries {
-		results, err := pr.Registry.Search(ctx, query, opts...)
+		results, err := pr.Registry.Search(ctx, query, childOptions...)
 		if err != nil {
 			continue
 		}
@@ -134,7 +139,7 @@ func (cr *CompositeRegistry) Search(ctx context.Context, query string, opts ...S
 			}
 		}
 	}
-	return combined, nil
+	return config.RankAndPage(combined, query), nil
 }
 
 // ListAll lists tools from all registries, deduplicated.

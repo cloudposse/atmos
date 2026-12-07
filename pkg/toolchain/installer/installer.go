@@ -147,11 +147,11 @@ type toolSelection struct {
 }
 
 func (d *DefaultToolResolver) resolveAlias(toolName string) (string, error) {
-	if d.AtmosConfig != nil {
+	if d.AtmosConfig != nil && !registry.IsNamedMiseLocator(toolName) {
 		aliases := d.AtmosConfig.Toolchain.Aliases
 		if target, ok := aliases[toolName]; ok {
 			seen := map[string]bool{toolName: true}
-			for next, exists := target, true; exists; next, exists = aliases[next] {
+			for next, exists := target, true; exists && !registry.IsNamedMiseLocator(next); next, exists = aliases[next] {
 				if seen[next] {
 					return "", fmt.Errorf("%w: alias cycle at %s", ErrInvalidToolSpec, next)
 				}
@@ -178,7 +178,7 @@ func (d *DefaultToolResolver) selectTool(toolName, version string, offline bool)
 		}
 		return selectionForID(id, &schema.ToolchainRegistry{Type: "aqua"}), nil
 	}
-	if strings.Contains(name, "/") {
+	if strings.Contains(name, "/") && !strings.HasPrefix(name, "mise:") {
 		if !registry.ValidBackendID(name) {
 			return toolSelection{}, fmt.Errorf("%w: invalid tool specification: %s", ErrInvalidToolSpec, name)
 		}
@@ -1084,9 +1084,12 @@ func (i *Installer) ParseToolSpec(tool string) (string, string, error) {
 
 func (i *Installer) ParseToolSpecWithVersion(tool, version string) (string, string, error) {
 	defer perf.Track(nil, "installer.ParseToolSpec")()
-	if tool != "" && (strings.HasPrefix(tool, "aqua:") || !strings.Contains(tool, "/")) {
+	if tool != "" && (strings.HasPrefix(tool, "aqua:") || strings.HasPrefix(tool, "mise:") || !strings.Contains(tool, "/")) {
 		if r, ok := i.resolver.(*DefaultToolResolver); ok {
 			return r.ResolveVersion(tool, version)
+		}
+		if registry.IsNamedMiseLocator(tool) {
+			return i.resolver.Resolve(tool)
 		}
 	}
 

@@ -35,7 +35,14 @@ func SelectCachedCatalog(cfg *schema.AtmosConfiguration, name, version string) (
 }
 
 func selectCatalog(cfg *schema.AtmosConfiguration, name, version string, offline bool) (string, *schema.ToolchainRegistry, error) {
-	short, qualified := strings.CutPrefix(name, "mise:")
+	short, qualified := strings.CutPrefix(name, misePrefix)
+	if qualified && strings.Contains(short, "/") {
+		return selectNamedMise(cfg, short, version, offline)
+	}
+	return selectPrioritizedCatalog(cfg, short, version, qualified, offline)
+}
+
+func selectPrioritizedCatalog(cfg *schema.AtmosConfiguration, short, version string, qualified, offline bool) (string, *schema.ToolchainRegistry, error) {
 	builtinID, err := builtinCatalogID(short, qualified)
 	if err != nil {
 		return "", nil, err

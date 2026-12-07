@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/utils"
 )
 
 var errSystemUnavailable = errors.New("no eligible package provider")
@@ -69,29 +69,36 @@ func (s *SystemSelection) versionList(all bool, limit int) (ToolVersionList, err
 		source = s.CandidateManager
 	}
 	list := ToolVersionList{Tool: s.Name, DefaultVersion: s.Request, Source: source, Backend: s.Backend}
-	versions := []string{s.Request}
-	if all {
-		var err error
-		versions, err = s.enumerateVersions(&list, source, limit)
-		if err != nil {
-			return ToolVersionList{}, err
-		}
-		if s.Request == "present" && !slices.Contains(versions, s.Request) {
-			versions = append(slices.Clone(versions), s.Request)
-		}
-		if limit > 0 && len(versions) > limit {
-			versions = versions[:limit]
-		}
+	if !all {
+		list.Versions = []ToolVersionListEntry{{Version: s.Request, Default: true, Installed: s.Ready}}
+		return list, nil
+	}
+	versions, err := s.enumerateVersions(&list, source, limit)
+	if err != nil {
+		return ToolVersionList{}, err
+	}
+	installed := s.inspectedInstalledVersion()
+	if source != managerAtmos && installed != "" {
+		versions = utils.UniqueStrings(append([]string{installed}, versions...))
+	}
+	if limit > 0 && len(versions) > limit {
+		versions = versions[:limit]
 	}
 	list.Versions = make([]ToolVersionListEntry, 0, len(versions))
 	for _, v := range versions {
-		list.Versions = append(list.Versions, ToolVersionListEntry{Version: v, Default: v == s.Request, Installed: s.versionInstalled(v)})
+		list.Versions = append(list.Versions, ToolVersionListEntry{Version: v, Default: v == s.Request, Installed: v == installed && installed != ""})
 	}
 	return list, nil
 }
 
-func (s *SystemSelection) versionInstalled(v string) bool {
-	return s.Ready && v == s.Request || v == s.Installed
+func (s *SystemSelection) inspectedInstalledVersion() string {
+	if s.Ready {
+		return s.Installed
+	}
+	if s.Manager == "" {
+		return s.CandidateInstalled
+	}
+	return ""
 }
 
 func (s *SystemSelection) enumerateVersions(list *ToolVersionList, source string, limit int) ([]string, error) {

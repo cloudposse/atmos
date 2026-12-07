@@ -51,7 +51,7 @@ func resolveSystemReference(config *schema.AtmosConfiguration, name string) (sys
 	var seen []string
 	for {
 		alias, ok := config.Toolchain.Aliases[ref.target]
-		if !ok {
+		if !ok || registry.IsNamedMiseLocator(ref.target) {
 			return ref, nil
 		}
 		if slices.Contains(seen, ref.target) {
@@ -66,7 +66,7 @@ func resolveSystemReference(config *schema.AtmosConfiguration, name string) (sys
 }
 
 func configuredSystemRecipe(config *schema.AtmosConfiguration, target string) (*registry.Tool, error) {
-	if config == nil {
+	if config == nil || registry.IsNamedMiseLocator(target) {
 		return nil, nil
 	}
 	winner := systemRecipeRegistry(config, target)

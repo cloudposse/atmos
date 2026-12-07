@@ -297,7 +297,11 @@ Search for tools across all configured registries.
 
 ```shell
 atmos toolchain registry search <query>
+atmos toolchain registry search jq --registry mise-public
+atmos toolchain info mise:mise-public/jq --output json
 ```
+
+Use the displayed mise identifier to preserve the selected catalog when inspecting or installing the tool. JSON output includes this identifier in the `Locator` field.
 
 ---
 

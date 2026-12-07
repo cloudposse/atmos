@@ -27,7 +27,7 @@ var installCmd = &cobra.Command{
 	Use:   "install [tool...]",
 	Short: "Install toolchain binaries and system packages",
 	Long: `Install tools declared in the project versions file or named on the command line.
-Use owner/repo@version for a registry binary or system:<name>@<version> for a system requirement and --dry-run to preview the plan.`,
+Use owner/repo@version for a registry binary or system:jq@1.7.1 for a system package. Pass --dry-run to preview the plan.`,
 	Args: cobra.ArbitraryArgs,
 	Example: `  atmos toolchain install hashicorp/terraform@1.5.0
   atmos toolchain install opentofu@1.6.0 tflint@0.50.0 kubectl@1.29.0`,

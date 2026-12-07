@@ -2,6 +2,7 @@ package aqua
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	log "github.com/charmbracelet/log"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	github "github.com/cloudposse/atmos/pkg/github"
 	httpClient "github.com/cloudposse/atmos/pkg/http"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -61,6 +63,9 @@ const (
 func init() {
 	registry.RegisterDefaultRegistry(func() registry.ToolRegistry {
 		return NewAquaRegistry()
+	})
+	registry.RegisterOfficialAquaRegistry(func(baseURL string) registry.ToolRegistry {
+		return NewAquaRegistry(WithRegistryBaseURL(baseURL))
 	})
 }
 
@@ -201,6 +206,12 @@ func NewAquaRegistry(opts ...RegistryOption) *AquaRegistry {
 	// Apply options.
 	for _, opt := range opts {
 		opt(ar)
+	}
+
+	if ar.registryBaseURL != defaultAquaRegistryBaseURL {
+		// An index from another ref or mirror may select a different package path.
+		key := fmt.Sprintf("%x", sha256.Sum256([]byte(ar.registryBaseURL)))
+		ar.cacheStore = cache.NewFileStore(filepath.Join(cacheBaseDir, key))
 	}
 
 	return ar
@@ -357,9 +368,9 @@ func (ar *AquaRegistry) GetTool(owner, repo string) (*registry.Tool, error) {
 	// Generic 2-segment fallback for when the index is unreachable.
 	// The refs/heads/main variant is kept so previously-cached entries (whose disk cache key
 	// embeds the old URL) continue to resolve without a fresh network fetch.
-	registries := []string{
-		ar.registryBaseURL + "/pkgs",
-		"https://raw.githubusercontent.com/aquaproj/aqua-registry/refs/heads/main/pkgs",
+	registries := []string{ar.registryBaseURL + "/pkgs"}
+	if ar.registryBaseURL == defaultAquaRegistryBaseURL {
+		registries = append(registries, "https://raw.githubusercontent.com/aquaproj/aqua-registry/refs/heads/main/pkgs")
 	}
 
 	for _, registry := range registries {
@@ -803,7 +814,7 @@ func (ar *AquaRegistry) fetchRegistryFile(url string) (*registry.Tool, error) {
 	}
 
 	// Cache the response
-	if err := os.WriteFile(cacheFile, data, defaultFileWritePermissions); err != nil {
+	if err := filesystem.NewOSFileSystem().WriteFileAtomic(cacheFile, data, defaultFileWritePermissions); err != nil {
 		// Log but don't fail
 		log.Debug("Failed to cache registry file", "error", err)
 	}

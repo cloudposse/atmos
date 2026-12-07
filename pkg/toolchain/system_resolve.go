@@ -212,7 +212,7 @@ func (r *systemResolver) probeHost(ctx context.Context, manager, pkg string) err
 		}
 		var err error
 		found, err = systempackages.Inspect(ctx, manager, pkg, systemRecipeBinary(r.recipe), profile)
-		if err != nil {
+		if err != nil && (!errors.Is(err, systempackages.ErrPackageIndexesMissing) || !systempackages.Matches(manager, found.Installed, r.selection.Request)) {
 			return fmt.Errorf("inspect %s:%s: %w", manager, pkg, err)
 		}
 		r.probes[manager] = found

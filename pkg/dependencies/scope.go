@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 // declarationIdentity compares spellings without requiring native discovery for host packages.
@@ -22,7 +23,7 @@ func (t *toolIdentity) declarationIdentity(tool string) (id string, system bool,
 		if target == "" {
 			target = recipe.Name
 		}
-	} else if alias, ok := t.aliases[tool]; ok {
+	} else if alias, ok := t.aliases[tool]; ok && !registry.IsNamedMiseLocator(tool) {
 		target = alias
 	}
 	target = strings.TrimPrefix(strings.TrimPrefix(target, "system:"), "aqua:")
@@ -63,7 +64,7 @@ func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]d
 		if err != nil {
 			return nil, err
 		}
-		if compare && !strings.Contains(id, "/") {
+		if _, _, canonical := splitOwnerRepo(id); compare && !canonical {
 			selector := name
 			if system {
 				selector = id

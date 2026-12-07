@@ -207,7 +207,12 @@ func displayToolsTable(params *displayTableParams) error {
 	ui.Writef("Source: %s\n\n", meta.Source)
 
 	// Get table content.
-	tableContent := buildToolsTable(tools)
+	var tableContent string
+	if meta.Type == "mise" {
+		tableContent = buildSearchTable(tools)
+	} else {
+		tableContent = buildToolsTable(tools)
+	}
 
 	// Use pager if enabled, otherwise print directly.
 	pageCreator := pager.NewWithAtmosConfig(pagerEnabled)

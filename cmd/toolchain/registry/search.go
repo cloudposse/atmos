@@ -238,7 +238,7 @@ func searchResultInstalled(ctx context.Context, installer *toolchain.Installer, 
 
 // outputSearchResults outputs search results in the specified format.
 func outputSearchResults(results []*toolchainregistry.Tool, query string, flags searchFlags) error {
-	if len(results) == 0 {
+	if len(results) == 0 && flags.format == "table" {
 		message := fmt.Sprintf(`No tools found matching '%s'
 
 Try:
@@ -251,6 +251,9 @@ Try:
 
 	// Apply display limit for JSON/YAML (0 means no limit).
 	displayResults := results
+	if displayResults == nil {
+		displayResults = []*toolchainregistry.Tool{}
+	}
 	if flags.limit > 0 && len(results) > flags.limit {
 		displayResults = results[:flags.limit]
 	}
@@ -281,10 +284,13 @@ type searchRow struct {
 func displaySearchResults(tools []*toolchainregistry.Tool) {
 	defer perf.Track(nil, "registry.displaySearchResults")()
 
+	ui.Writeln(buildSearchTable(tools))
+}
+
+func buildSearchTable(tools []*toolchainregistry.Tool) string {
 	toolVersions, installer := loadSearchToolVersions()
 	rows, widths := buildSearchRows(tools, toolVersions, installer)
-	styled := renderSearchTable(rows, widths)
-	ui.Writeln(styled)
+	return renderSearchTable(rows, widths)
 }
 
 // loadSearchToolVersions loads tool versions and creates an installer for search.
@@ -327,8 +333,8 @@ func buildSearchRows(tools []*toolchainregistry.Tool, toolVersions *toolchain.To
 // buildSingleSearchRow creates a searchRow for a single tool.
 func buildSingleSearchRow(tool *toolchainregistry.Tool, toolVersions *toolchain.ToolVersions, installer *toolchain.Installer) searchRow {
 	toolName := fmt.Sprintf("%s/%s", tool.RepoOwner, tool.RepoName)
-	if tool.Type == "mise" {
-		toolName = "mise:" + tool.Name
+	if tool.Locator != "" {
+		toolName = tool.Locator
 	}
 	row := searchRow{
 		toolName: toolName,
@@ -354,6 +360,9 @@ func catalogType(tool *toolchainregistry.Tool) string {
 // checkSearchToolStatus checks if a tool is in config and installed.
 func checkSearchToolStatus(tool *toolchainregistry.Tool, toolVersions *toolchain.ToolVersions, installer *toolchain.Installer) (inConfig, installed bool) {
 	fullName := tool.RepoOwner + "/" + tool.RepoName
+	if _, pinned := toolVersions.Tools[tool.Locator]; tool.Locator != "" && pinned {
+		fullName = tool.Locator
+	}
 	_, foundFull := toolVersions.Tools[fullName]
 	_, foundRepo := toolVersions.Tools[tool.RepoName]
 	inConfig = foundFull || foundRepo

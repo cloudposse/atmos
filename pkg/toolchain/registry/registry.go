@@ -190,6 +190,8 @@ func WithSort(sort string) ListOption {
 
 // Tool represents a single tool in the registry.
 type Tool struct {
+	Locator                    string `yaml:"locator,omitempty" json:"Locator,omitempty"` // Copyable, registry-qualified shorthand in discovery results.
+	searchAliases              []string
 	Backend                    string                     `yaml:"backend,omitempty" json:"Backend,omitempty"`
 	Name                       string                     `yaml:"name"`
 	Registry                   string                     `yaml:"registry"`

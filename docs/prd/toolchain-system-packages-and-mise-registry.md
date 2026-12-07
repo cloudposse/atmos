@@ -1,6 +1,6 @@
 # Toolchain system packages and mise registry compatibility
 
-**Status** — Implemented in the feature branch, December 4, 2026. The December 4 field-test build passed the affected Go suites with 93.39% coverage of changed executable statements. Real installations and repeat runs passed on Debian, Alpine with populated indexes, and Nix. Field testing found two release-significant issues. A successful apk query with cold repository caches can reject an installed package, and a shorthand copied from a named mise registry can resolve through another registry.
+**Status** — Implemented in PR #3839. Field tests verified real installs and repeat runs on Debian, Alpine with populated indexes, and Nix. The December 7 follow-up also verified installed BusyBox lookup on cold Alpine and added a catalog-qualified mise shorthand for copyable search results.
 
 ## User outcome
 
@@ -103,7 +103,7 @@ Already satisfied: apt:libssl-dev
 
 Status and dry-run perform no installs. For a missing host package, dry-run prints the manager command and any required elevation. Run `atmos toolchain packages install` to apply that plan, or `atmos toolchain install` to install all declared requirements. For a header-only requirement, `which` and `exec` report that the package has no executable and point to `packages status`. Removing a declaration from the project leaves shared host packages installed.
 
-For discovery, `atmos toolchain registry search jq --registry mise-public` shows the shorthand from the named registry. For diagnostics, `atmos toolchain info system:jq` explains the effective pin, each manager considered, and the reason for the selection. In the fallback example it shows the mise shorthand, the Aqua recipe, and the installed binary path once available. Preserve machine-readable inspection via `info --output json` and keep `which` output usable in shell substitution. A failed install exits nonzero and names the failing manager and operation.
+For discovery, `atmos toolchain registry search jq --registry mise-public` returns `mise:mise-public/jq`, which preserves the selected catalog when copied into another command. For diagnostics, `atmos toolchain info system:jq` explains the effective pin, each manager considered, and the reason for the selection. In the fallback example it shows the mise shorthand, the Aqua recipe, and the installed binary path once available. Preserve machine-readable inspection via `info --output json` and keep `which` output usable in shell substitution. A failed install exits nonzero and names the failing manager and operation.
 
 ### Installer output
 

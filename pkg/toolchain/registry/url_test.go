@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -682,4 +683,40 @@ func TestApplyOverrideFields(t *testing.T) {
 			t.Errorf("Expected replacements to be applied, got %v", tool.Replacements)
 		}
 	})
+}
+
+func TestGitHubBrowseSources(t *testing.T) {
+	t.Setenv("GITHUB_SERVER_URL", "https://ghes.example.org")
+	for _, tc := range []struct{ source, ref, want string }{
+		{"https://github.com/aquaproj/aqua-registry/tree/main/pkgs", "", "https://raw.githubusercontent.com/aquaproj/aqua-registry/main/pkgs"},
+		{"https://github.com/example/custom/blob/dev/registry.yaml?plain=1", "v1", "https://raw.githubusercontent.com/example/custom/v1/registry.yaml"},
+		{"https://ghes.example.org/example/custom/tree/feature/pkgs/", "", "https://ghes.example.org/raw/example/custom/feature/pkgs"},
+		{"https://github.com/example/custom/tree/dev", "", "https://raw.githubusercontent.com/example/custom/dev/registry.yaml"},
+	} {
+		assert.Equal(t, tc.want, applyGitHubRef(tc.source, tc.ref))
+	}
+}
+
+func TestCustomDirectoryConcurrentLookups(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pkgs/test/broken/registry.yaml" {
+			_, _ = w.Write([]byte("packages: ["))
+			return
+		}
+		_, _ = w.Write([]byte("packages:\n  - type: github_release\n    repo_name: fixture\n"))
+	}))
+	t.Cleanup(server.Close)
+	reg := NewURLRegistry(server.URL+"/pkgs", "")
+	var lookups sync.WaitGroup
+	for _, repo := range []string{"one", "two", "three", "one", "two"} {
+		lookups.Go(func() {
+			tool, err := reg.GetToolWithVersion("test", repo, "v1")
+			if assert.NoError(t, err) {
+				assert.Equal(t, "fixture", tool.RepoName)
+			}
+		})
+	}
+	lookups.Wait()
+	_, err := reg.GetTool("test", "broken")
+	assert.ErrorIs(t, err, ErrRegistryParse)
 }

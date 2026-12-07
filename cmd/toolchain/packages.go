@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
@@ -34,6 +35,7 @@ func packagesCommand() *cobra.Command {
 		},
 	}
 	parser.RegisterFlags(install)
+	internal.RegisterCommandMetadata(group, internal.WithDocumentationURL("https://atmos.tools/cli/commands/toolchain/packages"))
 	group.AddCommand(status, install)
 	return group
 }

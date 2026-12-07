@@ -403,8 +403,12 @@ toolchain:
 ```shell
 atmos toolchain registry list mise-public --limit 10
 atmos toolchain registry search jq --registry mise-public
-atmos toolchain info mise:jq --output json
+atmos toolchain info mise:mise-public/jq --output json
 ```
+
+Use `mise:<registry>/<shorthand>` to select a specific catalog. This works in
+toolchain commands, project aliases, and `.tool-versions`. The shorter
+`mise:jq` searches the configured mise catalogs in priority order.
 
 The GitHub source above pins the catalog to a commit SHA. After the first
 successful fetch, discovery can read the cached archive offline. The bundled

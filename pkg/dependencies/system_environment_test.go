@@ -121,7 +121,7 @@ func TestSystemScopeAliasConflictsAndInheritance(t *testing.T) {
 }
 
 func TestInstalledBaselineShortNameUsesLocalIdentity(t *testing.T) {
-	cfg, _ := defaultsFixture(t, "local-only 1.0.0\nunknown-native 1.0.0\n")
+	cfg, root := defaultsFixture(t, "local-only 1.0.0\nunknown-native 1.0.0\n")
 	var requests atomic.Int64
 	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); http.NotFound(w, r) }))
 	defer catalog.Close()
@@ -133,9 +133,15 @@ func TestInstalledBaselineShortNameUsesLocalIdentity(t *testing.T) {
 	env, err := ForInstalledProjectTools(cfg)
 	require.NoError(t, err)
 	require.Equal(t, binary, env.Resolve("local-only"))
-	_, err = ForExplicitDependencies(cfg, map[string]string{"local-only": "1.0.0", "local/selected": "2.0.0"})
-	require.ErrorContains(t, err, `dependencies.tools["local-only"]`)
-	require.ErrorContains(t, err, `dependencies.tools["local/selected"]`)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".tool-versions"), []byte("mise:local/local-only 1.0.0\n"), 0o600))
+	env, err = ForInstalledProjectTools(cfg)
+	require.NoError(t, err)
+	require.Equal(t, binary, env.Resolve("mise:local/local-only"))
+	for _, name := range []string{"local-only", "mise:local/local-only"} {
+		_, err = ForExplicitDependencies(cfg, map[string]string{name: "1.0.0", "local/selected": "2.0.0"})
+		require.ErrorContains(t, err, `dependencies.tools["`+name+`"]`)
+		require.ErrorContains(t, err, `dependencies.tools["local/selected"]`)
+	}
 	require.Zero(t, requests.Load())
 }
 

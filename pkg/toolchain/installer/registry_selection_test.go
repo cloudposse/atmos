@@ -48,7 +48,7 @@ func TestMisePinnedArtifact(t *testing.T) {
 	base := server.URL
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "demo.toml"), []byte(`backends=["aqua:fixtures/fixture"]`), 0o600))
-	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Aliases: map[string]string{"chain": "qualified", "qualified": "aqua:fixtures/fixture", "short": "demo", "cycle": "cycle"}, Registries: []schema.ToolchainRegistry{
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Aliases: map[string]string{"chain": "qualified", "qualified": "aqua:fixtures/fixture", "short": "demo", "named": "mise:catalog/demo", "mise:catalog/demo": "cycle", "cycle": "cycle"}, Registries: []schema.ToolchainRegistry{
 		{Name: "project", Type: "atmos", Priority: 200, Tools: map[string]any{"fixtures/fixture": map[string]any{"type": "http", "url": base + "/shadow"}}},
 		{Name: "catalog", Type: "mise", Priority: 50, Source: dir},
 		{Name: "mirror", Type: "aqua", Priority: 1, Source: base + "/registry.yaml"},
@@ -64,7 +64,7 @@ func TestMisePinnedArtifact(t *testing.T) {
 		_, _, _, err := i.BindToolSpec(name, "1.0.0")
 		require.ErrorIs(t, err, ErrInvalidToolSpec)
 	}
-	for _, tc := range []struct{ name, registry string }{{"qualified", "mirror"}, {"short", "catalog"}, {"mise:demo", "catalog"}} {
+	for _, tc := range []struct{ name, registry string }{{"qualified", "mirror"}, {"short", "catalog"}, {"mise:demo", "catalog"}, {"named", "catalog"}, {"mise:catalog/demo", "catalog"}} {
 		bound, o, r, err := i.BindToolSpec(tc.name, "1.0.0")
 		require.NoError(t, err)
 		tool, err := bound.FindTool(o, r, "1.0.0")
@@ -192,4 +192,13 @@ func TestMiseLatestMetadataOnlyFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMiseLocatorWithInjectedResolver(t *testing.T) {
+	t.Parallel()
+	const locator = "mise:secondary/demo"
+	inst := New(WithResolver(&mockToolResolver{mapping: map[string][2]string{locator: {"lower", "demo"}}}))
+	owner, repo, err := inst.ParseToolSpecWithVersion(locator, "1")
+	require.NoError(t, err)
+	require.Equal(t, "lower/demo", owner+"/"+repo)
 }

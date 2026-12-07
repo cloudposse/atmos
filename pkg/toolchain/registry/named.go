@@ -66,8 +66,11 @@ func findConfiguredRegistry(config *schema.AtmosConfiguration, name string) *sch
 			return entry
 		}
 	}
-	if name == "aqua" {
+	switch name {
+	case "aqua":
 		return findConfiguredRegistry(config, "aqua-public")
+	case miseType:
+		return findConfiguredRegistry(config, defaultMiseName)
 	}
 	return nil
 }

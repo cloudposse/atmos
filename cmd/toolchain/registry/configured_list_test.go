@@ -46,6 +46,11 @@ func TestListConfiguredNamedRegistry(t *testing.T) {
 	require.NoError(t, json.Unmarshal(output.Bytes(), &registries))
 	require.Contains(t, registries, toolchainregistry.ConfiguredRegistryInfo{Name: "local", Type: "atmos"})
 	require.ErrorIs(t, listRegistryTools(context.Background(), "missing", &ListOptions{Format: "json", Limit: 50}), toolchainregistry.ErrUnknownRegistry)
+	for _, empty := range [][]*toolchainregistry.Tool{nil, {}} {
+		output.Reset()
+		require.NoError(t, outputSearchResults(empty, "missing", searchFlags{format: "json"}))
+		require.JSONEq(t, "[]", output.String())
+	}
 }
 
 type registryListStreams struct{ output *bytes.Buffer }
@@ -79,9 +84,9 @@ func TestSearchConfiguredManagerPackageName(t *testing.T) {
 }
 
 func TestMiseDiscoveryTable(t *testing.T) {
-	tool := &toolchainregistry.Tool{Name: "demo", Type: "mise", Backend: "aqua:upstream/demo", Registry: "catalog", RepoOwner: "upstream", RepoName: "demo"}
+	tool := &toolchainregistry.Tool{Name: "demo", Locator: "mise:catalog/demo", Type: "mise", Backend: "aqua:upstream/demo", Registry: "catalog", RepoOwner: "upstream", RepoName: "demo"}
 	rows, widths := buildSearchRows([]*toolchainregistry.Tool{tool}, nil, nil)
-	require.Equal(t, "mise:demo", rows[0].toolName)
+	require.Equal(t, "mise:catalog/demo", rows[0].toolName)
 	require.Equal(t, "mise (aqua:upstream/demo)", rows[0].toolType)
 	require.GreaterOrEqual(t, widths.toolType, len(rows[0].toolType))
 	listed, w := buildToolRows([]*toolchainregistry.Tool{tool}, nil, nil)

@@ -88,6 +88,50 @@ func TestSystemInspectionMixedManifest(t *testing.T) {
 	require.ErrorContains(t, AddToolVersion("headers", "present", false), "--default")
 }
 
+func TestSystemGetHostInstalledVersion(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Prefer = []string{"brew"}
+	const brew = `#!/bin/sh
+case "$1" in
+info) printf '{"formulae":[{"versions":{"stable":"%s"},"installed":[{"version":"1.7"}]}]}' "$CANDIDATE";;
+--prefix) echo "$ROOT/1.7";;
+*) exit 1;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "brew"), []byte(brew), 0o700))
+	out := captureDataOutput(t)
+	installed := ToolVersionListEntry{Version: "1.7", Installed: true}
+	current := ToolVersionListEntry{Version: "1.8"}
+	pinned := ToolVersionListEntry{Version: "1.7", Default: true, Installed: true}
+	for _, tc := range []struct {
+		name, request, candidate string
+		limit                    int
+		satisfied                bool
+		want                     []ToolVersionListEntry
+	}{
+		{"pinned", "1.7", "1.8", 0, true, []ToolVersionListEntry{pinned, current}},
+		{"limited", "1.7", "1.8", 1, true, []ToolVersionListEntry{pinned}},
+		{"presence", "present", "1.8", 0, true, []ToolVersionListEntry{installed, current}},
+		{"unsatisfied", "1.9", "1.8", 0, false, []ToolVersionListEntry{installed, current}},
+		{"same candidate", "1.7", "1.7", 0, true, []ToolVersionListEntry{pinned}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CANDIDATE", tc.candidate)
+			require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("headers "+tc.request+"\n"), 0o600))
+			out.Reset()
+			require.NoError(t, ListToolVersions(false, 0, "headers", "json"))
+			var pin ToolVersionInfo
+			require.NoError(t, json.Unmarshal(out.Bytes(), &pin))
+			require.Equal(t, ToolVersionInfo{Tool: "headers", Source: "brew", Version: tc.request, Installed: tc.satisfied}, pin)
+			out.Reset()
+			require.NoError(t, ListToolVersions(true, tc.limit, "headers", "json"))
+			var list ToolVersionList
+			require.NoError(t, json.Unmarshal(out.Bytes(), &list))
+			require.Equal(t, ToolVersionList{Tool: "headers", Source: "brew", DefaultVersion: tc.request, Enumeration: "current candidate only", Versions: tc.want}, list)
+		})
+	}
+}
+
 func TestNativeInfoEffectiveVersion(t *testing.T) {
 	setupAddCommandRegistry(t)
 	file := createTempToolVersionsFile(t, "infra 1.2\n")

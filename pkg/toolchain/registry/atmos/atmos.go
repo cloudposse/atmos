@@ -415,11 +415,7 @@ func (ar *AtmosRegistry) Search(ctx context.Context, query string, opts ...regis
 			results = append(results, tool)
 		}
 	}
-	results = results[min(max(config.Offset, 0), len(results)):]
-	if config.Limit > 0 && config.Limit < len(results) {
-		results = results[:config.Limit]
-	}
-	return results, nil
+	return config.RankAndPage(results, query), nil
 }
 
 func matchesManagerPackage(tool *registry.Tool, queryLower string) bool {

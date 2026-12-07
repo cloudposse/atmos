@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 // toolIdentity maps tool names to their owner/repo identity and answers
@@ -47,6 +48,9 @@ func (t *toolIdentity) installer() *toolchain.Installer {
 
 // splitOwnerRepo parses "owner/repo" exactly.
 func splitOwnerRepo(name string) (owner, repo string, ok bool) {
+	if registry.IsNamedMiseLocator(name) {
+		return "", "", false
+	}
 	parts := strings.Split(name, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return "", "", false
@@ -58,7 +62,7 @@ func splitOwnerRepo(name string) (owner, repo string, ok bool) {
 // configured aliases, then built-in aliases, then the owner/repo form.
 func (t *toolIdentity) offline(tool string) (string, bool) {
 	name := tool
-	if target, ok := t.aliases[name]; ok {
+	if target, ok := t.aliases[name]; ok && !registry.IsNamedMiseLocator(name) {
 		name = target
 	}
 	if target, ok := toolchain.BuiltinAliases[name]; ok {

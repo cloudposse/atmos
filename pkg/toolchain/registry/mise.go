@@ -26,6 +26,7 @@ var miseSnapshot []byte
 const (
 	defaultMisePriority = 50
 	aquaPrefix          = "aqua:"
+	misePrefix          = "mise:"
 	miseType            = "mise"
 	maxVersionKey       = "max_version"
 	defaultMiseName     = "mise-public"
@@ -323,7 +324,8 @@ func (r *miseRegistry) rows(ctx context.Context, q string, offset, limit int) ([
 			return nil, err
 		}
 		e := c.entries[name]
-		if !e.matches(name, q) {
+		locator := miseLocator(r.config.Name, name)
+		if !e.matches(name, q) && !strings.EqualFold(locator, q) {
 			continue
 		}
 		id, _ := backendTarget(&e, "")
@@ -331,17 +333,13 @@ func (r *miseRegistry) rows(ctx context.Context, q string, offset, limit int) ([
 		if repo == "" {
 			owner, repo = miseType, name
 		}
-		t := &Tool{Name: name, RepoOwner: owner, RepoName: repo, Type: miseType, Registry: r.config.Name}
+		t := &Tool{Name: name, Locator: locator, searchAliases: e.Aliases, RepoOwner: owner, RepoName: repo, Type: miseType, Registry: r.config.Name}
 		if id != "" {
 			t.Backend = aquaPrefix + id
 		}
 		rows = append(rows, t)
 	}
-	rows = rows[min(max(0, offset), len(rows)):]
-	if limit > 0 && limit < len(rows) {
-		rows = rows[:limit]
-	}
-	return rows, nil
+	return (SearchConfig{Offset: offset, Limit: limit}).RankAndPage(rows, q), nil
 }
 
 func (r *miseRegistry) GetMetadata(context.Context) (*RegistryMetadata, error) {

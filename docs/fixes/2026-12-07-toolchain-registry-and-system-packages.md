@@ -1,0 +1,33 @@
+# Fix: Toolchain registry selection and system package inspection
+
+**Date:** 2026-12-07
+
+## Summary
+
+A mise search result now identifies the catalog that supplied it. Package inspection also handles cold distro caches and reports installed versions when a newer candidate is available.
+
+## Context
+
+Searching a secondary mise catalog for a tool and copying its name into an install command could select the higher-priority catalog's binary. On stock Alpine, apk returned a valid installed BusyBox revision and a missing-index warning in the same query. Atmos treated the warning as a failure. On a fresh Debian image, the plan for a missing package suggested repeating the install command even though apt had no indexes.
+
+The Packer, Helmfile and Floci CI jobs also failed while installing tools from an Aqua source configured as a GitHub tree URL. GitHub returned an HTML page with status 200, which Atmos attempted to parse as YAML.
+
+## Changes
+
+- Named mise results expose a catalog-qualified identifier such as `mise:secondary/demo`. Both search commands rank exact matches before applying the limit and emit an empty JSON array for a successful query with no results.
+- Alpine accepts installed package evidence alongside its specific missing-cache warning. Apt checks for usable indexes when a package lookup returns no candidate. Its diagnostic recommends `apt-get update` when indexes are missing.
+- Version enumeration includes the concrete installed version alongside the manager's candidate. A `present` declaration continues to describe the requirement.
+- Aqua handles GitHub tree and blob source URLs and uses the full upstream recipe loader for the official catalog, including its checksum, verification and package-index handling.
+- Toolchain command help includes a copyable system-package example. The aggregate search acceptance snapshot uses two local catalogs with fixed contents. The packages command links to its dedicated CLI documentation, and command-environment tests supply their own offline Terraform catalog.
+
+## Validation
+
+A network-disabled Alpine container resolved BusyBox 1.37.0-r20 to `/bin/busybox`. A cold Debian container produced the index-remediation message, and a warm Debian fixture distinguished a genuine package miss. Read-only Homebrew inspection returned installed yq 4.53.3 ahead of candidate 4.54.3 with a limit of one.
+
+An isolated project with two mise catalogs providing the same shorthand installed and executed the checksum-verified binary from the lower-priority catalog using its search locator. Both search commands returned an exact match with a limit of one and an empty JSON array for a missing tool.
+
+A clean copy of the Packer example installed Packer 1.14.2 and inspected the Alpine template. The Helmfile example's registry configuration installed Helm 3.21.2, Helmfile 1.6.0 and kubectl 1.31.3. The Floci fixture installed and executed OpenTofu 1.12.6. The registry tests and the startup, scoped-version and command documentation checks passed under the race detector.
+
+## Follow-ups
+
+None.

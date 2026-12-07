@@ -30,6 +30,7 @@ const (
 // 1. Single index file (source ends with .yaml/.yml) - all packages in one file.
 // 2. Directory structure (source ends with / or no extension) - per-tool registry files.
 type URLRegistry struct {
+	cacheMu    sync.RWMutex
 	loadOnce   sync.Once
 	indexErr   error
 	baseURL    string
@@ -41,20 +42,16 @@ type URLRegistry struct {
 }
 
 // NewURLRegistry creates a new URL-based registry.
-// If ref is provided and the URL is a GitHub raw content URL, the ref will be
-// substituted into the URL path to fetch from that specific Git ref.
+// GitHub browse URLs use the embedded ref unless an explicit pin overrides it.
 func NewURLRegistry(baseURL string, ref string) *URLRegistry {
 	defer perf.Track(nil, "registry.NewURLRegistry")()
-	reg := newURLRegistry(baseURL, ref)
+	reg := newURLRegistry(applyGitHubRef(baseURL, ref), ref)
 	reg.ensureIndex()
 	return reg
 }
 
-func newURLRegistry(baseURL, ref string) *URLRegistry {
+func newURLRegistry(resolvedURL, ref string) *URLRegistry {
 	defer perf.Track(nil, "registry.NewURLRegistry")()
-
-	// Apply ref to GitHub raw URLs if provided.
-	resolvedURL := applyGitHubRef(baseURL, ref)
 
 	// Detect if source is a single index file or directory.
 	isIndexFile := strings.HasSuffix(resolvedURL, ".yaml") || strings.HasSuffix(resolvedURL, ".yml")
@@ -90,32 +87,16 @@ func (ur *URLRegistry) ensureIndex() {
 // (GITHUB_SERVER_URL) is converted the same way, but to that host's own /raw/ path instead of
 // raw.githubusercontent.com. This is a user-supplied custom registry source
 // (toolchain.registries[].source), so both public github.com and the configured GHES host are
-// recognized regardless of which one the user's own repositories use. If ref is empty or the
-// URL is not a recognized GitHub host, returns the original URL unchanged.
+// recognized regardless of which one the user's own repositories use. A browse URL supplies
+// its embedded ref unless the configuration explicitly pins a different one.
 func applyGitHubRef(baseURL string, ref string) string {
-	if ref == "" || strings.Contains(baseURL, "raw.githubusercontent.com") {
-		return baseURL
-	}
-
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
 		return baseURL
 	}
 
-	// Already a raw URL under the configured GitHub Enterprise Server host's own /raw/ path:
-	// GHES serves raw content from the same host instead of a separate raw.githubusercontent.com
-	// subdomain (see github.Endpoints.RawURL), so this can't be caught by the
-	// raw.githubusercontent.com check above. Return it unchanged -- parsing it as an owner/repo
-	// web URL below would treat the leading "raw" path segment as the owner and the real owner
-	// as the repo (e.g. ".../raw/owner/repo/main/registry.yaml" would become owner="raw",
-	// repo="owner", producing a doubled ".../raw/raw/owner/<ref>/repo/main/registry.yaml").
-	if endpoints := github.RepoEndpoints(); endpoints.Host != "github.com" && endpoints.IsHost(parsed.Host) && strings.HasPrefix(parsed.Path, "/raw/") {
-		return baseURL
-	}
-
 	target, ok := matchGitHubEndpoints(parsed.Host)
-	if !ok {
-		// Not a GitHub URL.
+	if !ok || (target.Host != "github.com" && strings.HasPrefix(parsed.Path, "/raw/")) {
 		return baseURL
 	}
 
@@ -125,6 +106,12 @@ func applyGitHubRef(baseURL string, ref string) string {
 		return baseURL
 	}
 
+	if ref == "" {
+		ref = coords.ref
+	}
+	if ref == "" {
+		return baseURL
+	}
 	return target.RawURL(coords.owner, coords.repo, ref, coords.path)
 }
 
@@ -149,6 +136,7 @@ func matchGitHubEndpoints(host string) (github.Endpoints, bool) {
 type ownerRepoPath struct {
 	owner string
 	repo  string
+	ref   string
 	path  string
 }
 
@@ -162,12 +150,16 @@ func parseOwnerRepoPath(urlPath string) (ownerRepoPath, bool) {
 		return ownerRepoPath{}, false
 	}
 
-	path := "registry.yaml"
-	if len(parts) > 2 {
-		path = strings.Join(parts[2:], "/")
+	coords := ownerRepoPath{owner: parts[0], repo: parts[1], path: "registry.yaml"}
+	tail := parts[2:]
+	if len(tail) >= 2 && (tail[0] == "tree" || tail[0] == "blob") {
+		coords.ref = tail[1]
+		tail = tail[2:]
 	}
-
-	return ownerRepoPath{owner: parts[0], repo: parts[1], path: path}, true
+	if len(tail) > 0 {
+		coords.path = strings.Join(tail, "/")
+	}
+	return coords, true
 }
 
 // ResolveShortName discovers a binary or repository name in an Aqua index.
@@ -213,7 +205,10 @@ func (ur *URLRegistry) GetTool(owner, repo string) (*Tool, error) {
 	}
 
 	// For directory-based registries, check per-tool cache.
-	if cached, ok := ur.cache[cacheKey]; ok {
+	ur.cacheMu.RLock()
+	cached, ok := ur.cache[cacheKey]
+	ur.cacheMu.RUnlock()
+	if ok {
 		return cached, nil
 	}
 
@@ -228,7 +223,9 @@ func (ur *URLRegistry) GetTool(owner, repo string) (*Tool, error) {
 		tool, err := ur.fetchFromURL(url)
 		if err == nil {
 			// Cache the result.
+			ur.cacheMu.Lock()
 			ur.cache[cacheKey] = tool
+			ur.cacheMu.Unlock()
 			return tool, nil
 		}
 		if !errors.Is(err, ErrToolNotFound) {
