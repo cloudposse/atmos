@@ -84,6 +84,18 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			selected:   []string{"selected-dir", "src", "main.go"},
 			unselected: []string{"other-dir", "src", "main.go"},
 		},
+		{
+			// A templated command env value replaces the process value of the same key, as it
+			// does for the command: process BUILD_DIR=old, command BUILD_DIR=<target argument>.
+			name:       "templated command env",
+			source:     "{{ .env.BUILD_DIR }}/**",
+			arguments:  []schema.CommandArgument{{Name: "target"}},
+			runArgs:    []string{"new"},
+			env:        map[string]string{"BUILD_DIR": "old"},
+			commandEnv: []schema.CommandEnv{{Key: "BUILD_DIR", Value: "{{ .Arguments.target }}"}},
+			selected:   []string{"new", "main.go"},
+			unselected: []string{"old", "main.go"},
+		},
 	}
 
 	for i, tc := range cases {
@@ -103,7 +115,7 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			unselected := writeFixtureFile(t, tmpDir, tc.unselected, "v1")
 			runLog := filepath.Join(tmpDir, "run.txt")
 
-			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env"}[i]
+			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env", "ti-templated-command-env"}[i]
 			atmosConfig.Commands = []schema.Command{{
 				Name:             name,
 				WorkingDirectory: tmpDir,
@@ -176,6 +188,37 @@ func TestCustomCommandIntegration_TemplatedInputsRenderErrorExits(t *testing.T) 
 
 	assert.True(t, exited, "a templated inputs.sources pattern that fails to render must fail the command")
 	assert.NoFileExists(t, marker, "the step must never run once its sources fail to render")
+}
+
+// TestCustomCommandIntegration_TemplatedInputsCommandEnvErrorExits verifies that a command-level
+// env value that fails to render fails the command before the step runs, instead of rendering
+// inputs.sources with the process value of that key.
+func TestCustomCommandIntegration_TemplatedInputsCommandEnvErrorExits(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode")
+	}
+
+	t.Setenv("BUILD_DIR", "old")
+	_ = NewTestKit(t)
+	atmosConfig := loadAuthMockAtmosConfig(t)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	writeFixtureFile(t, tmpDir, []string{"old", "main.go"}, "v1")
+	marker := filepath.Join(tmpDir, "marker.txt")
+
+	exited := registerAndRunCustomCommand(t, &atmosConfig, &schema.Command{
+		Name:             "ti-command-env-error",
+		WorkingDirectory: tmpDir,
+		Env:              []schema.CommandEnv{{Key: "BUILD_DIR", Value: "{{ .Arguments.target | noSuchTemplateFunction }}"}},
+		Steps: schema.Tasks{{
+			Type:    "shell",
+			Inputs:  &schema.Inputs{Sources: []string{"{{ .env.BUILD_DIR }}/**"}},
+			Command: customCommandWriteHelperCommand(t, marker, "ran"),
+		}},
+	})
+
+	assert.True(t, exited, "a command env value that fails to render must fail the command")
+	assert.NoFileExists(t, marker, "the step must never run once its environment fails to render")
 }
 
 // TestCustomCommandIntegration_ZeroMatchSourcesRunEveryTime verifies the zero-match backstop end to

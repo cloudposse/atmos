@@ -639,8 +639,20 @@ func ExecuteWorkflow(
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
-			envLayers := workflowFreshnessEnvParams{workflowEnv: workflowDefinition.Env, persistentEnv: persistentEnv, baseEnv: baseEnv}
+			envLayers := workflowFreshnessEnvParams{
+				workflowEnv:   workflowDefinition.Env,
+				persistentEnv: persistentEnv,
+				baseEnv:       baseEnv,
+				stack:         resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack),
+			}
 			rendered, renderErr := renderWorkflowFreshnessDeclarations(&step, envLayers, declared)
+			if errors.Is(renderErr, errUtils.ErrFreshnessEnvResolve) {
+				// The step's environment failed to render: fail the step (as its env resolution
+				// below would) instead of computing freshness from a partial environment.
+				workflowErr = errors.Join(workflowErr, renderErr)
+				conditionStatus = schema.ConditionPredicateFailure
+				continue
+			}
 			if renderErr != nil {
 				return renderErr
 			}
@@ -680,22 +692,10 @@ func ExecuteWorkflow(
 		command := strings.TrimSpace(step.Command)
 		commandType := strings.TrimSpace(step.Type)
 		stepIdentity := strings.TrimSpace(step.Identity)
-		workflowStack := strings.TrimSpace(workflowDefinition.Stack)
-		stepStack := strings.TrimSpace(step.Stack)
-		finalStack := ""
-
 		// The workflow `stack` attribute overrides the stack in the `command` (if specified).
 		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
 		// The stack defined on the command line has the highest priority.
-		if workflowStack != "" {
-			finalStack = workflowStack
-		}
-		if stepStack != "" {
-			finalStack = stepStack
-		}
-		if commandLineStack != "" {
-			finalStack = commandLineStack
-		}
+		finalStack := resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack)
 
 		// If step doesn't specify identity, use command-line identity (if provided).
 		if stepIdentity == "" && commandLineIdentity != "" {

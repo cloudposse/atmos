@@ -91,3 +91,25 @@ func TestStepReady_ConversionRoundTrip(t *testing.T) {
 	assert.Same(t, ready, step.Ready)
 	assert.Same(t, ready, TaskFromWorkflowStep(&step).Ready)
 }
+
+// TestStepReady_DecodeYAMLRejectsDuplicateStreams verifies that a repeated stream key is refused
+// instead of silently replacing the earlier health criterion.
+func TestStepReady_DecodeYAMLRejectsDuplicateStreams(t *testing.T) {
+	for _, source := range []string{
+		`ready: {stdout: ["^healthy$"], stdout: [".*"]}`,
+		"ready:\n  output: up\n  stderr: warn\n  output: \".*\"",
+	} {
+		var step WorkflowStep
+		err := yaml.Unmarshal([]byte("type: shell\nbackground: true\n"+source), &step)
+		require.ErrorIs(t, err, ErrWorkflowControlStepInvalid, source)
+		assert.Contains(t, err.Error(), "is defined more than once", source)
+	}
+	var step WorkflowStep
+	err := yaml.Unmarshal([]byte("type: shell\nbackground: true\nready: {stdout: [\"^healthy$\"], stdout: [\".*\"]}"), &step)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "`ready.stdout`")
+
+	// Distinct streams and pattern lists stay valid.
+	require.NoError(t, yaml.Unmarshal([]byte("type: shell\nbackground: true\nready: {stdout: [a, b], stderr: c, output: [d]}"), &step))
+	assert.Equal(t, &StepReady{Stdout: []string{"a", "b"}, Stderr: []string{"c"}, Output: []string{"d"}}, step.Ready)
+}

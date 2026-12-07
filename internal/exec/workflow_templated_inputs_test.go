@@ -8,11 +8,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"mvdan.cc/sh/v3/syntax"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
+
+// appendLineCommand returns a shell command that appends the line "ran" to path. The path is quoted for the
+// in-process shell, so a temp dir containing spaces or shell metacharacters still works.
+func appendLineCommand(t *testing.T, path string) string {
+	t.Helper()
+	quoted, err := syntax.Quote(filepath.ToSlash(path), syntax.LangBash)
+	require.NoError(t, err)
+	return "echo ran >> " + quoted
+}
+
+// countLines returns the number of non-empty lines in the file at path, or 0 when it is absent.
+func countLines(t *testing.T, path string) int {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	require.NoError(t, err)
+	trimmed := strings.TrimSpace(string(content))
+	if trimmed == "" {
+		return 0
+	}
+	return len(strings.Split(trimmed, "\n"))
+}
 
 // TestExecuteWorkflow_TemplatedInputsSources verifies that a workflow step's inputs.sources
 // renders with the same {{ .env.* }} data its command sees -- step-level env, workflow-level env,
@@ -55,21 +80,14 @@ func TestExecuteWorkflow_TemplatedInputsSources(t *testing.T) {
 				Env: tc.workflowEnv,
 				Steps: []schema.WorkflowStep{{
 					Name:             "compile",
-					Command:          "echo ran >> " + filepath.ToSlash(runLog),
+					Command:          appendLineCommand(t, runLog),
 					Type:             "shell",
 					WorkingDirectory: tmpDir,
 					Env:              tc.stepEnv,
 					Inputs:           &schema.Inputs{Sources: []string{"builds/{{ .env.TARGET }}/**"}},
 				}},
 			}
-			countRuns := func() int {
-				content, readErr := os.ReadFile(runLog)
-				if os.IsNotExist(readErr) {
-					return 0
-				}
-				require.NoError(t, readErr)
-				return len(strings.Split(strings.TrimSpace(string(content)), "\n"))
-			}
+			countRuns := func() int { return countLines(t, runLog) }
 			run := func() {
 				require.NoError(t, ExecuteWorkflow(atmosConfig, "templated-inputs", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
 			}
@@ -96,7 +114,7 @@ func TestExecuteWorkflow_TemplatedInputsRenderErrorFails(t *testing.T) {
 	workflowDef := &schema.WorkflowDefinition{
 		Steps: []schema.WorkflowStep{{
 			Name:             "compile",
-			Command:          "echo ran > " + filepath.ToSlash(marker),
+			Command:          appendLineCommand(t, marker),
 			Type:             "shell",
 			WorkingDirectory: tmpDir,
 			Inputs:           &schema.Inputs{Sources: []string{"builds/{{ .env.TARGET | noSuchTemplateFunction }}/**"}},
@@ -111,4 +129,94 @@ func TestExecuteWorkflow_TemplatedInputsRenderErrorFails(t *testing.T) {
 	assert.Contains(t, err.Error(), `step "compile"`)
 	assert.Contains(t, err.Error(), "inputs.sources")
 	assert.NoFileExists(t, marker)
+}
+
+// TestExecuteWorkflow_TemplatedInputsEnvErrorFailsStep verifies that when a workflow env value
+// fails to render, the step fails instead of rendering its inputs.sources against the base
+// environment, where a checksum cached for another path would skip the step and report success.
+func TestExecuteWorkflow_TemplatedInputsEnvErrorFailsStep(t *testing.T) {
+	t.Setenv("TARGET", "api")
+	tmpDir := filepath.Join(t.TempDir(), "dir with space")
+	require.NoError(t, os.MkdirAll(tmpDir, 0o755))
+	for _, target := range []string{"api", "web"} {
+		path := filepath.Join(tmpDir, "builds", target, "main.go")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("v1"), 0o644))
+	}
+	runLog := filepath.Join(tmpDir, "run.txt")
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	workflowDef := func(env map[string]string) *schema.WorkflowDefinition {
+		return &schema.WorkflowDefinition{
+			Env: env,
+			Steps: []schema.WorkflowStep{{
+				Name:             "compile",
+				Command:          appendLineCommand(t, runLog),
+				Type:             "shell",
+				WorkingDirectory: tmpDir,
+				Inputs:           &schema.Inputs{Sources: []string{"builds/{{ .env.TARGET }}/**"}},
+			}},
+		}
+	}
+
+	// Cache the checksum of builds/api, the path the base environment selects.
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "templated-inputs-env", "/path/to/workflow.yaml", workflowDef(nil), false, "", "", ""))
+	require.Equal(t, 1, countLines(t, runLog), "first run must execute")
+
+	broken := map[string]string{"TARGET": "web", "OTHER": "{{ .env.TARGET | noSuchTemplateFunction }}"}
+	err := ExecuteWorkflow(atmosConfig, "templated-inputs-env", "/path/to/workflow.yaml", workflowDef(broken), false, "", "", "")
+
+	require.Error(t, err, "a workflow env value that fails to render must fail the step, not skip it")
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `step "compile"`)
+	assert.Equal(t, 1, countLines(t, runLog), "the step must not run with a partially resolved environment")
+}
+
+// TestExecuteWorkflow_TemplatedInputsUseStepStack verifies that {{ .flags.stack }} in inputs.sources
+// renders with each step's own effective stack, never an empty or earlier step's stack, so each
+// step hashes its own file.
+func TestExecuteWorkflow_TemplatedInputsUseStepStack(t *testing.T) {
+	tmpDir := t.TempDir()
+	dev := filepath.Join(tmpDir, "configs", "dev.yaml")
+	prod := filepath.Join(tmpDir, "configs", "prod.yaml")
+	for _, path := range []string{dev, prod} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("v1"), 0o644))
+	}
+	devLog := filepath.Join(tmpDir, "dev-runs.txt")
+	prodLog := filepath.Join(tmpDir, "prod-runs.txt")
+	step := func(name, stack, runLog string) schema.WorkflowStep {
+		return schema.WorkflowStep{
+			Name:             name,
+			Command:          appendLineCommand(t, runLog),
+			Type:             "shell",
+			Stack:            stack,
+			WorkingDirectory: tmpDir,
+			Inputs:           &schema.Inputs{Sources: []string{"configs/{{ .flags.stack }}.yaml"}},
+		}
+	}
+	workflowDef := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{
+		step("deploy-dev", "dev", devLog),
+		step("deploy-prod", "prod", prodLog),
+	}}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	run := func() {
+		require.NoError(t, ExecuteWorkflow(atmosConfig, "templated-inputs-stack", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
+	}
+
+	run()
+	assert.Equal(t, 1, countLines(t, devLog), "first run must execute the dev step")
+	assert.Equal(t, 1, countLines(t, prodLog), "first run must execute the prod step")
+	run()
+	assert.Equal(t, 1, countLines(t, devLog), "unchanged run must skip the dev step")
+	assert.Equal(t, 1, countLines(t, prodLog), "unchanged run must skip the prod step")
+
+	require.NoError(t, os.WriteFile(prod, []byte("v2"), 0o644))
+	run()
+	assert.Equal(t, 1, countLines(t, devLog), "editing the prod config must not rerun the dev step")
+	assert.Equal(t, 2, countLines(t, prodLog), "editing the prod config must rerun the prod step")
+
+	require.NoError(t, os.WriteFile(dev, []byte("v2"), 0o644))
+	run()
+	assert.Equal(t, 2, countLines(t, devLog), "editing the dev config must rerun the dev step")
+	assert.Equal(t, 2, countLines(t, prodLog), "editing the dev config must not rerun the prod step")
 }

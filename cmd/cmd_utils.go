@@ -1210,7 +1210,12 @@ func executeCustomCommand(
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			stepVars.SetTemplateData(data)
-			renderer := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), stepVars.UntemplatedValues(commandConditionEnv))
+			freshnessEnv, envErr := customCommandFreshnessEnv(stepVars, commandConfig, commandConditionEnv)
+			if envErr != nil {
+				exitOrRecordDependencyErr(cmd, envErr, "", "")
+				return
+			}
+			renderer := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), freshnessEnv)
 			rendered, renderErr := renderer.Apply(declared)
 			if renderErr != nil {
 				exitOrRecordDependencyErr(cmd, renderErr, "", "")

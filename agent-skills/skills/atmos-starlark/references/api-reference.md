@@ -60,7 +60,7 @@ more depth. If a name is not listed here, check that page before concluding it d
   absent/`None` gives EOF. Input is not included in command diagnostics.
   `env` values may be `None` to remove an inherited variable. `stdout_file=path` writes stdout straight to a
   file (never held in memory; `result.stdout` is `""`) with permissions `mode=` (default `0o600`, requires
-  `stdout_file`). `stdin_file=path` reads stdin from a file and is exclusive with `stdin=`.
+  `stdout_file`). `stdin_file=path` reads stdin from a file and is exclusive with `stdin=`. On Linux/macOS `stdin_file` must be a regular file or character device (e.g. `/dev/null`); FIFOs, sockets, and directories raise, since a FIFO read can wait for a writer past `timeout`. On Windows only directories are refused (applies to `exec.pipeline` too).
   `expect={"stdout": [...], "stderr": [...], "output": [...]}` lists regex patterns (optionally `/.../`, multiline,
   `output` = stdout then stderr); every list set needs one match, checked after exit 0. A mismatch fails and is
   retried only when `retry=` is passed, regardless of `retry.conditions`. `expect.stdout` and `expect.output`
@@ -69,7 +69,9 @@ more depth. If a name is not listed here, check that page before concluding it d
   regex string (matched against stdout then stderr, multiline) or `{"stdout": ..., "stderr": ..., "output": ...}`
   with a pattern or list per key; it requires `background=True`. Handle methods: `wait_ready(timeout=None)` returns
   the handle and raises when the process exits before ready (with its exit code), never started, or is not ready in
-  time (the timeout does not stop it); `wait()` returns the usual result and applies `check=` (after `cancel()` it
+  time (the timeout does not stop it); without `ready` the handle is ready as soon as `exec.run` returns, so
+  `wait_ready()` returns at once and confirms nothing (use `ready=` to gate on startup, or `wait()` to surface launch
+  errors); `wait()` returns the usual result and applies `check=` (after `cancel()` it
   returns without checking; stdout/stderr are the last 1 MiB); `cancel()` is idempotent and stops only the process
   group Atmos started, leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
   still-running process is cancelled through the defer stack when the script or task ends (also on `fail()` and

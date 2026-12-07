@@ -104,7 +104,23 @@ The step behaves like a [background container service](/steps/type/container#bac
 - **Teardown.** A [`cancel`](/steps/type/cancel) step stops the process, and Atmos stops any background process still running when the workflow ends, including on failure. Cancellation stops only the process group Atmos started, so a listener that was already running is left alone.
 - **Output.** Output is masked like any other step output. Set `output: none` to hide it. Atmos keeps the last 1 MiB of each stream.
 
-A background shell step cannot set `retry`, `expect`, `output: viewport`, a step-level `container`, `tty`, or `interactive`, because it runs until it is stopped. `ready` belongs only on a top-level background shell step. Background steps and `ready` are available in workflows; a custom command that sets either fails before any step runs, because custom commands run every step in the foreground.
+A background shell step cannot set `retry`, `expect`, `output: viewport`, an enabled step-level `container`, `tty`, or `interactive`, because it runs until it is stopped. `ready` belongs only on a top-level background shell step. Background steps and `ready` are available in workflows; a custom command that sets either fails before any step runs, because custom commands run every step in the foreground.
+
+A background shell step always runs on the host. When the workflow runs its steps in a [workflow container](/workflows/container), Atmos rejects a background shell step unless the step sets `container: false`, which confirms that the process runs on the host:
+
+```yaml
+workflows:
+  test:
+    container:
+      image: alpine:3.20
+    steps:
+      - name: api-forward
+        type: shell
+        command: kubectl port-forward svc/api 8080:80
+        background: true
+        ready: "^Forwarding from"
+        container: false   # The process runs on the host, outside the workflow container.
+```
 
 Starlark scripts get the same behavior from [`exec.run(..., background = True)`](/functions/automation/exec.run#background-processes).
 

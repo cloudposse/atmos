@@ -62,10 +62,10 @@ The variables match what each runner exposes to `command`:
 
 <dl>
   <dt>Custom commands</dt>
-  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`), which holds the process environment and the command-level `env` values that are plain text. Component data such as `.Component` is resolved only after the step is selected to run, so freshness patterns use the values above.</dd>
+  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`), which holds the process environment with the command-level `env` values written over it. Templated command-level values are rendered first, with the same arguments, flags, and earlier `env` values the command uses, so a pattern that reads such a key sees the value the command runs with. A value written with `!literal` is used as written, and values from `valueCommand` are left out. A command-level value that fails to render stops the run before the step starts. Component data such as `.Component` is resolved only after the step is selected to run, so freshness patterns use the values above.</dd>
 
   <dt>Workflows</dt>
-  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`; and `.steps.<name>` results of earlier steps.</dd>
+  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`, where `.flags.stack` holds the step's own effective stack (the `--stack` flag, then the step `stack`, then the workflow `stack`); and `.steps.<name>` results of earlier steps. A workflow or step `env` value that fails to render fails the step before its freshness is checked.</dd>
 
   <dt>Hooks</dt>
   <dd>The same data every other field of a hook step renders with, including `.env.<NAME>` from the hook's `env`.</dd>
@@ -75,7 +75,9 @@ A template that fails to render stops the run with an error naming the step, the
 
 ## Patterns that match no files
 
-A checksum over zero files never changes. When the `sources` patterns of a step together match no files, Atmos treats `checksum.changed` and `timestamp.changed` as `true`, runs the step on every invocation, and logs a warning that names the step and its patterns. Fix the patterns, or create the files they point at, to restore skipping. Steps that declare only [`artifacts`](/steps/artifacts) keep their usual behavior: they skip once every artifact exists.
+A checksum over zero files never changes. When the `sources` patterns of a step together match no files and the step's `when` evaluates `checksum.changed` or `timestamp.changed` (the default `when` does), Atmos sets both facts to `true` and logs a warning that names the step and its patterns. With the default `when`, the step then runs on every invocation. Fix the patterns, or create the files they point at, to restore skipping.
+
+The step's `when` still decides whether the step runs. A condition such as `checksum.changed && false` still skips the step. A condition that reads only the structured [`sources`](#advanced-structured-records) records gets no fallback and no warning, and sees an empty list. Steps that declare only [`artifacts`](/steps/artifacts) keep their usual behavior: they skip once every artifact exists.
 
 ## Facts exposed to `when`
 

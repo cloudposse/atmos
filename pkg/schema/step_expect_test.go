@@ -84,3 +84,49 @@ func TestExpect_MapstructureStringShorthand(t *testing.T) {
 	assert.Equal(t, &Expect{Output: []string{"done"}}, step.Expect)
 	assert.Equal(t, "done", original["expect"].(map[string]any)["output"], "the caller's map is not modified")
 }
+
+// TestExpect_DecodeYAMLRejectsDuplicateKeys verifies that a repeated expect key is refused instead
+// of keeping only the last value. Lists remain the way to give alternatives.
+func TestExpect_DecodeYAMLRejectsDuplicateKeys(t *testing.T) {
+	for _, tc := range []struct{ source, field string }{
+		{`expect: {response: [required], response: [".*"]}`, "`expect.response`"},
+		{`expect: {stdout: a, stdout: b}`, "`expect.stdout`"},
+		{`expect: {status: [200], status: [500]}`, "`expect.status`"},
+	} {
+		var step WorkflowStep
+		err := yaml.Unmarshal([]byte("type: http\n"+tc.source), &step)
+		require.ErrorIs(t, err, ErrWorkflowControlStepInvalid, tc.source)
+		assert.Contains(t, err.Error(), tc.field, tc.source)
+		assert.Contains(t, err.Error(), "is defined more than once", tc.source)
+	}
+}
+
+// TestExpect_DecodeYAMLMergeKeys verifies that YAML merge keys keep their precedence: explicit
+// keys override merged ones, the first merged mapping wins over later ones, and a merged scalar
+// pattern still uses the string shorthand.
+func TestExpect_DecodeYAMLMergeKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want *Expect
+	}{
+		{"explicit key overrides merged scalar", "base: &b {response: ignored, status: [500]}\nexpect: {<<: *b, response: [ok]}", &Expect{Status: []int{500}, Response: []string{"ok"}}},
+		{"explicit key before merge", "base: &b {response: ignored}\nexpect: {response: [ok], <<: *b}", &Expect{Response: []string{"ok"}}},
+		{"merged scalar uses the shorthand", "base: &b {response: ok}\nexpect: {<<: *b, status: [200]}", &Expect{Status: []int{200}, Response: []string{"ok"}}},
+		{"inline merge mapping", "expect: {<<: {stdout: a, stderr: [b]}, stderr: c}", &Expect{Stdout: []string{"a"}, Stderr: []string{"c"}}},
+		{"first merged mapping wins", "a: &a {stdout: first}\nb: &b {stdout: second, output: o}\nexpect: {<<: [*a, *b]}", &Expect{Stdout: []string{"first"}, Output: []string{"o"}}},
+		{"nested merge", "a: &a {stdout: deep, status: [201]}\nb: &b {<<: *a, stdout: mid}\nexpect: {<<: *b}", &Expect{Stdout: []string{"mid"}, Status: []int{201}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var step WorkflowStep
+			require.NoError(t, yaml.Unmarshal([]byte("type: http\n"+tt.yaml), &step))
+			assert.Equal(t, tt.want, step.Expect)
+		})
+	}
+
+	var step WorkflowStep
+	err := yaml.Unmarshal([]byte("type: http\nexpect: {<<: [a, b]}"), &step)
+	require.ErrorIs(t, err, ErrWorkflowControlStepInvalid)
+	assert.Contains(t, err.Error(), "merge")
+}

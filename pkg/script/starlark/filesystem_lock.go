@@ -141,8 +141,8 @@ func lockPaths(value starlark.Value) ([]string, error) {
 const maxLockSymlinkHops = 40
 
 // canonicalLockPaths resolves each path, follows symlinks in the parent directory (the lock file
-// may not exist yet) and in the final component, removes duplicates, and sorts so every script
-// acquires in the same order.
+// may not exist yet) and in the final component, removes duplicates, including hard links to one
+// existing file, and sorts so every script acquires in the same order.
 func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]string, error) {
 	seen := make(map[string]bool, len(paths))
 	result := make([]string, 0, len(paths))
@@ -157,7 +157,35 @@ func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]strin
 		}
 	}
 	sort.Strings(result)
-	return result, nil
+	return dedupeLockFiles(result), nil
+}
+
+// dedupeLockFiles drops a sorted path that names the same existing file as an earlier one, such
+// as a hard link to it, keeping the first in sorted order so every script picks the same path.
+// Locking one file twice would conflict with itself. An absent path keeps its canonical form.
+func dedupeLockFiles(paths []string) []string {
+	kept := make([]string, 0, len(paths))
+	var files []os.FileInfo
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err == nil && containsSameFile(files, info) {
+			continue
+		}
+		if err == nil {
+			files = append(files, info)
+		}
+		kept = append(kept, path)
+	}
+	return kept
+}
+
+func containsSameFile(files []os.FileInfo, info os.FileInfo) bool {
+	for _, file := range files {
+		if os.SameFile(file, info) {
+			return true
+		}
+	}
+	return false
 }
 
 // canonicalLockPath resolves symlinks in the parent directory and then in the final component,

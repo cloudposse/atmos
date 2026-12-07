@@ -122,6 +122,10 @@ func TestExecExpectArgumentValidation(t *testing.T) {
 		{"number instead of pattern", `{"output": 5}`, "invalid expect", nil},
 		{"http field", `{"status": [200]}`, "invalid expect", errUtils.ErrExpectFieldUnsupported},
 		{"invalid pattern", `{"output": ["("]}`, "invalid expect", errUtils.ErrExpectInvalidPattern},
+		{"None pattern entry", `{"output": [None]}`, "expect.output[0] must be a string, got NoneType", nil},
+		{"numeric pattern entry", `{"stdout": ["ok", 5]}`, "expect.stdout[1] must be a string, got int", nil},
+		{"None pattern field", `{"stderr": None}`, "expect.stderr must be a string or a list of strings", nil},
+		{"nested list entry", `{"output": [["a"]]}`, "expect.output[0] must be a string, got list", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -133,8 +137,10 @@ func TestExecExpectArgumentValidation(t *testing.T) {
 			}
 		})
 	}
-	// An empty dictionary declares no criteria.
-	runner := outputRunner(t, []string{"anything"}, []int{0})
-	_, err := runSource(t, `exec.run(["tool"], expect={})`, WithProcessRunner(runner))
-	require.NoError(t, err)
+	// An empty dictionary, or empty pattern lists, declare no criteria.
+	for _, criteria := range []string{`{}`, `{"output": []}`, `{"stdout": (), "stderr": []}`} {
+		runner := outputRunner(t, []string{"anything"}, []int{0})
+		_, err := runSource(t, `exec.run(["tool"], expect=`+criteria+`)`, WithProcessRunner(runner))
+		require.NoError(t, err, criteria)
+	}
 }

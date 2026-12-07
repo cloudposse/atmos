@@ -171,6 +171,29 @@ func TestFSLockDeduplicatesFinalSymlink(t *testing.T) {
 	requireLockFree(t, real)
 }
 
+// TestFSLockDeduplicatesHardLinks verifies that two lock paths naming the same existing file
+// through hard links are locked once. Locking both would self-deadlock with wait=True and report
+// contention without it.
+func TestFSLockDeduplicatesHardLinks(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	first := filepath.Join(dir, "a.lock")
+	require.NoError(t, os.WriteFile(first, nil, 0o600))
+	if err := os.Link(first, filepath.Join(dir, "b.lock")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	for _, source := range []string{
+		`output = fs.lock(["b.lock", "a.lock", "absent.lock"], lambda: "ok")`,
+		`output = fs.lock(["b.lock", "a.lock", "absent.lock"], lambda: "ok", wait=True, timeout="2s")`,
+	} {
+		result, err := runLockScript(t.Context(), dir, source, nil)
+		require.NoError(t, err, source)
+		assert.Equal(t, "ok", result.Value)
+	}
+	requireLockFree(t, first)
+	requireLockFree(t, filepath.Join(dir, "absent.lock"))
+}
+
 func TestFSLockRejectsSymlinkLoop(t *testing.T) {
 	t.Parallel()
 	dir := lockDir(t)

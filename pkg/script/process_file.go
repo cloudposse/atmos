@@ -142,21 +142,42 @@ func (o *outputFile) close() error {
 	return nil
 }
 
-// openInputFile opens a stdin source. A missing file or a directory is refused.
+// openInputFile opens a stdin source. It is opened non-blocking, so a FIFO with no writer cannot
+// block the open before the child starts, where neither the timeout nor cancellation applies.
+// The descriptor is then checked and handed to the child in blocking mode. A missing file or a
+// directory is refused, and where FIFOs exist, anything but a regular file.
 func openInputFile(path string) (*os.File, error) {
-	file, err := os.Open(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|nonBlockFlag, 0)
 	if err != nil {
 		return nil, serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdin_file %s cannot be opened: %s", path, err)
 	}
-	info, err := file.Stat()
-	if err == nil && info.IsDir() {
-		err = serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdin_file %s is a directory", path)
-	} else if err != nil {
-		err = serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdin_file %s cannot be inspected: %s", path, err)
-	}
-	if err != nil {
+	if err := prepareInputDescriptor(file, path); err != nil {
 		_ = file.Close()
 		return nil, err
 	}
 	return file, nil
+}
+
+// acceptedInputMode reports whether a stdin_file can be read without waiting for another process:
+// a regular file, or a character device such as /dev/null. FIFOs and sockets are refused, because
+// reading them can wait indefinitely for a writer and bypass the call's timeout.
+func acceptedInputMode(mode os.FileMode) bool {
+	return mode.IsRegular() || mode&os.ModeCharDevice != 0
+}
+
+// prepareInputDescriptor checks the opened stdin source and restores blocking reads.
+func prepareInputDescriptor(file *os.File, path string) error {
+	info, err := file.Stat()
+	switch {
+	case err != nil:
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdin_file %s cannot be inspected: %s", path, err)
+	case info.IsDir():
+		return serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdin_file %s is a directory", path)
+	case requireRegularInput && !acceptedInputMode(info.Mode()):
+		return serviceFailure(errUtils.ErrProcessFileInvalid, nil, "stdin_file %s is not a regular file or character device", path)
+	}
+	if err := setBlocking(file); err != nil {
+		return serviceFailure(errUtils.ErrProcessFileInvalid, err, "stdin_file %s cannot be prepared: %s", path, err)
+	}
+	return nil
 }

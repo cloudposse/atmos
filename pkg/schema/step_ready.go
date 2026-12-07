@@ -56,13 +56,18 @@ func (r *StepReady) UnmarshalYAML(node *yaml.Node) error {
 func (r *StepReady) decodeMapping(node *yaml.Node) error {
 	var decoded StepReady
 	targets := map[string]*[]string{"stdout": &decoded.Stdout, "stderr": &decoded.Stderr, "output": &decoded.Output}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		key := node.Content[i].Value
+	// Reject a repeated stream before decoding it, so a later key cannot replace a criterion.
+	pairs, err := flattenYAMLMapping(node, readyKey)
+	if err != nil {
+		return err
+	}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key := pairs[i].Value
 		target, ok := targets[key]
 		if !ok {
 			return fmt.Errorf("%w: `ready` does not support %q; use %s", ErrWorkflowControlStepInvalid, key, strings.Join(readyStreamFields, ", "))
 		}
-		if err := decodeStringOrSlice(node.Content[i+1], target); err != nil {
+		if err := decodeStringOrSlice(pairs[i+1], target); err != nil {
 			return fmt.Errorf("%w: `ready.%s` must be a pattern or a list of patterns", ErrWorkflowControlStepInvalid, key)
 		}
 	}

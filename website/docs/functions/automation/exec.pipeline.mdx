@@ -58,7 +58,7 @@ exec.pipeline(stages, working_directory = ..., env = ..., output = "stream", che
         is then empty. Recommended when the final output can be large.
     </dd>
     <dt>`stdin_file`</dt>
-    <dd>(Optional) A path whose contents become the first stage's standard input.</dd>
+    <dd>(Optional) A path whose contents become the first stage's standard input. On Linux and macOS it must be a regular file or a character device such as `/dev/null`; a FIFO, socket, or directory raises an error, because reading a FIFO can wait for a writer past the call's timeout. On Windows only a directory is refused.</dd>
     <dt>`mode`</dt>
     <dd>
         (Optional) Permissions for the file created by `stdout_file`, as an integer from `0o000` through `0o777`.
@@ -98,12 +98,21 @@ exec.pipeline([["pg_dumpall"], ["gzip", "-9"]], stdout_file = "backup.sql.gz")
 
 ### Filter command output
 
+The first stage prints each pod's namespace and name, and the second stage drops the lines whose namespace column is
+`kube-system`:
+
 ```python
 result = exec.pipeline(
-    [["kubectl", "get", "pods", "-A", "-o", "name"], ["grep", "-v", "kube-system"]],
+    [
+        [
+            "kubectl", "get", "pods", "-A", "--no-headers",
+            "-o", "custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name",
+        ],
+        ["grep", "-v", "-E", "^kube-system[[:space:]]"],
+    ],
     output = "capture",
 )
-pods = result.stdout.splitlines()
+pods = [line.split() for line in result.stdout.splitlines()]  # [namespace, name] pairs.
 ```
 
 ### Inspect each stage
