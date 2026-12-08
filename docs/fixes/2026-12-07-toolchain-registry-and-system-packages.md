@@ -12,7 +12,12 @@ Searching a secondary mise catalog for a tool and copying its name into an insta
 
 The Packer, Helmfile and Floci CI jobs also failed while installing tools from an Aqua source configured as a GitHub tree URL. GitHub returned an HTML page with status 200, which Atmos attempted to parse as YAML.
 
+A project pinned `system:yq 4.54.3` and defined `query` as an alias. Direct lookup rejected Homebrew's installed 4.53.3, while running the alias silently executed that version. Adding through the alias could also create conflicting declarations.
+
 ## Changes
+
+- System package lookup and manifest writes share a recipe identity. Both spellings honor the same pin, and an explicit replacement updates the existing declaration under the manifest lock.
+- The `system` version delegates executable selection to the inherited PATH. A shell, custom command or nested tool can use it without installing a package. Frozen execution treats it as an external executable.
 
 - Named mise results expose a catalog-qualified identifier such as `mise:secondary/demo`. Both search commands rank exact matches before applying the limit and emit an empty JSON array for a successful query with no results.
 - Alpine accepts installed package evidence alongside warnings from a successful, parseable apk query. Apt checks for usable indexes when a package lookup returns no candidate. Its diagnostic recommends `apt-get update` when indexes are missing.
@@ -35,6 +40,8 @@ A loopback field test configured two Aqua indexes that both defined the same rep
 
 The Terraform mixin plan acceptance test now leaves its output with the test runner. Its previous pipe capture read only after Terraform exited, allowing a full Windows pipe to block the command. The installation assertion passed locally with trace logging enabled. The original Windows shard timed out without naming a test.
 
+Real Homebrew checks exercised the 4.53.3/4.54.3 mismatch in both alias directions. Isolated projects exercised missing and replaced external executables, a mixed native/host/PATH install, and frozen execution with unchanged lockfile bytes. Custom commands used the inherited executable across all four install policies.
+
 ## Follow-ups
 
-None.
+The [toolchain PRD](../prd/toolchain-system-packages-and-mise-registry.md#frozen-installs-and-mise-parity) proposes separate frozen artifact installation and explicit host-package application.

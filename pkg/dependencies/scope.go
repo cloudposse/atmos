@@ -64,7 +64,7 @@ func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]d
 		if err != nil {
 			return nil, err
 		}
-		if _, _, canonical := splitOwnerRepo(id); compare && !canonical {
+		if _, _, canonical := splitOwnerRepo(id); compare && !canonical && deps[name] != toolchain.VersionSystem {
 			selector := name
 			if system {
 				selector = id

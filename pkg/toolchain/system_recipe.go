@@ -100,6 +100,29 @@ func systemRecipeRegistry(config *schema.AtmosConfiguration, target string) *sch
 	return winner
 }
 
+// systemRecipeID distinguishes configured recipes even when they expose the same
+// executable. An inferred recipe is defined by its host package and native fallback.
+func systemRecipeID(recipe *registry.Tool) string {
+	if recipe.RepoOwner != "" {
+		return recipe.RepoOwner + "/" + recipe.RepoName
+	}
+	return "system:" + recipe.Name + "=" + recipe.Managers[managerAtmos]
+}
+
+// systemManifestKeys returns existing spellings of the same system requirement.
+func systemManifestKeys(cfg *schema.AtmosConfiguration, manifest *ToolVersions, id string) []string {
+	var keys []string
+	for name := range manifest.Tools {
+		recipe, err := SystemRecipe(cfg, name)
+		// An invalid, unrelated declaration cannot identify the requested recipe.
+		if err == nil && recipe != nil && systemRecipeID(recipe) == id {
+			keys = append(keys, name)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 var systemID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*(/[A-Za-z0-9][A-Za-z0-9._+-]*)?$`)
 
 var systemPin = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+:~_-]*$`)

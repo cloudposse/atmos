@@ -116,6 +116,10 @@ func ForTool(config *schema.AtmosConfiguration, deps map[string]string, executab
 }
 
 func (t *toolIdentity) providesExecutable(name, version, executable string) bool {
+	if version == toolchain.VersionSystem {
+		s, err := toolchain.ResolvePathRequest(t.config, name, version)
+		return err == nil && normalizeExecutable(s.Package) == executable
+	}
 	if t.keyMatchesExecutable(name, executable) {
 		return true
 	}

@@ -47,7 +47,7 @@ func RunPackageRequests(ctx context.Context, args []string, o PackageOptions) (b
 			return true, err
 		}
 	}
-	if len(p.requests) == 0 && allowNative {
+	if len(p.requests) == 0 && len(p.pathTools) == 0 && allowNative {
 		return false, nil
 	}
 	if p.invalid != nil {
@@ -81,6 +81,7 @@ type packagePlan struct {
 	requests, identities, namesByIdentity map[string]string
 	groups                                map[string][]SystemSelection
 	native                                []string
+	pathTools                             []string
 	skipped                               int
 	invalid                               error // Defer malformed native specs to the native-only install path.
 }
@@ -94,12 +95,24 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 		p.invalid = err
 		return nil
 	}
+	pathTool, err := ResolvePathRequest(p.cfg, name, version)
+	if err != nil {
+		return err
+	}
+	if pathTool != nil {
+		if !p.options.OnlyPackages {
+			p.pathTools = append(p.pathTools, name)
+		} else if explicit {
+			return fmt.Errorf("%w: %s is a PATH executable, not a system package", ErrInvalidToolSpec, name)
+		}
+		return nil
+	}
 	recipe, err := SystemRecipe(p.cfg, name)
 	if err != nil {
 		return err
 	}
 	if recipe != nil {
-		return p.addRequest(name, version, systemRecipeBinary(recipe))
+		return p.addRequest(name, version, systemRecipeID(recipe))
 	}
 	if !p.options.OnlyPackages {
 		p.native = append(p.native, spec)
@@ -112,7 +125,7 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 }
 
 func (p *packagePlan) addRequest(name, version, id string) error {
-	version, err := systemRequestVersion(p.cfg, name, version)
+	version, err := systemRequestVersion(p.cfg, id, version)
 	if err != nil {
 		return err
 	}
@@ -140,6 +153,10 @@ func (p *packagePlan) execute(ctx context.Context, args []string) error {
 	if p.options.Action == packageStatus {
 		return nil
 	}
+	for _, name := range p.pathTools {
+		ui.Infof("Skipped %s@%s (provided by PATH)", name, VersionSystem)
+	}
+	p.skipped += len(p.pathTools)
 	// Validate every manager batch before any job is allowed to mutate state.
 	for manager, items := range p.groups {
 		if _, err := systemBatch(p.cfg, manager, items); err != nil {
@@ -264,7 +281,7 @@ func (p *packagePlan) checkDeclarations(args []string) error {
 		if recipe == nil {
 			continue
 		}
-		if err := p.checkDeclaredPins(key, pins, systemRecipeBinary(recipe)); err != nil {
+		if err := p.checkDeclaredPins(key, pins, systemRecipeID(recipe)); err != nil {
 			return err
 		}
 	}
@@ -273,7 +290,7 @@ func (p *packagePlan) checkDeclarations(args []string) error {
 
 func (p *packagePlan) checkDeclaredPins(key string, pins []string, id string) error {
 	for name, version := range p.requests {
-		if p.identities[name] != id || name == key && p.options.AsDefault {
+		if p.identities[name] != id || p.options.AsDefault {
 			continue
 		}
 		if len(pins) != 1 || version != pins[0] {

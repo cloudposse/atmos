@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
@@ -18,10 +19,8 @@ func resolveSystemDependencies(env *ToolchainEnvironment, cfg *schema.AtmosConfi
 	for _, name := range slices.Sorted(maps.Keys(deps)) {
 		s := installed[name]
 		var err error
-		if allowInstall {
-			s, err = toolchain.ResolveSystem(context.Background(), cfg, name, deps[name], false)
-		} else if s == nil {
-			s, err = toolchain.ResolveInstalledSystem(context.Background(), cfg, name, deps[name])
+		if s == nil {
+			s, err = selectDependency(cfg, name, deps[name], allowInstall)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("dependency %s: %w", name, err)
@@ -34,15 +33,41 @@ func resolveSystemDependencies(env *ToolchainEnvironment, cfg *schema.AtmosConfi
 			copied = true
 		}
 		delete(remaining, name)
-		path, err := toolchain.EnsureSystemDependency(cfg, s, allowInstall)
-		if err != nil {
-			return nil, err
-		}
-		if err := env.addSystemBinary(name, path); err != nil {
+		if err := env.addSelectedDependency(cfg, s, allowInstall); err != nil {
 			return nil, err
 		}
 	}
 	return remaining, nil
+}
+
+// selectDependency resolves PATH requests before checking any package provider.
+func selectDependency(cfg *schema.AtmosConfiguration, name, version string, allowInstall bool) (*toolchain.SystemSelection, error) {
+	if version == toolchain.VersionSystem {
+		return toolchain.ResolvePathRequest(cfg, name, version)
+	}
+	if allowInstall {
+		return toolchain.ResolveSystem(context.Background(), cfg, name, version, false)
+	}
+	return toolchain.ResolveInstalledSystem(context.Background(), cfg, name, version)
+}
+
+func (env *ToolchainEnvironment) addSelectedDependency(cfg *schema.AtmosConfiguration, s *toolchain.SystemSelection, allowInstall bool) error {
+	if s.Request == toolchain.VersionSystem {
+		path, err := s.PathExecutable()
+		if err != nil {
+			return err
+		}
+		if env.external == nil {
+			env.external = make(map[string]string)
+		}
+		env.external[s.Package] = path
+		return env.recordSelection(s.Name, path, s.Package)
+	}
+	path, err := toolchain.EnsureSystemDependency(cfg, s, allowInstall)
+	if err != nil {
+		return err
+	}
+	return env.addSystemBinary(s.Name, path)
 }
 
 func (env *ToolchainEnvironment) addSystemBinary(name, path string) error {
@@ -60,4 +85,26 @@ func (env *ToolchainEnvironment) addSystemBinary(name, path string) error {
 		env.dirs = append(env.dirs, dir)
 	}
 	return nil
+}
+
+// Keep an external command ahead of bundled or previously selected binaries with
+// the same name. Expose just that executable so its directory cannot shadow an
+// unrelated pinned tool. Ordinary PATH selections require no shim.
+func (env *ToolchainEnvironment) preserveExternalCommands(path string) (string, error) {
+	if len(env.external) == 0 {
+		return path, nil
+	}
+	for _, name := range sortedKeys(env.external) {
+		binary := env.external[name]
+		dir, err := toolchain.ExternalBinaryDir(name, binary, path)
+		if err != nil {
+			return "", err
+		}
+		if dir == "" {
+			continue
+		}
+		env.dirs = append([]string{dir}, env.dirs...)
+		path = envpkg.PrependToPath(path, dir)
+	}
+	return path, nil
 }

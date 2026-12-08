@@ -31,6 +31,8 @@ type ToolchainEnvironment struct {
 	// resolved maps bare command names (e.g. "tofu") to absolute paths.
 	resolved     map[string]string
 	declarations map[string]string
+	// external records the caller's PATH selections for the final subprocess PATH check.
+	external map[string]string
 }
 
 // ForComponent creates a ToolchainEnvironment by resolving dependencies from
@@ -427,6 +429,10 @@ func newEnvironmentWithPresent(atmosConfig *schema.AtmosConfiguration, install, 
 		}
 		toolchainPATH = strings.Join(systemDirs, string(os.PathListSeparator))
 	}
+	toolchainPATH, err = env.preserveExternalCommands(toolchainPATH)
+	if err != nil {
+		return nil, err
+	}
 	if toolchainPATH != getPathFromEnv() {
 		env.path = toolchainPATH
 	}
@@ -551,11 +557,11 @@ func ForExplicitDependencies(config *schema.AtmosConfiguration, tools map[string
 }
 
 // recordSelection rejects two providers for the same command before launching a child.
-func (e *ToolchainEnvironment) recordSelection(tool, binary string) error {
+func (e *ToolchainEnvironment) recordSelection(tool, binary string, names ...string) error {
 	if e.declarations == nil {
 		e.declarations = map[string]string{}
 	}
-	for _, key := range []string{tool, normalizeExecutable(filepath.Base(binary))} {
+	for _, key := range append(names, tool, normalizeExecutable(filepath.Base(binary))) {
 		if old, ok := e.resolved[key]; ok && old != binary {
 			return fmt.Errorf("%w: conflicting dependencies.tools[%q] and dependencies.tools[%q] select %s and %s for %s", errUtils.ErrDependencyResolution, e.declarations[key], tool, old, binary, key)
 		}

@@ -53,8 +53,8 @@ func TestGetCurrentPath_EmptyFallback(t *testing.T) {
 func TestConstructFinalPath_BothEmpty(t *testing.T) {
 	// Edge case: both pathEntries and currentPath are empty.
 	result := constructFinalPath([]string{}, "")
-	// Should just be the separator.
-	assert.Equal(t, string(os.PathListSeparator), result)
+	// With no additions the inherited value is preserved verbatim.
+	assert.Empty(t, result)
 }
 
 func TestResolveDirPath_RelativeReturnsDir(t *testing.T) {
@@ -92,7 +92,7 @@ func TestConstructFinalPath(t *testing.T) {
 			name:        "empty entries",
 			pathEntries: []string{},
 			currentPath: "/usr/bin",
-			expected:    sep + "/usr/bin",
+			expected:    "/usr/bin",
 		},
 		{
 			name:        "empty current path",

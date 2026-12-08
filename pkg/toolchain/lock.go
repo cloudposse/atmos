@@ -67,7 +67,7 @@ func RunLock(toolNames []string, opts LockOptions) error {
 		return err
 	}
 	if len(targets) == 0 {
-		ui.Writef("No tools found in %s\n", filePath)
+		ui.Writef("No artifacts to lock in %s\n", filePath)
 		return nil
 	}
 
@@ -140,6 +140,15 @@ func resolveLockTargets(toolVersions *ToolVersions, toolNames []string) ([]toolI
 		key := name
 		versions := toolVersions.Tools[key]
 		if !all {
+			if v, err := pathManifestVersion(GetAtmosConfig(), toolVersions, name); err != nil {
+				return nil, err
+			} else if v == VersionSystem {
+				if _, err := externalCommandName(GetAtmosConfig(), name); err != nil {
+					return nil, err
+				}
+				ui.Infof("Skipped %s (provided by PATH)", name)
+				continue
+			}
 			id, v, found := LookupToolVersion(name, toolVersions, installer.GetResolver())
 			if !found {
 				return nil, fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
@@ -175,6 +184,13 @@ func resolveLockTargets(toolVersions *ToolVersions, toolNames []string) ([]toolI
 // native fallback so a frozen install can use it on another host.
 func lockTarget(inst *Installer, name, version string, all bool) (*toolInfo, error) {
 	cfg := GetAtmosConfig()
+	if version == VersionSystem {
+		if _, err := externalCommandName(cfg, name); err != nil {
+			return nil, err
+		}
+		ui.Infof("Skipped %s (provided by PATH)", name)
+		return nil, nil
+	}
 	recipe, err := SystemRecipe(cfg, name)
 	if err != nil {
 		return nil, err

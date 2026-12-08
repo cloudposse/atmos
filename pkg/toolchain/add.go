@@ -17,7 +17,7 @@ func AddToolVersion(tool, version string, setAsDefault bool) error {
 	if err != nil {
 		return err
 	}
-	if recipe == nil {
+	if recipe == nil && version != VersionSystem {
 		if err := ValidateVersionSpec(version); err != nil {
 			return err
 		}

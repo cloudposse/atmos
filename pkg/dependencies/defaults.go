@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // defaultsRequest describes the run an environment is built for. The
@@ -158,7 +159,8 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 
 	for i := range groups {
 		group := &groups[i]
-		if req.use == manifestInstallAll || (req.use == manifestSelected && ids.groupSelected(group, req.selected)) {
+		needsSelected := req.use == manifestSelected || group.version == toolchain.VersionSystem
+		if req.use == manifestInstallAll || (needsSelected && ids.groupSelected(group, req.selected)) {
 			plan.install[group.key()] = group.version
 			continue
 		}

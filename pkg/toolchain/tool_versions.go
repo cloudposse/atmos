@@ -211,6 +211,11 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 	if version == "" {
 		return fmt.Errorf("%w: cannot add tool '%s' without a version", ErrInvalidToolSpec, tool)
 	}
+	if version == VersionSystem {
+		if _, err := ResolvePathRequest(GetAtmosConfig(), tool, version); err != nil {
+			return err
+		}
+	}
 	return withToolVersionsLock(filePath, func() error {
 		// Load existing tool versions while holding the lock so separate Atmos
 		// processes cannot lose each other's additions.
@@ -227,12 +232,14 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 			return err
 		}
 		if recipe != nil {
-			return addSystemPin(filePath, toolVersions, tool, version, asDefault)
+			keys := systemManifestKeys(GetAtmosConfig(), toolVersions, systemRecipeID(recipe))
+			if len(keys) == 0 {
+				keys = []string{tool}
+			}
+			return addSystemPin(filePath, toolVersions, keys, version, asDefault)
 		}
 
-		installer := NewInstaller()
-		resolver := installer.GetResolver()
-		if duplicateKey := findDuplicateKey(toolVersions, tool, version, resolver); duplicateKey != "" {
+		if duplicateKey := duplicateManagedVersion(toolVersions, tool, version); duplicateKey != "" {
 			// The version is already tracked under a different key (an alias vs. its
 			// canonical owner/repo form, or vice versa). Don't create a second,
 			// disconnected entry -- but when the caller wants this version to become
@@ -248,6 +255,14 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 		AddVersionToTool(toolVersions, tool, version, asDefault)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+// A PATH declaration names an executable directly and has no registry identity.
+func duplicateManagedVersion(versions *ToolVersions, tool, version string) string {
+	if version == VersionSystem {
+		return ""
+	}
+	return findDuplicateKey(versions, tool, version, NewInstaller().GetResolver())
 }
 
 func withToolVersionsLock(filePath string, fn func() error) error {
@@ -546,17 +561,24 @@ func RemoveToolFromVersions(filePath, tool, version string) error {
 	})
 }
 
-func addSystemPin(filePath string, toolVersions *ToolVersions, tool, version string, asDefault bool) error {
+func addSystemPin(filePath string, toolVersions *ToolVersions, keys []string, version string, asDefault bool) error {
 	if err := validateSystemPin(version); err != nil {
 		return err
 	}
-	old := toolVersions.Tools[tool]
-	if len(old) == 1 && old[0] == version {
+	changed := false
+	for _, key := range keys {
+		old := toolVersions.Tools[key]
+		if len(old) == 1 && old[0] == version {
+			continue
+		}
+		if len(old) > 0 && !asDefault {
+			return fmt.Errorf("%w: %s already requires %s; use add --default to replace it", ErrInvalidToolSpec, key, strings.Join(old, " "))
+		}
+		toolVersions.Tools[key] = []string{version}
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
-	if len(old) > 0 && !asDefault {
-		return fmt.Errorf("%w: %s already requires %s; use add --default to replace it", ErrInvalidToolSpec, tool, strings.Join(old, " "))
-	}
-	toolVersions.Tools[tool] = []string{version}
 	return saveToolVersionsUnlocked(filePath, toolVersions)
 }

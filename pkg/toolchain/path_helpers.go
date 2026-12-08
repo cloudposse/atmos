@@ -12,6 +12,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
@@ -106,8 +107,9 @@ func appendUniqueDirs(pathEntries []string, seen map[string]struct{}, dirs []str
 func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLocator, relativeFlag bool) ([]string, []ToolPath, error) {
 	var pathEntries []string
 	var toolPaths []ToolPath
-	headerReady := false
+	noDirNeeded := false
 	var hostEntries []string
+	var externals []*SystemSelection
 	seen := make(map[string]struct{}) // Track seen paths to avoid duplicates.
 
 	for toolName, versions := range toolVersions.Tools {
@@ -117,6 +119,18 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 
 		version := versions[0] // Default version.
 
+		if version == VersionSystem {
+			external, err := ResolvePathRequest(GetAtmosConfig(), toolName, version)
+			if err != nil {
+				return nil, nil, err
+			}
+			noDirNeeded = true
+			if external.Ready {
+				externals = append(externals, external)
+				toolPaths = append(toolPaths, ToolPath{Tool: toolName, Version: version, Path: filepath.Dir(external.Binary)})
+			}
+			continue
+		}
 		s, err := ResolveInstalledSystem(context.Background(), GetAtmosConfig(), toolName, version)
 		if errors.Is(err, errSystemUnavailable) {
 			continue
@@ -129,7 +143,7 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 		}
 		if s != nil {
 			if s.Binary == "" {
-				headerReady = true
+				noDirNeeded = true
 				continue
 			}
 			dir, err := SystemBinaryDir(s.Binary)
@@ -179,7 +193,7 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 		toolPaths = append(toolPaths, ToolPath{Tool: toolName, Version: version, Path: dirPath})
 	}
 
-	if len(pathEntries) == 0 && len(hostEntries) == 0 && !headerReady {
+	if len(pathEntries) == 0 && len(hostEntries) == 0 && !noDirNeeded {
 		return nil, nil, errUtils.Build(ErrToolNotFound).
 			WithExplanation("no installed tools found from tool-versions file").
 			WithHint("Run 'atmos toolchain add <tool@version>' to add and install tools").
@@ -190,6 +204,19 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 	sort.Strings(pathEntries)
 	sort.Strings(hostEntries)
 	pathEntries = append(hostEntries, pathEntries...)
+	var overrides []string
+	childPath := constructFinalPath(pathEntries, getCurrentPath())
+	for _, external := range externals {
+		dir, err := ExternalBinaryDir(external.Package, external.Binary, childPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if dir != "" {
+			overrides = appendUniqueDirs(overrides, seen, []string{dir})
+		}
+	}
+	sort.Strings(overrides)
+	pathEntries = append(overrides, pathEntries...)
 	sort.Slice(toolPaths, func(i, j int) bool {
 		return toolPaths[i].Tool < toolPaths[j].Tool
 	})
@@ -242,5 +269,20 @@ func getCurrentPath() string {
 
 // constructFinalPath constructs the final PATH by prepending tool paths to current PATH.
 func constructFinalPath(pathEntries []string, currentPath string) string {
+	if len(pathEntries) == 0 {
+		return currentPath
+	}
 	return strings.Join(pathEntries, string(os.PathListSeparator)) + string(os.PathListSeparator) + currentPath
+}
+
+// ExternalBinaryDir exposes just the selected external executable if a managed
+// directory would otherwise shadow it in a child process.
+func ExternalBinaryDir(name, binary, searchPath string) (string, error) {
+	defer perf.Track(nil, "toolchain.ExternalBinaryDir")()
+	extensions, _ := os.LookupEnv("PATHEXT")
+	first, err := process.LookPath(".", []string{"PATH=" + searchPath, "PATHEXT=" + extensions}, name)
+	if err == nil && first == binary {
+		return "", nil
+	}
+	return SystemBinaryDir(binary)
 }

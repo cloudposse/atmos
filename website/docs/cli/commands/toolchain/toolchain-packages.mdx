@@ -33,6 +33,17 @@ install commands accept `--max-concurrency`, which overrides
 `ATMOS_TOOLCHAIN_MAX_CONCURRENCY` and `toolchain.max_concurrency`. Use
 `--viewport` on an interactive terminal to see recent manager output.
 
+### Use a tool already on PATH
+
+If your CI image supplies jq, put `jq system` in `.tool-versions`. Atmos skips this entry during
+installation. Use `atmos toolchain which jq` to print the executable path or
+`atmos toolchain exec jq -- --version` to run it. Execution reports a missing executable when jq is
+absent from PATH. Frozen mode also uses the inherited executable and creates no artifact lock for it.
+
+Use `system:jq present` when the package manager should check that jq is installed. For an exact
+requirement such as `system:yq 4.54.3`, a configured alias like `query: system:yq` enforces the
+same version in `which` and `exec`.
+
 ### Headers and platform-specific package names
 
 Configure an inline system recipe to map one declaration to different package

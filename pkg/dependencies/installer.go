@@ -186,6 +186,16 @@ func (i *Installer) EnsureTools(dependencies map[string]string) error {
 	// Collect missing tools.
 	var missingTools []string
 	for tool, version := range dependencies {
+		if version == toolchain.VersionSystem {
+			selection, err := toolchain.ResolvePathRequest(i.atmosConfig, tool, version)
+			if err != nil {
+				return err
+			}
+			if _, err := selection.PathExecutable(); err != nil {
+				return err
+			}
+			continue
+		}
 		if !i.isToolInstalled(tool, version) {
 			missingTools = append(missingTools, fmt.Sprintf("%s@%s", tool, version))
 		}
@@ -369,7 +379,7 @@ func (i *Installer) fetchAvailableVersionsWithRetry(candidate native.ToolCandida
 // isConstraint returns true if the version string is a semver constraint
 // rather than a concrete version. Constraints contain operators like ^, ~, >, <, =, ||, or spaces.
 func isConstraint(version string) bool {
-	if version == "" || version == "latest" {
+	if version == "" || version == "latest" || version == toolchain.VersionSystem {
 		return false
 	}
 	// A concrete version parses successfully as a semver version.
@@ -459,6 +469,13 @@ func (i *Installer) ResolveExecutablePath(deps map[string]string, executable str
 
 	// Try to find the executable in toolchain-installed dependencies.
 	for tool, version := range deps {
+		if version == toolchain.VersionSystem {
+			s, err := toolchain.ResolvePathRequest(i.atmosConfig, tool, version)
+			if err == nil && s.Ready && (s.Package == executable || tool == executable) {
+				return s.Binary
+			}
+			continue
+		}
 		owner, repo, err := resolveToolVersion(i.resolver, tool, version)
 		if err != nil {
 			continue
@@ -610,6 +627,9 @@ func collectToolchainDirs(locator *toolchain.Installer, resolver toolchain.ToolR
 	// so it must not depend on map iteration order.
 	for _, tool := range slices.Sorted(maps.Keys(dependencies)) {
 		version := dependencies[tool]
+		if version == toolchain.VersionSystem {
+			continue
+		}
 		// Resolve tool to owner/repo using the shared resolver.
 		owner, repo, err := resolveToolVersion(resolver, tool, version)
 		if err != nil {

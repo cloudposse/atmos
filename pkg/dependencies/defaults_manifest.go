@@ -6,10 +6,10 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 const (
-	systemVersion     = "system"
 	refVersionPrefix  = "ref:"
 	pathVersionPrefix = "path:"
 
@@ -53,15 +53,13 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // usableDefaults drops manifest entries that cannot be applied as project
-// defaults: `system`, `ref:` and `path:` versions, and bare operator tokens.
+// defaults: `ref:` and `path:` versions, and bare operator tokens.
 // Dropped entries are logged and never abort a run.
 func usableDefaults(manifest map[string]string) map[string]string {
 	usable := make(map[string]string, len(manifest))
 	for _, tool := range sortedKeys(manifest) {
 		version := strings.TrimSpace(manifest[tool])
 		switch {
-		case version == systemVersion:
-			log.Debug("Skipping .tool-versions entry: version is system", logKeyTool, tool)
 		case strings.HasPrefix(version, refVersionPrefix), strings.HasPrefix(version, pathVersionPrefix):
 			log.Debug("Skipping .tool-versions entry: version is not an installable release", logKeyTool, tool, "version", version)
 		case constraintOperatorTokens[version]:
@@ -123,7 +121,7 @@ func (ids *toolIdentity) hostIdentities(manifest, explicit map[string]string) ma
 			}
 			if system {
 				versions[raw] = scope[tool]
-			} else {
+			} else if scope[tool] != toolchain.VersionSystem {
 				nativeNames[raw] = true
 			}
 		}

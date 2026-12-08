@@ -83,18 +83,19 @@ Choose the declaration in `.tool-versions` according to what the project needs.
 
 | Declaration | What satisfies it |
 |-------------|-------------------|
+| `jq system` | The executable on the inherited PATH. Use this when the developer shell or CI image supplies jq. |
 | `jq 1.7.1` | An Atmos-managed jq binary at 1.7.1, using the configured name mapping. |
 | `system:jq present` | Any jq version recorded by an eligible package manager. Native fallback needs one locked or declared jq version. |
 | `system:jq 1.7.1` | A provider that supplies jq 1.7.1. For example, Alpine's `1.7.1-r0` satisfies this upstream pin. |
 
-When migrating from mise, `jq system` means “run the jq already on my shell's PATH.” Atmos reads the
-second word as a version. Use `system:jq present` if the project wants Atmos to check the package
-manager and install jq on explicit request. For an existing executable that only needs a PATH check,
-use a `require` step in the workflow.
+A mise project can keep `jq system` in its shared manifest. Atmos skips it during installation.
+Use `atmos toolchain which jq` to inspect the selected path. Execution reports a missing executable
+when PATH cannot supply it. Use `system:jq present` when the project needs a package manager to
+check or install jq.
 
-System requirements take one pin. Replace it with `atmos toolchain add --default system:jq@1.8.0`.
-For pinned host tools, use the same name in the manifest and in `which` or `exec`. In the current
-implementation, declaring `system:yq` and running its alias can bypass the declared version.
+System packages take one pin. Aliases and their targets share the same pin. If `query` is an alias
+for `system:yq`, declaring `system:yq 4.54.3` also requires 4.54.3 for `atmos toolchain exec query`.
+Use `atmos toolchain add --default system:yq@4.54.3` to replace an existing requirement.
 
 By default, `toolchain.prefer` is `[host, atmos]`. Set it to `[nix, host, atmos]` to consider an
 available Nix executable first. `host` selects the platform's manager (brew on macOS, apt on Debian
@@ -113,6 +114,8 @@ Use `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true atmos toolchain install` to enforce t
 package version alone supplies no artifact checksum. Frozen mode skips brew, apt, apk and Nix even
 when they report the requested version as installed. A system requirement can still succeed through
 an allowed Atmos fallback with a matching artifact lock for the current OS and architecture.
+An explicit PATH declaration such as `jq system` delegates version selection to the environment
+even in frozen mode. It has no artifact lock.
 
 ### Where to Declare a Tool
 

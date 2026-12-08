@@ -1,8 +1,8 @@
 package dependencies
 
 import (
-	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -85,7 +85,7 @@ func (t *toolIdentity) identity(tool, version string, localOnly bool) (string, e
 	if _, _, ok := splitOwnerRepo(target); ok {
 		return target, nil
 	}
-	if system {
+	if system || version == toolchain.VersionSystem {
 		return target, nil
 	}
 	return t.nativeIdentity(tool, version, localOnly)
@@ -132,7 +132,7 @@ func (t *toolIdentity) rememberIdentity(tool, id string) {
 // disk exactly. A constraint (for example `~>1.9.0`) resolves to the highest
 // installed version that satisfies it. Nothing is ever downloaded.
 func (t *toolIdentity) installedKey(key, id, version string) (string, bool) {
-	s, err := toolchain.ResolveInstalledSystem(context.Background(), t.config, key, version)
+	s, err := selectDependency(t.config, key, version, false)
 	if err != nil {
 		return "", false
 	}
@@ -227,6 +227,16 @@ func (t *toolIdentity) highestInstalledMatch(owner, repo, constraint string) (st
 // groupSelected reports whether any manifest key in the group matches any of the
 // selected executables.
 func (t *toolIdentity) groupSelected(group *defaultGroup, selected []string) bool {
+	if len(selected) == 0 {
+		return false
+	}
+	if group.version == toolchain.VersionSystem {
+		if path, err := toolchain.ResolvePathRequest(t.config, group.key(), group.version); err == nil {
+			return slices.Contains(selected, normalizeExecutable(path.Package)) || slices.ContainsFunc(group.keys, func(key string) bool {
+				return slices.Contains(selected, key)
+			})
+		}
+	}
 	for _, exe := range selected {
 		if filepath.Base(group.identity) == exe {
 			return true

@@ -129,7 +129,7 @@ func (resolver *systemResolver) resolve(ctx context.Context, name, version strin
 	if recipe == nil || err != nil {
 		return nil, err
 	}
-	version, err = systemRequestVersion(cfg, name, version)
+	version, err = systemRequestVersion(cfg, systemRecipeID(recipe), version)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (resolver *systemResolver) selectProvider(ctx context.Context, order []stri
 	return s, fmt.Errorf("%w: cannot satisfy %s@%s (%s); run atmos toolchain packages install", errSystemUnavailable, s.Name, s.Request, strings.Join(s.Reasons, "; "))
 }
 
-func systemRequestVersion(cfg *schema.AtmosConfiguration, name, version string) (string, error) {
+func systemRequestVersion(cfg *schema.AtmosConfiguration, id, version string) (string, error) {
 	if version != "" {
 		return version, nil
 	}
@@ -176,10 +176,20 @@ func systemRequestVersion(cfg *schema.AtmosConfiguration, name, version string) 
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	if manifest != nil && len(manifest.Tools[name]) > 0 {
-		return manifest.Tools[name][0], nil
+	if manifest == nil {
+		return packagePresent, nil
 	}
-	return packagePresent, nil
+	keys := systemManifestKeys(cfg, manifest, id)
+	if len(keys) == 0 {
+		return packagePresent, nil
+	}
+	pins := manifest.Tools[keys[0]]
+	for _, key := range keys {
+		if len(pins) != 1 || !slices.Equal(pins, manifest.Tools[key]) {
+			return "", fmt.Errorf("%w: expected one consistent system pin for %s", ErrInvalidToolSpec, strings.Join(keys, ", "))
+		}
+	}
+	return pins[0], nil
 }
 
 type systemResolver struct {

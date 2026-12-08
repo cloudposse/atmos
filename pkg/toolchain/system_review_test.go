@@ -67,6 +67,8 @@ func TestSystemReviewManifestEffectivePin(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte(manifest), 0o600))
 	opts := PackageOptions{OnlyPackages: true, Action: "install"}
 	_, err := RunPackageRequests(t.Context(), []string{"data"}, opts)
+	require.NoError(t, err)
+	_, err = RunPackageRequests(t.Context(), []string{"data@present"}, opts)
 	require.ErrorIs(t, err, ErrInvalidToolSpec)
 	contents, err := os.ReadFile(cfg.Toolchain.VersionsFile)
 	require.NoError(t, err)
@@ -74,6 +76,95 @@ func TestSystemReviewManifestEffectivePin(t *testing.T) {
 	_, err = RunPackageRequests(t.Context(), []string{"system:jq", "system:jq@1.7"}, opts)
 	require.NoError(t, err)
 	require.NoFileExists(t, filepath.Join(root, "invocations"))
+}
+
+func TestSystemAliasManifestPin(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Prefer = []string{"brew"}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "jq.ready"), nil, 0o600))
+	for _, tc := range []struct{ declared, alternate string }{
+		{"system:jq", "data"}, {"data", "system:jq"},
+	} {
+		t.Run(tc.declared, func(t *testing.T) {
+			const pinned = "1.8"
+			manifest := tc.declared + " " + pinned + "\n"
+			require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte(manifest), 0o600))
+			s, err := ResolveInstalledSystem(t.Context(), cfg, tc.alternate, "")
+			require.ErrorIs(t, err, errSystemUnavailable)
+			require.Equal(t, pinned, s.Request)
+			s, err = ResolveSystem(t.Context(), cfg, tc.alternate, "", true)
+			require.ErrorIs(t, err, errSystemUnavailable)
+			require.Equal(t, pinned, s.Request)
+			s, err = ResolveInstalledSystem(t.Context(), cfg, tc.alternate, "1.7")
+			require.NoError(t, err)
+			require.True(t, s.Ready)
+
+			require.NoError(t, AddToolVersion(tc.alternate, pinned, false))
+			require.ErrorIs(t, AddToolVersion(tc.alternate, packagePresent, false), ErrInvalidToolSpec)
+			contents, err := os.ReadFile(cfg.Toolchain.VersionsFile)
+			require.NoError(t, err)
+			require.Equal(t, manifest, string(contents))
+			require.NoError(t, AddToolVersion(tc.alternate, "1.7", true))
+			m, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+			require.NoError(t, err)
+			require.Equal(t, map[string][]string{tc.declared: {"1.7"}}, m.Tools)
+		})
+	}
+}
+
+func TestSystemAliasConcurrentWrites(t *testing.T) {
+	t.Setenv("ATMOS_XDG_DATA_HOME", t.TempDir())
+	file := filepath.Join(t.TempDir(), ".tool-versions")
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{VersionsFile: file, Aliases: map[string]string{"query": "system:yq"}}}
+	previous := GetAtmosConfig()
+	SetAtmosConfig(cfg)
+	t.Cleanup(func() { SetAtmosConfig(previous) })
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for name, version := range map[string]string{"system:yq": "1.0", "query": "2.0"} {
+		go func() {
+			<-start
+			results <- AddToolToVersions(file, name, version)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first == nil {
+		require.ErrorIs(t, second, ErrInvalidToolSpec)
+	} else {
+		require.ErrorIs(t, first, ErrInvalidToolSpec)
+		require.NoError(t, second)
+	}
+	manifest, err := LoadToolVersions(file)
+	require.NoError(t, err)
+	require.Len(t, manifest.Tools, 1)
+}
+
+func TestSystemAliasLegacyManifest(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	cfg.Toolchain.Aliases["broken"] = "broken"
+	// Equivalent declarations can occur in manifests written before alias-aware adds.
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("system:jq 1.7\ndata 1.8\nbroken 1.0\n"), 0o600))
+	_, err := ResolveInstalledSystem(t.Context(), cfg, "data", "")
+	require.ErrorIs(t, err, ErrInvalidToolSpec)
+	require.NoError(t, AddToolVersion("data", "1.8", true))
+	m, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"1.8"}, m.Tools["data"])
+	require.Equal(t, []string{"1.8"}, m.Tools["system:jq"])
+	require.Equal(t, []string{"1.0"}, m.Tools["broken"])
+}
+
+func TestSystemAliasDistinctRecipesWithSameBasename(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	cfg.Toolchain.Registries[0].Tools["other/headers"] = map[string]any{"type": "system", "managers": map[string]any{"brew": "gnutls"}}
+	require.NoError(t, AddToolVersion("other/headers", "3.0", false))
+	m, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{packagePresent}, m.Tools["headers"])
+	require.Equal(t, []string{"3.0"}, m.Tools["other/headers"])
+	_, err = RunPackageRequests(t.Context(), nil, PackageOptions{OnlyPackages: true, Action: packageStatus})
+	require.NoError(t, err)
 }
 
 func TestSystemReviewNixProfileSurvivesFailedCurrentEval(t *testing.T) {

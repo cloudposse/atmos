@@ -4,14 +4,149 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
 )
 
 const versionSplit = "@"
+
+// VersionSystem delegates executable selection to the caller's PATH.
+const VersionSystem = "system"
+
+const managerPath = "path"
+
+// ResolvePathRequest recognizes an explicit or configured system version without
+// consulting a catalog. A missing executable is still a valid external declaration.
+func ResolvePathRequest(cfg *schema.AtmosConfiguration, name, version string) (*SystemSelection, error) {
+	defer perf.Track(cfg, "toolchain.ResolvePathRequest")()
+	if version == "" {
+		manifest, err := LoadToolVersions(GetToolVersionsFilePathForConfig(cfg))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		version, err = pathManifestVersion(cfg, manifest, name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if version != VersionSystem {
+		return nil, nil
+	}
+	binary, err := externalCommandName(cfg, name)
+	if err != nil {
+		return nil, err
+	}
+	selection := &SystemSelection{Name: name, Request: VersionSystem, Manager: managerPath, Package: binary}
+	found, err := lookupExternalCommand(cfg, binary)
+	if errors.Is(err, exec.ErrNotFound) {
+		selection.Reasons = []string{"executable " + binary + " is missing from PATH"}
+		return selection, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	selection.Binary = found
+	selection.Ready = true
+	return selection, nil
+}
+
+func externalCommandName(cfg *schema.AtmosConfiguration, name string) (string, error) {
+	recipe, err := SystemRecipe(cfg, name)
+	if err != nil {
+		return "", err
+	}
+	if recipe != nil {
+		return "", fmt.Errorf("%w: %s requires present or an exact package version", ErrInvalidToolSpec, name)
+	}
+	ref, err := resolveSystemReference(cfg, name)
+	if err != nil {
+		return "", err
+	}
+	target := strings.TrimPrefix(strings.TrimPrefix(ref.target, "mise:"), "aqua:")
+	if !systemID.MatchString(target) {
+		return "", fmt.Errorf("%w: invalid PATH tool %q", ErrInvalidToolSpec, name)
+	}
+	binary := path.Base(target)
+	return binary, systempackages.ValidateBinaryName(binary)
+}
+
+// lookupExternalCommand excludes directories Atmos inserted during command startup,
+// including its own proxies. It never edits the process environment.
+func lookupExternalCommand(cfg *schema.AtmosConfiguration, binary string) (string, error) {
+	marker, _ := os.LookupEnv("_ATMOS_TOOLCHAIN_PATH")
+	skip := filepath.SplitList(marker)
+	if cfg != nil && len(cfg.Toolchain.Proxies) > 0 {
+		skip = append(skip, ProxyDir(cfg))
+	}
+	if len(skip) == 0 {
+		return exec.LookPath(binary)
+	}
+	inherited, _ := os.LookupEnv("PATH")
+	for _, dir := range filepath.SplitList(inherited) {
+		if dir == "" || slices.Contains(skip, dir) {
+			continue
+		}
+		absolute, err := filepath.Abs(dir)
+		if err != nil {
+			return "", err
+		}
+		found, err := exec.LookPath(filepath.Join(absolute, binary))
+		if err != nil {
+			continue
+		}
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("%w: %s", exec.ErrDot, found)
+		}
+		return found, nil
+	}
+	return "", exec.ErrNotFound
+}
+
+// pathManifestVersion follows only locally configured aliases. Native coordinates
+// with the same repository basename can refer to different tools.
+func pathManifestVersion(cfg *schema.AtmosConfiguration, manifest *ToolVersions, name string) (string, error) {
+	if pin, ok := GetDefaultVersion(manifest, name); ok {
+		return pin, nil
+	}
+	ref, err := resolveSystemReference(cfg, name)
+	if err != nil {
+		return "", err
+	}
+	for key, versions := range manifest.Tools {
+		if len(versions) == 0 || versions[0] != VersionSystem {
+			continue
+		}
+		other, err := resolveSystemReference(cfg, key)
+		if err != nil {
+			continue
+		}
+		if other.target == ref.target && other.system == ref.system {
+			return VersionSystem, nil
+		}
+	}
+	return "", nil
+}
+
+// PathExecutable returns the externally provided executable or explains its absence.
+func (s *SystemSelection) PathExecutable() (string, error) {
+	defer perf.Track(nil, "toolchain.SystemSelection.PathExecutable")()
+	if !s.Ready {
+		return "", fmt.Errorf("%w: executable %s is missing from PATH", ErrToolNotFound, s.Package)
+	}
+	return s.Binary, nil
+}
 
 // WhichExec prints the absolute path to the resolved tool binary for toolName (optionally with @version).
 // Returns an error if the tool is not configured or not installed.
@@ -35,6 +170,12 @@ func findBinaryPath(toolNameFull string) (string, error) {
 		version = parts[1]
 	}
 
+	if external, err := ResolvePathRequest(GetAtmosConfig(), toolName, version); err != nil || external != nil {
+		if err != nil {
+			return "", err
+		}
+		return external.PathExecutable()
+	}
 	if selection, err := ResolveInstalledSystem(context.Background(), GetAtmosConfig(), toolName, version); err != nil || selection != nil {
 		if err != nil {
 			return "", err

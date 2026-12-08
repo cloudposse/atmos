@@ -81,7 +81,11 @@ func RunExecCommandWithOptions(installer ToolRunner, args []string, dryRun bool)
 	}
 
 	// Replace the current process with the tool binary.
-	return execFunc(binaryPath, execArgs, envpkg.UpdateEnvironmentPath(os.Environ(), dir))
+	env := os.Environ()
+	if dir != "" {
+		env = envpkg.UpdateEnvironmentPath(env, dir)
+	}
+	return execFunc(binaryPath, execArgs, env)
 }
 
 // ensureToolInstalled checks if the binary exists, otherwise installs it.
@@ -122,6 +126,18 @@ func systemExecPath(cfg *schema.AtmosConfiguration, selection *SystemSelection, 
 
 func resolveExecPath(installer ToolRunner, toolSpec, tool, version string) (string, string, error) {
 	cfg := GetAtmosConfig()
+	if external, err := ResolvePathRequest(cfg, tool, version); err != nil || external != nil {
+		if err != nil {
+			return "", "", err
+		}
+		binary, err := external.PathExecutable()
+		if err != nil {
+			return "", "", err
+		}
+		searchPath, _ := os.LookupEnv("PATH")
+		dir, err := ExternalBinaryDir(external.Package, binary, searchPath)
+		return binary, dir, err
+	}
 	var selection *SystemSelection
 	var err error
 	if cfg != nil && cfg.Toolchain.EffectiveInstall() == schema.ToolchainInstallNever {

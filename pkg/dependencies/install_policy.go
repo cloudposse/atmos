@@ -8,6 +8,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // InstallPolicy returns the validated toolchain.install policy. An unset policy is
@@ -67,7 +68,7 @@ func requireInstalled(plan *toolPlan, ids *toolIdentity) error {
 		if err != nil {
 			return err
 		}
-		if system {
+		if system || version == toolchain.VersionSystem {
 			resolved[tool] = version
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -221,4 +222,146 @@ func TestForToolRetainsAliasesAndSystemSelectors(t *testing.T) {
 	pins := map[string]string{"scanner": "present", "system:lint": "1", "org/lint": "1", "analysis": "2", "jq": "1.7", "headers": "present", "system:..": "present"}
 	require.Equal(t, map[string]string{"scanner": "present", "system:lint": "1", "org/lint": "1", "analysis": "2"}, ForTool(cfg, pins, "lint"))
 	require.Empty(t, ForTool(cfg, pins, "/usr/bin/lint"))
+}
+
+func TestPathVersionDependencies(t *testing.T) {
+	cfg, root := defaultsFixture(t, "probe system\n")
+	cfg.Toolchain.Aliases["project-probe"] = "acme/probe"
+	path := filepath.Join(root, "ambient")
+	require.NoError(t, os.Mkdir(path, 0o700))
+	shell, args := "/bin/sh", []string{"-c", "probe"}
+	name, body := "probe", "#!/bin/sh\necho inherited\n"
+	if runtime.GOOS == "windows" {
+		name, body = "probe.cmd", "@echo inherited\r\n"
+		shell, args = os.Getenv("COMSPEC"), []string{"/d", "/c", "probe"}
+	}
+	executable := filepath.Join(path, name)
+	require.NoError(t, os.WriteFile(executable, []byte(body), 0o700))
+	t.Setenv("PATH", path)
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Name: "unavailable", Type: "aqua", Source: server.URL + "/index.yaml"}}
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		t.Run(string(policy), func(t *testing.T) {
+			env, err := ForComponent(cfg, "terraform", nil, map[string]any{"command": "probe"})
+			require.NoError(t, err)
+			actual, ok := env.ResolvePinned("probe")
+			require.True(t, ok)
+			require.Equal(t, executable, actual)
+			require.Empty(t, env.ToolchainDirs())
+			require.Empty(t, env.EnvVars())
+			cmd := exec.Command(shell, args...)
+			cmd.Env = append(os.Environ(), env.EnvVars()...)
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			require.Equal(t, "inherited", strings.TrimSpace(string(out)))
+			env, err = ForExplicitDependencies(cfg, map[string]string{"project-probe": "system"})
+			require.NoError(t, err)
+			require.Equal(t, executable, env.Resolve("project-probe"))
+			actual, ok = env.ResolvePinned("probe")
+			require.True(t, ok)
+			require.Equal(t, executable, actual)
+			require.Empty(t, env.PATH())
+			_, err = ForExplicitDependencies(cfg, map[string]string{"absent": "system"})
+			require.ErrorContains(t, err, "PATH")
+			_, err = ForExplicitDependencies(cfg, map[string]string{"system:probe": "system"})
+			require.ErrorContains(t, err, "present or an exact package version")
+		})
+	}
+	pins := map[string]string{"project-probe": "system"}
+	require.Equal(t, pins, ForTool(cfg, pins, "probe"))
+	require.Empty(t, ForTool(cfg, pins, "another"))
+	installer := NewInstaller(cfg)
+	require.NoError(t, installer.EnsureTools(pins))
+	require.Equal(t, executable, installer.ResolveExecutablePath(pins, "probe"))
+	require.ErrorContains(t, installer.EnsureTools(map[string]string{"absent": "system"}), "PATH")
+	require.ErrorContains(t, installer.EnsureTools(map[string]string{"system:probe": "system"}), "present or an exact package version")
+	built, err := BuildToolchainPATH(cfg, pins)
+	require.NoError(t, err)
+	require.Equal(t, path, built)
+	require.Zero(t, requests.Load())
+	require.NoDirExists(t, cfg.Toolchain.InstallPath)
+}
+
+func TestMissingPathVersionDefaults(t *testing.T) {
+	cfg, _ := defaultsFixture(t, "outer system\n")
+	cfg.Toolchain.Aliases["outer"] = "inner"
+	cfg.Toolchain.Aliases["inner"] = "acme/unavailable"
+	hostCfg, _ := defaultsFixture(t, "system:jq system\n")
+	t.Setenv("PATH", t.TempDir())
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		hostCfg.Toolchain.Install = policy
+		t.Run(string(policy), func(t *testing.T) {
+			// Command startup is best-effort. A selected component requires the tool.
+			env, err := ForInstalledProjectTools(cfg)
+			require.NoError(t, err)
+			require.Empty(t, env.EnvVars())
+			for _, command := range []string{"unavailable", "outer"} {
+				_, err = ForComponent(cfg, "terraform", nil, map[string]any{"command": command})
+				require.ErrorContains(t, err, "PATH")
+			}
+			_, err = ForComponent(hostCfg, "terraform", nil, map[string]any{"command": "jq"})
+			require.ErrorContains(t, err, "present or an exact package version")
+			_, err = ForCommand(cfg, &schema.Command{Name: "unrelated"})
+			if policy == schema.ToolchainInstallAlways {
+				require.ErrorContains(t, err, "PATH")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestExplicitPathVersionOverridesNativeManifest(t *testing.T) {
+	cfg, root := defaultsFixture(t, "acme/probe 2.0.0\n")
+	cfg.Toolchain.Aliases["external-probe"] = "acme/probe"
+	native := installedDefaultBinary(t, cfg, "acme", "probe", "2.0.0")
+	ambient := filepath.Join(root, filepath.Base(native))
+	require.NoError(t, os.WriteFile(ambient, []byte("fixture"), 0o700))
+	t.Setenv("PATH", root)
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		env, err := ForDependencies(cfg, map[string]string{"external-probe": "system"})
+		require.NoError(t, err)
+		require.Equal(t, ambient, env.Resolve("probe"))
+		require.Empty(t, env.EnvVars())
+	}
+}
+
+func TestPathVersionWithShadowingNativeBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell fixture entrypoints")
+	}
+	cfg, root := defaultsFixture(t, "acme/bundle 1.0.0\n")
+	bundle := installedDefaultBinary(t, cfg, "acme", "bundle", "1.0.0")
+	write := func(path, msg string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho "+msg+"\n"), 0o700))
+	}
+	write(bundle, "managed bundle")
+	write(filepath.Join(filepath.Dir(bundle), "probe"), "bundled probe")
+	write(filepath.Join(root, "probe"), "external probe")
+	write(filepath.Join(root, "bundle"), "unselected bundle")
+	t.Setenv("PATH", root)
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	tools := map[string]string{"probe": "system"}
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		env, err := ForDependencies(cfg, tools)
+		require.NoError(t, err)
+		cmd := exec.Command("/bin/sh", "-ec", "probe; bundle")
+		cmd.Env = append(os.Environ(), env.EnvVars()...)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		require.Equal(t, "external probe\nmanaged bundle\n", string(out))
+		require.Equal(t, filepath.Join(root, "probe"), env.Resolve("probe"))
+		require.Len(t, env.ToolchainDirs(), 2)
+	}
 }

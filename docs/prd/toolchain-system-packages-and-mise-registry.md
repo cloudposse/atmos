@@ -209,6 +209,32 @@ The same declarations must work without corresponding entries in `.tool-versions
 - **Host changes.** `atmos toolchain packages status` shows the selected manager, requested and installed versions, and any fallback reason. `packages install --dry-run` shows planned commands. Explicit installation may install missing host packages. Ordinary execution can reuse a matching installed package or follow the configured native install policy. It must never silently elevate, downgrade or remove a shared host package. In headless CI, report the required privilege when unavailable.
 - **Locking.** Native binaries retain existing artifact verification and frozen-lock requirements. A host package version check alone cannot establish artifact identity. Until a manager has a verifiable lock representation, frozen resolution may select a matching locked native candidate or fail with the missing guarantee. Preserve the lockfile during frozen resolution. [Toolchain lock file](toolchain-lock-file.md)
 
+## Frozen installs and mise parity
+
+Mise 2026.12.5 treats three declarations differently in locked mode. An isolated test of a managed
+Aqua jq required its platform URL and checksum. A `jq system` declaration ran the jq on PATH even
+after that executable was replaced. With only bootstrap packages declared, `mise lock` found no tools
+to lock. Package status still read the manager's current state. [Mise lockfile](https://mise.jdx.dev/dev-tools/mise-lock.html#strict-lockfile-mode) · [Version requests](https://mise.jdx.dev/dev-tools/versions.html) · [Bootstrap packages](https://mise.jdx.dev/bootstrap/packages/)
+
+| Requirement | Atmos behavior in this PR | Proposed parity |
+|---|---|---|
+| `jq 1.7.1` | Frozen install enforces the native artifact lock for the selected platform. | Retain the artifact check and allow downloading the locked bytes. Offline execution is a separate choice. |
+| `jq system` | Install skips provisioning. Execution uses the inherited PATH, including in frozen mode. Lock skips this entry. | Keep the manifest as the declaration. If lockfile inventory needs to match mise's explicit lock output, record an optional external entry naming the selector. A frozen install must also accept its absence. |
+| `system:jq present` or an exact host package pin | Frozen resolution requires an eligible locked native fallback. A host-only recipe fails in this mode. | Treat an explicitly invoked `packages install` as the equivalent of mise bootstrap apply. It should check the manifest pin against live manager records and apply only the requested host changes. Keep native downloads subject to the artifact lock. |
+
+The host-package row is a proposal. A mixed Atmos manifest combines what mise treats as two
+operations. Add an explicit `atmos toolchain install --tools-only` mode for CI jobs migrating from
+`mise install --locked`. This mode would process ordinary artifact and PATH declarations and report system-package
+declarations as deferred. Keep the existing general frozen install strict. Run
+`atmos toolchain packages install` separately when the job should apply host requirements. Automatic dependencies
+must still honor the strict policy and must never initiate a host transaction. Report the selected provider and distinguish a package verified by its manager from
+a checksum-verified native artifact. Frozen commands must preserve the lockfile byte for byte.
+
+Acceptance for the proposal includes a host-only header package with no artifact entry, an
+unavailable exact distro revision, a mixed manifest with an invalid native checksum, and a PATH
+executable replaced between frozen runs. Use a source-pinned Nix flake or a pinned base image when
+the entire machine environment must be reproducible.
+
 ## Mise registry compatibility
 
 `type: mise` is a registry format. Its default source is the official mise tool registry. Support explicit source and revision pinning, consistent with the existing registry configuration. Users can select a mise registry without installing the mise CLI or declaring a second public Aqua registry.

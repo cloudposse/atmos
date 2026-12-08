@@ -30,6 +30,7 @@ atmos toolchain install [tool@version] [flags]
 atmos toolchain install                        # Warm/install .tool-versions for a shell or cache
 atmos toolchain install terraform@1.9.8        # Ad-hoc install a specific version
 atmos toolchain install jq                     # Bootstrap a repo-wide default tool
+atmos toolchain add jq@system                  # Use the jq already on PATH
 ```
 
 ---
@@ -83,6 +84,7 @@ in `managers.nix` to pin the package source.
 With frozen mode off, run `atmos toolchain lock` to record native artifacts. A manifest-wide lock
 warns and skips a system requirement that has no lockable native fallback. Naming such a requirement
 explicitly (for example, `atmos toolchain lock headers` with the recipe above) returns an error.
+A PATH request such as `jq system` contributes no artifact to the lock.
 Enforce the lock with `toolchain.frozen_lock_file: true` or `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true`.
 
 ---

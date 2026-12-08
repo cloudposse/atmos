@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
@@ -27,6 +28,9 @@ func IsSystemPackageInstalled(ctx context.Context, name string) (bool, error) {
 
 // inspectSystem retains a known missing requirement for read-only views.
 func inspectSystem(name, version string) (*SystemSelection, error) {
+	if external, err := ResolvePathRequest(GetAtmosConfig(), name, version); external != nil || err != nil {
+		return external, err
+	}
 	s, err := ResolveSystem(context.Background(), GetAtmosConfig(), name, version, true)
 	if errors.Is(err, errSystemUnavailable) {
 		return s, nil
@@ -38,7 +42,7 @@ func (s *SystemSelection) state() string {
 	if s.Ready {
 		return "installed"
 	}
-	if s.Manager == "" {
+	if s.Manager == "" || s.Manager == managerPath {
 		return "unavailable"
 	}
 	return "pending"
@@ -80,7 +84,7 @@ func (s *SystemSelection) versionList(all bool, limit int) (ToolVersionList, err
 		source = s.CandidateManager
 	}
 	list := ToolVersionList{Tool: s.Name, DefaultVersion: s.Request, Source: source, Backend: s.Backend}
-	if !all {
+	if !all || source == managerPath {
 		list.Versions = []ToolVersionListEntry{{Version: s.Request, Default: true, Installed: s.Ready}}
 		return list, nil
 	}
@@ -141,6 +145,15 @@ func systemRows(manifest *ToolVersions) ([]toolRow, error) {
 		if len(pins) == 0 {
 			continue
 		}
+		if slices.Contains(pins, VersionSystem) {
+			externalRows, err := pathVersionRows(name, pins)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, externalRows...)
+			delete(manifest.Tools, name)
+			continue
+		}
 		s, err := inspectSystem(name, pins[0])
 		if err != nil {
 			return nil, err
@@ -162,4 +175,23 @@ func systemRows(manifest *ToolVersions) ([]toolRow, error) {
 		delete(manifest.Tools, name)
 	}
 	return rows, nil
+}
+
+func pathVersionRows(name string, pins []string) ([]toolRow, error) {
+	s, err := ResolvePathRequest(GetAtmosConfig(), name, VersionSystem)
+	if err != nil {
+		return nil, err
+	}
+	row := toolRow{registry: managerPath, binary: s.Package, alias: name, version: VersionSystem, isInstalled: s.Ready, isDefault: pins[0] == VersionSystem}
+	if s.Ready {
+		row.status = " " + installedIndicatorChar
+	}
+	native := slices.DeleteFunc(slices.Clone(pins), func(pin string) bool { return pin == VersionSystem })
+	rows := buildToolRows(&ToolVersions{Tools: map[string][]string{name: native}}, NewInstaller())
+	if row.isDefault {
+		for i := range rows {
+			rows[i].isDefault = false
+		}
+	}
+	return append(rows, row), nil
 }
