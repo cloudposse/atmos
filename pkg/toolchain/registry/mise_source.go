@@ -20,6 +20,8 @@ import (
 )
 
 const (
+	// MiseCacheSubdir holds the downloaded source archives under the Atmos XDG cache root.
+	MiseCacheSubdir      = "mise-registries"
 	miseManifestExt      = ".toml"
 	miseCachePermissions = 0o700
 	miseDownloadLimit    = 96 << 20
@@ -131,7 +133,7 @@ func miseArchiveURL(source, ref string) (string, error) {
 }
 
 func readRemoteMiseSource(source string, offline bool) (*miseCatalog, error) {
-	dir, err := xdg.GetXDGCacheDir("mise-registries", miseCachePermissions)
+	dir, err := xdg.GetXDGCacheDir(MiseCacheSubdir, miseCachePermissions)
 	if err != nil {
 		return nil, err
 	}

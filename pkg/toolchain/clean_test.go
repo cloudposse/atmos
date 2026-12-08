@@ -675,7 +675,7 @@ func TestPreviewClean_ToolsDirPermissionError_PropagatesError(t *testing.T) {
 	require.NoError(t, os.Chmod(toolsDir, 0o000))
 	t.Cleanup(func() { resetCleanTestPermissions(t, toolsDir) })
 
-	err := previewClean(toolsDir, cacheDir, tempCacheDir, false)
+	err := RunClean(toolsDir, cacheDir, tempCacheDir, CleanOptions{DryRun: true})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrFileOperation)
 }
@@ -696,7 +696,7 @@ func TestPreviewClean_CacheDirPermissionError_PropagatesError(t *testing.T) {
 	require.NoError(t, os.Chmod(cacheDir, 0o000))
 	t.Cleanup(func() { resetCleanTestPermissions(t, cacheDir) })
 
-	err := previewClean(toolsDir, cacheDir, tempCacheDir, false)
+	err := RunClean(toolsDir, cacheDir, tempCacheDir, CleanOptions{DryRun: true})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrFileOperation)
 }
@@ -757,4 +757,122 @@ func TestIsDangerousPath(t *testing.T) {
 			assert.Equal(t, tt.want, isDangerousPath(tt.path))
 		})
 	}
+}
+
+func TestRunClean_SharedCacheTargets(t *testing.T) {
+	for _, layout := range []string{"shared root", "install under registry", "cache under install", "install through symlink", "cache through symlink", "cache inside bin"} {
+		t.Run(layout, func(t *testing.T) {
+			base := t.TempDir()
+			cache := filepath.Join(base, "cache")
+			tools := cache
+			require.NoError(t, os.MkdirAll(cache, 0o700))
+			switch layout {
+			case "install under registry":
+				tools = filepath.Join(cache, "registry")
+			case "cache under install":
+				tools = base
+			case "install through symlink", "cache through symlink":
+				alias := filepath.Join(base, "alias")
+				if err := os.Symlink(cache, alias); err != nil {
+					t.Skipf("cannot create a directory symlink: %v", err)
+				}
+				if layout == "install through symlink" {
+					tools = alias
+				} else {
+					cache = alias
+				}
+			case "cache inside bin":
+				cache = filepath.Join(tools, "bin")
+			}
+
+			hash := strings.Repeat("b", 64)
+			owned := []string{
+				"aqua-registry-index.json", filepath.Join(hash, "aqua-registry-index.json"),
+				filepath.Join("aqua-identities", hash+".json"), "demo", "demo.url",
+			}
+			recipe := filepath.Join("registry", "https___example.test_acme_demo_registry.yaml.yaml")
+			unknown := []string{"personal", "legacy-unmarked.zip", "memo.url", "memo", "shortcut.url", "demo.lock", filepath.Join(hash, "personal"), filepath.Join("registry", "notes")}
+			if layout == "install under registry" {
+				unknown = append(unknown, recipe)
+			} else {
+				owned = append(owned, recipe)
+			}
+			if layout == "cache inside bin" {
+				unknown = append(unknown, owned...)
+				owned = nil
+			}
+			for _, name := range append(append([]string(nil), owned...), unknown...) {
+				path := filepath.Join(cache, name)
+				createCleanTestDir(t, filepath.Dir(path), []string{filepath.Base(path)}, nil)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(cache, "shortcut.url"), []byte("https://example.test/shortcut\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(cache, "demo.url"), []byte("https://example.test/demo\n"), 0o600))
+			protected := []string{filepath.Join(tools, "bin", "demo"), filepath.Join(tools, "profiles", "current"), filepath.Join(tools, "toolchain.lock.yaml")}
+			for _, name := range protected {
+				createCleanTestDir(t, filepath.Dir(name), []string{filepath.Base(name)}, nil)
+			}
+
+			temp := filepath.Join(base, "legacy")
+			mise := filepath.Join(base, "mise-registries")
+			archive := filepath.Join(mise, hash+".tar.gz")
+			createCleanTestDir(t, mise, []string{filepath.Base(archive)}, nil)
+			opts := CleanOptions{CacheOnly: true, DryRun: true, MiseCacheDir: mise}
+			out := captureCleanTestOutput(t, func() { require.NoError(t, RunClean(tools, cache, temp, opts)) })
+			for _, name := range owned {
+				path := filepath.Join(cache, name)
+				require.Contains(t, out, "Would delete 1 files")
+				require.Contains(t, out, path)
+				require.FileExists(t, path)
+			}
+			require.Contains(t, out, mise)
+			require.FileExists(t, archive)
+			require.NotContains(t, out, "personal")
+
+			overrideCleanConfirmation(t, false, nil)
+			opts.DryRun = false
+			out = captureCleanTestOutput(t, func() { require.NoError(t, RunClean(tools, cache, temp, opts)) })
+			require.Contains(t, out, mise)
+			require.Contains(t, out, "Clean aborted")
+			require.FileExists(t, archive)
+
+			opts.Force = true
+			captureCleanTestOutput(t, func() { require.NoError(t, RunClean(tools, cache, temp, opts)) })
+			for _, name := range owned {
+				require.NoFileExists(t, filepath.Join(cache, name))
+			}
+			require.NoFileExists(t, archive)
+			for _, name := range unknown {
+				require.FileExists(t, filepath.Join(cache, name))
+			}
+			for _, name := range protected {
+				require.FileExists(t, name)
+			}
+		})
+	}
+}
+
+func TestRunClean_InstallInsideMiseCache(t *testing.T) {
+	base := t.TempDir()
+	mise := filepath.Join(base, "mise-registries")
+	tools := filepath.Join(mise, "tools")
+	hash := strings.Repeat("f", 64)
+	archive := hash + ".tar.gz"
+	createCleanTestDir(t, mise, []string{archive, "keep.txt"}, nil)
+	createCleanTestDir(t, tools, []string{archive, "toolchain.lock.yaml"}, nil)
+
+	opts := CleanOptions{CacheOnly: true, DryRun: true, MiseCacheDir: mise}
+	run := func() string {
+		return captureCleanTestOutput(t, func() {
+			require.NoError(t, RunClean(tools, filepath.Join(base, "cache"), filepath.Join(base, "temp"), opts))
+		})
+	}
+	out := run()
+	require.Contains(t, out, filepath.Join(mise, archive))
+	require.NotContains(t, out, tools)
+	require.NotContains(t, out, "keep.txt")
+	require.FileExists(t, filepath.Join(mise, archive))
+	opts.Force, opts.DryRun = true, false
+	run()
+	assertDirUnchanged(t, mise, []string{"tools", "keep.txt"})
+	assertDirUnchanged(t, tools, []string{archive, "toolchain.lock.yaml"})
 }

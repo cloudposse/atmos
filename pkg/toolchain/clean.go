@@ -3,8 +3,12 @@ package toolchain
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -62,6 +66,8 @@ type CleanOptions struct {
 	DryRun bool
 	// CacheOnly limits cleaning to the cache/temp-cache directories, leaving installed tools alone.
 	CacheOnly bool
+	// MiseCacheDir identifies the cache of downloaded mise registry archives.
+	MiseCacheDir string
 	// Force skips the interactive confirmation prompt.
 	Force bool
 }
@@ -74,12 +80,20 @@ type CleanOptions struct {
 func RunClean(toolsDir, cacheDir, tempCacheDir string, opts CleanOptions) error {
 	defer perf.Track(nil, "toolchain.RunClean")()
 
-	if opts.DryRun {
-		return previewClean(toolsDir, cacheDir, tempCacheDir, opts.CacheOnly)
+	targets, err := cleanTargets(toolsDir, cacheDir, tempCacheDir, opts)
+	if err != nil {
+		return err
 	}
-
+	if opts.DryRun {
+		for _, target := range targets {
+			if err := previewDir(strings.ToLower(target.label), target.path); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if !opts.Force {
-		confirmed, err := confirmClean(toolsDir, cacheDir, tempCacheDir, opts.CacheOnly)
+		confirmed, err := confirmClean(targets)
 		if err != nil {
 			return err
 		}
@@ -88,46 +102,235 @@ func RunClean(toolsDir, cacheDir, tempCacheDir string, opts CleanOptions) error 
 			return nil
 		}
 	}
-
-	if opts.CacheOnly {
-		return cleanCachesOnly(cacheDir, tempCacheDir)
-	}
-
-	return CleanToolsAndCaches(toolsDir, cacheDir, tempCacheDir)
+	return removeCleanTargets(targets)
 }
 
-// CleanToolsAndCaches handles the business logic for cleaning tools and cache directories.
-// It performs file counting, deletion, and writes UI messages to stderr.
+// CleanToolsAndCaches removes installed tools and downloads without confirmation.
 func CleanToolsAndCaches(toolsDir, cacheDir, tempCacheDir string) error {
 	defer perf.Track(nil, "toolchain.CleanToolsAndCaches")()
 
-	toolsCount, err := cleanDir(toolsDir, true)
-	if err != nil {
-		return err
+	return RunClean(toolsDir, cacheDir, tempCacheDir, CleanOptions{Force: true})
+}
+
+type cleanTarget struct {
+	label string
+	path  string
+	file  bool
+}
+
+const (
+	installedToolsLabel = "Installed tools"
+	miseCacheLabel      = "Mise registry cache"
+)
+
+func removeCleanTargets(targets []cleanTarget) error {
+	counts := make([]int, len(targets))
+	for i, target := range targets {
+		count, err := target.remove()
+		if err != nil {
+			return err
+		}
+		counts[i] = count
 	}
-
-	cacheCount, _ := cleanDir(cacheDir, false) // warnings only
-	tempCacheCount, _ := cleanDir(tempCacheDir, false)
-
-	ui.Successf("Deleted **%d** files/directories from %s", toolsCount, toolsDir)
-	reportCacheDeletion(cacheCount, cacheDir)
-	reportCacheDeletion(tempCacheCount, tempCacheDir)
-
+	for i, target := range targets {
+		if target.label == installedToolsLabel {
+			ui.Successf("Deleted **%d** files/directories from %s", counts[i], target.path)
+		} else {
+			reportCacheDeletion(counts[i], target.path)
+		}
+	}
 	return nil
 }
 
-// cleanCachesOnly removes only the cache and temp-cache directories, leaving installed tools
-// intact. Used for `atmos toolchain clean --cache-only`.
-func cleanCachesOnly(cacheDir, tempCacheDir string) error {
-	defer perf.Track(nil, "toolchain.cleanCachesOnly")()
+func (target cleanTarget) remove() (int, error) {
+	if !target.file {
+		return cleanDir(target.path, target.label == installedToolsLabel)
+	}
+	// File targets in shared trees must never trigger recursive deletion.
+	if err := os.Remove(target.path); err != nil {
+		if !os.IsNotExist(err) {
+			ui.Warning(fmt.Sprintf("failed to delete %s: %v", target.path, err))
+		}
+		return 0, nil
+	}
+	return 1, nil
+}
 
-	cacheCount, _ := cleanDir(cacheDir, false) // warnings only
-	tempCacheCount, _ := cleanDir(tempCacheDir, false)
+func cleanTargets(tools, cache, temp string, opts CleanOptions) ([]cleanTarget, error) {
+	caches := []cleanTarget{{label: "Cache", path: cache}, {label: "Temp cache", path: temp}}
+	if opts.MiseCacheDir != "" {
+		caches = append(caches, cleanTarget{label: miseCacheLabel, path: opts.MiseCacheDir})
+	}
+	if !opts.CacheOnly {
+		return append([]cleanTarget{{label: installedToolsLabel, path: tools}}, caches...), nil
+	}
 
-	reportCacheDeletion(cacheCount, cacheDir)
-	reportCacheDeletion(tempCacheCount, tempCacheDir)
+	protected := []string{filepath.Join(tools, "bin"), filepath.Join(tools, "profiles"), filepath.Join(tools, "toolchain.lock.yaml"), filepath.Join(tools, "toolchain.lock.yaml.lock")}
+	if cfg := GetAtmosConfig(); cfg != nil {
+		if cfg.Toolchain.LockFile != "" {
+			lock := configuredProjectPath(cfg, cfg.Toolchain.LockFile)
+			protected = append(protected, lock, lock+".lock")
+		}
+		protected = append(protected, GetToolVersionsFilePathForConfig(cfg))
+	}
+	install, err := resolveCleanPath(tools)
+	if err != nil {
+		return nil, err
+	}
+	var reserved []cleanPath
+	for _, path := range protected {
+		p, err := resolveCleanPath(path)
+		if err != nil {
+			return nil, err
+		}
+		reserved = append(reserved, p)
+	}
+	var targets []cleanTarget
+	for _, cache := range caches {
+		files, err := cache.cacheOnlyTargets(install, reserved)
+		if err != nil {
+			return nil, fmt.Errorf("%w: failed to inspect %s: %w", ErrFileOperation, cache.path, err)
+		}
+		targets = append(targets, files...)
+	}
+	return targets, nil
+}
 
-	return nil
+// Compare both paths as configured and their symlink destinations. For a
+// missing path resolve the existing prefix so first-time installs are safe too.
+type cleanPath struct {
+	absolute string
+	resolved string
+}
+
+func resolveCleanPath(path string) (cleanPath, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return cleanPath{}, err
+	}
+	resolved, err := canonicalToolVersionsPath(absolute)
+	if err != nil {
+		return cleanPath{}, fmt.Errorf("%w: resolving %s: %w", ErrFileOperation, path, err)
+	}
+	return cleanPath{absolute, resolved}, nil
+}
+
+func (parent cleanPath) contains(child cleanPath) bool {
+	contains := func(a, b string) bool {
+		// Fold conservatively, including on case-insensitive mounts.
+		rel, err := filepath.Rel(strings.ToLower(a), strings.ToLower(b))
+		return err == nil && filepath.IsLocal(rel)
+	}
+	return contains(parent.absolute, child.absolute) || contains(parent.resolved, child.resolved)
+}
+
+func (target cleanTarget) cacheOnlyTargets(install cleanPath, protected []cleanPath) ([]cleanTarget, error) {
+	if isDangerousPath(target.path) {
+		return nil, fmt.Errorf("%w: refusing to clean dangerous cache path: %s", ErrFileOperation, target.path)
+	}
+	root, err := resolveCleanPath(target.path)
+	if err != nil {
+		return nil, err
+	}
+	if isDangerousPath(root.resolved) {
+		return nil, fmt.Errorf("%w: refusing to clean dangerous cache path: %s", ErrFileOperation, root.resolved)
+	}
+	if slices.ContainsFunc(protected, func(p cleanPath) bool { return p.contains(root) }) {
+		return nil, nil
+	}
+	if root.contains(install) && !install.contains(root) {
+		// An install nested in the cache owns its entire subtree.
+		protected = append(slices.Clone(protected), install)
+	}
+	if !install.contains(root) && !slices.ContainsFunc(protected, root.contains) {
+		return []cleanTarget{target}, nil
+	}
+	return target.sharedCacheFiles(root, protected)
+}
+
+var (
+	cacheHashDir     = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	miseCacheArchive = regexp.MustCompile(`^[a-f0-9]{64}\.tar\.gz$`)
+	aquaIdentityFile = regexp.MustCompile(`^[a-f0-9]{64}\.json$`)
+)
+
+const aquaCacheIndex = "aqua-registry-index.json"
+
+// A shared root may contain arbitrary user files. Visit only cache namespaces
+// and remove individual recognized files, never a shared directory or symlink.
+func (target cleanTarget) sharedCacheFiles(root cleanPath, protected []cleanPath) ([]cleanTarget, error) {
+	var files []cleanTarget
+	err := fs.WalkDir(os.DirFS(target.path), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil || rel == "." {
+			return err
+		}
+		// WalkDir does not follow symlink entries inside the cache.
+		path := cleanPath{filepath.Join(root.absolute, rel), filepath.Join(root.resolved, rel)}
+		reserved := slices.ContainsFunc(protected, func(p cleanPath) bool { return p.contains(path) })
+		if entry.IsDir() {
+			if reserved || !target.cacheNamespace(rel) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !reserved && entry.Type().IsRegular() && target.cacheFile(rel) {
+			files = append(files, cleanTarget{label: target.label, path: filepath.Join(target.path, rel), file: true})
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return files, nil
+	}
+	return files, err
+}
+
+func (target cleanTarget) cacheNamespace(rel string) bool {
+	return target.label != miseCacheLabel && (rel == "registry" || rel == "aqua-identities" || cacheHashDir.MatchString(rel))
+}
+
+func (target cleanTarget) cacheFile(rel string) bool {
+	if target.label == miseCacheLabel {
+		return miseCacheArchive.MatchString(rel)
+	}
+	dir, name, nested := strings.Cut(rel, "/")
+	if !nested {
+		return rel == aquaCacheIndex || cachedDownloadFile(target.path, rel)
+	}
+	switch dir {
+	case "registry":
+		return (strings.HasPrefix(name, "https___") || strings.HasPrefix(name, "http___")) && strings.HasSuffix(name, "_registry.yaml.yaml")
+	case "aqua-identities":
+		return aquaIdentityFile.MatchString(name)
+	default:
+		return cacheHashDir.MatchString(dir) && name == aquaCacheIndex
+	}
+}
+
+// Downloads share arbitrary basenames with user files. The installer records
+// their source in a .url sidecar. Older unmarked downloads cannot be identified.
+func cachedDownloadFile(root, name string) bool {
+	asset := strings.TrimSuffix(name, ".url")
+	assetPath := filepath.Join(root, asset)
+	info, err := os.Lstat(assetPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	sidecar := assetPath + ".url"
+	info, err = os.Lstat(sidecar)
+	const maxURLSize = 8192
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxURLSize {
+		return false
+	}
+	data, err := os.ReadFile(sidecar)
+	if err != nil {
+		return false
+	}
+	return matchesDownloadSource(strings.TrimSpace(string(data)), asset)
+}
+
+func matchesDownloadSource(source, asset string) bool {
+	u, err := url.Parse(source)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && strings.HasSuffix(source, "/"+asset)
 }
 
 // reportCacheDeletion prints a success message for a cache directory's deletion count,
@@ -141,15 +344,13 @@ func reportCacheDeletion(count int, dir string) {
 // confirmClean shows the directories that will be deleted and prompts the user to confirm.
 // In a non-interactive session (no TTY), it returns ErrToolchainCleanRequiresConfirmation
 // instead of prompting, so callers must pass --force to proceed non-interactively.
-func confirmClean(toolsDir, cacheDir, tempCacheDir string, cacheOnly bool) (bool, error) {
+func confirmClean(targets []cleanTarget) (bool, error) {
 	defer perf.Track(nil, "toolchain.confirmClean")()
 
 	ui.Writeln("This will permanently delete:")
-	if !cacheOnly {
-		ui.Writeln(fmt.Sprintf("  - Installed tools: %s", toolsDir))
+	for _, target := range targets {
+		ui.Writeln(fmt.Sprintf("  - %s: %s", target.label, target.path))
 	}
-	ui.Writeln(fmt.Sprintf("  - Cache: %s", cacheDir))
-	ui.Writeln(fmt.Sprintf("  - Temp cache: %s", tempCacheDir))
 	ui.Writeln("")
 
 	if !isTTYForStdoutFunc() {
@@ -158,22 +359,6 @@ func confirmClean(toolsDir, cacheDir, tempCacheDir string, cacheOnly bool) (bool
 	}
 
 	return askCleanConfirmationFunc()
-}
-
-// previewClean walks the target directories and reports what would be deleted, without
-// deleting anything. Used for `atmos toolchain clean --dry-run`.
-func previewClean(toolsDir, cacheDir, tempCacheDir string, cacheOnly bool) error {
-	defer perf.Track(nil, "toolchain.previewClean")()
-
-	if !cacheOnly {
-		if err := previewDir("installed tools", toolsDir); err != nil {
-			return err
-		}
-	}
-	if err := previewDir("cache", cacheDir); err != nil {
-		return err
-	}
-	return previewDir("temp cache", tempCacheDir)
 }
 
 // previewDir reports the file count and total size that would be deleted under path.
@@ -225,7 +410,7 @@ func countFiles(root string) (int, error) {
 		if err != nil {
 			return err
 		}
-		if path != root {
+		if path != root || !info.IsDir() {
 			count++
 		}
 		return nil
@@ -243,7 +428,7 @@ func countFilesAndSize(root string) (int, int64, error) {
 		if err != nil {
 			return err
 		}
-		if path != root {
+		if path != root || !info.IsDir() {
 			count++
 			if !info.IsDir() {
 				size += info.Size()
