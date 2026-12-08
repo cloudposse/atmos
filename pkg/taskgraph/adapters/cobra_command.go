@@ -97,6 +97,30 @@ func RecordDependencyError(cmd *cobra.Command, err error) {
 	sink.err = err
 }
 
+// InDependencyRun reports whether cmd runs as part of another command's dependency dispatch: its
+// context carries a dependency error sink. Such a run never prompts and reports failures into the
+// sink instead of exiting. It is separate from DependenciesAlreadyResolved: a parent's default
+// subcommand runs inside the parent's dispatch but still resolves its own dependencies.
+func InDependencyRun(cmd *cobra.Command) bool {
+	defer perf.Track(nil, "adapters.InDependencyRun")()
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		return false
+	}
+	sink, ok := ctx.Value(dependencyErrorKey{}).(*errorSink)
+	return ok && sink != nil
+}
+
+// WithOwnDependencies returns ctx with the dependencies-resolved marker cleared and any error
+// sink kept. A command dispatched by its parent, rather than by the dependency graph, uses it:
+// the graph expanded only the parent's dependencies, so the subcommand must resolve its own.
+func WithOwnDependencies(ctx context.Context) context.Context {
+	defer perf.Track(nil, "adapters.WithOwnDependencies")()
+
+	return context.WithValue(ctx, dependenciesResolvedKey{}, false)
+}
+
 // DependencyError returns the error cmd's dependency invocation has recorded so far, or nil when
 // none was recorded or cmd is not running as a dependency. A caller that drives a command's
 // PreRun and Run itself uses it to stop before Run once PreRun has failed.
@@ -165,6 +189,23 @@ func (c *commandLocks) lockFor(target *cobra.Command) *sync.Mutex {
 	return l
 }
 
+// dispatchLocks is shared by every entry point that drives a registered command's lifecycle
+// directly: dependency dispatch and a parent's dispatch to its default subcommand. A command
+// reached both ways at once (a dependency on the parent and one on its default subcommand)
+// therefore runs one invocation at a time, so neither restores the other's context or reports
+// into the other's error sink.
+var dispatchLocks commandLocks
+
+// LockCommand locks cmd's lifecycle against other direct dispatches of the same command and
+// returns the unlock function. Hold it for the whole flag/context setup, PreRun, Run, and restore.
+func LockCommand(cmd *cobra.Command) func() {
+	defer perf.Track(nil, "adapters.LockCommand")()
+
+	lock := dispatchLocks.lockFor(cmd)
+	lock.Lock()
+	return lock.Unlock
+}
+
 // resetFlagsToDeclaredDefaults resets every flag in fs NOT present in overrides back to its
 // declared default. Without this, a dispatch with no override for a given flag (e.g. the bare
 // `compile` in dependencies.commands: [compile, {name: compile, flags: {target: test}}]) would
@@ -198,17 +239,13 @@ func resetFlagsToDeclaredDefaults(fs *pflag.FlagSet, overrides map[string]string
 func CustomCommandRunner(root *cobra.Command, isCustom IsCustomCommand) taskgraph.Runner {
 	defer perf.Track(nil, "adapters.CustomCommandRunner")()
 
-	locks := &commandLocks{}
-
 	return func(ctx context.Context, ref taskgraph.Ref) error {
 		target, ok := FindRegisteredCommand(root, ref.Name, isCustom)
 		if !ok || target == nil {
 			return fmt.Errorf("%w: %q", errUtils.ErrCustomCommandDependencyNotRegistered, ref.Name)
 		}
 
-		targetLock := locks.lockFor(target)
-		targetLock.Lock()
-		defer targetLock.Unlock()
+		defer LockCommand(target)()
 
 		return dispatchCustomCommand(ctx, target, &ref)
 	}

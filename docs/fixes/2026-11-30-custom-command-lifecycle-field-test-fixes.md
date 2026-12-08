@@ -102,6 +102,19 @@ A third review round found two problems with commands that dispatch to a `defaul
   default subcommand show a prompt, and a failure in the subcommand's `PreRun` stops it before `Run` and is
   reported to the dependency's error sink, instead of exiting the process.
 
+A fourth review round found four more problems on the same path:
+
+- `cmd/cmd_utils.go`, `pkg/taskgraph/adapters/cobra_command.go`: a direct dispatch of a default subcommand and a
+  dependency dispatch of the same command now take one shared lock per command, so they cannot change the
+  command's context at the same time.
+- `cmd/cmd_utils.go`: a default subcommand with nothing to run reports its error to the dependency's error sink,
+  like other `PreRun` failures, instead of exiting the process.
+- `cmd/cmd_utils.go`: the argument check accepts a run without arguments that dispatches to the default
+  subcommand, so the parent's flag prompt runs instead of a count error for the parent's required arguments.
+- `cmd/cmd_utils.go`, `pkg/taskgraph/adapters/cobra_command.go`: the dependency graph expands only the parent's
+  dependencies, so the default subcommand now resolves its own. It still reports into the parent's error sink,
+  and it still does not prompt.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -128,6 +141,9 @@ A third review round found two problems with commands that dispatch to a `defaul
   `TestScriptErrorKeepsBodyErrorWhenCleanupRefuses`.
 - Third review round: `TestCustomCommandPromptsForParentFlagsBeforeDefaultDispatch`,
   `TestDefaultSubcommandKeepsDependencyContext`, and `TestDependencyError`.
+- Fourth review round: `TestDefaultPathSkipsRequiredArgumentCount`,
+  `TestDefaultSubcommandResolvesItsOwnDependencies`, `TestEmptyDefaultSubcommandReportsToDependencySink`,
+  `TestDefaultSubcommandWaitsForDirectDispatch`, and `TestInDependencyRunAndWithOwnDependencies`, with `-race`.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

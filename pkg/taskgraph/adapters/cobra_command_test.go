@@ -302,3 +302,15 @@ func TestDependencyError(t *testing.T) {
 	RecordDependencyError(cmd, errFailed)
 	assert.ErrorIs(t, DependencyError(cmd), errFailed)
 }
+
+func TestInDependencyRunAndWithOwnDependencies(t *testing.T) {
+	cmd := &cobra.Command{Use: "dep"}
+	assert.False(t, InDependencyRun(cmd), "no context")
+	cmd.SetContext(context.Background())
+	assert.False(t, InDependencyRun(cmd))
+
+	ctx, _ := WithDependencyErrorSink(WithDependenciesResolved(context.Background()))
+	cmd.SetContext(WithOwnDependencies(ctx))
+	assert.True(t, InDependencyRun(cmd), "the sink is kept")
+	assert.False(t, DependenciesAlreadyResolved(cmd), "the resolved marker is cleared")
+}

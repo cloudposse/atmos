@@ -10,7 +10,6 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	pkgFlags "github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
 )
 
 // Seams for the interactive input prompts of custom commands and standalone programs, replaced in
@@ -25,7 +24,7 @@ var (
 // terminal is interactive and the command is not running as another command's dependency, where
 // dependencies can run concurrently.
 func customCommandCanPrompt(cmd *cobra.Command) bool {
-	return !adapters.DependenciesAlreadyResolved(cmd) && inputPromptsInteractive()
+	return !inDependencyRun(cmd) && inputPromptsInteractive()
 }
 
 // customInputPromptable reports whether a missing input can be chosen from a list: it has

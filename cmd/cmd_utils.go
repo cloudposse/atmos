@@ -393,7 +393,7 @@ func preCustomCommand(
 			return
 		}
 		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		exitOrRecordDependencyErr(cmd, err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
 		return
 	}
 
@@ -497,9 +497,13 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
+	// A dependency dispatch of the subcommand itself may run at the same time; take the same
+	// lifecycle lock so the two never overlap on its flags, context, or error sink.
+	defer adapters.LockCommand(subcommand)()
 	// The subcommand runs on the parent's context, so a parent dispatched as a dependency keeps
-	// its dependency marker and error sink: the subcommand then never prompts and reports
-	// failures to the dispatcher instead of exiting.
+	// its error sink: the subcommand then never prompts and reports failures to the dispatcher
+	// instead of exiting. The dependencies-resolved marker is cleared, because the graph
+	// expanded only the parent's dependencies; the subcommand still resolves its own.
 	restoreContext := shareContext(cmd, subcommand)
 	defer restoreContext()
 
@@ -524,14 +528,15 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	return true
 }
 
-// shareContext runs to on from's context and returns a function that restores to's own.
+// shareContext runs to on from's context, with the dependencies-resolved marker cleared, and
+// returns a function that restores to's own.
 func shareContext(from, to *cobra.Command) func() {
 	ctx := from.Context()
 	if ctx == nil {
 		return func() {}
 	}
 	original := to.Context()
-	to.SetContext(ctx)
+	to.SetContext(adapters.WithOwnDependencies(ctx))
 	return func() { to.SetContext(original) }
 }
 
@@ -676,6 +681,11 @@ func customCommandArgsValidator(commandConfig *schema.Command) cobra.PositionalA
 	exact := cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments))
 	atMost := cobra.MaximumNArgs(len(commandConfig.Arguments))
 	return pkgFlags.SeparatorAwareValidator(func(cmd *cobra.Command, args []string) error {
+		// Without arguments a command with a default subcommand dispatches to it and does not
+		// use its own positional arguments, so none are required on that path.
+		if shouldRunDefaultSubcommand(args, commandConfig) {
+			return nil
+		}
 		// Missing required arguments that can all be chosen interactively are left to the prompt
 		// in PreRun; otherwise the count check reports them now.
 		if len(args) < requiredNoDefaultCount && customArgumentsCanBePrompted(cmd, commandConfig, len(args)) {
@@ -929,11 +939,17 @@ func getTopLevelCommands() map[string]*cobra.Command {
 // after calling this: a real top-level exit never returns either, so the code after it was
 // already unreachable in that branch.
 func exitOrRecordDependencyErr(cmd *cobra.Command, err error, title, suggestion string) {
-	if adapters.DependenciesAlreadyResolved(cmd) {
+	if inDependencyRun(cmd) {
 		adapters.RecordDependencyError(cmd, err)
 		return
 	}
 	errUtils.CheckErrorPrintAndExit(err, title, suggestion)
+}
+
+// inDependencyRun reports whether cmd runs inside another command's dependency dispatch, either
+// dispatched by the graph or as a dispatched parent's default subcommand.
+func inDependencyRun(cmd *cobra.Command) bool {
+	return adapters.InDependencyRun(cmd) || adapters.DependenciesAlreadyResolved(cmd)
 }
 
 // executeCustomCommand executes a custom command.
@@ -1793,7 +1809,7 @@ func executeCustomCommand(
 			}
 		}
 	}
-	if commandErr != nil && commandErrorsReported && !adapters.DependenciesAlreadyResolved(cmd) {
+	if commandErr != nil && commandErrorsReported && !inDependencyRun(cmd) {
 		commandErr = errUtils.ExitCodeError{Code: 1, Silent: true}
 	}
 	exitOrRecordDependencyErr(cmd, commandErr, "", "")
