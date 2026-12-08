@@ -1024,9 +1024,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
 
       # Install before concurrent test processes can trigger competing lazy
-      # installs. Match the other test jobs: restore the shared cache, retry
-      # a failed install once (e.g. HTTP 502 fetching an OpenTofu signature),
-      # and export the pinned tools to PATH only after installation succeeds.
+      # installs.
       - name: Set up the CI toolchain
         uses: ./.github/actions/ci-toolchain
         with:
@@ -2136,8 +2134,7 @@ jobs:
           # Bypass the internal ListArtifacts service, which can refuse all retries.
           github-token: ${{ github.token }}
 
-      # The build job already installed and verified the pinned tools. The
-      # shared action verifies cached archives and retries a failed install.
+      # The shared action verifies archives restored from the build job's cache.
       - name: Set up the CI toolchain
         uses: ./.github/actions/ci-toolchain
         with:
@@ -2186,8 +2183,7 @@ jobs:
         with:
           target: linux
 
-      # The build job already installed and verified the pinned tools. The
-      # shared action verifies cached archives and retries a failed install.
+      # The shared action verifies archives restored from the build job's cache.
       - name: Set up the CI toolchain
         uses: ./.github/actions/ci-toolchain
         with:
