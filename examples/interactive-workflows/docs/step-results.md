@@ -25,6 +25,10 @@ steps:
 - `{{ .steps.<child>.error }}` — Error message when a control child reports a failure.
 - `{{ .env.<VAR> }}` — Environment variables
 
+For a `parallel` child, use its declared name as `<child>`. For a `matrix` child, copy the expanded name from the grouped workflow output. It joins the parent name, one `axis_value_hash` segment per axis in alphabetical order, and the child name with underscores.
+
+For example, a matrix named `ci` with `os: [linux]` and a child named `build` stores that child's status at `{{ (index .steps "ci_os_linux_1za7lxiy1ul0t_build").metadata.status }}`.
+
 A sequential step leaves no result when its `when` condition is false. A sequential shell step that fails with `continue: always` also leaves no result for later steps to read.
 
 See `deploy` and `select-components` in [interactive.yaml](../stacks/workflows/interactive.yaml) for single- and multi-select examples.
