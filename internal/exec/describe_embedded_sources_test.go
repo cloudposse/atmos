@@ -55,6 +55,14 @@ stacks:
 	t.Chdir(dir)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
 	t.Setenv("ATMOS_BASE_PATH", dir)
+	// The ATMOS_STACKS_* and component path variables override atmos.yaml; pin them to the
+	// project's values so a developer's environment cannot change which stacks are loaded.
+	t.Setenv("ATMOS_STACKS_BASE_PATH", "stacks")
+	t.Setenv("ATMOS_STACKS_INCLUDED_PATHS", "*.yaml")
+	t.Setenv("ATMOS_STACKS_EXCLUDED_PATHS", "")
+	t.Setenv("ATMOS_STACKS_NAME_PATTERN", "")
+	t.Setenv("ATMOS_STACKS_NAME_TEMPLATE", "{{ .vars.stage }}")
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_BASE_PATH", filepath.Join("components", "terraform"))
 	t.Setenv("DESCRIBE_EMBEDDED_TAG", "evaluated")
 	return filepath.Join(t.TempDir(), "output.yaml")
 }
