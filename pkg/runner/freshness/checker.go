@@ -204,6 +204,16 @@ func computeNeeds(effectiveWhen schema.Condition) freshnessNeeds {
 	}
 }
 
+// NeedsArtifactFacts reports whether effectiveWhen references a fact that the artifacts check
+// feeds: `checksum`, `timestamp` or `artifacts`. Only then does Compute look at `artifacts.paths`
+// or probe `artifacts.images`, so callers can skip preparing that check (rendering image
+// references, authenticating to a registry) for a condition that replaces it, such as `never`.
+func NeedsArtifactFacts(effectiveWhen schema.Condition) bool {
+	defer perf.Track(nil, "freshness.NeedsArtifactFacts")()
+
+	return computeNeeds(effectiveWhen).artifactGlob()
+}
+
 func (n freshnessNeeds) sourceGlob() bool   { return n.checksum || n.timestamp || n.sourceRecords }
 func (n freshnessNeeds) artifactGlob() bool { return n.checksum || n.timestamp || n.artifactRecords }
 

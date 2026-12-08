@@ -665,7 +665,7 @@ func ExecuteWorkflow(
 			workflowVars.SetFlag("stack", finalStack)
 			var envErr error
 			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
-			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource}); envErr != nil {
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen}); envErr != nil {
 				return envErr
 			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)

@@ -95,3 +95,17 @@ visible or dangerous. Each existing behaviour was fixed here by explicit decisio
   it or track it is undecided.
 - Hook preflight, including tool installation, still runs during a dry run. This is existing
   behaviour; whether to change it is undecided.
+
+## Later change: a condition that replaces the image check skips its preparation
+
+**Date:** 2026-12-08
+
+Review found that a step with `artifacts.images` and a `when` that does not use the image check
+(for example `never`) still rendered its image references before the condition ran. A reference
+that could not render stopped the whole custom command or workflow, the later steps included.
+
+- The image check is now prepared only when the effective condition references `checksum`,
+  `timestamp` or `artifacts`. The implicit condition of a step without `when` still prepares it.
+- Tests cover both paths: a skipped preparation with a broken reference, and a reported error when
+  the condition uses the image check.
+- `go test ./pkg/workflow/... ./pkg/runner/freshness/...`: passed.

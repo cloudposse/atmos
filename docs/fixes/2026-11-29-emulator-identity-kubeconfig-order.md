@@ -51,3 +51,30 @@ and `docs/prd/kubernetes-identity.md` specified the append order.
 - Behaviour change: a user who exports `KUBECONFIG` and runs under an identity with a Kubernetes
   integration now gets the integration's current context. Their other contexts stay in the list.
 - `go test ./pkg/auth/...`: passed. Not validated against a real EKS, AKS or GKE cluster.
+
+## Later change: edition gate and a fixed order among integrations
+
+**Date:** 2026-12-08
+
+Review found three problems with the change above.
+
+- **No edition gate.** The integrations' order is long-standing documented behavior, so projects
+  pinned to an earlier edition must keep it. The order is now the `auth.integrations.kubeconfig_order`
+  behavior transition (2026-12-08). Earlier pins keep the inherited paths first. Unpinned projects and
+  later pins put the integrations' paths first. An invalid pin is an error. The auth manager reads the
+  pin from `AuthConfig.Edition`, which config loading copies from the top-level `edition`. This
+  replaces the "No edition gate was added" item above.
+- **Order among integrations was random.** The linked integrations came from a map, so two
+  integrations with separate kubeconfig files could put either file first. They are now sorted by
+  integration name. This replaces "configuration order" above.
+- **Shared kubeconfig file.** Two identities that write to the same kubeconfig file share its current
+  context, so a cached `auth exec` under one identity can get the context of the other. This is the
+  same with no inherited `KUBECONFIG`, and it is not changed here. The PRD and the EKS tutorial now
+  state it and the remedy (a `kubeconfig.path` per cluster, or a context selected by name). A change
+  that binds the context to the identity is recorded in the backlog.
+- The emulator identity's order is not gated. The emulator identity shipped in 1.235.0, and with the
+  inherited file first it could not select its own cluster.
+- Tests cover the manager entry point with two integrations: both orders, the boundary dates, an
+  unpinned project, an invalid pin, and the sorted order.
+- `go test ./pkg/auth/... ./pkg/edition/... ./pkg/config/...`: see the commit for results. Not
+  validated against a real EKS, AKS or GKE cluster.

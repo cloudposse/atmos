@@ -1213,7 +1213,7 @@ func executeCustomCommand(
 			stepVars.SetTemplateData(invocationTemplateData())
 			var envErr error
 			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
-			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv}
+			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv, When: effectiveWhen}
 			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
 				freshnessOpts.LoadTemplateData = func() error {
 					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)

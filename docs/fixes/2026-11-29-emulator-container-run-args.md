@@ -50,3 +50,16 @@ command and the `missing` pull policy always applied.
 - Tests cover a quoted command, the rootless rejection, a driver with no rootless override, an
   unbalanced quote, the absent and blank command, each pull policy, and an invalid one.
 - Not validated: `atmos emulator up` with a real container runtime.
+
+## Later change: `pull: never` reaches the runtime
+
+**Date:** 2026-12-08
+
+Review found that `container.pull: never` could still download an image. Docker and Podman pull a
+missing image during `create` by default, and the policy was checked only after a failed create.
+
+- The pull policy is now passed to the create call, and `never` emits `--pull=never`. The other
+  policies emit nothing, because Atmos pulls explicitly for them, so their arguments are unchanged.
+- Tests cover the create arguments for each policy and the named-container path.
+- `go test ./pkg/container/... ./pkg/emulator/...`: passed. Not validated against a real container
+  runtime.

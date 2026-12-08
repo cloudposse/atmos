@@ -182,14 +182,17 @@ only when it already has valid cached credentials; Atmos never authenticates jus
 hooks that run before authentication (for example `before.terraform.test`) are unaffected. A step
 `identity:` overrides the inherited one, and `--identity=false` disables identity handling for hook
 steps. To build an image once and deploy it anywhere, use a `container` `action: build` step with
-`artifacts.images` and `with: {engine: buildx, push: true, platforms: [...], tags: [...]}`: the first
+`artifacts.images` and `with: {provider: docker, engine: buildx, push: true, platforms: [...], tags: [...]}`
+(Buildx requires `provider: docker`): the first
 environment to deploy a commit builds and pushes, and later environments find the image and skip.
 Templates in `artifacts.images` render in every step context, and keep `on_failure: fail` explicit on
 such a hook. Hooks of kind `step`/`steps` that omit `on_failure` fail the operation on `before.*`
 events and warn on `after.*` events (editions on or after 2026-12-08; earlier editions warn); an
-explicit `on_failure` always wins. Under `--dry-run`, hooks do not execute: `step`/`steps` hooks run
-each step in its own dry-run mode (a container build prints its build command, and the freshness check
-still reports skips), and every other kind is listed as a hook that would run.
+explicit `on_failure` always wins. Under `--dry-run`, hooks do not execute. In `step`/`steps` hooks,
+only `container`, `publish`, `script` and `artifact` steps have a dry-run mode of their own (a
+container build prints its build command, and the freshness check still reports skips). Every other
+step type, such as `shell`, is listed by name and type without a preview of its command. Every other
+hook kind is listed as a hook that would run.
 
 Use `kind: step`/`kind: steps` when you need a registered step type (`container`, `emulator`,
 `require`, `atmos`, `shell`, and other types workflows support) inside a hook; use the older named

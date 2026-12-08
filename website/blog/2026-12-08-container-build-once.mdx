@@ -73,7 +73,8 @@ A few behaviors are worth knowing:
 - Only a definite "not found" from the registry counts as a missing image. An authentication or network
   error fails the step.
 - Existence is checked by reference, which suits immutable tags such as a commit SHA. A step that declares
-  only `artifacts.images` is skipped whenever any image carries a moving tag such as `latest`.
+  only `artifacts.images` is skipped when all declared references exist, even if a moving tag such as
+  `latest` points to older content.
 - A step that sets its own `when` replaces the implicit check. Use `when: ci && checksum.changed` to keep
   both.
 - The same field works in workflow steps and custom command steps.

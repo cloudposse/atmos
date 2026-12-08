@@ -121,7 +121,8 @@ as a fallback).
 - Schema: add the identity kinds and their fields in `pkg/schema/schema_auth.go`; update
   `pkg/datafetcher/schema/`.
 - `Environment()` → `KUBECONFIG` is composed in `pkg/auth/manager_environment.go`: integration paths
-  first, inherited paths after, deduplicated.
+  first (in integration name order), inherited paths after, deduplicated. Editions before the
+  `auth.integrations.kubeconfig_order` transition keep the inherited paths first.
 - The `kubernetes/emulator` kind consumes the emulator profile via the narrow resolver seam injected
   into auth (no `pkg/emulator` ↔ `pkg/auth` cycle).
 - Confirm the auth chain/provider model tolerates a provider-less root identity — follow the

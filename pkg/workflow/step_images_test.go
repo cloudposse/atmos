@@ -67,6 +67,42 @@ func TestPrepareStepFreshness_TemplateError(t *testing.T) {
 	assert.Equal(t, []string{"reg/app:{{ bad"}, src.Images)
 }
 
+// A condition that does not use the image check decides alone, so a reference that cannot
+// render must not fail the preparation (and with it the whole command).
+func TestPrepareStepFreshness_SkipsWhenConditionIgnoresImages(t *testing.T) {
+	src := &schema.Artifacts{Images: []string{"reg/app:{{ bad"}}
+	resolve := func(string) (string, error) { return "", errResolveBoom }
+	loaded := false
+	load := func() error { loaded = true; return nil }
+
+	never, err := schema.NewCondition("never")
+	require.NoError(t, err)
+
+	got, env, err := PrepareStepFreshness(context.Background(), src, &StepFreshnessOptions{StepName: "publish", Resolve: resolve, When: never, LoadTemplateData: load})
+	require.NoError(t, err)
+	assert.Same(t, src, got)
+	assert.Nil(t, env)
+	assert.False(t, loaded, "component data must not load for a condition that replaces the image check")
+}
+
+// The negative path: a condition that does use the image check still prepares it, so the same
+// broken reference is reported.
+func TestPrepareStepFreshness_PreparesWhenConditionUsesImages(t *testing.T) {
+	resolve := func(string) (string, error) { return "", errResolveBoom }
+
+	for _, expr := range []string{"!cel checksum.changed", "!cel timestamp.changed", "!cel artifacts.size() > 0"} {
+		t.Run(expr, func(t *testing.T) {
+			cond, err := schema.NewCondition(expr)
+			require.NoError(t, err)
+			src := &schema.Artifacts{Images: []string{"reg/app:{{ bad"}}
+
+			_, _, err = PrepareStepFreshness(context.Background(), src, &StepFreshnessOptions{StepName: "publish", Resolve: resolve, When: cond})
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errResolveBoom)
+		})
+	}
+}
+
 func TestPrepareStepFreshness_NoImages(t *testing.T) {
 	t.Run("nil artifacts", func(t *testing.T) {
 		got, env, err := PrepareStepFreshness(context.Background(), nil, &StepFreshnessOptions{StepName: "s", Resolve: envResolver("x")})

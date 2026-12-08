@@ -64,7 +64,7 @@ Only a definite "not found" from the registry, a missing tag or a missing reposi
 
 The check uses the same registry credentials the step's own build or push would use: the step's [`identity`](/steps/identity) (for example, an identity with an `aws/ecr` integration, which provides the Docker config), otherwise the ambient Docker or Podman login.
 
-Existence is checked by reference. That suits immutable, content-identifying tags such as a commit SHA, and with a moving tag such as `latest` the step is skipped whenever any image carries that tag. This is the case for a step that declares only `artifacts.images` and no `when` of its own. With `inputs.sources`, a changed source still reruns the step, and an explicit `when` decides for itself. The tag you choose decides what "the same image" means, and Atmos does not prescribe how you name it.
+Existence is checked by reference. That suits immutable, content-identifying tags such as a commit SHA, and the step is skipped when all declared references exist, even if a moving tag such as `latest` points to older content. This is the case for a step that declares only `artifacts.images` and no `when` of its own. With `inputs.sources`, a changed source still reruns the step, and an explicit `when` decides for itself. The tag you choose decides what "the same image" means, and Atmos does not prescribe how you name it.
 
 Templates in an image reference, such as `{{ env "GITHUB_SHA" }}`, are rendered before the check in every step context: workflow steps, custom command steps, and hook steps.
 

@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/integrations"
+	"github.com/cloudposse/atmos/pkg/edition"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -42,9 +43,7 @@ func (m *manager) GetEnvironmentVariables(identityName string) (map[string]strin
 	}
 
 	// Compose integration environment variables.
-	env = m.composeIntegrationEnvironment(identityName, env)
-
-	return env, nil
+	return m.composeIntegrationEnvironment(identityName, env)
 }
 
 // PrepareShellEnvironment prepares environment variables for subprocess execution.
@@ -80,23 +79,47 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 	}
 
 	// Compose integration environment variables.
-	preparedEnvMap = m.composeIntegrationEnvironment(identityName, preparedEnvMap)
+	preparedEnvMap, err = m.composeIntegrationEnvironment(identityName, preparedEnvMap)
+	if err != nil {
+		return nil, err
+	}
 
 	// Convert map back to list for subprocess execution.
 	return mapToEnvironList(preparedEnvMap), nil
 }
 
+// kubeconfigOrderBehavior is the edition transition that puts the kubeconfig files of an
+// identity's integrations ahead of an inherited KUBECONFIG. Earlier editions append them.
+const kubeconfigOrderBehavior = "auth.integrations.kubeconfig_order"
+
+// integrationKubeconfigFirst reports whether the integrations' kubeconfig files go ahead of the
+// paths already in the environment. Projects pinned to an edition before the
+// `auth.integrations.kubeconfig_order` transition keep the earlier order, in which an inherited
+// KUBECONFIG stays first. An invalid pin returns an error.
+func (m *manager) integrationKubeconfigFirst() (bool, error) {
+	pin := ""
+	if m.config != nil {
+		pin = m.config.Edition
+	}
+	return edition.BehaviorChanged(pin, kubeconfigOrderBehavior)
+}
+
 // composeIntegrationEnvironment collects environment variables from all integrations
 // linked to the identity and composes them into the base environment.
-func (m *manager) composeIntegrationEnvironment(identityName string, base map[string]string) map[string]string {
+func (m *manager) composeIntegrationEnvironment(identityName string, base map[string]string) (map[string]string, error) {
 	defer perf.Track(nil, "auth.Manager.composeIntegrationEnvironment")()
 
 	linkedIntegrations := m.findIntegrationsForIdentity(identityName, false)
 	if len(linkedIntegrations) == 0 {
-		return base
+		return base, nil
 	}
 
-	// Collect the integrations' variables first, in configuration order, then
+	integrationsFirst, gateErr := m.integrationKubeconfigFirst()
+	if gateErr != nil {
+		return nil, gateErr
+	}
+
+	// Collect the integrations' variables first, in integration name order, then
 	// place them over the base in one step (see overlayIntegrationEnvironment).
 	var collected map[string]string
 	for _, integrationName := range linkedIntegrations {
@@ -122,10 +145,21 @@ func (m *manager) composeIntegrationEnvironment(identityName string, base map[st
 			continue
 		}
 
+		if !integrationsFirst {
+			// Editions before the transition: each integration's paths follow the
+			// paths already in the environment, the inherited ones included.
+			base = composeEnvironmentVariables(base, vars)
+			continue
+		}
+
 		collected = composeEnvironmentVariables(collected, vars)
 	}
 
-	return overlayIntegrationEnvironment(base, collected)
+	if !integrationsFirst {
+		return base, nil
+	}
+
+	return overlayIntegrationEnvironment(base, collected), nil
 }
 
 // isKubeconfigListKey reports whether key holds a list of kubeconfig paths.
@@ -163,7 +197,7 @@ func overlayIntegrationEnvironment(base, integrationVars map[string]string) map[
 // composeEnvironmentVariables merges additions into base. It combines the
 // variables of one integration with those of the integrations before it.
 // KUBECONFIG and KUBE_CONFIG_PATH values are colon-separated with deduplication,
-// in the order the integrations are configured.
+// in integration name order (see findIntegrationsForIdentity).
 // All other keys use last-write-wins.
 func composeEnvironmentVariables(base, additions map[string]string) map[string]string {
 	if base == nil {

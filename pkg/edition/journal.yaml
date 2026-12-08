@@ -3,6 +3,13 @@
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
 - date: "2026-12-08"
+  key: auth.integrations.kubeconfig_order
+  kind: behavior
+  old: append the kubeconfig files of an identity's EKS, AKS and GKE integrations after the paths in an inherited KUBECONFIG, so the inherited file supplies the current context
+  new: put the kubeconfig files of an identity's EKS, AKS and GKE integrations ahead of the paths in an inherited KUBECONFIG, so the identity's cluster supplies the current context
+  description: A command run under an identity targets that identity's cluster even when the shell exports a KUBECONFIG for another cluster; the inherited paths stay in the list, and earlier editions keep the inherited file first.
+  ref: https://atmos.tools/changelog/container-build-once
+- date: "2026-12-08"
   key: hooks.step_before_on_failure
   kind: behavior
   old: a failing step or steps hook on a before.* event only logs a warning and the component operation proceeds

@@ -420,6 +420,20 @@ Selecting an identity must select its cluster. With an inherited file first, a s
 identity could reach the wrong cluster. The inherited files stay in the list, so their other contexts
 remain available by name. Versions before 1.236.0 appended the Atmos path.
 
+**Edition gate.** The order is the `auth.integrations.kubeconfig_order` behavior transition
+(2026-12-08). Projects pinned to an earlier edition keep the appended order, in which an inherited
+`KUBECONFIG` stays first. Unpinned projects and later pins use the order above.
+
+**Order among integrations.** The integrations linked to an identity contribute their paths in
+integration name order, so the result is the same on every invocation. With several kubeconfig files,
+the first one by integration name supplies the current context. To target another cluster, select its
+context by name.
+
+**Identities that share a kubeconfig file.** The current context of a file belongs to the file, not
+to an identity. When several identities write to the same file (the default path), its current context
+is the one written by the most recent provisioning. Give each cluster its own `kubeconfig.path`, or
+select the context by name, when two identities must not affect each other.
+
 **Multiple EKS integrations under one identity:** When an identity has multiple EKS integrations
 (e.g., `dev/eks-blue` and `dev/eks-green`), all clusters are written to the same kubeconfig file
 (as separate contexts). Both integrations return the same `KUBECONFIG` path from `Environment()`,
@@ -575,7 +589,7 @@ calling `DescribeCluster`.
 
 | Variable | Strategy | Rationale |
 |----------|----------|-----------|
-| `KUBECONFIG` | Colon-separated list, integration paths first in configuration order, then inherited paths (idempotent, deduplicated) | The first file supplies the current context, so the selected identity's cluster wins over an inherited `KUBECONFIG` |
+| `KUBECONFIG` | Colon-separated list, integration paths first in integration name order, then inherited paths (editions before 2026-12-08: inherited paths first) (idempotent, deduplicated) | The first file supplies the current context, so the selected identity's cluster wins over an inherited `KUBECONFIG` |
 | All others | Last integration in config order wins | Simple default; avoids overcomplicating for single-value vars |
 
 The manager maintains a small set of known composable variables and their delimiters. This set
@@ -952,4 +966,4 @@ This pattern means `atmos auth login dev-admin` authenticates to AWS *and* confi
 | 1.5 | 2026-02-18 | AI Assistant | Synced with codebase review: updated KubeconfigSettings.Update validation, added k8s.io/client-go and PR #1903 to Dependencies, fixed `atmos auth env` format |
 | 1.6 | 2026-03-03 | AI Assistant | Rewrote executive summary and problem statement, added Terraform Kubernetes provider section |
 | 1.7 | 2026-03-03 | AI Assistant | Added `--identity`/`--profile` flags to Desired Workflow, added `Cleanup()` and `Environment()` to Integration interface for logout cleanup and env var composition, added Integration Cleanup on Logout and Integration Environment Variables sections, updated CLI command flags with env var bindings and flag disambiguation, replaced kubeconfig cleanup future enhancement with CI/CD workflow |
-| 1.8 | 2026-12-08 | AI Assistant | Changed `KUBECONFIG` composition: the Atmos kubeconfig path goes ahead of an inherited value instead of after it, so the selected identity's cluster supplies the current context |
+| 1.8 | 2026-12-08 | AI Assistant | Changed `KUBECONFIG` composition: the Atmos kubeconfig path goes ahead of an inherited value instead of after it, so the selected identity's cluster supplies the current context; gated by the `auth.integrations.kubeconfig_order` edition transition, with integration paths in integration name order |

@@ -25,6 +25,7 @@ func CopyGlobalAuthConfig(globalAuth *schema.AuthConfig) *schema.AuthConfig {
 	config := &schema.AuthConfig{
 		Realm:       globalAuth.Realm,
 		RealmSource: globalAuth.RealmSource,
+		Edition:     globalAuth.Edition,
 		Logs:        globalAuth.Logs,
 		Keyring: schema.KeyringConfig{
 			Type: globalAuth.Keyring.Type,
@@ -190,6 +191,8 @@ func MergeComponentAuthConfig(
 	// trip. Restore it so credential stores can tell an explicit realm from the auto-derived one.
 	// A realm the component itself sets is explicit.
 	finalAuthConfig.RealmSource = workingGlobalAuth.RealmSource
+	// The edition pin is project-wide runtime metadata, lost in the same round trip.
+	finalAuthConfig.Edition = workingGlobalAuth.Edition
 	if v, ok := normalizedComponentAuth["realm"].(string); ok && v != "" {
 		finalAuthConfig.RealmSource = realm.SourceConfig
 	}

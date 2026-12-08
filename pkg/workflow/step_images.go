@@ -9,6 +9,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -36,6 +37,11 @@ type StepFreshnessOptions struct {
 	// exports, step env) so the lookup uses the credentials the step itself runs with. Nil means
 	// the lookup sees only the process environment, plus the identity's.
 	Env StepEnvSource
+	// When is the step's effective condition (freshness.EffectiveWhen). When it is set and
+	// references no fact the image check feeds (see freshness.NeedsArtifactFacts), nothing is
+	// prepared: the condition decides alone, so a reference that cannot render must not stop a
+	// command whose step is skipped anyway. The zero value always prepares.
+	When schema.Condition
 	// LoadTemplateData makes more template data available to Resolve and Env, such as the
 	// component data (and component env) of a custom command. It is called at most once, before
 	// anything renders, and only for a step that declares images, so the lookup uses the same
@@ -65,6 +71,12 @@ type StepFreshnessOptions struct {
 func PrepareStepFreshness(ctx context.Context, artifacts *schema.Artifacts, opts *StepFreshnessOptions) (*schema.Artifacts, map[string]string, error) {
 	defer perf.Track(nil, "workflow.PrepareStepFreshness")()
 
+	if !opts.When.IsZero() && !freshness.NeedsArtifactFacts(opts.When) {
+		// The condition does not use the image check, so the freshness checker never probes the
+		// images. Rendering them or loading component data here could only fail a step that the
+		// condition skips.
+		return artifacts, nil, nil
+	}
 	if opts.LoadTemplateData != nil && artifacts != nil && len(artifacts.Images) > 0 {
 		// The templates and the env need data that only exists once the step is prepared (the component
 		// of a custom command). Load it once, up front: a constant reference renders without error yet

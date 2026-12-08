@@ -158,6 +158,11 @@ type CreateConfig struct {
 	SecurityOpt     []string       // Security options
 	Restart         *RestartPolicy // Restart policy (nil = runtime default)
 	HealthCheck     *HealthCheck   // Health check (nil = inherit image healthcheck)
+
+	// PullPolicy is the image pull policy applied by the runtime's create command.
+	// Only PullNever is emitted (as `--pull=never`); any other value leaves the
+	// runtime default in place, because the caller pulls explicitly.
+	PullPolicy string
 }
 
 // RestartPolicy is the resolved restart policy for a long-lived container.
