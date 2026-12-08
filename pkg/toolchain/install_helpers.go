@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -136,7 +137,7 @@ func handleInstallSuccess(result installResult, installer *Installer) {
 	if dirSize, err := calculateDirectorySize(versionDir); err == nil {
 		sizeStr = fmt.Sprintf(" (%s)", formatBytes(dirSize))
 	}
-	ui.Successf("Installed `%s/%s@%s` to `%s`%s", result.owner, result.repo, result.version, result.binaryPath, sizeStr)
+	ui.Successf("Installed `%s/%s@%s` to `%s`%s", result.owner, result.repo, result.version, filesystem.DisplayPath(result.binaryPath), sizeStr)
 
 	// Register in .tool-versions (unless caller handles it separately).
 	if result.skipToolVersionsUpdate {

@@ -89,7 +89,7 @@ Hooks of kind `step` and `steps` now
 [fail the operation by default](/stacks/hooks#failure-default-for-step-hooks) when they run on a `before.*`
 event and do not set `on_failure`. A failed image build should stop the deployment that depends on it. The
 default for `after.*` events is still `warn`. This applies to unpinned projects and
-[editions](/cli/configuration/edition) on or after **2026-11-28**. Pin an earlier edition, or set
+[editions](/cli/configuration/edition) on or after **2026-12-08**. Pin an earlier edition, or set
 `on_failure: warn` on the hook, to keep the earlier behavior.
 
 Patterns in [`inputs.sources`](/steps/inputs) also handle directories now. A pattern such as

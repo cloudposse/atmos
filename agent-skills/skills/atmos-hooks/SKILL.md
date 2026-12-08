@@ -186,7 +186,7 @@ steps. To build an image once and deploy it anywhere, use a `container` `action:
 environment to deploy a commit builds and pushes, and later environments find the image and skip.
 Templates in `artifacts.images` render in every step context, and keep `on_failure: fail` explicit on
 such a hook. Hooks of kind `step`/`steps` that omit `on_failure` fail the operation on `before.*`
-events and warn on `after.*` events (editions on or after 2026-11-28; earlier editions warn); an
+events and warn on `after.*` events (editions on or after 2026-12-08; earlier editions warn); an
 explicit `on_failure` always wins. Under `--dry-run`, hooks do not execute: `step`/`steps` hooks run
 each step in its own dry-run mode (a container build prints its build command, and the freshness check
 still reports skips), and every other kind is listed as a hook that would run.

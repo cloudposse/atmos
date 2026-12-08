@@ -11,7 +11,7 @@ import (
 )
 
 // stepBeforeOnFailureDate is the journal date of the hooks.step_before_on_failure transition.
-const stepBeforeOnFailureDate = "2026-11-28"
+const stepBeforeOnFailureDate = "2026-12-08"
 
 func TestStepBeforeOnFailureJournalEntry(t *testing.T) {
 	var found bool

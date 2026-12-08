@@ -67,12 +67,14 @@ func readDeferredStore(ac *schema.AtmosConfiguration, p *storeParams, info *sche
 	}
 	var lookupErr error
 	value, err := WithStoreAuth(ac, info, p.storeName, func() (any, error) {
+		// The binding is held here, so the cache key sees the identity this read uses.
 		var result any
-		if getKey {
-			result, lookupErr = s.GetKey(p.key)
-		} else {
-			result, lookupErr = s.Get(p.stack, p.component, p.key)
-		}
+		result, lookupErr = cachedStoreRead(ac, info, p, getKey, func() (any, error) {
+			if getKey {
+				return s.GetKey(p.key)
+			}
+			return s.Get(p.stack, p.component, p.key)
+		})
 		return result, nil
 	})
 	if err != nil {

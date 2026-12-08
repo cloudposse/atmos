@@ -28,7 +28,7 @@ visible or dangerous. Each existing behaviour was fixed here by explicit decisio
   success is never recorded.
 - **Failure default for `before.*` step hooks.** Hooks of kind `step` and `steps` that do not set
   `on_failure` now fail the operation on `before.*` events. `after.*` events keep `warn`. This is the
-  edition transition `hooks.step_before_on_failure`, dated 2026-11-28. Projects pinned to an earlier
+  edition transition `hooks.step_before_on_failure`, dated 2026-12-08 (moved from 2026-11-28 so it follows the 1.235.1 release). Projects pinned to an earlier
   edition keep `warn`.
 - **Directories in `inputs.sources`.** A glob match that is a directory is dropped, so `deployment/**`
   hashes the files beneath it. A bare directory means every file beneath it. Before, such a pattern

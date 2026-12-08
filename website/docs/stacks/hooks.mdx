@@ -795,7 +795,7 @@ hooks:
 
 For hooks of kind `step` and `steps` that do not set `on_failure`, a failure on a `before.*` event fails the operation, as if `on_failure: fail` were set. On `after.*` events the default is `warn`. Other hook kinds keep their own defaults, and an explicit `on_failure` always wins.
 
-This behavior applies to unpinned projects and [editions](/cli/configuration/edition) on or after **2026-11-28**. Earlier editions use `warn` for every event. To retain that behavior, pin an earlier date in `atmos.yaml`:
+This behavior applies to unpinned projects and [editions](/cli/configuration/edition) on or after **2026-12-08**. Earlier editions use `warn` for every event. To retain that behavior, pin an earlier date in `atmos.yaml`:
 
 ```yaml
 edition: "2026-11-27"
@@ -1357,7 +1357,7 @@ Stores](/stacks/sharing-state/stores).
   <dd>Optional rendering hint. v1 supports `markdown` — tells Atmos to render the tool's output file as markdown in the terminal.</dd>
 
   <dt>`hooks.<name>.on_failure`</dt>
-  <dd>`warn` (default), `fail`, or `ignore`. Applies to the hook's own outcome, not the terraform operation's. For kinds `step` and `steps` the default is `fail` on `before.*` events ([editions](/cli/configuration/edition) on or after 2026-11-28; see [Failure default for step hooks](#failure-default-for-step-hooks)).</dd>
+  <dd>`warn` (default), `fail`, or `ignore`. Applies to the hook's own outcome, not the terraform operation's. For kinds `step` and `steps` the default is `fail` on `before.*` events ([editions](/cli/configuration/edition) on or after 2026-12-08; see [Failure default for step hooks](#failure-default-for-step-hooks)).</dd>
 
   <dt>`hooks.<name>.when`</dt>
   <dd>Declarative condition controlling whether the hook runs. Omitted means `success`; if the condition does not mention `success`, `failure`, or `always`, Atmos applies `success` implicitly. See [Reacting to success or failure](#reacting-to-success-or-failure).</dd>
