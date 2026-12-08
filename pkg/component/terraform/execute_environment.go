@@ -366,7 +366,7 @@ func (e *Executor) setupTerraformAuth(atmosConfig *schema.AtmosConfiguration, in
 	// the caller's ambient credentials, so skip component auth resolution. Resolving it would
 	// reject a component default identity that is absent from the global auth config, failing
 	// a run that never uses that identity.
-	if cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
 		log.Debug("Authentication disabled, skipping component auth config resolution",
 			"stack", info.Stack, "component", info.ComponentFromArg)
 		info.AuthManager = nil
