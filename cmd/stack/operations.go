@@ -427,7 +427,7 @@ func resolveEditTarget(dotPath string, requireEditable bool) (*editTarget, error
 	// its type -- this is the only place a --file target's type inference can
 	// draw on an *inherited* value, since GetFileType only ever sees the
 	// literal target file's own bytes.
-	if sectionYAML, convErr := u.ConvertToYAML(result.ComponentSection); convErr == nil {
+	if sectionYAML, convErr := u.ConvertToDisplayYAML(result.ComponentSection); convErr == nil {
 		tgt.valueContent, tgt.valuePath = []byte(sectionYAML), dotPath
 		if v, getErr := atmosyaml.Get([]byte(sectionYAML), dotPath); getErr == nil {
 			tgt.value = v

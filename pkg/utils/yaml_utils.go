@@ -621,7 +621,7 @@ func convertToYAMLOutput(data any, opts YAMLOptions) (string, error) {
 	if raw, ok := rawScalarOutput(data); ok {
 		return raw, nil
 	}
-	return ConvertToYAML(data, opts)
+	return ConvertToDisplayYAML(data, opts)
 }
 
 func getIndentFromConfig(atmosConfig *schema.AtmosConfiguration) int {
@@ -639,7 +639,7 @@ func GetHighlightedYAML(atmosConfig *schema.AtmosConfiguration, data any) (strin
 		return raw, nil
 	}
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig)})
+	y, err := ConvertToDisplayYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig)})
 	if err != nil {
 		return "", err
 	}
@@ -659,7 +659,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 	}
 
 	indent := getIndentFromConfig(atmosConfig)
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToDisplayYAML(data, YAMLOptions{Indent: indent})
 	if err != nil {
 		return err
 	}
@@ -675,7 +675,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 func WriteToFileAsYAML(filePath string, data any, fileMode os.FileMode) error {
 	defer perf.Track(nil, "utils.WriteToFileAsYAML")()
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent})
+	y, err := ConvertToDisplayYAML(data, YAMLOptions{Indent: DefaultYAMLIndent})
 	if err != nil {
 		return err
 	}
@@ -697,7 +697,7 @@ func WriteToFileAsYAMLWithConfig(atmosConfig *schema.AtmosConfiguration, filePat
 	indent := getIndentFromConfig(atmosConfig)
 	log.Debug("WriteToFileAsYAMLWithConfig", "tabWidth", indent, "filePath", filePath)
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToDisplayYAML(data, YAMLOptions{Indent: indent})
 	if err != nil {
 		return err
 	}
@@ -713,6 +713,8 @@ type YAMLOptions struct {
 	Indent int
 	// PreserveFunctionSources is for internal template/serialization passes only.
 	PreserveFunctionSources bool
+	// showEmbeddedSources is set by ConvertToDisplayYAML.
+	showEmbeddedSources bool
 }
 
 // LongString is a string type that encodes as a YAML folded scalar (>).
@@ -764,6 +766,23 @@ func WrapLongStrings(data any, maxLength int) any {
 		// For all other types (int, bool, etc.), return as-is
 		return data
 	}
+}
+
+// ConvertToDisplayYAML converts data to YAML for output that people or other tools read: describe
+// output, files that Atmos writes, and logs. Like ConvertToYAML, it restores each unevaluated YAML
+// function as an explicit tag. A function inside larger text, which cannot be a tag, is shown as
+// its "!tag argument" expression instead of the internal source transport. Atmos must not parse
+// the result again to evaluate functions; internal passes use ConvertToYAML.
+func ConvertToDisplayYAML(data any, opts ...YAMLOptions) (string, error) {
+	defer perf.Track(nil, "utils.ConvertToDisplayYAML")()
+
+	var options YAMLOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
+	options.PreserveFunctionSources = false
+	options.showEmbeddedSources = true
+	return ConvertToYAML(data, options)
 }
 
 func ConvertToYAML(data any, opts ...YAMLOptions) (string, error) {
@@ -818,6 +837,9 @@ func ConvertToYAML(data any, opts ...YAMLOptions) (string, error) {
 		}
 	}
 	yamlsource.RestoreTags(outputNode)
+	if len(opts) > 0 && opts[0].showEmbeddedSources {
+		yamlsource.ShowEmbedded(outputNode)
+	}
 	if err := encoder.Encode(outputNode); err != nil {
 		return "", err
 	}

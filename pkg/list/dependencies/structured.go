@@ -54,7 +54,7 @@ func renderStructured(graph *dependency.Graph, tops []*dependency.Node, opts Opt
 	case string(format.FormatJSON):
 		return u.ConvertToJSON(entries)
 	case string(format.FormatYAML):
-		return u.ConvertToYAML(entries)
+		return u.ConvertToDisplayYAML(entries)
 	default:
 		return "", fmt.Errorf("%w: %q", errUtils.ErrInvalidFormat, opts.Format)
 	}

@@ -158,7 +158,7 @@ func runStackConfigList() ([]listpkg.PathRow, error) {
 }
 
 func buildStackConfigRowsFromDescribe(atmosConfig *schema.AtmosConfiguration, result *exec.DescribeComponentResult, component string) ([]listpkg.PathRow, error) {
-	sectionYAML, err := u.ConvertToYAML(result.ComponentSection)
+	sectionYAML, err := u.ConvertToDisplayYAML(result.ComponentSection)
 	if err != nil {
 		return nil, err
 	}
