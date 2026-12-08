@@ -9,7 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
+	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // templatedInputsCase describes one template form in inputs.sources: the command declaration,
@@ -23,6 +28,7 @@ type templatedInputsCase struct {
 	flagValues map[string]string
 	env        map[string]string
 	commandEnv []schema.CommandEnv
+	stepEnv    map[string]string
 	selected   []string
 	unselected []string
 }
@@ -96,6 +102,25 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			selected:   []string{"new", "main.go"},
 			unselected: []string{"old", "main.go"},
 		},
+		{
+			// The step's own env wins over the process environment for freshness, as it does
+			// for the step's execution: process BUILD_DIR=old, step BUILD_DIR=new.
+			name:       "step env",
+			source:     "{{ .env.BUILD_DIR }}/*.txt",
+			env:        map[string]string{"BUILD_DIR": "old"},
+			stepEnv:    map[string]string{"BUILD_DIR": "new"},
+			selected:   []string{"new", "a.txt"},
+			unselected: []string{"old", "a.txt"},
+		},
+		{
+			// The step's own env wins over the command-level env, and renders with it.
+			name:       "templated step env",
+			source:     "{{ .env.BUILD_DIR }}/*.txt",
+			commandEnv: []schema.CommandEnv{{Key: "ROOT", Value: "base"}, {Key: "BUILD_DIR", Value: "old"}},
+			stepEnv:    map[string]string{"BUILD_DIR": "{{ .env.ROOT }}/new"},
+			selected:   []string{"base", "new", "a.txt"},
+			unselected: []string{"old", "a.txt"},
+		},
 	}
 
 	for i, tc := range cases {
@@ -115,7 +140,7 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			unselected := writeFixtureFile(t, tmpDir, tc.unselected, "v1")
 			runLog := filepath.Join(tmpDir, "run.txt")
 
-			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env", "ti-templated-command-env"}[i]
+			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env", "ti-templated-command-env", "ti-step-env", "ti-templated-step-env"}[i]
 			atmosConfig.Commands = []schema.Command{{
 				Name:             name,
 				WorkingDirectory: tmpDir,
@@ -125,6 +150,7 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 				Steps: schema.Tasks{{
 					Type:    "shell",
 					Command: customCommandAppendHelperCommand(t, runLog, "ran"),
+					Env:     tc.stepEnv,
 					Inputs:  &schema.Inputs{Sources: []string{tc.source}},
 				}},
 			}}
@@ -252,4 +278,116 @@ func TestCustomCommandIntegration_ZeroMatchSourcesRunEveryTime(t *testing.T) {
 	content, err := os.ReadFile(runLog)
 	require.NoError(t, err)
 	assert.Len(t, splitNonEmptyLines(string(content)), 2, "a step whose sources match nothing must run every time")
+}
+
+// TestCustomCommandIntegration_FalseWhenSkipsBeforeFreshnessRender verifies that a step whose
+// `when:` is false regardless of freshness facts is skipped before its freshness patterns render,
+// so a template error on a step that never runs does not fail the command or stop later steps.
+func TestCustomCommandIntegration_FalseWhenSkipsBeforeFreshnessRender(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode")
+	}
+
+	_ = NewTestKit(t)
+	atmosConfig := loadAuthMockAtmosConfig(t)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	skipped := filepath.Join(tmpDir, "skipped.txt")
+	later := filepath.Join(tmpDir, "later.txt")
+
+	exited := registerAndRunCustomCommand(t, &atmosConfig, &schema.Command{
+		Name:             "ti-false-when",
+		WorkingDirectory: tmpDir,
+		Steps: schema.Tasks{
+			{
+				Type:    "shell",
+				When:    schema.MustCondition("never"),
+				Inputs:  &schema.Inputs{Sources: []string{"builds/{{ .Arguments.target | noSuchTemplateFunction }}/**"}},
+				Command: customCommandWriteHelperCommand(t, skipped, "ran"),
+			},
+			{
+				Type:    "shell",
+				Command: customCommandWriteHelperCommand(t, later, "ran"),
+			},
+		},
+	})
+
+	assert.False(t, exited, "a step skipped by `when:` must not render its freshness patterns")
+	assert.NoFileExists(t, skipped)
+	assert.FileExists(t, later, "a later step must still run")
+}
+
+// newFreshnessStepVars returns step variables that render with the same renderer a custom command
+// uses, before component configuration is loaded.
+func newFreshnessStepVars(t *testing.T) *stepPkg.Variables {
+	t.Helper()
+	atmosConfig := &schema.AtmosConfiguration{}
+	vars := stepPkg.NewStepExecutor().Variables()
+	vars.SetTemplateRenderer(func(name, input string, data any) (string, error) {
+		return e.ProcessStepTmpl(atmosConfig, name, input, data, delimiters.Default())
+	})
+	vars.SetTemplateData(map[string]any{"Arguments": map[string]any{}, "Flags": map[string]any{}})
+	return vars
+}
+
+// componentEnvCommand declares a command-level env value that needs component configuration.
+func componentEnvCommand() *schema.Command {
+	return &schema.Command{
+		Name: "deploy",
+		Env: []schema.CommandEnv{
+			{Key: "REGION", Value: "{{ .ComponentConfig.vars.region }}"},
+			{Key: "BUILD_DIR", Value: "out"},
+		},
+	}
+}
+
+func TestCustomCommandFreshnessEnv_LiteralSourcesSkipComponentEnv(t *testing.T) {
+	vars := newFreshnessStepVars(t)
+	// Sanity check: the value cannot render before component configuration exists.
+	_, renderErr := vars.Resolve("{{ .ComponentConfig.vars.region }}")
+	require.Error(t, renderErr, "the fixture value must fail to render without component data")
+
+	env, err := customCommandFreshnessEnv(vars, &customCommandFreshnessEnvParams{
+		commandConfig: componentEnvCommand(),
+		step:          &schema.Task{Name: "build"},
+		conditionEnv:  map[string]string{"HOME": "/home/user"},
+		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src/**"}}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "/home/user", env["HOME"])
+}
+
+func TestCustomCommandFreshnessEnv_TemplatedSourceRendersOnlyReferencedKey(t *testing.T) {
+	env, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
+		commandConfig: componentEnvCommand(),
+		step:          &schema.Task{Name: "build"},
+		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.BUILD_DIR }}/**"}}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "out", env["BUILD_DIR"])
+	assert.NotContains(t, env, "REGION")
+}
+
+func TestCustomCommandFreshnessEnv_ReferencedComponentKeyFailsNamingKey(t *testing.T) {
+	_, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
+		commandConfig: componentEnvCommand(),
+		step:          &schema.Task{Name: "build"},
+		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.REGION }}/**"}}},
+	})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `"REGION"`)
+}
+
+func TestCustomCommandFreshnessEnv_StepEnvOverridesCommandEnv(t *testing.T) {
+	env, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
+		commandConfig: componentEnvCommand(),
+		step:          &schema.Task{Name: "build", LiteralFields: []string{"env.RAW"}},
+		stepEnv:       map[string]string{"BUILD_DIR": "{{ .env.BUILD_DIR }}/new", "RAW": "{{ .env.X }}"},
+		conditionEnv:  map[string]string{"BUILD_DIR": "old"},
+		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.BUILD_DIR }}/{{ .env.RAW }}"}}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "out/new", env["BUILD_DIR"], "process < command env < step env")
+	assert.Equal(t, "{{ .env.X }}", env["RAW"], "a !literal step env value is kept as written")
 }

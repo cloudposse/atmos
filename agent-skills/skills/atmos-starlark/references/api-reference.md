@@ -75,7 +75,9 @@ more depth. If a name is not listed here, check that page before concluding it d
   returns without checking; stdout/stderr are the last 1 MiB); `cancel()` is idempotent and stops only the process
   group Atmos started, leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
   still-running process is cancelled through the defer stack when the script or task ends (also on `fail()` and
-  Ctrl-C); defers registered later run first. Invalid: `ready` without `background`; `background` with `timeout=`
+  Ctrl-C). When cleanup starts without cancellation (normal return or `fail()`), defers registered later run first;
+  Ctrl-C and task cancellation stop the process directly through its context, possibly before a later defer runs, so a
+  defer that contacts the process must tolerate it being gone. Invalid: `ready` without `background`; `background` with `timeout=`
   (use `wait_ready(timeout=)`), `retry=`, `expect=`, or `output="viewport"`; a stdout-reading `ready` with
   `stdout_file`. Start failures surface at `wait_ready()` (when `ready` is set) or `wait()`.
 - `exec.pipeline(stages, working_directory=, env=, output="stream", check=True, timeout="", stdout_file="", stdin_file="", mode=None)`:

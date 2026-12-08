@@ -220,3 +220,105 @@ func TestExecuteWorkflow_TemplatedInputsUseStepStack(t *testing.T) {
 	assert.Equal(t, 2, countLines(t, devLog), "editing the dev config must rerun the dev step")
 	assert.Equal(t, 2, countLines(t, prodLog), "editing the dev config must not rerun the prod step")
 }
+
+// TestExecuteWorkflow_FalseWhenSkipsBeforeEnvRender verifies that a step whose explicit `when:`
+// is false regardless of freshness facts is skipped before its environment renders: a broken env
+// template on a step that never runs must not fail the workflow or flip the status that a later
+// default-success step checks.
+func TestExecuteWorkflow_FalseWhenSkipsBeforeEnvRender(t *testing.T) {
+	cases := []struct {
+		name string
+		when schema.Condition
+	}{
+		{name: "never predicate", when: schema.MustCondition("never")},
+		{name: "CEL without freshness facts", when: schema.MustCondition("!cel 1 == 2")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "src"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src", "main.go"), []byte("v1"), 0o644))
+			skippedLog := filepath.Join(tmpDir, "skipped.txt")
+			laterLog := filepath.Join(tmpDir, "later.txt")
+			workflowDef := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{
+				{
+					Name:             "skipped",
+					Command:          appendLineCommand(t, skippedLog),
+					Type:             "shell",
+					WorkingDirectory: tmpDir,
+					When:             tc.when,
+					Env:              map[string]string{"BROKEN": "{{ .env.HOME | noSuchTemplateFunction }}"},
+					Inputs:           &schema.Inputs{Sources: []string{"src/**"}},
+				},
+				{
+					Name:             "later",
+					Command:          appendLineCommand(t, laterLog),
+					Type:             "shell",
+					WorkingDirectory: tmpDir,
+				},
+			}}
+			atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+
+			err := ExecuteWorkflow(atmosConfig, "false-when", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+
+			require.NoError(t, err, "a step skipped by `when:` must not render its environment")
+			assert.NoFileExists(t, skippedLog)
+			assert.Equal(t, 1, countLines(t, laterLog), "a later default-success step must still run")
+		})
+	}
+}
+
+// TestExecuteWorkflow_RunnableStepEnvErrorFails verifies that a step whose explicit `when:` holds
+// without freshness facts still fails on an env template error, since it would run.
+func TestExecuteWorkflow_RunnableStepEnvErrorFails(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src", "main.go"), []byte("v1"), 0o644))
+	runLog := filepath.Join(tmpDir, "run.txt")
+	workflowDef := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{{
+		Name:             "compile",
+		Command:          appendLineCommand(t, runLog),
+		Type:             "shell",
+		WorkingDirectory: tmpDir,
+		When:             schema.MustCondition("!cel 1 == 1"),
+		Env:              map[string]string{"BROKEN": "{{ .env.HOME | noSuchTemplateFunction }}"},
+		Inputs:           &schema.Inputs{Sources: []string{"src/**"}},
+	}}}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+
+	err := ExecuteWorkflow(atmosConfig, "runnable-env-error", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.NoFileExists(t, runLog)
+}
+
+// TestExecuteWorkflow_UnchangedInputsEnvErrorFails verifies that a step whose implicit
+// checksum.changed condition would skip it (its inputs are unchanged) still fails on an env
+// template error, because the condition needs the rendered freshness facts.
+func TestExecuteWorkflow_UnchangedInputsEnvErrorFails(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src", "main.go"), []byte("v1"), 0o644))
+	runLog := filepath.Join(tmpDir, "run.txt")
+	workflowDef := func(env map[string]string) *schema.WorkflowDefinition {
+		return &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{{
+			Name:             "compile",
+			Command:          appendLineCommand(t, runLog),
+			Type:             "shell",
+			WorkingDirectory: tmpDir,
+			Env:              env,
+			Inputs:           &schema.Inputs{Sources: []string{"src/**"}},
+		}}}
+	}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "unchanged-env-error", "/path/to/workflow.yaml", workflowDef(nil), false, "", "", ""))
+	require.Equal(t, 1, countLines(t, runLog))
+
+	broken := map[string]string{"BROKEN": "{{ .env.HOME | noSuchTemplateFunction }}"}
+	err := ExecuteWorkflow(atmosConfig, "unchanged-env-error", "/path/to/workflow.yaml", workflowDef(broken), false, "", "", "")
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Equal(t, 1, countLines(t, runLog))
+}

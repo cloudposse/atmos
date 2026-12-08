@@ -2,7 +2,9 @@ package freshness
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"sort"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -105,4 +107,91 @@ func (r PatternRenderer) patternError(field, pattern string, cause error) *errUt
 		return builder.WithCause(fmt.Errorf("%s: %w", where, cause))
 	}
 	return builder.WithCausef("%s: the rendered pattern still contains template text", where)
+}
+
+var (
+	// Field access: `.env.KEY` and `.Env.KEY`.
+	envFieldRef = regexp.MustCompile(`\.(?:env|Env)\.([A-Za-z_][A-Za-z0-9_]*)`)
+	// Index access: `index .env "KEY"` and `index .Env "KEY"`, with an optional `$` root.
+	envIndexRef = regexp.MustCompile(`index\s+\$?\.(?:env|Env)\s+"([^"\\]+)"`)
+	// Any reference to the env map, keyed or not.
+	envAnyRef = regexp.MustCompile(`\.(?:env|Env)\b`)
+)
+
+// EnvReferences is the set of environment keys a group of templates reads.
+type EnvReferences struct {
+	// Keys lists the keys read through `.env.KEY`, `.Env.KEY`, or `index .env "KEY"`.
+	Keys map[string]bool
+	// Complete is false when a template reads the env map in another form (for example ranging
+	// over it, or indexing it with a computed key), so Keys can miss a key the template reads.
+	Complete bool
+}
+
+// Has reports whether key is one of the referenced keys.
+func (r EnvReferences) Has(key string) bool {
+	defer perf.Track(nil, "freshness.EnvReferences.Has")()
+
+	return r.Keys[key]
+}
+
+// SortedKeys returns the referenced keys in sorted order.
+func (r EnvReferences) SortedKeys() []string {
+	defer perf.Track(nil, "freshness.EnvReferences.SortedKeys")()
+
+	keys := make([]string, 0, len(r.Keys))
+	for key := range r.Keys {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Add records the env references of text into r.
+func (r *EnvReferences) Add(text string) {
+	defer perf.Track(nil, "freshness.EnvReferences.Add")()
+
+	if r.Keys == nil {
+		r.Keys = map[string]bool{}
+	}
+	matched := 0
+	for _, m := range envFieldRef.FindAllStringSubmatch(text, -1) {
+		r.Keys[m[1]] = true
+		matched++
+	}
+	for _, m := range envIndexRef.FindAllStringSubmatch(text, -1) {
+		r.Keys[m[1]] = true
+		matched++
+	}
+	if len(envAnyRef.FindAllStringIndex(text, -1)) > matched {
+		r.Complete = false
+	}
+}
+
+// FindEnvReferences returns the environment keys that texts read. The detection is conservative:
+// a reference it cannot attribute to one key marks the result incomplete.
+func FindEnvReferences(texts ...string) EnvReferences {
+	defer perf.Track(nil, "freshness.FindEnvReferences")()
+
+	refs := EnvReferences{Keys: map[string]bool{}, Complete: true}
+	for _, text := range texts {
+		refs.Add(text)
+	}
+	return refs
+}
+
+// TemplatedPatterns returns the inputs.sources and artifacts.paths patterns of declared that hold
+// the opening delimiter of delims, the patterns a PatternRenderer renders. An empty result means
+// every freshness pattern is literal, so rendering them needs no template data.
+func TemplatedPatterns(declared StepDeclarations, delims delimiters.Delimiters) []string {
+	defer perf.Track(nil, "freshness.TemplatedPatterns")()
+
+	delims = delims.Normalize()
+	sources, artifacts := sourceAndArtifactPatterns(declared.Inputs, declared.Artifacts)
+	var out []string
+	for _, pattern := range append(append([]string(nil), sources...), artifacts...) {
+		if delims.Contains(pattern) {
+			out = append(out, pattern)
+		}
+	}
+	return out
 }

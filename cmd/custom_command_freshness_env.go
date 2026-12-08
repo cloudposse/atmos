@@ -3,40 +3,69 @@ package cmd
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
-	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+// customCommandFreshnessEnvParams groups the inputs of customCommandFreshnessEnv.
+type customCommandFreshnessEnvParams struct {
+	commandConfig *schema.Command
+	step          *schema.Task
+	// stepEnv is the step's `env:` map after the configured case mapping, the map the step's
+	// execution environment is built from.
+	stepEnv map[string]string
+	// conditionEnv is the process environment with the command-level `env:` values written over it.
+	conditionEnv map[string]string
+	declared     freshness.StepDeclarations
+}
+
 // customCommandFreshnessEnv returns the environment a custom command step's inputs.sources and
-// artifacts.paths render with as {{ .env.* }}. It starts from conditionEnv (the process
-// environment with the command-level `env:` values written over it) and replaces each templated
-// command-level value with its rendered result, resolved in declaration order with the same
-// variables and template data the step's command uses. A !literal value is used exactly as
-// written. Values produced by valueCommand are left out, since running them belongs to the step.
-// A value that fails to render returns an error wrapping ErrFreshnessEnvResolve.
-func customCommandFreshnessEnv(stepVars *stepPkg.Variables, commandConfig *schema.Command, conditionEnv map[string]string) (map[string]string, error) {
+// artifacts.paths render with as {{ .env.* }}. Its layers and precedence match the step's
+// execution environment: the process environment, then the command-level `env:` list (each value
+// rendering with the values before it), then the step's own `env:` map. A !literal value is used
+// exactly as written, and a value produced by valueCommand is left out, since running it belongs
+// to the step. Only the values the patterns read are rendered (see Variables.FreshnessEnv), so a
+// value that depends on data loaded later, such as component configuration, never renders here
+// unless a pattern needs it.
+func customCommandFreshnessEnv(stepVars *stepPkg.Variables, params *customCommandFreshnessEnvParams) (map[string]string, error) {
 	defer perf.Track(nil, "cmd.customCommandFreshnessEnv")()
 
-	env := stepVars.UntemplatedValues(conditionEnv)
-	delims := stepVars.TemplateDelimiters()
-	for _, v := range commandConfig.Env {
-		key := strings.TrimSpace(v.Key)
-		switch {
-		case v.ValueCommand != "":
-			continue
-		case slices.Contains(v.LiteralFields, "value") || !delims.Contains(v.Value):
-			env[key] = v.Value
-		default:
-			value, err := stepVars.ResolveWith(v.Value, env)
-			if err != nil {
-				return nil, fmt.Errorf("%w: command %q env %q: %w", errUtils.ErrFreshnessEnvResolve, commandConfig.Name, key, err)
-			}
-			env[key] = value
-		}
+	commandLayer := stepPkg.FreshnessEnvLayer{
+		Name:       fmt.Sprintf("command %q env", params.commandConfig.Name),
+		Sequential: true,
 	}
-	return env, nil
+	for _, v := range params.commandConfig.Env {
+		commandLayer.Values = append(commandLayer.Values, stepPkg.FreshnessEnvValue{
+			Key:      strings.TrimSpace(v.Key),
+			Value:    v.Value,
+			Literal:  slices.Contains(v.LiteralFields, "value"),
+			Deferred: v.ValueCommand != "",
+		})
+	}
+
+	literalStep := &schema.WorkflowStep{LiteralFields: params.step.LiteralFields}
+	keys := make([]string, 0, len(params.stepEnv))
+	for key := range params.stepEnv {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	stepLayer := stepPkg.FreshnessEnvLayer{Name: fmt.Sprintf("step %q env", params.step.Name)}
+	for _, key := range keys {
+		stepLayer.Values = append(stepLayer.Values, stepPkg.FreshnessEnvValue{
+			Key:     key,
+			Value:   params.stepEnv[key],
+			Literal: literalStep.IsLiteralEnv(key),
+		})
+	}
+
+	return stepVars.FreshnessEnv(&stepPkg.FreshnessEnvRequest{
+		Base:     params.conditionEnv,
+		Layers:   []stepPkg.FreshnessEnvLayer{commandLayer, stepLayer},
+		Declared: params.declared,
+	})
 }

@@ -184,8 +184,10 @@ exec.run(["./smoke-test", "http://localhost:8080"])
 pf.cancel()
 ```
 
-Stops run in reverse order of registration with any [`defer`](/functions/automation/defer) calls, so a call you register
-after starting the process runs before the process stops.
+When the script or task finishes on its own, including after `fail()`, stops run in reverse order of registration
+with any [`defer`](/functions/automation/defer) calls, so a call you register after starting the process runs before
+the process stops. Ctrl-C and task cancellation reach the process directly and can stop it before those deferred
+calls run, so make a deferred call that contacts the process tolerate a process that has already exited.
 
 The handle has these methods and attributes:
 

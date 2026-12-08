@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -285,4 +286,122 @@ func TestFSLockCancelledBeforeStart(t *testing.T) {
 	cancel()
 	_, err := runLockScript(ctx, dir, `fs.lock("x.lock", lambda: 1)`, nil)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// hardLinkedLockFiles creates a.lock and z.lock as hard links to one file and b.lock as another,
+// so sorting by path name orders the shared file first for one set and last for the other.
+func hardLinkedLockFiles(t *testing.T) string {
+	t.Helper()
+	dir := lockDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.lock"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.lock"), nil, 0o600))
+	if err := os.Link(filepath.Join(dir, "a.lock"), filepath.Join(dir, "z.lock")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	return dir
+}
+
+// TestFSLockOrdersByFileIdentity verifies that the acquisition order depends on which files the
+// paths name, not on their names, so callers reaching the same files through different hard
+// links acquire them in the same order.
+func TestFSLockOrdersByFileIdentity(t *testing.T) {
+	t.Parallel()
+	dir := hardLinkedLockFiles(t)
+	identities := func(names ...string) []lockFileID {
+		paths := make([]string, 0, len(names))
+		for _, name := range names {
+			paths = append(paths, filepath.Join(dir, name))
+		}
+		plan, err := planLockFiles(paths)
+		require.NoError(t, err)
+		ids := make([]lockFileID, 0, len(plan.paths))
+		for _, path := range plan.paths {
+			id, err := lockFileIdentity(path)
+			require.NoError(t, err)
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	first, second := identities("a.lock", "b.lock"), identities("z.lock", "b.lock")
+	require.Len(t, first, 2)
+	assert.Equal(t, first, second, "both callers must acquire the shared files in one order")
+}
+
+// TestFSLockHardLinkedCallersDoNotDeadlock runs two callers that lock the same two files through
+// different hard links. With name-ordered acquisition they take the files in opposite orders and
+// deadlock until the timeout; with identity order every attempt succeeds.
+func TestFSLockHardLinkedCallersDoNotDeadlock(t *testing.T) {
+	t.Parallel()
+	dir := hardLinkedLockFiles(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, source := range []string{
+		`[fs.lock(["a.lock", "b.lock"], lambda: 1, wait=True, timeout="5s") for _ in range(50)]`,
+		`[fs.lock(["z.lock", "b.lock"], lambda: 1, wait=True, timeout="5s") for _ in range(50)]`,
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := runLockScript(t.Context(), dir, source, nil)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+}
+
+// TestFSLockRejectsAliasChangedDuringAcquire verifies that a path dropped as an alias of a locked
+// file is checked again before the function runs: when it was replaced in between, the function
+// does not run, every lock is released, and the error names the alias. It is not parallel
+// because it sets the package-level lock test hook.
+func TestFSLockRejectsAliasChangedDuringAcquire(t *testing.T) {
+	dir := lockDir(t)
+	kept, alias := filepath.Join(dir, "a.lock"), filepath.Join(dir, "b.lock")
+	require.NoError(t, os.WriteFile(kept, nil, 0o600))
+	if err := os.Link(kept, alias); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	lockBeforeAcquireHook = func() {
+		require.NoError(t, os.Remove(alias))
+		require.NoError(t, os.WriteFile(alias, nil, 0o600))
+	}
+	t.Cleanup(func() { lockBeforeAcquireHook = nil })
+
+	_, err := runLockScript(t.Context(), dir, `fs.lock(["b.lock", "a.lock"], lambda: fail("must not run"))`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	assert.Contains(t, err.Error(), alias)
+	assert.Contains(t, err.Error(), "changed while the lock was being acquired")
+	assert.NotContains(t, err.Error(), "must not run")
+	requireLockFree(t, kept)
+	requireLockFree(t, alias)
+
+	// Without a change the alias check passes.
+	lockBeforeAcquireHook = nil
+	require.NoError(t, os.Remove(alias))
+	require.NoError(t, os.Link(kept, alias))
+	result, err := runLockScript(t.Context(), dir, `output = fs.lock(["b.lock", "a.lock"], lambda: "ok")`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", result.Value)
+}
+
+// TestFSLockCreatesLockFilesAndRejectsNonRegular verifies that every lock file exists before
+// acquisition starts, created with owner-only permissions, and that a path naming a directory
+// is refused.
+func TestFSLockCreatesLockFilesAndRejectsNonRegular(t *testing.T) {
+	t.Parallel()
+	dir := lockDir(t)
+	plan, err := planLockFiles([]string{filepath.Join(dir, "one.lock"), filepath.Join(dir, "two.lock")})
+	require.NoError(t, err)
+	require.Len(t, plan.paths, 2)
+	for _, name := range []string{"one.lock", "two.lock"} {
+		assert.FileExists(t, filepath.Join(dir, name))
+	}
+
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	_, err = runLockScript(t.Context(), dir, `fs.lock("sub", lambda: 1)`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	assert.ErrorIs(t, err, filelock.ErrNonRegularLockFile)
 }

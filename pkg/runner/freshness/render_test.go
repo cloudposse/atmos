@@ -204,3 +204,44 @@ func TestRecordSuccess_KeysStateByRenderedPatterns(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, facts.ChecksumChanged)
 }
+
+func TestFindEnvReferences(t *testing.T) {
+	cases := []struct {
+		name     string
+		texts    []string
+		keys     []string
+		complete bool
+	}{
+		{name: "none", texts: []string{"src/**"}, keys: []string{}, complete: true},
+		{name: "field", texts: []string{"{{ .env.BUILD_DIR }}/**"}, keys: []string{"BUILD_DIR"}, complete: true},
+		{name: "capitalized field", texts: []string{"{{ .Env.ROOT }}"}, keys: []string{"ROOT"}, complete: true},
+		{name: "index", texts: []string{`{{ index .env "MY-KEY" }}`, `{{ index $.Env "B" }}`}, keys: []string{"B", "MY-KEY"}, complete: true},
+		{name: "range", texts: []string{"{{ range .env }}{{ end }}"}, keys: []string{}, complete: false},
+		{name: "computed index", texts: []string{"{{ index .env .flags.key }}"}, keys: []string{}, complete: false},
+		{name: "mixed", texts: []string{"{{ .env.A }}{{ .env }}"}, keys: []string{"A"}, complete: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			refs := FindEnvReferences(tc.texts...)
+			assert.Equal(t, tc.keys, refs.SortedKeys())
+			assert.Equal(t, tc.complete, refs.Complete)
+		})
+	}
+}
+
+func TestEnvReferencesAddOnZeroValueIsIncomplete(t *testing.T) {
+	var refs EnvReferences
+	refs.Add("{{ .env.A }}")
+	assert.True(t, refs.Has("A"))
+	assert.False(t, refs.Complete, "a zero value never claims complete detection")
+}
+
+func TestTemplatedPatterns(t *testing.T) {
+	declared := StepDeclarations{
+		Inputs:    &schema.Inputs{Sources: []string{"src/**", "{{ .env.A }}/**"}},
+		Artifacts: &schema.Artifacts{Paths: []string{"bin/app", "[[ .flags.x ]]"}},
+	}
+	assert.Equal(t, []string{"{{ .env.A }}/**"}, TemplatedPatterns(declared, delimiters.Delimiters{}))
+	assert.Equal(t, []string{"[[ .flags.x ]]"}, TemplatedPatterns(declared, delimiters.Delimiters{Left: "[[", Right: "]]"}))
+	assert.Empty(t, TemplatedPatterns(StepDeclarations{}, delimiters.Delimiters{}))
+}

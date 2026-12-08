@@ -638,25 +638,42 @@ func ExecuteWorkflow(
 		conditionContext.Status = conditionStatus
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
-		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
-			envLayers := workflowFreshnessEnvParams{
-				workflowEnv:   workflowDefinition.Env,
-				persistentEnv: persistentEnv,
-				baseEnv:       baseEnv,
-				stack:         resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack),
+		hasFreshness := step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
+		// Render the freshness declarations before evaluating `when:` only when the condition
+		// reads freshness facts. A condition that holds or fails regardless of them is evaluated
+		// first, so a step it skips never renders its environment, and an env template error on
+		// a skipped step neither fails the workflow nor flips the status later steps check.
+		needsFacts := hasFreshness && freshness.MentionsAnyFreshnessFact(effectiveWhen)
+		envLayers := workflowFreshnessEnvParams{
+			workflowEnv:   workflowDefinition.Env,
+			persistentEnv: persistentEnv,
+			baseEnv:       baseEnv,
+			stack:         resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack),
+		}
+		// renderDeclared renders the step's freshness declarations into declared. It reports false
+		// when the step failed on its environment (recorded as a step failure) and returns any
+		// other render error, which is fatal to the workflow.
+		renderDeclared := func() (bool, error) {
+			rendered, stepErr, fatalErr := renderWorkflowStepFreshness(&step, envLayers, declared)
+			if fatalErr != nil {
+				return false, fatalErr
 			}
-			rendered, renderErr := renderWorkflowFreshnessDeclarations(&step, envLayers, declared)
-			if errors.Is(renderErr, errUtils.ErrFreshnessEnvResolve) {
-				// The step's environment failed to render: fail the step (as its env resolution
-				// below would) instead of computing freshness from a partial environment.
-				workflowErr = errors.Join(workflowErr, renderErr)
+			if stepErr != nil {
+				workflowErr = errors.Join(workflowErr, stepErr)
 				conditionStatus = schema.ConditionPredicateFailure
-				continue
+				return false, nil
 			}
+			declared = rendered
+			return true, nil
+		}
+		if needsFacts {
+			ok, renderErr := renderDeclared()
 			if renderErr != nil {
 				return renderErr
 			}
-			declared = rendered
+			if !ok {
+				continue
+			}
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -675,6 +692,17 @@ func ExecuteWorkflow(
 		if !runs {
 			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
 			continue
+		}
+		if hasFreshness && !needsFacts {
+			// The step runs regardless of freshness facts, but its rendered inputs still record
+			// the sources checksum after it succeeds, and an env template error still fails it.
+			ok, renderErr := renderDeclared()
+			if renderErr != nil {
+				return renderErr
+			}
+			if !ok {
+				continue
+			}
 		}
 		// Render step label with optional count prefix and progress bar.
 		// When progress is enabled, combine label + progress on a single line (no newline).

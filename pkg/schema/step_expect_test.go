@@ -2,6 +2,7 @@ package schema
 
 import (
 	"testing"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
@@ -129,4 +130,61 @@ func TestExpect_DecodeYAMLMergeKeys(t *testing.T) {
 	err := yaml.Unmarshal([]byte("type: http\nexpect: {<<: [a, b]}"), &step)
 	require.ErrorIs(t, err, ErrWorkflowControlStepInvalid)
 	assert.Contains(t, err.Error(), "merge")
+}
+
+// TestExpect_DecodeYAMLRejectsUnknownKeys verifies that a misspelled expect key, such as stdot, is
+// refused with the list of valid keys instead of being dropped, which would remove the check.
+func TestExpect_DecodeYAMLRejectsUnknownKeys(t *testing.T) {
+	for _, source := range []string{
+		`expect: {stdot: [ready]}`,
+		`expect: {status: [200], respnse: ok}`,
+		"base: &b {stdot: x}\nexpect: {<<: *b, stdout: y}",
+	} {
+		var step WorkflowStep
+		err := yaml.Unmarshal([]byte("type: shell\n"+source), &step)
+		require.ErrorIs(t, err, ErrWorkflowControlStepInvalid, source)
+		assert.Contains(t, err.Error(), "`expect` does not support", source)
+		assert.Contains(t, err.Error(), "status, response, stdout, stderr, output", source)
+
+		var task Task
+		require.ErrorIs(t, yaml.Unmarshal([]byte("type: shell\n"+source), &task), ErrWorkflowControlStepInvalid, source)
+	}
+}
+
+// decodeWithin fails the test instead of hanging when decoding does not finish in time.
+func decodeWithin(t *testing.T, source string, out any) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- yaml.Unmarshal([]byte(source), out) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("decoding did not finish: %s", source)
+		return nil
+	}
+}
+
+// TestExpect_DecodeYAMLRejectsMergeCycles verifies that a mapping merging itself, directly or
+// through another mapping, fails naming the field instead of recursing until the stack overflows,
+// while the same mapping merged twice without a cycle stays valid.
+func TestExpect_DecodeYAMLRejectsMergeCycles(t *testing.T) {
+	for _, tc := range []struct{ source, field string }{
+		{"type: shell\nexpect: &self {<<: *self}", "`expect`"},
+		{"type: shell\nexpect: &self {stdout: a, <<: [*self]}", "`expect`"},
+		{"type: shell\nbackground: true\nready: &self {<<: *self}", "`ready`"},
+		{"type: shell\nbackground: true\nready: &self {output: up, <<: [*self]}", "`ready`"},
+	} {
+		var step WorkflowStep
+		err := decodeWithin(t, tc.source, &step)
+		require.ErrorIs(t, err, ErrWorkflowControlStepInvalid, tc.source)
+		assert.Contains(t, err.Error(), "merges itself", tc.source)
+		assert.Contains(t, err.Error(), tc.field, tc.source)
+	}
+
+	var step WorkflowStep
+	require.NoError(t, decodeWithin(t, "type: shell\na: &a {stdout: x}\nb: &b {<<: *a}\nexpect: {<<: [*a, *b, *a]}", &step))
+	assert.Equal(t, &Expect{Stdout: []string{"x"}}, step.Expect)
+	require.NoError(t, decodeWithin(t, "type: shell\nbackground: true\na: &a {output: up}\nb: &b {<<: *a}\nready: {<<: [*b, *a]}", &step))
+	assert.Equal(t, &StepReady{Output: []string{"up"}}, step.Ready)
 }

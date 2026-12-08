@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -138,6 +139,21 @@ func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params workf
 	vars := stepExecutorState.Variables().Clone()
 	vars.SetFlag("stack", params.stack)
 	return vars.FreshnessPatternRenderer(step.Name, envpkg.SliceToMap(env)).Apply(declared)
+}
+
+// renderWorkflowStepFreshness renders a workflow step's freshness declarations and sorts a failure
+// by its effect: an environment that fails to resolve is a step error (the step fails and the
+// workflow continues with failure status), and any other render failure is fatal to the workflow.
+func renderWorkflowStepFreshness(step *schema.WorkflowStep, params workflowFreshnessEnvParams, declared freshness.StepDeclarations) (rendered freshness.StepDeclarations, stepErr, fatalErr error) {
+	rendered, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+	switch {
+	case err == nil:
+		return rendered, nil, nil
+	case errors.Is(err, errUtils.ErrFreshnessEnvResolve):
+		return freshness.StepDeclarations{}, err, nil
+	default:
+		return freshness.StepDeclarations{}, nil, err
+	}
 }
 
 // workflowFreshnessEnv assembles the environment a workflow step's command renders with, for

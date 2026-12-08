@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -12,6 +13,9 @@ const expectKey = "expect"
 // expectPatternFields are the expect keys that hold regex patterns. Each accepts a single
 // pattern string or a list, like the streams of `ready:`, matching the published schemas.
 var expectPatternFields = []string{"stdout", "stderr", "output", "response"}
+
+// expectFields are every key `expect:` accepts, in the order error messages list them.
+var expectFields = []string{"status", "response", "stdout", "stderr", "output"}
 
 // resolveYAMLAlias follows alias nodes to the node they name, so `*anchor` decodes like the
 // anchored value.
@@ -25,7 +29,9 @@ func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
 // UnmarshalYAML decodes expect criteria. The pattern fields (stdout, stderr, output, response)
 // accept a single pattern string as a one-element list, and aliases resolve to their anchors.
 // Merge keys (`<<`) resolve first, so an explicit key overrides a merged one, and a key written
-// twice is rejected: a list is the way to give alternative patterns. Status decodes as before.
+// twice is rejected: a list is the way to give alternative patterns. An unknown key is rejected
+// too, because the nested decode does not inherit the caller's strict mode and would otherwise
+// drop a misspelled criterion such as `stdot`. Status decodes as before.
 func (e *Expect) UnmarshalYAML(node *yaml.Node) error {
 	type plain Expect
 	node = resolveYAMLAlias(node)
@@ -46,6 +52,9 @@ func (e *Expect) UnmarshalYAML(node *yaml.Node) error {
 	patterns := map[string]*yaml.Node{}
 	for i := 0; i+1 < len(pairs); i += 2 {
 		key, value := pairs[i], pairs[i+1]
+		if !isExpectField(key.Value) {
+			return fmt.Errorf("%w: `%s` does not support %q; use %s", ErrWorkflowControlStepInvalid, expectKey, key.Value, strings.Join(expectFields, ", "))
+		}
 		if isExpectPatternField(key.Value) {
 			patterns[key.Value] = value
 			continue
@@ -78,8 +87,21 @@ func decodeExpectPatterns(node *yaml.Node, out *[]string) error {
 // flattenYAMLMapping returns the key and value nodes of a mapping, alternating, with YAML merge
 // keys (`<<`) resolved. An explicit key overrides a merged one, and among merged mappings the
 // first listed wins, as the YAML merge rules specify. A key written twice in the same mapping is
-// rejected before its value is decoded, naming the key under field.
+// rejected before its value is decoded, naming the key under field. A mapping that merges itself,
+// directly or through other mappings, is rejected instead of recursing without end.
 func flattenYAMLMapping(node *yaml.Node, field string) ([]*yaml.Node, error) {
+	return flattenYAMLMappingOnPath(node, field, map[*yaml.Node]bool{})
+}
+
+// flattenYAMLMappingOnPath flattens node while path holds the mappings whose merges are being
+// resolved above it. Each mapping leaves path when its recursion returns, so the same mapping
+// merged twice without a cycle, such as `<<: [*a, *a]`, stays valid.
+func flattenYAMLMappingOnPath(node *yaml.Node, field string, path map[*yaml.Node]bool) ([]*yaml.Node, error) {
+	if path[node] {
+		return nil, fmt.Errorf("%w: the merge key `<<` in `%s` merges itself; remove the cyclic merge", ErrWorkflowControlStepInvalid, field)
+	}
+	path[node] = true
+	defer delete(path, node)
 	seen := map[string]bool{}
 	var pairs, merges []*yaml.Node
 	for i := 0; i+1 < len(node.Content); i += 2 {
@@ -96,7 +118,7 @@ func flattenYAMLMapping(node *yaml.Node, field string) ([]*yaml.Node, error) {
 	}
 	for _, merge := range merges {
 		var err error
-		if pairs, err = appendMergedPairs(pairs, seen, merge, field); err != nil {
+		if pairs, err = appendMergedPairs(pairs, seen, merge, field, path); err != nil {
 			return nil, err
 		}
 	}
@@ -105,13 +127,13 @@ func flattenYAMLMapping(node *yaml.Node, field string) ([]*yaml.Node, error) {
 
 // appendMergedPairs appends the pairs of the mappings a merge key names, skipping keys already
 // in seen, so earlier keys keep precedence.
-func appendMergedPairs(pairs []*yaml.Node, seen map[string]bool, merge *yaml.Node, field string) ([]*yaml.Node, error) {
+func appendMergedPairs(pairs []*yaml.Node, seen map[string]bool, merge *yaml.Node, field string, path map[*yaml.Node]bool) ([]*yaml.Node, error) {
 	sources, err := yamlMergeSources(merge, field)
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		merged, err := flattenYAMLMapping(source, field)
+		merged, err := flattenYAMLMappingOnPath(source, field, path)
 		if err != nil {
 			return nil, err
 		}
@@ -141,6 +163,15 @@ func yamlMergeSources(value *yaml.Node, field string) ([]*yaml.Node, error) {
 		sources = append(sources, item)
 	}
 	return sources, nil
+}
+
+func isExpectField(key string) bool {
+	for _, field := range expectFields {
+		if key == field {
+			return true
+		}
+	}
+	return false
 }
 
 func isExpectPatternField(key string) bool {

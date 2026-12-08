@@ -1205,20 +1205,35 @@ func executeCustomCommand(
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
-		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
+		hasFreshness := step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
+		// Render the freshness declarations before evaluating `when:` only when the condition
+		// reads freshness facts, so a step that `when:` skips regardless of them never renders
+		// its environment or patterns.
+		needsFacts := hasFreshness && freshness.MentionsAnyFreshnessFact(effectiveWhen)
+		renderDeclared := func() error {
 			stepVars.SetTemplateData(data)
-			freshnessEnv, envErr := customCommandFreshnessEnv(stepVars, commandConfig, commandConditionEnv)
+			freshnessEnv, envErr := customCommandFreshnessEnv(stepVars, &customCommandFreshnessEnvParams{
+				commandConfig: commandConfig,
+				step:          &step,
+				stepEnv:       customCommandStepEnv(&atmosConfig, &step),
+				conditionEnv:  commandConditionEnv,
+				declared:      declared,
+			})
 			if envErr != nil {
-				exitOrRecordDependencyErr(cmd, envErr, "", "")
-				return
+				return envErr
 			}
-			renderer := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), freshnessEnv)
-			rendered, renderErr := renderer.Apply(declared)
+			rendered, renderErr := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), freshnessEnv).Apply(declared)
 			if renderErr != nil {
+				return renderErr
+			}
+			declared = rendered
+			return nil
+		}
+		if needsFacts {
+			if renderErr := renderDeclared(); renderErr != nil {
 				exitOrRecordDependencyErr(cmd, renderErr, "", "")
 				return
 			}
-			declared = rendered
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
@@ -1239,6 +1254,14 @@ func executeCustomCommand(
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
 			continue
+		}
+		if hasFreshness && !needsFacts {
+			// The step runs regardless of freshness facts; its rendered inputs still record the
+			// sources checksum once it succeeds.
+			if renderErr := renderDeclared(); renderErr != nil {
+				exitOrRecordDependencyErr(cmd, renderErr, "", "")
+				return
+			}
 		}
 
 		// If the custom command defines 'component' section with a custom component type,
@@ -1395,10 +1418,7 @@ func executeCustomCommand(
 			}
 		}
 
-		stepEnv := step.Env
-		if atmosConfig.CaseMaps != nil {
-			stepEnv = atmosConfig.CaseMaps.ApplyCase("env", stepEnv)
-		}
+		stepEnv := customCommandStepEnv(&atmosConfig, &step)
 		if len(stepEnv) > 0 {
 			// Env values written with !literal are kept exactly as written.
 			resolvedStepEnv, resolveErr := stepVars.ResolveStepEnvMap(&schema.WorkflowStep{LiteralFields: step.LiteralFields}, stepEnv)
@@ -1772,6 +1792,15 @@ func executeCustomCommand(
 		commandErr = errUtils.ExitCodeError{Code: 1, Silent: true}
 	}
 	exitOrRecordDependencyErr(cmd, commandErr, "", "")
+}
+
+// customCommandStepEnv returns a custom command step's `env:` map with the configured case mapping
+// applied, the map both its execution environment and its freshness environment are built from.
+func customCommandStepEnv(atmosConfig *schema.AtmosConfiguration, step *schema.Task) map[string]string {
+	if atmosConfig.CaseMaps == nil {
+		return step.Env
+	}
+	return atmosConfig.CaseMaps.ApplyCase("env", step.Env)
 }
 
 // stepFreshnessName returns name, or a positional fallback ("step-%d") when the step has no

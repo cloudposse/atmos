@@ -62,7 +62,7 @@ The variables match what each runner exposes to `command`:
 
 <dl>
   <dt>Custom commands</dt>
-  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`), which holds the process environment with the command-level `env` values written over it. Templated command-level values are rendered first, with the same arguments, flags, and earlier `env` values the command uses, so a pattern that reads such a key sees the value the command runs with. A value written with `!literal` is used as written, and values from `valueCommand` are left out. A command-level value that fails to render stops the run before the step starts. Component data such as `.Component` is resolved only after the step is selected to run, so freshness patterns use the values above.</dd>
+  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`). The environment uses the same precedence as the step's execution: the process environment, then the command-level `env` values, then the step's own `env`. Atmos renders only the `env` values a pattern reads, together with the values those read: a command-level value renders with the same arguments, flags, and earlier `env` values the command uses, and a step `env` value renders with the command-level values. A value written with `!literal` is used as written, and values from `valueCommand` are left out. A value a pattern reads that fails to render stops the run before the step starts, with an error naming the key. Component data such as `.ComponentConfig` loads only after the step is selected to run, so a pattern reads only values that render without it, and literal patterns render no `env` value at all.</dd>
 
   <dt>Workflows</dt>
   <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`, where `.flags.stack` holds the step's own effective stack (the `--stack` flag, then the step `stack`, then the workflow `stack`); and `.steps.<name>` results of earlier steps. A workflow or step `env` value that fails to render fails the step before its freshness is checked.</dd>
@@ -70,6 +70,8 @@ The variables match what each runner exposes to `command`:
   <dt>Hooks</dt>
   <dd>The same data every other field of a hook step renders with, including `.env.<NAME>` from the hook's `env`.</dd>
 </dl>
+
+Patterns render only when the step's `when` needs freshness facts or the step is about to run. A `when` that skips the step regardless of those facts, such as `when: never`, skips it before any pattern or `env` value renders.
 
 A template that fails to render stops the run with an error naming the step, the field, and the pattern. A rendered pattern that still contains the opening template delimiter fails the same way, so a template is never matched as literal text.
 

@@ -1,11 +1,13 @@
 package starlark
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"go.starlark.net/starlark"
@@ -18,6 +20,7 @@ import (
 // lockArguments are the validated arguments of fs.lock.
 type lockArguments struct {
 	paths    []string
+	aliases  []lockAlias
 	function starlark.Callable
 	args     starlark.Tuple
 	kwargs   []starlark.Tuple
@@ -25,10 +28,14 @@ type lockArguments struct {
 	timeout  time.Duration
 }
 
+// lockBeforeAcquireHook, when set by a test, runs after the lock files are planned and before
+// any lock is taken, so a test can change a path in between.
+var lockBeforeAcquireHook func()
+
 // lockFiles implements fs.lock(paths, function, args=, kwargs=, wait=False, timeout=). It holds an
 // exclusive advisory lock on every named file while function runs and returns its result. Locks
-// are taken in sorted canonical order so scripts locking the same set never deadlock, and function
-// gets its own defer stack that runs before the locks are released.
+// are taken in file-identity order so scripts locking the same files never deadlock, whatever
+// paths name them, and function gets its own defer stack that runs before the locks are released.
 func (s *session) lockFiles(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	opts, err := s.lockArguments(t, b, args, kwargs)
 	if err != nil {
@@ -38,8 +45,15 @@ func (s *session) lockFiles(t *starlark.Thread, b *starlark.Builtin, args starla
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if lockBeforeAcquireHook != nil {
+		lockBeforeAcquireHook()
+	}
 	release, err := acquireLocks(ctx, &opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyLockAliases(opts.aliases); err != nil {
+		release()
 		return nil, err
 	}
 	// The callback keeps the caller's execution scope through ctx and its module through the
@@ -81,9 +95,15 @@ func (s *session) lockArguments(t *starlark.Thread, b *starlark.Builtin, args st
 	if opts.timeout, err = parseLockTimeout(timeout, opts.wait); err != nil {
 		return opts, err
 	}
-	if opts.paths, err = canonicalLockPaths(s, t, paths); err != nil {
+	canonical, err := canonicalLockPaths(s, t, paths)
+	if err != nil {
 		return opts, err
 	}
+	plan, err := planLockFiles(canonical)
+	if err != nil {
+		return opts, err
+	}
+	opts.paths, opts.aliases = plan.paths, plan.aliases
 	return opts, nil
 }
 
@@ -141,8 +161,8 @@ func lockPaths(value starlark.Value) ([]string, error) {
 const maxLockSymlinkHops = 40
 
 // canonicalLockPaths resolves each path, follows symlinks in the parent directory (the lock file
-// may not exist yet) and in the final component, removes duplicates, including hard links to one
-// existing file, and sorts so every script acquires in the same order.
+// may not exist yet) and in the final component, and removes duplicate paths. Hard links and the
+// acquisition order are left to planLockFiles.
 func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]string, error) {
 	seen := make(map[string]bool, len(paths))
 	result := make([]string, 0, len(paths))
@@ -156,36 +176,7 @@ func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]strin
 			result = append(result, canonical)
 		}
 	}
-	sort.Strings(result)
-	return dedupeLockFiles(result), nil
-}
-
-// dedupeLockFiles drops a sorted path that names the same existing file as an earlier one, such
-// as a hard link to it, keeping the first in sorted order so every script picks the same path.
-// Locking one file twice would conflict with itself. An absent path keeps its canonical form.
-func dedupeLockFiles(paths []string) []string {
-	kept := make([]string, 0, len(paths))
-	var files []os.FileInfo
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err == nil && containsSameFile(files, info) {
-			continue
-		}
-		if err == nil {
-			files = append(files, info)
-		}
-		kept = append(kept, path)
-	}
-	return kept
-}
-
-func containsSameFile(files []os.FileInfo, info os.FileInfo) bool {
-	for _, file := range files {
-		if os.SameFile(file, info) {
-			return true
-		}
-	}
-	return false
+	return result, nil
 }
 
 // canonicalLockPath resolves symlinks in the parent directory and then in the final component,
@@ -275,4 +266,106 @@ func acquireLock(ctx, waitCtx context.Context, path string, opts *lockArguments)
 
 func lockFailure(path string, err error) error {
 	return failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot lock %s: %s", path, err)
+}
+
+// lockFileMode is the permission of a lock file fs.lock creates: owner read and write only.
+const lockFileMode = 0o600
+
+// lockFileID identifies a file independently of the path that names it: the device or volume
+// and the file number on it. Where the platform exposes neither, path holds the canonical path,
+// so ordering and deduplication fall back to path names.
+type lockFileID struct {
+	volume uint64
+	index  uint64
+	path   string
+}
+
+func compareLockFileIDs(a, b lockFileID) int {
+	return cmp.Or(cmp.Compare(a.volume, b.volume), cmp.Compare(a.index, b.index), cmp.Compare(a.path, b.path))
+}
+
+// lockAlias is a path dropped because it names the same file as a locked path, with the identity
+// it had then. It is checked again before the function runs.
+type lockAlias struct {
+	path string
+	id   lockFileID
+}
+
+// lockPlan is the files fs.lock acquires, in acquisition order, and the aliases dropped for them.
+type lockPlan struct {
+	paths   []string
+	aliases []lockAlias
+}
+
+// planLockFiles makes sure every lock file exists, then orders the files by identity so every
+// caller acquires the same files in the same order, whatever paths or hard links name them.
+// Ordering by path name is not enough: with a.lock and z.lock linked to one file and b.lock to
+// another, one caller would take [a, b] and another [b, z], and each could wait for the other.
+// Paths naming one file are locked once, through the smallest path; the others become aliases.
+func planLockFiles(canonical []string) (lockPlan, error) {
+	type entry struct {
+		path string
+		id   lockFileID
+	}
+	entries := make([]entry, 0, len(canonical))
+	for _, path := range canonical {
+		if err := ensureLockFile(path); err != nil {
+			return lockPlan{}, lockFailure(path, err)
+		}
+		id, err := lockFileIdentity(path)
+		if err != nil {
+			return lockPlan{}, lockFailure(path, err)
+		}
+		entries = append(entries, entry{path: path, id: id})
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		return cmp.Or(compareLockFileIDs(a.id, b.id), cmp.Compare(a.path, b.path))
+	})
+	var plan lockPlan
+	for i, e := range entries {
+		if i > 0 && entries[i-1].id == e.id {
+			plan.aliases = append(plan.aliases, lockAlias(e))
+			continue
+		}
+		plan.paths = append(plan.paths, e.path)
+	}
+	return plan, nil
+}
+
+// ensureLockFile creates an absent lock file with owner-only permissions, so its identity is
+// known before any lock is taken, and refuses a path that names a non-regular file, as the lock
+// library does: opening a FIFO can block and a directory cannot be locked as a file.
+func ensureLockFile(path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		file, createErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, lockFileMode)
+		if createErr == nil {
+			return file.Close()
+		}
+		if !errors.Is(createErr, os.ErrExist) {
+			return createErr
+		}
+		// Another caller created it first; inspect what is there now.
+		info, err = os.Stat(path)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s (%s)", filelock.ErrNonRegularLockFile, path, info.Mode().Type())
+	}
+	return nil
+}
+
+// verifyLockAliases checks, after every lock is held, that each dropped alias still names the
+// file it named when it was dropped. An alias replaced in between names a file nobody locked, so
+// running the function would leave it unprotected.
+func verifyLockAliases(aliases []lockAlias) error {
+	for _, alias := range aliases {
+		id, err := lockFileIdentity(alias.path)
+		if err != nil || id != alias.id {
+			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired", alias.path)
+		}
+	}
+	return nil
 }

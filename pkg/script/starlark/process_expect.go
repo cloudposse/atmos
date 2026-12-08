@@ -1,6 +1,7 @@
 package starlark
 
 import (
+	"slices"
 	"strings"
 
 	starjson "go.starlark.net/lib/json"
@@ -17,6 +18,10 @@ const expectPatternHint = "Each expect field is a pattern or a list of patterns.
 
 // processExpectFields lists the expect keys that a command's output can satisfy.
 var processExpectFields = []string{"stdout", "stderr", "output"}
+
+// httpExpectFields are the expect keys that only an HTTP response can satisfy. They pass the key
+// check so the matcher reports them as unsupported for a command, instead of as unknown.
+var httpExpectFields = []string{"status", "response"}
 
 // processExpect parses exec.run's expect dictionary into schema.Expect, strictly, and compiles it.
 // It returns nil when expect is None or declares no criteria. Stdout is not captured when it is
@@ -55,14 +60,19 @@ func processExpect(thread *starlark.Thread, value starlark.Value, stdoutToFile b
 }
 
 // wrapSinglePatterns returns a copy of expect where a single pattern string for stdout, stderr,
-// or output becomes a one-element list, matching the step `expect:` shorthand. Each pattern
-// entry is checked here, before JSON encoding, because the YAML decode would drop a None entry
-// (silently removing the check) and coerce a number to a pattern string.
+// or output becomes a one-element list, matching the step `expect:` shorthand. Each key and
+// pattern entry is checked here, before JSON encoding: an unknown key is rejected with the valid
+// fields rather than relying on the decoder's strictness, and the YAML decode would drop a None
+// entry (silently removing the check) and coerce a number to a pattern string.
 func wrapSinglePatterns(dict *starlark.Dict) (*starlark.Dict, error) {
 	normalized := starlark.NewDict(dict.Len())
 	for _, item := range dict.Items() {
 		key, value := item[0], item[1]
-		if name, isString := key.(starlark.String); isString && isProcessExpectField(string(name)) {
+		name, isString := key.(starlark.String)
+		if !isString || (!isProcessExpectField(string(name)) && !slices.Contains(httpExpectFields, string(name))) {
+			return nil, unknownExpectField(key)
+		}
+		if isProcessExpectField(string(name)) {
 			patterns, err := expectPatterns(string(name), value)
 			if err != nil {
 				return nil, err
@@ -108,9 +118,14 @@ func isProcessExpectField(name string) bool {
 func expectDecodeError(err error) error {
 	if _, rest, ok := strings.Cut(err.Error(), "field "); ok {
 		if field, tail, ok := strings.Cut(rest, " not found in type "); ok && strings.HasPrefix(tail, "schema.Expect") {
-			return withDetail(fail(errUtils.ErrStarlarkInvalidArgument, "unknown expect field %q", field),
-				"Valid expect fields: "+strings.Join(processExpectFields, ", ")+".")
+			return unknownExpectField(starlark.String(field))
 		}
 	}
 	return withHint(failWith(errUtils.ErrStarlarkInvalidArgument, err, "invalid expect: %s", err), expectPatternHint)
+}
+
+// unknownExpectField names an expect key exec.run does not accept and lists the valid ones.
+func unknownExpectField(key starlark.Value) error {
+	return withDetail(fail(errUtils.ErrStarlarkInvalidArgument, "unknown expect field %s", key.String()),
+		"Valid expect fields: "+strings.Join(processExpectFields, ", ")+".")
 }

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	cockroach "github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -142,5 +144,22 @@ func TestExecExpectArgumentValidation(t *testing.T) {
 		runner := outputRunner(t, []string{"anything"}, []int{0})
 		_, err := runSource(t, `exec.run(["tool"], expect=`+criteria+`)`, WithProcessRunner(runner))
 		require.NoError(t, err, criteria)
+	}
+}
+
+// TestExecExpectUnknownFieldListsValidFields verifies that a misspelled expect key fails before
+// any decoding, naming the key and listing the fields exec.run accepts, so a typo never silently
+// removes a check.
+func TestExecExpectUnknownFieldListsValidFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ expect, field string }{
+		{`{"stdot": ["ready"]}`, `"stdot"`},
+		{`{"output": ["ok"], "stderrr": "warn"}`, `"stderrr"`},
+		{`{1: ["ready"]}`, `1`},
+	} {
+		_, err := runSource(t, `exec.run(["tool"], expect=`+tc.expect+`)`, WithProcessRunner(NewMockRunner(gomock.NewController(t))))
+		require.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument, tc.expect)
+		assert.Contains(t, err.Error(), "unknown expect field "+tc.field, tc.expect)
+		assert.Contains(t, strings.Join(cockroach.GetAllDetails(err), "\n"), "Valid expect fields: stdout, stderr, output.", tc.expect)
 	}
 }
