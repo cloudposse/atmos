@@ -247,3 +247,69 @@ func TestTemplatedPatterns(t *testing.T) {
 	assert.Equal(t, []string{"[[ .flags.x ]]"}, TemplatedPatterns(declared, delimiters.Delimiters{Left: "[[", Right: "]]"}))
 	assert.Empty(t, TemplatedPatterns(StepDeclarations{}, delimiters.Delimiters{}))
 }
+
+func TestEnvReads(t *testing.T) {
+	tests := []struct {
+		name    string
+		text    string
+		keys    []string
+		dynamic bool
+	}{
+		{"field", "{{ .env.REGION }}/**", []string{"REGION"}, false},
+		{"Env alias", "{{ .Env.REGION }}", []string{"REGION"}, false},
+		{"root variable", "{{ $.env.REGION }}", []string{"REGION"}, false},
+		{"condition only", `{{ if eq .env.REGION "us-east-1" }}east{{ else }}west{{ end }}/**`, []string{"REGION"}, false},
+		{"index env", `{{ index .env "REGION" }}`, []string{"REGION"}, false},
+		{"index root", `{{ index . "env" "REGION" }}`, []string{"REGION"}, false},
+		{"chain", `{{ (index . "env").REGION }}`, []string{"REGION"}, false},
+		{"with root keeps dot", "{{ with . }}{{ .env.A }}{{ end }}", []string{"A"}, false},
+		{"several keys sorted", "{{ .env.B }}{{ .env.A }}{{ .env.B }}", []string{"A", "B"}, false},
+		{"no env", "{{ .Arguments.target }}/{{ .flags.x }}", nil, false},
+		{"range element dot is not root", "{{ range .flags.list }}{{ .env }}{{ end }}", nil, false},
+		{"computed key", "{{ index .env .flags.key }}", nil, true},
+		{"range env", "{{ range $k, $v := .env }}{{ $v }}{{ end }}", nil, true},
+		{"with env", "{{ with .env }}{{ .REGION }}{{ end }}", nil, true},
+		{"env variable", "{{ $e := .env }}{{ $e.REGION }}", nil, true},
+		{"root variable alias", "{{ $r := . }}{{ $r.env.REGION }}", nil, true},
+		{"env to function", "{{ toJson .env }}", nil, true},
+		{"root to function", `{{ get . "env" }}`, nil, true},
+		{"env piped", "{{ .env | toJson }}", nil, true},
+		{"printed env", "{{ .env }}", nil, true},
+		{"template call with root", `{{ define "x" }}{{ .env.A }}{{ end }}{{ template "x" . }}`, []string{"A"}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			keys, dynamic, err := EnvReads(tc.text, delimiters.Default())
+			require.NoError(t, err)
+			assert.Equal(t, tc.keys, keys)
+			assert.Equal(t, tc.dynamic, dynamic)
+		})
+	}
+}
+
+func TestEnvReadsCustomDelimitersAndParseError(t *testing.T) {
+	keys, dynamic, err := EnvReads("[[ .env.A ]]/{{ .env.B }}", delimiters.Delimiters{Left: "[[", Right: "]]"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"A"}, keys)
+	assert.False(t, dynamic)
+
+	_, _, err = EnvReads("{{ .env.A ", delimiters.Default())
+	require.Error(t, err)
+}
+
+func TestPatternRendererUnresolvedReadsFailsBeforeRendering(t *testing.T) {
+	rendered := false
+	renderer := PatternRenderer{
+		StepName: "build",
+		Render: func(pattern string) (string, error) {
+			rendered = true
+			return "west/**", nil
+		},
+		Unresolved:      map[string]error{"REGION": errors.New("needs component configuration")},
+		UnresolvedReads: func(string) []string { return []string{"REGION"} },
+	}
+	_, err := renderer.Apply(StepDeclarations{Inputs: &schema.Inputs{Sources: []string{`{{ if eq .env.REGION "x" }}east{{ else }}west{{ end }}/**`}}})
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), "needs component configuration")
+	assert.False(t, rendered, "a pattern that reads an unresolved key is not rendered")
+}

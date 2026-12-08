@@ -61,16 +61,28 @@ type customCommandFreshnessEnvParams struct {
 	// customCommandBaseEnv).
 	atmosConfig *schema.AtmosConfiguration
 	declared    freshness.StepDeclarations
+	// componentEnv reports that execution exports a custom component's `env` section between the
+	// base environment and the command env. That section loads with the component configuration,
+	// after freshness is checked.
+	componentEnv bool
+	// identityEnv reports that execution adds an identity's credentials between the command env
+	// and the step env. They are prepared after freshness is checked.
+	identityEnv bool
 }
 
 // customCommandFreshnessEnv returns the environment a custom command step's inputs.sources and
 // artifacts.paths render with as {{ .env.* }}. Its layers and precedence match the step's
 // execution environment: the base environment (process env, then the global atmos.yaml `env`),
-// then the command-level `env:` list in order (each value rendering with the values before it),
-// then the step's own `env:` map (each value rendering with the command env). A !literal value is
-// used exactly as written. A value produced by valueCommand, or one that fails to render because
-// it needs data loaded later (such as component configuration), holds an unresolved placeholder
-// (see Variables.FreshnessEnv), which fails freshness only when a pattern actually reads it.
+// then the custom component's `env` section when the command has one, then the command-level
+// `env:` list in order (each value rendering with the values before it), then the running
+// binary's directory on PATH, then the identity's credentials when the command uses one, then the
+// step's own `env:` map (each value rendering with everything before it). The component env and
+// identity credentials load only when the step runs, so a key they may set and a later layer does
+// not replace is unresolved. A !literal value is
+// used exactly as written. A value produced by valueCommand, one that fails to render because it
+// needs data loaded later (such as component configuration), and one whose template reads an
+// unresolved key are unresolved (see Variables.FreshnessEnv); freshness fails only when a
+// pattern's template reads one, even in a branch condition.
 func customCommandFreshnessEnv(stepVars *stepPkg.Variables, params *customCommandFreshnessEnvParams) stepPkg.FreshnessEnvResult {
 	defer perf.Track(nil, "cmd.customCommandFreshnessEnv")()
 
@@ -106,11 +118,40 @@ func customCommandFreshnessEnv(stepVars *stepPkg.Variables, params *customComman
 		})
 	}
 
+	// Execution re-adds the running binary's directory to PATH after the command env, since a
+	// command env can replace PATH; step env values render with the adjusted PATH.
+	commandLayer.Adjust = ensureBinaryInTemplatePath
+	layers := make([]stepPkg.FreshnessEnvLayer, 0, 4)
+	if params.componentEnv {
+		layers = append(layers, stepPkg.FreshnessEnvLayer{Name: "component env", Opaque: true})
+	}
+	layers = append(layers, commandLayer)
+	if params.identityEnv {
+		layers = append(layers, stepPkg.FreshnessEnvLayer{Name: "identity credentials env", Opaque: true})
+	}
+	layers = append(layers, stepLayer)
+
 	return stepVars.FreshnessEnv(&stepPkg.FreshnessEnvRequest{
 		Base:     envSliceToTemplateMap(customCommandBaseEnv(params.atmosConfig)),
-		Layers:   []stepPkg.FreshnessEnvLayer{commandLayer, stepLayer},
+		Layers:   layers,
 		Declared: params.declared,
 	})
+}
+
+// ensureBinaryInTemplatePath puts the running binary's directory on the PATH of env, as execution
+// does after applying the command env.
+func ensureBinaryInTemplatePath(env map[string]string) {
+	execPath, err := os.Executable()
+	if err != nil {
+		return
+	}
+	slice := make([]string, 0, len(env))
+	for key, value := range env {
+		slice = append(slice, key+"="+value)
+	}
+	for key, value := range envSliceToTemplateMap(envpkg.EnsureBinaryInPath(slice, execPath)) {
+		env[key] = value
+	}
 }
 
 // renderCustomCommandFreshness renders a custom command step's inputs.sources and artifacts.paths

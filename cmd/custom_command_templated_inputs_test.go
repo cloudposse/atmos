@@ -485,3 +485,48 @@ func TestCustomCommandFreshnessEnv_StepEnvOverridesCommandEnv(t *testing.T) {
 	assert.Equal(t, "out/new", env.Env["BUILD_DIR"], "process < command env < step env")
 	assert.Equal(t, "{{ .env.X }}", env.Env["RAW"], "a !literal step env value is kept as written")
 }
+
+func TestCustomCommandFreshnessEnv_ConditionOnComponentValueFails(t *testing.T) {
+	_, err := renderCustomCommandFreshness(newFreshnessStepVars(t),
+		freshnessParams(nil, `{{ if eq .env.REGION "us-east-1" }}east{{ else }}west{{ end }}/**`))
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "a branch on the component-dependent value must fail, not pick west")
+	assert.Contains(t, err.Error(), `"REGION"`)
+}
+
+func TestCustomCommandFreshnessEnv_ComponentEnvSectionIsUnresolved(t *testing.T) {
+	t.Setenv("PROCESS_DIR", "old")
+	params := freshnessParams(nil, "{{ .env.PROCESS_DIR }}/**")
+	params.componentEnv = true
+	_, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "the component env may replace the process value")
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvDeferred)
+	assert.Contains(t, err.Error(), `"PROCESS_DIR"`)
+
+	params = freshnessParams(nil, "{{ .env.BUILD_DIR }}/**")
+	params.componentEnv = true
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.NoError(t, err, "the command env replaces any component env value")
+	assert.Equal(t, []string{"out/**"}, rendered.Inputs.Sources)
+}
+
+func TestCustomCommandFreshnessEnv_IdentityEnvIsUnresolved(t *testing.T) {
+	params := freshnessParams(nil, "{{ .env.BUILD_DIR }}/**")
+	params.identityEnv = true
+	_, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "identity credentials are added after the command env")
+
+	params = freshnessParams(map[string]string{"BUILD_DIR": "step"}, "{{ .env.BUILD_DIR }}/**")
+	params.identityEnv = true
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.NoError(t, err, "the step env replaces any identity value")
+	assert.Equal(t, []string{"step/**"}, rendered.Inputs.Sources)
+}
+
+func TestCustomCommandFreshnessEnv_StepEnvSeesBinaryOnCommandPath(t *testing.T) {
+	params := freshnessParams(map[string]string{"BUILD_DIR": `{{ if eq .env.PATH "/tools" }}old{{ else }}new{{ end }}`},
+		"{{ .env.BUILD_DIR }}/**")
+	params.commandConfig = &schema.Command{Name: "deploy", Env: []schema.CommandEnv{{Key: "PATH", Value: "/tools"}}}
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new/**"}, rendered.Inputs.Sources, "execution puts the atmos binary directory back on PATH before step env renders")
+}

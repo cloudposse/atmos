@@ -242,3 +242,120 @@ func TestFreshnessEnv_NonSequentialLayerSeesEarlierLayersOnly(t *testing.T) {
 	})
 	assert.Equal(t, "base", result.Env["B"], "a step env value renders with the layers before it, as execution does")
 }
+
+func TestFreshnessEnv_ConditionOnUnresolvedValueFails(t *testing.T) {
+	// The placeholder never reaches the output: eq is false, so the pattern renders "west/**".
+	// The read is found from the template itself.
+	for _, pattern := range []string{
+		`{{ if eq .env.REGION "us-east-1" }}east{{ else }}west{{ end }}/**`,
+		`{{ if eq (index .env "REGION") "us-east-1" }}east{{ else }}west{{ end }}/**`,
+	} {
+		t.Run(pattern, func(t *testing.T) {
+			_, err := renderFreshness(NewVariables(), &FreshnessEnvRequest{
+				Layers: []FreshnessEnvLayer{{
+					Name:       `command "deploy" env`,
+					Sequential: true,
+					Values:     []FreshnessEnvValue{{Key: "REGION", Value: failingValue}},
+				}},
+				Declared: sourcesOf(pattern),
+			})
+			require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+			assert.Contains(t, err.Error(), `"REGION"`)
+		})
+	}
+}
+
+func TestFreshnessEnv_ValueWithConditionOnUnresolvedValueIsUnresolved(t *testing.T) {
+	req := &FreshnessEnvRequest{
+		Layers: []FreshnessEnvLayer{
+			{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{{Key: "REGION", Value: failingValue}}},
+			{Name: "step env", Values: []FreshnessEnvValue{
+				{Key: "BUILD_DIR", Value: `{{ if eq .env.REGION "us-east-1" }}east{{ else }}west{{ end }}`},
+				{Key: "OTHER", Value: "{{ .env.HOME }}"},
+			}},
+		},
+		Base:     map[string]string{"HOME": "/home/user"},
+		Declared: sourcesOf("{{ .env.BUILD_DIR }}/**"),
+	}
+	vars := NewVariables()
+	result := vars.FreshnessEnv(req)
+	assert.Equal(t, freshness.UnresolvedEnvValue("BUILD_DIR"), result.Env["BUILD_DIR"])
+	assert.Equal(t, "/home/user", result.Env["OTHER"], "a value that reads only resolved keys renders")
+
+	_, err := renderFreshness(vars, req)
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `"BUILD_DIR"`)
+}
+
+func TestFreshnessEnv_OpaqueLayer(t *testing.T) {
+	layers := func(step ...FreshnessEnvValue) []FreshnessEnvLayer {
+		return []FreshnessEnvLayer{
+			{Name: "component env", Opaque: true},
+			{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{{Key: "OUT", Value: "out"}}},
+			{Name: "step env", Values: step},
+		}
+	}
+	tests := []struct {
+		name    string
+		pattern string
+		step    []FreshnessEnvValue
+		want    string
+		failKey string
+	}{
+		{"key set after the opaque layer resolves", "{{ .env.OUT }}/**", nil, "out/**", ""},
+		{"process key the component may replace fails", "{{ .env.BUILD_DIR }}/**", nil, "", `"BUILD_DIR"`},
+		{"literal step value replaces it", "{{ .env.BUILD_DIR }}/**", []FreshnessEnvValue{{Key: "BUILD_DIR", Value: "new"}}, "new/**", ""},
+		{"step value reading it fails", "{{ .env.DIR }}/**", []FreshnessEnvValue{{Key: "DIR", Value: "{{ .env.BUILD_DIR }}"}}, "", `"DIR"`},
+		{"dynamic read fails", "{{ index .env .flags.key }}/**", nil, "", `"*"`},
+		{"no env read renders", "src/{{ .flags.key }}/**", nil, "src/OUT/**", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vars := NewVariables()
+			vars.SetFlag("key", "OUT")
+			got, err := renderFreshness(vars, &FreshnessEnvRequest{
+				Base:     map[string]string{"BUILD_DIR": "old"},
+				Layers:   layers(tc.step...),
+				Declared: sourcesOf(tc.pattern),
+			})
+			if tc.failKey != "" {
+				require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+				assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvDeferred)
+				assert.Contains(t, err.Error(), tc.failKey)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.want}, got.Inputs.Sources)
+		})
+	}
+}
+
+func TestFreshnessEnv_SequentialValueReadingOwnKeyAfterOpaqueLayer(t *testing.T) {
+	_, err := renderFreshness(NewVariables(), &FreshnessEnvRequest{
+		Base: map[string]string{"PATH": "/usr/bin"},
+		Layers: []FreshnessEnvLayer{
+			{Name: "component env", Opaque: true},
+			{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{{Key: "PATH", Value: "/tools:{{ .env.PATH }}"}}},
+		},
+		Declared: sourcesOf("{{ .env.PATH }}/**"),
+	})
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "PATH reads the PATH the component env may set")
+}
+
+func TestFreshnessEnv_AdjustRunsBetweenLayers(t *testing.T) {
+	got, err := renderFreshness(NewVariables(), &FreshnessEnvRequest{
+		Layers: []FreshnessEnvLayer{
+			{
+				Name: "command env", Sequential: true,
+				Values: []FreshnessEnvValue{{Key: "PATH", Value: "/tools"}},
+				Adjust: func(env map[string]string) { env["PATH"] = "/atmos:" + env["PATH"] },
+			},
+			{Name: "step env", Values: []FreshnessEnvValue{
+				{Key: "BUILD_DIR", Value: `{{ if eq .env.PATH "/tools" }}old{{ else }}new{{ end }}`},
+			}},
+		},
+		Declared: sourcesOf("{{ .env.BUILD_DIR }}/**"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new/**"}, got.Inputs.Sources, "the step value renders with the adjusted PATH")
+}

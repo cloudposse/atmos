@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"text/template/parse"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -46,6 +47,10 @@ type PatternRenderer struct {
 	// runs to the reason. The host stores UnresolvedEnvValue(key) as that key's value, so a
 	// rendered pattern that holds the placeholder read the value, through any access form.
 	Unresolved map[string]error
+	// UnresolvedReads returns the unresolved env keys a pattern reads, found from the template
+	// itself, so a read that only steers a branch is caught even though the value never reaches
+	// the rendered pattern. Nil skips this check.
+	UnresolvedReads func(pattern string) []string
 }
 
 // Apply returns a copy of declared whose Inputs.Sources and Artifacts.Paths are rendered. A
@@ -87,6 +92,11 @@ func (r PatternRenderer) renderPatterns(field string, patterns []string) ([]stri
 	for i, pattern := range patterns {
 		if !delims.Contains(pattern) {
 			continue
+		}
+		if r.UnresolvedReads != nil {
+			if keys := r.UnresolvedReads(pattern); len(keys) > 0 {
+				return nil, r.unresolvedEnvError(field, pattern, keys)
+			}
 		}
 		value := pattern
 		if r.Render != nil {
@@ -203,4 +213,214 @@ func TemplatedPatterns(declared StepDeclarations, delims delimiters.Delimiters) 
 		}
 	}
 	return out
+}
+
+// EnvReads reports which `env` keys a template reads, found by walking its parse tree rather than
+// its output, so a read that only steers a branch (for example `{{ if eq .env.REGION "x" }}`) is
+// found even though the value never appears in the result. Keys lists the keys read through
+// static references: `.env.KEY`, `$.env.KEY`, and `index .env "KEY"` (`Env` works the same). Dynamic reports that the
+// template may read any key, because it uses the `env` map or the root data as a whole (for
+// example `index .env $key`, `range .env`, or passing `.` to a function or template). A template
+// that does not parse returns the parse error; rendering it fails the same way.
+func EnvReads(text string, delims delimiters.Delimiters) (keys []string, dynamic bool, err error) {
+	defer perf.Track(nil, "freshness.EnvReads")()
+
+	delims = delims.Normalize()
+	tree := parse.New("freshness")
+	tree.Mode = parse.SkipFuncCheck
+	treeSet := map[string]*parse.Tree{}
+	if _, err := tree.Parse(text, delims.Left, delims.Right, treeSet); err != nil {
+		return nil, false, err
+	}
+	walker := &envReadWalker{}
+	for _, t := range treeSet {
+		// A defined template can be called with the root data, so its dot counts as the root.
+		walker.list(t.Root, true)
+	}
+	walker.list(tree.Root, true)
+	sort.Strings(walker.keys)
+	return walker.keys, walker.dynamic, nil
+}
+
+// envReadWalker collects the env reads of a template parse tree (see EnvReads).
+type envReadWalker struct {
+	keys    []string
+	dynamic bool
+}
+
+// envOperand classifies a template operand by what it refers to.
+type envOperand int
+
+const (
+	operandOther envOperand = iota
+	// The operandRoot value is the root template data.
+	operandRoot
+	// The operandEnv value is the whole `env` map.
+	operandEnv
+	// The operandEnvKey value is one env key, already recorded.
+	operandEnvKey
+)
+
+func (w *envReadWalker) add(key string) {
+	if !slices.Contains(w.keys, key) {
+		w.keys = append(w.keys, key)
+	}
+}
+
+func (w *envReadWalker) list(list *parse.ListNode, dotIsRoot bool) {
+	if list == nil {
+		return
+	}
+	for _, node := range list.Nodes {
+		w.node(node, dotIsRoot)
+	}
+}
+
+func (w *envReadWalker) node(node parse.Node, dotIsRoot bool) {
+	switch n := node.(type) {
+	case *parse.ActionNode:
+		w.escape(w.pipe(n.Pipe, dotIsRoot))
+	case *parse.IfNode:
+		w.escape(w.pipe(n.Pipe, dotIsRoot))
+		w.list(n.List, dotIsRoot)
+		w.list(n.ElseList, dotIsRoot)
+	case *parse.WithNode:
+		// Inside `with`, dot is the pipeline value: still the root only when the pipeline is.
+		kind := w.pipe(n.Pipe, dotIsRoot)
+		if kind != operandRoot {
+			w.escape(kind)
+		}
+		w.list(n.List, kind == operandRoot)
+		w.list(n.ElseList, dotIsRoot)
+	case *parse.RangeNode:
+		w.escape(w.pipe(n.Pipe, dotIsRoot))
+		w.list(n.List, false)
+		w.list(n.ElseList, dotIsRoot)
+	case *parse.TemplateNode:
+		w.escape(w.pipe(n.Pipe, dotIsRoot))
+	case *parse.ListNode:
+		w.list(n, dotIsRoot)
+	}
+}
+
+// pipe walks a pipeline and returns what its value refers to. A value that feeds the next command
+// of the pipeline, or that a variable stores, is used as a whole.
+func (w *envReadWalker) pipe(pipe *parse.PipeNode, dotIsRoot bool) envOperand {
+	if pipe == nil {
+		return operandOther
+	}
+	result := operandOther
+	for i, cmd := range pipe.Cmds {
+		if i > 0 {
+			w.escape(result)
+		}
+		result = w.command(cmd, dotIsRoot)
+	}
+	if len(pipe.Decl) > 0 {
+		// A variable that holds the root data or the env map can read any key later.
+		w.escape(result)
+		return operandOther
+	}
+	return result
+}
+
+// command walks one pipeline command and returns what its value refers to. Passing the root data
+// or the env map as a whole to a function or method makes the template dynamic.
+func (w *envReadWalker) command(cmd *parse.CommandNode, dotIsRoot bool) envOperand {
+	if ident, ok := cmd.Args[0].(*parse.IdentifierNode); ok && ident.Ident == "index" && len(cmd.Args) > 1 {
+		return w.index(cmd.Args[1:], dotIsRoot)
+	}
+	if len(cmd.Args) == 1 {
+		return w.operand(cmd.Args[0], dotIsRoot)
+	}
+	for _, arg := range cmd.Args {
+		w.escape(w.operand(arg, dotIsRoot))
+	}
+	return operandOther
+}
+
+// escape marks the template dynamic when kind is the root data or the env map, which is then used
+// as a whole.
+func (w *envReadWalker) escape(kind envOperand) {
+	if kind == operandRoot || kind == operandEnv {
+		w.dynamic = true
+	}
+}
+
+// index follows `index <base> "a" "b" ...` through static string keys.
+func (w *envReadWalker) index(args []parse.Node, dotIsRoot bool) envOperand {
+	kind := w.operand(args[0], dotIsRoot)
+	for _, arg := range args[1:] {
+		str, ok := arg.(*parse.StringNode)
+		switch {
+		case !ok:
+			w.escape(kind)
+			w.escape(w.operand(arg, dotIsRoot))
+			return operandOther
+		case kind == operandRoot && isEnvRoot(str.Text):
+			kind = operandEnv
+		case kind == operandEnv:
+			w.add(str.Text)
+			kind = operandEnvKey
+		default:
+			kind = operandOther
+		}
+	}
+	return kind
+}
+
+// operand classifies one operand and records the env keys it reads.
+func (w *envReadWalker) operand(node parse.Node, dotIsRoot bool) envOperand {
+	switch n := node.(type) {
+	case *parse.DotNode:
+		if dotIsRoot {
+			return operandRoot
+		}
+	case *parse.FieldNode:
+		if dotIsRoot {
+			return w.fields(n.Ident)
+		}
+	case *parse.VariableNode:
+		if n.Ident[0] == "$" {
+			return w.fields(n.Ident[1:])
+		}
+	case *parse.ChainNode:
+		return w.chain(n, dotIsRoot)
+	case *parse.PipeNode:
+		return w.pipe(n, dotIsRoot)
+	}
+	return operandOther
+}
+
+// isEnvRoot reports whether name is a root data key that holds the env map (`env` or `Env`).
+func isEnvRoot(name string) bool {
+	return name == "env" || name == "Env"
+}
+
+// chain classifies `(<operand>).a.b`, for example `(index . "env").KEY`.
+func (w *envReadWalker) chain(n *parse.ChainNode, dotIsRoot bool) envOperand {
+	kind := w.operand(n.Node, dotIsRoot)
+	switch kind {
+	case operandRoot:
+		return w.fields(n.Field)
+	case operandEnv:
+		return w.fields(append([]string{"env"}, n.Field...))
+	default:
+		return operandOther
+	}
+}
+
+// fields classifies a field chain that starts at the root data.
+func (w *envReadWalker) fields(idents []string) envOperand {
+	switch {
+	case len(idents) == 0:
+		return operandRoot
+	case !isEnvRoot(idents[0]):
+		return operandOther
+	case len(idents) == 1:
+		return operandEnv
+	default:
+		w.add(idents[1])
+		return operandEnvKey
+	}
 }

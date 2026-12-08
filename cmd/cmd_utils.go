@@ -1219,6 +1219,8 @@ func executeCustomCommand(
 				stepEnv:       customCommandStepEnv(&atmosConfig, &step),
 				atmosConfig:   &atmosConfig,
 				declared:      declared,
+				componentEnv:  commandConfig.Component != nil && commandConfig.Component.Type != "",
+				identityEnv:   commandIdentity != "" && authManager != nil,
 			})
 			if renderErr != nil {
 				return renderErr
