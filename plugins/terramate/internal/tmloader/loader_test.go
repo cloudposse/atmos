@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cloudposse/atmos/plugins/terramate/internal/tmloader/upstream/hcl"
 )
 
 func writeProject(t *testing.T, root string, files map[string]string) {
@@ -91,5 +93,41 @@ func TestSiblingImportWithSharedDirectoryPrefix(t *testing.T) {
 	})
 	if _, err := LoadStacks(t.Context(), root); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiamondImport(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"live/main.tm": `import { source = "/left/config.hcl" }
+import { source = "/right/config.hcl" }
+stack { name = "network" }`,
+		"left/config.hcl":     `import { source = "/common/defaults.hcl" }`,
+		"right/config.hcl":    `import { source = "/common/defaults.hcl" }`,
+		"common/defaults.hcl": `globals { region = "west" }`,
+	})
+	cfg, err := hcl.ParseDir(root, filepath.Join(root, "live"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	globals := cfg.Globals.AsList()
+	if len(globals) != 1 || len(globals[0].RawOrigins) != 1 {
+		t.Fatalf("expected one shared globals block, got %+v", globals)
+	}
+	if _, ok := globals[0].Attributes["region"]; !ok {
+		t.Fatal("shared region attribute missing")
+	}
+}
+
+func TestUngroupedDuplicateObjectKey(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"stack.tm": `stack {
+  name = tm_ternary(true, { for v in ["a", "b"] : "same" => v }, {})["same"]
+}`,
+	})
+	_, err := LoadStacks(t.Context(), root)
+	if err == nil || !strings.Contains(err.Error(), "Duplicate object key") || !strings.Contains(err.Error(), "same") {
+		t.Fatalf("expected a diagnostic identifying duplicate key 'same', got %v", err)
 	}
 }

@@ -472,6 +472,9 @@ type TerramateParser struct {
 	// Parent exists only for the duration of a recursive import.
 	importParent *TerramateParser
 
+	// Shared by all branches of one parse. A file is marked after its merge succeeds.
+	mergedImports map[string]bool
+
 	ParsedConfig Config
 
 	state parserState
@@ -855,6 +858,9 @@ func (p *TerramateParser) applyImports() error {
 		return err
 	}
 
+	if len(importBlocks) > 0 && p.mergedImports == nil {
+		p.mergedImports = make(map[string]bool)
+	}
 	errs := errors.L()
 	for _, importBlock := range importBlocks {
 		errs.Append(p.handleImport(importBlock))
@@ -912,6 +918,11 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 				"file %q already parsed", file)
 		}
 
+		if p.mergedImports[file] {
+			p.addParsedFile(p.dir, external, file)
+			continue
+		}
+
 		st, err := os.Lstat(file)
 		if err != nil {
 			return errors.E(
@@ -944,6 +955,7 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 				err)
 		}
 		importParser.importParent = p
+		importParser.mergedImports = p.mergedImports
 		err = importParser.ParseHCL()
 		if err != nil {
 			return err
@@ -964,6 +976,7 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 			return errors.E(ErrImport, err, "failed to merge imported configuration")
 		}
 
+		p.mergedImports[file] = true
 		p.addParsedFile(p.dir, external, file)
 	}
 	return nil

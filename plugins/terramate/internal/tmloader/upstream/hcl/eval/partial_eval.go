@@ -411,6 +411,9 @@ func (c *Context) evalForObjectLoop(old *hclsyntax.ForExpr) (hhcl.Expression, bo
 		if old.Group {
 			groups[key] = append(groups[key], resVal)
 		} else {
+			if _, exists := res[key]; exists {
+				return nil, false, errors.E(old.KeyExpr.Range(), "Duplicate object key: %q", key)
+			}
 			res[key] = resVal
 		}
 	}
