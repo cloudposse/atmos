@@ -148,26 +148,8 @@ func instanceConfig(instance *pluginv1.DiscoveredComponent, imported bool) (map[
 	if err != nil {
 		return nil, err
 	}
-	if raw, ok := config["component_output_inputs"]; ok {
-		delete(config, "component_output_inputs")
-		refs, valid := raw.(map[string]any)
-		if !valid {
-			return nil, errUtils.ErrPluginProtocol
-		}
-		vars, _ := config["vars"].(map[string]any)
-		if vars == nil {
-			vars = map[string]any{}
-			config["vars"] = vars
-		}
-		for input, ref := range refs {
-			fields, _ := ref.(map[string]any)
-			target, _ := fields["component"].(string)
-			output, _ := fields["output"].(string)
-			if !hclsyntax.ValidIdentifier(target) || !hclsyntax.ValidIdentifier(output) {
-				return nil, errUtils.ErrPluginProtocol
-			}
-			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output}.Encode()
-		}
+	if err := bindComponentOutputs(instance, config); err != nil {
+		return nil, err
 	}
 	settings, _ := config["settings"].(map[string]any)
 	if settings == nil {
@@ -183,6 +165,46 @@ func instanceConfig(instance *pluginv1.DiscoveredComponent, imported bool) (map[
 	// Dependencies the unit declares in its configuration merge with the discovered ones.
 	config["dependencies"] = mergeDependencies(config["dependencies"], instanceDependencies(instance, imported))
 	return config, nil
+}
+
+// The host reads a bound input using its producer's state. A host-read edge
+// must correspond to one of those sibling lookups.
+func bindComponentOutputs(instance *pluginv1.DiscoveredComponent, config map[string]any) error {
+	var bound map[string]bool
+	if raw, ok := config["component_output_inputs"]; ok {
+		delete(config, "component_output_inputs")
+		refs, valid := raw.(map[string]any)
+		if !valid {
+			return errUtils.ErrPluginProtocol
+		}
+		bound = make(map[string]bool, len(refs))
+		vars, _ := config["vars"].(map[string]any)
+		if vars == nil {
+			vars = map[string]any{}
+			config["vars"] = vars
+		}
+		for input, ref := range refs {
+			fields, _ := ref.(map[string]any)
+			target, _ := fields["component"].(string)
+			output, _ := fields["output"].(string)
+			if !hclsyntax.ValidIdentifier(target) || !hclsyntax.ValidIdentifier(output) {
+				return errUtils.ErrPluginProtocol
+			}
+			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output}.Encode()
+			bound[target] = true
+		}
+	}
+	return validateHostOutputEdges(instance, bound)
+}
+
+func validateHostOutputEdges(instance *pluginv1.DiscoveredComponent, bound map[string]bool) error {
+	for _, edge := range instance.Dependencies {
+		if edge.HostReadsOutput && (edge.Kind != pluginv1.ComponentDependency_OUTPUT ||
+			edge.Target.Stack != instance.Address.Stack || edge.Target.ComponentType != terraformType || !bound[edge.Target.Component]) {
+			return errUtils.ErrPluginProtocol
+		}
+	}
+	return nil
 }
 
 func instanceDependencies(instance *pluginv1.DiscoveredComponent, imported bool) map[string]any {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +14,11 @@ import (
 	pb "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
 	"github.com/zclconf/go-cty/cty"
 )
+
+// File watches and io/fs both use slash-separated project-relative names.
+func providerLockPath(dir string) string {
+	return filepath.ToSlash(filepath.Join(dir, providerLockFile))
+}
 
 func engine(env map[string]string) string {
 	if strings.Contains(strings.ToLower(filepath.Base(env["ATMOS_TERRAFORM_BINARY"])), "tofu") {
@@ -135,14 +139,14 @@ func prepare(r *pb.ComponentRequest) (*pb.PrepareComponentResponse, error) {
 		return nil, err
 	}
 	var files []*pb.ComponentGeneratedFile
-	lockPath := path.Join(settings.GetAttr("hcl_root").AsString(), ".terraform.lock.hcl")
+	lockPath := providerLockPath(settings.GetAttr("hcl_root").AsString())
 	lock, lockErr := fs.ReadFile(root.FS(), lockPath)
 	if lockErr == nil {
 		sources = append(sources, &pb.ComponentSource{Kind: pb.ComponentSource_FILE, Path: lockPath})
-		moduleLock, e := fs.ReadFile(root.FS(), path.Join(modulePath, ".terraform.lock.hcl"))
+		moduleLock, e := fs.ReadFile(root.FS(), providerLockPath(modulePath))
 		switch {
 		case errors.Is(e, fs.ErrNotExist):
-			files = append(files, &pb.ComponentGeneratedFile{Path: ".terraform.lock.hcl", Content: lock, IfExists: "overwrite", Mode: 0o644, UnitFileCopy: true})
+			files = append(files, &pb.ComponentGeneratedFile{Path: providerLockFile, Content: lock, IfExists: "overwrite", Mode: 0o644, UnitFileCopy: true})
 		case e != nil:
 			return nil, e
 		case !bytes.Equal(moduleLock, lock):

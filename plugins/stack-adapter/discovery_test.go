@@ -62,8 +62,15 @@ func TestDiscoveryAndImports(t *testing.T) {
 		t.Fatalf("discover: %v %v", found, err)
 	}
 	for _, u := range found.Components {
-		if u.Address.Component == "app" && (len(u.Dependencies) != 1 || u.Dependencies[0].Kind != pb.ComponentDependency_OUTPUT || u.Dependencies[0].Target.Stack != u.Address.Stack) {
-			t.Fatal(u)
+		if u.Address.Component != "app" {
+			continue
+		}
+		if len(u.Dependencies) != 1 {
+			t.Fatalf("%v: expected one dependency, got %v", u.Address, u.Dependencies)
+		}
+		edge := u.Dependencies[0]
+		if edge.Kind != pb.ComponentDependency_OUTPUT || !edge.HostReadsOutput || edge.Target.Stack != u.Address.Stack {
+			t.Fatalf("%v: expected a host-read output from the same stack, got %v", u.Address, edge)
 		}
 	}
 	r.Imports = []string{"tfdeploy://src"}
@@ -370,5 +377,67 @@ component "network" {
 		if got := cfg.GetAttr("vars").GetAttr("config").GetAttr("region").AsString(); got != expected {
 			t.Errorf("region = %q, want %q", got, expected)
 		}
+	}
+}
+
+func TestRootLockFileDependency(t *testing.T) {
+	root := fixture(t)
+	const lock = "src/.terraform.lock.hcl"
+	for _, withLock := range []bool{false, true} {
+		if withLock {
+			if err := os.WriteFile(filepath.Join(root, lock), []byte("# pinned"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, providerName := range []string{"tfdeploy", "tfcomponent"} {
+			r := &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: providerName}
+			if providerName == "tfcomponent" {
+				r.Imports = []string{"tfcomponent://src"}
+			}
+			found, err := discover(t.Context(), r)
+			if err != nil || len(found.GetComponents()) == 0 {
+				t.Fatalf("%s with lock=%t: %v, %v", providerName, withLock, found, err)
+			}
+			for _, unit := range found.Components {
+				var locks []string
+				for _, source := range unit.Sources {
+					if source.Kind == pb.ComponentSource_FILE && filepath.Base(source.Path) == ".terraform.lock.hcl" {
+						locks = append(locks, source.Path)
+					}
+				}
+				if len(locks) != 1 || locks[0] != lock {
+					t.Errorf("%s with lock=%t, %v: got %v, want [%s]", providerName, withLock, unit.Address, locks, lock)
+				}
+				checkPreparedLock(t, r, unit, withLock)
+			}
+		}
+	}
+}
+
+func checkPreparedLock(t *testing.T, discovery *pb.DiscoverComponentsRequest, unit *pb.DiscoveredComponent, withLock bool) {
+	t.Helper()
+	owner, err := component.Encode(cty.ObjectVal(map[string]cty.Value{
+		"managed_stacks": cty.ObjectVal(map[string]cty.Value{unit.Address.Stack: cty.StringVal("state")}),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepare(&pb.ComponentRequest{
+		RootDirectory: discovery.RootDirectory, Provider: discovery.Provider,
+		Address: unit.Address, Configuration: unit.Configuration, ProviderConfiguration: owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range prepared.Files {
+		if file.Path == ".terraform.lock.hcl" {
+			if !withLock || string(file.Content) != "# pinned" {
+				t.Errorf("with lock=%t: unexpected prepared lock %q", withLock, file.Content)
+			}
+			return
+		}
+	}
+	if withLock {
+		t.Error("preparation omitted the root lock file")
 	}
 }

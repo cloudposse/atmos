@@ -14,6 +14,10 @@ def lifecycle(package, binary):
 import:
   - path: tfdeploy://payments
     deployment: prod
+components:
+  terraform:
+    network: {metadata: {terraform_workspace: producer}}
+    app: {metadata: {terraform_workspace: consumer}}
 """)
     fs.write_file(root + "/stacks/sandbox.yaml", """name: sandbox
 vars: {cidr: inherited-range}
@@ -42,7 +46,7 @@ import: [tfcomponent://payments]
     if denied.exit_code == 0 or "state destination" not in denied.stdout + denied.stderr:
         fail("unowned deployment: " + str(denied.exit_code) + " " + denied.stdout + denied.stderr)
     run(root, ["terraform", "apply", "--all", "-s", "production", "--", "-auto-approve"])
-    file = root + "/state/production/app/workspaces/production/terraform.tfstate"
+    file = root + "/state/production/app/workspaces/consumer/terraform.tfstate"
     if json.decode(fs.read_file(file))["outputs"]["received"]["value"] != "10.20.0.0/16":
         fail("consumer did not read the imported producer's output")
     fs.write_file(root + "/stacks/reader.yaml", """name: reader

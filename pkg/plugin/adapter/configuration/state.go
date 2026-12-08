@@ -147,7 +147,9 @@ func (s *Session) importTemplate(provider string) *pluginv1.DiscoverComponentsRe
 // invocation, or else its identity under the discovery environment.
 func (s *Session) checkDependencyStates(ctx context.Context, baseline *preparationEvidence, dependencies []*pluginv1.ComponentDependency, env map[string]string, command string) error {
 	for _, dependency := range dependencies {
-		if dependency.Kind != pluginv1.ComponentDependency_OUTPUT {
+		// The host evaluates bound inputs through !terraform.state in the producer's
+		// own workspace, including when a separate command deployed it.
+		if dependency.Kind != pluginv1.ComponentDependency_OUTPUT || dependency.HostReadsOutput {
 			continue
 		}
 		key := addressKey(dependency.Target)
@@ -222,15 +224,16 @@ func sameDependencyUnit(before, after *pluginv1.DiscoveredComponent) bool {
 
 func sameDependencies(before, after []*pluginv1.ComponentDependency) bool {
 	type edge struct {
-		target [3]string
-		kind   pluginv1.ComponentDependency_Kind
+		target          [3]string
+		kind            pluginv1.ComponentDependency_Kind
+		hostReadsOutput bool
 	}
 	counts := make(map[edge]int)
 	for _, dependency := range before {
-		counts[edge{addressKey(dependency.Target), dependency.Kind}]++
+		counts[edge{addressKey(dependency.Target), dependency.Kind, dependency.HostReadsOutput}]++
 	}
 	for _, dependency := range after {
-		counts[edge{addressKey(dependency.Target), dependency.Kind}]--
+		counts[edge{addressKey(dependency.Target), dependency.Kind, dependency.HostReadsOutput}]--
 	}
 	for _, count := range counts {
 		if count != 0 {
