@@ -2,7 +2,6 @@ package exec
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/tests"
 )
 
 func TestGetStringAfterTag(t *testing.T) {
@@ -329,10 +329,7 @@ func TestProcessCustomYamlTags(t *testing.T) {
 		tfoutput.ResetOutputsCache()
 	})
 
-	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		t.Skip("OpenTofu is required for this integration test")
-	}
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	tests.UseTerraformTestCLI(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 

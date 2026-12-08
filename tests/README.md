@@ -23,6 +23,18 @@ export ATMOS_TEST_SKIP_PRECONDITION_CHECKS=true
 go test ./...
 ```
 
+## HashiCorp Terraform compatibility
+
+Shared CLI integration tests use OpenTofu by default. Run the same plan, apply, output, cleanup, provider-cache, and toolchain checks with the reviewed BSL Terraform release from the repository root:
+
+```bash
+atmos test terraform-compatibility
+```
+
+The command installs Terraform 1.15.8 against the frozen toolchain lock, selects it with `ATMOS_TEST_TERRAFORM_COMPATIBILITY=true`, and runs the focused tests. The plugin-cache fixture uses the same locked OpenTofu registry provider on both CLIs. Tests for implementation-specific behavior keep their explicit executable.
+
+In GitHub Actions, select **Run the BSL Terraform compatibility tests** when dispatching the Tests workflow for a single run. Set the repository variable `ATMOS_TEST_TERRAFORM_COMPATIBILITY` to `true` to include the separate compatibility job on regular runs alongside OpenTofu.
+
 ## Short Mode
 
 Run quick tests only, skipping tests that take more than 2 seconds:

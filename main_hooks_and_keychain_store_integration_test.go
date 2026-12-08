@@ -3,7 +3,6 @@ package main
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/store/providers"
+	"github.com/cloudposse/atmos/tests"
 )
 
 // TestMainHooksAndKeychainStoreIntegration proves end-to-end, with no cloud credentials and no
@@ -26,10 +26,7 @@ import (
 // Isolation is purely env-driven: XDG_DATA_HOME points the keyring file at a temp dir, and
 // ATMOS_KEYRING_PASSWORD drives the file backend non-interactively (see pkg/keyring/file.go).
 func TestMainHooksAndKeychainStoreIntegration(t *testing.T) {
-	if _, err := exec.LookPath("tofu"); err != nil {
-		t.Skip("OpenTofu is required for this integration test")
-	}
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	tests.UseTerraformTestCLI(t)
 
 	// Credential-free, server-free encrypted secrets store.
 	xdgDataHome := t.TempDir()

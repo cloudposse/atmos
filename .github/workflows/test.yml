@@ -21,6 +21,11 @@ on:
       - "test/**"
 
   workflow_dispatch:
+    inputs:
+      terraform_compatibility:
+        description: Run the BSL Terraform compatibility tests
+        type: boolean
+        default: false
 
 # A newer push to the same PR supersedes the previous run: cancel it instead
 # of letting both compete for runners (30 acceptance shards each, and the org
@@ -520,6 +525,44 @@ jobs:
           ATMOS_TEST_TERRAFORM_REGISTRY_CACHE: 1
           CGO_ENABLED: 0
         run: go test ./tests -run '^TestTerraformRegistryCache$' -count=1 -timeout 10m -v
+
+  terraform-compatibility:
+    name: HashiCorp Terraform compatibility
+    if: inputs.terraform_compatibility || vars.ATMOS_TEST_TERRAFORM_COMPATIBILITY == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner
+        with:
+          policies: >-
+            github
+            github-actions
+            github-blob-storage
+            github-archives
+            github-content
+            github-releases
+            hashicorp-releases
+            opentofu
+            go-checksums
+            go-proxy
+            go-toolchain
+            go-vanity
+            telemetry
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-atmos-install
+        with:
+          target: linux
+      - uses: ./.github/actions/setup-go-cache
+        with:
+          go-version-file: go.mod
+      - name: Run Terraform compatibility tests
+        run: atmos test terraform-compatibility
 
   # run acceptance tests
   test:

@@ -64,113 +64,33 @@ func TestTerraformToolchain_WithDependencies(t *testing.T) {
 	requirePinnedToolchainPlan(t, "dev", "test-component")
 }
 
-// TestTerraformToolchain_WithoutDependencies reproduces the reported issue where
-// terraform commands fail when toolchain dependencies are not configured.
-//
-// This test demonstrates that when a component does NOT specify terraform in its
-// dependencies, the toolchain integration does not provide the binary.
-//
-// Expected behavior:
-//   - If system tofu is available: uses system tofu.
-//   - If system tofu is NOT available: command fails with "terraform not found".
+// TestTerraformToolchain_WithoutDependencies verifies that a component without
+// tool dependencies falls back to the selected CLI on PATH.
 func TestTerraformToolchain_WithoutDependencies(t *testing.T) {
 	defer perf.Track(nil, "tests.TestTerraformToolchain_WithoutDependencies")()
-
-	// Skip on macOS CI to prevent timeouts - these tests can be slow.
 	skipInMacOSCI(t)
-
-	// Skip if running in short mode (CI without terraform).
 	if testing.Short() {
 		t.Skip("Skipping toolchain integration test in short mode")
 	}
 
-	workDir := filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration")
-	t.Chdir(workDir)
-
-	// Clean up any existing toolchain installations.
-	toolsDir := ".tools"
-	os.RemoveAll(toolsDir)
-	defer os.RemoveAll(toolsDir)
-
-	pathBefore := os.Getenv("PATH")
-	t.Logf("PATH before execution: %s", pathBefore)
-
-	info := schema.ConfigAndStacksInfo{
+	t.Chdir(filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration"))
+	toolsDir := t.TempDir()
+	t.Setenv("ATMOS_TOOLCHAIN_INSTALL_PATH", toolsDir)
+	command := TerraformTestCommand()
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", command)
+	_, lookupErr := osexec.LookPath(command)
+	err := exec.ExecuteTerraform(schema.ConfigAndStacksInfo{
 		Stack:            "dev",
 		ComponentType:    "terraform",
-		ComponentFromArg: "test-component-no-deps", // This component has NO dependencies
+		ComponentFromArg: "test-component-no-deps",
 		SubCommand:       "version",
-	}
-
-	// Capture stdout/stderr
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	err := exec.ExecuteTerraform(info)
-
-	// Restore stdout/stderr
-	wOut.Close()
-	wErr.Close()
-	os.Stdout = oldStdout
-	os.Stderr = oldStderr
-
-	// Read captured output
-	var bufOut, bufErr bytes.Buffer
-	bufOut.ReadFrom(rOut)
-	bufErr.ReadFrom(rErr)
-	stdout := bufOut.String()
-	stderr := bufErr.String()
-
-	t.Logf("Stdout:\n%s", stdout)
-	t.Logf("Stderr:\n%s", stderr)
-	t.Logf("PATH after execution: %s", os.Getenv("PATH"))
-
-	// Check if toolchain binary was installed (it should NOT be)
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
-	_, statErr := os.Stat(expectedBinaryPath)
-
-	if statErr != nil {
-		t.Logf("✓ Toolchain binary was NOT installed (expected behavior)")
+	})
+	if lookupErr == nil {
+		require.NoError(t, err)
 	} else {
-		t.Logf("✗ Toolchain binary WAS installed (unexpected - component has no dependencies)")
+		require.ErrorContains(t, err, command)
 	}
-
-	// This test documents current behavior:
-	// - If system tofu exists: command succeeds using system tofu
-	// - If system tofu does NOT exist: command fails
-	if err != nil {
-		logCommandFailed(t, err)
-	} else {
-		logCommandSucceeded(t)
-	}
-}
-
-// logCommandFailed logs information when command failed.
-func logCommandFailed(t *testing.T, err error) {
-	t.Helper()
-	t.Logf("Command failed (expected if system tofu not available): %v", err)
-	// Verify error message indicates terraform not found.
-	errMsg := err.Error()
-	if strings.Contains(errMsg, "terraform") || strings.Contains(errMsg, "not found") || strings.Contains(errMsg, "executable") {
-		t.Logf("✓ Error indicates terraform binary not found (expected behavior)")
-	}
-}
-
-// logCommandSucceeded logs information when command succeeded.
-func logCommandSucceeded(t *testing.T) {
-	t.Helper()
-	t.Logf("Command succeeded (system tofu is available)")
-	// If command succeeded, verify it's using system tofu, not toolchain.
-	pathAfter := os.Getenv("PATH")
-	if !strings.Contains(pathAfter, ".tools") {
-		t.Logf("✓ PATH does NOT contain toolchain directory (expected)")
-	} else {
-		t.Logf("✗ PATH contains toolchain directory (unexpected for component without dependencies)")
-	}
+	require.NoDirExists(t, filepath.Join(toolsDir, "bin"))
 }
 
 // TestTerraformToolchain_PathPropagation verifies that the modified PATH is actually
@@ -192,9 +112,9 @@ func TestTerraformToolchain_PathPropagation(t *testing.T) {
 	workDir := filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration")
 	t.Chdir(workDir)
 
-	toolsDir := ".tools"
-	os.RemoveAll(toolsDir)
-	defer os.RemoveAll(toolsDir)
+	toolsDir := t.TempDir()
+	t.Setenv("ATMOS_TOOLCHAIN_INSTALL_PATH", toolsDir)
+	UseTerraformTestCLI(t)
 
 	info := schema.ConfigAndStacksInfo{
 		Stack:            "dev",
@@ -250,7 +170,11 @@ func TestTerraformToolchain_PathPropagation(t *testing.T) {
 	}
 
 	// Verify terraform executed successfully
-	assert.Contains(t, output, "OpenTofu", "OpenTofu should have executed")
+	if TerraformTestCommand() == "terraform" {
+		assert.Contains(t, output, "Terraform v")
+	} else {
+		assert.Contains(t, output, "OpenTofu v")
+	}
 }
 
 // TestTerraformToolchain_BinaryLocation verifies that installed binaries are in the
@@ -402,8 +326,27 @@ func requirePinnedToolchainPlan(t *testing.T, stack, component string) {
 	}
 	toolsDir := t.TempDir()
 	t.Setenv("ATMOS_TOOLCHAIN_INSTALL_PATH", toolsDir)
-	t.Setenv("PATH", os.Getenv("PATH"))
 
+	engine := TerraformTestCommand()
+	// A host installation can have the same version as the component pin.
+	// Make accidental fallback to the host PATH fail on either engine.
+	fallbackDir := t.TempDir()
+	fallback, script := engine, "#!/bin/sh\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		fallback, script = engine+".cmd", "@exit /b 1\r\n"
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(fallbackDir, fallback), []byte(script), 0o700))
+	t.Setenv("PATH", fallbackDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", engine)
+	repository, version := "opentofu/opentofu", "1.6.0"
+	if engine == "terraform" {
+		stack += "-terraform"
+		repository, version = "hashicorp/terraform", testhelpers.TerraformCompatibilityVersion
+		lock, err := os.ReadFile(filepath.Join(repoRoot, "toolchain.lock.yaml"))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(toolsDir, "toolchain.lock.yaml"), lock, 0o600))
+		t.Setenv("ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE", "true")
+	}
 	planFile := filepath.Join(t.TempDir(), "component.planfile")
 	require.NoError(t, exec.ExecuteTerraform(schema.ConfigAndStacksInfo{
 		Stack:                  stack,
@@ -412,7 +355,7 @@ func requirePinnedToolchainPlan(t *testing.T, stack, component string) {
 		SubCommand:             "plan",
 		AdditionalArgsAndFlags: []string{"-out", planFile},
 	}))
-	binary := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
+	binary := filepath.Join(toolsDir, "bin", repository, version, engine)
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
@@ -425,7 +368,7 @@ func requirePinnedToolchainPlan(t *testing.T, stack, component string) {
 		TerraformVersion string `json:"terraform_version"`
 	}
 	require.NoError(t, json.Unmarshal(out, &plan))
-	require.Equal(t, "1.6.0", plan.TerraformVersion)
+	require.Equal(t, version, plan.TerraformVersion)
 }
 
 // TestTerraformToolchain_DependencyPrecedence verifies that all 3 scopes of

@@ -116,7 +116,7 @@ func runScaffoldTerraformE2E(t *testing.T, tc *scaffoldTerraformE2E) {
 	t.Helper()
 
 	requireScaffoldE2ERuntime(t)
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	target := filepath.Join(t.TempDir(), "project")
@@ -130,7 +130,7 @@ func runScaffoldTerraformE2E(t *testing.T, tc *scaffoldTerraformE2E) {
 		"init", tc.Template, target,
 		"--no-git",
 		"--set", "project_name="+tc.Project,
-		"--set", "terraform_command=tofu",
+		"--set", "terraform_command="+TerraformTestCommand(),
 	)
 	pinFlociToolDependencies(t, filepath.Join(target, "stacks", "_defaults.yaml"), []string{"dependencies", "tools"})
 	runAtmosForScaffoldTest(t, target, env, 2*time.Minute, "validate", "stacks")

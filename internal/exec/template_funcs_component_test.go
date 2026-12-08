@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -18,13 +17,11 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/tests"
 )
 
 func TestComponentFunc(t *testing.T) {
-	if _, err := exec.LookPath("tofu"); err != nil {
-		t.Skip("OpenTofu is required for this integration test")
-	}
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	tests.UseTerraformTestCLI(t)
 
 	log.SetLevel(log.DebugLevel)
 	log.SetOutput(os.Stdout)

@@ -138,6 +138,25 @@ commands:
                 go test ${TEST:-$(go list ./...)} ${TESTARGS:-} -timeout "${GO_TEST_TIMEOUT:-40m}"
               fi
 
+      - name: terraform-compatibility
+        description: Exercise shared integration tests with the locked HashiCorp Terraform CLI
+        env:
+          <<: *go_auto_env
+          ATMOS_TEST_TERRAFORM_COMPATIBILITY: "true"
+          ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: "true"
+          ATMOS_TEST_SKIP_TOOL_PROVISION: "true"
+          CHECKPOINT_DISABLE: "1"
+        steps:
+          - type: atmos
+            command: toolchain install --reinstall hashicorp/terraform@1.15.8
+          - type: shell
+            command: |
+              set -eu
+              terraform_bin=$(atmos toolchain which hashicorp/terraform@1.15.8)
+              export PATH="$(dirname "$terraform_bin"):$PATH"
+              go test -count=1 -v . ./internal/exec ./pkg/component/terraform ./tests -run '^(TestYamlFuncTerraformState|TestYamlFuncTerraformStateWorkspacesDisabled|TestMainHooksAndKeychainStoreIntegration|TestExecuteTerraformAll_RefreshesDependencyOutputs|TestTerraformPolicyRealPlanAndApply|TestCLITerraformClean|TestTerraformPluginCache|TestTerraformToolchain_WithoutDependencies|TestTerraformToolchain_PathPropagation|TestTerraformToolchain_WithDependencies|TestTerraformToolchain_MixinLevelDependencies_PlanCommand)$'
+              go test -count=1 -v ./tests -run '^TestCLICommands$/^atmos_terraform_-(help|version)_passthrough$'
+
       - name: acc
         description: Run acceptance tests
         steps:

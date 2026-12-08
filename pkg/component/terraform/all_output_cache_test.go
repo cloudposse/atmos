@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/schema"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
+	"github.com/cloudposse/atmos/tests"
 )
 
 // TestExecuteTerraformAll_RefreshesDependencyOutputs exercises real applies using
@@ -31,10 +32,7 @@ func TestExecuteTerraformAll_RefreshesDependencyOutputs(t *testing.T) {
 func testTerraformAllOutputCache(t *testing.T, existing bool) {
 	t.Helper()
 
-	command, err := exec.LookPath("tofu")
-	if err != nil {
-		t.Skip("OpenTofu is required to exercise the built-in terraform_data resource")
-	}
+	command := tests.UseTerraformTestCLI(t)
 
 	ResetStateCache()
 	tfoutput.ResetOutputsCache()

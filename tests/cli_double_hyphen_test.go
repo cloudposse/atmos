@@ -16,7 +16,6 @@ func setupDoubleHyphenSandbox(t *testing.T) {
 
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 
 	sandbox, err := testhelpers.SetupSandbox(t, doubleHyphenWorkDir)
 	if err != nil {
@@ -36,7 +35,7 @@ func setupDoubleHyphenSandbox(t *testing.T) {
 // This is the fix for GitHub issue #1967.
 func TestDoubleHyphenSeparator(t *testing.T) {
 	ensureAtmosRunner(t)
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 
 	// Skip if there's a skip reason.
 	if skipReason != "" {
@@ -109,7 +108,7 @@ func TestDoubleHyphenSeparator(t *testing.T) {
 // from GitHub issue #1967 where -consolidate-warnings=false caused stack corruption.
 func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 	ensureAtmosRunner(t)
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 
 	if skipReason != "" {
 		t.Skipf("Skipping test: %s", skipReason)
@@ -147,7 +146,7 @@ func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 // accidentally overwrite the stack value.
 func TestDoubleHyphenStackNotOverwritten(t *testing.T) {
 	ensureAtmosRunner(t)
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 
 	if skipReason != "" {
 		t.Skipf("Skipping test: %s", skipReason)

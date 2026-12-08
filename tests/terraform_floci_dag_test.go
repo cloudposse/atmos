@@ -30,7 +30,7 @@ var flociMarkerKeys = []string{
 
 func TestTerraformFlociApplyDestroyDAG(t *testing.T) {
 	endpoint := requireFlociEndpoint(t, "", "")
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 
 	ensureFlociAtmosRunner(t)
 
@@ -66,7 +66,7 @@ func TestTerraformFlociApplyDestroyDAG(t *testing.T) {
 
 func TestTerraformFlociAffectedApplyDestroyDAG(t *testing.T) {
 	endpoint := requireFlociEndpoint(t, "", "")
-	RequireTofu(t)
+	UseTerraformTestCLI(t)
 	RequireExecutable(t, "git", "terraform affected Floci tests")
 
 	ensureFlociAtmosRunner(t)

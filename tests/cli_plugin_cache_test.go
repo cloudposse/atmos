@@ -38,6 +38,7 @@ const (
 // It runs terraform init on two components that use the same provider and verifies
 // that the provider is cached in the XDG cache directory.
 func TestTerraformPluginCache(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -107,6 +108,7 @@ func TestTerraformRegistryCache(t *testing.T) {
 		t.Skip("set ATMOS_TEST_TERRAFORM_REGISTRY_CACHE=1 to run the registry cache trust test on macOS/Windows")
 	}
 
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	if skipReason != "" {
@@ -163,6 +165,7 @@ func TestTerraformRegistryCache(t *testing.T) {
 
 // TestTerraformPluginCacheClean verifies that `terraform clean --cache` works correctly.
 func TestTerraformPluginCacheClean(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -225,6 +228,7 @@ func TestTerraformPluginCacheClean(t *testing.T) {
 
 // TestTerraformPluginCacheDisabled verifies that plugin cache can be disabled.
 func TestTerraformPluginCacheDisabled(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -270,6 +274,7 @@ func TestTerraformPluginCacheDisabled(t *testing.T) {
 
 // TestTerraformPluginCacheUserOverride verifies that user's TF_PLUGIN_CACHE_DIR takes precedence.
 func TestTerraformPluginCacheUserOverride(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.

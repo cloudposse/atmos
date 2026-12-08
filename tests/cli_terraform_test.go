@@ -11,6 +11,7 @@ import (
 )
 
 func TestCLITerraformClean(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.

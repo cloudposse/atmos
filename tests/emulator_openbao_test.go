@@ -40,8 +40,7 @@ func TestEmulatorOpenBaoLifecycle(t *testing.T) {
 		t.Skipf("no container runtime available for the emulator E2E: %v", err)
 	}
 
-	RequireTofu(t)
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	workdir := copyFlociScenarioFixture(t, filepath.Join("fixtures", "scenarios", "emulator-openbao"))

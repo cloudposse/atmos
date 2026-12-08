@@ -12,6 +12,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
+// TerraformCompatibilityVersion is the reviewed fallback for explicit BSL compatibility runs.
+const TerraformCompatibilityVersion = "1.15.8"
+
 // Tool describes an external binary the CLI test suite shells out to, pinned to
 // a specific version.
 type Tool struct {
@@ -63,7 +66,7 @@ func DefaultTools() []Tool {
 	// Terraform is optional. An explicit repository pin wins over the compatibility-run fallback.
 	terraformVersion := versions["hashicorp/terraform"]
 	if terraformVersion == "" && envpkg.EnvironToMap()["ATMOS_TEST_TERRAFORM_COMPATIBILITY"] == "true" {
-		terraformVersion = "1.15.8"
+		terraformVersion = TerraformCompatibilityVersion
 	}
 	if terraformVersion != "" {
 		tools = append(tools, Tool{Repo: "hashicorp/terraform", Version: terraformVersion, Binary: "terraform"})

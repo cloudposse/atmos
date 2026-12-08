@@ -2,7 +2,6 @@ package exec
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -13,6 +12,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/tests"
 )
 
 // TestYamlFuncTerraformStateWorkspacesDisabled tests that the !terraform.state YAML function
@@ -25,10 +25,7 @@ import (
 //
 // See: https://github.com/cloudposse/atmos/issues/1920
 func TestYamlFuncTerraformStateWorkspacesDisabled(t *testing.T) {
-	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		t.Skip("OpenTofu is required for this integration test")
-	}
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	tests.UseTerraformTestCLI(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 
@@ -101,10 +98,7 @@ func TestYamlFuncTerraformStateWorkspacesDisabled(t *testing.T) {
 // TestWorkspacesDisabledStateLocation verifies that when workspaces are disabled,
 // the terraform state is stored at the correct location (terraform.tfstate, not terraform.tfstate.d/default/terraform.tfstate).
 func TestWorkspacesDisabledStateLocation(t *testing.T) {
-	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		t.Skip("OpenTofu is required for this integration test")
-	}
-	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	tests.UseTerraformTestCLI(t)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 

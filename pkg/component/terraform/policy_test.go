@@ -5,7 +5,6 @@ import (
 	context "context"
 	json "encoding/json"
 	os "os"
-	osexec "os/exec"
 	filepath "path/filepath"
 	strings "strings"
 	testing "testing"
@@ -16,6 +15,7 @@ import (
 	planfile "github.com/cloudposse/atmos/pkg/policy/planfile"
 	process "github.com/cloudposse/atmos/pkg/process"
 	schema "github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/tests"
 	require "github.com/stretchr/testify/require"
 )
 
@@ -163,13 +163,9 @@ func TestTerraformPolicyRetryRequiresGate(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrPolicyInvalid)
 }
 
-// Exercise actual OpenTofu plans without cloud credentials or providers.
-// Skip only when OpenTofu is not installed; unit tests cover the same failure contracts.
+// Exercise plan and apply with the selected CLI and its built-in provider.
 func TestTerraformPolicyRealPlanAndApply(t *testing.T) {
-	terraform, err := osexec.LookPath("tofu")
-	if err != nil {
-		t.Skip("OpenTofu executable not installed")
-	}
+	terraform := tests.UseTerraformTestCLI(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	directory := t.TempDir()
