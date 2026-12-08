@@ -186,6 +186,10 @@ func (d *DefaultToolResolver) selectTool(toolName, version string, offline bool)
 		}
 		return selectionForID(name, nil), nil
 	}
+	return d.selectCatalogTool(name, version, offline)
+}
+
+func (d *DefaultToolResolver) selectCatalogTool(name, version string, offline bool) (toolSelection, error) {
 	selectCatalog := registry.ResolveCatalogSelection
 	if offline {
 		selectCatalog = registry.SelectCachedCatalog
