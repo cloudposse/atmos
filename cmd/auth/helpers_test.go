@@ -307,19 +307,61 @@ func runProfileFlagAppliedRegressionTest(t *testing.T, commandName string) {
 func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
 
-	restoreAfterTest := func(f *pflag.Flag) {
-		value, changed := f.Value.String(), f.Changed
-		t.Cleanup(func() {
-			if f.Value.String() != value {
-				assert.NoError(t, f.Value.Set(value), "restore --%s", f.Name)
-			}
-			f.Changed = changed
-		})
+	type flagSnapshot struct {
+		value string
+		// Slice is a copy of a slice flag's values. Slice flags are restored with
+		// pflag.SliceValue.Replace: Set parses its input as CSV and appends after the
+		// first call, so Set(String()) would turn "[]" into the value ["[]"].
+		slice   []string
+		isSlice bool
+		changed bool
 	}
-	// Before the first ParseFlags, cmd.Flags() can omit the parent's --identity.
-	// Snapshot the inherited declaration itself so sibling commands see it restored.
-	cmd.LocalFlags().VisitAll(restoreAfterTest)
-	cmd.InheritedFlags().VisitAll(restoreAfterTest)
+	// Snapshot by flag pointer and include the inherited flags. Persistent
+	// flags such as --identity belong to the parent `auth` command and are
+	// shared by every subcommand. Cobra copies them into a subcommand's
+	// Flags() only on its first ParseFlags call, so a snapshot of Flags()
+	// alone misses them on that call, and a value parsed there (for example
+	// --identity=false) would leak into later tests on sibling commands.
+	// InheritedFlags() merges them in first, so they are captured here.
+	snapshot := map[*pflag.Flag]flagSnapshot{}
+	visitLocalAndInheritedFlags(cmd, func(f *pflag.Flag) {
+		snap := flagSnapshot{value: f.Value.String(), changed: f.Changed}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			snap.isSlice = true
+			snap.slice = append([]string(nil), sv.GetSlice()...)
+		}
+		snapshot[f] = snap
+	})
+
+	t.Cleanup(func() {
+		visitLocalAndInheritedFlags(cmd, func(f *pflag.Flag) {
+			snap, ok := snapshot[f]
+			if !ok {
+				return
+			}
+			if sv, ok := f.Value.(pflag.SliceValue); ok && snap.isSlice {
+				assert.NoError(t, sv.Replace(snap.slice), "restore --%s", f.Name)
+			} else if f.Value.String() != snap.value {
+				assert.NoError(t, f.Value.Set(snap.value), "restore --%s", f.Name)
+			}
+			f.Changed = snap.changed
+		})
+	})
+}
+
+// visitLocalAndInheritedFlags calls fn once for every flag the command
+// accepts: its own flags and the persistent flags it inherits from its
+// parents.
+func visitLocalAndInheritedFlags(cmd *cobra.Command, fn func(*pflag.Flag)) {
+	seen := map[*pflag.Flag]bool{}
+	visit := func(f *pflag.Flag) {
+		if !seen[f] {
+			seen[f] = true
+			fn(f)
+		}
+	}
+	cmd.InheritedFlags().VisitAll(visit)
+	cmd.Flags().VisitAll(visit)
 }
 
 func TestResetAuthCmdFlagsRestoresFirstParse(t *testing.T) {

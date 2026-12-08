@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
 	"github.com/cloudposse/atmos/pkg/plugin/manifest"
+	"github.com/cloudposse/atmos/pkg/plugin/testkit/gobuild"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -41,9 +41,9 @@ func buildSecretPlugin(t *testing.T) string {
 	require.NoError(t, err)
 	executable := filepath.Join(packageDir, manifest.Executable(definition, install.CurrentPlatform()))
 	require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", executable, ".")
-	command.Dir = pluginSource
-	output, err := command.CombinedOutput()
+	// The plugin is its own module, so its dependencies may not be in the root module's cache yet; retry a
+	// build that fails only because a download from the module proxy was interrupted.
+	output, err := gobuild.Build(t.Context(), pluginSource, []string{"-o", executable, "."})
 	require.NoError(t, err, "%s", output)
 	return packageDir
 }

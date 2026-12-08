@@ -22,6 +22,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/plugin/testkit/gobuild"
 )
 
 // proRequest is one call the fake Atmos Pro server received.
@@ -151,13 +153,13 @@ func buildTerragruntPluginPackage(t *testing.T) string {
 	output := filepath.Join(pkg, "bin", runtime.GOOS+"-"+runtime.GOARCH, executable)
 	// A missing Go toolchain is an optional prerequisite; a plugin that does not compile is a failure.
 	RequireExecutable(t, "go", "building the Terragrunt plugin from this checkout")
-	build := exec.Command("go", "build", "-o", output, ".")
-	build.Dir = source
 	// The plugin is its own module and may require a newer Go than the root module. CI runs the root's Go
 	// with GOTOOLCHAIN=local, so let the go command fetch the toolchain the plugin's go.mod declares, and
 	// keep any workspace from pulling the root module into the plugin's build. Later entries win.
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOTOOLCHAIN=auto", "GOWORK=off")
-	combined, err := build.CombinedOutput()
+	// Those downloads are not in the root module's cache, so retry a build that fails only because a
+	// download from the module proxy was interrupted.
+	env := append(os.Environ(), "CGO_ENABLED=0", "GOTOOLCHAIN=auto", "GOWORK=off")
+	combined, err := gobuild.Build(t.Context(), source, []string{"-o", output, "."}, gobuild.WithEnv(env))
 	require.NoError(t, err, "the Terragrunt plugin must compile:\n%s", combined)
 	return pkg
 }

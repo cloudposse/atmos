@@ -10,6 +10,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
+	pstore "github.com/cloudposse/atmos/pkg/store"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
 )
 
@@ -163,6 +164,7 @@ func (c *StoreCommand) storeOutput(hook *Hook, key string, outputKey string, out
 
 	log.Debug("storing terraform output", "outputKey", outputKey, "store", hook.Name, "key", key, "value", outputValue)
 
+	defer pstore.NotifyWrite(store)
 	return store.Set(c.info.Stack, c.info.ComponentFromArg, key, outputValue)
 }
 
