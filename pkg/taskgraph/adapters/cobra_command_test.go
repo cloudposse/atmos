@@ -286,3 +286,19 @@ func TestCustomCommandRunner_PreRunFailureStopsBeforeRun(t *testing.T) {
 	require.ErrorIs(t, err, errPreRun)
 	assert.False(t, ran, "Run must not start after PreRun recorded a failure")
 }
+
+func TestDependencyError(t *testing.T) {
+	cmd := &cobra.Command{Use: "dep"}
+	assert.NoError(t, DependencyError(cmd), "no context")
+
+	cmd.SetContext(context.Background())
+	assert.NoError(t, DependencyError(cmd), "no sink outside a dependency run")
+
+	ctx, _ := WithDependencyErrorSink(WithDependenciesResolved(context.Background()))
+	cmd.SetContext(ctx)
+	assert.NoError(t, DependencyError(cmd), "nothing recorded yet")
+
+	errFailed := errors.New("prerun failed")
+	RecordDependencyError(cmd, errFailed)
+	assert.ErrorIs(t, DependencyError(cmd), errFailed)
+}

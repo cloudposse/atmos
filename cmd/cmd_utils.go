@@ -371,6 +371,11 @@ func preCustomCommand(
 	args, _ = pkgFlags.SplitArgsAtDash(cmd, args)
 
 	if shouldRunDefaultSubcommand(args, commandConfig) {
+		// Cobra checks this command's required flags before Run dispatches to the default
+		// subcommand, so ask for them here. Its positional arguments are not used on that path.
+		if err := promptForMissingCustomFlags(cmd, commandConfig); err != nil {
+			exitOrRecordDependencyErr(cmd, err, "", "")
+		}
 		return
 	}
 
@@ -492,11 +497,20 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
+	// The subcommand runs on the parent's context, so a parent dispatched as a dependency keeps
+	// its dependency marker and error sink: the subcommand then never prompts and reports
+	// failures to the dispatcher instead of exiting.
+	restoreContext := shareContext(cmd, subcommand)
+	defer restoreContext()
 
 	if subcommand.PreRunE != nil {
 		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, trailingArgs), "", "")
 	} else if subcommand.PreRun != nil {
 		subcommand.PreRun(subcommand, trailingArgs)
+	}
+	// A dependency's PreRun records its failure instead of exiting; stop before Run.
+	if adapters.DependencyError(subcommand) != nil {
+		return true
 	}
 
 	if subcommand.RunE != nil {
@@ -508,6 +522,17 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 
 	return true
+}
+
+// shareContext runs to on from's context and returns a function that restores to's own.
+func shareContext(from, to *cobra.Command) func() {
+	ctx := from.Context()
+	if ctx == nil {
+		return func() {}
+	}
+	original := to.Context()
+	to.SetContext(ctx)
+	return func() { to.SetContext(original) }
 }
 
 func defaultSubcommandChain(cmd *cobra.Command) []string {

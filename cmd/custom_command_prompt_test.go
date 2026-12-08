@@ -236,3 +236,70 @@ func TestCustomCommandPromptsForInheritedRequiredFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rec.prompts)
 }
+
+func defaultChildPromptCommands() []schema.Command {
+	return []schema.Command{{
+		Name:    "pr-default",
+		Default: "app",
+		Arguments: []schema.CommandArgument{
+			{Name: "target", Required: true, Values: []string{"a", "b"}},
+		},
+		Flags: []schema.CommandFlag{
+			{Name: "region", Required: true, Values: []string{"east", "west"}},
+		},
+		Commands: []schema.Command{{
+			Name:  "app",
+			Flags: []schema.CommandFlag{{Name: "tier", Required: true, Values: []string{"web", "api"}, Env: "PRD_TIER"}},
+			Steps: schema.Tasks{{Type: "shell", Command: "true"}},
+		}},
+	}}
+}
+
+func TestCustomCommandPromptsForParentFlagsBeforeDefaultDispatch(t *testing.T) {
+	rec := stubCustomPrompts(t, true, nil)
+	parent := registerMetadataTestCommands(t, defaultChildPromptCommands(), "pr-default")
+	resetCustomFlags(parent)
+
+	require.NoError(t, parent.ParseFlags(nil))
+	parent.PreRun(parent, nil)
+	require.NoError(t, parent.ValidateRequiredFlags(), "the chosen region satisfies Cobra's check before the default dispatch")
+
+	assert.Equal(t, "west", parent.Flag("region").Value.String())
+	require.Len(t, rec.prompts, 1, "only the flag is asked; the parent's arguments are unused on the default path")
+	assert.Equal(t, "region", rec.prompts[0].Name)
+}
+
+func TestDefaultSubcommandKeepsDependencyContext(t *testing.T) {
+	rec := stubCustomPrompts(t, true, nil)
+	parent := registerMetadataTestCommands(t, defaultChildPromptCommands(), "pr-default")
+	child := findSubcommand(parent, "app")
+	require.NotNil(t, child)
+	commands := defaultChildPromptCommands()
+	ran := false
+	origRun := child.Run
+	child.Run = func(*cobra.Command, []string) { ran = true }
+	t.Cleanup(func() { child.Run = origRun })
+
+	dispatch := func(t *testing.T) error {
+		t.Helper()
+		resetCustomFlags(parent)
+		resetCustomFlags(child)
+		ran = false
+		depCtx, _ := adapters.WithDependencyErrorSink(adapters.WithDependenciesResolved(t.Context()))
+		parent.SetContext(depCtx)
+		childCtx := child.Context()
+		require.True(t, runDefaultSubcommand(parent, &commands[0]))
+		assert.Equal(t, childCtx, child.Context(), "the child's own context is restored after the dispatch")
+		return adapters.DependencyError(parent)
+	}
+
+	t.Setenv("PRD_TIER", "")
+	require.NoError(t, dispatch(t))
+	assert.True(t, ran)
+	assert.Empty(t, rec.prompts, "a default child of a dependency never prompts")
+
+	t.Setenv("PRD_TIER", "db")
+	err := dispatch(t)
+	require.ErrorIs(t, err, errUtils.ErrInvalidFlagValue, "the child's PreRun failure reaches the dependency's sink")
+	assert.False(t, ran, "the child's Run is skipped after its PreRun failed")
+}

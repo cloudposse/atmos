@@ -91,6 +91,17 @@ A second review round found two more:
   raised it. When the body failed and a deferred call then raised a refusal, the body's error is reported as
   before, with the refusal kept in the chain.
 
+A third review round found two problems with commands that dispatch to a `default` subcommand:
+
+- `cmd/cmd_utils.go`: an interactive run of the parent command now prompts for the parent's missing required
+  flags before the dispatch. Before, the prompt step returned early on the default path, and Cobra then
+  rejected the missing flag. The parent's positional arguments are not prompted for, because the default
+  path does not use them.
+- `cmd/cmd_utils.go`, `pkg/taskgraph/adapters/cobra_command.go`: the default subcommand runs on its parent's
+  context, which is restored afterwards. A parent dispatched as a dependency therefore no longer lets its
+  default subcommand show a prompt, and a failure in the subcommand's `PreRun` stops it before `Run` and is
+  reported to the dependency's error sink, instead of exiting the process.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -115,6 +126,8 @@ A second review round found two more:
   prompt tests pass with `DEPLOY_REGION=east PR_ENV=prod` set in the environment.
 - Second review round: `TestCustomCommandPromptsForInheritedRequiredFlag` and
   `TestScriptErrorKeepsBodyErrorWhenCleanupRefuses`.
+- Third review round: `TestCustomCommandPromptsForParentFlagsBeforeDefaultDispatch`,
+  `TestDefaultSubcommandKeepsDependencyContext`, and `TestDependencyError`.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

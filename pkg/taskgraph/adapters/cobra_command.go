@@ -97,6 +97,25 @@ func RecordDependencyError(cmd *cobra.Command, err error) {
 	sink.err = err
 }
 
+// DependencyError returns the error cmd's dependency invocation has recorded so far, or nil when
+// none was recorded or cmd is not running as a dependency. A caller that drives a command's
+// PreRun and Run itself uses it to stop before Run once PreRun has failed.
+func DependencyError(cmd *cobra.Command) error {
+	defer perf.Track(nil, "adapters.DependencyError")()
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		return nil
+	}
+	sink, ok := ctx.Value(dependencyErrorKey{}).(*errorSink)
+	if !ok || sink == nil {
+		return nil
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	return sink.err
+}
+
 // FindRegisteredCommand searches root's custom subcommands (and their own nested custom
 // subcommands, recursively) for a *cobra.Command whose own Name() matches name, mirroring
 // schema.FindCommandByName's by-name-regardless-of-nesting semantics for the already-registered

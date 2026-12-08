@@ -112,7 +112,22 @@ func promptForMissingCustomInputs(cmd *cobra.Command, commandConfig *schema.Comm
 	if !customCommandCanPrompt(cmd) {
 		return args, nil
 	}
-	missingArgs := missingCustomArguments(commandConfig, len(args))
+	return promptForInputs(cmd, commandConfig, args, missingCustomArguments(commandConfig, len(args)))
+}
+
+// promptForMissingCustomFlags asks only for the missing required flags, its own and inherited.
+// A command that dispatches to its default subcommand uses it: Cobra checks the command's
+// required flags before the dispatch, and its positional arguments are not used on that path.
+func promptForMissingCustomFlags(cmd *cobra.Command, commandConfig *schema.Command) error {
+	if !customCommandCanPrompt(cmd) {
+		return nil
+	}
+	_, err := promptForInputs(cmd, commandConfig, nil, nil)
+	return err
+}
+
+// promptForInputs prompts for the given missing arguments and every missing required flag.
+func promptForInputs(cmd *cobra.Command, commandConfig *schema.Command, args []string, missingArgs []int) ([]string, error) {
 	missingFlags := missingCustomFlags(cmd)
 	if len(missingArgs) == 0 && len(missingFlags) == 0 || !allCustomInputsPromptable(commandConfig, missingArgs, missingFlags) {
 		return args, nil
