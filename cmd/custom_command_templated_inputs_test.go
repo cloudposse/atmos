@@ -27,6 +27,7 @@ type templatedInputsCase struct {
 	runArgs    []string
 	flagValues map[string]string
 	env        map[string]string
+	globalEnv  map[string]string
 	commandEnv []schema.CommandEnv
 	stepEnv    map[string]string
 	selected   []string
@@ -121,6 +122,44 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			selected:   []string{"base", "new", "a.txt"},
 			unselected: []string{"old", "a.txt"},
 		},
+		{
+			// The global atmos.yaml env wins over the process environment, as it does for the
+			// step's execution: process BUILD_DIR=old, global BUILD_DIR=new.
+			name:       "global env",
+			source:     "{{ .env.BUILD_DIR }}/**",
+			env:        map[string]string{"BUILD_DIR": "old"},
+			globalEnv:  map[string]string{"BUILD_DIR": "new"},
+			selected:   []string{"new", "main.go"},
+			unselected: []string{"old", "main.go"},
+		},
+		{
+			// The command env wins over the global env.
+			name:       "command env over global env",
+			source:     "{{ .env.BUILD_DIR }}/**",
+			globalEnv:  map[string]string{"BUILD_DIR": "old"},
+			commandEnv: []schema.CommandEnv{{Key: "BUILD_DIR", Value: "new"}},
+			selected:   []string{"new", "main.go"},
+			unselected: []string{"old", "main.go"},
+		},
+		{
+			// A command env value renders with the values before it only, as it does for the
+			// step's execution: process B=old, command env [A="{{ .env.B }}", B="new"], so A=old.
+			name:       "sequential command env",
+			source:     "{{ .env.A }}/**",
+			env:        map[string]string{"B": "old"},
+			commandEnv: []schema.CommandEnv{{Key: "A", Value: "{{ .env.B }}"}, {Key: "B", Value: "new"}},
+			selected:   []string{"old", "main.go"},
+			unselected: []string{"new", "main.go"},
+		},
+		{
+			// Indexing the root data selects the command env value, not the process value.
+			name:       "root index",
+			source:     `{{ index . "env" "BUILD_DIR" }}/**`,
+			env:        map[string]string{"BUILD_DIR": "old"},
+			commandEnv: []schema.CommandEnv{{Key: "BUILD_DIR", Value: "new"}},
+			selected:   []string{"new", "main.go"},
+			unselected: []string{"old", "main.go"},
+		},
 	}
 
 	for i, tc := range cases {
@@ -135,12 +174,13 @@ func TestCustomCommandIntegration_TemplatedInputsSources(t *testing.T) {
 			atmosConfig := loadAuthMockAtmosConfig(t)
 			tmpDir := t.TempDir()
 			atmosConfig.BasePath = tmpDir
+			atmosConfig.Env = tc.globalEnv
 
 			selected := writeFixtureFile(t, tmpDir, tc.selected, "v1")
 			unselected := writeFixtureFile(t, tmpDir, tc.unselected, "v1")
 			runLog := filepath.Join(tmpDir, "run.txt")
 
-			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env", "ti-templated-command-env", "ti-step-env", "ti-templated-step-env"}[i]
+			name := []string{"ti-arg", "ti-flag", "ti-env", "ti-command-env", "ti-templated-command-env", "ti-step-env", "ti-templated-step-env", "ti-global-env", "ti-command-over-global-env", "ti-sequential-command-env", "ti-root-index"}[i]
 			atmosConfig.Commands = []schema.Command{{
 				Name:             name,
 				WorkingDirectory: tmpDir,
@@ -341,53 +381,107 @@ func componentEnvCommand() *schema.Command {
 	}
 }
 
-func TestCustomCommandFreshnessEnv_LiteralSourcesSkipComponentEnv(t *testing.T) {
+// freshnessParams returns the freshness parameters of a step named build of componentEnvCommand
+// with the given step env and inputs.sources.
+func freshnessParams(stepEnv map[string]string, sources ...string) *customCommandFreshnessEnvParams {
+	return &customCommandFreshnessEnvParams{
+		commandConfig: componentEnvCommand(),
+		step:          &schema.Task{Name: "build"},
+		stepName:      "build",
+		stepEnv:       stepEnv,
+		atmosConfig:   &schema.AtmosConfiguration{},
+		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: sources}},
+	}
+}
+
+func TestCustomCommandFreshnessEnv_LiteralSourcesSkipEnvBuilding(t *testing.T) {
 	vars := newFreshnessStepVars(t)
 	// Sanity check: the value cannot render before component configuration exists.
 	_, renderErr := vars.Resolve("{{ .ComponentConfig.vars.region }}")
 	require.Error(t, renderErr, "the fixture value must fail to render without component data")
 
-	env, err := customCommandFreshnessEnv(vars, &customCommandFreshnessEnvParams{
-		commandConfig: componentEnvCommand(),
-		step:          &schema.Task{Name: "build"},
-		conditionEnv:  map[string]string{"HOME": "/home/user"},
-		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src/**"}}},
-	})
+	params := freshnessParams(nil, "src/**")
+	env := customCommandFreshnessEnv(vars, params)
+	assert.Empty(t, env.Env, "literal sources build no environment")
+	assert.Empty(t, env.Unresolved)
+
+	rendered, err := renderCustomCommandFreshness(vars, params)
 	require.NoError(t, err)
-	assert.Equal(t, "/home/user", env["HOME"])
+	assert.Equal(t, []string{"src/**"}, rendered.Inputs.Sources)
 }
 
-func TestCustomCommandFreshnessEnv_TemplatedSourceRendersOnlyReferencedKey(t *testing.T) {
-	env, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
-		commandConfig: componentEnvCommand(),
-		step:          &schema.Task{Name: "build"},
-		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.BUILD_DIR }}/**"}}},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "out", env["BUILD_DIR"])
-	assert.NotContains(t, env, "REGION")
+func TestCustomCommandFreshnessEnv_UnreadComponentValueDoesNotFail(t *testing.T) {
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), freshnessParams(nil, "{{ .env.BUILD_DIR }}/**"))
+	require.NoError(t, err, "a component-dependent value the sources never read must not fail freshness")
+	assert.Equal(t, []string{"out/**"}, rendered.Inputs.Sources)
 }
 
-func TestCustomCommandFreshnessEnv_ReferencedComponentKeyFailsNamingKey(t *testing.T) {
-	_, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
-		commandConfig: componentEnvCommand(),
-		step:          &schema.Task{Name: "build"},
-		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.REGION }}/**"}}},
-	})
+func TestCustomCommandFreshnessEnv_ReadComponentValueFailsNamingKey(t *testing.T) {
+	_, err := renderCustomCommandFreshness(newFreshnessStepVars(t), freshnessParams(nil, "{{ .env.REGION }}/**"))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
 	assert.Contains(t, err.Error(), `"REGION"`)
 }
 
-func TestCustomCommandFreshnessEnv_StepEnvOverridesCommandEnv(t *testing.T) {
-	env, err := customCommandFreshnessEnv(newFreshnessStepVars(t), &customCommandFreshnessEnvParams{
-		commandConfig: componentEnvCommand(),
-		step:          &schema.Task{Name: "build", LiteralFields: []string{"env.RAW"}},
-		stepEnv:       map[string]string{"BUILD_DIR": "{{ .env.BUILD_DIR }}/new", "RAW": "{{ .env.X }}"},
-		conditionEnv:  map[string]string{"BUILD_DIR": "old"},
-		declared:      freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.BUILD_DIR }}/{{ .env.RAW }}"}}},
-	})
+func TestCustomCommandFreshnessEnv_LiteralStepOverrideShadowsComponentValue(t *testing.T) {
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t),
+		freshnessParams(map[string]string{"REGION": "us-east-1"}, "{{ .env.REGION }}/**"))
+	require.NoError(t, err, "a step value that replaces the component-dependent command value resolves it")
+	assert.Equal(t, []string{"us-east-1/**"}, rendered.Inputs.Sources)
+}
+
+func TestCustomCommandFreshnessEnv_StepValueReadingComponentValueFails(t *testing.T) {
+	_, err := renderCustomCommandFreshness(newFreshnessStepVars(t),
+		freshnessParams(map[string]string{"REGION": "{{ .env.REGION }}/suffix"}, "{{ .env.REGION }}/**"))
+	require.Error(t, err, "a step value that reads the component-dependent command value needs it")
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `"REGION"`)
+}
+
+func TestCustomCommandFreshnessEnv_RootIndexSelectsCommandValue(t *testing.T) {
+	t.Setenv("BUILD_DIR", "process")
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), freshnessParams(nil, `{{ index . "env" "BUILD_DIR" }}/**`))
 	require.NoError(t, err)
-	assert.Equal(t, "out/new", env["BUILD_DIR"], "process < command env < step env")
-	assert.Equal(t, "{{ .env.X }}", env["RAW"], "a !literal step env value is kept as written")
+	assert.Equal(t, []string{"out/**"}, rendered.Inputs.Sources, "the command env value wins over the process value")
+}
+
+func TestCustomCommandFreshnessEnv_ComputedKeySelectingComponentValueFails(t *testing.T) {
+	vars := newFreshnessStepVars(t)
+	vars.SetTemplateData(map[string]any{"Arguments": map[string]any{}, "Flags": map[string]any{"key": "REGION"}})
+	_, err := renderCustomCommandFreshness(vars, freshnessParams(nil, "{{ index .env .Flags.key }}/**"))
+	require.Error(t, err, "a computed key that selects the component-dependent value must fail, not drop it")
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `"REGION"`)
+}
+
+func TestCustomCommandFreshnessEnv_GlobalEnvPrecedence(t *testing.T) {
+	t.Setenv("GLOBAL_ONLY", "process")
+	t.Setenv("BUILD_DIR", "process")
+	params := freshnessParams(nil, "{{ .env.GLOBAL_ONLY }}/{{ .env.BUILD_DIR }}")
+	params.atmosConfig = &schema.AtmosConfiguration{Env: map[string]string{"GLOBAL_ONLY": "global", "BUILD_DIR": "global"}}
+	env := customCommandFreshnessEnv(newFreshnessStepVars(t), params)
+	assert.Equal(t, "global", env.Env["GLOBAL_ONLY"], "process < global env")
+	assert.Equal(t, "out", env.Env["BUILD_DIR"], "global env < command env")
+}
+
+func TestCustomCommandFreshnessEnv_SequentialCommandEnv(t *testing.T) {
+	t.Setenv("B", "old")
+	params := freshnessParams(nil, "{{ .env.A }}/**")
+	params.commandConfig = &schema.Command{Name: "deploy", Env: []schema.CommandEnv{
+		{Key: "A", Value: "{{ .env.B }}"},
+		{Key: "B", Value: "new"},
+	}}
+	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old/**"}, rendered.Inputs.Sources, "A reads B before the command env sets it")
+}
+
+func TestCustomCommandFreshnessEnv_StepEnvOverridesCommandEnv(t *testing.T) {
+	t.Setenv("BUILD_DIR", "old")
+	params := freshnessParams(map[string]string{"BUILD_DIR": "{{ .env.BUILD_DIR }}/new", "RAW": "{{ .env.X }}"},
+		"{{ .env.BUILD_DIR }}/{{ .env.RAW }}")
+	params.step = &schema.Task{Name: "build", LiteralFields: []string{"env.RAW"}}
+	env := customCommandFreshnessEnv(newFreshnessStepVars(t), params)
+	assert.Equal(t, "out/new", env.Env["BUILD_DIR"], "process < command env < step env")
+	assert.Equal(t, "{{ .env.X }}", env.Env["RAW"], "a !literal step env value is kept as written")
 }

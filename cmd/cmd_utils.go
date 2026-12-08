@@ -1212,17 +1212,14 @@ func executeCustomCommand(
 		needsFacts := hasFreshness && freshness.MentionsAnyFreshnessFact(effectiveWhen)
 		renderDeclared := func() error {
 			stepVars.SetTemplateData(data)
-			freshnessEnv, envErr := customCommandFreshnessEnv(stepVars, &customCommandFreshnessEnvParams{
+			rendered, renderErr := renderCustomCommandFreshness(stepVars, &customCommandFreshnessEnvParams{
 				commandConfig: commandConfig,
 				step:          &step,
+				stepName:      stepFreshnessName(step.Name, i),
 				stepEnv:       customCommandStepEnv(&atmosConfig, &step),
-				conditionEnv:  commandConditionEnv,
+				atmosConfig:   &atmosConfig,
 				declared:      declared,
 			})
-			if envErr != nil {
-				return envErr
-			}
-			rendered, renderErr := stepVars.FreshnessPatternRenderer(stepFreshnessName(step.Name, i), freshnessEnv).Apply(declared)
 			if renderErr != nil {
 				return renderErr
 			}
@@ -1313,19 +1310,9 @@ func executeCustomCommand(
 
 		// Prepare ENV vars
 		// ENV var values support Go templates and have access to {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables
-		// Start with current environment + global env from atmos.yaml to inherit PATH and other variables.
-		env := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
-
-		// Expose the absolute path of the running atmos binary so custom command steps can
-		// re-invoke the SAME binary (e.g. `"${ATMOS_CLI_PATH:-atmos}" describe ...`) instead of
-		// relying on a possibly-stale or absent `atmos` on PATH.
-		if execPath, execErr := os.Executable(); execErr == nil {
-			env = envpkg.UpdateEnvVar(env, "ATMOS_CLI_PATH", execPath)
-			// Also prepend the running binary's directory to PATH so custom command steps can
-			// invoke a bare `atmos` and resolve to the SAME binary — even when atmos isn't on
-			// the caller's PATH (e.g. `./build/atmos <cmd>`). Keeps example steps readable.
-			env = envpkg.EnsureBinaryInPath(env, execPath)
-		}
+		// Start with current environment + global env from atmos.yaml + the running binary
+		// (see customCommandBaseEnv, which the freshness environment also starts from).
+		env := customCommandBaseEnv(&atmosConfig)
 		stepVars.SetTemplateData(data)
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)

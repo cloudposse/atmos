@@ -25,22 +25,6 @@ func (v *Variables) FreshnessPatternRenderer(stepName string, envOverlay map[str
 	}
 }
 
-// UntemplatedValues returns the entries of values that hold no template opening for these
-// variables' delimiters. Hosts use it to expose configured env values to a render that runs
-// before those values are themselves rendered, without exposing raw template text.
-func (v *Variables) UntemplatedValues(values map[string]string) map[string]string {
-	defer perf.Track(nil, "step.Variables.UntemplatedValues")()
-
-	delims := v.TemplateDelimiters()
-	out := make(map[string]string, len(values))
-	for key, value := range values {
-		if !delims.Contains(value) {
-			out[key] = value
-		}
-	}
-	return out
-}
-
 // FreshnessEnvValue is one configured env value that freshness patterns can read as {{ .env.KEY }}.
 type FreshnessEnvValue struct {
 	Key   string
@@ -48,7 +32,7 @@ type FreshnessEnvValue struct {
 	// Literal keeps Value exactly as written (the value was written with the !literal tag).
 	Literal bool
 	// Deferred marks a value that only exists when the step runs (for example one produced by a
-	// command). It is left out of the freshness environment.
+	// valueCommand). It is never computed here; the key holds an unresolved placeholder.
 	Deferred bool
 }
 
@@ -65,8 +49,9 @@ type FreshnessEnvLayer struct {
 
 // FreshnessEnvRequest describes the environment a step's freshness patterns render with.
 type FreshnessEnvRequest struct {
-	// Base is the starting environment (for example the process environment). Values holding
-	// template text are left out, since they are configured values that a layer renders.
+	// Base is the starting environment, the same one the step's execution starts from (for
+	// example the process environment with the global atmos.yaml env applied). Its values are
+	// used as they are, as execution uses them.
 	Base map[string]string
 	// Layers are applied over Base in order, so a later layer wins on a key collision.
 	Layers []FreshnessEnvLayer
@@ -74,88 +59,81 @@ type FreshnessEnvRequest struct {
 	Declared freshness.StepDeclarations
 }
 
+// FreshnessEnvResult is the environment a step's freshness patterns render with.
+type FreshnessEnvResult struct {
+	// Env maps each key to its value. A key whose value could not be resolved before the step runs
+	// holds freshness.UnresolvedEnvValue(key).
+	Env map[string]string
+	// Unresolved maps each key that received an unresolved placeholder to the reason.
+	Unresolved map[string]error
+}
+
 // FreshnessEnv returns the environment a step's inputs.sources and artifacts.paths render with as
-// {{ .env.* }}, built with the same layer precedence the step's execution environment uses.
+// {{ .env.* }}. It applies Base and then each layer in order, exactly as the step's execution
+// environment is built, so precedence and render scope match execution.
 //
-// Only the values the patterns need are rendered. When every pattern is literal, no env value is
-// rendered. When the patterns reference env keys, those keys and the keys their values reference
-// are rendered, and a value that fails to render returns an error wrapping ErrFreshnessEnvResolve
-// that names the key. When a reference cannot be attributed to a key, every value is rendered, and
-// a failure on a key the patterns do not reference leaves that key out instead of failing.
-func (v *Variables) FreshnessEnv(req *FreshnessEnvRequest) (map[string]string, error) {
+// A value that fails to render (for example one that needs component configuration, which loads
+// later) or that only exists when the step runs receives an unresolved placeholder that names the
+// key, and the reason is recorded in Unresolved. Later values render over the placeholder
+// normally: a value that replaces the key drops it, and a value that reads the key carries it.
+// FreshnessEnvRenderer fails only a rendered pattern that still holds a placeholder.
+//
+// When every pattern is literal, no layer is applied and Env is Base.
+func (v *Variables) FreshnessEnv(req *FreshnessEnvRequest) FreshnessEnvResult {
 	defer perf.Track(nil, "step.Variables.FreshnessEnv")()
 
-	env := v.UntemplatedValues(req.Base)
-	patterns := freshness.TemplatedPatterns(req.Declared, v.TemplateDelimiters())
-	if len(patterns) == 0 {
-		return env, nil
+	result := FreshnessEnvResult{Env: maps.Clone(req.Base), Unresolved: map[string]error{}}
+	if result.Env == nil {
+		result.Env = map[string]string{}
 	}
-	refs := v.neededFreshnessEnvKeys(patterns, req.Layers)
+	if len(freshness.TemplatedPatterns(req.Declared, v.TemplateDelimiters())) == 0 {
+		return result
+	}
 	for i := range req.Layers {
 		layer := &req.Layers[i]
-		scope := env
+		scope := result.Env
 		if !layer.Sequential {
-			scope = maps.Clone(env)
+			scope = maps.Clone(result.Env)
 		}
 		for _, value := range layer.Values {
-			if err := v.applyFreshnessEnvValue(env, scope, layer.Name, value, refs); err != nil {
-				return nil, err
-			}
+			v.applyFreshnessEnvValue(&result, scope, layer.Name, value)
 		}
 	}
-	return env, nil
+	return result
 }
 
-// applyFreshnessEnvValue writes one configured value into env, rendering it with scope when the
-// patterns may read it. See FreshnessEnv for which values render and which failures are fatal.
-func (v *Variables) applyFreshnessEnvValue(env, scope map[string]string, layerName string, value FreshnessEnvValue, refs freshness.EnvReferences) error {
+// FreshnessEnvRenderer returns the renderer for a step's freshness patterns with env as the
+// template environment. A rendered pattern that holds an unresolved placeholder fails with
+// ErrFreshnessEnvResolve naming the key.
+func (v *Variables) FreshnessEnvRenderer(stepName string, env FreshnessEnvResult) freshness.PatternRenderer {
+	defer perf.Track(nil, "step.Variables.FreshnessEnvRenderer")()
+
+	renderer := v.FreshnessPatternRenderer(stepName, env.Env)
+	renderer.Unresolved = env.Unresolved
+	return renderer
+}
+
+// applyFreshnessEnvValue writes one configured value into result.Env, rendering it with scope.
+func (v *Variables) applyFreshnessEnvValue(result *FreshnessEnvResult, scope map[string]string, layerName string, value FreshnessEnvValue) {
 	switch {
 	case value.Deferred:
-		return nil
+		result.markUnresolved(value.Key, fmt.Errorf("%s %q: %w", layerName, value.Key, errUtils.ErrFreshnessEnvDeferred))
 	case value.Literal || !v.TemplateDelimiters().Contains(value.Value):
-		env[value.Key] = value.Value
-		return nil
-	case !refs.Complete || refs.Has(value.Key):
+		result.Env[value.Key] = value.Value
+	default:
 		rendered, err := v.ResolveWith(value.Value, scope)
-		if err == nil {
-			env[value.Key] = rendered
-			return nil
+		if err != nil {
+			result.markUnresolved(value.Key, fmt.Errorf("%s %q: %w", layerName, value.Key, err))
+			return
 		}
-		if refs.Has(value.Key) {
-			return freshnessEnvError(layerName, value.Key, err)
-		}
+		result.Env[value.Key] = rendered
 	}
-	// The patterns never read this key (or it failed to render while unreferenced), so it is left
-	// out instead of exposing raw template text.
-	delete(env, value.Key)
-	return nil
 }
 
-// neededFreshnessEnvKeys returns the env keys the patterns reference, extended with the keys the
-// referenced values themselves reference, until no new key is added.
-func (v *Variables) neededFreshnessEnvKeys(patterns []string, layers []FreshnessEnvLayer) freshness.EnvReferences {
-	refs := freshness.FindEnvReferences(patterns...)
-	delims := v.TemplateDelimiters()
-	for {
-		before := len(refs.Keys)
-		for i := range layers {
-			for _, value := range layers[i].Values {
-				if refs.Has(value.Key) && !value.Literal && !value.Deferred && delims.Contains(value.Value) {
-					refs.Add(value.Value)
-				}
-			}
-		}
-		if len(refs.Keys) == before {
-			break
-		}
-	}
-	return refs
-}
-
-func freshnessEnvError(layer, key string, cause error) error {
-	return errUtils.Build(errUtils.ErrFreshnessEnvResolve).
-		WithCause(fmt.Errorf("%s %q: %w", layer, key, cause)).
-		WithContext("env", key).
-		WithHintf("The inputs.sources or artifacts.paths templates read `%s`, so it renders before the step runs. Its value can use arguments, flags, earlier step results, and other env values, but not component configuration.", key).
-		Err()
+// markUnresolved stores the unresolved placeholder for key and records why. The reason is kept
+// even after a later layer replaces the key, since an earlier value may have carried the
+// placeholder into another key.
+func (r *FreshnessEnvResult) markUnresolved(key string, cause error) {
+	r.Env[key] = freshness.UnresolvedEnvValue(key)
+	r.Unresolved[key] = cause
 }

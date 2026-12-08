@@ -1,6 +1,8 @@
 package schema
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,4 +189,25 @@ func TestExpect_DecodeYAMLRejectsMergeCycles(t *testing.T) {
 	assert.Equal(t, &Expect{Stdout: []string{"x"}}, step.Expect)
 	require.NoError(t, decodeWithin(t, "type: shell\nbackground: true\na: &a {output: up}\nb: &b {<<: *a}\nready: {<<: [*b, *a]}", &step))
 	assert.Equal(t, &StepReady{Output: []string{"up"}}, step.Ready)
+}
+
+// TestExpect_DecodeYAMLRepeatedMergesStayLinear verifies that a chain of mappings, each merging
+// the previous one twice, decodes in linear time instead of re-flattening every shared mapping
+// (2^30 visits for 30 levels), and that merge precedence still yields the expected keys.
+func TestExpect_DecodeYAMLRepeatedMergesStayLinear(t *testing.T) {
+	const levels = 30
+	var source strings.Builder
+	source.WriteString("type: shell\nm0: &m0 {stdout: deep, stderr: [low]}\n")
+	for i := 1; i <= levels; i++ {
+		extra := ""
+		if i == levels/2 {
+			extra = ", output: mid, stdout: middle"
+		}
+		fmt.Fprintf(&source, "m%d: &m%d {<<: [*m%d, *m%d]%s}\n", i, i, i-1, i-1, extra)
+	}
+	fmt.Fprintf(&source, "expect: {<<: [*m%d, *m%d], stderr: top}\n", levels, levels)
+
+	var step WorkflowStep
+	require.NoError(t, decodeWithin(t, source.String(), &step))
+	assert.Equal(t, &Expect{Stdout: []string{"middle"}, Stderr: []string{"top"}, Output: []string{"mid"}}, step.Expect)
 }

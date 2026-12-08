@@ -387,6 +387,34 @@ func TestFSLockRejectsAliasChangedDuringAcquire(t *testing.T) {
 	assert.Equal(t, "ok", result.Value)
 }
 
+// TestFSLockRejectsRepresentativeChangedDuringAcquire verifies that the path actually locked for a
+// group of aliases is checked too: when a.lock and b.lock name one file, a.lock is locked and
+// b.lock dropped as its alias, and replacing only a.lock before acquisition makes the lock hold
+// the new file while b.lock still names the old one. The function must not run, every lock is
+// released, and the error names both the alias and the representative. It is not parallel
+// because it sets the package-level lock test hook.
+func TestFSLockRejectsRepresentativeChangedDuringAcquire(t *testing.T) {
+	dir := lockDir(t)
+	kept, alias := filepath.Join(dir, "a.lock"), filepath.Join(dir, "b.lock")
+	require.NoError(t, os.WriteFile(kept, nil, 0o600))
+	if err := os.Link(kept, alias); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	lockBeforeAcquireHook = func() {
+		require.NoError(t, os.Remove(kept))
+		require.NoError(t, os.WriteFile(kept, nil, 0o600))
+	}
+	t.Cleanup(func() { lockBeforeAcquireHook = nil })
+
+	_, err := runLockScript(t.Context(), dir, `fs.lock(["b.lock", "a.lock"], lambda: fail("must not run"))`, nil)
+	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
+	assert.Contains(t, err.Error(), alias)
+	assert.Contains(t, err.Error(), kept)
+	assert.NotContains(t, err.Error(), "must not run")
+	requireLockFree(t, kept)
+	requireLockFree(t, alias)
+}
+
 // TestFSLockCreatesLockFilesAndRejectsNonRegular verifies that every lock file exists before
 // acquisition starts, created with owner-only permissions, and that a path naming a directory
 // is refused.

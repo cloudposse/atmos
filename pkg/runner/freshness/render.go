@@ -1,10 +1,11 @@
 package freshness
 
 import (
+	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -16,6 +17,12 @@ const (
 	FieldInputsSources = "inputs.sources"
 	// FieldArtifactsPaths names the artifacts.paths field in render errors.
 	FieldArtifactsPaths = "artifacts.paths"
+
+	// The unresolvedEnvPrefix and unresolvedEnvSuffix constants enclose the key name of an unresolved env value.
+	// The NUL bytes keep the placeholder distinct from real values: a process environment value
+	// cannot hold a NUL byte, and file paths cannot either.
+	unresolvedEnvPrefix = "\x00atmos-freshness-unresolved:"
+	unresolvedEnvSuffix = "\x00"
 )
 
 // RenderFunc renders one freshness path pattern as a template, with the same template data and
@@ -35,6 +42,10 @@ type PatternRenderer struct {
 	// lifecycle hook renders its whole step payload), so patterns are only checked for template
 	// text that is still present.
 	Render RenderFunc
+	// Unresolved maps the key of each env value that the host could not resolve before the step
+	// runs to the reason. The host stores UnresolvedEnvValue(key) as that key's value, so a
+	// rendered pattern that holds the placeholder read the value, through any access form.
+	Unresolved map[string]error
 }
 
 // Apply returns a copy of declared whose Inputs.Sources and Artifacts.Paths are rendered. A
@@ -86,6 +97,9 @@ func (r PatternRenderer) renderPatterns(field string, patterns []string) ([]stri
 					Err()
 			}
 		}
+		if keys := UnresolvedEnvKeys(value); len(keys) > 0 {
+			return nil, r.unresolvedEnvError(field, pattern, keys)
+		}
 		if delims.Contains(value) {
 			return nil, r.patternError(field, pattern, nil).
 				WithExplanationf("The pattern still contains the template opening `%s` after rendering, so it would be matched as literal text.", delims.Left).
@@ -109,74 +123,69 @@ func (r PatternRenderer) patternError(field, pattern string, cause error) *errUt
 	return builder.WithCausef("%s: the rendered pattern still contains template text", where)
 }
 
-var (
-	// Field access: `.env.KEY` and `.Env.KEY`.
-	envFieldRef = regexp.MustCompile(`\.(?:env|Env)\.([A-Za-z_][A-Za-z0-9_]*)`)
-	// Index access: `index .env "KEY"` and `index .Env "KEY"`, with an optional `$` root.
-	envIndexRef = regexp.MustCompile(`index\s+\$?\.(?:env|Env)\s+"([^"\\]+)"`)
-	// Any reference to the env map, keyed or not.
-	envAnyRef = regexp.MustCompile(`\.(?:env|Env)\b`)
-)
-
-// EnvReferences is the set of environment keys a group of templates reads.
-type EnvReferences struct {
-	// Keys lists the keys read through `.env.KEY`, `.Env.KEY`, or `index .env "KEY"`.
-	Keys map[string]bool
-	// Complete is false when a template reads the env map in another form (for example ranging
-	// over it, or indexing it with a computed key), so Keys can miss a key the template reads.
-	Complete bool
+// unresolvedEnvError reports a pattern that read env values the host could not resolve before the
+// step runs.
+func (r PatternRenderer) unresolvedEnvError(field, pattern string, keys []string) error {
+	causes := make([]error, 0, len(keys))
+	for _, key := range keys {
+		if cause := r.Unresolved[key]; cause != nil {
+			causes = append(causes, cause)
+		}
+	}
+	quoted := make([]string, len(keys))
+	for i, key := range keys {
+		quoted[i] = fmt.Sprintf("%q", key)
+	}
+	where := fmt.Sprintf("step %q field %s pattern %q reads env %s", r.StepName, field, pattern, strings.Join(quoted, ", "))
+	builder := errUtils.Build(errUtils.ErrFreshnessEnvResolve)
+	if len(causes) > 0 {
+		builder = builder.WithCausef("%s: %w", where, errors.Join(causes...))
+	} else {
+		builder = builder.WithCausef("%s", where)
+	}
+	return builder.
+		WithContext("step", r.StepName).
+		WithContext("field", field).
+		WithContext("pattern", pattern).
+		WithContext("env", strings.Join(keys, ", ")).
+		WithHintf("The `%s` pattern reads `%s`, which depends on data that is not loaded until the step runs, such as component configuration or a valueCommand result. Build the path from arguments, flags, earlier step results, or env values that use only those.", field, strings.Join(keys, "`, `")).
+		Err()
 }
 
-// Has reports whether key is one of the referenced keys.
-func (r EnvReferences) Has(key string) bool {
-	defer perf.Track(nil, "freshness.EnvReferences.Has")()
+// UnresolvedEnvValue returns the placeholder a host stores as the value of env key when the value
+// cannot be resolved before the step runs (for example it needs component configuration that is
+// loaded later). Later env layers render over it normally: a value that replaces the key drops the
+// placeholder, and a value that reads the key carries it forward. A PatternRenderer fails a
+// rendered pattern that holds a placeholder, naming the key.
+func UnresolvedEnvValue(key string) string {
+	defer perf.Track(nil, "freshness.UnresolvedEnvValue")()
 
-	return r.Keys[key]
+	return unresolvedEnvPrefix + key + unresolvedEnvSuffix
 }
 
-// SortedKeys returns the referenced keys in sorted order.
-func (r EnvReferences) SortedKeys() []string {
-	defer perf.Track(nil, "freshness.EnvReferences.SortedKeys")()
+// UnresolvedEnvKeys returns the sorted, distinct keys of the UnresolvedEnvValue placeholders in
+// text.
+func UnresolvedEnvKeys(text string) []string {
+	defer perf.Track(nil, "freshness.UnresolvedEnvKeys")()
 
-	keys := make([]string, 0, len(r.Keys))
-	for key := range r.Keys {
-		keys = append(keys, key)
+	var keys []string
+	for {
+		start := strings.Index(text, unresolvedEnvPrefix)
+		if start < 0 {
+			break
+		}
+		text = text[start+len(unresolvedEnvPrefix):]
+		end := strings.Index(text, unresolvedEnvSuffix)
+		if end < 0 {
+			break
+		}
+		if key := text[:end]; !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+		text = text[end+len(unresolvedEnvSuffix):]
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// Add records the env references of text into r.
-func (r *EnvReferences) Add(text string) {
-	defer perf.Track(nil, "freshness.EnvReferences.Add")()
-
-	if r.Keys == nil {
-		r.Keys = map[string]bool{}
-	}
-	matched := 0
-	for _, m := range envFieldRef.FindAllStringSubmatch(text, -1) {
-		r.Keys[m[1]] = true
-		matched++
-	}
-	for _, m := range envIndexRef.FindAllStringSubmatch(text, -1) {
-		r.Keys[m[1]] = true
-		matched++
-	}
-	if len(envAnyRef.FindAllStringIndex(text, -1)) > matched {
-		r.Complete = false
-	}
-}
-
-// FindEnvReferences returns the environment keys that texts read. The detection is conservative:
-// a reference it cannot attribute to one key marks the result incomplete.
-func FindEnvReferences(texts ...string) EnvReferences {
-	defer perf.Track(nil, "freshness.FindEnvReferences")()
-
-	refs := EnvReferences{Keys: map[string]bool{}, Complete: true}
-	for _, text := range texts {
-		refs.Add(text)
-	}
-	return refs
 }
 
 // TemplatedPatterns returns the inputs.sources and artifacts.paths patterns of declared that hold

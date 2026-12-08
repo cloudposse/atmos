@@ -285,10 +285,12 @@ func compareLockFileIDs(a, b lockFileID) int {
 }
 
 // lockAlias is a path dropped because it names the same file as a locked path, with the identity
-// it had then. It is checked again before the function runs.
+// both had then and the representative path locked in its place. Both are checked again before
+// the function runs.
 type lockAlias struct {
-	path string
-	id   lockFileID
+	path           string
+	id             lockFileID
+	representative string
 }
 
 // lockPlan is the files fs.lock acquires, in acquisition order, and the aliases dropped for them.
@@ -324,7 +326,8 @@ func planLockFiles(canonical []string) (lockPlan, error) {
 	var plan lockPlan
 	for i, e := range entries {
 		if i > 0 && entries[i-1].id == e.id {
-			plan.aliases = append(plan.aliases, lockAlias(e))
+			// Sorted by identity, then path: the last kept path names this file and is locked for it.
+			plan.aliases = append(plan.aliases, lockAlias{path: e.path, id: e.id, representative: plan.paths[len(plan.paths)-1]})
 			continue
 		}
 		plan.paths = append(plan.paths, e.path)
@@ -357,14 +360,24 @@ func ensureLockFile(path string) error {
 	return nil
 }
 
-// verifyLockAliases checks, after every lock is held, that each dropped alias still names the
-// file it named when it was dropped. An alias replaced in between names a file nobody locked, so
-// running the function would leave it unprotected.
+// verifyLockAliases checks, after every lock is held, that each dropped alias and the
+// representative locked in its place still name the file both named when the alias was dropped.
+// The lock library guarantees that a granted lock holds the file its path names at that moment,
+// so the representative's identity now is the identity of the file actually held. An alias
+// replaced in between names a file nobody locked, and a representative replaced in between means
+// the held file is not the one the alias names; either way running the function would leave the
+// alias's file unprotected.
 func verifyLockAliases(aliases []lockAlias) error {
 	for _, alias := range aliases {
+		held, err := lockFileIdentity(alias.representative)
+		if err != nil || held != alias.id {
+			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired, so the lock no longer covers its alias %s",
+				alias.representative, alias.path)
+		}
 		id, err := lockFileIdentity(alias.path)
 		if err != nil || id != alias.id {
-			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired", alias.path)
+			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired, so it no longer names the file locked through %s",
+				alias.path, alias.representative)
 		}
 	}
 	return nil

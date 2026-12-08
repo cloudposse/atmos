@@ -53,12 +53,6 @@ func TestFreshnessPatternRenderer_RenderErrorIsReported(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)
 }
 
-func TestUntemplatedValues(t *testing.T) {
-	vars := NewVariables()
-	got := vars.UntemplatedValues(map[string]string{"PLAIN": "dir", "TEMPLATED": "{{ .flags.x }}"})
-	assert.Equal(t, map[string]string{"PLAIN": "dir"}, got)
-}
-
 // failingValue is an env value that fails to render where freshness renders, as a value that
 // needs component configuration does before that configuration is loaded.
 const failingValue = "{{ .ComponentConfig.vars.region | noSuchTemplateFunction }}"
@@ -67,9 +61,14 @@ func sourcesOf(patterns ...string) freshness.StepDeclarations {
 	return freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: patterns}}
 }
 
-func TestFreshnessEnv_LiteralPatternsRenderNoEnv(t *testing.T) {
+// renderFreshness builds the freshness env for req and renders its patterns with it.
+func renderFreshness(vars *Variables, req *FreshnessEnvRequest) (freshness.StepDeclarations, error) {
+	return vars.FreshnessEnvRenderer("build", vars.FreshnessEnv(req)).Apply(req.Declared)
+}
+
+func TestFreshnessEnv_LiteralPatternsApplyNoLayer(t *testing.T) {
 	vars := NewVariables()
-	env, err := vars.FreshnessEnv(&FreshnessEnvRequest{
+	result := vars.FreshnessEnv(&FreshnessEnvRequest{
 		Base: map[string]string{"HOME": "/home/user"},
 		Layers: []FreshnessEnvLayer{{
 			Name:       "command env",
@@ -78,14 +77,14 @@ func TestFreshnessEnv_LiteralPatternsRenderNoEnv(t *testing.T) {
 		}},
 		Declared: sourcesOf("src/**"),
 	})
-	require.NoError(t, err, "literal patterns must not render component-dependent env values")
-	assert.Equal(t, map[string]string{"HOME": "/home/user"}, env)
+	assert.Equal(t, map[string]string{"HOME": "/home/user"}, result.Env, "literal patterns render no env value")
+	assert.Empty(t, result.Unresolved)
 }
 
-func TestFreshnessEnv_RendersOnlyReferencedKeys(t *testing.T) {
+func TestFreshnessEnv_FailedValueHoldsPlaceholderAndOthersRender(t *testing.T) {
 	vars := NewVariables()
 	vars.SetTemplateData(map[string]any{"Arguments": map[string]string{"target": "api"}})
-	env, err := vars.FreshnessEnv(&FreshnessEnvRequest{
+	req := &FreshnessEnvRequest{
 		Base: map[string]string{"HOME": "/home/user"},
 		Layers: []FreshnessEnvLayer{{
 			Name:       "command env",
@@ -97,49 +96,113 @@ func TestFreshnessEnv_RendersOnlyReferencedKeys(t *testing.T) {
 			},
 		}},
 		Declared: sourcesOf("{{ .env.BUILD_DIR }}/**"),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "builds/api", env["BUILD_DIR"], "a referenced key renders with the keys its value references")
-	assert.NotContains(t, env, "REGION", "an unreferenced templated key is left unrendered")
+	}
+	result := vars.FreshnessEnv(req)
+	assert.Equal(t, "builds/api", result.Env["BUILD_DIR"])
+	assert.Equal(t, freshness.UnresolvedEnvValue("REGION"), result.Env["REGION"])
+	require.Contains(t, result.Unresolved, "REGION")
+
+	got, err := renderFreshness(vars, req)
+	require.NoError(t, err, "a pattern that never reads the failed value renders")
+	assert.Equal(t, []string{"builds/api/**"}, got.Inputs.Sources)
 }
 
-func TestFreshnessEnv_ReferencedKeyErrorNamesKey(t *testing.T) {
-	vars := NewVariables()
-	_, err := vars.FreshnessEnv(&FreshnessEnvRequest{
-		Layers: []FreshnessEnvLayer{{
-			Name:       `command "deploy" env`,
-			Sequential: true,
-			Values:     []FreshnessEnvValue{{Key: "REGION", Value: failingValue}},
-		}},
-		Declared: sourcesOf(`{{ index .env "REGION" }}/**`),
-	})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
-	assert.Contains(t, err.Error(), `"REGION"`)
+func TestFreshnessEnv_PatternReadingFailedValueFailsNamingKey(t *testing.T) {
+	// Every access form reaches the placeholder, so each fails naming the key.
+	for _, pattern := range []string{
+		"{{ .env.REGION }}/**",
+		"{{ .Env.REGION }}/**",
+		`{{ index .env "REGION" }}/**`,
+		`{{ index . "env" "REGION" }}/**`,
+		"{{ index .env .flags.key }}/**",
+		"{{ range $k, $v := .env }}{{ if eq $k \"REGION\" }}{{ $v }}{{ end }}{{ end }}/**",
+	} {
+		t.Run(pattern, func(t *testing.T) {
+			vars := NewVariables()
+			vars.SetFlag("key", "REGION")
+			_, err := renderFreshness(vars, &FreshnessEnvRequest{
+				Layers: []FreshnessEnvLayer{{
+					Name:       `command "deploy" env`,
+					Sequential: true,
+					Values:     []FreshnessEnvValue{{Key: "REGION", Value: failingValue}},
+				}},
+				Declared: sourcesOf(pattern),
+			})
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+			assert.Contains(t, err.Error(), `"REGION"`)
+		})
+	}
 }
 
-func TestFreshnessEnv_IncompleteReferencesToleratesUnreferencedErrors(t *testing.T) {
+func TestFreshnessEnv_SequentialScope(t *testing.T) {
+	// Process B=old, command env [A="{{ .env.B }}", B="new"]: A reads B before B is set.
 	vars := NewVariables()
-	env, err := vars.FreshnessEnv(&FreshnessEnvRequest{
+	result := vars.FreshnessEnv(&FreshnessEnvRequest{
+		Base: map[string]string{"B": "old"},
 		Layers: []FreshnessEnvLayer{{
 			Name:       "command env",
 			Sequential: true,
 			Values: []FreshnessEnvValue{
-				{Key: "REGION", Value: failingValue},
-				{Key: "TARGET", Value: "{{ print \"api\" }}"},
+				{Key: "A", Value: "{{ .env.B }}"},
+				{Key: "B", Value: "new"},
 			},
 		}},
-		// Ranging over .env cannot be attributed to one key, so every value renders.
-		Declared: sourcesOf("{{ range $k, $v := .env }}{{ end }}{{ .env.TARGET }}/**"),
+		Declared: sourcesOf("{{ .env.A }}"),
 	})
-	require.NoError(t, err, "an error on a key the patterns do not reference must not fail freshness")
-	assert.Equal(t, "api", env["TARGET"])
-	assert.NotContains(t, env, "REGION")
+	assert.Equal(t, "old", result.Env["A"], "a value renders with the values before it only")
+	assert.Equal(t, "new", result.Env["B"])
+}
+
+func TestFreshnessEnv_LiteralStepOverrideReplacesFailedValue(t *testing.T) {
+	vars := NewVariables()
+	got, err := renderFreshness(vars, &FreshnessEnvRequest{
+		Layers: []FreshnessEnvLayer{
+			{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{{Key: "REGION", Value: failingValue}}},
+			{Name: "step env", Values: []FreshnessEnvValue{{Key: "REGION", Value: "us-east-1"}}},
+		},
+		Declared: sourcesOf("{{ .env.REGION }}/**"),
+	})
+	require.NoError(t, err, "a step value that replaces the failed command value resolves it")
+	assert.Equal(t, []string{"us-east-1/**"}, got.Inputs.Sources)
+}
+
+func TestFreshnessEnv_StepValueReadingFailedValueFails(t *testing.T) {
+	vars := NewVariables()
+	_, err := renderFreshness(vars, &FreshnessEnvRequest{
+		Layers: []FreshnessEnvLayer{
+			{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{{Key: "REGION", Value: failingValue}}},
+			{Name: "step env", Values: []FreshnessEnvValue{{Key: "REGION", Value: "{{ .env.REGION }}/suffix"}}},
+		},
+		Declared: sourcesOf("{{ .env.REGION }}/**"),
+	})
+	require.Error(t, err, "a step value that reads the failed command value carries it forward")
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.Contains(t, err.Error(), `"REGION"`)
+}
+
+func TestFreshnessEnv_DeferredValueIsUnresolved(t *testing.T) {
+	vars := NewVariables()
+	req := &FreshnessEnvRequest{
+		Base: map[string]string{"TOKEN": "process"},
+		Layers: []FreshnessEnvLayer{{
+			Name:       "command env",
+			Sequential: true,
+			Values:     []FreshnessEnvValue{{Key: "TOKEN", Value: "", Deferred: true}},
+		}},
+		Declared: sourcesOf("{{ .env.TOKEN }}/**"),
+	}
+	result := vars.FreshnessEnv(req)
+	assert.Equal(t, freshness.UnresolvedEnvValue("TOKEN"), result.Env["TOKEN"], "the process value never stands in for a valueCommand result")
+
+	_, err := renderFreshness(vars, req)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvDeferred)
 }
 
 func TestFreshnessEnv_LayerPrecedenceAndScope(t *testing.T) {
 	vars := NewVariables()
-	env, err := vars.FreshnessEnv(&FreshnessEnvRequest{
+	result := vars.FreshnessEnv(&FreshnessEnvRequest{
 		Base: map[string]string{"BUILD_DIR": "process", "ROOT": "process-root"},
 		Layers: []FreshnessEnvLayer{
 			{
@@ -148,7 +211,6 @@ func TestFreshnessEnv_LayerPrecedenceAndScope(t *testing.T) {
 				Values: []FreshnessEnvValue{
 					{Key: "ROOT", Value: "cmd-root"},
 					{Key: "BUILD_DIR", Value: "command"},
-					{Key: "SKIPPED", Value: "from-command", Deferred: true},
 				},
 			},
 			{
@@ -159,17 +221,15 @@ func TestFreshnessEnv_LayerPrecedenceAndScope(t *testing.T) {
 				},
 			},
 		},
-		Declared: sourcesOf("{{ .env.BUILD_DIR }}/{{ .env.RAW }}/{{ .env.SKIPPED }}"),
+		Declared: sourcesOf("{{ .env.BUILD_DIR }}/{{ .env.RAW }}"),
 	})
-	require.NoError(t, err)
-	assert.Equal(t, "cmd-root/step", env["BUILD_DIR"], "step env wins and renders with the command env")
-	assert.Equal(t, "{{ .env.ROOT }}", env["RAW"], "a literal value is kept as written")
-	assert.NotContains(t, env, "SKIPPED", "a deferred value is left out")
+	assert.Equal(t, "cmd-root/step", result.Env["BUILD_DIR"], "step env wins and renders with the command env")
+	assert.Equal(t, "{{ .env.ROOT }}", result.Env["RAW"], "a literal value is kept as written")
 }
 
 func TestFreshnessEnv_NonSequentialLayerSeesEarlierLayersOnly(t *testing.T) {
 	vars := NewVariables()
-	env, err := vars.FreshnessEnv(&FreshnessEnvRequest{
+	result := vars.FreshnessEnv(&FreshnessEnvRequest{
 		Base: map[string]string{"A": "base"},
 		Layers: []FreshnessEnvLayer{{
 			Name: "step env",
@@ -180,6 +240,5 @@ func TestFreshnessEnv_NonSequentialLayerSeesEarlierLayersOnly(t *testing.T) {
 		}},
 		Declared: sourcesOf("{{ .env.B }}"),
 	})
-	require.NoError(t, err)
-	assert.Equal(t, "base", env["B"], "a step env value renders with the layers before it, as execution does")
+	assert.Equal(t, "base", result.Env["B"], "a step env value renders with the layers before it, as execution does")
 }

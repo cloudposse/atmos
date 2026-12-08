@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -90,18 +91,32 @@ func decodeExpectPatterns(node *yaml.Node, out *[]string) error {
 // rejected before its value is decoded, naming the key under field. A mapping that merges itself,
 // directly or through other mappings, is rejected instead of recursing without end.
 func flattenYAMLMapping(node *yaml.Node, field string) ([]*yaml.Node, error) {
-	return flattenYAMLMappingOnPath(node, field, map[*yaml.Node]bool{})
+	f := yamlMappingFlattener{field: field, path: map[*yaml.Node]bool{}, done: map[*yaml.Node][]*yaml.Node{}}
+	return f.flatten(node)
 }
 
-// flattenYAMLMappingOnPath flattens node while path holds the mappings whose merges are being
-// resolved above it. Each mapping leaves path when its recursion returns, so the same mapping
-// merged twice without a cycle, such as `<<: [*a, *a]`, stays valid.
-func flattenYAMLMappingOnPath(node *yaml.Node, field string, path map[*yaml.Node]bool) ([]*yaml.Node, error) {
-	if path[node] {
-		return nil, fmt.Errorf("%w: the merge key `<<` in `%s` merges itself; remove the cyclic merge", ErrWorkflowControlStepInvalid, field)
+// yamlMappingFlattener resolves the merges of one decode. The path field holds the mappings whose
+// merges are being resolved, to detect cycles; the done field memoizes the pairs of every mapping already
+// flattened, so a mapping merged many times, such as each level of a chain merging the previous
+// one twice, is flattened once instead of once per path that reaches it.
+type yamlMappingFlattener struct {
+	field string
+	path  map[*yaml.Node]bool
+	done  map[*yaml.Node][]*yaml.Node
+}
+
+// flatten flattens node. Each mapping leaves path when its recursion returns, so the same mapping
+// merged twice without a cycle, such as `<<: [*a, *a]`, stays valid. A completed mapping cannot
+// be on the active path, so its memoized pairs never hide a cycle.
+func (f *yamlMappingFlattener) flatten(node *yaml.Node) ([]*yaml.Node, error) {
+	if pairs, ok := f.done[node]; ok {
+		return pairs, nil
 	}
-	path[node] = true
-	defer delete(path, node)
+	if f.path[node] {
+		return nil, fmt.Errorf("%w: the merge key `<<` in `%s` merges itself; remove the cyclic merge", ErrWorkflowControlStepInvalid, f.field)
+	}
+	f.path[node] = true
+	defer delete(f.path, node)
 	seen := map[string]bool{}
 	var pairs, merges []*yaml.Node
 	for i := 0; i+1 < len(node.Content); i += 2 {
@@ -111,29 +126,32 @@ func flattenYAMLMappingOnPath(node *yaml.Node, field string, path map[*yaml.Node
 			continue
 		}
 		if seen[key.Value] {
-			return nil, fmt.Errorf("%w: `%s.%s` is defined more than once; list alternative patterns in one field", ErrWorkflowControlStepInvalid, field, key.Value)
+			return nil, fmt.Errorf("%w: `%s.%s` is defined more than once; list alternative patterns in one field", ErrWorkflowControlStepInvalid, f.field, key.Value)
 		}
 		seen[key.Value] = true
 		pairs = append(pairs, key, value)
 	}
 	for _, merge := range merges {
 		var err error
-		if pairs, err = appendMergedPairs(pairs, seen, merge, field, path); err != nil {
+		if pairs, err = f.appendMergedPairs(pairs, seen, merge); err != nil {
 			return nil, err
 		}
 	}
+	// Clip the memoized slice so a caller appending to it never writes into shared storage.
+	pairs = slices.Clip(pairs)
+	f.done[node] = pairs
 	return pairs, nil
 }
 
 // appendMergedPairs appends the pairs of the mappings a merge key names, skipping keys already
 // in seen, so earlier keys keep precedence.
-func appendMergedPairs(pairs []*yaml.Node, seen map[string]bool, merge *yaml.Node, field string, path map[*yaml.Node]bool) ([]*yaml.Node, error) {
-	sources, err := yamlMergeSources(merge, field)
+func (f *yamlMappingFlattener) appendMergedPairs(pairs []*yaml.Node, seen map[string]bool, merge *yaml.Node) ([]*yaml.Node, error) {
+	sources, err := yamlMergeSources(merge, f.field)
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		merged, err := flattenYAMLMappingOnPath(source, field, path)
+		merged, err := f.flatten(source)
 		if err != nil {
 			return nil, err
 		}

@@ -19,8 +19,9 @@ const expectPatternHint = "Each expect field is a pattern or a list of patterns.
 // processExpectFields lists the expect keys that a command's output can satisfy.
 var processExpectFields = []string{"stdout", "stderr", "output"}
 
-// httpExpectFields are the expect keys that only an HTTP response can satisfy. They pass the key
-// check so the matcher reports them as unsupported for a command, instead of as unknown.
+// httpExpectFields are the expect keys that only an HTTP response can satisfy. They are reported
+// as unsupported for a command, instead of as unknown, whatever their value: None or an empty list
+// would otherwise decode to no criteria and run the command with no expectation at all.
 var httpExpectFields = []string{"status", "response"}
 
 // processExpect parses exec.run's expect dictionary into schema.Expect, strictly, and compiles it.
@@ -62,24 +63,25 @@ func processExpect(thread *starlark.Thread, value starlark.Value, stdoutToFile b
 // wrapSinglePatterns returns a copy of expect where a single pattern string for stdout, stderr,
 // or output becomes a one-element list, matching the step `expect:` shorthand. Each key and
 // pattern entry is checked here, before JSON encoding: an unknown key is rejected with the valid
-// fields rather than relying on the decoder's strictness, and the YAML decode would drop a None
+// fields rather than relying on the decoder's strictness, an HTTP-only key is rejected as
+// unsupported whatever its value, and the YAML decode would drop a None
 // entry (silently removing the check) and coerce a number to a pattern string.
 func wrapSinglePatterns(dict *starlark.Dict) (*starlark.Dict, error) {
 	normalized := starlark.NewDict(dict.Len())
 	for _, item := range dict.Items() {
 		key, value := item[0], item[1]
 		name, isString := key.(starlark.String)
-		if !isString || (!isProcessExpectField(string(name)) && !slices.Contains(httpExpectFields, string(name))) {
+		if isString && slices.Contains(httpExpectFields, string(name)) {
+			return nil, unsupportedExpectField(string(name))
+		}
+		if !isString || !isProcessExpectField(string(name)) {
 			return nil, unknownExpectField(key)
 		}
-		if isProcessExpectField(string(name)) {
-			patterns, err := expectPatterns(string(name), value)
-			if err != nil {
-				return nil, err
-			}
-			value = patterns
+		patterns, err := expectPatterns(string(name), value)
+		if err != nil {
+			return nil, err
 		}
-		if err := normalized.SetKey(key, value); err != nil {
+		if err := normalized.SetKey(key, patterns); err != nil {
 			return nil, err
 		}
 	}
@@ -122,6 +124,13 @@ func expectDecodeError(err error) error {
 		}
 	}
 	return withHint(failWith(errUtils.ErrStarlarkInvalidArgument, err, "invalid expect: %s", err), expectPatternHint)
+}
+
+// unsupportedExpectField rejects an HTTP-only expect key, which a command cannot satisfy.
+func unsupportedExpectField(field string) error {
+	return withHint(failWith(errUtils.ErrStarlarkInvalidArgument, errUtils.ErrExpectFieldUnsupported,
+		"invalid expect: expect.%s applies to HTTP responses; commands support expect.stdout, expect.stderr, and expect.output", field),
+		"Use expect.output to match what the command prints.")
 }
 
 // unknownExpectField names an expect key exec.run does not accept and lists the valid ones.

@@ -123,6 +123,12 @@ func TestExecExpectArgumentValidation(t *testing.T) {
 		{"unknown field", `{"stdot": ["ready"]}`, `unknown expect field "stdot"`, nil},
 		{"number instead of pattern", `{"output": 5}`, "invalid expect", nil},
 		{"http field", `{"status": [200]}`, "invalid expect", errUtils.ErrExpectFieldUnsupported},
+		// An HTTP key is rejected whatever its value: None or an empty list would otherwise decode to
+		// no criteria and run the command with no expectation at all.
+		{"http status None", `{"status": None}`, "expect.status", errUtils.ErrExpectFieldUnsupported},
+		{"http status empty list", `{"status": []}`, "expect.status", errUtils.ErrExpectFieldUnsupported},
+		{"http response None", `{"response": None}`, "expect.response", errUtils.ErrExpectFieldUnsupported},
+		{"http response empty list", `{"output": [], "response": []}`, "expect.response", errUtils.ErrExpectFieldUnsupported},
 		{"invalid pattern", `{"output": ["("]}`, "invalid expect", errUtils.ErrExpectInvalidPattern},
 		{"None pattern entry", `{"output": [None]}`, "expect.output[0] must be a string, got NoneType", nil},
 		{"numeric pattern entry", `{"stdout": ["ok", 5]}`, "expect.stdout[1] must be a string, got int", nil},
