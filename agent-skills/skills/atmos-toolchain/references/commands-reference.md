@@ -36,14 +36,56 @@ atmos toolchain install jq                     # Bootstrap a repo-wide default t
 
 ## atmos toolchain packages
 
-Inspect a mixed manifest or install only its system requirements.
+Inspect the system requirements in a mixed manifest. Preview the manager and package names before applying the install. The parent `atmos toolchain install` also processes native binaries.
 
 ```shell
 atmos toolchain packages status
 atmos toolchain packages install --dry-run
-atmos toolchain packages install --max-concurrency 2
+atmos toolchain packages install --max-concurrency 2 --viewport
 atmos toolchain info system:jq --output json
 ```
+
+On an interactive terminal, `--viewport` shows a few lines of live manager output. The default display
+keeps successful installs quiet and shows captured diagnostics on failure. Atmos groups compatible
+requests for the same manager into one transaction.
+
+For example, a project that needs OpenSSL development files can declare `headers present` in
+`.tool-versions` and map that name in `atmos.yaml`. A header-only package can satisfy the
+requirement without providing a command for `which` or `exec`.
+
+```yaml
+base_path: .
+toolchain:
+  aliases:
+    headers: project/openssl-headers
+  registries:
+    - name: project
+      type: atmos
+      priority: 150
+      tools:
+        project/openssl-headers:
+          type: system
+          managers:
+            brew: openssl@3
+            apt: libssl-dev
+            apk: openssl-dev
+```
+
+For a CLI recipe, `managers.atmos: jqlang/jq` permits native fallback for jq. A distro pin such as
+`1.7.1-r0` requires the matching Alpine revision. Homebrew can use an installed matching formula or
+the version its formula offers. For Nix, use a flake reference with a nixpkgs commit and attribute
+in `managers.nix` to pin the package source.
+
+---
+
+## atmos toolchain lock
+
+With frozen mode off, run `atmos toolchain lock` to record native artifacts. A manifest-wide lock
+warns and skips a system requirement that has no lockable native fallback. Naming such a requirement
+explicitly (for example, `atmos toolchain lock headers` with the recipe above) returns an error.
+Enforce the lock with `toolchain.frozen_lock_file: true` or `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true`.
+
+---
 
 ## atmos toolchain update
 
@@ -93,7 +135,7 @@ Add a tool to the .tool-versions file.
 atmos toolchain add <tool[@version]>...
 ```
 
-If no version is specified, the latest available version is used.
+Omitting the version requests `latest` for a native tool and `present` for a system package.
 
 ### Examples
 
@@ -127,7 +169,7 @@ atmos toolchain set <tool> <version>
 
 ## atmos toolchain get
 
-Get the version of a tool from the .tool-versions file.
+Get the declared version. For a system package, `atmos toolchain get system:jq --all` lists the installed version first, followed by distinct available candidates.
 
 ```shell
 atmos toolchain get [tool]
@@ -346,6 +388,7 @@ registries:
 |------|-------------|
 | `github_release` | Download from GitHub release assets |
 | `http` | Download from arbitrary HTTP URL |
+| `system` | Resolve a package through the recipe’s `managers` map |
 
 ### Supported Archive Formats
 

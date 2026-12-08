@@ -1,6 +1,6 @@
 ---
 name: atmos-toolchain
-description: "Toolchain management: declarative dependencies, automatic installs, install/exec/search/env commands, Aqua registry integration, version pinning, package verification"
+description: "Use Atmos to declare tool dependencies, resolve Aqua and mise registry names, install native binaries or system packages, and verify version pins and frozen installs."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -13,16 +13,15 @@ references:
 
 ## Purpose
 
-The Atmos toolchain manages CLI tool installation and versioning natively, using the Aqua package registry
-ecosystem. It replaces external version managers (asdf, mise, aqua CLI) with a built-in system that
-integrates directly with atmos.yaml configuration.
+Atmos can install a versioned binary itself or satisfy a requirement through a system package manager.
+A registry tells Atmos what a tool name means. A package manager supplies the package on the machine.
 
 ## Default Rule
 
 Declare tool requirements where they are used, then run the owning Atmos command. Do not add
 `atmos toolchain install` before component, workflow, custom-command, or hook execution when the
-tool can be declared with `dependencies.tools`. Atmos installs missing declared tools and injects
-them into `PATH` for that execution context.
+tool can be declared with `dependencies.tools`. Atmos exposes the selected executables on `PATH` for that execution. Its install policy controls
+automatic native downloads. Changing the host package database requires an explicit install.
 
 Use explicit `atmos toolchain install` only for shell bootstrap, cache warming, ad-hoc
 troubleshooting, or job-level tools that are not owned by a component, workflow, custom command, or hook.
@@ -80,17 +79,40 @@ OpenTofu, scanner, or generator version.
 
 ### System packages
 
-Use `system:jq 1.7.1` in the project manifest for a host package with an
-eligible Atmos binary fallback. An inline system recipe can map one alias to
-different distro packages (for example, apt `libssl-dev` and apk `openssl-dev`).
-Use `present` for headers or any installed version. System requirements accept
-one pin. Replace it with `atmos toolchain add --default system:jq@1.8.0`.
+Choose the declaration in `.tool-versions` according to what the project needs.
 
-Inspect the plan with `atmos toolchain packages status` or
-`atmos toolchain packages install --dry-run`. Changing the host package database
-requires explicit installation. For a component-specific requirement use the
-same selector or recipe alias under `dependencies.tools`. Use
-`atmos toolchain info system:jq --output json` to inspect the provider.
+| Declaration | What satisfies it |
+|-------------|-------------------|
+| `jq 1.7.1` | An Atmos-managed jq binary at 1.7.1, using the configured name mapping. |
+| `system:jq present` | Any jq version recorded by an eligible package manager. Native fallback needs one locked or declared jq version. |
+| `system:jq 1.7.1` | A provider that supplies jq 1.7.1. For example, Alpine's `1.7.1-r0` satisfies this upstream pin. |
+
+When migrating from mise, `jq system` means “run the jq already on my shell's PATH.” Atmos reads the
+second word as a version. Use `system:jq present` if the project wants Atmos to check the package
+manager and install jq on explicit request. For an existing executable that only needs a PATH check,
+use a `require` step in the workflow.
+
+System requirements take one pin. Replace it with `atmos toolchain add --default system:jq@1.8.0`.
+For pinned host tools, use the same name in the manifest and in `which` or `exec`. In the current
+implementation, declaring `system:yq` and running its alias can bypass the declared version.
+
+By default, `toolchain.prefer` is `[host, atmos]`. Set it to `[nix, host, atmos]` to consider an
+available Nix executable first. `host` selects the platform's manager (brew on macOS, apt on Debian
+or Ubuntu, apk on Alpine, Nix on NixOS). Atmos looks for an already satisfied requirement before
+planning an installation. An inline `type: system` recipe can restrict providers or map different
+package names. See the [package commands and recipe example](references/commands-reference.md#atmos-toolchain-packages).
+
+Put a component-specific package requirement under `dependencies.tools` using its selector or recipe
+alias. Dependencies can reuse an installed package or an allowed native fallback. Run
+`atmos toolchain packages install` explicitly when the host needs a package.
+
+### Frozen installs
+
+Run `atmos toolchain lock` with frozen mode off to record native artifacts in `toolchain.lock.yaml`.
+Use `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true atmos toolchain install` to enforce that lock. A host
+package version alone supplies no artifact checksum. Frozen mode skips brew, apt, apk and Nix even
+when they report the requested version as installed. A system requirement can still succeed through
+an allowed Atmos fallback with a matching artifact lock for the current OS and architecture.
 
 ### Where to Declare a Tool
 
@@ -119,41 +141,26 @@ when tools must be stored in a project-local, shared, or cached directory.
 
 ### Registries
 
-Atmos supports three registry types for discovering and downloading tools:
+Use `toolchain.registries` for name lookup and `toolchain.prefer` for package installation order.
 
-**Aqua Registry** -- The primary source, providing 1,000+ tools:
+| Registry type | Use it for |
+|---------------|------------|
+| `aqua` | Binary recipes from the public Aqua registry or a local or remote Aqua registry file. |
+| `mise` | Tool names from a mise catalog. Atmos selects a compatible `aqua:` backend and installs the binary itself. |
+| `atmos` | Inline recipes, including native downloads and `type: system` manager mappings. |
+
+Configured registries are searched by descending priority. With the default catalogs, existing
+unqualified Aqua names keep their meaning. Use `mise:jq` for the first matching mise catalog, or
+`mise:mise-public/jq` to select the bundled catalog explicitly.
+
+To reuse a mise project's existing `jq 1.7.1` line, keep it in `.tool-versions` and configure the
+lookup in `atmos.yaml`. This works without installing the mise CLI.
+
 ```yaml
-registries:
-  - name: aqua
-    type: aqua
-    source: https://github.com/aquaproj/aqua-registry/tree/main/pkgs
-    priority: 10
+toolchain:
+  aliases:
+    jq: mise:mise-public/jq
 ```
-
-**Inline (Atmos) Registry** -- Define tools directly in atmos.yaml:
-```yaml
-registries:
-  - name: custom
-    type: atmos
-    priority: 150
-    tools:
-      owner/repo:
-        type: github_release
-        url: "asset_{{.Version}}_{{.OS}}_{{.Arch}}"
-        format: tar.gz
-```
-
-**File-Based Registry** -- Local or remote Aqua-format files:
-```yaml
-registries:
-  - name: corporate
-    type: aqua
-    source: file://./custom-registry.yaml
-    priority: 100
-```
-
-**Priority System:** Higher numbers are checked first. First match wins.
-Typical ordering: inline (150) > corporate (100) > public aqua (10).
 
 ### Aliases
 
@@ -218,7 +225,7 @@ toolchain:
 
 ## Key Commands
 
-See `references/commands-reference.md` for the full command/flag reference. Common commands:
+See the [command reference](references/commands-reference.md) for flags and examples. Common commands:
 
 ```bash
 atmos toolchain install [tool@version]      # Bootstrap/cache warm, or ad-hoc install
@@ -231,9 +238,6 @@ atmos toolchain env/path                    # Shell PATH integration
 atmos toolchain registry list/search        # Registry inspection
 atmos toolchain du / clean                  # Disk usage / cleanup
 ```
-
-Prefer `dependencies.tools` for normal Atmos execution. Component, workflow, custom-command, and hook
-runs install missing declared tools automatically.
 
 **Anti-pattern: never run `atmos toolchain exec -- atmos ...`.** Every `atmos` command is already
 toolchain-aware — it resolves and injects declared tool paths for its own execution automatically (see
