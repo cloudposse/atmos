@@ -48,7 +48,7 @@ func (*StackBlockSpec) Parse(p *TerramateParser, block *ast.Block) error {
 	}
 
 	stackdir := filepath.Dir(block.Range.HostPath())
-	evalctx := eval.NewContext(stdlib.Functions(stackdir, p.ParsedConfig.Experiments()))
+	evalctx := eval.NewContext(stdlib.Functions(stackdir, p.experiments))
 
 	stack := &Stack{}
 	var bundleStack *BundleStack

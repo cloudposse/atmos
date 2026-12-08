@@ -3,6 +3,7 @@ package tmloader
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -52,5 +53,43 @@ func TestDuplicateIDsAcrossDirectories(t *testing.T) {
 	_, err := LoadStacks(t.Context(), root)
 	if err == nil || !strings.Contains(err.Error(), "same ID") {
 		t.Fatalf("wanted duplicate ID error, got %v", err)
+	}
+}
+
+func TestRootExperimentsAndGroupedStackExpression(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"root.tm": `terramate {
+  config {
+    experiments = ["outputs-sharing", "toml-functions"]
+  }
+}
+sharing_backend "local" {
+  type = terraform
+  command = ["terraform"]
+  filename = tm_tomldecode("name = 'outputs.json'").name
+}`,
+		"child/stack.tm": `stack {
+  name = tm_tomldecode("name = 'network'").name
+  tags = tm_ternary(true, { for v in ["a", "b"] : "group" => v... }, {})["group"]
+}`,
+	})
+	stacks, err := LoadStacks(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stacks) != 1 || stacks[0].Name != "network" || !slices.Equal(stacks[0].Tags, []string{"a", "b"}) {
+		t.Fatalf("unexpected inventory: %+v", stacks)
+	}
+}
+
+func TestSiblingImportWithSharedDirectoryPrefix(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"prod/common.hcl":  "globals { region = \"west\" }",
+		"prod-app/main.tm": "import { source = \"../prod/common.hcl\" }",
+	})
+	if _, err := LoadStacks(t.Context(), root); err != nil {
+		t.Fatal(err)
 	}
 }

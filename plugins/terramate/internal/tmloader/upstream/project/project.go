@@ -122,24 +122,11 @@ func PrjAbsPath(root, abspath string) Path {
 	if !filepath.IsAbs(abspath) {
 		panic(fmt.Errorf("path %q is not absolute", abspath))
 	}
-	if root == abspath {
-		return NewPath("/")
+	rel, err := filepath.Rel(root, abspath)
+	if err != nil || !filepath.IsLocal(rel) {
+		panic(fmt.Errorf("path %q is outside root %q", abspath, root))
 	}
-	if !strings.HasSuffix(root, string(filepath.Separator)) { // accounts for root=/
-		root = root + string(filepath.Separator)
-	}
-	if !strings.HasPrefix(abspath, root) {
-		panic(fmt.Errorf(`abspath %q does not start with root %q`, abspath, root))
-	}
-	d := filepath.ToSlash(strings.TrimPrefix(abspath, root))
-	if d == "" {
-		d = "/"
-	}
-	if d[0] != '/' {
-		// handle root=/ abspath=/file
-		d = "/" + d
-	}
-	return NewPath(d)
+	return NewPath("/" + filepath.ToSlash(rel))
 }
 
 // AbsPath takes the root project dir and a project's absolute path prjAbsPath

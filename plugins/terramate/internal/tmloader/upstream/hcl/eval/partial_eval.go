@@ -334,6 +334,7 @@ func (c *Context) evalForLoop(old *hclsyntax.ForExpr) (hhcl.Expression, bool, er
 
 func (c *Context) evalForObjectLoop(old *hclsyntax.ForExpr) (hhcl.Expression, bool, error) {
 	res := make(map[string]cty.Value)
+	groups := make(map[string][]cty.Value)
 	newcoll, err := c.Eval(old.CollExpr)
 	if err != nil {
 		return nil, false, err
@@ -406,7 +407,15 @@ func (c *Context) evalForObjectLoop(old *hclsyntax.ForExpr) (hhcl.Expression, bo
 		if err != nil {
 			return nil, false, err
 		}
-		res[resKeyVal.AsString()] = resVal
+		key := resKeyVal.AsString()
+		if old.Group {
+			groups[key] = append(groups[key], resVal)
+		} else {
+			res[key] = resVal
+		}
+	}
+	for key, values := range groups {
+		res[key] = cty.TupleVal(values)
 	}
 	return &hclsyntax.LiteralValueExpr{
 		Val:      cty.ObjectVal(res),

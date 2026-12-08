@@ -469,6 +469,9 @@ type TerramateParser struct {
 	// parsedFiles stores a map of all parsed files
 	parsedFiles map[string]parsedFile
 
+	// Parent exists only for the duration of a recursive import.
+	importParent *TerramateParser
+
 	ParsedConfig Config
 
 	state parserState
@@ -550,17 +553,23 @@ const (
 	external
 )
 
+// withinDir includes the directory itself and its descendants.
+func withinDir(dir, name string) bool {
+	rel, err := filepath.Rel(dir, name)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 // NewTerramateParser creates a Terramate parser for the directory dir inside the root directory.
 // The parser creates sub-parsers for parsing imports but keeps a list of all
 // parsed files of all sub-parsers for detecting cycles and import duplications.
 // The subparsers inherits this parser options.
 func NewTerramateParser(rootdir string, dir string, opts ...Option) (*TerramateParser, error) {
+	if !withinDir(rootdir, dir) {
+		return nil, errors.E("directory %q is not inside root %q", dir, rootdir)
+	}
 	st, err := os.Stat(dir)
 	if err != nil {
 		return nil, errors.E(err, "failed to stat directory %q", dir)
-	}
-	if !strings.HasPrefix(dir, rootdir) {
-		return nil, errors.E("directory %q is not inside root %q", dir, rootdir)
 	}
 
 	if !st.IsDir() {
@@ -672,7 +681,7 @@ func (p *TerramateParser) AddDir(dir string) error {
 
 // AddFile adds a file path to be parsed.
 func (p *TerramateParser) AddFile(path string) error {
-	if !strings.HasPrefix(path, p.dir) {
+	if !withinDir(p.dir, path) {
 		return errors.E("parser only allow files from directory %q", p.dir)
 	}
 	data, err := os.ReadFile(path)
@@ -684,9 +693,10 @@ func (p *TerramateParser) AddFile(path string) error {
 
 // AddFileContent adds a file to the set of files to be parsed.
 func (p *TerramateParser) AddFileContent(name string, data []byte) error {
-	if !strings.HasPrefix(name, p.dir) {
+	if !withinDir(p.dir, name) {
 		return errors.E("parser only allow files from directory %q", p.dir)
 	}
+	name = filepath.Clean(name)
 	if _, ok := p.files[name]; ok {
 		return errors.E(os.ErrExist, "adding file %q to the parser", name)
 	}
@@ -873,12 +883,15 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 		srcDir = filepath.Join(p.dir, srcDir)
 	}
 
+	if !withinDir(p.rootdir, srcDir) {
+		return errors.E(ErrImport, srcAttr.Expr.Range(), "import directory %q is outside project root %q", srcDir, p.rootdir)
+	}
 	if srcDir == p.dir {
 		return errors.E(ErrImport, srcAttr.Expr.Range(),
 			"importing files in the same directory is not permitted")
 	}
 
-	if strings.HasPrefix(p.dir, srcDir) {
+	if withinDir(srcDir, p.dir) {
 		return errors.E(ErrImport, srcAttr.Expr.Range(),
 			"importing files in the same tree is not permitted")
 	}
@@ -894,7 +907,7 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 			"import path %q returned no matches", srcVal.AsString())
 	}
 	for _, file := range matches {
-		if _, ok := p.parsedFiles[file]; ok {
+		if p.alreadyParsed(file) {
 			return errors.E(ErrImport, srcAttr.Expr.Range(),
 				"file %q already parsed", file)
 		}
@@ -930,7 +943,7 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 			return errors.E(ErrImport, srcAttr.Expr.Range(),
 				err)
 		}
-		importParser.addParsedFile(p.dir, external, p.internalParsedFiles()...)
+		importParser.importParent = p
 		err = importParser.ParseHCL()
 		if err != nil {
 			return err
@@ -954,6 +967,20 @@ func (p *TerramateParser) handleImport(importBlock *ast.Block) error {
 		p.addParsedFile(p.dir, external, file)
 	}
 	return nil
+}
+
+// Siblings may independently import a shared file. Only check local duplicates
+// and the source files of parsers still on the active import path.
+func (p *TerramateParser) alreadyParsed(file string) bool {
+	if _, ok := p.parsedFiles[file]; ok {
+		return true
+	}
+	for parent := p.importParent; parent != nil; parent = parent.importParent {
+		if _, ok := parent.files[file]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *TerramateParser) sortedFilenames() []string {
@@ -1279,6 +1306,10 @@ func assignSet(attr *hcl.Attribute, target *[]string, val cty.Value) error {
 		index++
 		_, elem := iterator.Element()
 
+		if elem.IsNull() || !elem.IsKnown() {
+			errs.Append(errors.E(ErrTerramateSchema, attr.Expr.Range(), "element %d of field %q must be a known, non-null string", index, attr.Name))
+			continue
+		}
 		if elem.Type() != cty.String {
 			errs.Append(errors.E(ErrTerramateSchema, attr.Expr.Range(),
 				"field %q must be a set(string) but element %d has type %q",
@@ -1328,6 +1359,10 @@ func ValueAsStringList(val cty.Value) ([]string, error) {
 		index++
 		_, elem := iterator.Element()
 
+		if elem.IsNull() || !elem.IsKnown() {
+			errs.Append(errors.E("val[%d] must be a known, non-null string", index))
+			continue
+		}
 		if elem.Type() != cty.String {
 			errs.Append(errors.E("value must be a set(string) but val[%d] = %q",
 				index, elem.Type().FriendlyName()))
@@ -1523,6 +1558,7 @@ func (p *TerramateParser) parseRootConfig(cfg *RootConfig, block *ast.MergedBloc
 				continue
 			}
 			p.experiments = cfg.Experiments
+			p.evalctx = eval.NewContext(stdlib.Functions(p.dir, p.experiments))
 		case "disable_safeguards":
 			val, diags := attr.Expr.Value(nil)
 			if diags.HasErrors() {
@@ -2315,7 +2351,7 @@ func (p *TerramateParser) evalStringList(expr hcl.Expression, name string) ([]st
 	if !list.Type().IsListType() && !list.Type().IsTupleType() {
 		return nil, errors.E(`%q must be a list(string) but %q given`, name, list.Type().FriendlyName())
 	}
-	if list.LengthInt() == 0 {
+	if list.IsNull() || !list.IsKnown() || list.LengthInt() == 0 {
 		return nil, errors.E(`%q must be a non-empty list of strings`, name)
 	}
 	var command []string
@@ -2323,6 +2359,9 @@ func (p *TerramateParser) evalStringList(expr hcl.Expression, name string) ([]st
 	index := 0
 	for it.Next() {
 		_, val := it.Element()
+		if val.IsNull() || !val.IsKnown() {
+			return nil, errors.E(`element %d of attribute %s must be a known, non-null string`, index, name)
+		}
 		if !val.Type().Equals(cty.String) {
 			return nil, errors.E(`element %d of attribute %s is not a string but %s`, index, name, val.Type().FriendlyName())
 		}
