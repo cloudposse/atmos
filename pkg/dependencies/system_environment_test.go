@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/stretchr/testify/require"
 )
@@ -90,11 +91,11 @@ func TestSystemDefaultAndConstraints(t *testing.T) {
 	env, err := ForInstalledProjectTools(cfg)
 	require.NoError(t, err)
 	require.Equal(t, selected, env.Resolve("jq"))
-	for _, deps := range []map[string]string{{"system:jq": "9"}, {"headers": "2"}} {
+	for name, version := range map[string]string{"system:jq": "9", "headers": "2"} {
 		for _, policy := range schema.ToolchainInstallValues {
 			cfg.Toolchain.Install = policy
-			_, err := ForExplicitDependencies(cfg, deps)
-			require.ErrorContains(t, err, "packages install")
+			_, err := ForExplicitDependencies(cfg, map[string]string{name: version})
+			require.ErrorContains(t, err, "atmos toolchain get "+name+" --all")
 		}
 	}
 	cfg.Toolchain.FrozenLockFile = true
@@ -363,5 +364,81 @@ func TestPathVersionWithShadowingNativeBundle(t *testing.T) {
 		require.Equal(t, "external probe\nmanaged bundle\n", string(out))
 		require.Equal(t, filepath.Join(root, "probe"), env.Resolve("probe"))
 		require.Len(t, env.ToolchainDirs(), 2)
+	}
+}
+
+func TestExplicitNativePrimaryWinsOverBundledCommand(t *testing.T) {
+	cfg, root := defaultsFixture(t, "acme/node 2.0.0\n")
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	node := installedDefaultBinary(t, cfg, "acme", "node", "2.0.0")
+	npm := installedDefaultBinary(t, cfg, "standalone", "npm", "1.0.0")
+	bundled := "npm"
+	if runtime.GOOS == "windows" {
+		bundled = "npm.cmd"
+		t.Setenv("PATHEXT", ".EXE;.CMD")
+	}
+	for path, msg := range map[string]string{node: "managed-node", npm: "standalone-npm", filepath.Join(filepath.Dir(node), bundled): "bundled-npm", filepath.Join(filepath.Dir(npm), filepath.Base(node)): "bundled-node"} {
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho "+msg+"\n"), 0o755))
+	}
+	for _, tools := range []map[string]string{{"standalone/npm": "1.0.0"}, {"acme/node": "2.0.0", "standalone/npm": "1.0.0"}} {
+		env, err := ForCommand(cfg, &schema.Command{Dependencies: &schema.Dependencies{Tools: tools}})
+		require.NoError(t, err)
+		require.Equal(t, npm, env.Resolve("npm"))
+		if runtime.GOOS == "windows" {
+			selected, err := process.LookPath(root, append(os.Environ(), env.EnvVars()...), "npm")
+			require.NoError(t, err)
+			got, err := os.ReadFile(selected)
+			require.NoError(t, err)
+			want, err := os.ReadFile(npm)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+			continue
+		}
+		cmd := exec.Command("/bin/sh", "-ec", "npm; node")
+		cmd.Env = append(os.Environ(), env.EnvVars()...)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		require.Equal(t, "standalone-npm\nmanaged-node\n", string(out))
+	}
+}
+
+func TestPathAndPackageRequirementsKeepTheirSelectors(t *testing.T) {
+	cfg, host := systemEnvironmentFixture(t, "jq system\nsystem:jq present\n")
+	pins := map[string]string{"jq": "system", "system:jq": "present"}
+	for _, run := range []func() (*ToolchainEnvironment, error){
+		func() (*ToolchainEnvironment, error) { return ForInstalledProjectTools(cfg) },
+		func() (*ToolchainEnvironment, error) {
+			return ForComponent(cfg, "terraform", nil, map[string]any{"command": "jq"})
+		},
+		func() (*ToolchainEnvironment, error) { return ForExplicitDependencies(cfg, pins) },
+	} {
+		_, err := run()
+		require.ErrorContains(t, err, "conflicting dependencies")
+		require.ErrorContains(t, err, "system:jq")
+	}
+	t.Setenv("PATH", filepath.Dir(host)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, run := range []func() (*ToolchainEnvironment, error){
+		func() (*ToolchainEnvironment, error) { return ForWorkflow(cfg, nil) },
+		func() (*ToolchainEnvironment, error) { return ForExplicitDependencies(cfg, pins) },
+	} {
+		env, err := run()
+		require.NoError(t, err)
+		require.Equal(t, host, env.Resolve("jq"))
+	}
+}
+
+func TestChainedPathAliasYieldsToExplicitNativeDependency(t *testing.T) {
+	cfg, root := defaultsFixture(t, "outer system\n")
+	cfg.Toolchain.Aliases["outer"] = "inner"
+	cfg.Toolchain.Aliases["inner"] = "acme/probe"
+	native := installedDefaultBinary(t, cfg, "acme", "probe", "2.0.0")
+	require.NoError(t, os.WriteFile(filepath.Join(root, filepath.Base(native)), []byte("external"), 0o700))
+	t.Setenv("PATH", root)
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		env, err := ForDependencies(cfg, map[string]string{"acme/probe": "2.0.0"})
+		require.NoError(t, err)
+		require.Equal(t, native, env.Resolve("probe"))
 	}
 }

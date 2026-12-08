@@ -219,3 +219,26 @@ func TestPluginOwnedOutputReadUsesIdentityEnvironmentAndToolchain(t *testing.T) 
 	require.True(t, ok)
 	require.Equal(t, setup.tools["fixture-tool@1.0.0"], found)
 }
+
+func TestOutputPathUsesSelectedExternalCommand(t *testing.T) {
+	setup := newOutputToolchain(t)
+	custom := t.TempDir()
+	name := "fixture-tool"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	require.NoError(t, os.WriteFile(filepath.Join(setup.ambient, name), []byte("selected"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(custom, name), []byte("shadow"), 0o700))
+	run := setup.read(t, "", func(sections map[string]any) {
+		sections["dependencies"] = map[string]any{"tools": map[string]any{"fixture-tool": "system"}}
+		sections[cfg.EnvSectionName] = map[string]any{"PATH": custom}
+	}, nil)
+	path, ok := hasFixtureTool(run.env["PATH"])
+	require.True(t, ok)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "selected", string(data))
+	require.Contains(t, filepath.SplitList(run.env["PATH"]), custom)
+	require.NotContains(t, filepath.SplitList(run.env["PATH"]), setup.ambient)
+}

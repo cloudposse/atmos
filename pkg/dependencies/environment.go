@@ -31,8 +31,8 @@ type ToolchainEnvironment struct {
 	// resolved maps bare command names (e.g. "tofu") to absolute paths.
 	resolved     map[string]string
 	declarations map[string]string
-	// external records the caller's PATH selections for the final subprocess PATH check.
-	external map[string]string
+	// protected holds executables that need a final subprocess PATH precedence check.
+	protected map[string]string
 }
 
 // ForComponent creates a ToolchainEnvironment by resolving dependencies from
@@ -429,10 +429,11 @@ func newEnvironmentWithPresent(atmosConfig *schema.AtmosConfiguration, install, 
 		}
 		toolchainPATH = strings.Join(systemDirs, string(os.PathListSeparator))
 	}
-	toolchainPATH, err = env.preserveExternalCommands(toolchainPATH)
+	protected, toolchainPATH, err := env.selectedCommandDirs(toolchainPATH)
 	if err != nil {
 		return nil, err
 	}
+	env.dirs = append(protected, env.dirs...)
 	if toolchainPATH != getPathFromEnv() {
 		env.path = toolchainPATH
 	}
@@ -482,7 +483,7 @@ func resolveBinaryPaths(env *ToolchainEnvironment, cfg *envConfig, deps map[stri
 	// Tool name order keeps ToolchainDirs and same-named binaries deterministic.
 	for _, tool := range slices.Sorted(maps.Keys(deps)) {
 		version := deps[tool]
-		owner, repo, err := lookup.resolveBinaryOwner(locator, tool, version)
+		owner, repo, err := lookup.resolveBinaryOwner(locator, tool, &version)
 		if err != nil {
 			log.Debug("Could not resolve tool for toolchain environment", "tool", tool, "error", err)
 			continue
@@ -512,6 +513,7 @@ func resolveBinaryPaths(env *ToolchainEnvironment, cfg *envConfig, deps map[stri
 		// one directory; a flat install (or a not-installed fallback) contributes
 		// only the primary binary's directory.
 		addEntrypointDirs(env, seenDir, lookup.entrypointDirs(owner, repo, version), binaryPath)
+		env.checkBundledCommand(binaryPath)
 	}
 	return nil
 }
@@ -571,7 +573,7 @@ func (e *ToolchainEnvironment) recordSelection(tool, binary string, names ...str
 	return nil
 }
 
-func (cfg *envConfig) resolveBinaryOwner(locator *toolchain.Installer, tool, version string) (string, string, error) {
+func (cfg *envConfig) resolveBinaryOwner(locator *toolchain.Installer, tool string, version *string) (string, string, error) {
 	if canonical := cfg.localIDs[tool]; canonical != "" {
 		owner, repo, _ := splitOwnerRepo(canonical)
 		return owner, repo, nil
@@ -579,7 +581,10 @@ func (cfg *envConfig) resolveBinaryOwner(locator *toolchain.Installer, tool, ver
 	if cfg.resolveFunc != nil {
 		return cfg.resolveFunc(tool)
 	}
-	return locator.ParseToolSpecWithVersion(tool, version)
+	if pin := storedLatest(locator, tool, version); pin != nil {
+		return pin.Owner, pin.Repo, nil
+	}
+	return locator.ParseToolSpecWithVersion(tool, *version)
 }
 
 func absoluteToolPath(path string) string {

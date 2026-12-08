@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/cloudposse/atmos/pkg/filelock"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -19,6 +20,7 @@ import (
 )
 
 const (
+	manifestLF                       = "\n"
 	defaultFileWritePermissions      = 0o644
 	toolVersionsDirectoryPermissions = 0o755
 )
@@ -81,10 +83,11 @@ func loadToolVersionsFile(filePath string, lenient bool) (*ToolVersions, error) 
 		Tools: make(map[string][]string),
 	}
 
-	lines := strings.Split(string(data), "\n")
+	lines := strings.Split(string(data), manifestLF)
 	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		declaration, _ := splitManifestComment(line)
+		line = strings.TrimSpace(declaration)
+		if line == "" {
 			continue
 		}
 		parts := strings.Fields(line)
@@ -115,29 +118,87 @@ func saveToolVersionsUnlocked(filePath string, toolVersions *ToolVersions) error
 	if toolVersions == nil || toolVersions.Tools == nil {
 		return fmt.Errorf("%w: toolVersions or toolVersions.Tools is nil", ErrInvalidToolSpec)
 	}
-	var lines []string
-
-	// Sort tool names for deterministic output
-	var toolNames []string
-	for tool := range toolVersions.Tools {
-		toolNames = append(toolNames, tool)
+	for tool, versions := range toolVersions.Tools {
+		if slices.Contains(versions, "") {
+			return fmt.Errorf("%w: tool '%s' is missing a version", ErrInvalidToolSpec, tool)
+		}
 	}
-	sort.Strings(toolNames)
+	// #nosec G703 -- filePath is the configured manifest itself. Tool names and versions are only file contents.
+	original, err := os.ReadFile(filePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := renderManifest(string(original), toolVersions.Tools)
+	// #nosec G703 -- update the same caller-selected manifest under its writer lock.
+	return os.WriteFile(filePath, []byte(content), defaultFileWritePermissions)
+}
 
-	for _, tool := range toolNames {
-		versions := toolVersions.Tools[tool]
-		if len(versions) == 0 {
+// A comment starts at a field boundary. A hash inside a ref is part of that ref.
+func splitManifestComment(line string) (string, string) {
+	boundary := true
+	for i, r := range line {
+		if r == '#' && boundary {
+			return line[:i], line[i:]
+		}
+		boundary = unicode.IsSpace(r)
+	}
+	return line, ""
+}
+
+// Keep untouched declarations byte-for-byte, including repeated keys. A changed
+// declaration is written once, retaining comments from its other original lines.
+func renderManifest(original string, tools map[string][]string) string {
+	old := make(map[string][]string)
+	for line := range strings.Lines(original) {
+		data, _ := splitManifestComment(line)
+		if parts := strings.Fields(data); len(parts) > 0 {
+			old[parts[0]] = append(old[parts[0]], parts[1:]...)
+		}
+	}
+	var out strings.Builder
+	written := map[string]bool{}
+	for line := range strings.Lines(original) {
+		out.WriteString(rewriteManifestLine(line, tools, old, written))
+	}
+	newline := manifestLF
+	if strings.Contains(original, "\r\n") {
+		newline = "\r\n"
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if written[name] || len(tools[name]) == 0 {
 			continue
 		}
-		for _, v := range versions {
-			if v == "" {
-				return fmt.Errorf("%w: tool '%s' is missing a version", ErrInvalidToolSpec, tool)
-			}
+		if out.Len() > 0 && !strings.HasSuffix(out.String(), manifestLF) {
+			out.WriteString(newline)
 		}
-		lines = append(lines, fmt.Sprintf("%s %s", tool, strings.Join(versions, " ")))
+		out.WriteString(name + " " + strings.Join(tools[name], " ") + newline)
 	}
-	content := strings.Join(lines, "\n") + "\n"
-	return os.WriteFile(filePath, []byte(content), defaultFileWritePermissions)
+	return out.String()
+}
+
+func rewriteManifestLine(line string, tools, old map[string][]string, written map[string]bool) string {
+	text := strings.TrimSuffix(strings.TrimSuffix(line, manifestLF), "\r")
+	ending := line[len(text):]
+	data, comment := splitManifestComment(text)
+	parts := strings.Fields(data)
+	if len(parts) == 0 {
+		return line
+	}
+	name := parts[0]
+	first := !written[name]
+	written[name] = true
+	if slices.Equal(old[name], tools[name]) {
+		return line
+	}
+	indent := data[:len(data)-len(strings.TrimLeftFunc(data, unicode.IsSpace))]
+	if first && len(tools[name]) > 0 {
+		trailing := data[len(strings.TrimRightFunc(data, unicode.IsSpace)):]
+		return indent + name + " " + strings.Join(tools[name], " ") + trailing + comment + ending
+	}
+	if comment != "" {
+		return indent + comment + ending
+	}
+	return ""
 }
 
 // AddVersionToTool adds a version to a tool, optionally as default (front of list).

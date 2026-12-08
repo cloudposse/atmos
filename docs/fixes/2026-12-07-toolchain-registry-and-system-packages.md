@@ -28,6 +28,15 @@ A project pinned `system:yq 4.54.3` and defined `query` as an alias. Direct look
 - Explicit dependency overrides and aliases use catalog identity. Distinct repositories sharing a binary name reach conflict detection, and merged version constraints preserve each alternative.
 - Configured Aqua indexes retain source-specific offline identity evidence. Search filters handle ordinary absence, native installs honor cancellation, and Nix can recognize a matching installed profile when its current package source is unavailable.
 
+- Native install previews resolve shorthand through the selected catalog. When two packages match, the preview reports their names before attempting an install.
+- The shared manifest parser recognizes inline comments after whitespace. Editing a pin preserves standalone notes, comments on other declarations, and the file’s existing line endings.
+- A version-qualified info request produces a directly usable install command. Plain terminal errors display aliases and versions literally, including when the installed host version differs from the project pin.
+
+- Qualified mise requests preserve the catalog, backend version bounds and full Aqua subpackage name through discovery, inspection, proxy execution and updates. An unqualified request can select a usable lower-priority registry.
+- Explicit dependencies take precedence over commands bundled with another tool. The installer retains the provider associated with a local artifact across cache cleanup and retries incomplete lockfile writes.
+- Native installs in a mixed batch record each successful explicit request. A cold Nix query can retry online during the install planning stage.
+- Nested tool execution records the managed directories added to PATH. External lookup recognizes symlink-equivalent proxy directories. GitHub Actions output writes directories in the order its runner needs to preserve precedence.
+
 ## Validation
 
 A network-disabled Alpine container resolved BusyBox 1.37.0-r20 to `/bin/busybox`. A cold Debian container produced the index-remediation message, and a warm Debian fixture distinguished a genuine package miss. Read-only Homebrew inspection returned installed yq 4.53.3 ahead of candidate 4.54.3 with a limit of one.
@@ -41,6 +50,12 @@ A loopback field test configured two Aqua indexes that both defined the same rep
 The Terraform mixin plan acceptance test now leaves its output with the test runner. Its previous pipe capture read only after Terraform exited, allowing a full Windows pipe to block the command. The installation assertion passed locally with trace logging enabled. The original Windows shard timed out without naming a test.
 
 Real Homebrew checks exercised the 4.53.3/4.54.3 mismatch in both alias directions. Isolated projects exercised missing and replaced external executables, a mixed native/host/PATH install, and frozen execution with unchanged lockfile bytes. Custom commands used the inherited executable across all four install policies.
+
+Two isolated CLI runs retained comments while adding a PATH-provided tool, reported both matching Aqua packages for an ambiguous dry run, and returned the selected version for an explicitly qualified info request. A Homebrew version mismatch produced the same literal alias and pin in both `which` and `exec`.
+
+A flat Node package bundling npm and an npm package bundling Node ran the requested Node 26.8.2 and npm 11.6.2 in a child process. With both test registries shut down after cache cleanup, the CLI resolved installed tools and a ranged dependency from local state. A mixed batch retained the successful native pin when another download returned HTTP 404.
+
+On Windows AMD64, child processes selected the external executable when a managed directory contained a competing command. The Windows command-exposure tests and nested process tests each passed twice. On macOS ARM64, an isolated installation of `mise:kubectl@1.31.3` executed and reported v1.31.3.
 
 ## Follow-ups
 

@@ -361,6 +361,12 @@ func (ar *AquaRegistry) LoadLocalConfig(configPath string) error {
 func (ar *AquaRegistry) GetTool(owner, repo string) (*registry.Tool, error) {
 	defer perf.Track(nil, "aqua.AquaRegistry.GetTool")()
 
+	if strings.Contains(repo, "/") {
+		if !registry.ValidAquaPackageID(owner + "/" + repo) {
+			return nil, registry.ErrInvalidToolSpec
+		}
+		return ar.fetchRegistryFile(ar.registryBaseURL + "/pkgs/" + owner + "/" + repo + "/registry.yaml")
+	}
 	if tool, err := ar.fetchByIndexPath(owner, repo); err == nil {
 		return tool, nil
 	}

@@ -23,7 +23,7 @@ func (i *Installer) CreateLatestFile(owner, repo, version string) error {
 // CreateLatestFileContext stores the latest pointer while honoring cancellation during lock acquisition.
 func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, version string) error {
 	defer perf.Track(nil, "installer.Installer.CreateLatestFileContext")()
-	latestDir := filepath.Join(i.binDir, owner, repo)
+	latestDir := i.GetToolDir(owner, repo)
 	latestFilePath := filepath.Join(latestDir, "latest")
 	if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 		return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
@@ -42,7 +42,7 @@ func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, ve
 	}
 
 	log.Debug("Created latest file", "path", latestFilePath, "version", version)
-	return nil
+	return i.recordSelectorLatest(owner, repo, version)
 }
 
 // ReadLatestFile reads the version from a "latest" file.
@@ -53,7 +53,7 @@ func (i *Installer) ReadLatestFile(owner, repo string) (string, error) {
 }
 
 func (i *Installer) readLatestFile(ctx context.Context, owner, repo string) (string, error) {
-	latestFilePath := filepath.Join(i.binDir, owner, repo, "latest")
+	latestFilePath := filepath.Join(i.GetToolDir(owner, repo), "latest")
 	if err := os.MkdirAll(filepath.Dir(latestFilePath), defaultMkdirPermissions); err != nil {
 		return "", fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 	}
@@ -87,7 +87,7 @@ func (i *Installer) GetResolver() ToolResolver {
 func (i *Installer) ListInstalledVersions(owner, repo string) ([]string, error) {
 	defer perf.Track(nil, "toolchain.ListInstalledVersions")()
 
-	toolDir := filepath.Join(i.binDir, owner, repo)
+	toolDir := i.GetToolDir(owner, repo)
 
 	// Check if the tool directory exists.
 	if _, err := os.Stat(toolDir); os.IsNotExist(err) {
@@ -147,7 +147,7 @@ func (i *Installer) ListAllInstalledTools() ([]InstalledTool, error) {
 			if !repoEntry.IsDir() {
 				continue
 			}
-			repo := repoEntry.Name()
+			repo := strings.ReplaceAll(repoEntry.Name(), "%2F", "/")
 
 			versions, err := i.ListInstalledVersions(owner, repo)
 			if err != nil || len(versions) == 0 {

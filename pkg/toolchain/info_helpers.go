@@ -40,8 +40,9 @@ func resolveToolVersions(toolName, owner, repo string, installer *Installer) (to
 	info.ConfiguredVersions = versions
 
 	// Check which versions are actually installed (have binaries on disk).
+	installed := markSelectedInstalled(installer, toolName, owner, repo, versions)
 	for _, v := range versions {
-		if _, err := installer.FindBinaryPath(owner, repo, v); err == nil {
+		if installed[v] {
 			info.InstalledVersions = append(info.InstalledVersions, v)
 			// First installed version becomes default.
 			if info.DefaultVersion == "" {

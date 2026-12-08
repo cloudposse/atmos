@@ -146,8 +146,8 @@ flag needed to see what versions exist:
 # View available versions alongside the rest of the tool info
 atmos toolchain info terraform
 
-# Get latest version programmatically
-atmos toolchain info terraform --output json | jq -r '.latest_version'
+# Read the version selected for this request
+atmos toolchain info terraform@1.10.3 --output json | jq -r '.selected_version'
 ```
 
 ### Debug Installation Issues

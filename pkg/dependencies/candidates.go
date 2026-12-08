@@ -48,6 +48,9 @@ func acceptedVersion(candidate native.ToolCandidate, version string, constraint 
 
 func (i *Installer) toolCandidates(tool string, offline bool) ([]native.ToolCandidate, error) {
 	if d, ok := i.resolver.(*toolchain.DefaultToolResolver); ok {
+		if offline && i.locator != nil && i.locator.GetResolver() == d {
+			return i.locator.ToolCandidates(tool, true)
+		}
 		return d.ToolCandidates(tool, offline)
 	}
 	owner, repo, err := i.resolver.Resolve(tool)

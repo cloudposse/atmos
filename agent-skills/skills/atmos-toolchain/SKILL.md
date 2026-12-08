@@ -84,11 +84,11 @@ Choose the declaration in `.tool-versions` according to what the project needs.
 | Declaration | What satisfies it |
 |-------------|-------------------|
 | `jq system` | The executable on the inherited PATH. Use this when the developer shell or CI image supplies jq. |
-| `jq 1.7.1` | An Atmos-managed jq binary at 1.7.1, using the configured name mapping. |
+| `jq 1.7.1` | By default, an Atmos-managed jq binary at 1.7.1. If `jq` maps to a `type: system` recipe, an eligible provider must satisfy 1.7.1. |
 | `system:jq present` | Any jq version recorded by an eligible package manager. Native fallback needs one locked or declared jq version. |
 | `system:jq 1.7.1` | A provider that supplies jq 1.7.1. For example, Alpine's `1.7.1-r0` satisfies this upstream pin. |
 
-A mise project can keep `jq system` in its shared manifest. Atmos skips it during installation.
+A mise project can keep `jq system` in its shared manifest when `jq` resolves to an executable name. Atmos skips it during installation. If the name or its alias selects a `type: system` recipe, use `present` or an exact package version.
 Use `atmos toolchain which jq` to inspect the selected path. Execution reports a missing executable
 when PATH cannot supply it. Use `system:jq present` when the project needs a package manager to
 check or install jq.
@@ -104,8 +104,9 @@ planning an installation. An inline `type: system` recipe can restrict providers
 package names. See the [package commands and recipe example](references/commands-reference.md#atmos-toolchain-packages).
 
 Put a component-specific package requirement under `dependencies.tools` using its selector or recipe
-alias. Dependencies can reuse an installed package or an allowed native fallback. Run
-`atmos toolchain packages install` explicitly when the host needs a package.
+alias. Dependencies can reuse an installed package or an allowed native fallback. For a component-only
+requirement such as `"system:jq": "1.7.1"`, run `atmos toolchain packages install system:jq@1.7.1`
+to provision it explicitly. This command also records the pin in the project’s `.tool-versions`.
 
 ### Frozen installs
 

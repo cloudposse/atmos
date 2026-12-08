@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 	"github.com/cloudposse/atmos/pkg/toolchain/lockfile"
 )
 
@@ -650,7 +652,8 @@ func TestColdCatalogSelectedExecutable(t *testing.T) {
 	require.Equal(t, pins, ForTool(cfg, pins, "tflint"))
 	require.EqualValues(t, 1, calls.Load())
 	cfg.Toolchain.Install = schema.ToolchainInstallAuto
-	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	cache := t.TempDir()
+	t.Setenv("ATMOS_XDG_CACHE_HOME", cache)
 	var ensured map[string]string
 	_, err = forComponent(cfg, "terraform", nil, map[string]any{"command": "tflint"}, withEnsureTools(func(d map[string]string) error {
 		ensured = d
@@ -658,6 +661,20 @@ func TestColdCatalogSelectedExecutable(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.Equal(t, pins, ensured)
+	require.EqualValues(t, 2, calls.Load())
+
+	require.NoError(t, filepath.Walk(cache, func(path string, info os.FileInfo, err error) error {
+		if err == nil && filepath.Ext(path) == ".gz" {
+			return os.Chtimes(path, time.Unix(100, 0), time.Unix(100, 0))
+		}
+		return err
+	}))
+	installed := installedDefaultBinary(t, cfg, "terraform-linters", "tflint", "0.59.1")
+	env, err := ForComponent(cfg, "terraform", nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, installed, env.Resolve("tflint"))
+	require.EqualValues(t, 2, calls.Load(), "an unrelated cached default must not refresh on startup")
+	require.Empty(t, ForTool(cfg, pins, "terraform"))
 	require.EqualValues(t, 2, calls.Load())
 }
 
@@ -723,4 +740,76 @@ func TestBoundedMiseDependencyCandidates(t *testing.T) {
 	require.Equal(t, "1.6.0", v)
 	_, err = i.resolveOneConstraint(tool, ">1.7")
 	require.ErrorIs(t, err, errUtils.ErrFrozenLockfile)
+}
+
+func TestInheritedMiseSelectorAcrossBackends(t *testing.T) {
+	const selector = "mise:team/cli"
+	source := t.TempDir()
+	body := []byte(`backends=[{full="aqua:first/cli", max_version="1.7"}, "aqua:second/cli"]`)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "cli.toml"), body, 0o600))
+	cfg, _ := defaultsFixture(t, "")
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Type: "mise", Name: "team", Source: source}}
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	first := installedDefaultBinary(t, cfg, "first", "cli", "1.6.0")
+	installedDefaultBinary(t, cfg, "second", "cli", "1.9.0")
+	for _, child := range []string{">=1.5 <2", "1.8.0"} {
+		parentScope := map[string]string{selector: "<1.7"}
+		childScope := map[string]string{selector: child}
+		deps, err := NewResolver(cfg).mergeScope(parentScope, childScope)
+		require.Equal(t, map[string]string{selector: "<1.7"}, parentScope)
+		require.Equal(t, map[string]string{selector: child}, childScope)
+		if child == "1.8.0" {
+			require.ErrorIs(t, err, errUtils.ErrDependencyConstraint)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{selector: ">=1.5 <2, <1.7"}, deps)
+		env, err := ForExplicitDependencies(cfg, deps)
+		require.NoError(t, err)
+		require.Equal(t, first, env.Resolve("cli"))
+	}
+}
+
+func TestCommandOnlyNeverInstallHint(t *testing.T) {
+	cfg, root := defaultsFixture(t, "")
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	require.NoError(t, os.WriteFile(filepath.Join(root, "npm.toml"), []byte(`backends=["aqua:standalone/npm"]`), 0o600))
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Type: "mise", Name: "field", Source: root}}
+	_, err := ForCommand(cfg, &schema.Command{Dependencies: &schema.Dependencies{Tools: map[string]string{"mise:field/npm": "11.6.2", "acme/cli": ">=1 <2"}}})
+	require.ErrorIs(t, err, errUtils.ErrToolNotInstalled)
+	formatted := errUtils.Format(err, errUtils.DefaultFormatterConfig())
+	require.Contains(t, formatted, "atmos toolchain install mise:field/npm@11.6.2")
+	require.Contains(t, formatted, "acme/cli@VERSION")
+	require.NotContains(t, formatted, "acme/cli@>=1")
+}
+
+func TestDependencySelectorLatestSurvivesBackendTransition(t *testing.T) {
+	const name = "mise:team/tool"
+	cfg, root := defaultsFixture(t, name+" latest\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.toml"), []byte(`backends=[{full="aqua:older/tool", max_version="2"}, "aqua:newer/tool"]`), 0o600))
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}
+	first := installedDefaultBinary(t, cfg, "older", "tool", "1.9")
+	installedDefaultBinary(t, cfg, "older", "tool", "9.0")
+	locator := toolchain.NewInstallerForConfig(cfg)
+	scoped, _, _, err := locator.BindToolSpec(name, "1.9")
+	require.NoError(t, err)
+	require.NoError(t, scoped.CreateLatestFile("older", "tool", "1.9"))
+	require.NoError(t, locator.CreateLatestFile("older", "tool", "9.0"))
+	pins := map[string]string{name: "latest"}
+	for _, policy := range schema.ToolchainInstallValues {
+		cfg.Toolchain.Install = policy
+		for _, build := range []func() (*ToolchainEnvironment, error){
+			func() (*ToolchainEnvironment, error) { return ForInstalledProjectTools(cfg) },
+			func() (*ToolchainEnvironment, error) { return ForExplicitDependencies(cfg, pins) },
+		} {
+			env, err := build()
+			require.NoError(t, err)
+			require.Equal(t, first, env.Resolve("tool"))
+			require.Contains(t, env.ToolchainDirs(), filepath.Dir(first))
+		}
+	}
+	require.Equal(t, first, NewInstaller(cfg).ResolveExecutablePath(pins, "tool"))
+	path, err := BuildToolchainPATH(cfg, pins)
+	require.NoError(t, err)
+	require.Contains(t, filepath.SplitList(path), filepath.Dir(first))
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -2264,26 +2265,16 @@ func TestSetToolVersion_WithCanonicalFormat(t *testing.T) {
 
 // TestSetToolVersion_NonGitHubReleaseWithoutVersion tests error when no version provided for non-GitHub release tool.
 func TestSetToolVersion_NonGitHubReleaseWithoutVersion(t *testing.T) {
-	// Create a temporary tool-versions file
-	tmpFile, err := os.CreateTemp("", "tool-versions-*")
-	require.NoError(t, err)
-	defer os.Remove(tmpFile.Name())
-
-	// Set up Atmos config to use the temp file
 	oldConfig := atmosConfig
-	defer func() { atmosConfig = oldConfig }()
-
-	atmosConfig = &schema.AtmosConfiguration{
-		Toolchain: schema.Toolchain{
-			VersionsFile: tmpFile.Name(),
-		},
-	}
-
-	// Test with terraform (http type, not github_release) without version
-	// Should error because interactive selection only works for github_release
-	err = SetToolVersion("terraform", "", 3)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "interactive version selection is only available for GitHub release type tools")
+	t.Cleanup(func() { SetAtmosConfig(oldConfig) })
+	SetAtmosConfig(&schema.AtmosConfiguration{Toolchain: schema.Toolchain{
+		VersionsFile: filepath.Join(t.TempDir(), ".tool-versions"),
+		Registries: []schema.ToolchainRegistry{{Name: "fixture", Type: "atmos", Tools: map[string]any{
+			"fixture/tool": map[string]any{"type": "http", "url": "https://example.invalid/tool"},
+		}}},
+	}})
+	err := SetToolVersion("fixture/tool", "", 3)
+	require.ErrorContains(t, err, "interactive version selection is only available for GitHub release type tools")
 }
 
 func TestRequestAllowsTokenSchemeAwarePorts(t *testing.T) {

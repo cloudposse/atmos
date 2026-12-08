@@ -10,16 +10,19 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
 
 var errSystemUnavailable = errors.New("no eligible package provider")
 
-// IsSystemPackageInstalled reports whether the configured request is satisfied locally.
-func IsSystemPackageInstalled(ctx context.Context, name string) (bool, error) {
-	defer perf.Track(nil, "toolchain.IsSystemPackageInstalled")()
-	s, err := ResolveInstalledSystem(ctx, GetAtmosConfig(), name, "")
+// IsSystemRecipeInstalled reports whether the selected registry recipe is satisfied locally.
+func IsSystemRecipeInstalled(ctx context.Context, recipe *registry.Tool) (bool, error) {
+	defer perf.Track(nil, "toolchain.IsSystemRecipeInstalled")()
+	resolver := systemResolver{cfg: GetAtmosConfig(), offline: true, probes: map[string]systempackages.Evidence{}}
+	s, err := resolver.resolveRecipe(ctx, systemRecipeID(recipe), "", recipe)
 	if errors.Is(err, errSystemUnavailable) {
 		return false, nil
 	}

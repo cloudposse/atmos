@@ -32,7 +32,7 @@ FLAGS
 
       --max-concurrency int  Maximum number of tools to install concurrently (default 4)
 
-      --reinstall            Reinstall even if already installed
+      --reinstall            Reinstall Atmos-managed binaries. Matching host packages are skipped.
 
       --viewport             Show recent package manager output on a terminal
 

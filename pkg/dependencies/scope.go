@@ -2,6 +2,7 @@ package dependencies
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -12,7 +13,7 @@ import (
 )
 
 // declarationIdentity compares spellings without requiring native discovery for host packages.
-func (t *toolIdentity) declarationIdentity(tool string) (id string, system bool, err error) {
+func (t *toolIdentity) declarationIdentity(tool, version string) (id string, system bool, err error) {
 	recipe, err := toolchain.SystemRecipe(t.config, tool)
 	if err != nil {
 		return "", false, err
@@ -23,6 +24,11 @@ func (t *toolIdentity) declarationIdentity(tool string) (id string, system bool,
 		if target == "" {
 			target = recipe.Name
 		}
+	} else if version == toolchain.VersionSystem {
+		target, err = toolchain.ResolvePathIdentity(t.config, tool)
+		if err != nil {
+			return "", false, err
+		}
 	} else if alias, ok := t.aliases[tool]; ok && !registry.IsNamedMiseLocator(tool) {
 		target = alias
 	}
@@ -31,6 +37,11 @@ func (t *toolIdentity) declarationIdentity(tool string) (id string, system bool,
 		target = canonical
 	}
 	return target, recipe != nil, nil
+}
+
+type declarationID struct {
+	name string
+	path bool
 }
 
 type declaration struct {
@@ -57,22 +68,17 @@ func compatibleVersion(a, b string) (string, error) {
 }
 
 // scope coalesces equivalent declarations before any package is provisioned.
-func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]declaration, error) {
-	result := make(map[string]declaration, len(deps))
+func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[declarationID]declaration, error) {
+	result := make(map[declarationID]declaration, len(deps))
 	for _, name := range sortedKeys(deps) {
-		id, system, err := t.declarationIdentity(name)
+		id, system, err := t.declarationIdentity(name, deps[name])
 		if err != nil {
 			return nil, err
 		}
-		if _, _, canonical := splitOwnerRepo(id); compare && !canonical && deps[name] != toolchain.VersionSystem {
-			selector := name
-			if system {
-				selector = id
-			}
-			id = t.installedDeclarationID(selector, deps[name], id)
-		}
+		id = t.scopeIdentity(id, name, deps[name], system, compare)
 		d := declaration{name, deps[name], system}
-		if prior, ok := result[id]; ok {
+		key := declarationID{name: id, path: d.version == toolchain.VersionSystem}
+		if prior, ok := result[key]; ok {
 			version, err := compatibleVersion(prior.version, d.version)
 			if err != nil {
 				return nil, fmt.Errorf("dependencies.tools[%q] and dependencies.tools[%q]: %w", prior.name, name, err)
@@ -82,12 +88,28 @@ func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]d
 			}
 			d.version = version
 		}
-		result[id] = d
+		result[key] = d
 	}
 	return result, nil
 }
 
+func (t *toolIdentity) scopeIdentity(id, name, version string, system, compare bool) string {
+	if _, _, canonical := splitOwnerRepo(id); !compare || canonical || version == toolchain.VersionSystem {
+		return id
+	}
+	if system {
+		name = id
+	}
+	return t.installedDeclarationID(name, version, id)
+}
+
 func (t *toolIdentity) mergeScope(parent, child map[string]string) (map[string]string, error) {
+	// A range can select different backends for the same mise name. Inherit
+	// matching names before comparing their resulting identities with aliases.
+	parent, child, err := t.inheritSameSelectors(parent, child)
+	if err != nil {
+		return nil, err
+	}
 	// Compare catalog identities only when a qualified declaration might
 	// overlap a shorthand. Short host declarations work without a native catalog.
 	compare := len(parent)+len(child) > 1 && (t.hasQualifiedDeclaration(parent) || t.hasQualifiedDeclaration(child))
@@ -100,14 +122,20 @@ func (t *toolIdentity) mergeScope(parent, child map[string]string) (map[string]s
 		return nil, err
 	}
 	for id, d := range next {
-		if p, ok := prior[id]; ok {
-			d.version, err = d.inheritVersion(p)
-			if err != nil {
-				return nil, err
+		for _, inherited := range []declarationID{id, {name: id.name, path: !id.path}} {
+			if p, ok := prior[inherited]; ok {
+				d.version, err = d.inheritVersion(p)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
-		prior[id] = d
+		next[id] = d
 	}
+	for id := range next {
+		delete(prior, declarationID{name: id.name, path: !id.path})
+	}
+	maps.Copy(prior, next)
 	out := make(map[string]string, len(prior))
 	for _, d := range prior {
 		out[d.name] = d.version
@@ -115,9 +143,33 @@ func (t *toolIdentity) mergeScope(parent, child map[string]string) (map[string]s
 	return out, nil
 }
 
+func (t *toolIdentity) inheritSameSelectors(parent, child map[string]string) (map[string]string, map[string]string, error) {
+	if len(parent) == 0 || len(child) == 0 {
+		return parent, child, nil
+	}
+	parent, child = maps.Clone(parent), maps.Clone(child)
+	for _, name := range sortedKeys(child) {
+		version, ok := parent[name]
+		if !ok {
+			continue
+		}
+		_, system, err := t.declarationIdentity(name, version)
+		if err != nil {
+			return nil, nil, err
+		}
+		merged, err := (declaration{name: name, version: child[name]}).inheritVersion(declaration{version: version, system: system})
+		if err != nil {
+			return nil, nil, err
+		}
+		delete(parent, name)
+		child[name] = merged
+	}
+	return parent, child, nil
+}
+
 func (t *toolIdentity) hasQualifiedDeclaration(deps map[string]string) bool {
 	for tool := range deps {
-		id, _, err := t.declarationIdentity(tool)
+		id, _, err := t.declarationIdentity(tool, deps[tool])
 		if err == nil && (strings.Contains(id, "/") || strings.HasPrefix(id, "mise:")) {
 			return true
 		}

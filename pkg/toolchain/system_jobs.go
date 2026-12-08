@@ -79,6 +79,12 @@ func (p *packagePlan) runJobs(ctx context.Context) error {
 	} else {
 		err = work(func(batch.Event) {})
 	}
+	p.completedNative = make(map[string]string, len(jobs.results))
+	for i, outcome := range jobs.results {
+		if outcome.result == resultInstalled || outcome.result == resultSkipped {
+			p.completedNative[native[i]] = items[i].version
+		}
+	}
 	printPackageResults(append(jobs.results, jobs.hostResults...), p.skipped, err)
 	return err
 }

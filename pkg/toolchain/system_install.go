@@ -81,6 +81,7 @@ type packagePlan struct {
 	requests, identities, namesByIdentity map[string]string
 	groups                                map[string][]SystemSelection
 	native                                []string
+	completedNative                       map[string]string
 	pathTools                             []string
 	skipped                               int
 	invalid                               error // Defer malformed native specs to the native-only install path.
@@ -93,6 +94,15 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 			return err
 		}
 		p.invalid = err
+		return nil
+	}
+	// An explicit development artifact bypasses project version discovery. The
+	// native installer handles the download and frozen-mode policy.
+	if !p.options.OnlyPackages && version == "" && isDevelopmentArtifact(name, version) {
+		if err := validateFrozenToolSpec(spec); err != nil {
+			return err
+		}
+		p.native = append(p.native, spec)
 		return nil
 	}
 	pathTool, err := ResolvePathRequest(p.cfg, name, version)
@@ -166,13 +176,11 @@ func (p *packagePlan) execute(ctx context.Context, args []string) error {
 	if p.options.Action == "preview" {
 		return p.preview()
 	}
-	if err := p.runJobs(ctx); err != nil {
-		return err
-	}
+	jobErr := p.runJobs(ctx)
 	if p.cfg != nil && p.cfg.Toolchain.FrozenLockFile {
-		return nil
+		return jobErr
 	}
-	return p.record(args)
+	return errors.Join(jobErr, p.record(args, jobErr != nil))
 }
 
 func (p *packagePlan) resolve(ctx context.Context) error {
@@ -226,7 +234,19 @@ func (s *SystemSelection) writePackageStatus() error {
 
 func (p *packagePlan) preview() error {
 	for _, spec := range p.native {
-		ui.Infof("Would install %s with Atmos", spec)
+		name, version, err := ParseToolVersionArg(spec)
+		if err != nil {
+			return err
+		}
+		if (version == "" || name == "atmos") && isDevelopmentArtifact(name, version) {
+			ui.Infof("Would install development artifact %s with Atmos", spec)
+			continue
+		}
+		_, owner, repo, err := NewInstallerForConfig(p.cfg).BindToolSpec(name, version)
+		if err != nil {
+			return fmt.Errorf("resolve %s for install preview: %w", spec, err)
+		}
+		ui.Infof("Would install %s with Atmos (%s/%s)", spec, owner, repo)
 	}
 	for _, manager := range slices.Sorted(maps.Keys(p.groups)) {
 		tx, err := systemBatch(p.cfg, manager, p.groups[manager])
@@ -243,20 +263,24 @@ func (p *packagePlan) preview() error {
 	return nil
 }
 
-func (p *packagePlan) record(args []string) error {
+// Record explicit arguments in declaration order, including successful native
+// jobs when a sibling failed. Implicit fallback jobs have no argument to record.
+func (p *packagePlan) record(args []string, partial bool) error {
+	var errs []error
 	for _, spec := range args {
 		key, v, _ := ParseToolVersionArg(spec)
-		if pin, ok := p.requests[key]; ok {
+		if pin, ok := p.completedNative[spec]; ok {
+			v = pin
+		} else if partial {
+			continue
+		} else if pin, ok := p.requests[key]; ok {
 			v = pin
 		}
-		if v == "" {
-			continue
-		}
-		if err := updateToolVersionsFile(key, v, p.options.AsDefault); err != nil {
-			return err
+		if v != "" {
+			errs = append(errs, updateToolVersionsFile(key, v, p.options.AsDefault))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Explicit installs may also record the pin. Check the manifest before a

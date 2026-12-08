@@ -54,3 +54,35 @@ func selectNamedMise(cfg *schema.AtmosConfiguration, locator, version string, of
 	}
 	return id, provider, err
 }
+
+// MiseEntryNames identifies the equivalent canonical shorthand and aliases in this catalog.
+func MiseEntryNames(source *schema.ToolchainRegistry, name string) ([]string, error) {
+	defer perf.Track(nil, "registry.MiseEntryNames")()
+	short, err := MiseShorthand(name)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := loadMiseSource(source)
+	if err != nil {
+		return nil, err
+	}
+	entry, ok := catalog.entries[short]
+	if !ok {
+		short = catalog.aliases[short]
+		entry, ok = catalog.entries[short]
+	}
+	if !ok {
+		return nil, ErrToolNotFound
+	}
+	return append([]string{short}, entry.Aliases...), nil
+}
+
+// MiseShorthand removes qualification from a recognized mise locator.
+func MiseShorthand(name string) (string, error) {
+	defer perf.Track(nil, "registry.MiseShorthand")()
+	if IsNamedMiseLocator(name) {
+		_, short, err := parseNamedMise(strings.TrimPrefix(name, misePrefix))
+		return short, err
+	}
+	return strings.TrimPrefix(name, misePrefix), nil
+}

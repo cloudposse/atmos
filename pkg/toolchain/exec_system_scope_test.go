@@ -1,9 +1,12 @@
 package toolchain
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -102,16 +105,6 @@ func TestExternalPathSelection(t *testing.T) {
 	require.Equal(t, managerPath, rows[0].registry)
 	t.Setenv("_ATMOS_TOOLCHAIN_PATH", native)
 	t.Setenv("PATH", native+string(os.PathListSeparator)+root)
-	execFunc = func(p string, args, env []string) error {
-		require.Equal(t, binary, p)
-		cmd := exec.Command("/bin/sh", "-c", "jq")
-		cmd.Env = env
-		out, err := cmd.Output()
-		require.NoError(t, err)
-		require.Equal(t, "ambient", string(out))
-		return nil
-	}
-	require.NoError(t, RunExecCommand(NewInstaller(), []string{"query"}))
 	paths, _, err := buildPathEntries(&ToolVersions{Tools: map[string][]string{"jq": {VersionSystem}}}, NewInstaller(), false)
 	require.NoError(t, err)
 	require.Len(t, paths, 1)
@@ -149,7 +142,9 @@ func TestExternalPathProxy(t *testing.T) {
 	proxy := ProxyDir(cfg)
 	require.NoError(t, os.MkdirAll(proxy, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(proxy, "jq"), []byte("#!/bin/sh\nexit 42"), 0o700))
-	t.Setenv("PATH", proxy+string(os.PathListSeparator)+root)
+	alias := filepath.Join(root, "proxy-alias")
+	require.NoError(t, os.Symlink(proxy, alias))
+	t.Setenv("PATH", strings.Join([]string{alias, strings.Join([]string{proxy, "."}, string(os.PathSeparator)), root}, string(os.PathListSeparator)))
 	_, err := resolveProxyBinary("jq", cfg.Toolchain.Proxies["jq"])
 	require.ErrorContains(t, err, "missing from PATH")
 	bin := filepath.Join(root, "jq")
@@ -157,4 +152,86 @@ func TestExternalPathProxy(t *testing.T) {
 	chosen, err := resolveProxyBinary("jq", cfg.Toolchain.Proxies["jq"])
 	require.NoError(t, err)
 	require.Equal(t, bin, chosen)
+}
+
+func TestExternalPathChildProcess(t *testing.T) {
+	const mode = "ATMOS_TEST_PATH_CHILD"
+	switch os.Getenv(mode) {
+	case "lookup":
+		sub := exec.Command("jq", "-test.run=^TestExternalPathChildProcess$")
+		sub.Env = append(os.Environ(), mode+"=ambient")
+		out, err := sub.CombinedOutput()
+		require.NoError(t, err, string(out))
+		fmt.Print(string(out))
+		return
+	case "ambient":
+		fmt.Println("ambient executable selected")
+		return
+	}
+	saved := GetAtmosConfig()
+	root := t.TempDir()
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root, VersionsFile: filepath.Join(root, ".tool-versions")}}
+	SetAtmosConfig(cfg)
+	t.Cleanup(func() { SetAtmosConfig(saved) })
+	managed, ambient := filepath.Join(root, "managed"), filepath.Join(root, "ambient")
+	for _, dir := range []string{managed, ambient} {
+		require.NoError(t, os.Mkdir(dir, 0o700))
+	}
+	name := "jq"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	self, err := os.Executable()
+	require.NoError(t, err)
+	source := filepath.Join(ambient, name)
+	if err := os.Link(self, source); err != nil {
+		data, err := os.ReadFile(self)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(source, data, 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(managed, name), []byte("wrong executable"), 0o700))
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	t.Setenv("PATH", strings.Join([]string{managed, ambient}, string(os.PathListSeparator)))
+	t.Setenv(ManagedPathEnv, managed)
+	previous := execFunc
+	t.Cleanup(func() { execFunc = previous })
+	execFunc = func(binary string, _ []string, env []string) error {
+		require.Equal(t, source, binary)
+		cmd := exec.Command(self, "-test.run=^TestExternalPathChildProcess$")
+		env = append(env, mode+"=lookup")
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		require.Contains(t, string(out), "ambient executable selected")
+		return nil
+	}
+	require.NoError(t, RunExecCommand(NewInstaller(), []string{"jq@system"}))
+}
+
+func TestExecTracksManagedDirectoryForNestedSystem(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	ambient := filepath.Join(root, "probe")
+	require.NoError(t, os.WriteFile(ambient, []byte("ambient"), 0o700))
+	installer := NewInstallerForConfig(cfg)
+	managed := installer.GetBinaryPath("acme", "probe", "1.2.3", "probe")
+	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0o700))
+	require.NoError(t, os.WriteFile(managed, []byte("managed"), 0o700))
+	t.Setenv(ManagedPathEnv, "")
+	previous := execFunc
+	t.Cleanup(func() { execFunc = previous })
+	execFunc = func(binary string, _ []string, env []string) error {
+		require.Equal(t, managed, binary)
+		for _, pair := range env {
+			k, v, _ := strings.Cut(pair, "=")
+			if k == ManagedPathEnv || strings.EqualFold(k, "PATH") {
+				t.Setenv(k, v)
+			}
+		}
+		found, err := lookupExternalCommand(cfg, "probe")
+		require.NoError(t, err)
+		require.Equal(t, ambient, found)
+		return nil
+	}
+	require.NoError(t, RunExecCommand(installer, []string{"acme/probe@1.2.3"}))
 }

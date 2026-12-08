@@ -78,7 +78,7 @@ func (t *toolIdentity) offline(tool string) (string, bool) {
 // identity resolves a tool name to "owner/repo", trying the offline rules first
 // and the registry-backed resolver second.
 func (t *toolIdentity) identity(tool, version string, localOnly bool) (string, error) {
-	target, system, err := t.declarationIdentity(tool)
+	target, system, err := t.declarationIdentity(tool, version)
 	if err != nil {
 		return "", err
 	}
@@ -89,6 +89,16 @@ func (t *toolIdentity) identity(tool, version string, localOnly bool) (string, e
 		return target, nil
 	}
 	return t.nativeIdentity(tool, version, localOnly)
+}
+
+// discoverIdentity uses cached catalog mappings for executable discovery. A cold
+// catalog can be loaded when the caller's installation policy permits it.
+func (t *toolIdentity) discoverIdentity(tool, version string, online bool) (string, error) {
+	id, err := t.identity(tool, version, true)
+	if err != nil && online && t.resolve == nil {
+		return t.identity(tool, version, false)
+	}
+	return id, err
 }
 
 func (t *toolIdentity) nativeIdentity(tool, version string, localOnly bool) (string, error) {
@@ -142,6 +152,13 @@ func (t *toolIdentity) installedKey(key, id, version string) (string, bool) {
 		}
 		t.installedSystems[key] = s
 		return version, s.Ready
+	}
+	if t.resolve == nil && version == latestVersion {
+		if pin := t.installer().InstalledLatestVersion(key); pin != nil {
+			id = pin.Owner + "/" + pin.Repo
+			t.rememberIdentity(key, id)
+			return t.installedVersion(id, pin.Version)
+		}
 	}
 	if t.resolve == nil && isConstraint(version) {
 		canonical, concrete, err := t.rangeSelection(key, version, true)
@@ -257,7 +274,7 @@ func (t *toolIdentity) groupSelected(group *defaultGroup, selected []string) boo
 //     or to k's own alias target (tofu -> opentofu/opentofu).
 //  3. k resolves to owner/repo and repo == c (hashicorp/terraform provides terraform).
 func (t *toolIdentity) keyMatchesExecutable(key, exe string) bool {
-	if id, _, err := t.declarationIdentity(key); err == nil && filepath.Base(id) == exe {
+	if id, _, err := t.declarationIdentity(key, ""); err == nil && filepath.Base(id) == exe {
 		return true
 	}
 	if strings.TrimPrefix(key, "system:") == exe {

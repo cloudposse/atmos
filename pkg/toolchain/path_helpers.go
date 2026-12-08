@@ -281,8 +281,12 @@ func ExternalBinaryDir(name, binary, searchPath string) (string, error) {
 	defer perf.Track(nil, "toolchain.ExternalBinaryDir")()
 	extensions, _ := os.LookupEnv("PATHEXT")
 	first, err := process.LookPath(".", []string{"PATH=" + searchPath, "PATHEXT=" + extensions}, name)
-	if err == nil && first == binary {
+	if err == nil && (first == binary || sameBinaryFile(first, binary)) {
 		return "", nil
 	}
-	return SystemBinaryDir(binary)
+	dir, err := SystemBinaryDir(binary)
+	if err == nil && first != "" && filepath.Dir(first) == dir {
+		return "", nil
+	}
+	return dir, err
 }

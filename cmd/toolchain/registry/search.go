@@ -117,7 +117,7 @@ func displaySearchTable(results []*toolchainregistry.Tool, query string, searchL
 	// Show helpful hints after table.
 	ui.Writeln("")
 	ui.Hintf("Use `atmos toolchain info <tool>` for details")
-	ui.Hintf("Use `atmos toolchain install <tool>@<version>` to install")
+	showInstallHint(displayResults)
 }
 
 // searchFlags holds parsed search command flags.
@@ -221,7 +221,7 @@ func performSearch(ctx context.Context, reg toolchainregistry.ToolRegistry, quer
 
 func searchResultInstalled(ctx context.Context, installer *toolchain.Installer, t *toolchainregistry.Tool) (bool, error) {
 	if t.Type == "system" {
-		return toolchain.IsSystemPackageInstalled(ctx, t.RepoOwner+"/"+t.RepoName)
+		return toolchain.IsSystemRecipeInstalled(ctx, t)
 	}
 	versions, err := installer.ListInstalledVersions(t.RepoOwner, t.RepoName)
 	if err != nil {
@@ -349,7 +349,19 @@ func buildSingleSearchRow(tool *toolchainregistry.Tool, toolVersions *toolchain.
 	return row
 }
 
+func showInstallHint(tools []*toolchainregistry.Tool) {
+	for _, tool := range tools {
+		if tool.Unavailable == "" {
+			ui.Hintf("Use `atmos toolchain install <tool>@<version>` to install a supported tool")
+			return
+		}
+	}
+}
+
 func catalogType(tool *toolchainregistry.Tool) string {
+	if tool.Unavailable != "" {
+		return tool.Type + " (unsupported backend)"
+	}
 	if tool.Backend != "" {
 		return tool.Type + " (" + tool.Backend + ")"
 	}

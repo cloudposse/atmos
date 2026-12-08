@@ -49,18 +49,28 @@ func selectPrioritizedCatalog(cfg *schema.AtmosConfiguration, short, version str
 	}
 	sources := prioritizedCatalogs(cfg)
 	hasMise := false
+	var unsupported error
 	for _, source := range sources {
 		if builtinID != "" && source.Priority <= BuiltinAtmosRegistryPriority {
 			return builtinID, nil, nil
 		}
 		hasMise = hasMise || source.Type == miseType
 		id, provider, err := lookupCatalogSource(&source, short, version, qualified, offline)
+		if !qualified && errors.Is(err, errNoMiseBackend) {
+			if unsupported == nil {
+				unsupported = err
+			}
+			continue
+		}
 		if !errors.Is(err, ErrToolNotFound) {
 			return id, provider, err
 		}
 	}
 	if builtinID != "" {
 		return builtinID, nil, nil
+	}
+	if unsupported != nil {
+		return "", nil, unsupported
 	}
 	if qualified {
 		if !hasMise {

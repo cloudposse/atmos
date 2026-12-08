@@ -749,3 +749,40 @@ func TestAquaIdentityCacheReplacesSnapshot(t *testing.T) {
 	_, _, err = newURLRegistry("https://example.invalid/pkgs", "").ResolveCachedShortName("unknown")
 	require.ErrorIs(t, err, ErrToolNotFound)
 }
+
+func TestURLRegistryUsesExactSubpackage(t *testing.T) {
+	content := `packages:
+  - type: http
+    name: fixture/tools/one
+    repo_owner: fixture
+    repo_name: tools
+    url: https://example.invalid/one
+  - type: http
+    name: fixture/tools/two
+    repo_owner: fixture
+    repo_name: tools
+    url: https://example.invalid/two
+`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/registry.yaml" {
+			_, _ = w.Write([]byte(content))
+			return
+		}
+		if r.URL.Path != "/pkgs/fixture/tools/missing/registry.yaml" {
+			t.Errorf("unexpected lookup %s", r.URL.Path)
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	idx := NewURLRegistry(server.URL+"/registry.yaml", "")
+	for _, binary := range []string{"one", "two"} {
+		tool, err := idx.GetToolWithVersion("fixture", "tools/"+binary, "1.0")
+		require.NoError(t, err)
+		require.Equal(t, "tools", tool.RepoName)
+		require.Equal(t, binary, tool.Name)
+		require.Equal(t, "https://example.invalid/"+binary, tool.URL)
+	}
+	_, err := NewURLRegistry(server.URL+"/pkgs", "").GetTool("fixture", "tools/missing")
+	require.ErrorIs(t, err, ErrToolNotFound)
+}

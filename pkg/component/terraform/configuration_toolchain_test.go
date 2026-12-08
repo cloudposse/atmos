@@ -112,11 +112,13 @@ func TestToolchainPathEnvWithToolchainDirectoriesAlreadyInAmbientPath(t *testing
 	t.Setenv("PATH", full)
 
 	selected := filepath.Join(t.TempDir(), "selected")
-	got := toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH=" + selected}}, tenv)
+	got, err := toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH=" + selected}}, tenv)
+	require.NoError(t, err)
 	require.Equal(t, []string{"PATH=" + tenv.PrependToPath(selected)}, got)
 
 	// An empty selected PATH retains only the toolchain directories.
-	got = toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH="}}, tenv)
+	got, err = toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH="}}, tenv)
+	require.NoError(t, err)
 	require.Equal(t, []string{"PATH=" + tenv.PrependToPath("")}, got)
 	require.NotEmpty(t, tenv.ToolchainDirs())
 }
@@ -537,7 +539,8 @@ func TestToolchainPathEnvSelectsThePathToExtend(t *testing.T) {
 		{name: "explicitly empty PATH leaves only toolchain directories", component: []string{"PATH="}, want: dirs},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: test.component, SanitizedEnv: test.sanitized}, tenv)
+			got, err := toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: test.component, SanitizedEnv: test.sanitized}, tenv)
+			require.NoError(t, err)
 			require.Equal(t, []string{"PATH=" + test.want}, got)
 		})
 	}
@@ -557,14 +560,17 @@ func TestToolchainPathEnvSelectsThePathToExtend(t *testing.T) {
 		{name: "linux Path is not PATH", goos: "linux", component: []string{"Path=/component"}, want: join(dirs, ambient)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := toolchainPathEnvForGOOS(&schema.ConfigAndStacksInfo{ComponentEnvList: test.component, SanitizedEnv: test.sanitized}, tenv, test.goos)
+			got, err := toolchainPathEnvForGOOS(&schema.ConfigAndStacksInfo{ComponentEnvList: test.component, SanitizedEnv: test.sanitized}, tenv, test.goos)
+			require.NoError(t, err)
 			require.Equal(t, []string{"PATH=" + test.want}, got)
 		})
 	}
 
 	t.Run("without toolchain directories nothing is overridden", func(t *testing.T) {
 		empty := &dependencies.ToolchainEnvironment{}
-		require.Nil(t, toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH=/component"}}, empty))
+		got, err := toolchainPathEnv(&schema.ConfigAndStacksInfo{ComponentEnvList: []string{"PATH=/component"}}, empty)
+		require.NoError(t, err)
+		require.Nil(t, got)
 	})
 }
 
@@ -925,4 +931,38 @@ func TestRestoredPlanRetriesAfterModuleDownloadFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, project.workdir, execution.workingDir)
 	require.Len(t, getter.calls, 1, "retry reaches the module download")
+}
+
+func TestComponentPathKeepsExternalCommand(t *testing.T) {
+	host, component := t.TempDir(), t.TempDir()
+	name := "probe"
+	if runtime.GOOS == "windows" {
+		name = "probe.exe"
+	}
+	for _, fixture := range []struct{ dir, name, value string }{
+		{host, name, "selected"}, {component, name, "shadow"}, {host, "sibling", "unselected"}, {component, "sibling", "component"},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(fixture.dir, fixture.name), []byte(fixture.value), 0o700))
+	}
+	t.Setenv("PATH", host)
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	tenv, err := dependencies.ForExplicitDependencies(&schema.AtmosConfiguration{}, map[string]string{"probe": "system"})
+	require.NoError(t, err)
+	require.Empty(t, tenv.EnvVars())
+	for _, info := range []*schema.ConfigAndStacksInfo{
+		{ComponentEnvList: []string{"PATH=" + component}},
+		{SanitizedEnv: []string{"PATH=" + component}},
+	} {
+		env, err := toolchainPathEnv(info, tenv)
+		require.NoError(t, err)
+		require.Len(t, env, 1)
+		dirs := filepath.SplitList(strings.TrimPrefix(env[0], "PATH="))
+		require.Len(t, dirs, 2)
+		require.Equal(t, component, dirs[1])
+		got, err := os.ReadFile(filepath.Join(dirs[0], name))
+		require.NoError(t, err)
+		require.Equal(t, "selected", string(got))
+		require.NoFileExists(t, filepath.Join(dirs[0], "sibling"))
+	}
+	require.Empty(t, tenv.ToolchainDirs(), "rebasing a child must not change the shared environment")
 }

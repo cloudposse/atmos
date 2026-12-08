@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -273,6 +274,29 @@ func TestMiseConfigScopedAutomaticBatch(t *testing.T) {
 	checks, err := buildToolListChecked(inst, manifest)
 	require.NoError(t, err)
 	require.Equal(t, []toolInfo{{name: "mise:tool", owner: "older", repo: "tool", version: "1.9.0"}, {name: "mise:tool", owner: "newer", repo: "tool", version: "2.0.0"}}, checks)
+	out := captureDataOutput(t)
+	require.NoError(t, RunListWithOptions("json", false, false))
+	var listing ListToolsOutput
+	require.NoError(t, json.Unmarshal(out.Bytes(), &listing))
+	require.Len(t, listing.Tools, 3)
+	for _, row := range listing.Tools {
+		switch row.Version {
+		case "system":
+			require.True(t, row.Default)
+		case "1.9.0":
+			require.Equal(t, "older/tool", row.Registry)
+			require.True(t, row.Installed)
+			require.False(t, row.Default)
+		case "2.0.0":
+			require.Equal(t, "newer/tool", row.Registry)
+			require.True(t, row.Installed)
+			require.False(t, row.Default)
+		}
+	}
+	out.Reset()
+	require.NoError(t, RunListWithOptions("json", true, false))
+	require.Contains(t, out.String(), "older/tool")
+	require.Contains(t, out.String(), "newer/tool")
 	handled, err := RunPackageRequests(t.Context(), nil, PackageOptions{Action: "install", MaxConcurrency: 2})
 	require.True(t, handled)
 	require.NoError(t, err)
@@ -328,6 +352,24 @@ func TestLockMiseLatestRebindsArtifact(t *testing.T) {
 	pinned := lockOneTool(toolInfo{name: "mise:tool", owner: "newer", repo: "tool", version: "1.9.0"})
 	require.Equal(t, lockResultLocked, pinned.result)
 	require.Equal(t, "older/tool@1.9.0 locked", pinned.message)
+
+	// The selected "latest" repository reported a version provided by a different repository.
+	require.NoError(t, RunAutomaticInstall("mise:tool@latest"))
+	installed, err := findBinaryPath("mise:tool@latest")
+	require.NoError(t, err)
+	require.Equal(t, NewInstaller().GetBinaryPath("older", "tool", "1.9.0", ""), installed)
+	// Even if a different selector updates the repository-wide latest pointer, this
+	// selector keeps the concrete artifact that its own latest installation recorded.
+	require.NoError(t, NewInstaller().CreateLatestFile("older", "tool", "9.0.0"))
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	path, err := ensureToolInstalled(nil, "mise:tool")
+	require.NoError(t, err)
+	require.Equal(t, installed, path)
+	cfg.Toolchain.Install = ""
+	cfg.Toolchain.FrozenLockFile = true
+	_, err = findBinaryPath("mise:tool@latest")
+	require.ErrorContains(t, err, "latest is not an exact version")
+	cfg.Toolchain.FrozenLockFile = false
 
 	// A mirror that cannot answer latest must keep its diagnostic, even though upstream has a release.
 	cfg.Toolchain.Registries = append(cfg.Toolchain.Registries, schema.ToolchainRegistry{Name: "mirror", Type: "aqua", Source: server.URL + "/mirror.yaml"})
@@ -432,4 +474,76 @@ func TestPathVersionInstallAndDeclarations(t *testing.T) {
 	require.NoFileExists(t, cfg.Toolchain.LockFile)
 	require.NoDirExists(t, filepath.Join(cfg.Toolchain.InstallPath, "bin"))
 	require.Zero(t, requests.Load())
+}
+
+func TestMiseAquaSubpackagesHaveIndependentArtifacts(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root, VersionsFile: filepath.Join(root, ".tool-versions"), UseLockFile: true, Registries: []schema.ToolchainRegistry{{Name: "fixture", Type: "mise", Source: root}}}}
+	registry.RegisterDefaultRegistry(func() registry.ToolRegistry {
+		return aqua.NewAquaRegistry(aqua.WithRegistryBaseURL(server.URL), aqua.WithGitHubBaseURL(server.URL))
+	})
+	t.Cleanup(func() { registry.RegisterDefaultRegistry(NewAquaRegistry) })
+	for _, name := range []string{"kubectl", "kubeadm"} {
+		id := "kubernetes/kubernetes/" + name
+		require.NoError(t, os.WriteFile(filepath.Join(root, name+".toml"), []byte(fmt.Sprintf("backends=[%q]", "aqua:"+id)), 0o600))
+		mux.HandleFunc("/pkgs/"+id+"/registry.yaml", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "packages:\n  - type: http\n    name: %s\n    repo_owner: kubernetes\n    repo_name: kubernetes\n    url: %s/asset/{{.RepoName}}/%s\n    format: raw\n", id, server.URL, name)
+		})
+		mux.HandleFunc("/asset/kubernetes/"+name, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, name+" artifact") })
+	}
+	mux.HandleFunc("/repos/kubernetes/kubernetes/releases", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `[{"tag_name":"v1.31.3"}]`) })
+	inst := NewInstallerForConfig(cfg)
+	legacy := filepath.Join(inst.GetBinDir(), "1.31.3", "kubectl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+	require.NoError(t, os.WriteFile(legacy, []byte("unrelated legacy executable"), 0o700))
+	_, err := inst.FindBinaryPath("kubernetes", "kubernetes/kubectl", "1.31.3", "kubectl")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	require.NoError(t, os.RemoveAll(filepath.Dir(legacy)))
+	for _, name := range []string{"kubectl", "kubeadm"} {
+		bound, owner, repo, err := inst.BindToolSpec("mise:fixture/"+name, "1.31.3")
+		require.NoError(t, err)
+		require.Equal(t, "kubernetes", owner)
+		require.Equal(t, "kubernetes/"+name, repo)
+		_, _, _, version, err := bound.LatestTool(owner, repo)
+		require.NoError(t, err)
+		require.Equal(t, "v1.31.3", version)
+		path, err := bound.Install(owner, repo, "1.31.3")
+		require.NoError(t, err)
+		artifact, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, name+" artifact", string(artifact))
+	}
+	lock, err := lockfile.Load(filepath.Join(root, "toolchain.lock.yaml"))
+	require.NoError(t, err)
+	require.Len(t, lock.Tools, 2)
+	for _, name := range []string{"kubectl", "kubeadm"} {
+		id := "kubernetes/kubernetes/" + name
+		entry := lock.Tools[id].Versions["1.31.3"].Platforms[runtime.GOOS+"_"+runtime.GOARCH]
+		require.Equal(t, server.URL+"/asset/kubernetes/"+name, entry.URL)
+		require.NotEmpty(t, entry.Checksum)
+	}
+	cfg.Toolchain.FrozenLockFile = true
+	frozen := NewInstallerForConfig(cfg)
+	bound, owner, repo, err := frozen.BindToolSpec("mise:kubectl", "1.31.3")
+	require.NoError(t, err)
+	path, err := bound.Install(owner, repo, "1.31.3")
+	require.NoError(t, err)
+	_, err = bound.FindBinaryPath(owner, repo, "1.31.3")
+	require.NoError(t, err)
+	for _, bad := range []string{"aqua:org/../bad", "aqua:org/repo/../bad", "org/repo/extra"} {
+		_, _, _, err = inst.BindToolSpec(bad, "1")
+		require.Error(t, err)
+	}
+	got, err := frozen.ListAllInstalledTools()
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.NoError(t, bound.Uninstall(owner, repo, "1.31.3"))
+	require.NoFileExists(t, path)
+	sibling, err := frozen.FindBinaryPath("kubernetes", "kubernetes/kubeadm", "1.31.3")
+	require.NoError(t, err)
+	require.FileExists(t, sibling)
 }

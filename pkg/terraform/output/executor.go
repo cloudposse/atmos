@@ -519,7 +519,9 @@ func (e *Executor) execute(
 	// Prepend toolchain bin dirs to subprocess PATH so terraform/tofu subprocesses
 	// can also find toolchain-installed binaries. Uses PrependToPath to preserve
 	// any PATH overrides from the component's env section.
-	prependOutputToolchainPath(tenv, environMap)
+	if err := prependOutputToolchainPath(tenv, environMap); err != nil {
+		return nil, err
+	}
 	// terraform-exec rejects TF_VAR_* in SetEnv (issue #3231), so the runner gets a TF_VAR-free copy;
 	// the full environMap (with TF_VAR_* from init.pass_vars, issue #1412) is delivered to the init
 	// subprocess by the runner returned from withVarsInit, and still feeds the smart-init fingerprint.
@@ -575,10 +577,13 @@ func configureOutputCapture(runner TerraformRunner, opts *OutputOptions) *quietM
 	return capture
 }
 
-func prependOutputToolchainPath(tenv *dependencies.ToolchainEnvironment, environment map[string]string) {
-	if len(tenv.ToolchainDirs()) > 0 {
-		environment["PATH"] = tenv.PrependToPath(environment["PATH"])
+func prependOutputToolchainPath(tenv *dependencies.ToolchainEnvironment, environment map[string]string) error {
+	base := environment["PATH"]
+	path, err := tenv.RebasePath(base)
+	if err == nil && path != base {
+		environment["PATH"] = path
 	}
+	return err
 }
 
 // staticOutputValues keeps missing static-state support distinct from an empty static result.

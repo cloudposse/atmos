@@ -351,6 +351,9 @@ func (el *nixElement) installedEvidence(ctx context.Context, binary string, offl
 	if el.URL != "" {
 		v, err := nixVersion(ctx, el.URL+"#"+el.AttrPath, offline)
 		if err != nil {
+			if offline && ctx.Err() == nil {
+				return e, fmt.Errorf("%w: evaluating locked profile offline: %w", ErrNixCandidateUnavailable, err)
+			}
 			return e, err
 		}
 		e.Installed = v

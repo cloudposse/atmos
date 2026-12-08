@@ -474,3 +474,36 @@ func TestSystemQueuedSelectionReusesNewNativeInstallation(t *testing.T) {
 	require.Equal(t, resultSkipped, result[0].result)
 	require.NoFileExists(t, filepath.Join(root, "invocations"))
 }
+
+func TestWindowsIsolatedExecutableWithoutSymlinkPrivilege(t *testing.T) {
+	base, from := t.TempDir(), t.TempDir()
+	binary := filepath.Join(from, "probe.exe")
+	require.NoError(t, os.WriteFile(binary, []byte("one"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(from, "sibling.exe"), []byte("wrong"), 0o700))
+	linked, err := windowsBinaryDir(binary, base)
+	require.NoError(t, err)
+	require.Equal(t, base, linked)
+	_, err = windowsBinaryDir(binary, base)
+	require.NoError(t, err)
+	target, err := os.Lstat(filepath.Join(linked, "probe.exe"))
+	require.NoError(t, err)
+	require.True(t, target.Mode().IsRegular())
+	require.True(t, sameBinaryFile(binary, filepath.Join(linked, "probe.exe")))
+	// Replacing a host executable leaves an old hard link on disk. The new
+	// invocation must see the new content and expose only the new executable.
+	require.NoError(t, os.Remove(binary))
+	require.NoError(t, os.WriteFile(binary, []byte("two"), 0o700))
+	dir, err := windowsBinaryDir(binary, base)
+	require.NoError(t, err)
+	require.NotEqual(t, base, dir)
+	require.NoFileExists(t, filepath.Join(dir, "sibling.exe"))
+	got, err := os.ReadFile(filepath.Join(dir, "probe.exe"))
+	require.NoError(t, err)
+	require.Equal(t, "two", string(got))
+	again, err := copyWindowsExposure(binary, base)
+	require.NoError(t, err)
+	require.Equal(t, dir, again)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe.exe"), []byte("tampered"), 0o700))
+	_, err = copyWindowsExposure(binary, base)
+	require.ErrorContains(t, err, "unexpected executable content")
+}

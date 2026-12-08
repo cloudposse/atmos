@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -188,9 +189,32 @@ func WithSort(sort string) ListOption {
 	}
 }
 
+// PackageCoordinates returns the installation and lock identity. Aqua subpackages
+// have separate artifacts even when their downloads come from the same GitHub repository.
+func (t *Tool) PackageCoordinates() (string, string) {
+	defer perf.Track(nil, "registry.Tool.PackageCoordinates")()
+	if t.packageID != "" {
+		owner, repo, _ := strings.Cut(t.packageID, "/")
+		return owner, repo
+	}
+
+	return t.RepoOwner, t.RepoName
+}
+
+// BindAquaPackage records the selected backend and retains a subpackage's distinct artifact identity.
+func (t *Tool) BindAquaPackage(id string) {
+	defer perf.Track(nil, "registry.Tool.BindAquaPackage")()
+	t.Backend = "aqua:" + id
+	if strings.Count(id, "/") == 2 && ValidAquaPackageID(id) {
+		t.packageID = id
+	}
+}
+
 // Tool represents a single tool in the registry.
 type Tool struct {
+	packageID                  string
 	Locator                    string `yaml:"locator,omitempty" json:"Locator,omitempty"` // Copyable, registry-qualified shorthand in discovery results.
+	Unavailable                string `yaml:"unavailable,omitempty" json:"Unavailable,omitempty"`
 	searchAliases              []string
 	Backend                    string                     `yaml:"backend,omitempty" json:"Backend,omitempty"`
 	Name                       string                     `yaml:"name"`
