@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/tests"
@@ -90,6 +91,7 @@ func TestAtlantisAffectedComparisonRejectsConflictingTargets(t *testing.T) {
 	err := ExecuteAtlantisGenerateRepoConfigAffectedOnly(
 		&schema.AtmosConfiguration{}, path, "", "", "refs/heads/main", "", ".", "", "", false, "",
 	)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisInvalidFlags)
 	require.ErrorContains(t, err, "--repo-path")
 	require.NoFileExists(t, path)
 }

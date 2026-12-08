@@ -73,6 +73,8 @@ integrations:
         delete_source_branch_on_merge: true
 ```
 
+The built-in workflows run Terraform serially by default. To enable `parallel_plan` or `parallel_apply` for stacks that share a local component, set `provision.workdir.enabled: true` on those deployments. Each stack then has its own backend files and Terraform working directory.
+
 Atmos automatically uses the only configured template of each kind. For a shared custom workflow, declare the workflow under `integrations.atlantis.workflow_templates` and reference its name in an `integrations.atlantis.project_templates` entry. Each workflow name in the generated repository file must have one definition across the selected deployments. A project's `workflow` may also name a workflow configured on the Atlantis server.
 
 To select templates for a deployment in its stack manifest, set `settings.atlantis.project_template_name` or `settings.atlantis.config_template_name`. You can also specify an inline `project_template` or `config_template` under `settings.atlantis`. Selected deployments must agree on repository-wide settings. If their config templates differ, choose one with `--config-template`. Use `--project-template` to override the project template at generation time. [Generator options](/cli/commands/atlantis/generate-repo-config#flags)

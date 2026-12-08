@@ -44,7 +44,7 @@ func (t *atlantisTemplates[T]) resolve(settings map[string]any) (*T, error) {
 	if inline, ok := settings[t.kind+"_template"].(map[string]any); ok {
 		var template T
 		if err := mapstructure.Decode(inline, &template); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: decoding inline %s template: %w", errUtils.ErrAtlantisRepositoryConfig, t.kind, err)
 		}
 		return &template, nil
 	}
@@ -87,4 +87,19 @@ func renderAtlantisTemplate(template *schema.AtlantisProjectConfig, expand func(
 		project.Autoplan.WhenModified[i] = expand(pattern)
 	}
 	return project
+}
+
+// Atlantis accepts repo schema versions 2 and 3. Default before comparing the
+// settings contributed by separate projects, including explicit CLI selections.
+func normalizeAtlantisRepoConfig(repo *schema.AtlantisRepoConfig) (*schema.AtlantisRepoConfig, error) {
+	if repo == nil {
+		repo = &schema.AtlantisRepoConfig{}
+	}
+	if repo.Version == nil {
+		repo.Version = new(3)
+	}
+	if *repo.Version != 2 && *repo.Version != 3 {
+		return nil, fmt.Errorf("%w: unsupported repository template version %d; use 2 or 3", errUtils.ErrAtlantisRepositoryConfig, *repo.Version)
+	}
+	return repo, nil
 }

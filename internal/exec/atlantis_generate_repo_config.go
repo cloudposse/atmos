@@ -1,13 +1,14 @@
 package exec
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
-	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -129,15 +130,7 @@ func atlantisOptionsFromFlags(flags *pflag.FlagSet) (*atlantisGenerationOptions,
 		components = strings.Split(componentsCsv, comma)
 	}
 
-	tagValues, err := flags.GetStringSlice("tags")
-	if err != nil {
-		return nil, err
-	}
-	labelValues, err := flags.GetStringArray("labels")
-	if err != nil {
-		return nil, err
-	}
-	labels, err := tags.ParseLabelsFlagFrom(strings.Join(labelValues, comma), "--label/--labels")
+	selectors, err := atlantisSelectorsFromFlags(flags)
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +139,32 @@ func atlantisOptionsFromFlags(flags *pflag.FlagSet) (*atlantisGenerationOptions,
 		projectTemplate: projectTemplateName,
 		stacks:          stacks,
 		components:      components,
-		selectors:       AffectedFilter{Tags: tags.ParseTagsFlag(strings.Join(tagValues, comma)), Labels: labels},
+		selectors:       selectors,
 	}, nil
+}
+
+func atlantisSelectorsFromFlags(flags *pflag.FlagSet) (AffectedFilter, error) {
+	const comma = ","
+	tagValues, err := flags.GetStringSlice("tags")
+	if err != nil {
+		return AffectedFilter{}, err
+	}
+	tagSelectors := tags.ParseTagsFlag(strings.Join(tagValues, comma))
+	if len(tagSelectors) == 0 && (flags.Changed("tag") || flags.Changed("tags")) {
+		return AffectedFilter{}, fmt.Errorf("%w: empty --tag/--tags selector, expected at least one tag", errUtils.ErrInvalidFlag)
+	}
+	labelValues, err := flags.GetStringArray("labels")
+	if err != nil {
+		return AffectedFilter{}, err
+	}
+	labels, err := tags.ParseLabelsFlagFrom(strings.Join(labelValues, comma), "--label/--labels")
+	if err != nil {
+		return AffectedFilter{}, err
+	}
+	if len(labels) == 0 && (flags.Changed("label") || flags.Changed("labels")) {
+		return AffectedFilter{}, fmt.Errorf("%w: empty --label/--labels selector, expected key=value or key:value", errUtils.ErrInvalidFlag)
+	}
+	return AffectedFilter{Tags: tagSelectors, Labels: labels}, nil
 }
 
 // ExecuteAtlantisGenerateRepoConfigAffectedOnly generates repository configuration for Atlantis only for the affected components and stacks.
@@ -187,7 +204,7 @@ func executeAtlantisGenerateRepoConfigAffectedOnly(
 	comparison *DescribeAffectedCmdArgs,
 ) error {
 	if comparison.RepoPath != "" && (comparison.Ref != "" || comparison.SHA != "" || comparison.SSHKeyPath != "" || comparison.SSHKeyPassword != "") {
-		return errors.New("if the '--repo-path' flag is specified, the '--ref', '--sha', '--ssh-key' and '--ssh-key-password' flags can't be used")
+		return fmt.Errorf("%w: if the '--repo-path' flag is specified, the '--ref', '--sha', '--ssh-key' and '--ssh-key-password' flags can't be used", errUtils.ErrAtlantisInvalidFlags)
 	}
 	affected, err := GetAffectedComponents(comparison)
 	if err != nil {
@@ -195,9 +212,6 @@ func executeAtlantisGenerateRepoConfigAffectedOnly(
 	}
 
 	opts.affectedProjects = atlantisAffectedProjects(affected)
-	if len(opts.affectedProjects) == 0 && !opts.selectors.hasSelectors() {
-		return nil
-	}
 	return executeAtlantisGenerateRepoConfig(comparison.CLIConfig, outputPath, opts)
 }
 
@@ -233,8 +247,14 @@ func executeAtlantisGenerateRepoConfig(atmosConfig *schema.AtmosConfiguration, o
 	if err != nil {
 		return err
 	}
+	if outputPath == "" {
+		outputPath = atmosConfig.Integrations.Atlantis.Path
+	}
 	paths, err := newAtlantisPaths(atmosConfig)
 	if err != nil {
+		return err
+	}
+	if err := paths.setOutputPath(outputPath); err != nil {
 		return err
 	}
 	atlantisYaml, err := generateAtlantisProjects(atmosConfig, paths, opts, stacksMap)
@@ -243,9 +263,6 @@ func executeAtlantisGenerateRepoConfig(atmosConfig *schema.AtmosConfiguration, o
 	}
 
 	// Explicit paths override the integration setting. Otherwise the CLI writes YAML to stdout.
-	if outputPath == "" {
-		outputPath = atmosConfig.Integrations.Atlantis.Path
-	}
 	if outputPath == "" {
 		return u.PrintAsYAML(atmosConfig, atlantisYaml)
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cloudposse/atmos/pkg/ansi"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -105,13 +106,19 @@ components:
 		runGit(t, dir, "clone", "--quiet", "--no-local", dir, base)
 		runGit(t, base, "remote", "set-url", "origin", remote)
 
-		write("atlantis.yaml", "stale configuration")
-		out, err := run("--affected-only", "--repo-path", base, "--label=atlantis:true")
-		require.NoError(t, err, "%s", out)
-		empty := readConfig(t)
-		require.Empty(t, empty.Projects)
-		require.NotNil(t, empty.Autodiscover)
-		require.Equal(t, "disabled", empty.Autodiscover.Mode)
+		for _, flags := range [][]string{
+			{"--affected-only", "--repo-path", base},
+			{"--affected-only", "--repo-path", base, "--label=atlantis:true"},
+		} {
+			write("atlantis.yaml", "version: 3\nprojects: [{name: stale, dir: .}]\n")
+			out, err := run(flags...)
+			require.NoError(t, err, "%s", out)
+			empty := readConfig(t)
+			require.Empty(t, empty.Projects)
+			require.Empty(t, empty.Workflows)
+			require.NotNil(t, empty.Autodiscover)
+			require.Equal(t, "disabled", empty.Autodiscover.Mode)
+		}
 
 		write("stacks/deploy/dev.yaml", "name: dev\nimport: [catalog/app]\nvars: {replicas: 2}\n")
 		runGit(t, dir, "add", "stacks")
@@ -133,13 +140,22 @@ components:
 			require.ElementsMatch(t, tc.want, names)
 		}
 	})
-	t.Run("malformed input preserves file", func(t *testing.T) {
+	t.Run("invalid selector preserves file", func(t *testing.T) {
 		write("atlantis.yaml", "previous contents")
-		out, err := run("--label=atlantis")
-		require.Error(t, err)
-		require.Contains(t, string(out), "expected key=value or key:value")
-		contents, err := os.ReadFile(filepath.Join(dir, "atlantis.yaml"))
-		require.NoError(t, err)
-		require.Equal(t, "previous contents", string(contents))
+		for _, tc := range []struct{ arg, message string }{
+			{"--label=atlantis", "expected key=value or key:value"},
+			{"--label=", "empty --label/--labels selector"},
+			{"--labels=", "empty --label/--labels selector"},
+			{"--labels= , , ", "empty --label/--labels selector"},
+			{"--tag=", "empty --tag/--tags selector"},
+			{"--tags=, ,", "empty --tag/--tags selector"},
+		} {
+			out, err := run(tc.arg)
+			require.Error(t, err, "%s", tc.arg)
+			require.Contains(t, ansi.Strip(string(out)), tc.message)
+			contents, err := os.ReadFile(filepath.Join(dir, "atlantis.yaml"))
+			require.NoError(t, err)
+			require.Equal(t, "previous contents", string(contents))
+		}
 	})
 }

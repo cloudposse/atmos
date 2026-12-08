@@ -1,7 +1,9 @@
 package atlantis
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -15,7 +17,6 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
-	"github.com/cloudposse/atmos/tests"
 )
 
 func TestAtlantisGenerateRepoConfig(t *testing.T) {
@@ -35,7 +36,7 @@ func TestAtlantisGenerateRepoConfig(t *testing.T) {
 	projectTemplate.Workflow = workflowTemplateName
 
 	atlantisYaml := schema.AtlantisConfigOutput{}
-	atlantisYaml.Version = configTemplate.Version
+	atlantisYaml.Version = *configTemplate.Version
 	atlantisYaml.Automerge = configTemplate.Automerge
 	atlantisYaml.DeleteSourceBranchOnMerge = configTemplate.DeleteSourceBranchOnMerge
 	atlantisYaml.ParallelPlan = configTemplate.ParallelPlan
@@ -105,30 +106,53 @@ func TestExecuteAtlantisGenerateRepoConfigStackOverrides(t *testing.T) {
 }
 
 func TestExecuteAtlantisGenerateRepoConfigAffectedOnly(t *testing.T) {
-	// Check for Git repository with valid remotes precondition
-	tests.RequireGitRemoteWithValidURL(t)
+	repo := t.TempDir()
+	require.NoError(t, os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "examples", "demo-atlantis"))))
+	t.Chdir(repo)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
+	t.Setenv("ATMOS_BASE_PATH", ".")
 
-	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
-	assert.Nil(t, err)
+	// Keep the physical manifest path different from the logical stack name used by Atlantis.
+	manifest := filepath.Join("stacks", "deploy", "first-slot.yaml")
+	require.NoError(t, os.Rename(filepath.Join("stacks", "deploy", "demo.yaml"), manifest))
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	const remote = "https://example.invalid/atmos/affected-fixture.git"
+	runGit(repo, "init", "--quiet")
+	runGit(repo, "config", "user.name", "Atlantis Test")
+	runGit(repo, "config", "user.email", "atlantis@example.invalid")
+	runGit(repo, "config", "commit.gpgsign", "false")
+	runGit(repo, "config", "core.hooksPath", t.TempDir())
+	runGit(repo, "remote", "add", "origin", remote)
+	runGit(repo, "add", "atmos.yaml", "stacks", "components")
+	runGit(repo, "commit", "--quiet", "-m", "baseline")
+	base := filepath.Join(t.TempDir(), "base")
+	runGit(repo, "clone", "--quiet", "--no-local", repo, base)
+	runGit(base, "remote", "set-url", "origin", remote)
 
-	// We are using `atmos.yaml` from this dir. This `atmos.yaml` has set base_path: "../../tests/fixtures/scenarios/complete",
-	// which will be wrong for the remote repo which is cloned into a temp dir.
-	// Set the correct base path for the cloned remote repo
-	atmosConfig.BasePath = "./tests/fixtures/scenarios/complete"
+	before, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	after := bytes.Replace(before, []byte("Hello from Atlantis"), []byte("Changed greeting"), 1)
+	require.NotEqual(t, before, after)
+	require.NoError(t, os.WriteFile(manifest, after, 0o600))
+	runGit(repo, "add", manifest)
+	runGit(repo, "commit", "--quiet", "-m", "change demo greeting")
 
-	err = e.ExecuteAtlantisGenerateRepoConfigAffectedOnly(
-		&atmosConfig,
-		"/dev/stdout",
-		"",
-		"",
-		"",
-		"",
-		"../..",
-		"",
-		"",
-		false,
-		"",
-	)
-
-	assert.Nil(t, err)
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	output := filepath.Join(t.TempDir(), "affected.yaml")
+	require.NoError(t, e.ExecuteAtlantisGenerateRepoConfigAffectedOnly(&config, output, "", "", "", "", base, "", "", false, ""))
+	data, err := os.ReadFile(output)
+	require.NoError(t, err)
+	var result schema.AtlantisConfigOutput
+	require.NoError(t, yaml.Unmarshal(data, &result))
+	require.Len(t, result.Projects, 1)
+	require.Equal(t, "demo-hello", result.Projects[0].Name)
+	require.Len(t, result.Workflows, 1)
+	require.Contains(t, result.Workflows, result.Projects[0].Workflow)
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	atmosgit "github.com/cloudposse/atmos/pkg/git"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -16,6 +17,7 @@ import (
 // Atlantis resolves project.dir against the checkout and autoplan globs against project.dir.
 type atlantisPaths struct {
 	repository, commandDir, terraformDir, stacksDir string
+	outputFile                                      string
 }
 
 func newAtlantisPaths(config *schema.AtmosConfiguration) (atlantisPaths, error) {
@@ -36,7 +38,10 @@ func newAtlantisPaths(config *schema.AtmosConfiguration) (atlantisPaths, error) 
 }
 
 func (p atlantisPaths) relativeToRepository(target string) (string, error) {
-	rel, err := filepath.Rel(p.repository, target)
+	// Git may return the physical checkout while Atmos retains an alias such
+	// as /var on macOS. Resolve the existing prefix even for future files and globs.
+	root := filesystem.EvalSymlinksBestEffort(p.repository)
+	rel, err := filepath.Rel(root, filesystem.EvalSymlinksBestEffort(target))
 	if err != nil {
 		return "", err
 	}
@@ -46,15 +51,20 @@ func (p atlantisPaths) relativeToRepository(target string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func (p atlantisPaths) manifestPath(name string) (string, error) {
-	path := filepath.Join(p.stacksDir, filepath.FromSlash(name))
-	// Stack processing strips the extension from both manifests and resolved imports.
-	if _, err := os.Stat(path + ".yml"); err == nil {
-		return path + ".yml", nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+// Output filenames are relative to the caller's working directory. Exporting the
+// configuration elsewhere still targets the usual Atlantis file in the checkout.
+func (p *atlantisPaths) setOutputPath(output string) error {
+	if output == "" {
+		return nil
 	}
-	return path + ".yaml", nil
+	absolute, err := filepath.Abs(output)
+	if err != nil {
+		return err
+	}
+	if _, err := p.relativeToRepository(absolute); err == nil {
+		p.outputFile = absolute
+	}
+	return nil
 }
 
 func (p atlantisPaths) watchPaths(componentDir, file string, imports []string) ([]string, error) {
@@ -62,7 +72,11 @@ func (p atlantisPaths) watchPaths(componentDir, file string, imports []string) (
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), filepath.Join(p.commandDir, "atmos.yaml"), filepath.Join(p.repository, "atlantis.yaml")}
+	atlantisFile := p.outputFile
+	if atlantisFile == "" {
+		atlantisFile = filepath.Join(p.repository, "atlantis.yaml")
+	}
+	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), filepath.Join(p.commandDir, "atmos.yaml"), atlantisFile}
 	patterns, err := p.relativeWatches(paths)
 	if err != nil {
 		return nil, err
@@ -73,23 +87,39 @@ func (p atlantisPaths) watchPaths(componentDir, file string, imports []string) (
 }
 
 func (p atlantisPaths) watchManifests(file string, imports []string) ([]string, error) {
-	paths := make([]string, 0, len(imports)+1)
+	var paths []string
 	for _, name := range append(slices.Clone(imports), file) {
-		path, err := p.manifestPath(name)
-		if err != nil {
-			return nil, err
+		base := filepath.Join(p.stacksDir, filepath.FromSlash(name))
+		// The loader strips extensions from manifests and imports. Both candidates
+		// can exist even when only one is selected in stacks.included_paths.
+		found := false
+		for _, ext := range []string{".yaml", ".yml"} {
+			candidate := base + ext
+			if _, err := os.Stat(candidate); err == nil {
+				paths = append(paths, candidate)
+				found = true
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
-		paths = append(paths, path)
+		if !found {
+			paths = append(paths, base+".yaml")
+		}
 	}
 	return p.relativeWatches(paths)
 }
 
 func (p atlantisPaths) relativeWatches(paths []string) ([]string, error) {
+	project, err := p.relativeToRepository(p.commandDir)
+	if err != nil {
+		return nil, err
+	}
 	for i, path := range paths {
-		if _, err := p.relativeToRepository(path); err != nil {
+		target, err := p.relativeToRepository(path)
+		if err != nil {
 			return nil, err
 		}
-		rel, err := filepath.Rel(p.commandDir, path)
+		rel, err := filepath.Rel(project, target)
 		if err != nil {
 			return nil, err
 		}

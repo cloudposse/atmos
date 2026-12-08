@@ -58,7 +58,7 @@ func TestAtlantisDefaultProjects(t *testing.T) {
 func TestAtlantisSelectedWorkflowTemplates(t *testing.T) {
 	config := &schema.AtmosConfiguration{}
 	config.Integrations.Atlantis = schema.Atlantis{
-		ConfigTemplates:   map[string]schema.AtlantisRepoConfig{"configured": {Version: 3, ParallelPlan: true}},
+		ConfigTemplates:   map[string]schema.AtlantisRepoConfig{"configured": {Version: new(3), ParallelPlan: true}},
 		ProjectTemplates:  map[string]schema.AtlantisProjectConfig{"configured": {Name: "{stack}-{component}", Dir: "{component-path}", Workspace: "{workspace}", Workflow: "{stack}-workflow", Autoplan: schema.AtlantisProjectAutoplanConfig{WhenModified: []string{"{component-path}/*.tf"}}}},
 		WorkflowTemplates: map[string]any{"qa-workflow": "global", "unused": "unused"},
 	}
@@ -94,7 +94,7 @@ func TestAtlantisSelectedWorkflowTemplates(t *testing.T) {
 func TestAtlantisTemplatePrecedence(t *testing.T) {
 	config := &schema.AtmosConfiguration{}
 	config.Integrations.Atlantis = schema.Atlantis{
-		ConfigTemplates:  map[string]schema.AtlantisRepoConfig{"legacy": {Version: 2}, "modern": {Version: 3}},
+		ConfigTemplates:  map[string]schema.AtlantisRepoConfig{"legacy": {Version: new(2)}, "modern": {Version: new(3)}},
 		ProjectTemplates: map[string]schema.AtlantisProjectConfig{"x": {Name: "x-{stack}", Workflow: "server-side"}, "y": {Name: "y-{stack}"}},
 	}
 	section := func(settings map[string]any) map[string]any {
@@ -147,6 +147,7 @@ func TestAtlantisTemplatePrecedence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := generateAtlantisProjects(config, paths, &atlantisGenerationOptions{}, stacked(local, test.settings))
+			assert.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 			assert.ErrorContains(t, err, test.message)
 		})
 	}
