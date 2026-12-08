@@ -46,16 +46,12 @@ func (t *toolIdentity) installer() *toolchain.Installer {
 	return t.locator
 }
 
-// splitOwnerRepo parses "owner/repo" exactly.
+// splitOwnerRepo keeps an Aqua subpackage in the repository suffix.
 func splitOwnerRepo(name string) (owner, repo string, ok bool) {
-	if registry.IsNamedMiseLocator(name) {
+	if !registry.ValidAquaPackageID(name) {
 		return "", "", false
 	}
-	parts := strings.Split(name, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false
-	}
-	return parts[0], parts[1], true
+	return strings.Cut(name, "/")
 }
 
 // offline resolves a tool name to "owner/repo" without registry access, using

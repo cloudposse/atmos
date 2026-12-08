@@ -280,3 +280,21 @@ func TestPackagePreviewValidatesNativeSpec(t *testing.T) {
 	p.native = []string{"fixture/native@1"}
 	require.NoError(t, p.preview())
 }
+
+func TestPackagePreviewUsesManifestVersion(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "demo.toml"), []byte(`backends=[{full="aqua:vendor/old",max_version="1.9"},"aqua:vendor/new"]`), 0o600))
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("mise:team/demo 2.0\n"), 0o600))
+	p := packagePlan{cfg: cfg, native: []string{"mise:team/demo"}}
+	out := captureUITestOutput(t, func() { require.NoError(t, p.preview()) })
+	require.Contains(t, out, "vendor/new")
+}
+
+func TestExplicitInfoToleratesMalformedManifest(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	cfg.Toolchain.Registries[0].Tools["fixture/native"] = map[string]any{"type": "http", "url": "https://example.invalid/native"}
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("unrelated\n"), 0o600))
+	require.NoError(t, InfoExec("fixture/native@1", "json"))
+	require.ErrorContains(t, InfoExec("fixture/native", "json"), "missing version")
+}

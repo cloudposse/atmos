@@ -80,7 +80,7 @@ func (ur *URLRegistry) ResolveCachedShortName(name string) (string, string, erro
 		return "", "", fmt.Errorf("%w: invalid cached Aqua identities in %s", ErrCatalogUnavailableOffline, path)
 	}
 	id := names[name]
-	if id != "" && !ValidBackendID(id) {
+	if id != "" && !ValidAquaPackageID(id) {
 		return "", "", fmt.Errorf("%w: invalid cached Aqua identity %q", ErrCatalogUnavailableOffline, id)
 	}
 	return ur.resolveIndexedName(names, name)

@@ -8,10 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
 )
+
+const maxMarkerFilenameBytes = 255
 
 // prepareLockChecksum honors the locked digest algorithm even if upstream
 // checksum metadata is missing, disabled, or has changed since locking.
@@ -85,15 +88,26 @@ func packageLockID(tool *registry.Tool) string {
 // and recording it in this project's lockfile. A sibling marker survives the
 // extractor, and prevents retry or execution from mistaking it for a finished install.
 func (i *Installer) pendingLockMarker(owner, repo, version string) string {
-	return filepath.Join(i.GetToolDir(owner, repo), fmt.Sprintf("%s.pending-lock-%x", version, sha256.Sum256([]byte(i.lockFilePath))))
+	dir := i.GetToolDir(owner, repo)
+	legacy := fmt.Sprintf("%s.pending-lock-%x", version, sha256.Sum256([]byte(i.lockFilePath)))
+	if len(legacy) <= maxMarkerFilenameBytes && !strings.ContainsAny(version, `/\`) {
+		path := filepath.Join(dir, legacy)
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return path
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf(".pending-lock-%x", sha256.Sum256([]byte(version+"\x00"+i.lockFilePath))))
 }
 
 func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result *verification.Result) (string, bool, error) {
-	if !i.useLockFile || i.frozenLockFile || i.lockFilePath == "" || result == nil || result.Checksum == "" {
+	if !i.useLockFile || i.lockFilePath == "" || result == nil || result.Checksum == "" {
 		return "", false, nil
 	}
 	owner, repo := tool.PackageCoordinates()
 	path := i.pendingLockMarker(owner, repo, version)
+	if i.frozenLockFile {
+		return path, false, nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), defaultMkdirPermissions); err != nil {
 		return "", false, err
 	}
@@ -105,6 +119,17 @@ func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result 
 		return "", false, err
 	}
 	return path, true, marker.Close()
+}
+
+func finishLockRecord(path string) error {
+	if path == "" {
+		return nil
+	}
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (i *Installer) checkPendingLock(owner, repo, version string) error {

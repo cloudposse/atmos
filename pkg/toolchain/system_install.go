@@ -232,21 +232,32 @@ func (s *SystemSelection) writePackageStatus() error {
 	return data.Writeln(fmt.Sprintf("%s\t%s\t%s\t%s\t%s %s", s.Name, s.Request, provider, installed, s.state(), strings.Join(s.Reasons, ", ")))
 }
 
+func (p *packagePlan) previewNative(spec string) error {
+	name, version, err := ParseToolVersionArg(spec)
+	if err != nil {
+		return err
+	}
+	if (version == "" || name == "atmos") && isDevelopmentArtifact(name, version) {
+		ui.Infof("Would install development artifact %s with Atmos", spec)
+		return nil
+	}
+	version, err = nativeInstallVersion(name, spec, version)
+	if err != nil {
+		return err
+	}
+	_, owner, repo, err := NewInstallerForConfig(p.cfg).BindToolSpec(name, version)
+	if err != nil {
+		return fmt.Errorf("resolve %s for install preview: %w", spec, err)
+	}
+	ui.Infof("Would install %s with Atmos (%s/%s)", spec, owner, repo)
+	return nil
+}
+
 func (p *packagePlan) preview() error {
 	for _, spec := range p.native {
-		name, version, err := ParseToolVersionArg(spec)
-		if err != nil {
+		if err := p.previewNative(spec); err != nil {
 			return err
 		}
-		if (version == "" || name == "atmos") && isDevelopmentArtifact(name, version) {
-			ui.Infof("Would install development artifact %s with Atmos", spec)
-			continue
-		}
-		_, owner, repo, err := NewInstallerForConfig(p.cfg).BindToolSpec(name, version)
-		if err != nil {
-			return fmt.Errorf("resolve %s for install preview: %w", spec, err)
-		}
-		ui.Infof("Would install %s with Atmos (%s/%s)", spec, owner, repo)
 	}
 	for _, manager := range slices.Sorted(maps.Keys(p.groups)) {
 		tx, err := systemBatch(p.cfg, manager, p.groups[manager])

@@ -119,6 +119,11 @@ func saveToolVersionsUnlocked(filePath string, toolVersions *ToolVersions) error
 		return fmt.Errorf("%w: toolVersions or toolVersions.Tools is nil", ErrInvalidToolSpec)
 	}
 	for tool, versions := range toolVersions.Tools {
+		for _, version := range versions {
+			if strings.HasPrefix(version, "#") {
+				return fmt.Errorf("%w: version %q for %s starts a manifest comment", ErrInvalidToolSpec, version, tool)
+			}
+		}
 		if slices.Contains(versions, "") {
 			return fmt.Errorf("%w: tool '%s' is missing a version", ErrInvalidToolSpec, tool)
 		}

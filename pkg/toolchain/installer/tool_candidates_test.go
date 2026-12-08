@@ -182,3 +182,23 @@ func TestInstalledCandidatesRequireCommittedVersionRecord(t *testing.T) {
 	require.Len(t, candidates, 1)
 	require.True(t, candidates[0].AcceptsVersion("2"))
 }
+
+func TestPreserveLegacyLatestIdentity(t *testing.T) {
+	root := t.TempDir()
+	const name = "mise:team/dev"
+	catalog := filepath.Join(root, "dev.toml")
+	require.NoError(t, os.WriteFile(catalog, []byte(`backends=["aqua:fixture/tools/dev"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Registries: []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")))
+	binary := inst.GetBinaryPath("fixture", "tools/dev", "2.0", "dev")
+	require.NoError(t, os.MkdirAll(filepath.Dir(binary), 0o700))
+	require.NoError(t, os.WriteFile(binary, nil, 0o700))
+	require.NoError(t, inst.CreateLatestFile("fixture", "tools/dev", "2.0"))
+	require.Nil(t, inst.InstalledLatestVersion(name))
+	require.NoError(t, inst.PreserveInstalledIdentities(map[string][]string{name: {"latest"}}))
+	require.NoError(t, os.Remove(catalog))
+	require.Equal(t, &InstalledToolVersion{"fixture", "tools/dev", "2.0"}, inst.InstalledLatestVersion(name))
+	owner, repo, ok := inst.readInstalledIdentity(name, "2.0")
+	require.True(t, ok)
+	require.Equal(t, "fixture/tools/dev", owner+"/"+repo)
+}

@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -10,10 +11,14 @@ import (
 	"sort"
 	"strings"
 
+	"al.essio.dev/pkg/shellescape"
+
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
+	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
 // ToolPath represents a tool with its version and path.
@@ -284,9 +289,30 @@ func ExternalBinaryDir(name, binary, searchPath string) (string, error) {
 	if err == nil && (first == binary || sameBinaryFile(first, binary)) {
 		return "", nil
 	}
-	dir, err := SystemBinaryDir(binary)
+	dir, err := forwardingBinaryDir(binary)
 	if err == nil && first != "" && filepath.Dir(first) == dir {
 		return "", nil
 	}
 	return dir, err
+}
+
+// Invoke the absolute executable so launchers can locate sibling runtime files via $0.
+func forwardingBinaryDir(binary string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return SystemBinaryDir(binary)
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		return "", err
+	}
+	dir, err := xdg.GetXDGCacheDir(filepath.Join("command-wrappers", fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))), privateSystemDirMode)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, filepath.Base(binary))
+	script := "#!/bin/sh\nexec " + shellescape.Quote(binary) + " \"$@\"\n"
+	if content, err := os.ReadFile(target); err == nil && string(content) == script {
+		return dir, nil
+	}
+	return dir, filesystem.NewOSFileSystem().WriteFileAtomic(target, []byte(script), privateSystemDirMode)
 }

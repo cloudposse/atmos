@@ -781,6 +781,9 @@ func TestURLRegistryUsesExactSubpackage(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "tools", tool.RepoName)
 		require.Equal(t, binary, tool.Name)
+		owner, repo, err := idx.ResolveCachedShortName(binary)
+		require.NoError(t, err)
+		require.Equal(t, "fixture/tools/"+binary, owner+"/"+repo)
 		require.Equal(t, "https://example.invalid/"+binary, tool.URL)
 	}
 	_, err := NewURLRegistry(server.URL+"/pkgs", "").GetTool("fixture", "tools/missing")

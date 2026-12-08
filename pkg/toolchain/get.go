@@ -163,7 +163,7 @@ func getVersions(installer *Installer, opts *versionOptions) ([]string, string, 
 // when the project declared an alias of the same catalog entry.
 func inspectionManifestEntry(inst *Installer, name, version, file string) (string, string, error) {
 	manifest, err := LoadToolVersions(file)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || (err != nil && version != "") {
 		return name, "", nil
 	}
 	if err != nil {

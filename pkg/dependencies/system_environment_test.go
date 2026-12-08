@@ -381,6 +381,10 @@ func TestExplicitNativePrimaryWinsOverBundledCommand(t *testing.T) {
 	for path, msg := range map[string]string{node: "managed-node", npm: "standalone-npm", filepath.Join(filepath.Dir(node), bundled): "bundled-npm", filepath.Join(filepath.Dir(npm), filepath.Base(node)): "bundled-node"} {
 		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho "+msg+"\n"), 0o755))
 	}
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(npm), "runtime.dat"), []byte("standalone-npm\n"), 0o600))
+		require.NoError(t, os.WriteFile(npm, []byte("#!/bin/sh\nread -r value < \"${0%/*}/runtime.dat\" && echo \"$value\"\n"), 0o755))
+	}
 	for _, tools := range []map[string]string{{"standalone/npm": "1.0.0"}, {"acme/node": "2.0.0", "standalone/npm": "1.0.0"}} {
 		env, err := ForCommand(cfg, &schema.Command{Dependencies: &schema.Dependencies{Tools: tools}})
 		require.NoError(t, err)

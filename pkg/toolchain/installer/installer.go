@@ -597,10 +597,8 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 	if err := i.RememberInstalledIdentity(version); err != nil {
 		return "", err
 	}
-	if marker != "" {
-		if err := os.Remove(marker); err != nil {
-			return "", err
-		}
+	if err := finishLockRecord(marker); err != nil {
+		return "", err
 	}
 	return binaryPath, nil
 }

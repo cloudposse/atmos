@@ -22,6 +22,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/lockfile"
 )
 
@@ -812,4 +813,24 @@ func TestDependencySelectorLatestSurvivesBackendTransition(t *testing.T) {
 	path, err := BuildToolchainPATH(cfg, pins)
 	require.NoError(t, err)
 	require.Contains(t, filepath.SplitList(path), filepath.Dir(first))
+}
+
+func TestInstalledSubpackageLatest(t *testing.T) {
+	const name = "mise:fixture/kubectl"
+	cfg, root := defaultsFixture(t, name+" latest\n")
+	cfg.Toolchain.Install = schema.ToolchainInstallNever
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Name: "fixture", Type: "mise", Source: root}}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "kubectl.toml"), []byte(`backends=["aqua:kubernetes/kubernetes/kubectl"]`), 0o600))
+	bound, owner, repo, err := toolchain.NewInstallerForConfig(cfg).BindToolSpec(name, "1.0")
+	require.NoError(t, err)
+	path := bound.GetBinaryPath(owner, repo, "1.0", installer.EnsureWindowsExeExtension("kubectl"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, nil, 0o700))
+	require.NoError(t, bound.CreateLatestFile(owner, repo, "1.0"))
+	env, err := ForInstalledProjectTools(cfg)
+	require.NoError(t, err)
+	require.Equal(t, path, env.Resolve("kubectl"))
+	env, err = ForExplicitDependencies(cfg, map[string]string{name: "latest"})
+	require.NoError(t, err)
+	require.Equal(t, path, env.Resolve("kubectl"))
 }

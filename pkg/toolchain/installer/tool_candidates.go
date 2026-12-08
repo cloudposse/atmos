@@ -310,14 +310,63 @@ func (i *Installer) PreserveInstalledIdentities(tools map[string][]string) error
 			if err != nil || selected.source == nil || selected.source == unscopedAqua {
 				continue
 			}
-			if _, err := os.Stat(i.GetBinaryPath(selected.owner, selected.repo, version, "")); err == nil {
-				if err := i.writeInstalledIdentity(name, version, selected.owner+"/"+selected.repo); err != nil {
-					return err
-				}
+			if err := i.preserveInstalledIdentity(name, version, selected); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+func (i *Installer) preserveInstalledIdentity(name, version string, selected toolSelection) error {
+	latest := version == latestSelector
+	if latest {
+		concrete, err := i.legacyLatestVersion(name, selected)
+		if err != nil || concrete == "" {
+			return err
+		}
+		version = concrete
+	}
+	info, err := os.Stat(i.GetBinaryPath(selected.owner, selected.repo, version, ""))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := i.writeInstalledIdentity(name, version, selected.owner+"/"+selected.repo); err != nil {
+		return err
+	}
+	if latest && selected.source.Type == miseRegistryType {
+		return i.writeSelectorLatest(name, selected.owner, selected.repo, version)
+	}
+	return nil
+}
+
+// legacyLatestVersion finds a concrete version only when a selector needs migration.
+func (i *Installer) legacyLatestVersion(name string, selected toolSelection) (string, error) {
+	if _, ok := i.selectorLatest(name); ok {
+		return "", nil
+	}
+	// ReadLatestFile creates its lock directory. Only visit existing pointers.
+	_, err := os.Stat(filepath.Join(i.GetToolDir(selected.owner, selected.repo), latestSelector))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	concrete, err := i.ReadLatestFile(selected.owner, selected.repo)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsLocal(concrete) || strings.ContainsAny(concrete, `/\`) || concrete == "." {
+		return "", nil
+	}
+	return concrete, nil
 }
 
 // selectorLatest returns the concrete artifact last installed for this selector.
@@ -337,7 +386,11 @@ func (i *Installer) recordSelectorLatest(owner, repo, version string) error {
 	if i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
 		return nil
 	}
-	dir, err := i.bindingDir(i.selectedSpec)
+	return i.writeSelectorLatest(i.selectedSpec, owner, repo, version)
+}
+
+func (i *Installer) writeSelectorLatest(name, owner, repo, version string) error {
+	dir, err := i.bindingDir(name)
 	if err != nil || dir == "" {
 		return err
 	}
