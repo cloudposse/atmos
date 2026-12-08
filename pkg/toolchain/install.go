@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -200,7 +201,7 @@ func installRelease(tool, version string, opts installRequest) error {
 
 	// Handle "latest" keyword - pass it to InstallSingleTool which will resolve it.
 	// Skip .tool-versions update here; updateToolVersionsFile handles it below with the original tool name.
-	err = installSingleToolWithInstaller(installer, owner, repo, version, InstallOptions{
+	err = installSingleToolWithInstaller(context.Background(), installer, toolInfo{owner: owner, repo: repo, version: version}, InstallOptions{
 		IsLatest:               version == "latest",
 		ShowProgressBar:        opts.showProgressBar,
 		ShowInstallDetails:     opts.showProgressBar, // Single-tool mode shows verbose output.
@@ -241,33 +242,32 @@ func validateFrozenToolSpec(toolSpec string) error {
 func InstallSingleTool(owner, repo, version string, opts InstallOptions) error {
 	defer perf.Track(nil, "toolchain.InstallSingleTool")()
 
-	return installSingleToolWithInstaller(NewInstaller(), owner, repo, version, opts)
+	return installSingleToolWithInstaller(context.Background(), NewInstaller(), toolInfo{owner: owner, repo: repo, version: version}, opts)
 }
 
 // installSingleToolWithInstaller preserves the complete single-install lifecycle
 // while allowing concurrent batches to retain their worker-specific callbacks.
-func installSingleToolWithInstaller(installer *Installer, owner, repo, version string, opts InstallOptions) error {
-	if installer.Frozen() && version == "latest" {
+func installSingleToolWithInstaller(ctx context.Context, installer *Installer, tool toolInfo, opts InstallOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if installer.Frozen() && tool.version == "latest" {
 		return fmt.Errorf("%w: latest is not an exact version", errUtils.ErrFrozenLockfile)
 	}
 
 	// Start spinner immediately before any potentially slow operations.
 	spinner := &spinnerControl{showingSpinner: opts.ShowProgressBar}
-	message := fmt.Sprintf("Installing %s/%s@%s", owner, repo, version)
+	message := fmt.Sprintf("Installing %s/%s@%s", tool.owner, tool.repo, tool.version)
 	spinner.start(message)
 
-	// Resolve "latest" version if needed (network call - can be slow).
-	if opts.IsLatest && version == "latest" {
-		var err error
-		installer, owner, repo, version, err = installer.LatestTool(owner, repo)
-		if err != nil {
-			spinner.stop()
-			return fmt.Errorf("failed to resolve latest version: %w", err)
-		}
+	installer, err := resolveLatestVersionWithSpinner(installer, &tool, opts.IsLatest, spinner)
+	if err != nil {
+		return fmt.Errorf("failed to resolve latest version: %w", err)
 	}
+	owner, repo, version := tool.owner, tool.repo, tool.version
 
 	// Perform installation.
-	binaryPath, err := installer.Install(owner, repo, version)
+	binaryPath, err := installer.InstallContext(ctx, owner, repo, version)
 
 	// Stop spinner before printing any output.
 	spinner.stop()
@@ -280,7 +280,7 @@ func installSingleToolWithInstaller(installer *Installer, owner, repo, version s
 	}
 
 	// Handle post-installation tasks.
-	handleInstallSuccess(installResult{
+	handleInstallSuccess(ctx, installResult{
 		owner:                  owner,
 		repo:                   repo,
 		version:                version,
@@ -290,7 +290,7 @@ func installSingleToolWithInstaller(installer *Installer, owner, repo, version s
 		showHint:               opts.ShowHint,
 		skipToolVersionsUpdate: opts.SkipToolVersionsUpdate,
 	}, installer)
-	return nil
+	return ctx.Err()
 }
 
 // installFromToolVersions installs declared tools without rewriting the source manifest.
@@ -362,7 +362,7 @@ func installToolList(toolList []toolInfo, opts BatchInstallOptions) error {
 
 	installer := opts.newInstaller()
 	for i, tool := range toolList {
-		result, err := installOrSkipToolWithProgress(installer, tool, opts, true)
+		result, err := installOrSkipToolWithProgress(context.Background(), installer, tool, opts, true)
 		switch result {
 		case resultInstalled:
 			installedCount++
@@ -406,13 +406,13 @@ func buildToolListChecked(installer *Installer, toolVersions *ToolVersions) ([]t
 
 // installOrSkipTool installs or reuses a declared tool without changing its manifest.
 func installOrSkipTool(installer *Installer, tool toolInfo, reinstallFlag, showHint bool) (string, error) {
-	return installOrSkipToolWithProgress(installer, tool, BatchInstallOptions{
+	return installOrSkipToolWithProgress(context.Background(), installer, tool, BatchInstallOptions{
 		Reinstall: reinstallFlag, ShowHint: showHint, SkipToolVersionsUpdate: true,
 	}, true)
 }
 
 // installOrSkipToolWithProgress applies installation and declaration policy to fresh or cached tools.
-func installOrSkipToolWithProgress(installer *Installer, tool toolInfo, opts BatchInstallOptions, showProgress bool) (string, error) {
+func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, tool toolInfo, opts BatchInstallOptions, showProgress bool) (string, error) {
 	// Reject unsupported version formats (e.g. a hand-edited range/constraint in
 	// .tool-versions) before any lookup or network call, with a clear per-tool error
 	// instead of a raw HTTP 404 from treating the value as a literal release tag.
@@ -431,14 +431,14 @@ func installOrSkipToolWithProgress(installer *Installer, tool toolInfo, opts Bat
 	if err := installer.CheckFrozenEntry(tool.owner, tool.repo, tool.version); err != nil {
 		return resultFailed, err
 	}
-	_, err := installer.FindBinaryPath(tool.owner, tool.repo, tool.version)
+	_, err := installer.FindBinaryPathContext(ctx, tool.owner, tool.repo, tool.version)
 	if err == nil && !opts.Reinstall {
 		if err := recordBatchToolVersion(tool, opts); err != nil {
 			return resultFailed, err
 		}
 		return resultSkipped, nil
 	}
-	err = installSingleToolWithInstaller(installer, tool.owner, tool.repo, tool.version, InstallOptions{
+	err = installSingleToolWithInstaller(ctx, installer, tool, InstallOptions{
 		IsLatest:               tool.version == "latest",
 		ShowProgressBar:        showProgress,
 		ShowInstallDetails:     false, // Batch mode - showProgress handles the simple message.
@@ -844,7 +844,7 @@ func runBatchInstallWorker(jobs <-chan toolInfo, events chan<- batchEvent, opts 
 		}))
 		// The renderer owns batch output, including the final PATH hint.
 		opts.ShowHint = false
-		result, err := installOrSkipToolWithProgress(installer, tool, opts, false)
+		result, err := installOrSkipToolWithProgress(context.Background(), installer, tool, opts, false)
 		events <- batchEvent{tool: tool, result: result, err: err}
 	}
 }

@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
@@ -28,13 +30,11 @@ func selectNativeContext(ctx context.Context, cfg *schema.AtmosConfiguration, s 
 		s.Reasons = append(s.Reasons, "native fallback requires a portable release version")
 		return nil
 	}
-	candidate, err := s.bindNative(cfg, target, offline)
-	if candidate == nil || err != nil {
-		return err
-	}
-	version, reason, err := candidate.chooseVersion(ctx, s.Request, target)
+	s.nativeTarget = target
+	c := nativeCandidate{inst: NewInstallerForConfig(cfg), cfg: cfg, offline: offline}
+	version, reason, err := c.chooseVersion(ctx, s.Request, target)
 	if err != nil {
-		return err
+		return s.nativeLookupError(target, err)
 	}
 	if reason != "" {
 		s.Reasons = append(s.Reasons, reason)
@@ -44,31 +44,33 @@ func selectNativeContext(ctx context.Context, cfg *schema.AtmosConfiguration, s 
 		s.Reasons = append(s.Reasons, "native fallback requires a portable release version")
 		return nil
 	}
-	return candidate.selectVersion(s, version)
+	bound, err := c.bind(target, version)
+	if err != nil {
+		return s.nativeLookupError(target, err)
+	}
+	return bound.selectVersion(s, version)
 }
 
-func (s *SystemSelection) bindNative(cfg *schema.AtmosConfiguration, target string, offline bool) (*nativeCandidate, error) {
-	inst := NewInstallerForConfig(cfg)
-	s.nativeTarget = target
-	var owner, repo string
+func (c nativeCandidate) bind(target, version string) (nativeCandidate, error) {
 	var err error
-	if offline {
-		owner, repo, err = inst.ResolveInstalledIdentity(target, s.Request)
+	if c.offline {
+		c.owner, c.repo, err = c.inst.ResolveInstalledIdentity(target, version)
 	} else {
-		inst, owner, repo, err = inst.BindToolSpec(target, s.Request)
+		c.inst, c.owner, c.repo, err = c.inst.BindToolSpec(target, version)
 	}
-	if errors.Is(err, registry.ErrCatalogUnavailableOffline) {
+	return c, err
+}
+
+func (s *SystemSelection) nativeLookupError(target string, err error) error {
+	switch {
+	case errors.Is(err, registry.ErrCatalogUnavailableOffline):
 		s.Reasons = append(s.Reasons, "no cached native identity for "+target)
-		return nil, nil
-	}
-	if errors.Is(err, errUtils.ErrToolNotInRegistry) || errors.Is(err, registry.ErrToolNotFound) {
+	case errors.Is(err, errUtils.ErrToolNotInRegistry), errors.Is(err, registry.ErrToolNotFound):
 		s.Reasons = append(s.Reasons, "native fallback unavailable: "+target)
-		return nil, nil
+	default:
+		return err
 	}
-	if err != nil {
-		return nil, err
-	}
-	return &nativeCandidate{inst: inst, cfg: cfg, owner: owner, repo: repo, offline: offline}, nil
+	return nil
 }
 
 func (c *nativeCandidate) selectVersion(s *SystemSelection, version string) error {
@@ -81,7 +83,7 @@ func (c *nativeCandidate) selectVersion(s *SystemSelection, version string) erro
 	if source, backend := inst.BoundSource(); backend != "" {
 		s.Registry, s.Backend = source, backend
 	}
-	binary, err := inst.FindBinaryPath(owner, repo, version)
+	binary, err := inst.FindBinaryPath(owner, repo, version, s.binaryOverride)
 	s.Binary = binary
 	if err == nil {
 		s.Ready = true
@@ -105,7 +107,11 @@ type nativeCandidate struct {
 
 func (c *nativeCandidate) chooseVersion(ctx context.Context, request, target string) (string, string, error) {
 	if request == packagePresent {
-		v, err := c.presenceVersion(target)
+		bound, err := c.bind(target, request)
+		if err != nil {
+			return "", "", err
+		}
+		v, err := bound.presenceVersion(target)
 		if err != nil {
 			return "", "", err
 		}
@@ -161,10 +167,20 @@ func (c *nativeCandidate) localVersions(frozen bool) ([]string, error) {
 }
 
 func (c *nativeCandidate) constrainedVersion(ctx context.Context, request, target string) (string, string, error) {
-	frozen := c.cfg != nil && c.cfg.Toolchain.FrozenLockFile
-	versions, err := c.localVersions(frozen)
+	candidates, err := c.inst.ToolCandidates(target, c.offline)
 	if err != nil {
 		return "", "", err
+	}
+	frozen := c.inst.Frozen()
+	var versions []string
+	for _, candidate := range candidates {
+		local := *c
+		local.owner, local.repo = candidate.Owner, candidate.Repo
+		available, err := local.localVersions(frozen)
+		if err != nil {
+			return "", "", err
+		}
+		versions = appendEligibleVersions(versions, available, candidate)
 	}
 	if v := matchingNative(versions, request); v != "" {
 		return v, "", nil
@@ -172,19 +188,48 @@ func (c *nativeCandidate) constrainedVersion(ctx context.Context, request, targe
 	if c.offline || frozen {
 		return "", "no local native version satisfies " + request, nil
 	}
-	recipe, err := c.inst.FindTool(c.owner, c.repo, "")
+	return c.remoteRangeVersion(ctx, candidates, request, target)
+}
+
+func appendEligibleVersions(versions, available []string, candidate installer.ToolCandidate) []string {
+	for _, version := range available {
+		if candidate.AcceptsVersion(version) {
+			versions = append(versions, version)
+		}
+	}
+	return versions
+}
+
+func (c *nativeCandidate) remoteRangeVersion(ctx context.Context, candidates []installer.ToolCandidate, request, target string) (string, string, error) {
+	var versions []string
+	reason := fmt.Sprintf("no %s version satisfies %q", target, request)
+	for _, candidate := range candidates {
+		bound, err := c.inst.BindCandidate(candidate)
+		if err != nil {
+			return "", "", err
+		}
+		available, err := CandidateVersions(ctx, bound, candidate.Owner, candidate.Repo)
+		if errors.Is(err, errUnsupportedVersionSource) {
+			reason = err.Error()
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		versions = appendEligibleVersions(versions, available, candidate)
+	}
+	if version := matchingNative(versions, request); version != "" {
+		return version, "", nil
+	}
+	return "", reason, nil
+}
+
+// CandidateVersions enumerates releases or tags from a source-bound native recipe.
+func CandidateVersions(ctx context.Context, bound *Installer, owner, repo string) ([]string, error) {
+	defer perf.Track(nil, "toolchain.CandidateVersions")()
+	recipe, err := bound.FindTool(owner, repo, "")
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	versions, err = nativeRecipeVersions(ctx, c.owner, c.repo, versionSource{recipe.VersionSource, recipe.VersionPrefix}, 0)
-	if errors.Is(err, errUnsupportedVersionSource) {
-		return "", err.Error(), nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if v := matchingNative(versions, request); v != "" {
-		return v, "", nil
-	}
-	return "", fmt.Sprintf("no %s version satisfies %q", target, request), nil
+	return nativeRecipeVersions(ctx, owner, repo, versionSource{recipe.VersionSource, recipe.VersionPrefix}, 0)
 }

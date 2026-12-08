@@ -1,8 +1,6 @@
 package dependencies
 
 import (
-	"path"
-	"slices"
 	"sort"
 	"strings"
 
@@ -79,12 +77,11 @@ func usableDefaults(manifest map[string]string) map[string]string {
 // groupDefaults collapses manifest entries that identify the same tool. Entries
 // whose tool cannot be resolved, or that an explicit dependency overrides, are
 // skipped. The same tool pinned to two different versions is an error.
-func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity, req planRequest) ([]defaultGroup, error) {
+func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity, req planRequest, hosts map[string]string) ([]defaultGroup, error) {
 	byIdentity := make(map[string]int, len(usable))
 	var groups []defaultGroup
-	hostIDs := ids.hostIdentities(usable)
 	for _, tool := range sortedKeys(usable) {
-		id, system := ids.defaultIdentity(tool, usable[tool], req, hostIDs, overridden)
+		id, system := ids.defaultIdentity(tool, usable[tool], req, hosts, overridden)
 		if id == "" {
 			continue
 		}
@@ -113,30 +110,47 @@ func versionConflictError(identity, firstKey, firstVersion, secondKey, secondVer
 		Err()
 }
 
-func (ids *toolIdentity) hostIdentities(usable map[string]string) map[string]bool {
-	hostIDs := make(map[string]bool)
-	for tool := range usable {
-		id, system, err := ids.declarationIdentity(tool)
-		if system && err == nil {
-			hostIDs[id] = true
+// Host-only declarations can use their declared names. A different native selector
+// needs a catalog comparison before the two can be treated as equivalent.
+func (ids *toolIdentity) hostIdentities(manifest, explicit map[string]string) map[string]string {
+	versions := make(map[string]string)
+	nativeNames := make(map[string]bool)
+	for _, scope := range []map[string]string{manifest, explicit} {
+		for _, tool := range sortedKeys(scope) {
+			raw, system, err := ids.declarationIdentity(tool)
+			if err != nil {
+				continue
+			}
+			if system {
+				versions[raw] = scope[tool]
+			} else {
+				nativeNames[raw] = true
+			}
 		}
 	}
-	return hostIDs
+	for name := range versions {
+		delete(nativeNames, name)
+	}
+	hosts := make(map[string]string, len(versions))
+	for name, version := range versions {
+		hosts[name] = name
+		if _, _, canonical := splitOwnerRepo(name); !canonical && len(nativeNames) > 0 {
+			if id, err := ids.nativeIdentity(name, version, ids.localOnly); err == nil {
+				hosts[name] = id
+			}
+		}
+	}
+	return hosts
 }
 
-func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hostIDs, overridden map[string]bool) (string, bool) {
+func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hosts map[string]string, overridden map[string]bool) (string, bool) {
 	raw, system, err := ids.declarationIdentity(tool)
 	if err != nil || overridden[raw] {
 		return "", false
 	}
-	selected := req.use == manifestSelected && slices.ContainsFunc(req.selected, func(exe string) bool { return ids.keyMatchesExecutable(tool, exe) })
-	localOnly := req.use != manifestInstallAll && !selected
-	id := raw
-	switch {
-	case hostIDs[raw]:
-	case hostIDs[path.Base(raw)]:
-		id = path.Base(raw)
-	default:
+	id, host := hosts[raw]
+	if !host {
+		localOnly := req.use == manifestPresentOnly || (req.use == manifestSelected && len(req.selected) == 0)
 		id, err = ids.identity(tool, version, localOnly)
 	}
 	if err != nil {

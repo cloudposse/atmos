@@ -39,9 +39,12 @@ var (
 	// ErrPackageIndexesMissing means installed evidence can still be used, but
 	// the local repository metadata cannot establish a candidate or a miss.
 	ErrPackageIndexesMissing = errors.New("local package indexes are missing")
-	errInvalidRequirement    = errors.New("invalid system package requirement")
-	errManagerMetadata       = errors.New("invalid package manager metadata")
-	errManagerQuery          = errors.New("package manager query failed")
+	// ErrNixCandidateUnavailable accompanies installed profile evidence when the current source cannot be evaluated.
+	ErrNixCandidateUnavailable = errors.New("current Nix candidate unavailable")
+	errInvalidRequirement      = errors.New("invalid system package requirement")
+	errManagerMetadata         = errors.New("invalid package manager metadata")
+	errManagerQuery            = errors.New("package manager query failed")
+	errApkWarning              = errors.New("apk warning")
 )
 
 // Evidence contains native package revisions and the verified executable path,
@@ -127,9 +130,7 @@ func queryDiagnostic(command string, args []string, msg string) error {
 	}
 	switch command {
 	case managerApk:
-		if apkMissingCacheWarnings(args, msg) {
-			return fmt.Errorf("%w: run apk update to refresh repository indexes: %s", ErrPackageIndexesMissing, msg)
-		}
+		return apkDiagnostic(args, msg)
 	case aptCache:
 		for line := range strings.SplitSeq(msg, newline) {
 			if line != "" && !strings.HasPrefix(line, "N: Unable to locate package ") {
@@ -140,26 +141,13 @@ func queryDiagnostic(command string, args []string, msg string) error {
 	default:
 		return nil
 	}
-	return fmt.Errorf("%w: %s: %s", errManagerQuery, command, msg)
-}
-
-func apkMissingCacheWarnings(args []string, msg string) bool {
-	if len(args) == 0 || args[0] != policyCommand {
-		return false
-	}
-	for line := range strings.SplitSeq(msg, newline) {
-		if !strings.HasPrefix(line, "WARNING: opening from cache ") || !strings.HasSuffix(line, ": No such file or directory") {
-			return false
-		}
-	}
-	return true
 }
 
 func Inspect(ctx context.Context, manager, name, binary, profile string) (Evidence, error) {
 	defer perf.Track(nil, "systempackages.Inspect")()
 	var e Evidence
-	if binary != filepath.Base(binary) || binary == "." || binary == ".." {
-		return e, fmt.Errorf("%w: invalid executable %q", errInvalidRequirement, binary)
+	if err := ValidateBinaryName(binary); err != nil {
+		return e, err
 	}
 	switch manager {
 	case managerApt, managerApk:
@@ -173,9 +161,27 @@ func Inspect(ctx context.Context, manager, name, binary, profile string) (Eviden
 	case managerBrew:
 		return brewEvidence(ctx, name, binary)
 	case managerNix:
-		return nixEvidence(ctx, name, binary, profile)
+		return nixEvidence(ctx, name, binary, profile, false)
 	}
 	return e, fmt.Errorf("%w: unknown manager %q", errInvalidRequirement, manager)
+}
+
+// InspectInstalledNix reads the project profile and uses only cached Nix sources.
+func InspectInstalledNix(ctx context.Context, name, binary, profile string) (Evidence, error) {
+	defer perf.Track(nil, "systempackages.InspectInstalledNix")()
+	if err := ValidateBinaryName(binary); err != nil {
+		return Evidence{}, err
+	}
+	return nixEvidence(ctx, name, binary, profile, true)
+}
+
+// ValidateBinaryName ensures the requested executable is a single local filename.
+func ValidateBinaryName(binary string) error {
+	defer perf.Track(nil, "systempackages.ValidateBinaryName")()
+	if binary != filepath.Base(binary) || !filepath.IsLocal(binary) || binary == "." {
+		return fmt.Errorf("%w: invalid executable %q", errInvalidRequirement, binary)
+	}
+	return nil
 }
 
 func ownedBinary(files, name string) string {
@@ -273,17 +279,37 @@ func validFormula(name string) bool {
 	return true
 }
 
-func nixEvidence(ctx context.Context, name, binary, profile string) (Evidence, error) {
+func nixEvidence(ctx context.Context, name, binary, profile string, offline bool) (Evidence, error) {
 	if !validNix(name) {
 		return Evidence{}, fmt.Errorf("%w: invalid nix installable %q", errInvalidRequirement, name)
 	}
-	version, err := query(ctx, managerNix, "eval", "--no-write-lock-file", "--raw", name+".version")
-	if err != nil && !strings.Contains(err.Error(), "does not provide attribute") {
-		return Evidence{}, err
+	e, err := nixProfileEvidence(ctx, name, binary, profile, offline)
+	if err != nil || (offline && e.Installed == "") {
+		return e, err
 	}
-	e := Evidence{Candidate: version}
+	version, err := nixVersion(ctx, name, offline)
+	if err != nil && !strings.Contains(err.Error(), "does not provide attribute") {
+		if ctx.Err() != nil || e.Installed == "" {
+			return e, err
+		}
+		return e, fmt.Errorf("%w: evaluate %s: %w", ErrNixCandidateUnavailable, name, err)
+	}
+	e.Candidate = version
 	e.addVersion(version)
-	if _, err = os.Stat(profile); os.IsNotExist(err) {
+	return e, nil
+}
+
+func nixVersion(ctx context.Context, installable string, offline bool) (string, error) {
+	args := []string{"eval", "--no-write-lock-file", "--raw"}
+	if offline {
+		args = append(args, "--offline")
+	}
+	return query(ctx, managerNix, append(args, installable+".version")...)
+}
+
+func nixProfileEvidence(ctx context.Context, name, binary, profile string, offline bool) (Evidence, error) {
+	var e Evidence
+	if _, err := os.Stat(profile); os.IsNotExist(err) {
 		return e, nil
 	} else if err != nil {
 		return e, err
@@ -300,7 +326,7 @@ func nixEvidence(ctx context.Context, name, binary, profile string) (Evidence, e
 	for i := range elements {
 		el := &elements[i]
 		if el.matches(source, attr) {
-			return el.installedEvidence(ctx, e, binary)
+			return el.installedEvidence(ctx, binary, offline)
 		}
 	}
 	return e, nil
@@ -318,11 +344,12 @@ func (el *nixElement) matches(source, attr string) bool {
 	return (namespace == "legacyPackages" || namespace == "packages") && short == attr
 }
 
-func (el *nixElement) installedEvidence(ctx context.Context, e Evidence, binary string) (Evidence, error) {
+func (el *nixElement) installedEvidence(ctx context.Context, binary string, offline bool) (Evidence, error) {
+	var e Evidence
 	// The locked generation supplies the version even when a store name
 	// contains a hyphenated version or an output suffix such as "-dev".
 	if el.URL != "" {
-		v, err := query(ctx, managerNix, "eval", "--no-write-lock-file", "--raw", el.URL+"#"+el.AttrPath+".version")
+		v, err := nixVersion(ctx, el.URL+"#"+el.AttrPath, offline)
 		if err != nil {
 			return e, err
 		}

@@ -78,6 +78,13 @@ func (e Evidence) withOwnedBinary(ctx context.Context, binary, cmd string, args 
 		return e, nil
 	}
 	files, err := query(ctx, cmd, args...)
+	if errors.Is(err, errApkWarning) {
+		// apk info -L identifies the owner and installed revision in its header.
+		header, _, _ := strings.Cut(files, newline)
+		if header == args[len(args)-1]+"-"+e.Installed+" contains:" {
+			err = nil
+		}
+	}
 	if err == nil {
 		e.Binary = ownedBinary(files, binary)
 	}
@@ -86,38 +93,67 @@ func (e Evidence) withOwnedBinary(ctx context.Context, binary, cmd string, args 
 
 func apkEvidence(ctx context.Context, name, binary string) (Evidence, error) {
 	out, policyErr := query(ctx, managerApk, policyCommand, endOptions, name)
-	if policyErr != nil && !errors.Is(policyErr, ErrPackageIndexesMissing) {
+	if policyErr != nil && !errors.Is(policyErr, ErrPackageIndexesMissing) && !errors.Is(policyErr, errApkWarning) {
 		return Evidence{}, policyErr
 	}
-	e := readApkPolicy(name, out)
+	e, err := readApkPolicy(name, out)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if errors.Is(policyErr, errApkWarning) && (e.Installed != "" || e.Candidate != "") {
+		policyErr = nil
+	}
 	// File ownership is recorded in the installed database and does not
 	// depend on repository indexes.
-	e, err := e.withOwnedBinary(ctx, binary, managerApk, "info", "-L", "--repositories-file", os.DevNull, endOptions, name)
+	e, err = e.withOwnedBinary(ctx, binary, managerApk, "info", "-L", "--repositories-file", os.DevNull, endOptions, name)
 	if err != nil {
 		return Evidence{}, err
 	}
 	return e, policyErr
 }
 
-func readApkPolicy(name, out string) Evidence {
+func apkDiagnostic(args []string, msg string) error {
+	cold := len(args) > 0 && args[0] == policyCommand
+	for line := range strings.SplitSeq(msg, newline) {
+		if !strings.HasPrefix(line, "WARNING: ") {
+			return fmt.Errorf("%w: apk: %s", errManagerQuery, msg)
+		}
+		if !strings.HasPrefix(line, "WARNING: opening from cache ") || !strings.HasSuffix(line, ": No such file or directory") {
+			cold = false
+		}
+	}
+	if cold {
+		return fmt.Errorf("%w: run apk update to refresh repository indexes: %s", ErrPackageIndexesMissing, msg)
+	}
+	return fmt.Errorf("%w: %w: %s", errManagerQuery, errApkWarning, msg)
+}
+
+func readApkPolicy(name, out string) (Evidence, error) {
 	var e Evidence
-	var version string
-	selected := false
-	for _, line := range strings.Split(out, newline) {
+	var pkg, version string
+	for line := range strings.SplitSeq(out, newline) {
 		text := strings.TrimSpace(line)
 		switch {
-		case strings.HasSuffix(text, " policy:"):
-			selected = text == name+" policy:"
-			version = ""
-		case !selected:
+		case text == "":
 			continue
-		case strings.HasSuffix(text, ":") && startsWithDigit(text):
+		case strings.HasSuffix(text, " policy:"):
+			pkg, version = strings.TrimSuffix(text, " policy:"), ""
+		case strings.HasSuffix(text, ":"):
 			version = strings.TrimSuffix(text, ":")
-		default:
+			if !validApkVersion(pkg, version) {
+				return Evidence{}, fmt.Errorf("%w: invalid apk version %q", errManagerMetadata, version)
+			}
+		case version == "" || line == text:
+			return Evidence{}, fmt.Errorf("%w: unrecognized apk policy line %q", errManagerMetadata, text)
+		case pkg == name:
 			e.readApkOrigin(version, text)
 		}
 	}
-	return e
+	return e, nil
+}
+
+func validApkVersion(pkg, version string) bool {
+	return pkg != "" && startsWithDigit(version) && packageVersion.MatchString(version)
 }
 
 func (e *Evidence) readApkOrigin(version, origin string) {

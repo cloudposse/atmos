@@ -142,23 +142,16 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 	usable := usableDefaults(manifest)
 	for tool := range install {
 		delete(usable, tool)
-		id, system, _ := ids.declarationIdentity(tool)
-		if system {
-			for key := range usable {
-				if ids.keyMatchesExecutable(key, id) {
-					delete(usable, key)
-				}
-			}
-		}
 	}
 	if len(usable) == 0 {
 		return plan, nil
 	}
-	overridden, err := explicitIdentities(install, ids)
+	hosts := ids.hostIdentities(usable, install)
+	overridden, err := explicitIdentities(install, ids, hosts)
 	if err != nil {
 		return nil, err
 	}
-	groups, err := groupDefaults(usable, overridden, ids, req)
+	groups, err := groupDefaults(usable, overridden, ids, req, hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -179,15 +172,20 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 // explicitIdentities resolves every explicit dependency to its owner/repo
 // identity so manifest entries for the same tool can be dropped. Explicit
 // dependencies stay strict: a resolution failure is an error.
-func explicitIdentities(explicit map[string]string, ids *toolIdentity) (map[string]bool, error) {
+func explicitIdentities(explicit map[string]string, ids *toolIdentity, hosts map[string]string) (map[string]bool, error) {
 	identities := make(map[string]bool, len(explicit))
 	for tool := range explicit {
+		raw, _, _ := ids.declarationIdentity(tool)
+		if id, ok := hosts[raw]; ok {
+			identities[id] = true
+			identities[raw] = true
+			continue
+		}
 		id, err := ids.identity(tool, explicit[tool], ids.localOnly)
 		if err != nil {
 			return nil, fmt.Errorf("resolve dependency %q: %w", tool, err)
 		}
 		identities[id] = true
-		raw, _, _ := ids.declarationIdentity(tool)
 		identities[raw] = true
 	}
 	return identities, nil

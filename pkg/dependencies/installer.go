@@ -21,8 +21,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	native "github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
-	"github.com/cloudposse/atmos/pkg/toolchain/registry/aqua"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
@@ -63,6 +63,7 @@ type Installer struct {
 	batchInstallFunc       BatchInstallFunc
 	fileExistsFunc         func(path string) bool
 	binaryPathFinder       BinaryPathFinder
+	locator                *toolchain.Installer
 	versionLister          VersionLister
 	installedVersionLister InstalledVersionLister
 }
@@ -152,7 +153,7 @@ func NewInstaller(atmosConfig *schema.AtmosConfiguration, opts ...InstallerOptio
 		batchInstallFunc:       batchInstall,
 		fileExistsFunc:         fileExists,
 		binaryPathFinder:       tcInstaller, // Uses FindBinaryPath() for proper binary detection.
-		versionLister:          aqua.NewAquaRegistry(),
+		locator:                tcInstaller,
 		installedVersionLister: tcInstaller, // Uses ListInstalledVersions() for local cache check.
 	}
 
@@ -251,28 +252,16 @@ func (i *Installer) findInstalledMatch(tool, constraintStr string) (string, bool
 		return "", false
 	}
 
-	owner, repo, err := resolveToolVersion(i.resolver, tool, constraintStr)
+	candidates, err := i.toolCandidates(tool, true)
+	if errors.Is(err, registry.ErrCatalogUnavailableOffline) {
+		// Automatic resolution may discover a cold catalog before inspecting local binaries.
+		candidates, err = i.toolCandidates(tool, false)
+	}
 	if err != nil {
 		return "", false
 	}
-
-	installed, err := i.installedVersionLister.ListInstalledVersions(owner, repo)
-	if err != nil || len(installed) == 0 {
-		return "", false
-	}
-
-	// Find the highest installed version satisfying the constraint.
-	resolved, err := highestMatch(installed, constraint)
-	if err != nil {
-		return "", false
-	}
-
-	// Verify the binary actually exists (directory might be empty/corrupt).
-	if _, err := i.binaryPathFinder.FindBinaryPath(owner, repo, resolved); err != nil {
-		return "", false
-	}
-
-	return resolved, true
+	version, err := bestInstalledCandidate(candidates, constraint, i.installedVersionLister.ListInstalledVersions, i.binaryPathFinder.FindBinaryPath)
+	return version, err == nil
 }
 
 // resolveOneConstraint resolves a single tool's version constraint to the
@@ -289,8 +278,7 @@ func (i *Installer) resolveOneConstraint(tool, version string) (string, error) {
 			Err()
 	}
 
-	// Resolve tool name to owner/repo for the version listing API.
-	owner, repo, err := resolveToolVersion(i.resolver, tool, version)
+	candidates, err := i.toolCandidates(tool, false)
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrDependencyResolution).
 			WithCause(err).
@@ -299,24 +287,22 @@ func (i *Installer) resolveOneConstraint(tool, version string) (string, error) {
 	}
 
 	var resolved string
-	progressMsg := fmt.Sprintf("Resolving `%s/%s` version for constraint `%s`", owner, repo, version)
-	spinnerErr := spinner.ExecWithSpinnerDynamic(progressMsg, func() (string, error) {
-		// Fetch available versions with retry for transient network errors.
-		available, err := i.fetchAvailableVersionsWithRetry(owner, repo, version)
+	spinnerErr := spinner.ExecWithSpinnerDynamic(fmt.Sprintf("Resolving %s version for constraint %s", tool, version), func() (string, error) {
+		resolved, err = bestCandidate(candidates, constraint, func(candidate native.ToolCandidate) ([]string, error) {
+			if i.locator.Frozen() {
+				return i.locator.LockedVersions(candidate.Owner, candidate.Repo)
+			}
+			return i.fetchAvailableVersionsWithRetry(candidate, version)
+		}, nil)
 		if err != nil {
+			if i.locator.Frozen() && errors.Is(err, errUtils.ErrDependencyConstraint) {
+				return "", fmt.Errorf("%w: no locked version of %s satisfies %q", errUtils.ErrFrozenLockfile, tool, version)
+			}
+			return "", fmt.Errorf("resolve %s constraint %q: %w", tool, version, err)
+		}
+		if _, _, err = resolveToolVersion(i.resolver, tool, resolved); err != nil {
 			return "", err
 		}
-
-		// Find the highest version satisfying the constraint.
-		resolved, err = highestMatch(available, constraint)
-		if err != nil {
-			return "", errUtils.Build(errUtils.ErrDependencyConstraint).
-				WithCause(err).
-				WithExplanationf("No available version of %s/%s satisfies constraint %q", owner, repo, version).
-				WithHint("Run `atmos toolchain search` to see available versions").
-				Err()
-		}
-
 		return fmt.Sprintf("Resolved `%s` %s → `%s`", tool, version, resolved), nil
 	})
 	if spinnerErr != nil {
@@ -335,9 +321,10 @@ const (
 
 // fetchAvailableVersionsWithRetry fetches available versions from the registry,
 // retrying transient HTTP errors with exponential backoff.
-func (i *Installer) fetchAvailableVersionsWithRetry(owner, repo, version string) ([]string, error) {
+func (i *Installer) fetchAvailableVersionsWithRetry(candidate native.ToolCandidate, version string) ([]string, error) {
 	defer perf.Track(i.atmosConfig, "dependencies.fetchAvailableVersionsWithRetry")()
 
+	owner, repo := candidate.Owner, candidate.Repo
 	var available []string
 	maxAttempts := versionRetryMaxAttempts
 	initialDelay := 1 * time.Second
@@ -355,7 +342,15 @@ func (i *Installer) fetchAvailableVersionsWithRetry(owner, repo, version string)
 		retryConfig,
 		func() error {
 			var err error
-			available, err = i.versionLister.GetAvailableVersions(owner, repo)
+			if i.versionLister != nil {
+				available, err = i.versionLister.GetAvailableVersions(owner, repo)
+				return err
+			}
+			bound, err := i.locator.BindCandidate(candidate)
+			if err != nil {
+				return err
+			}
+			available, err = toolchain.CandidateVersions(context.Background(), bound, owner, repo)
 			return err
 		},
 		isRetryableHTTPError,

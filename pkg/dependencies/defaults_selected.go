@@ -104,6 +104,8 @@ func ForTool(config *schema.AtmosConfiguration, deps map[string]string, executab
 		return selected
 	}
 	ids := newToolIdentity(config, &envConfig{})
+	automatic, _ := InstallsAutomatically(config)
+	ids.localOnly = !automatic
 	executable = normalizeExecutable(executable)
 	for name, version := range deps {
 		if ids.providesExecutable(name, version, executable) {
@@ -124,6 +126,6 @@ func (t *toolIdentity) providesExecutable(name, version, executable string) bool
 	if recipe != nil {
 		return recipe.BinaryName == executable || recipe.Name == executable
 	}
-	id, err := t.identity(name, version, true)
+	id, err := t.identity(name, version, t.localOnly)
 	return err == nil && filepath.Base(id) == executable
 }

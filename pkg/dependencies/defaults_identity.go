@@ -88,28 +88,43 @@ func (t *toolIdentity) identity(tool, version string, localOnly bool) (string, e
 	if system {
 		return target, nil
 	}
-	if localOnly && t.resolve == nil {
-		owner, repo, err := t.installer().ResolveInstalledIdentity(tool, version)
-		if err != nil {
-			return "", err
-		}
-		id := owner + "/" + repo
-		if t.localIDs == nil {
-			t.localIDs = make(map[string]string)
-		}
-		t.localIDs[tool] = id
-		return id, nil
+	return t.nativeIdentity(tool, version, localOnly)
+}
+
+func (t *toolIdentity) nativeIdentity(tool, version string, localOnly bool) (string, error) {
+	if t.resolve == nil && isConstraint(version) && validSemverConstraint(version) {
+		id, _, err := t.rangeSelection(tool, version, localOnly)
+		return id, err
 	}
+	id, err := t.exactIdentity(tool, version, localOnly)
+	if err == nil && localOnly && t.resolve == nil {
+		t.rememberIdentity(tool, id)
+	}
+	return id, err
+}
+
+func (t *toolIdentity) exactIdentity(tool, version string, localOnly bool) (string, error) {
 	var owner, repo string
-	if t.resolve == nil {
-		owner, repo, err = t.installer().ParseToolSpecWithVersion(tool, version)
-	} else {
+	var err error
+	switch {
+	case t.resolve != nil:
 		owner, repo, err = t.resolve(tool)
+	case localOnly:
+		owner, repo, err = t.installer().ResolveInstalledIdentity(tool, version)
+	default:
+		owner, repo, err = t.installer().ParseToolSpecWithVersion(tool, version)
 	}
 	if err != nil {
 		return "", err
 	}
 	return owner + "/" + repo, nil
+}
+
+func (t *toolIdentity) rememberIdentity(tool, id string) {
+	if t.localIDs == nil {
+		t.localIDs = make(map[string]string)
+	}
+	t.localIDs[tool] = id
 }
 
 // installedVersion reports the installed version of the tool that satisfies the
@@ -128,7 +143,44 @@ func (t *toolIdentity) installedKey(key, id, version string) (string, bool) {
 		t.installedSystems[key] = s
 		return version, s.Ready
 	}
+	if t.resolve == nil && isConstraint(version) {
+		canonical, concrete, err := t.rangeSelection(key, version, true)
+		if err != nil || concrete == "" {
+			return "", false
+		}
+		t.rememberIdentity(key, canonical)
+		return concrete, true
+	}
 	return t.installedVersion(id, version)
+}
+
+// rangeSelection resolves installed releases before deciding which backend owns a range.
+// When several recipes remain possible, retain the selector until provisioning picks a release.
+func (t *toolIdentity) rangeSelection(tool, version string, offline bool) (string, string, error) {
+	constraint, err := semver.NewConstraint(version)
+	if err != nil {
+		return "", "", err
+	}
+	locator := t.installer()
+	candidates, err := locator.ToolCandidates(tool, offline)
+	if err != nil {
+		return "", "", err
+	}
+	if t.list == nil {
+		t.list = locator.ListInstalledVersions
+	}
+	if t.find == nil {
+		t.find = locator.FindBinaryPath
+	}
+	concrete, err := bestInstalledCandidate(candidates, constraint, t.list, t.find)
+	if err != nil {
+		if len(candidates) == 1 {
+			return candidates[0].Owner + "/" + candidates[0].Repo, "", nil
+		}
+		return tool, "", nil
+	}
+	id, err := t.exactIdentity(tool, concrete, offline)
+	return id, concrete, err
 }
 
 func (t *toolIdentity) installedVersion(identity, version string) (string, bool) {
@@ -176,6 +228,9 @@ func (t *toolIdentity) highestInstalledMatch(owner, repo, constraint string) (st
 // selected executables.
 func (t *toolIdentity) groupSelected(group *defaultGroup, selected []string) bool {
 	for _, exe := range selected {
+		if filepath.Base(group.identity) == exe {
+			return true
+		}
 		for _, key := range group.keys {
 			if t.keyMatchesExecutable(key, exe) {
 				return true

@@ -17,13 +17,19 @@ import (
 func (i *Installer) CreateLatestFile(owner, repo, version string) error {
 	defer perf.Track(nil, "toolchain.WriteSymlink")()
 
+	return i.CreateLatestFileContext(context.Background(), owner, repo, version)
+}
+
+// CreateLatestFileContext stores the latest pointer while honoring cancellation during lock acquisition.
+func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, version string) error {
+	defer perf.Track(nil, "installer.Installer.CreateLatestFileContext")()
 	latestDir := filepath.Join(i.binDir, owner, repo)
 	latestFilePath := filepath.Join(latestDir, "latest")
 	if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 		return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 	}
 	lock := filelock.New(latestFilePath + ".lock")
-	if err := lock.WithExclusive(context.Background(), func() error {
+	if err := lock.WithExclusive(ctx, func() error {
 		if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 			return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 		}
@@ -43,13 +49,17 @@ func (i *Installer) CreateLatestFile(owner, repo, version string) error {
 func (i *Installer) ReadLatestFile(owner, repo string) (string, error) {
 	defer perf.Track(nil, "toolchain.Installer.ReadLatestFile")()
 
+	return i.readLatestFile(context.Background(), owner, repo)
+}
+
+func (i *Installer) readLatestFile(ctx context.Context, owner, repo string) (string, error) {
 	latestFilePath := filepath.Join(i.binDir, owner, repo, "latest")
 	if err := os.MkdirAll(filepath.Dir(latestFilePath), defaultMkdirPermissions); err != nil {
 		return "", fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 	}
 
 	var version string
-	err := filelock.New(latestFilePath+".lock").WithShared(context.Background(), func() error {
+	err := filelock.New(latestFilePath+".lock").WithShared(ctx, func() error {
 		data, err := os.ReadFile(latestFilePath)
 		if err != nil {
 			return fmt.Errorf("%w: failed to read latest file: %w", ErrFileOperation, err)

@@ -194,7 +194,7 @@ func (j *packageWorkers) runNative(ctx context.Context, i int, report batch.Obse
 	state := resultFailed
 	err := ctx.Err()
 	if err == nil {
-		state, err = installOrSkipToolWithProgress(j.inst, j.items[i], BatchInstallOptions{Reinstall: j.options.Reinstall, SkipToolVersionsUpdate: true}, false)
+		state, err = installOrSkipToolWithProgress(ctx, j.inst, j.items[i], BatchInstallOptions{Reinstall: j.options.Reinstall, SkipToolVersionsUpdate: true}, false)
 	}
 	j.results[i] = packageOutcome{spec, state}
 	report(batch.Event{ID: i, Done: true, Label: spec})

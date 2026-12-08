@@ -224,27 +224,26 @@ func lockOneTool(tool toolInfo) lockOutcome {
 
 	installer := NewInstaller(WithForceLockFile())
 
-	spinner := &spinnerControl{showingSpinner: false}
-	resolvedVersion, err := resolveLatestVersionWithSpinner(tool.owner, tool.repo, tool.version, tool.version == "latest", spinner)
+	var err error
+	if tool.name != "" {
+		installer, tool.owner, tool.repo, err = installer.BindToolSpec(tool.name, tool.version)
+		if err != nil {
+			return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, tool.version, err)}
+		}
+	}
+	installer, err = resolveLatestVersionWithSpinner(installer, &tool, true, &spinnerControl{})
 	if err != nil {
 		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: failed to resolve version: %v", label, tool.version, err)}
 	}
-
-	if tool.name != "" {
-		bound, _, _, err := installer.BindToolSpec(tool.name, resolvedVersion)
-		if err != nil {
-			return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, resolvedVersion, err)}
-		}
-		installer = bound
-	}
-	registryTool, err := installer.FindTool(tool.owner, tool.repo, resolvedVersion)
+	label = tool.owner + "/" + tool.repo
+	registryTool, err := installer.FindTool(tool.owner, tool.repo, tool.version)
 	if err != nil {
-		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, resolvedVersion, err)}
+		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, tool.version, err)}
 	}
 
-	if err := installer.LockTool(registryTool, resolvedVersion); err != nil {
-		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, resolvedVersion, err)}
+	if err := installer.LockTool(registryTool, tool.version); err != nil {
+		return lockOutcome{result: lockResultFailed, message: fmt.Sprintf("%s@%s: %v", label, tool.version, err)}
 	}
 
-	return lockOutcome{result: lockResultLocked, message: fmt.Sprintf("%s@%s locked", label, resolvedVersion)}
+	return lockOutcome{result: lockResultLocked, message: fmt.Sprintf("%s@%s locked", label, tool.version)}
 }

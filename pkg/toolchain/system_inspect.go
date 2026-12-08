@@ -8,11 +8,22 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
 
 var errSystemUnavailable = errors.New("no eligible package provider")
+
+// IsSystemPackageInstalled reports whether the configured request is satisfied locally.
+func IsSystemPackageInstalled(ctx context.Context, name string) (bool, error) {
+	defer perf.Track(nil, "toolchain.IsSystemPackageInstalled")()
+	s, err := ResolveInstalledSystem(ctx, GetAtmosConfig(), name, "")
+	if errors.Is(err, errSystemUnavailable) {
+		return false, nil
+	}
+	return s != nil && s.Ready, err
+}
 
 // inspectSystem retains a known missing requirement for read-only views.
 func inspectSystem(name, version string) (*SystemSelection, error) {

@@ -76,3 +76,28 @@ echo "$OWNERSHIP_ERROR" >&2`)
 	require.ErrorContains(t, err, "exit status 1")
 	require.NotErrorIs(t, err, ErrPackageIndexesMissing)
 }
+
+func TestApkPolicyWithWarningsNeedsUsableMetadata(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	fakeManager(t, dir, "apk", `echo "$MESSAGE" >&2; echo "$POLICY"; exit "$RC"`)
+	t.Setenv("MESSAGE", "WARNING: repository is read-only")
+	t.Setenv("RC", "0")
+	t.Setenv("POLICY", "jq policy:\n  1.7-r0:\n    https://mirror")
+	e, err := Inspect(t.Context(), "apk", "jq", "jq", "")
+	require.NoError(t, err)
+	require.Equal(t, "1.7-r0", e.Candidate)
+	for _, policy := range []string{"invalid metadata", "jq policy:\n    lib/apk/db/installed", "1.7-r0:", "jq policy:\n  corrupt:", "jq policy:\n  1.7-r0:\nunparsed"} {
+		t.Setenv("POLICY", policy)
+		_, err = Inspect(t.Context(), "apk", "jq", "jq", "")
+		require.ErrorIs(t, err, errManagerMetadata)
+	}
+	t.Setenv("POLICY", "jq policy:\n  1.7-r0:\n    lib/apk/db/installed")
+	t.Setenv("MESSAGE", "WARNING: read-only\nERROR: corrupted database")
+	_, err = Inspect(t.Context(), "apk", "jq", "jq", "")
+	require.ErrorContains(t, err, "corrupted database")
+	t.Setenv("MESSAGE", "WARNING: read-only")
+	t.Setenv("RC", "2")
+	_, err = Inspect(t.Context(), "apk", "jq", "jq", "")
+	require.ErrorContains(t, err, "exit status 2")
+}

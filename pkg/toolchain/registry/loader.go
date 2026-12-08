@@ -219,6 +219,12 @@ func createRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error) {
 	}
 }
 
+// ConfiguredAqua loads the single provider that selected an Aqua shorthand.
+func ConfiguredAqua(source *schema.ToolchainRegistry) (ToolRegistry, error) {
+	defer perf.Track(nil, "registry.ConfiguredAqua")()
+	return createAquaRegistry(source)
+}
+
 // createAquaRegistry creates an Aqua-format registry from the configuration.
 func createAquaRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error) {
 	// Source is optional - defaults to official Aqua registry if not specified.

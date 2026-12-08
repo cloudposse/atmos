@@ -64,7 +64,7 @@ atmos toolchain info mise:mise-public/jq --output json
 atmos toolchain search libssl-dev
 ```
 
-Copy the `TOOL` column or the JSON `Locator` field to inspect or install the exact catalog entry. Both search commands return `[]` for an empty JSON result. For an inline system recipe,
+For a named mise catalog, copy the `TOOL` column or the JSON `Locator` field to inspect or install that exact catalog entry. An unnamed mise catalog has no catalog-specific locator. Both search commands return `[]` for an empty JSON result. For an inline system recipe,
 a manager's package name can find the project requirement even when the
 declared names differ.
 

@@ -20,7 +20,7 @@ func IsNamedMiseLocator(name string) bool {
 // Escape each component so names with whitespace or @ also survive .tool-versions.
 func miseLocator(catalog, short string) string {
 	if catalog == "" {
-		return misePrefix + short
+		return ""
 	}
 	return misePrefix + url.QueryEscape(catalog) + "/" + url.QueryEscape(short)
 }

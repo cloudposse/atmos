@@ -127,6 +127,13 @@ func (t *toolIdentity) hasQualifiedDeclaration(deps map[string]string) bool {
 
 // installedDeclarationID retains the declared identity when no cached catalog can resolve it.
 func (t *toolIdentity) installedDeclarationID(name, version, declared string) string {
+	if isConstraint(version) && validSemverConstraint(version) {
+		id, _, err := t.rangeSelection(name, version, true)
+		if err != nil {
+			return declared
+		}
+		return id
+	}
 	owner, repo, err := t.installer().ResolveInstalledIdentity(name, version)
 	if err != nil {
 		return declared

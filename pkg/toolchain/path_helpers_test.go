@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 func TestGetCurrentPath_ReadsEnv(t *testing.T) {
@@ -244,6 +246,17 @@ func TestBuildPathEntriesWithLocator_Deduplication(t *testing.T) {
 	assert.Len(t, pathEntries, 1)
 	// But toolPaths should contain both tools.
 	assert.Len(t, toolPaths, 2)
+}
+
+func TestBuildPathEntriesReportsUnavailableCatalog(t *testing.T) {
+	locator := NewMockInstallLocator(gomock.NewController(t))
+	locator.EXPECT().ParseToolSpec("scanner").Return("", "", registry.ErrCatalogUnavailableOffline)
+	manifest := &ToolVersions{Tools: map[string][]string{"scanner": {"1.0"}}}
+
+	_, _, err := buildPathEntriesWithLocator(manifest, locator, false)
+
+	require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
+	require.ErrorContains(t, err, "scanner")
 }
 
 // TestBuildPathEntriesWithLocator_MixedSuccessAndFailure tests when some tools resolve and some fail.

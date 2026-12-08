@@ -73,7 +73,7 @@ func init() {
 type AquaRegistry struct {
 	client          httpClient.Client
 	cache           *RegistryCache
-	cacheStore      cache.Store
+	cacheStore      *cache.FileStore
 	githubToken     string
 	githubBaseURL   string
 	registryBaseURL string // Base URL of the aqua-registry repo (raw content). Default resolved via RegistryBaseURL.

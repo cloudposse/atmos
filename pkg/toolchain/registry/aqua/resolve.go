@@ -67,8 +67,12 @@ func (ar *AquaRegistry) ResolveCachedShortName(name string) (string, string, err
 	pkgs := ar.packageList
 	ar.pathIndexMu.RUnlock()
 	if pkgs == nil {
-		if ar.tryGetCachedIndex(context.Background(), "aqua-registry-index") == nil {
-			return "", "", registry.ErrCatalogUnavailableOffline
+		data, err := ar.cacheStore.GetIncludingExpired(indexCacheKey)
+		if err != nil {
+			return "", "", fmt.Errorf("%w: %w", registry.ErrCatalogUnavailableOffline, err)
+		}
+		if _, err := ar.parseIndexYAML(data); err != nil {
+			return "", "", fmt.Errorf("%w: %w", registry.ErrCatalogUnavailableOffline, err)
 		}
 		ar.pathIndexMu.RLock()
 		pkgs = ar.packageList

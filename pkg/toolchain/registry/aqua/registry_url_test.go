@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,15 @@ func TestConfiguredOfficialBrowseSourceUsesPinnedRecipes(t *testing.T) {
 	cached, err := ar.GetTool("kubernetes", "kubectl")
 	require.NoError(t, err)
 	require.Equal(t, "kubectl", cached.Name)
+	// Expiry triggers online refreshes but retains the last known identity offline.
+	require.NoError(t, ar.cacheStore.Set(t.Context(), indexCacheKey, []byte(index), -time.Minute))
+	id, provider, err := registry.SelectCachedCatalog(cfg, "kubectl", "1.31.3")
+	require.NoError(t, err)
+	require.Equal(t, "kubernetes/kubectl", id)
+	require.Equal(t, "upstream", provider.Name)
 	cfg.Toolchain.Registries[0].Ref = "v2"
+	_, _, err = registry.SelectCachedCatalog(cfg, "kubectl", "1.31.3")
+	require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
 	other, err := registry.LoadNamedFromConfig(cfg, "upstream")
 	require.NoError(t, err)
 	_, _, err = other.(*AquaRegistry).ResolveCachedShortName("kubectl")

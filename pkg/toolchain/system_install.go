@@ -112,16 +112,18 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 }
 
 func (p *packagePlan) addRequest(name, version, id string) error {
-	if version != "" {
-		if err := validateSystemPin(version); err != nil {
-			return err
-		}
+	version, err := systemRequestVersion(p.cfg, name, version)
+	if err != nil {
+		return err
+	}
+	if err := validateSystemPin(version); err != nil {
+		return err
 	}
 	if old, ok := p.requests[name]; ok && old != version {
 		return fmt.Errorf("%w: conflicting system pins for %s", ErrInvalidToolSpec, name)
 	}
 	prior := p.namesByIdentity[id]
-	if pin := p.requests[prior]; pin != "" && version != "" && pin != version {
+	if pin := p.requests[prior]; pin != "" && pin != version {
 		return fmt.Errorf("%w: conflicting system declarations %s@%s and %s@%s", ErrInvalidToolSpec, prior, pin, name, version)
 	}
 	p.identities[name], p.namesByIdentity[id], p.requests[name] = id, name, version
@@ -274,7 +276,7 @@ func (p *packagePlan) checkDeclaredPins(key string, pins []string, id string) er
 		if p.identities[name] != id || name == key && p.options.AsDefault {
 			continue
 		}
-		if len(pins) != 1 || version != "" && version != pins[0] {
+		if len(pins) != 1 || version != pins[0] {
 			return fmt.Errorf("%w: %s already requires %s; use add --default on that declaration", ErrInvalidToolSpec, key, strings.Join(pins, " "))
 		}
 	}

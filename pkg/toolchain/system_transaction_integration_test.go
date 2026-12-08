@@ -108,35 +108,77 @@ func (w *observerViewport) Write(p []byte) (int, error) {
 }
 
 func TestSystemMixedDownloadOverlap(t *testing.T) {
+	for _, cancelDownload := range []bool{false, true} {
+		name := "complete"
+		if cancelDownload {
+			name = "cancel"
+		}
+		t.Run(name, func(t *testing.T) { testMixedDownload(t, cancelDownload) })
+	}
+}
+
+func testMixedDownload(t *testing.T, cancelDownload bool) {
+	t.Helper()
 	cfg, root := packageFixture(t)
 	brew := filepath.Join(root, "brew")
 	body, err := os.ReadFile(brew)
 	require.NoError(t, err)
 	instrumented := strings.Replace(string(body), "install)", `install) echo 'host working'; while [ ! -f "$ROOT/download" ]; do /bin/sleep 0.02; done;`, 1)
 	require.NoError(t, os.WriteFile(brew, []byte(instrumented), 0o700))
+
+	// The manager output and HTTP request synchronize the two jobs. The timer
+	// only bounds a deadlock, including a regression in cancellation handling.
+	watchdog, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	ctx, cancel := context.WithCancel(watchdog)
+	defer cancel()
 	w := &observerViewport{seen: make(chan struct{})}
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/widget" {
+			http.NotFound(rw, r)
+			return
+		}
 		select {
 		case <-w.seen:
-			if err := os.WriteFile(filepath.Join(root, "download"), nil, 0o600); err != nil {
-				t.Error(err)
-			}
-			_, _ = io.WriteString(rw, "#!/bin/sh\nexit 0\n")
-		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
+		case <-watchdog.Done():
 			t.Error("download stalled waiting for live manager output")
-			rw.WriteHeader(500)
+			return
+		case <-r.Context().Done():
+			return
 		}
+		if cancelDownload {
+			cancel()
+			select {
+			case <-r.Context().Done():
+			case <-watchdog.Done():
+				t.Error("download did not observe cancellation")
+			}
+			return
+		}
+		if err := os.WriteFile(filepath.Join(root, "download"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(rw, "#!/bin/sh\nexit 0\n")
 	}))
 	defer server.Close()
 	cfg.Toolchain.Registries[0].Tools["vendor/widget"] = map[string]any{"type": "http", "url": server.URL + "/widget", "format": "raw"}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 	_, err = RunPackageRequests(ctx, []string{"headers@present", "vendor/widget@1.0"}, PackageOptions{Action: "install", MaxConcurrency: 2, Display: func(label string, run func(io.Writer) error) error { return run(w) }})
-	require.NoError(t, err)
 	require.Contains(t, w.rows, "Installing vendor/widget@1.0")
+	require.Contains(t, w.data.String(), "host working")
+	manifest, readErr := LoadToolVersions(cfg.Toolchain.VersionsFile)
+	require.NoError(t, readErr)
+	binary := NewInstallerForConfig(cfg).GetBinaryPath("vendor", "widget", "1.0", "")
+	if cancelDownload {
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotContains(t, manifest.Tools, "vendor/widget")
+		require.NoFileExists(t, binary)
+		require.NoFileExists(t, filepath.Join(root, "openssl@3.ready"))
+		return
+	}
+	require.NoError(t, err)
 	require.Contains(t, w.data.String(), "manager progress")
-	require.FileExists(t, NewInstallerForConfig(cfg).GetBinaryPath("vendor", "widget", "1.0", ""))
+	require.Equal(t, []string{"1.0"}, manifest.Tools["vendor/widget"])
+	require.FileExists(t, binary)
 }
 
 func TestSystemPartialPackageOutcomes(t *testing.T) {

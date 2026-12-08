@@ -20,6 +20,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	native "github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
@@ -1615,7 +1616,7 @@ func TestFetchAvailableVersionsWithRetry(t *testing.T) {
 			}),
 		)
 
-		versions, err := inst.fetchAvailableVersionsWithRetry("hashicorp", "terraform", "^1.10.0")
+		versions, err := inst.fetchAvailableVersionsWithRetry(native.ToolCandidate{Owner: "hashicorp", Repo: "terraform"}, "^1.10.0")
 		require.NoError(t, err)
 		assert.Equal(t, expected, versions)
 	})
@@ -1633,7 +1634,7 @@ func TestFetchAvailableVersionsWithRetry(t *testing.T) {
 			}),
 		)
 
-		_, err := inst.fetchAvailableVersionsWithRetry("hashicorp", "terraform", "^1.10.0")
+		_, err := inst.fetchAvailableVersionsWithRetry(native.ToolCandidate{Owner: "hashicorp", Repo: "terraform"}, "^1.10.0")
 		require.Error(t, err)
 		assert.True(t, cockroachErrors.Is(err, errUtils.ErrDependencyResolution))
 		// Should only be called once since error is not retryable.
@@ -1652,7 +1653,7 @@ func TestFetchAvailableVersionsWithRetry(t *testing.T) {
 			}),
 		)
 
-		_, err := inst.fetchAvailableVersionsWithRetry("hashicorp", "terraform", "^1.10.0")
+		_, err := inst.fetchAvailableVersionsWithRetry(native.ToolCandidate{Owner: "hashicorp", Repo: "terraform"}, "^1.10.0")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), atomic.LoadInt32(&callCount))
 	})

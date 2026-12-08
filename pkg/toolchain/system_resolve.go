@@ -20,6 +20,7 @@ import (
 
 const (
 	managerAtmos         = "atmos"
+	managerNix           = "nix"
 	packagePresent       = "present"
 	privateSystemDirMode = 0o700
 )
@@ -33,6 +34,7 @@ type SystemSelection struct {
 	CandidateInstalled string `json:"candidate_installed_version,omitempty" yaml:"candidate_installed_version,omitempty"`
 	CandidateManager   string `json:"candidate_manager,omitempty" yaml:"candidate_manager,omitempty"`
 	CandidatePackage   string `json:"candidate_package,omitempty" yaml:"candidate_package,omitempty"`
+	binaryOverride     string
 	nativeTarget       string
 	Name               string   `json:"tool" yaml:"tool"`
 	Request            string   `json:"requested" yaml:"requested"`
@@ -72,7 +74,7 @@ func preferredManager(m string) (string, error) {
 			return "", fmt.Errorf("%w: ambiguous host manager: set toolchain.prefer to apt or apk", ErrInvalidToolSpec)
 		}
 		return host, nil
-	case "apt", "apk", "brew", "nix", managerAtmos:
+	case "apt", "apk", "brew", managerNix, managerAtmos:
 		return m, nil
 	default:
 		return "", fmt.Errorf("%w: unknown toolchain.prefer manager %q", ErrInvalidToolSpec, m)
@@ -105,6 +107,8 @@ func ResolveSystem(ctx context.Context, cfg *schema.AtmosConfiguration, name, ve
 	if !errors.Is(err, errSystemUnavailable) {
 		return s, err
 	}
+	// An online Nix probe may discover versions absent from its local flake cache.
+	delete(resolver.probes, managerNix)
 	resolver.offline, resolver.explicit = false, explicit
 	return resolver.resolve(ctx, name, version)
 }
@@ -133,7 +137,12 @@ func (resolver *systemResolver) resolve(ctx context.Context, name, version strin
 	if err != nil {
 		return nil, err
 	}
-	s := &SystemSelection{Name: name, Request: version}
+	if recipe.BinaryName != "" {
+		if err := systempackages.ValidateBinaryName(recipe.BinaryName); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidToolSpec, err)
+		}
+	}
+	s := &SystemSelection{Name: name, Request: version, binaryOverride: recipe.BinaryName}
 	s.Registry = recipe.Registry
 	if cfg != nil {
 		s.Alias = cfg.Toolchain.Aliases[strings.TrimPrefix(name, "system:")]
@@ -206,19 +215,35 @@ func (r *systemResolver) consider(ctx context.Context, manager, pkg string) erro
 func (r *systemResolver) probeHost(ctx context.Context, manager, pkg string) error {
 	found, ok := r.probes[manager]
 	if !ok {
-		profile := ""
-		if manager == "nix" {
-			profile = nixProfile(r.cfg)
-		}
 		var err error
-		found, err = systempackages.Inspect(ctx, manager, pkg, systemRecipeBinary(r.recipe), profile)
-		if err != nil && (!errors.Is(err, systempackages.ErrPackageIndexesMissing) || !systempackages.Matches(manager, found.Installed, r.selection.Request)) {
-			return fmt.Errorf("inspect %s:%s: %w", manager, pkg, err)
+		found, err = r.hostEvidence(ctx, manager, pkg)
+		if err != nil {
+			ready := systempackages.Matches(manager, found.Installed, r.selection.Request)
+			switch {
+			case ready && errors.Is(err, systempackages.ErrPackageIndexesMissing):
+				// The installed APK database is independent of repository indexes.
+			case (ready || r.offline) && errors.Is(err, systempackages.ErrNixCandidateUnavailable):
+				r.selection.Reasons = append(r.selection.Reasons, err.Error())
+			default:
+				return fmt.Errorf("inspect %s:%s: %w", manager, pkg, err)
+			}
 		}
 		r.probes[manager] = found
 	}
 	r.selection.considerHost(manager, pkg, found, r.explicit)
 	return nil
+}
+
+func (r *systemResolver) hostEvidence(ctx context.Context, manager, pkg string) (systempackages.Evidence, error) {
+	binary := systemRecipeBinary(r.recipe)
+	profile := ""
+	if manager == managerNix {
+		profile = nixProfile(r.cfg)
+		if r.offline {
+			return systempackages.InspectInstalledNix(ctx, pkg, binary, profile)
+		}
+	}
+	return systempackages.Inspect(ctx, manager, pkg, binary, profile)
 }
 
 func systemRecipeBinary(recipe *registry.Tool) string {
@@ -306,7 +331,7 @@ func systemLockPath(cfg *schema.AtmosConfiguration, manager string) (string, err
 		return "", err
 	}
 	key := manager
-	if manager == "nix" {
+	if manager == managerNix {
 		key = nixProfile(cfg)
 	}
 	sum := sha256.Sum256([]byte(key))
@@ -351,5 +376,9 @@ func EnsureSystemDependency(cfg *schema.AtmosConfiguration, s *SystemSelection, 
 	if err != nil {
 		return "", err
 	}
-	return inst.Install(owner, repo, s.Pin)
+	primary, err := inst.Install(owner, repo, s.Pin)
+	if err != nil || s.binaryOverride == "" {
+		return primary, err
+	}
+	return inst.FindBinaryPath(owner, repo, s.Pin, s.binaryOverride)
 }

@@ -205,6 +205,8 @@ func TestComponentSystemFailureNamesContext(t *testing.T) {
 
 func TestSystemManifestAliasesShareOneSelection(t *testing.T) {
 	cfg, selected := systemEnvironmentFixture(t, "jq ^1.7\nsystem:jq 1.7.1\njqlang/jq 1.7.1\n")
+	// Supply the canonical jq identity from an offline catalog.
+	cfg.Toolchain.Registries[0].Tools["jqlang/jq"] = map[string]any{"type": "github_release", "asset": "jq"}
 	env, err := ForWorkflow(cfg, nil)
 	require.NoError(t, err)
 	require.Equal(t, selected, env.Resolve("jq"))

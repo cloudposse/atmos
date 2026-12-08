@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -439,31 +440,15 @@ func aliasConflictsWithFullName(toolVersions *ToolVersions, tool, version string
 // For example, if "opentofu 1.10.3" already exists, adding "opentofu/opentofu 1.10.3" would be a
 // duplicate. Returns the conflicting key ("opentofu"), or "" if there is none.
 func fullNameConflictsWithAlias(toolVersions *ToolVersions, tool, version string, resolver ToolResolver) string {
-	// Check if this is a full name (e.g., "opentofu/opentofu") and if an alias exists
-	// that resolves to this full name.
 	for existingTool, versions := range toolVersions.Tools {
-		// Skip if it's the same tool.
-		if existingTool == tool {
+		// Resolving a shorthand may query a remote catalog. Only an equal
+		// version could be a duplicate, regardless of the declaration's name.
+		if existingTool == tool || !slices.Contains(versions, version) {
 			continue
 		}
-
-		// Try to resolve the existing tool as an alias.
-		existingOwner, existingRepo, err := resolver.Resolve(existingTool)
-		if err != nil || existingOwner == "" || existingRepo == "" {
-			continue
-		}
-
-		existingAliasKey := existingOwner + "/" + existingRepo
-		if existingAliasKey != tool {
-			continue
-		}
-
-		// The existing tool is an alias for this full name.
-		// Check if any version matches.
-		for _, v := range versions {
-			if v == version {
-				return existingTool // Duplicate found.
-			}
+		owner, repo, err := resolver.Resolve(existingTool)
+		if err == nil && owner != "" && repo != "" && owner+"/"+repo == tool {
+			return existingTool
 		}
 	}
 

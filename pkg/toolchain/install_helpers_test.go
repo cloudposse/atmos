@@ -74,14 +74,15 @@ func TestResolveLatestVersionWithSpinner(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resolved, err := resolveLatestVersionWithSpinner(tt.owner, tt.repo, tt.version, tt.isLatest, spinner)
+			tool := toolInfo{owner: tt.owner, repo: tt.repo, version: tt.version}
+			_, err := resolveLatestVersionWithSpinner(nil, &tool, tt.isLatest, spinner)
 			if tt.wantErr {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
 				// Non-latest versions should return as-is.
 				if !tt.isLatest || tt.version != "latest" {
-					assert.Equal(t, tt.version, resolved)
+					assert.Equal(t, tt.version, tool.version)
 				}
 			}
 		})
@@ -171,7 +172,7 @@ func TestHandleInstallSuccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// handleInstallSuccess should not panic with various input combinations.
 			assert.NotPanics(t, func() {
-				handleInstallSuccess(tt.result, installer)
+				handleInstallSuccess(t.Context(), tt.result, installer)
 			})
 		})
 	}

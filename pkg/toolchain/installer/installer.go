@@ -141,6 +141,8 @@ func (d *DefaultToolResolver) ResolveVersion(toolName, version string) (string, 
 	return selection.owner, selection.repo, err
 }
 
+var unscopedAqua = &schema.ToolchainRegistry{Type: "aqua"}
+
 type toolSelection struct {
 	owner, repo string
 	source      *schema.ToolchainRegistry
@@ -176,7 +178,7 @@ func (d *DefaultToolResolver) selectTool(toolName, version string, offline bool)
 		if !registry.ValidBackendID(id) {
 			return toolSelection{}, fmt.Errorf("%w: invalid Aqua reference %q", ErrInvalidToolSpec, id)
 		}
-		return selectionForID(id, &schema.ToolchainRegistry{Type: "aqua"}), nil
+		return selectionForID(id, unscopedAqua), nil
 	}
 	if strings.Contains(name, "/") && !strings.HasPrefix(name, "mise:") {
 		if !registry.ValidBackendID(name) {
@@ -459,7 +461,13 @@ func NewInstallerWithResolver(resolver ToolResolver, binDir string) *Installer {
 func (i *Installer) Install(owner, repo, version string) (string, error) {
 	defer perf.Track(nil, "installer.Install")()
 
-	return i.installWithVersionLock(context.Background(), owner, repo, version, nil)
+	return i.InstallContext(context.Background(), owner, repo, version)
+}
+
+// InstallContext installs one version using the caller's cancellation and deadline.
+func (i *Installer) InstallContext(ctx context.Context, owner, repo, version string) (string, error) {
+	defer perf.Track(nil, "installer.InstallContext")()
+	return i.installWithVersionLock(ctx, owner, repo, version, nil)
 }
 
 // installWithVersionLock installs one tool version while holding its stable
@@ -489,7 +497,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 			return findErr
 		}
 		var installErr error
-		binaryPath, installErr = i.installFromTool(tool, version)
+		binaryPath, installErr = i.installFromTool(ctx, tool, version)
 		if installErr != nil {
 			return installErr
 		}
@@ -505,7 +513,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 }
 
 // Helper to handle the rest of the install logic.
-func (i *Installer) installFromTool(tool *registry.Tool, version string) (string, error) {
+func (i *Installer) installFromTool(ctx context.Context, tool *registry.Tool, version string) (string, error) {
 	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
 		return "", err
 	}
@@ -528,7 +536,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	}
 	log.Debug("Downloading tool", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(ctx, tool, version, assetURL)
 	if err != nil {
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}
@@ -540,7 +548,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// .tool-versions / lookup consistency.
 	tool.Version = downloadResult.effectiveVersion
 
-	verificationResult, err := i.verifyDownloadedAsset(tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
+	verificationResult, err := i.verifyDownloadedAsset(ctx, tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
 	if err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
 		return "", err
@@ -550,6 +558,13 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// changed artifact would already be installed by the time the error is returned.
 	if err := i.checkLockFileChecksumMismatch(tool, version, verificationResult); err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
+		return "", err
+	}
+	return i.installVerifiedAsset(ctx, tool, version, downloadResult, verificationResult)
+}
+
+func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Tool, version string, downloadResult downloadFallbackResult, verificationResult *verification.Result) (string, error) {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
@@ -562,7 +577,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// Set mod time to now so install date reflects installation, not archive timestamp
 	now := time.Now()
 	_ = os.Chtimes(binaryPath, now, now)
-	if err := i.updateLockFile(tool, version, downloadResult.effectiveURL, verificationResult); err != nil {
+	if err := i.updateLockFile(ctx, tool, version, downloadResult.effectiveURL, verificationResult); err != nil {
 		return "", err
 	}
 	return binaryPath, nil
@@ -584,6 +599,7 @@ func (i *Installer) LockTool(tool *registry.Tool, version string) error {
 		return errUtils.ErrFrozenLockfile
 	}
 
+	ctx := context.Background()
 	tool.Version = version
 
 	ApplyPlatformOverrides(tool)
@@ -598,32 +614,32 @@ func (i *Installer) LockTool(tool *registry.Tool, version string) error {
 	}
 	log.Debug("Downloading tool for locking", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(ctx, tool, version, assetURL)
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}
 	tool.Version = downloadResult.effectiveVersion
 
-	verificationResult, err := i.verifyDownloadedAsset(tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
+	verificationResult, err := i.verifyDownloadedAsset(ctx, tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
 	if err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
 		return err
 	}
 
-	return i.updateLockFile(tool, version, downloadResult.effectiveURL, verificationResult)
+	return i.updateLockFile(ctx, tool, version, downloadResult.effectiveURL, verificationResult)
 }
 
-func (i *Installer) verifyDownloadedAsset(tool *registry.Tool, version, assetURL, assetPath string) (*verification.Result, error) {
+func (i *Installer) verifyDownloadedAsset(ctx context.Context, tool *registry.Tool, version, assetURL, assetPath string) (*verification.Result, error) {
 	// Attach a GitHub token when available so checksum/signature/SLSA sidecar fetches from
 	// GitHub release assets (verification.HTTPDownloader's default is an unauthenticated
 	// http.DefaultClient) get the same rate-limit headroom as the asset download itself
 	// (downloadToCacheOnce, a few functions away in this package, already does this).
 	verifier := verification.Verifier{
 		Downloader: verification.HTTPDownloader{
-			Client: httpClient.NewGitHubAuthenticatedHTTPClient(github.GetGitHubToken()),
+			Client: httpClient.NewGitHubAuthenticatedHTTPClient(github.GetGitHubTokenContext(ctx)),
 		},
 	}
-	result, err := verifier.Verify(context.Background(), verification.Request{
+	result, err := verifier.Verify(ctx, verification.Request{
 		Tool:      tool,
 		Version:   version,
 		AssetURL:  assetURL,
@@ -1025,16 +1041,11 @@ func (i *Installer) BindToolSpec(name, version string) (*Installer, string, stri
 	if err != nil || source == nil {
 		return i, owner, repo, err
 	}
-	backend, err := registry.AquaBackend(resolver.AtmosConfig)
+	bound, err := i.BindCandidate(ToolCandidate{Owner: owner, Repo: repo, source: source, cfg: resolver.AtmosConfig, spec: name})
 	if err != nil {
 		return nil, "", "", err
 	}
-	clone := *i
-	clone.selectedSpec = name
-	clone.selectedID = owner + "/" + repo
-	clone.selectedRegistry = source.Name
-	clone.selectedBackend = backend
-	return &clone, owner, repo, nil
+	return bound, owner, repo, nil
 }
 
 // LatestTool resolves the release through the selected registry, then rechecks the exact version's backend bounds.
@@ -1295,13 +1306,19 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...string) (string, error) {
 	defer perf.Track(nil, "toolchain.installBinaryFromGitHub")()
 
+	return i.FindBinaryPathContext(context.Background(), owner, repo, version, binaryName...)
+}
+
+// FindBinaryPathContext locates an executable and honors cancellation while reading the latest pointer.
+func (i *Installer) FindBinaryPathContext(ctx context.Context, owner, repo, version string, binaryName ...string) (string, error) {
+	defer perf.Track(nil, "installer.Installer.FindBinaryPathContext")()
 	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
 		return "", err
 	}
 
 	// Handle "latest" keyword
 	if version == "latest" {
-		actualVersion, err := i.ReadLatestFile(owner, repo)
+		actualVersion, err := i.readLatestFile(ctx, owner, repo)
 		if err != nil {
 			return "", fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
 		}

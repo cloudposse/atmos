@@ -373,7 +373,10 @@ toolchain:
 </File>
 
 <Note>
-Registry definitions are cached locally for performance. Use `atmos toolchain clean --cache-only --force` to clear registry/download caches while preserving installed binaries.
+Atmos caches the mapping from Aqua shorthands to repositories per source. Once a
+configured index has been fetched, `atmos toolchain env` can resolve its installed
+tools offline. If a higher-priority index has never been fetched, Atmos reports
+that the catalog is unavailable so it cannot silently choose a different binary.
 </Note>
 
 ## Related Documentation
@@ -410,8 +413,10 @@ Use `mise:<registry>/<shorthand>` to select a specific catalog. This works in
 toolchain commands, project aliases, and `.tool-versions`. The shorter
 `mise:jq` searches the configured mise catalogs in priority order.
 
-The GitHub source above pins the catalog to a commit SHA. After the first
-successful fetch, discovery can read the cached archive offline. The bundled
+The GitHub source above pins the catalog to a commit SHA. Atmos caches each
+remote mise archive for 24 hours. Different Git refs have separate cache entries.
+After the first successful fetch, offline discovery can use that archive even
+after the 24 hours expire. The bundled
 snapshot also supports offline catalog browsing. Installing a binary still
 requires the recipe and artifact to be available.
 

@@ -128,9 +128,6 @@ func lookupCatalogSource(source *schema.ToolchainRegistry, short, version string
 }
 
 func aquaCatalogID(source *schema.ToolchainRegistry, short string, offline bool) (string, error) {
-	if offline && source.Source != "" {
-		return "", ErrCatalogUnavailableOffline
-	}
 	reg, err := createRegistry(source)
 	if err != nil {
 		return "", err

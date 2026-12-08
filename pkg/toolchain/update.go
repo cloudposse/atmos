@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -248,7 +249,7 @@ func updateExactPinnedTool(tool, owner, repo, current string, opts UpdateOptions
 	// remain the default -- otherwise which/exec would report a version the user never
 	// asked for as "configured but not installed".
 	installer := NewInstaller()
-	if err := installSingleToolWithInstaller(installer, owner, repo, newest, InstallOptions{
+	if err := installSingleToolWithInstaller(context.Background(), installer, toolInfo{owner: owner, repo: repo, version: newest}, InstallOptions{
 		ShowProgressBar:    false,
 		ShowInstallDetails: false,
 		ShowHint:           false,

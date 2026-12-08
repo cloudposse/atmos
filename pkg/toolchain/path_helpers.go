@@ -3,6 +3,7 @@ package toolchain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 // ToolPath represents a tool with its version and path.
@@ -138,12 +140,14 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 			toolPaths = append(toolPaths, ToolPath{Tool: toolName, Version: version, Path: dir})
 			continue
 		}
-		// Resolve tool name to owner/repo using ParseToolSpec for consistency.
 		var owner, repo string
 		if inst, ok := locator.(*Installer); ok {
 			owner, repo, err = inst.ResolveInstalledIdentity(toolName, version)
 		} else {
 			owner, repo, err = locator.ParseToolSpec(toolName)
+		}
+		if errors.Is(err, registry.ErrCatalogUnavailableOffline) {
+			return nil, nil, fmt.Errorf("resolve installed tool %q: %w", toolName, err)
 		}
 		if err != nil {
 			// Skip tools that can't be resolved.

@@ -169,20 +169,7 @@ func (ur *URLRegistry) ResolveShortName(name string) (string, string, error) {
 	if ur.indexErr != nil {
 		return "", "", ur.indexErr
 	}
-	var found *Tool
-	for _, t := range ur.indexCache {
-		if t.Name != name && t.RepoName != name {
-			continue
-		}
-		if found != nil {
-			return "", "", fmt.Errorf("%w: ambiguous Aqua short name %q in %s", ErrInvalidToolSpec, name, ur.baseURL)
-		}
-		found = t
-	}
-	if found == nil {
-		return "", "", ErrToolNotFound
-	}
-	return found.RepoOwner, found.RepoName, nil
+	return ur.resolveIndexedName(ur.identities(), name)
 }
 
 // GetTool fetches tool metadata from the custom URL.
@@ -376,6 +363,9 @@ func (ur *URLRegistry) loadIndex() error {
 	}
 
 	ur.cachePackages(indexFile.Packages)
+	if err := ur.saveIdentities(); err != nil {
+		log.Debug("Unable to cache Aqua shorthand identities", "error", err)
+	}
 	return nil
 }
 

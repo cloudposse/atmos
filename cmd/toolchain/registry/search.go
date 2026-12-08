@@ -221,8 +221,7 @@ func performSearch(ctx context.Context, reg toolchainregistry.ToolRegistry, quer
 
 func searchResultInstalled(ctx context.Context, installer *toolchain.Installer, t *toolchainregistry.Tool) (bool, error) {
 	if t.Type == "system" {
-		s, err := toolchain.ResolveInstalledSystem(ctx, toolchain.GetAtmosConfig(), t.RepoOwner+"/"+t.RepoName, "")
-		return s != nil && s.Ready, err
+		return toolchain.IsSystemPackageInstalled(ctx, t.RepoOwner+"/"+t.RepoName)
 	}
 	versions, err := installer.ListInstalledVersions(t.RepoOwner, t.RepoName)
 	if err != nil {

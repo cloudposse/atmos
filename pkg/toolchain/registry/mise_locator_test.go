@@ -85,3 +85,14 @@ func TestExactSearchAliasesAndStableTies(t *testing.T) {
 	matches := []*Tool{partial, alias, backend, native, exact}
 	require.Equal(t, []*Tool{native, exact, alias, backend, partial}, (SearchConfig{}).RankAndPage(matches, "JQ"))
 }
+
+func TestUnnamedMiseHasNoCopyableLocator(t *testing.T) {
+	t.Parallel()
+	reg := newMiseRegistry(&schema.ToolchainRegistry{})
+	rows, err := reg.Search(t.Context(), "jq", WithLimit(1))
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "jq", rows[0].Name)
+	require.Empty(t, rows[0].Locator)
+	require.Equal(t, "aqua:jqlang/jq", rows[0].Backend)
+}
