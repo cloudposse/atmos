@@ -22,7 +22,7 @@ components:
       # no manual `packer` install required.
       dependencies:
         tools:
-          packer: "1.14.2"
+          packer: "1.16.0"
 
       # Variables passed to the Packer template as a var-file.
       vars:

@@ -26,10 +26,9 @@ import (
 // See: https://github.com/cloudposse/atmos/issues/1920
 func TestYamlFuncTerraformStateWorkspacesDisabled(t *testing.T) {
 	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		if _, lookErr2 := exec.LookPath("terraform"); lookErr2 != nil {
-			t.Skip("skipping: neither 'tofu' nor 'terraform' binary found in PATH (required for !terraform.state workspaces-disabled integration test)")
-		}
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 
@@ -103,10 +102,9 @@ func TestYamlFuncTerraformStateWorkspacesDisabled(t *testing.T) {
 // the terraform state is stored at the correct location (terraform.tfstate, not terraform.tfstate.d/default/terraform.tfstate).
 func TestWorkspacesDisabledStateLocation(t *testing.T) {
 	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		if _, lookErr2 := exec.LookPath("terraform"); lookErr2 != nil {
-			t.Skip("skipping: neither 'tofu' nor 'terraform' binary found in PATH (required for workspaces-disabled state location test)")
-		}
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 

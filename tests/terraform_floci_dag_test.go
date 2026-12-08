@@ -30,7 +30,7 @@ var flociMarkerKeys = []string{
 
 func TestTerraformFlociApplyDestroyDAG(t *testing.T) {
 	endpoint := requireFlociEndpoint(t, "", "")
-	RequireTerraform(t)
+	RequireTofu(t)
 
 	ensureFlociAtmosRunner(t)
 
@@ -66,7 +66,7 @@ func TestTerraformFlociApplyDestroyDAG(t *testing.T) {
 
 func TestTerraformFlociAffectedApplyDestroyDAG(t *testing.T) {
 	endpoint := requireFlociEndpoint(t, "", "")
-	RequireTerraform(t)
+	RequireTofu(t)
 	RequireExecutable(t, "git", "terraform affected Floci tests")
 
 	ensureFlociAtmosRunner(t)
@@ -251,6 +251,7 @@ func setupFlociSandbox(t *testing.T, absWorkdir string) *testhelpers.SandboxEnvi
 	sandbox, err := testhelpers.SetupSandbox(t, absWorkdir)
 	require.NoError(t, err)
 	t.Cleanup(sandbox.Cleanup)
+	installFlociProviderLocks(t, absWorkdir, filepath.Join(sandbox.ComponentsPath, "terraform"))
 	t.Chdir(absWorkdir)
 	return sandbox
 }
@@ -269,6 +270,9 @@ func setupFlociAffectedRepos(t *testing.T, absWorkdir string) flociAffectedRepos
 
 	require.NoError(t, copyFlociFixture(absWorkdir, baseDir))
 	require.NoError(t, copyFlociFixture(absWorkdir, headDir))
+	for _, dir := range []string{baseDir, headDir} {
+		installFlociProviderLocks(t, absWorkdir, filepath.Join(dir, "components", "terraform"))
+	}
 	initFlociGitRepo(t, baseDir, "base")
 
 	seedPath := filepath.Join(headDir, "components", "terraform", "seed", "main.tf")
@@ -281,6 +285,16 @@ func setupFlociAffectedRepos(t *testing.T, absWorkdir string) flociAffectedRepos
 	return flociAffectedRepos{
 		BaseDir: baseDir,
 		HeadDir: headDir,
+	}
+}
+
+// Sandbox copies omit .terraform.lock.hcl. Seed each AWS component before init.
+func installFlociProviderLocks(t *testing.T, fixture, components string) {
+	t.Helper()
+	lock, err := os.ReadFile(filepath.Join(fixture, "providers.lock.hcl"))
+	require.NoError(t, err)
+	for _, component := range []string{"seed", "bucket-marker", "queue-marker", "topic-marker", "final-marker"} {
+		require.NoError(t, os.WriteFile(filepath.Join(components, component, ".terraform.lock.hcl"), lock, 0o644))
 	}
 }
 
@@ -321,6 +335,7 @@ func flociCommandEnv(t *testing.T, endpoint, absWorkdir string, sandbox *testhel
 		"FLOCI_ENDPOINT_URL":         endpoint,
 		"ATMOS_FLOCI_ALIAS_LOCK_DIR": t.TempDir(),
 		"TF_IN_AUTOMATION":           "1",
+		"TF_CLI_ARGS_init":           "-lockfile=readonly",
 	}
 	if sandbox != nil {
 		for key, value := range sandbox.GetEnvironmentVariables() {

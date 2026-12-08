@@ -30,11 +30,10 @@ type Tool struct {
 // avoids the exact drift this function exists to fix: DefaultTools used to hardcode
 // versions that silently fell behind .tool-versions (see docs/fixes).
 var defaultToolVersions = map[string]string{
-	"opentofu/opentofu":   "1.12.2",
-	"hashicorp/terraform": "1.15.6",
-	"hashicorp/packer":    "1.14.2",
-	"helmfile/helmfile":   "v1.1.0",
-	"helm/helm":           "v3.19.2",
+	"opentofu/opentofu": "1.12.6",
+	"hashicorp/packer":  "1.16.0",
+	"helmfile/helmfile": "v1.7.4",
+	"helm/helm":         "v3.21.4",
 }
 
 // DefaultTools lists the external binaries the CLI suite depends on, with versions
@@ -46,7 +45,6 @@ func DefaultTools() []Tool {
 		binary string
 	}{
 		{"opentofu/opentofu", "tofu"},
-		{"hashicorp/terraform", "terraform"},
 		{"hashicorp/packer", "packer"},
 		{"helmfile/helmfile", "helmfile"},
 		{"helm/helm", "helm"},

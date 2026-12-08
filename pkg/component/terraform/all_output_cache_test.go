@@ -33,10 +33,7 @@ func testTerraformAllOutputCache(t *testing.T, existing bool) {
 
 	command, err := exec.LookPath("tofu")
 	if err != nil {
-		command, err = exec.LookPath("terraform")
-		if err != nil {
-			t.Skipf("requires Terraform or OpenTofu with the built-in terraform_data resource")
-		}
+		t.Skip("OpenTofu is required to exercise the built-in terraform_data resource")
 	}
 
 	ResetStateCache()

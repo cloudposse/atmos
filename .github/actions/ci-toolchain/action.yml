@@ -1,21 +1,9 @@
 name: 'Set up CI toolchain'
 description: >
-  Puts the tools `.tool-versions` pins (Terraform, OpenTofu, Packer, Helm,
-  Helmfile, ...) on PATH the way a developer does: `atmos toolchain install`,
-  which reads `.tool-versions` and skips every tool already on disk, then
-  `atmos toolchain env` to export their directories to PATH. Versions live in
-  `.tool-versions` only.
-
-  Persistence across jobs and runs is atmos's own `ci.cache` (the Atmos Cache
-  action, ./actions/cache): the one producer job per OS saves the toolchain
-  directory at job end (`cache: restore-and-save`); every consumer restores it
-  and never saves (`cache: restore-only`), so ten shards do not race to write one key.
-  On a miss, `atmos toolchain install` installs from the network as it always
-  did. The install step gets one bounded retry on failure: `atmos toolchain
-  install` skips every tool already on disk, so a retry only re-attempts
-  whatever failed the first time (e.g. a transient HTTP error downloading a
-  release asset) -- no shell loop needed.
-
+  Installs the versions in .tool-versions against the repository's frozen
+  toolchain.lock.yaml, then exports their directories to PATH. Reinstalling
+  verifies the archive digest before extraction even after a cache restore.
+  The build job saves the cache and downstream jobs restore it.
   Requires the `atmos` binary to be on PATH (install it before this step).
 
 inputs:
@@ -40,20 +28,22 @@ runs:
       with:
         mode: ${{ inputs.cache }}
 
-    - name: Install the tools in .tool-versions that are not already on disk
+    - name: Install the locked CI toolchain
       id: install
       shell: bash
       continue-on-error: true
       env:
+        ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: 'true'
         GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: atmos toolchain install
+      run: atmos toolchain install --reinstall
 
     - name: Retry installing tools after a transient failure
       if: steps.install.outcome == 'failure'
       shell: bash
       env:
+        ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: 'true'
         GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: atmos toolchain install
+      run: atmos toolchain install --reinstall
 
     - name: Export the toolchain directories to PATH
       shell: bash

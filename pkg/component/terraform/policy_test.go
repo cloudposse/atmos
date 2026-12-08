@@ -163,12 +163,12 @@ func TestTerraformPolicyRetryRequiresGate(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrPolicyInvalid)
 }
 
-// Exercise actual Terraform binary plans without cloud credentials or providers.
-// Skip only when Terraform is not installed; unit tests cover the same failure contracts.
+// Exercise actual OpenTofu plans without cloud credentials or providers.
+// Skip only when OpenTofu is not installed; unit tests cover the same failure contracts.
 func TestTerraformPolicyRealPlanAndApply(t *testing.T) {
-	terraform, err := osexec.LookPath("terraform")
+	terraform, err := osexec.LookPath("tofu")
 	if err != nil {
-		t.Skip("Terraform executable not installed")
+		t.Skip("OpenTofu executable not installed")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -25,7 +25,6 @@ func TestDefaultTools(t *testing.T) {
 		withGitDir      bool
 		toolVersions    string // Written to .tool-versions when non-empty; omitted entirely when "".
 		wantOpentofu    string
-		wantTerraform   string
 		wantAllFallback bool // True when every tool should resolve to defaultToolVersions.
 	}{
 		{
@@ -52,8 +51,7 @@ func TestDefaultTools(t *testing.T) {
 			withGitDir: true,
 			toolVersions: "opentofu/opentofu " + pinnedTofu + "\n" +
 				"hashicorp/terraform " + pinnedTerraform + "\n",
-			wantOpentofu:  pinnedTofu,
-			wantTerraform: pinnedTerraform,
+			wantOpentofu: pinnedTofu,
 		},
 	}
 
@@ -87,7 +85,7 @@ func TestDefaultTools(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantOpentofu, byRepo["opentofu/opentofu"].Version)
-			assert.Equal(t, tt.wantTerraform, byRepo["hashicorp/terraform"].Version)
+			assert.NotContains(t, byRepo, "hashicorp/terraform")
 			// Everything not explicitly pinned in this case's .tool-versions still falls back.
 			assert.Equal(t, defaultToolVersions["hashicorp/packer"], byRepo["hashicorp/packer"].Version)
 			assert.Equal(t, defaultToolVersions["helmfile/helmfile"], byRepo["helmfile/helmfile"].Version)

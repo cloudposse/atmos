@@ -189,7 +189,8 @@ func TestTerraformStateJITWorkdirFromSource(t *testing.T) {
 //
 // Regression test for https://github.com/cloudposse/atmos/issues/2167.
 func TestTerraformOutputJITWorkdirFromSource(t *testing.T) {
-	RequireTerraformOrTofu(t)
+	RequireTofu(t)
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 
 	t.Chdir("./fixtures/scenarios/terraform-output-jit-workdir")
 

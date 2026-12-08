@@ -26,10 +26,9 @@ func TestYamlFuncTerraformState(t *testing.T) {
 	})
 
 	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		if _, lookErr2 := exec.LookPath("terraform"); lookErr2 != nil {
-			t.Skip("skipping: neither 'tofu' nor 'terraform' binary found in PATH (required for !terraform.state integration test)")
-		}
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 
@@ -199,10 +198,9 @@ func TestYamlFuncTerraformState_RefreshesAfterDependencyDeploys(t *testing.T) {
 	})
 
 	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
-		if _, lookErr2 := exec.LookPath("terraform"); lookErr2 != nil {
-			t.Skip("skipping: neither 'tofu' nor 'terraform' binary found in PATH (required for !terraform.state integration test)")
-		}
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 

@@ -3,7 +3,7 @@ commands:
     description: Regenerate the "deploy everywhere" docs screengrab cast
     dependencies:
       tools:
-        hashicorp/terraform: "1.15.6"
+        opentofu/opentofu: "1.12.6"
     env: !include cast-defaults.yaml .env.command
     steps:
       - type: shell

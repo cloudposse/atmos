@@ -11,6 +11,7 @@ workflows:
 
 components:
   terraform:
+    command: tofu
     base_path: "components/terraform"
     apply_auto_approve: false
     deploy_run_init: true

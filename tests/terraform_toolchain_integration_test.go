@@ -60,9 +60,9 @@ func skipInMacOSCI(t *testing.T) {
 // This test:
 // 1. Configures terraform as a toolchain dependency
 // 2. Executes terraform version command
-// 3. Verifies the toolchain binary is used (not system terraform)
+// 3. Verifies the toolchain binary is used (not system tofu)
 //
-// NOTE: This test requires network access to download terraform from the toolchain registry.
+// NOTE: This test requires network access to download OpenTofu from the toolchain registry.
 func TestTerraformToolchain_WithDependencies(t *testing.T) {
 	defer perf.Track(nil, "tests.TestTerraformToolchain_WithDependencies")()
 
@@ -110,7 +110,7 @@ func TestTerraformToolchain_WithDependencies(t *testing.T) {
 	output := buf.String()
 
 	// Log output for debugging
-	t.Logf("Terraform output:\n%s", output)
+	t.Logf("OpenTofu output:\n%s", output)
 	t.Logf("PATH after execution: %s", os.Getenv("PATH"))
 
 	// Assertions
@@ -118,12 +118,12 @@ func TestTerraformToolchain_WithDependencies(t *testing.T) {
 
 	// Verify terraform executed (output should contain "Terraform" or "version")
 	assert.True(t,
-		strings.Contains(output, "Terraform") || strings.Contains(output, "version"),
+		strings.Contains(output, "OpenTofu") || strings.Contains(output, "version"),
 		"Output should indicate terraform executed: %s", output)
 
 	// Verify toolchain binary was installed
-	// The binary should be at .tools/bin/hashicorp/terraform/1.6.0/terraform
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "hashicorp", "terraform", "1.6.0", "terraform")
+	// The binary should be at .tools/bin/opentofu/opentofu/1.6.0/tofu
+	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
 	if _, err := os.Stat(expectedBinaryPath); err == nil {
 		t.Logf("✓ Toolchain binary found at: %s", expectedBinaryPath)
 	} else {
@@ -155,8 +155,8 @@ func TestTerraformToolchain_WithDependencies(t *testing.T) {
 // dependencies, the toolchain integration does not provide the binary.
 //
 // Expected behavior:
-//   - If system terraform is available: uses system terraform.
-//   - If system terraform is NOT available: command fails with "terraform not found".
+//   - If system tofu is available: uses system tofu.
+//   - If system tofu is NOT available: command fails with "terraform not found".
 func TestTerraformToolchain_WithoutDependencies(t *testing.T) {
 	defer perf.Track(nil, "tests.TestTerraformToolchain_WithoutDependencies")()
 
@@ -214,7 +214,7 @@ func TestTerraformToolchain_WithoutDependencies(t *testing.T) {
 	t.Logf("PATH after execution: %s", os.Getenv("PATH"))
 
 	// Check if toolchain binary was installed (it should NOT be)
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "hashicorp", "terraform", "1.6.0", "terraform")
+	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
 	_, statErr := os.Stat(expectedBinaryPath)
 
 	if statErr != nil {
@@ -224,8 +224,8 @@ func TestTerraformToolchain_WithoutDependencies(t *testing.T) {
 	}
 
 	// This test documents current behavior:
-	// - If system terraform exists: command succeeds using system terraform
-	// - If system terraform does NOT exist: command fails
+	// - If system tofu exists: command succeeds using system tofu
+	// - If system tofu does NOT exist: command fails
 	if err != nil {
 		logCommandFailed(t, err)
 	} else {
@@ -236,7 +236,7 @@ func TestTerraformToolchain_WithoutDependencies(t *testing.T) {
 // logCommandFailed logs information when command failed.
 func logCommandFailed(t *testing.T, err error) {
 	t.Helper()
-	t.Logf("Command failed (expected if system terraform not available): %v", err)
+	t.Logf("Command failed (expected if system tofu not available): %v", err)
 	// Verify error message indicates terraform not found.
 	errMsg := err.Error()
 	if strings.Contains(errMsg, "terraform") || strings.Contains(errMsg, "not found") || strings.Contains(errMsg, "executable") {
@@ -247,8 +247,8 @@ func logCommandFailed(t *testing.T, err error) {
 // logCommandSucceeded logs information when command succeeded.
 func logCommandSucceeded(t *testing.T) {
 	t.Helper()
-	t.Logf("Command succeeded (system terraform is available)")
-	// If command succeeded, verify it's using system terraform, not toolchain.
+	t.Logf("Command succeeded (system tofu is available)")
+	// If command succeeded, verify it's using system tofu, not toolchain.
 	pathAfter := os.Getenv("PATH")
 	if !strings.Contains(pathAfter, ".tools") {
 		t.Logf("✓ PATH does NOT contain toolchain directory (expected)")
@@ -334,7 +334,7 @@ func TestTerraformToolchain_PathPropagation(t *testing.T) {
 	}
 
 	// Verify terraform executed successfully
-	assert.Contains(t, output, "Terraform", "Terraform should have executed")
+	assert.Contains(t, output, "OpenTofu", "OpenTofu should have executed")
 }
 
 // TestTerraformToolchain_BinaryLocation verifies that installed binaries are in the
@@ -380,8 +380,8 @@ func TestTerraformToolchain_BinaryLocation(t *testing.T) {
 
 	// Check binary location and permissions
 	expectedPaths := []string{
-		filepath.Join(toolsDir, "bin", "hashicorp", "terraform", "1.6.0", "terraform"),
-		filepath.Join(toolsDir, "bin", "hashicorp", "terraform", "1.6.0", "terraform.exe"), // Windows
+		filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu"),
+		filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu.exe"), // Windows
 	}
 
 	foundBinary := false
@@ -403,7 +403,7 @@ func TestTerraformToolchain_BinaryLocation(t *testing.T) {
 		break
 	}
 
-	assert.True(t, foundBinary, "Terraform binary should be installed at expected location")
+	assert.True(t, foundBinary, "OpenTofu binary should be installed at expected location")
 }
 
 // TestTerraformToolchain_MixinLevelDependencies verifies that dependencies defined at
@@ -457,14 +457,14 @@ func TestTerraformToolchain_MixinLevelDependencies(t *testing.T) {
 	tools, ok := toolsRaw.(map[string]any)
 	require.True(t, ok, "tools should be a map")
 
-	tfVersion, ok := tools["terraform"]
+	tfVersion, ok := tools["opentofu"]
 	require.True(t, ok, "tools should contain 'terraform' key")
 	assert.Equal(t, "1.6.0", tfVersion, "terraform version should be '1.6.0' from terraform section (Scope 2)")
 }
 
 // TestTerraformToolchain_MixinLevelDependencies_PlanCommand verifies end-to-end that
 // when dependencies are configured at the component-type level (Scope 2),
-// ExecuteTerraform with 'plan' subcommand resolves and auto-installs the terraform
+// ExecuteTerraform with 'plan' subcommand resolves and auto-installs the OpenTofu
 // binary from the toolchain.
 //
 // This test proves that Scope 2 dependencies flow through the stack processor
@@ -480,7 +480,7 @@ func TestTerraformToolchain_MixinLevelDependencies_PlanCommand(t *testing.T) {
 	// Skip on macOS CI to prevent timeouts - these tests can be slow.
 	skipInMacOSCI(t)
 
-	// Skip if running in short mode (requires network to download terraform).
+	// Skip if running in short mode (requires network to download OpenTofu).
 	if testing.Short() {
 		t.Skip("Skipping toolchain integration test in short mode (requires network)")
 	}
@@ -521,9 +521,7 @@ func TestTerraformToolchain_MixinLevelDependencies_PlanCommand(t *testing.T) {
 	os.Stdout = wOut
 	os.Stderr = wErr
 
-	// Execute terraform - it may fail for various reasons (no init, no backend, etc.)
-	// but the key thing we verify is that the toolchain binary was installed.
-	_ = exec.ExecuteTerraform(info)
+	planErr := exec.ExecuteTerraform(info)
 
 	// Restore stdout/stderr and close write ends so readers can drain.
 	_ = wOut.Close()
@@ -538,12 +536,13 @@ func TestTerraformToolchain_MixinLevelDependencies_PlanCommand(t *testing.T) {
 
 	t.Logf("Stdout:\n%s", bufOut.String())
 	t.Logf("Stderr:\n%s", bufErr.String())
+	require.NoError(t, planErr)
 
 	// Verify toolchain binary was installed at the expected location.
 	// This is the critical assertion: before the fix, the dependencies from the
 	// terraform section (Scope 2) were dropped by the stack processor, so the
 	// toolchain installer was never triggered and no binary was downloaded.
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "hashicorp", "terraform", "1.6.0", "terraform")
+	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
 	if runtime.GOOS == "windows" {
 		expectedBinaryPath += ".exe"
 	}
@@ -591,7 +590,7 @@ func TestTerraformToolchain_DependencyPrecedence(t *testing.T) {
 	tools := deps["tools"].(map[string]any)
 
 	// Scope 3 overrides Scope 2 for terraform version.
-	assert.Equal(t, "1.10.3", tools["terraform"], "Scope 3 should override Scope 2 terraform version")
+	assert.Equal(t, "1.10.3", tools["opentofu"], "Scope 3 should override Scope 2 terraform version")
 
 	// Scope 2 tflint should be inherited (not overridden by Scope 3).
 	assert.Equal(t, "^0.54.0", tools["tflint"], "Scope 2 tflint should be inherited")
@@ -625,7 +624,7 @@ func TestTerraformToolchain_DependencyPrecedence(t *testing.T) {
 	tools2 := deps2["tools"].(map[string]any)
 
 	// Should get Scope 2 terraform version (no Scope 3 override).
-	assert.Equal(t, "1.6.0", tools2["terraform"], "Scope 2 terraform should be inherited without override")
+	assert.Equal(t, "1.6.0", tools2["opentofu"], "Scope 2 terraform should be inherited without override")
 
 	// Should get Scope 2 tflint.
 	assert.Equal(t, "^0.54.0", tools2["tflint"], "Scope 2 tflint should be inherited")

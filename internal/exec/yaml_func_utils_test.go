@@ -329,9 +329,10 @@ func TestProcessCustomYamlTags(t *testing.T) {
 		tfoutput.ResetOutputsCache()
 	})
 
-	if _, lookErr := exec.LookPath("terraform"); lookErr != nil {
-		t.Skip("skipping: 'terraform' binary not found in PATH (required for !terraform.state integration test)")
+	if _, lookErr := exec.LookPath("tofu"); lookErr != nil {
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 

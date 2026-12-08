@@ -81,11 +81,10 @@ commands:
         # fresh `atmos dev shell` is immediately usable after cache cleanup.
         dependencies:
           tools:
-            hashicorp/terraform: 1.15.6
-            opentofu/opentofu: 1.12.2
+            opentofu/opentofu: 1.12.6
             peteretelej/tree: v1.3.0
             sharkdp/bat: v0.26.1
-            tofu: v1.11.6
+            tofu: 1.12.6
         working_directory: !repo-root .
         steps:
           - type: script

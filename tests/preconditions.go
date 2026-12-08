@@ -474,10 +474,18 @@ func LogPreconditionOverride(t *testing.T) {
 	}
 }
 
-// RequireTerraform checks if terraform is installed and available in PATH.
-// This is a convenience function that uses RequireExecutable specifically for terraform.
+// requireTerraformCompatibility opts in to executing or installing the HashiCorp CLI.
+func requireTerraformCompatibility(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ATMOS_TEST_TERRAFORM_COMPATIBILITY") != "true" {
+		t.Skip("set ATMOS_TEST_TERRAFORM_COMPATIBILITY=true to run HashiCorp Terraform compatibility tests")
+	}
+}
+
+// RequireTerraform requires an opted-in compatibility run and the Terraform executable.
 func RequireTerraform(t *testing.T) {
 	t.Helper()
+	requireTerraformCompatibility(t)
 	RequireExecutable(t, "terraform", "terraform operations")
 }
 
@@ -487,6 +495,7 @@ func RequireTerraform(t *testing.T) {
 // comment for why two independent lookups are unsafe.
 func RequireTerraformPath(t *testing.T) string {
 	t.Helper()
+	requireTerraformCompatibility(t)
 	return requireExecutablePath(t, "terraform", "terraform operations")
 }
 

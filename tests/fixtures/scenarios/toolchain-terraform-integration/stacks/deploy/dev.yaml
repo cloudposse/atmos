@@ -8,7 +8,7 @@ components:
       dependencies:
         tools:
           # Use a specific terraform version from toolchain
-          terraform: "1.6.0"
+          opentofu: "1.6.0"
       vars:
         environment: "dev"
         test_var: "test-value"

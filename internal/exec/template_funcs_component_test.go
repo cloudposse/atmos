@@ -21,10 +21,10 @@ import (
 )
 
 func TestComponentFunc(t *testing.T) {
-	// Skip if terraform is not installed
-	if _, err := exec.LookPath("terraform"); err != nil {
-		t.Skip("Terraform not found in PATH, skipping test")
+	if _, err := exec.LookPath("tofu"); err != nil {
+		t.Skip("OpenTofu is required for this integration test")
 	}
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
 
 	log.SetLevel(log.DebugLevel)
 	log.SetOutput(os.Stdout)
