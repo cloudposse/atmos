@@ -62,36 +62,58 @@ func parseSequence(argument string) (*yaml.Node, bool) {
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
 func Display(value any) any {
+	return display(value, Expression)
+}
+
+// DisplayEmbedded shows only the sources inside larger text as their expressions. A value
+// that is exactly one source is kept, so YAML output can still restore its tag. Use it before
+// a value is serialized as YAML, which restores whole sources but cannot restore embedded ones.
+//
+//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
+func DisplayEmbedded(value any) any {
+	return display(value, embeddedExpression)
+}
+
+// embeddedExpression shows the sources in value as expressions unless value is one source.
+func embeddedExpression(value string) string {
+	if _, whole := Decode(value); whole {
+		return value
+	}
+	return Expression(value)
+}
+
+// display rewrites every string in value with show, walking maps, slices and typed containers.
+func display(value any, show func(string) string) any {
 	switch v := value.(type) {
 	case string:
-		return Expression(v)
+		return show(v)
 	case map[string]any:
 		result := make(map[string]any, len(v))
 		for key, item := range v {
-			result[key] = Display(item)
+			result[key] = display(item, show)
 		}
 		return result
 	case map[any]any:
 		result := make(map[any]any, len(v))
 		for key, item := range v {
-			result[key] = Display(item)
+			result[key] = display(item, show)
 		}
 		return result
 	case []any:
 		result := make([]any, len(v))
 		for i, item := range v {
-			result[i] = Display(item)
+			result[i] = display(item, show)
 		}
 		return result
 	default:
-		return displayTyped(value)
+		return displayTyped(value, show)
 	}
 }
 
 // displayTyped converts transported sources inside typed containers such as
 // map[string]string or []string. The container type is preserved, and the input is
 // returned unchanged unless a nested value actually differs.
-func displayTyped(value any) any {
+func displayTyped(value any, show func(string) string) any {
 	rv := reflect.ValueOf(value)
 	if rv.Kind() != reflect.Map && rv.Kind() != reflect.Slice {
 		return value
@@ -100,18 +122,18 @@ func displayTyped(value any) any {
 		return value
 	}
 	if rv.Kind() == reflect.Map {
-		return displayMap(rv)
+		return displayMap(rv, show)
 	}
-	return displaySlice(rv)
+	return displaySlice(rv, show)
 }
 
 // displayMap converts the values of a typed map, copying it only when one changes.
-func displayMap(rv reflect.Value) any {
+func displayMap(rv reflect.Value, show func(string) string) any {
 	elemType := rv.Type().Elem()
 	out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
 	changed := false
 	for iter := rv.MapRange(); iter.Next(); {
-		item, itemChanged := displayElem(iter.Value(), elemType)
+		item, itemChanged := displayElem(iter.Value(), elemType, show)
 		changed = changed || itemChanged
 		out.SetMapIndex(iter.Key(), item)
 	}
@@ -122,12 +144,12 @@ func displayMap(rv reflect.Value) any {
 }
 
 // displaySlice converts the elements of a typed slice, copying it only when one changes.
-func displaySlice(rv reflect.Value) any {
+func displaySlice(rv reflect.Value, show func(string) string) any {
 	elemType := rv.Type().Elem()
 	out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
 	changed := false
 	for i := range rv.Len() {
-		item, itemChanged := displayElem(rv.Index(i), elemType)
+		item, itemChanged := displayElem(rv.Index(i), elemType, show)
 		changed = changed || itemChanged
 		out.Index(i).Set(item)
 	}
@@ -152,8 +174,8 @@ func holdsDisplayable(t reflect.Type) bool {
 
 // displayElem converts one container element, keeping the original when the result
 // cannot be stored back in the element type.
-func displayElem(item reflect.Value, elemType reflect.Type) (reflect.Value, bool) {
-	converted := Display(item.Interface())
+func displayElem(item reflect.Value, elemType reflect.Type, show func(string) string) (reflect.Value, bool) {
+	converted := display(item.Interface(), show)
 	if converted == nil {
 		return item, false
 	}

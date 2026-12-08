@@ -89,7 +89,7 @@ func NewDescribeDependentsExec(atmosConfig *schema.AtmosConfiguration) DescribeD
 		newPageCreator:            pager.New(),
 		isTTYSupportForStdout:     term.IsTTYSupportForStdout,
 		atmosConfig:               atmosConfig,
-		evaluateYqExpression:      u.EvaluateYqExpression,
+		evaluateYqExpression:      u.EvaluateYqExpressionWithSources,
 	}
 }
 
