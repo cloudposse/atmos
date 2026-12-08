@@ -573,3 +573,79 @@ func TestManager_namedConfig_NoContainerRunArgs(t *testing.T) {
 		assert.Equal(t, []string{"--entrypoint", "/rootless.sh"}, rootless.RunArgs)
 	}
 }
+
+// Compile-time guard: the emulator `container` block reuses these run-step fields.
+var _ = schema.ContainerRunStep{Command: "server --flag", Pull: "always"}
+
+func TestManager_namedConfig_ContainerCommand(t *testing.T) {
+	m := newManagerWithRuntime(nil)
+
+	// A user command replaces the driver default and keeps quoted arguments whole.
+	spec := &Spec{
+		Driver:    rootlessTestDriverName,
+		Container: &schema.ContainerRunStep{Command: `server --node-label "tier=local dev"`},
+	}
+	cfg, err := m.namedConfig(spec, "dev", "k8s", nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"server", "--node-label", "tier=local dev"}, cfg.Command)
+	assert.Nil(t, cfg.RunArgs)
+
+	// The driver replaces entrypoint and command under rootless, so the combination is rejected.
+	_, err = m.namedConfig(spec, "dev", "k8s", nil, true)
+	require.ErrorIs(t, err, errUtils.ErrEmulatorConfigInvalid)
+	require.ErrorContains(t, err, "container.command")
+	require.ErrorContains(t, err, "rootless")
+
+	// A driver with no rootless override accepts the command under either runtime.
+	plain := &Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{Command: "serve --verbose"}}
+	for _, rootless := range []bool{false, true} {
+		cfg, err = m.namedConfig(plain, "dev", "aws", nil, rootless)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"serve", "--verbose"}, cfg.Command)
+	}
+
+	// An unbalanced quote is a config error, not a silently dropped command.
+	bad := &Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{Command: `serve "unterminated`}}
+	_, err = m.namedConfig(bad, "dev", "aws", nil, false)
+	require.ErrorIs(t, err, errUtils.ErrEmulatorConfigInvalid)
+}
+
+func TestManager_namedConfig_NoContainerCommandKeepsDriverDefault(t *testing.T) {
+	m := newManagerWithRuntime(nil)
+
+	// Without `container.command` (absent or blank) the driver's commands apply, including under rootless.
+	for _, spec := range []*Spec{
+		{Driver: rootlessTestDriverName},
+		{Driver: rootlessTestDriverName, Container: &schema.ContainerRunStep{Command: "   "}},
+	} {
+		rootful, err := m.namedConfig(spec, "dev", "k8s", nil, false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"server"}, rootful.Command)
+
+		rootless, err := m.namedConfig(spec, "dev", "k8s", nil, true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"server", "--rootless"}, rootless.Command)
+	}
+}
+
+func TestManager_namedConfig_ContainerPull(t *testing.T) {
+	m := newManagerWithRuntime(nil)
+
+	cases := map[string]string{"": "missing", "missing": "missing", "always": "always", "never": "never", "ALWAYS": "always"}
+	for input, want := range cases {
+		spec := &Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{Pull: input}}
+		cfg, err := m.namedConfig(spec, "dev", "aws", nil, false)
+		require.NoError(t, err, "pull %q", input)
+		assert.Equal(t, want, cfg.PullPolicy, "pull %q", input)
+	}
+
+	// No `container` block keeps the default.
+	cfg, err := m.namedConfig(&Spec{Driver: testDriverName}, "dev", "aws", nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, "missing", cfg.PullPolicy)
+
+	// An unknown policy is rejected and names the accepted values.
+	_, err = m.namedConfig(&Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{Pull: "sometimes"}}, "dev", "aws", nil, false)
+	require.ErrorIs(t, err, errUtils.ErrEmulatorConfigInvalid)
+	require.ErrorContains(t, err, "container.pull")
+}

@@ -111,3 +111,59 @@ func TestAppendPathList_DedupMiddle(t *testing.T) {
 	result := appendPathList(pathA+sep+pathB+sep+pathC, pathB)
 	assert.Equal(t, pathA+sep+pathB+sep+pathC, result)
 }
+
+func TestOverlayIntegrationEnvironment_KubeconfigGoesFirst(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	inherited := filepath.Join("home", "user", ".kube", "config")
+	atmosPath := filepath.Join("xdg", "atmos", "kube", "config")
+
+	for _, key := range []string{"KUBECONFIG", "KUBE_CONFIG_PATH"} {
+		base := map[string]string{key: inherited, "AWS_PROFILE": "base"}
+		result := overlayIntegrationEnvironment(base, map[string]string{key: atmosPath, "AWS_PROFILE": "integration"})
+
+		// The integration's kubeconfig is first, so its current context is selected.
+		// The inherited path is kept after it.
+		assert.Equal(t, atmosPath+sep+inherited, result[key], "key %q", key)
+		// Other keys keep last-write-wins.
+		assert.Equal(t, "integration", result["AWS_PROFILE"])
+	}
+}
+
+func TestOverlayIntegrationEnvironment_NoInheritedKubeconfig(t *testing.T) {
+	atmosPath := filepath.Join("xdg", "atmos", "kube", "config")
+
+	// Nothing inherited: the integration's path is the only entry.
+	result := overlayIntegrationEnvironment(nil, map[string]string{"KUBECONFIG": atmosPath})
+	assert.Equal(t, atmosPath, result["KUBECONFIG"])
+
+	// No integration variables: the base is returned unchanged.
+	base := map[string]string{"KUBECONFIG": "inherited"}
+	assert.Equal(t, map[string]string{"KUBECONFIG": "inherited"}, overlayIntegrationEnvironment(base, nil))
+}
+
+func TestOverlayIntegrationEnvironment_KeepsIntegrationOrder(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	inherited := filepath.Join("home", "user", ".kube", "config")
+	first := filepath.Join("xdg", "atmos", "kube", "first")
+	second := filepath.Join("xdg", "atmos", "kube", "second")
+
+	// Two integrations are collected in configuration order, then placed ahead of
+	// the inherited path as a group.
+	var collected map[string]string
+	collected = composeEnvironmentVariables(collected, map[string]string{"KUBECONFIG": first})
+	collected = composeEnvironmentVariables(collected, map[string]string{"KUBECONFIG": second})
+	result := overlayIntegrationEnvironment(map[string]string{"KUBECONFIG": inherited}, collected)
+
+	assert.Equal(t, first+sep+second+sep+inherited, result["KUBECONFIG"])
+}
+
+func TestPrependPathList(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	assert.Equal(t, "a", prependPathList("", "a"))
+	assert.Equal(t, "a", prependPathList("a", ""))
+	assert.Equal(t, "b"+sep+"a", prependPathList("a", "b"))
+	assert.Equal(t, "a"+sep+"b", prependPathList("a"+sep+"b", "a"), "already first: unchanged")
+	assert.Equal(t, "b"+sep+"a"+sep+"c", prependPathList("a"+sep+"b"+sep+"c", "b"), "moved to the front, listed once")
+	assert.Equal(t, "x"+sep+"y"+sep+"a", prependPathList("a"+sep+"y", "x"+sep+"y"), "a list keeps its own order")
+	assert.Equal(t, "b"+sep+"a", prependPathList("a"+sep, "b"), "empty entries are dropped")
+}

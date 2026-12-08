@@ -96,6 +96,9 @@ func (m *manager) composeIntegrationEnvironment(identityName string, base map[st
 		return base
 	}
 
+	// Collect the integrations' variables first, in configuration order, then
+	// place them over the base in one step (see overlayIntegrationEnvironment).
+	var collected map[string]string
 	for _, integrationName := range linkedIntegrations {
 		integrationConfig, exists := m.config.Integrations[integrationName]
 		if !exists {
@@ -119,14 +122,48 @@ func (m *manager) composeIntegrationEnvironment(identityName string, base map[st
 			continue
 		}
 
-		base = composeEnvironmentVariables(base, vars)
+		collected = composeEnvironmentVariables(collected, vars)
+	}
+
+	return overlayIntegrationEnvironment(base, collected)
+}
+
+// isKubeconfigListKey reports whether key holds a list of kubeconfig paths.
+func isKubeconfigListKey(key string) bool {
+	return key == "KUBECONFIG" || key == "KUBE_CONFIG_PATH"
+}
+
+// overlayIntegrationEnvironment places the variables collected from an identity's
+// integrations over base.
+//
+// For KUBECONFIG and KUBE_CONFIG_PATH the integrations' paths go first and the
+// paths already in base follow them. Kubernetes clients take the current context,
+// and any cluster, user or context name defined more than once, from the first
+// file in the list. With an inherited KUBECONFIG first, a shell that exported one
+// for another cluster would keep that cluster selected under the identity. The
+// inherited paths stay in the list, so their other contexts remain available.
+//
+// All other keys use last-write-wins, as before.
+func overlayIntegrationEnvironment(base, integrationVars map[string]string) map[string]string {
+	if base == nil {
+		base = make(map[string]string)
+	}
+
+	for key, value := range integrationVars {
+		if isKubeconfigListKey(key) {
+			base[key] = prependPathList(base[key], value)
+		} else {
+			base[key] = value
+		}
 	}
 
 	return base
 }
 
-// composeEnvironmentVariables merges additions into base.
-// KUBECONFIG and KUBE_CONFIG_PATH values are colon-separated with deduplication.
+// composeEnvironmentVariables merges additions into base. It combines the
+// variables of one integration with those of the integrations before it.
+// KUBECONFIG and KUBE_CONFIG_PATH values are colon-separated with deduplication,
+// in the order the integrations are configured.
 // All other keys use last-write-wins.
 func composeEnvironmentVariables(base, additions map[string]string) map[string]string {
 	if base == nil {
@@ -134,7 +171,7 @@ func composeEnvironmentVariables(base, additions map[string]string) map[string]s
 	}
 
 	for key, value := range additions {
-		if key == "KUBECONFIG" || key == "KUBE_CONFIG_PATH" {
+		if isKubeconfigListKey(key) {
 			base[key] = appendPathList(base[key], value)
 		} else {
 			base[key] = value
@@ -163,6 +200,32 @@ func appendPathList(existing, newPath string) string {
 	}
 
 	return existing + sep + newPath
+}
+
+// prependPathList puts newPaths (one path or a list) ahead of the paths in
+// existing. A path present in both appears once, in its newPaths position.
+func prependPathList(existing, newPaths string) string {
+	if existing == "" {
+		return newPaths
+	}
+	if newPaths == "" {
+		return existing
+	}
+
+	sep := string(os.PathListSeparator)
+	seen := make(map[string]bool)
+	var merged []string
+	for _, list := range []string{newPaths, existing} {
+		for _, part := range strings.Split(list, sep) {
+			if part == "" || seen[part] {
+				continue
+			}
+			seen[part] = true
+			merged = append(merged, part)
+		}
+	}
+
+	return strings.Join(merged, sep)
 }
 
 // environListToMap converts environment variable list to map.

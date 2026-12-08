@@ -34,8 +34,20 @@ available, does not require the inherited file to be first.
 - Not validated: `kubectl config current-context` through the rebuilt binary with an inherited
   `KUBECONFIG` and a running K3s emulator.
 
-## Follow-ups
+## Later change: EKS, AKS and GKE integrations
 
-- The EKS, AKS and GKE integrations add their kubeconfig after any inherited `KUBECONFIG`
-  (`composeEnvironmentVariables` in `pkg/auth/manager_environment.go`). An inherited current context
-  can win there in the same way. This change does not alter that ordering.
+**Date:** 2026-12-08
+
+The integrations had the same ordering. The auth manager appended each integration's `KUBECONFIG` and
+`KUBE_CONFIG_PATH` after any inherited value, so an exported `KUBECONFIG` for another cluster could
+stay selected under an identity whose integration targets a real cluster. `docs/prd/eks-kubeconfig.md`
+and `docs/prd/kubernetes-identity.md` specified the append order.
+
+- The integrations' kubeconfig paths now go ahead of the inherited ones. Several integrations under
+  one identity keep their configuration order among themselves. Each path appears once.
+- Both PRDs now specify this order and the reason for it. The EKS tutorial describes it.
+- No edition gate was added. The earlier order could select the wrong cluster, so it is treated as a
+  defect, not as a default to preserve.
+- Behaviour change: a user who exports `KUBECONFIG` and runs under an identity with a Kubernetes
+  integration now gets the integration's current context. Their other contexts stay in the list.
+- `go test ./pkg/auth/...`: passed. Not validated against a real EKS, AKS or GKE cluster.

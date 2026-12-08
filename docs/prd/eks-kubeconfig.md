@@ -104,10 +104,10 @@ EKS follows the **integration pattern** established by ECR authentication (PR #1
           │ Write Docker    │         │ Write Kubeconfig │
           │ config.json     │         │ (exec: atmos)    │
           └─────────────────┘         └──────────────────┘
-                                               │
+                                                │
                                       (later, at kubectl time)
-                                               │
-                                               ▼
+                                                │
+                                                ▼
                                       ┌──────────────────┐
                                       │ kubectl exec     │
                                       │ → atmos auth     │
@@ -404,15 +404,21 @@ kubeDir, err := xdg.GetXDGConfigDir("kube", 0o700)
 
 The EKS integration contributes `KUBECONFIG` to the environment via the `Environment()` method
 on the `Integration` interface (see [Integration Interface](#integration-interface) and
-[Integration Environment Variables](#integration-environment-variables)). The manager appends the
-Atmos kubeconfig path to the existing `KUBECONFIG` using colon-separated notation (standard
-kubectl behavior). The append is **idempotent** — if the Atmos path is already present, it
-will not be duplicated.
+[Integration Environment Variables](#integration-environment-variables)). The manager places the
+Atmos kubeconfig path **ahead of** any existing `KUBECONFIG`, using colon-separated notation (standard
+kubectl behavior). The operation is **idempotent** — a path appears once in the result.
 
 ```bash
 # Before: KUBECONFIG=~/.kube/config
-# After:  KUBECONFIG=~/.kube/config:~/.config/atmos/kube/config
+# After:  KUBECONFIG=~/.config/atmos/kube/config:~/.kube/config
 ```
+
+**Why the Atmos path goes first.** Kubernetes clients merge the files in `KUBECONFIG` and take the
+current context, and any cluster, user or context name defined more than once, from the first file.
+Selecting an identity must select its cluster. With an inherited file first, a shell that exported
+`KUBECONFIG` for another cluster would keep that cluster selected, and a command run under the
+identity could reach the wrong cluster. The inherited files stay in the list, so their other contexts
+remain available by name. Versions before 1.236.0 appended the Atmos path.
 
 **Multiple EKS integrations under one identity:** When an identity has multiple EKS integrations
 (e.g., `dev/eks-blue` and `dev/eks-green`), all clusters are written to the same kubeconfig file
@@ -432,7 +438,7 @@ Or use `atmos auth shell` which sets all auth environment variables automaticall
 
 ```bash
 atmos auth shell
-# All auth environment variables set, including KUBECONFIG with Atmos path appended
+# All auth environment variables set, including KUBECONFIG with the Atmos path first
 kubectl get pods
 ```
 
@@ -539,7 +545,7 @@ that provider) and `LogoutAll()`.
 **EKS `Cleanup()` implementation:**
 - Remove the cluster, context, and user entries from the kubeconfig file (via `clientcmd`)
 - If the kubeconfig file is empty after removal, delete the file
-- Remove the Atmos kubeconfig path from `KUBECONFIG` if it was appended
+- Remove the Atmos kubeconfig path from `KUBECONFIG` if it was added
 
 **ECR `Cleanup()` implementation:**
 - Call `docker.ConfigManager.RemoveAuth()` with the registry URL
@@ -569,7 +575,7 @@ calling `DescribeCluster`.
 
 | Variable | Strategy | Rationale |
 |----------|----------|-----------|
-| `KUBECONFIG` | Colon-separated concatenation (idempotent, deduplicated) | Standard kubectl behavior for multiple kubeconfig files |
+| `KUBECONFIG` | Colon-separated list, integration paths first in configuration order, then inherited paths (idempotent, deduplicated) | The first file supplies the current context, so the selected identity's cluster wins over an inherited `KUBECONFIG` |
 | All others | Last integration in config order wins | Simple default; avoids overcomplicating for single-value vars |
 
 The manager maintains a small set of known composable variables and their delimiters. This set
@@ -720,7 +726,7 @@ internal/exec/
 
 **Integration Environment Composition (`pkg/auth/manager_environment_test.go`):**
 - Test GetEnvironmentVariables includes integration env vars
-- Test KUBECONFIG colon-separated composition with deduplication
+- Test KUBECONFIG colon-separated composition with deduplication, with integration paths ahead of an inherited value
 - Test multiple integrations under one identity (EKS + ECR)
 - Test blue/green clusters produce deduplicated KUBECONFIG path
 
@@ -854,8 +860,8 @@ Once Atmos provisions the kubeconfig, Terraform components that use the `kuberne
 
 ```hcl
 # The Kubernetes provider reads KUBECONFIG automatically.
-# Since atmos auth login appends the Atmos-managed kubeconfig path
-# to the KUBECONFIG environment variable, this works out of the box.
+# Since Atmos puts the Atmos-managed kubeconfig path first in the
+# KUBECONFIG environment variable, this works out of the box.
 provider "kubernetes" {
   config_path    = "~/.config/atmos/kube/config"
   config_context = "dev-eks"
@@ -946,3 +952,4 @@ This pattern means `atmos auth login dev-admin` authenticates to AWS *and* confi
 | 1.5 | 2026-02-18 | AI Assistant | Synced with codebase review: updated KubeconfigSettings.Update validation, added k8s.io/client-go and PR #1903 to Dependencies, fixed `atmos auth env` format |
 | 1.6 | 2026-03-03 | AI Assistant | Rewrote executive summary and problem statement, added Terraform Kubernetes provider section |
 | 1.7 | 2026-03-03 | AI Assistant | Added `--identity`/`--profile` flags to Desired Workflow, added `Cleanup()` and `Environment()` to Integration interface for logout cleanup and env var composition, added Integration Cleanup on Logout and Integration Environment Variables sections, updated CLI command flags with env var bindings and flag disambiguation, replaced kubeconfig cleanup future enhancement with CI/CD workflow |
+| 1.8 | 2026-12-08 | AI Assistant | Changed `KUBECONFIG` composition: the Atmos kubeconfig path goes ahead of an inherited value instead of after it, so the selected identity's cluster supplies the current context |

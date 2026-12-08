@@ -260,11 +260,11 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
-	command, err := spec.DefaultCommand()
+	driverRunArgs, command, err := m.resolveCommand(spec, rootless)
 	if err != nil {
 		return nil, err
 	}
-	driverRunArgs, command, err := m.resolveRootlessRun(spec, command, rootless)
+	pullPolicy, err := spec.PullPolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +309,7 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 		Host:             spec.HostRuntime(),
 		Restart:          restart,
 		HealthCheck:      healthCheck,
-		PullPolicy:       container.PullMissing,
+		PullPolicy:       pullPolicy,
 		RuntimeName:      m.runtimePref,
 		RuntimeAutoStart: m.autoStart,
 	}, nil

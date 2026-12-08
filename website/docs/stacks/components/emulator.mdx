@@ -39,7 +39,7 @@ Emulator components are declared under `components.emulator` and support these f
   <dd>Set to `true` to run the emulator **without persisting state** — all data is discarded on `down`. Defaults to `false`, so emulators persist state by default (see [Persistence](#persistence)). The CLI `--ephemeral` flag overrides this for a single `up`.</dd>
 
   <dt>`container`</dt>
-  <dd>Container overrides for the emulator — `image`, `command`, `ports`, `mounts`, `pull`, `user`, `run_args`, `restart`, `healthcheck`, and more. Reuses the same schema as the [container component](/components/container), so emulator and container configuration stay consistent. Anything you don't set falls back to the driver's defaults (see [Health Checks & Restart Policies](#health-checks--restart-policies)).</dd>
+  <dd>Container overrides for the emulator — `image`, `command`, `ports`, `mounts`, `pull`, `user`, `run_args`, `restart`, `healthcheck`, and more. Reuses the same schema as the [container component](/components/container), so emulator and container configuration stay consistent. Anything you don't set falls back to the driver's defaults (see [Health Checks & Restart Policies](#health-checks--restart-policies)). A `command` replaces the driver's default command and is passed to the image entrypoint as arguments, without a shell. The `k3s` driver replaces the entrypoint and command under a rootless runtime, so `command` is rejected there. `pull` is `missing` (the default), `always`, or `never`. `run_args` are added after any arguments the driver sets.</dd>
 
   <dt>[`metadata`](/stacks/components/component-metadata)</dt>
   <dd>Component behavior and inheritance (e.g. `metadata.type: abstract` for catalog base components).</dd>

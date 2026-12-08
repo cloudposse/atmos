@@ -34,8 +34,19 @@ were still dropped. `container.user` was never read.
 - Not validated: a real `atmos emulator up` with `--cpus` and `--memory` confirmed through
   `docker inspect`.
 
-## Follow-ups
+## Later change: `container.command` and `container.pull`
 
-- `container.command` and `container.pull` are listed in the emulator documentation and are also not
-  read by the emulator manager. The driver's default command and the `missing` pull policy always
-  apply. This change does not alter them.
+**Date:** 2026-12-08
+
+The same block listed `command` and `pull`, and the manager ignored both. The driver's default
+command and the `missing` pull policy always applied.
+
+- `container.command` now replaces the driver's default command. It is split with shell-style quoting
+  and passed to the image entrypoint as arguments, without a shell.
+- Under a rootless runtime the `k3s` driver replaces the entrypoint and command. A user command
+  cannot apply at the same time, so that combination fails with an error that names the field and
+  the driver. Before, the command was dropped without a message.
+- `container.pull` accepts `missing`, `always` and `never`. Any other value is a configuration error.
+- Tests cover a quoted command, the rootless rejection, a driver with no rootless override, an
+  unbalanced quote, the absent and blank command, each pull policy, and an invalid one.
+- Not validated: `atmos emulator up` with a real container runtime.
