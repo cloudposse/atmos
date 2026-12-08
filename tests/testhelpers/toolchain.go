@@ -60,6 +60,14 @@ func DefaultTools() []Tool {
 		}
 		tools = append(tools, Tool{Repo: r.repo, Version: version, Binary: r.binary})
 	}
+	// Terraform is optional. An explicit repository pin wins over the compatibility-run fallback.
+	terraformVersion := versions["hashicorp/terraform"]
+	if terraformVersion == "" && envpkg.EnvironToMap()["ATMOS_TEST_TERRAFORM_COMPATIBILITY"] == "true" {
+		terraformVersion = "1.15.8"
+	}
+	if terraformVersion != "" {
+		tools = append(tools, Tool{Repo: "hashicorp/terraform", Version: terraformVersion, Binary: "terraform"})
+	}
 	return tools
 }
 
@@ -131,8 +139,15 @@ func ProvisionToolchain(logger *log.AtmosLogger, tools []Tool) {
 	// across runs and never dirties the working tree.
 	installPath := filepath.Join(cacheDir, "atmos", "test-toolchain")
 
+	repoRoot, err := FindRepoRoot()
+	if err != nil {
+		logger.Warn("test toolchain provisioning skipped: cannot locate repository lockfile", "error", err)
+		return
+	}
 	atmosConfig := &schema.AtmosConfiguration{}
 	atmosConfig.Toolchain.InstallPath = installPath
+	atmosConfig.Toolchain.LockFile = filepath.Join(repoRoot, "toolchain.lock.yaml")
+	atmosConfig.Toolchain.FrozenLockFile = true
 	atmosConfig.Toolchain.VersionsFile = filepath.Join(installPath, "test-tool-versions")
 
 	// NewEnvironmentFromDeps installs the missing tools (idempotent) and returns
