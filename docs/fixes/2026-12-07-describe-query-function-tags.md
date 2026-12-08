@@ -27,9 +27,11 @@ Now the query output shows the tag, the same as the output without a query. Issu
 - New `utils.EvaluateYqExpressionWithSources` (`pkg/utils/yq_sources.go`):
   - yq reads the data as YAML with the tags restored, which is the same text that the output
     without a query shows.
-  - Each explicit tag in the yq result becomes a function source again: a scalar argument as a
-    scalar source, a sequence argument (`!ci.labels [a, b]`) as a sequence source. A function tag
-    on a mapping cannot come from a source and is reported as `ErrUnsupportedYamlTag`.
+  - Each explicit tag in the yq result becomes a function source again with the new
+    `yamlsource.CaptureTags`, the reverse of `RestoreTags`: a scalar argument as a scalar source, a
+    sequence argument (`!ci.labels [a, b]`) as a sequence source. The node's anchor is kept, so an
+    alias that a query creates still resolves. A function tag on a mapping cannot come from a
+    source and is reported as `ErrUnsupportedYamlTag`.
   - The result is printed like an unqueried section: YAML output shows tags, JSON output shows
     `!tag argument`.
   - A source inside larger text (for example a template that interpolates a tagged value) cannot
@@ -50,6 +52,10 @@ Now the query output shows the tag, the same as the output without a query. Issu
   tag, a sequence tag, an argument-less tag, an authored quoted string and a plain value; scalar
   results; results without sources are the same as `EvaluateYqExpression`'s; embedded sources;
   errors; the bare scalar output.
+- `pkg/function/yamlsource/capture_tags_test.go`: a round trip through `CaptureTags` and
+  `RestoreTags` gives the same YAML; quoted strings and YAML core tags are not captured; anchors
+  and aliases still resolve; a tagged mapping is rejected. A query that anchors and aliases a
+  tagged value failed with `unknown anchor 'x' referenced` before the anchor was kept.
 - `pkg/function/yamlsource/display_embedded_test.go`: whole sources kept, embedded sources shown
   in maps, slices and typed containers, input not modified.
 - `internal/exec/describe_query_function_tags_test.go`: `describe component` (YAML, JSON, functions

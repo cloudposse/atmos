@@ -132,3 +132,19 @@ func TestRawScalarOutputShowsSourceExpression(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "!env TAGCHECK_VAR\n", highlighted)
 }
+
+func TestEvaluateYqExpressionWithSourcesKeepsAnchors(t *testing.T) {
+	// A query can anchor a tagged value and alias it; the alias must still resolve.
+	result, err := EvaluateYqExpressionWithSources(&schema.AtmosConfiguration{}, queryTestData(),
+		`.vars | .tagged anchor = "x" | .copy = "" | .copy alias = "x" | {"tagged": .tagged, "copy": .copy}`)
+	require.NoError(t, err)
+
+	vars, ok := result.(map[string]any)
+	require.True(t, ok)
+	for _, key := range []string{"tagged", "copy"} {
+		source, isSource := yamlsource.Decode(vars[key].(string))
+		require.True(t, isSource, key)
+		assert.Equal(t, "!env", source.Tag, key)
+		assert.Equal(t, "TAGCHECK_VAR", source.Argument, key)
+	}
+}

@@ -2,6 +2,7 @@ package yamlsource
 
 import (
 	"reflect"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -42,6 +43,61 @@ func restoreSource(node *yaml.Node, source Source) {
 	}
 	node.Tag, node.Value = source.Tag, source.Argument
 	node.Style = yaml.TaggedStyle | yaml.DoubleQuotedStyle
+}
+
+// CaptureTags is the reverse of RestoreTags: it replaces each node with an explicit local tag,
+// such as !env, by its transported source, so the value keeps its tag identity when it is
+// decoded to Go values. A sequence argument is kept as a flow sequence, which RestoreTags turns
+// back into a tagged sequence. A node's anchor is kept, so aliases to it still resolve.
+//
+// A tag on a mapping cannot be a function argument. CaptureTags then returns that tag and false;
+// nodes visited before it may already be replaced.
+//
+//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
+func CaptureTags(node *yaml.Node) (string, bool) {
+	if node == nil {
+		return "", true
+	}
+	if isLocalTag(node.Tag) {
+		value, ok := captureSource(node)
+		if !ok {
+			return node.Tag, false
+		}
+		*node = yaml.Node{
+			Kind: yaml.ScalarNode, Tag: "!!str", Value: value, Anchor: node.Anchor,
+			Line: node.Line, Column: node.Column,
+		}
+		return "", true
+	}
+	for _, child := range node.Content {
+		if tag, ok := CaptureTags(child); !ok {
+			return tag, false
+		}
+	}
+	return "", true
+}
+
+// isLocalTag reports whether tag is an explicit local tag such as !env, not a YAML core tag.
+func isLocalTag(tag string) bool {
+	return strings.HasPrefix(tag, "!") && !strings.HasPrefix(tag, "!!")
+}
+
+// captureSource encodes a tagged scalar or sequence as a transported source.
+func captureSource(node *yaml.Node) (string, bool) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return Source{Tag: node.Tag, Argument: node.Value}.Encode(), true
+	case yaml.SequenceNode:
+		sequence := *node
+		sequence.Tag, sequence.Style, sequence.Anchor = "!!seq", yaml.FlowStyle, ""
+		encoded, err := yaml.Marshal(&sequence)
+		if err != nil {
+			return "", false
+		}
+		return Source{Tag: node.Tag, Argument: strings.TrimSpace(string(encoded)), Sequence: true}.Encode(), true
+	default:
+		return "", false
+	}
 }
 
 // parseSequence decodes a flow-sequence argument, reporting false for anything else.
