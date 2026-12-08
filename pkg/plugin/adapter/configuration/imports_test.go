@@ -785,3 +785,17 @@ func TestHostOutputReadOwnership(t *testing.T) {
 	providerRead.HostReadsOutput = false
 	require.False(t, sameDependencies(app.Dependencies, []*pluginv1.ComponentDependency{providerRead}), "rediscovery cannot change who reads an existing edge")
 }
+
+func TestImportBindingDiagnostics(t *testing.T) {
+	provider := NewMockProvider(gomock.NewController(t))
+	_, err := importBindings(provider, "tfcomponent", "catalog://payments", "dev", nil)
+	require.ErrorIs(t, err, errUtils.ErrPluginUnsupportedExtension)
+	require.ErrorContains(t, err, "catalog://payments")
+	require.ErrorContains(t, err, "deployment")
+	require.True(t, errUtils.HasHint(err, "tfdeploy://"))
+
+	_, err = importBindings(provider, "terragrunt", "terragrunt://network", "", map[string]any{})
+	require.ErrorIs(t, err, errUtils.ErrPluginUnsupportedExtension)
+	require.ErrorContains(t, err, "terragrunt://network")
+	require.ErrorContains(t, err, "inputs")
+}

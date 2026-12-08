@@ -31,6 +31,7 @@ import (
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
 )
@@ -335,7 +336,11 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 		return section, nil
 	}
 
-	section = processStructuredTemplateRefs(section, context).(map[string]any)
+	delims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
+	if err != nil {
+		return nil, err
+	}
+	section = processStructuredTemplateRefs(section, context, delims).(map[string]any)
 
 	// Convert section to YAML for template processing.
 	yamlStr, err := u.ConvertToYAML(section)
@@ -344,7 +349,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	}
 
 	// Quick check: if no template markers, return as-is.
-	if !strings.Contains(yamlStr, "{{") {
+	if !delims.Contains(yamlStr) {
 		return section, nil
 	}
 
@@ -352,7 +357,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, manifestLoadFile: filePath, yamlSource: true})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, yamlSource: true})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -366,22 +371,22 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	return result, nil
 }
 
-func processStructuredTemplateRefs(value any, context map[string]any) any {
+func processStructuredTemplateRefs(value any, context map[string]any, delims delimiters.Delimiters) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefs(v, context)
+			result[k] = processStructuredTemplateRefs(v, context, delims)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = processStructuredTemplateRefs(v, context)
+			result[i] = processStructuredTemplateRefs(v, context, delims)
 		}
 		return result
 	case string:
-		ref, ok, err := atmostmpl.ExtractPlainFieldRef(typed)
+		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, delims)
 		if err != nil || !ok {
 			return typed
 		}
@@ -1340,8 +1345,12 @@ func processYAMLConfigFileWithContextInternal(
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
 			// which would prevent the later YAML-function resolver from recognizing it.
+			delims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
+			if err != nil {
+				return nil, nil, err
+			}
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context).(map[string]any); ok {
+				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context, delims).(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
 					}

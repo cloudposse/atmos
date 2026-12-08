@@ -139,7 +139,7 @@ func applyOverrides(r *jsonschema.Reflector, root *jsonschema.Schema) {
 	literal.Set("literal", &jsonschema.Schema{Type: typeString, MinLength: new(uint64(1))})
 	root.Definitions["DependencyPath"] = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
 		{Type: typeString},
-		{Type: typeObject, Properties: literal, AdditionalProperties: jsonschema.FalseSchema},
+		{Type: typeObject, Properties: literal, Required: []string{"literal"}, AdditionalProperties: jsonschema.FalseSchema},
 	}}
 	// Artifact trusted keys are decoded strictly and do not use the generic
 	// string-to-slice coercion that other configuration fields support.

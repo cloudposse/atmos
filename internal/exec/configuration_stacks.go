@@ -19,8 +19,11 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/deferred"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // Discovered definitions are literal provider inventory data, so static inspection
@@ -131,17 +134,22 @@ func importConfigurationComponents(config *schema.AtmosConfiguration, uri string
 
 type boundInputs struct {
 	values      map[string]any
-	conversions map[string]func(any) (any, error)
+	conversions map[string]func(any, bool) (any, error)
+	delims      delimiters.Delimiters
 }
 
-func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult) (boundInputs, error) {
-	settings, _ := result.ComponentSettings["configuration"].(map[string]any)
+func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult, effectiveSettings map[string]any) (boundInputs, error) {
+	settings, _ := effectiveSettings["configuration"].(map[string]any)
 	provider, _ := settings["provider"].(string)
 	bindings, ok := settings["stack_variable_inputs"].(map[string]any)
 	if !ok || opts.ComponentType != "terraform" || !config.SelectsConfigurationProvider(provider) {
 		return boundInputs{values: opts.GlobalVars}, nil
 	}
-	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any) (any, error))}
+	delims, err := bindingDelimiters(config, effectiveSettings)
+	if err != nil {
+		return boundInputs{}, err
+	}
+	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any, bool) (any, error)), delims: delims}
 	for key, raw := range bindings {
 		binding, ok := raw.(map[string]any)
 		if !ok {
@@ -152,6 +160,21 @@ func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcess
 		}
 	}
 	return inputs, nil
+}
+
+// Bindings are rendered in the component template pass, whose settings may
+// replace the project delimiters (including an explicit reset to defaults).
+func bindingDelimiters(config *schema.AtmosConfiguration, settings map[string]any) (delimiters.Delimiters, error) {
+	section, _ := settings["templates"].(map[string]any)
+	templateSettings, _ := section["settings"].(map[string]any)
+	if raw, ok := templateSettings["delimiters"]; ok {
+		configured, err := convertRawDelimitersToStringSlice(raw)
+		if err != nil {
+			return delimiters.Delimiters{}, err
+		}
+		return delimiters.Parse(configured)
+	}
+	return delimiters.Parse(config.Templates.Settings.Delimiters)
 }
 
 func (inputs boundInputs) bind(key string, binding, vars map[string]any, overridden bool) error {
@@ -170,9 +193,9 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, overrid
 	}
 	constraint, _ := binding["type_constraint"].(string)
 	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint}
-	if isDeferredInput(value) {
+	if deferredInput(value, inputs.delims) {
 		if !overridden {
-			inputs.conversions[key] = bound.convert
+			inputs.conversions[key] = bound.afterEvaluation(value, inputs.delims)
 		}
 		inputs.values[key] = value
 		return nil
@@ -188,20 +211,46 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, overrid
 	return nil
 }
 
+// A masked !secret has no underlying value available for type conversion.
+func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimiters) func(any, bool) (any, error) {
+	mayMask := containsInputString(source, func(text string) bool {
+		if expr, tagged := yamlsource.Decode(text); tagged {
+			return expr.Tag == "!secret"
+		}
+		return strings.HasPrefix(text, "!secret ")
+	})
+	return func(value any, secretsMaskOnly bool) (any, error) {
+		if secretsMaskOnly && mayMask {
+			mask := iolib.GetContext().Masker().Replacement()
+			if containsInputString(value, func(s string) bool { return s == mask }) {
+				return value, nil
+			}
+		}
+		if deferredInput(value, delims) {
+			return value, nil
+		}
+		return bound.convert(value)
+	}
+}
+
 // Deferred expressions remain in the structural map until template and YAML evaluation.
-func isDeferredInput(value any) bool {
+func deferredInput(value any, delims delimiters.Delimiters) bool {
+	return containsInputString(value, func(s string) bool { return delims.Contains(s) || strings.HasPrefix(s, "!") })
+}
+
+func containsInputString(value any, matches func(string) bool) bool {
 	switch v := value.(type) {
 	case string:
-		return strings.Contains(v, "{{") || strings.HasPrefix(v, "!")
+		return matches(v)
 	case map[string]any:
 		for _, child := range v {
-			if isDeferredInput(child) {
+			if containsInputString(child, matches) {
 				return true
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if isDeferredInput(child) {
+			if containsInputString(child, matches) {
 				return true
 			}
 		}
@@ -222,9 +271,6 @@ func (b stackInputType) convert(input any) (any, error) {
 }
 
 func convertBoundInput(value any, encodedType, constraint string) (any, error) {
-	if isDeferredInput(value) {
-		return value, nil
-	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -313,7 +359,7 @@ func applyResolvedInputTypes(info *schema.ConfigAndStacksInfo, sections []string
 		if !ok {
 			continue
 		}
-		converted, err := convertInput(value)
+		converted, err := convertInput(value, info.SecretsMaskOnly)
 		if err != nil {
 			return err
 		}

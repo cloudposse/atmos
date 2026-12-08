@@ -191,6 +191,15 @@ atmos describe affected [options]
 
 :::info YAML Functions and Authentication
 By default, `atmos describe affected` executes YAML template functions (e.g., `!terraform.state`, `!terraform.output`) and Go templates during stack processing. When these functions access remote resources requiring authentication, use the `--identity` flag to authenticate before execution. You can disable function/template processing with `--process-functions=false` or `--process-templates=false` flags.
+
+For components imported or discovered from Terraform Stacks HCL, Atmos compares
+an input such as `component.network.cidr` by its producer and output name. CI can
+run `atmos describe affected --base HEAD~1` before the first deployment and for
+discovery-only deployments managed by HCP Terraform. The comparison uses the
+declared dependency and its source files, so you can leave the deployment out
+of `managed_stacks`. An explicit `!terraform.state` in an Atmos manifest still
+uses the normal function evaluation rules. Pass `--process-functions=false` to
+compare those expressions without reading their state.
 :::
 
 Run `atmos describe affected --help` to see all the available options

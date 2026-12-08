@@ -38,6 +38,9 @@ type Source struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Column   int    `json:"column,omitempty"`
+	// ComponentOutput identifies an adapter-generated dependency on a sibling's applied output.
+	// Revision comparisons compare the reference itself, which is part of each revision.
+	ComponentOutput bool `json:"component_output,omitempty"`
 	// Sequence records that the tag was written with a YAML sequence argument, encoded as a
 	// flow sequence in Argument. RestoreTags re-emits it as a sequence, not a quoted scalar.
 	Sequence bool `json:"sequence,omitempty"`

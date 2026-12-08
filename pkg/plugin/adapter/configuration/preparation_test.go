@@ -17,6 +17,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
@@ -554,6 +555,18 @@ func TestPrepareRefusesAnExecutableModeUnit(t *testing.T) {
 	info.ComponentSettingsSection = map[string]any{"configuration": map[string]any{"engine": "terragrunt", schema.ConfigurationOwnedKey: true}}
 	_, err := session.Prepare(t.Context(), info)
 	require.ErrorIs(t, err, errUtils.ErrExecutableModeUnsupported)
+}
+
+func TestHostOutputBindingPreservesReference(t *testing.T) {
+	app := unit(t, "app")
+	app.Dependencies = []*pluginv1.ComponentDependency{{Target: unit(t, "network").Address, Kind: pluginv1.ComponentDependency_OUTPUT, HostReadsOutput: true}}
+	config := map[string]any{
+		"component_output_inputs": map[string]any{"range": map[string]any{"component": "network", "output": "cidr"}},
+	}
+	require.NoError(t, bindComponentOutputs(app, config))
+	source, ok := yamlsource.Decode(config["vars"].(map[string]any)["range"].(string))
+	require.True(t, ok)
+	require.Equal(t, yamlsource.Source{Tag: "!terraform.state", Argument: "network .cidr", ComponentOutput: true}, source)
 }
 
 func TestExecutableDiscoveryEngineIsListed(t *testing.T) {

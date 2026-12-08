@@ -10,8 +10,10 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 func TestTypedStackVariableBindings(t *testing.T) {
@@ -22,17 +24,17 @@ func TestTypedStackVariableBindings(t *testing.T) {
 		"provider": "adapter", "stack_variable_inputs": map[string]any{"enabled": binding},
 	}}}
 	opts := &ComponentProcessorOptions{ComponentType: "terraform", GlobalVars: map[string]any{"flag": "invalid"}}
-	_, err := providerInputVars(config, opts, result)
+	_, err := providerInputVars(config, opts, result, result.ComponentSettings)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
 	result.ComponentVars = map[string]any{"enabled": true}
-	inputs, err := providerInputVars(config, opts, result)
+	inputs, err := providerInputVars(config, opts, result, result.ComponentSettings)
 	require.NoError(t, err)
 	require.NotContains(t, inputs.values, "enabled")
 
 	result.ComponentVars = nil
 	value := (yamlsource.Source{Tag: "!env", Argument: "ATMOS_BINDING_TEST"}).Encode()
 	opts.GlobalVars["flag"] = value
-	inputs, err = providerInputVars(config, opts, result)
+	inputs, err = providerInputVars(config, opts, result, result.ComponentSettings)
 	require.NoError(t, err)
 	require.Equal(t, value, inputs.values["enabled"])
 	info := &schema.ConfigAndStacksInfo{ComponentSection: map[string]any{"vars": inputs.values}, DeferredMergeContexts: ComponentDeferredContexts{"vars": &m.DeferredMergeContext{FieldConversions: inputs.conversions}}}
@@ -85,10 +87,10 @@ func TestSelectPhysicalHCLManifest(t *testing.T) {
 	}
 }
 
-func TestStackVariableTypeAfterEvaluation(t *testing.T) {
+func bindingTestConfig(t *testing.T, manifest string) schema.AtmosConfiguration {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
-	t.Setenv("ATMOS_BINDING_TEST", "false")
 	require.NoError(t, os.Mkdir("stacks", 0o700))
 	require.NoError(t, os.MkdirAll("components/terraform/app", 0o700))
 	require.NoError(t, os.WriteFile("atmos.yaml", []byte(`base_path: .
@@ -99,7 +101,18 @@ components:
   terraform:
     base_path: components/terraform
 `), 0o600))
-	require.NoError(t, os.WriteFile("stacks/prod.yaml", []byte(`name: prod
+	require.NoError(t, os.WriteFile("stacks/prod.yaml", []byte(manifest), 0o600))
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	config.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{"adapter": {Enabled: true}}
+	ClearFindStacksMapCache()
+	t.Cleanup(ClearFindStacksMapCache)
+	return config
+}
+
+func TestStackVariableTypeAfterEvaluation(t *testing.T) {
+	t.Setenv("ATMOS_BINDING_TEST", "false")
+	config := bindingTestConfig(t, `name: prod
 vars:
   flag: !env ATMOS_BINDING_TEST
 components:
@@ -112,12 +125,7 @@ components:
             enabled:
               name: flag
               type: '"bool"'
-`), 0o600))
-	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
-	require.NoError(t, err)
-	config.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{"adapter": {Enabled: true}}
-	ClearFindStacksMapCache()
-	t.Cleanup(ClearFindStacksMapCache)
+`)
 	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, false, info.ComponentVarsSection["enabled"])
@@ -125,4 +133,104 @@ components:
 	require.NoError(t, err)
 	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
 	require.Equal(t, false, app["vars"].(map[string]any)["enabled"])
+}
+
+func TestInheritedAdapterBindingsWithCustomDelimiters(t *testing.T) {
+	config := bindingTestConfig(t, `name: prod
+vars:
+  flag: '[[ .locals.feature ]]'
+  unchanged: 'false'
+  local_flag: 'true'
+locals:
+  feature: 'true'
+components:
+  terraform:
+    base:
+      metadata:
+        type: abstract
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flag, type: '"bool"'}
+            other: {name: unchanged, type: '"bool"'}
+    app:
+      metadata:
+        inherits: [base]
+    specialized:
+      metadata:
+        inherits: [base]
+      settings:
+        configuration:
+          stack_variable_inputs:
+            other: {name: local_flag}
+`)
+	config.Templates.Settings.Enabled = true
+	config.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	stacks, err := ExecuteDescribeStacks(&config, "prod", []string{"app", "specialized"}, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	components := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+	require.Equal(t, map[string]any{"enabled": true, "other": false}, components["app"].(map[string]any)["vars"])
+	require.Equal(t, map[string]any{"enabled": true, "other": true}, components["specialized"].(map[string]any)["vars"])
+}
+
+func TestDescribeStacksMasksTypedSecretBinding(t *testing.T) {
+	require.NoError(t, iolib.Initialize())
+	config := bindingTestConfig(t, `name: prod
+vars:
+  flag: !secret FEATURE_FLAG
+components:
+  terraform:
+    app:
+      secrets:
+        vars:
+          FEATURE_FLAG: {store: missing-store}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flag, type: '"bool"'}
+`)
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, iolib.GetContext().Masker().Replacement(), app["vars"].(map[string]any)["enabled"])
+}
+
+func TestBoundTemplateUsesComponentDelimiterOverride(t *testing.T) {
+	config := bindingTestConfig(t, `name: prod
+vars:
+  flag: '[[ eq .component "app" ]]'
+components:
+  terraform:
+    app:
+      settings:
+        templates:
+          settings:
+            delimiters: ['[[', ']]']
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flag, type: '"bool"'}
+`)
+	config.Templates.Settings.Enabled = true
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, true, app["vars"].(map[string]any)["enabled"])
+}
+
+func TestBoundSecretConversionDistinguishesRealValues(t *testing.T) {
+	mask := iolib.GetContext().Masker().Replacement()
+	bound := stackInputType{key: "enabled", name: "flag", encodedType: `"bool"`}
+	secret := bound.afterEvaluation(yamlsource.Source{Tag: "!secret", Argument: "FEATURE_FLAG"}.Encode(), delimiters.Default())
+	value, err := secret("false", false)
+	require.NoError(t, err)
+	require.Equal(t, false, value)
+	_, err = secret("invalid", false)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+
+	env := bound.afterEvaluation(yamlsource.Source{Tag: "!env", Argument: "FEATURE_FLAG"}.Encode(), delimiters.Default())
+	_, err = env(mask, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a real environment value matching the mask must still be converted")
 }

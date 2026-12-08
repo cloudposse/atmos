@@ -680,7 +680,7 @@ func addDependentsToAffectedWithFilter(
 	// O(stacks × components) scan per affected item.
 	var err error
 	opts.stacks, err = ExecuteDescribeStacksWithOptions(
-		atmosConfig,
+		affectedInventoryConfig(atmosConfig),
 		opts.OnlyInStack,
 		nil,
 		nil,

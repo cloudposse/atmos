@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,28 @@ func TestAffectedConfigurationRevisions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAffectedConfigurationOutputBindings(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	comparison := affectedInventoryConfig(config)
+	require.False(t, config.CompareComponentOutputs, "ordinary resolution must keep loading outputs")
+
+	// An unprovisioned dependency can be compared across revisions with no backend.
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "network .cidr", ComponentOutput: true}
+	bound, err := processCustomTagsWithContext(comparison, ref.Encode(), "dev", nil, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, ref.Encode(), bound)
+	ref.Argument = "network .subnet"
+	renamed, err := processCustomTagsWithContext(comparison, ref.Encode(), "dev", nil, nil, nil)
+	require.NoError(t, err)
+	require.False(t, deepEqualValues(bound, renamed), "changing the output name must affect the consumer")
+
+	// An authored state lookup in the same inventory is still evaluated. Its invalid
+	// arguments produce a diagnostic without contacting any backend.
+	authored := yamlsource.Source{Tag: "!terraform.state"}
+	_, err = processCustomTagsWithContext(comparison, authored.Encode(), "dev", nil, nil, nil)
+	require.Error(t, err)
 }
 
 func TestAffectedConfigurationForkErrors(t *testing.T) {
