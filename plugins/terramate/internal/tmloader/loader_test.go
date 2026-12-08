@@ -131,3 +131,38 @@ func TestUngroupedDuplicateObjectKey(t *testing.T) {
 		t.Fatalf("expected a diagnostic identifying duplicate key 'same', got %v", err)
 	}
 }
+
+func TestConditionalDuplicateObjectKey(t *testing.T) {
+	const valid = `{same = "network"}`
+	const duplicate = `{for v in ["a", "b"] : "same" => v}`
+	for _, tc := range []struct {
+		name      string
+		expr      string
+		wantError bool
+	}{
+		{"select true", "true ? " + valid + " : " + duplicate, false},
+		{"select false", "false ? " + duplicate + " : " + valid, false},
+		{"invalid true", "true ? " + duplicate + " : " + valid, true},
+		{"invalid false", "false ? " + valid + " : " + duplicate, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProject(t, root, map[string]string{
+				"stack.tm": `stack { name = tm_ternary(true, ` + tc.expr + `, {})["same"] }`,
+			})
+			stacks, err := LoadStacks(t.Context(), root)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), `Two different items produced the key "same"`) {
+					t.Fatalf("expected duplicate key diagnostic, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(stacks) != 1 || stacks[0].Name != "network" {
+				t.Fatalf("unexpected inventory: %+v", stacks)
+			}
+		})
+	}
+}

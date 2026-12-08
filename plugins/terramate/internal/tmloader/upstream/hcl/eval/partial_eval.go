@@ -526,19 +526,22 @@ func (c *Context) partialEvalCondExpr(old *hclsyntax.ConditionalExpr) (hhcl.Expr
 	if err != nil {
 		return nil, false, err
 	}
-	newtrue, h2, err := c.partialEval(old.TrueResult)
-	if err != nil {
-		return nil, false, err
+	// HCL uses both arms for type unification and selects diagnostics based on
+	// the condition. Keep an arm that fails to fold so HCL can make that choice.
+	foldArm := func(arm hclsyntax.Expression) (hclsyntax.Expression, bool) {
+		folded, unknown, err := c.partialEval(arm)
+		if err != nil {
+			return arm, unknown
+		}
+		return asSyntax(folded), unknown
 	}
-	newfalse, h3, err := c.partialEval(old.FalseResult)
-	if err != nil {
-		return nil, false, err
-	}
+	newtrue, h2 := foldArm(old.TrueResult)
+	newfalse, h3 := foldArm(old.FalseResult)
 	return &hclsyntax.ConditionalExpr{
 		SrcRange:    old.SrcRange,
 		Condition:   asSyntax(newcond),
-		TrueResult:  asSyntax(newtrue),
-		FalseResult: asSyntax(newfalse),
+		TrueResult:  newtrue,
+		FalseResult: newfalse,
 	}, h1 || h2 || h3, nil
 }
 
