@@ -2,7 +2,9 @@ package tests
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/tests/testhelpers"
 
 	"github.com/cloudposse/atmos/internal/exec"
 )
@@ -54,98 +57,11 @@ func skipInMacOSCI(t *testing.T) {
 //
 // See docs/prd/toolchain-terraform-integration.md for architectural details.
 
-// TestTerraformToolchain_WithDependencies verifies that terraform commands work when
-// component dependencies are configured in the stack.
-//
-// This test:
-// 1. Configures terraform as a toolchain dependency
-// 2. Executes terraform version command
-// 3. Verifies the toolchain binary is used (not system tofu)
-//
-// NOTE: This test requires network access to download OpenTofu from the toolchain registry.
+// TestTerraformToolchain_WithDependencies exercises a version pinned directly on the component.
 func TestTerraformToolchain_WithDependencies(t *testing.T) {
 	defer perf.Track(nil, "tests.TestTerraformToolchain_WithDependencies")()
 
-	// Skip on macOS CI to prevent timeouts - these tests can be slow.
-	skipInMacOSCI(t)
-
-	// Skip if we can't download tools (network required).
-	if testing.Short() {
-		t.Skip("Skipping toolchain integration test in short mode (requires network)")
-	}
-
-	workDir := filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration")
-	t.Chdir(workDir)
-
-	// Clean up any existing toolchain installations.
-	toolsDir := ".tools"
-	os.RemoveAll(toolsDir)
-	defer os.RemoveAll(toolsDir)
-
-	// Capture PATH before execution to verify it gets modified.
-	pathBefore := os.Getenv("PATH")
-	t.Logf("PATH before execution: %s", pathBefore)
-
-	info := schema.ConfigAndStacksInfo{
-		Stack:            "dev",
-		ComponentType:    "terraform",
-		ComponentFromArg: "test-component",
-		SubCommand:       "version",
-	}
-
-	// Capture stdout to verify terraform executes
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	err := exec.ExecuteTerraform(info)
-
-	// Restore stdout
-	w.Close()
-	os.Stdout = oldStdout
-
-	// Read captured output
-	var buf bytes.Buffer
-	buf.ReadFrom(r)
-	output := buf.String()
-
-	// Log output for debugging
-	t.Logf("OpenTofu output:\n%s", output)
-	t.Logf("PATH after execution: %s", os.Getenv("PATH"))
-
-	// Assertions
-	require.NoError(t, err, "terraform version command should succeed")
-
-	// Verify terraform executed (output should contain "Terraform" or "version")
-	assert.True(t,
-		strings.Contains(output, "OpenTofu") || strings.Contains(output, "version"),
-		"Output should indicate terraform executed: %s", output)
-
-	// Verify toolchain binary was installed
-	// The binary should be at .tools/bin/opentofu/opentofu/1.6.0/tofu
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
-	if _, err := os.Stat(expectedBinaryPath); err == nil {
-		t.Logf("✓ Toolchain binary found at: %s", expectedBinaryPath)
-	} else {
-		// On Windows, check for .exe extension
-		expectedBinaryPathWin := expectedBinaryPath + ".exe"
-		if _, err := os.Stat(expectedBinaryPathWin); err == nil {
-			t.Logf("✓ Toolchain binary found at: %s", expectedBinaryPathWin)
-		} else {
-			t.Logf("⚠ Toolchain binary not found at expected location: %s", expectedBinaryPath)
-			t.Logf("This might indicate the toolchain installation failed or used a different path")
-		}
-	}
-
-	// Verify PATH was modified (this is the key test)
-	// NOTE: Due to os.Setenv() in UpdatePathForTools, the global PATH is modified
-	pathAfter := os.Getenv("PATH")
-	if strings.Contains(pathAfter, ".tools") {
-		t.Logf("✓ PATH contains toolchain directory")
-	} else {
-		t.Logf("✗ PATH does NOT contain toolchain directory")
-		t.Logf("This indicates UpdatePathForTools() may not have been called or failed")
-	}
+	requirePinnedToolchainPlan(t, "dev", "test-component")
 }
 
 // TestTerraformToolchain_WithoutDependencies reproduces the reported issue where
@@ -458,96 +374,58 @@ func TestTerraformToolchain_MixinLevelDependencies(t *testing.T) {
 	require.True(t, ok, "tools should be a map")
 
 	tfVersion, ok := tools["opentofu"]
-	require.True(t, ok, "tools should contain 'terraform' key")
+	require.True(t, ok, "tools should contain 'opentofu' key")
 	assert.Equal(t, "1.6.0", tfVersion, "terraform version should be '1.6.0' from terraform section (Scope 2)")
 }
 
-// TestTerraformToolchain_MixinLevelDependencies_PlanCommand verifies end-to-end that
-// when dependencies are configured at the component-type level (Scope 2),
-// ExecuteTerraform with 'plan' subcommand resolves and auto-installs the OpenTofu
-// binary from the toolchain.
-//
-// This test proves that Scope 2 dependencies flow through the stack processor
-// and trigger the toolchain installer. It verifies the binary is downloaded and
-// placed at the correct path.
-//
-// Note: The subprocess may still fail to find the binary due to a separate PATH
-// propagation issue (the installed binary path is in ComponentEnvList, but Go's
-// exec.LookPath checks the process PATH). That is tracked separately.
+// TestTerraformToolchain_MixinLevelDependencies_PlanCommand exercises the version inherited
+// from the stack's terraform.dependencies.tools section.
 func TestTerraformToolchain_MixinLevelDependencies_PlanCommand(t *testing.T) {
 	defer perf.Track(nil, "tests.TestTerraformToolchain_MixinLevelDependencies_PlanCommand")()
 
-	// Skip on macOS CI to prevent timeouts - these tests can be slow.
+	requirePinnedToolchainPlan(t, "mixin-test", "test-component-mixin")
+}
+
+func requirePinnedToolchainPlan(t *testing.T, stack, component string) {
+	t.Helper()
 	skipInMacOSCI(t)
-
-	// Skip if running in short mode (requires network to download OpenTofu).
 	if testing.Short() {
-		t.Skip("Skipping toolchain integration test in short mode (requires network)")
+		t.Skip("requires a toolchain download")
 	}
 
-	workDir := filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration")
-	t.Chdir(workDir)
-
-	// Clean up any existing toolchain installations.
-	toolsDir := ".tools"
-	os.RemoveAll(toolsDir)
-	defer os.RemoveAll(toolsDir)
-
-	info := schema.ConfigAndStacksInfo{
-		Stack:            "mixin-test",
-		ComponentType:    "terraform",
-		ComponentFromArg: "test-component-mixin",
-		SubCommand:       "plan",
+	t.Chdir(filepath.Join("fixtures", "scenarios", "toolchain-terraform-integration"))
+	sandbox, err := testhelpers.SetupSandbox(t, ".")
+	require.NoError(t, err)
+	t.Cleanup(sandbox.Cleanup)
+	for key, value := range sandbox.GetEnvironmentVariables() {
+		t.Setenv(key, value)
 	}
-
-	// Preserve PATH so toolchain installer mutations don't leak to other tests.
+	toolsDir := t.TempDir()
+	t.Setenv("ATMOS_TOOLCHAIN_INSTALL_PATH", toolsDir)
 	t.Setenv("PATH", os.Getenv("PATH"))
 
-	// Capture stdout/stderr.
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	rOut, wOut, pipeErr := os.Pipe()
-	require.NoError(t, pipeErr)
-	rErr, wErr, pipeErr := os.Pipe()
-	require.NoError(t, pipeErr)
-	t.Cleanup(func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-		_ = wOut.Close()
-		_ = wErr.Close()
-		_ = rOut.Close()
-		_ = rErr.Close()
-	})
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	planErr := exec.ExecuteTerraform(info)
-
-	// Restore stdout/stderr and close write ends so readers can drain.
-	_ = wOut.Close()
-	_ = wErr.Close()
-	os.Stdout = oldStdout
-	os.Stderr = oldStderr
-
-	// Read captured output.
-	var bufOut, bufErr bytes.Buffer
-	_, _ = bufOut.ReadFrom(rOut)
-	_, _ = bufErr.ReadFrom(rErr)
-
-	t.Logf("Stdout:\n%s", bufOut.String())
-	t.Logf("Stderr:\n%s", bufErr.String())
-	require.NoError(t, planErr)
-
-	// Verify toolchain binary was installed at the expected location.
-	// This is the critical assertion: before the fix, the dependencies from the
-	// terraform section (Scope 2) were dropped by the stack processor, so the
-	// toolchain installer was never triggered and no binary was downloaded.
-	expectedBinaryPath := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
+	planFile := filepath.Join(t.TempDir(), "component.planfile")
+	require.NoError(t, exec.ExecuteTerraform(schema.ConfigAndStacksInfo{
+		Stack:                  stack,
+		ComponentType:          "terraform",
+		ComponentFromArg:       component,
+		SubCommand:             "plan",
+		AdditionalArgsAndFlags: []string{"-out", planFile},
+	}))
+	binary := filepath.Join(toolsDir, "bin", "opentofu", "opentofu", "1.6.0", "tofu")
 	if runtime.GOOS == "windows" {
-		expectedBinaryPath += ".exe"
+		binary += ".exe"
 	}
-	_, statErr := os.Stat(expectedBinaryPath)
-	assert.NoError(t, statErr, "Toolchain binary should be installed at: %s (Scope 2 dependencies should trigger auto-install)", expectedBinaryPath)
+	require.FileExists(t, binary)
+
+	// The saved plan records the CLI version that actually generated it.
+	out, err := osexec.CommandContext(t.Context(), binary, "show", "-json", planFile).Output()
+	require.NoError(t, err)
+	var plan struct {
+		TerraformVersion string `json:"terraform_version"`
+	}
+	require.NoError(t, json.Unmarshal(out, &plan))
+	require.Equal(t, "1.6.0", plan.TerraformVersion)
 }
 
 // TestTerraformToolchain_DependencyPrecedence verifies that all 3 scopes of
