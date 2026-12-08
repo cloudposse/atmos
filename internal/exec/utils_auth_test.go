@@ -1070,19 +1070,21 @@ func TestCreateAndAuthenticateAuthManagerWithDeps_AuthDisabledSkipsComponentAuth
 	// A component default identity that is missing from the global auth config is an
 	// error when Atmos authenticates, but must not block a run with auth disabled
 	// (--identity=false / ATMOS_IDENTITY=false): no identity is used, so none is resolved.
+	// The disabled state is also recorded on info, so YAML functions such as !terraform.state
+	// evaluated later in the run skip the target component's own auth section.
+	cases := map[string]*schema.ConfigAndStacksInfo{}
 	for _, disabled := range []string{"false", "FALSE", "0", "no", "off"} {
-		t.Run(disabled, func(t *testing.T) {
+		cases[disabled] = &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", Identity: disabled}
+	}
+	cases["AuthDisabled"] = &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", AuthDisabled: true}
+	for name, info := range cases {
+		t.Run(name, func(t *testing.T) {
 			atmosConfig := &schema.AtmosConfiguration{
 				Auth: schema.AuthConfig{
 					Identities: map[string]schema.Identity{
 						"defined": {Kind: "aws/assume-role"},
 					},
 				},
-			}
-			info := &schema.ConfigAndStacksInfo{
-				Stack:            "dev",
-				ComponentFromArg: "vpc",
-				Identity:         disabled,
 			}
 
 			fetcherCalled := false
@@ -1106,6 +1108,7 @@ func TestCreateAndAuthenticateAuthManagerWithDeps_AuthDisabledSkipsComponentAuth
 			require.NoError(t, err)
 			assert.Nil(t, result)
 			assert.False(t, fetcherCalled, "component auth config must not be fetched when auth is disabled")
+			assert.True(t, info.AuthDisabled, "disabled auth must be recorded on info")
 		})
 	}
 }
