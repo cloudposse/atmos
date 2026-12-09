@@ -1060,6 +1060,8 @@ func buildTerraformExecData(subCommand, output, component, stack string, exitCod
 		execData["errors"] = nonNilStrings(result.Errors)
 	}
 
+	applyTerraformEntry(execData, subCommand, exitCode)
+
 	if component != "" {
 		execData["component"] = component
 	}
