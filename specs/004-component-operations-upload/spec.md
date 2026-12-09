@@ -8,7 +8,7 @@
 
 **Input**: User description: "Atmos CLI side of the component superclass model (docs/modeling/component-superclass.md slides 1, 8, 9). Add execution upload extensions for every component type that reconciles. Add an operations definition per component type, with a built-in exit-code mapping that users can configure. Add the Atmos Pro configuration: operations, event map and policy. Ship as stacked PRs, upload first."
 
-**Source model**: [docs/modeling/component-superclass.md](../../docs/modeling/component-superclass.md). Slide 1 (operations), slide 8 (configuration) and slide 9 (execution upload) are in scope. Slides 2–7 (change sets, commit order, triggers) describe Atmos Pro behavior. They are out of scope.
+**Source model**: `docs/modeling/component-superclass.md` (a local file, not in the repository). Slide 1 (operations), slide 8 (configuration) and slide 9 (execution upload) are in scope. Slides 2–7 (change sets, commit order, triggers) describe Atmos Pro behavior. They are out of scope.
 
 ## Overview
 
