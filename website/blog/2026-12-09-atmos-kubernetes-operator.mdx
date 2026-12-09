@@ -1,43 +1,47 @@
 ---
 slug: atmos-kubernetes-operator
-title: "Reconcile Atmos Stacks and Components in Kubernetes"
+title: "Give Teams Self-Service Infrastructure with Atmos and Kubernetes"
 authors: [osterman]
 tags: [feature]
 cast: "/casts/examples/kubernetes-operator/reviewed-apply.cast"
 castTitle: "Preview a pull request and apply its reviewed Terraform change"
 ---
-A workload can roll out before a change to the Atmos stack it depends on has finished. The [Atmos Kubernetes operator](https://github.com/cloudposse/atmos/tree/main/operator) lets Argo CD and Flux check the revision each component has applied before releasing dependent workloads.
+
+A team can choose a PostgreSQL database from your Atmos catalog, set its size in a production stack, and still need a platform engineer to run the apply. The Atmos Kubernetes operator lets that team request the change in Git and have its cluster carry it out. The platform team owns the database component, its backup and encryption defaults, and the identity allowed to deploy it. The application team owns the stack that consumes it.
 
 <!--truncate-->
 
 import CastEmbed from '@site/src/components/CastEmbed'
 
+The recording follows a small Terraform change from pull request to running cluster. Watch the planner upload the plan to S3, a reviewer approve the change in Gitea, and the runner write the applied value to a Kubernetes Secret.
+
 <CastEmbed src="/casts/examples/kubernetes-operator/reviewed-apply.cast" title="Preview a pull request and apply its reviewed Terraform change" chrome controls scrubber />
 
-In the [runnable operator example](/examples/kubernetes-operator), a planner Pod stores a Terraform plan in S3. After PR approval and merge, a runner Pod verifies the plan and writes the stack's message to a Kubernetes Secret.
+[Run the example](/examples/kubernetes-operator)
 
 ## The Problem
 
-A component can still show a successful deployment from yesterday while a new commit waits for approval today. If a GitOps controller accepts that old result, it can start an application before its required infrastructure is ready.
+An Atmos stack already describes how an environment fits together. It can inherit database settings from a catalog, override Helm values for production, and declare that the application depends on the database. When an Atmos CLI run finishes, something still has to notice the next commit, reach the private infrastructure, and run the right components again. Teams have had to build that into CI or copy their stack configuration into another controller.
 
 ## The Fix
 
-An `AtmosComponent` identifies a component in a particular Atmos stack and repository. The operator reports the component's reconciliation status with the revision it observed. An `AtmosStack` summarizes readiness across its components. Argo CD sync waves and Flux health checks can use these results to order deployments.
+The operator gives an existing Kubernetes cluster that job. An `AtmosComponent` points to a Git repository, stack, component kind, and component name. For each run, the controller creates a Pod that checks out the exact revision and runs Atmos. Imports, inheritance, and dependencies resolve from the team's original stack. A runner inside the private network can reach the same endpoints as the workloads it manages.
 
-For Terraform components with reviewed approval enabled, the branch planner records a plan for the pull request's exact commit. After merge, the operator compares a fresh plan with the reviewed plan. A match allows the apply. A `PlanMismatch` holds the apply and keeps dependent workloads on the previous release.
+A team can provision its database with Terraform, install its application with Helm or Helmfile, apply a Kustomize overlay, bake an image with Packer, or configure hosts with Ansible. Each component uses its native operation. Independent runs can execute on different nodes. A Helm release that declares a dependency on the database waits for the Terraform component to report ready at the requested revision.
+
+Platform teams can install a controller per namespace and set policies for which stacks and service accounts it may run. For a reviewed Terraform deployment, the runner checks the post-merge plan against the preview receipt and, when configured, the saved planfile. A mismatch holds the apply. Argo CD and Flux can use the resulting status to decide when to release dependent workloads. [Operator policies](/policies/admission#restrict-an-operator-run-to-a-namespace)
 
 ## How to Use It
 
-To preview the installation in an existing namespace, run
+Choose an existing namespace and preview the installation. The diff exits with code `1` when it finds changes.
 
 ```shell
 atmos operator install --namespace platform --diff
+atmos operator install --namespace platform
 ```
 
-The preview exits with code `1` when it finds changes. Run `atmos operator install --namespace platform` to install. Repeating the command reports the installed version. Use `--upgrade` to update it.
-
-Use the [sample repository, stack, and component resources](https://github.com/cloudposse/atmos/blob/main/operator/demo/resources.yaml.in) to point the operator at a stack in Git. The operator guide includes the branch planner, Argo CD and Flux health configurations, and two K3s acceptance scenarios. For Helm, Kustomize, and direct manifest delivery, see [Kubernetes operations with Atmos](/kubernetes).
+Register the component repository with an `AtmosRepository` and declare an `AtmosComponent` for each component you want the cluster to run. An `AtmosStack` reports their combined readiness. The [Kubernetes guide](/kubernetes) shows how the controller schedules runners, and the [operator guide](https://github.com/cloudposse/atmos/tree/main/operator) covers upgrades, drift checks, and GitOps configuration.
 
 ## Get Involved
 
-To share feedback on component reconciliation or the GitOps health checks, join the [discussion on PR #3857](https://github.com/cloudposse/atmos/pull/3857).
+Which components would you give application teams to operate from their own stacks? Share your setup in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
