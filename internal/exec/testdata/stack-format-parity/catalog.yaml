@@ -1,0 +1,12 @@
+components:
+  terraform:
+    app:
+      vars:
+        owner: !env ATMOS_TEST_FORMAT_OWNER
+        replicas: 1
+        zones: [a, b]
+        tags: {team: platform, stage: default}
+        cidr: !terraform.state missing production .cidr
+      dependencies:
+        components:
+          - name: network

@@ -12,10 +12,10 @@ import (
 func (c *CommandCatalog) CommandPath(argv []string) []string {
 	defer perf.Track(nil, "flags.CommandCatalog.CommandPath")()
 
-	if c == nil || len(argv) == 0 || c.commands[argv[0]] == nil {
+	if c == nil || c.root == nil {
 		return nil
 	}
-	return slices.Clone(c.commands[argv[0]].resolve(argv[1:]).path)
+	return slices.Clone(c.root.resolve(argv).path)
 }
 
 // WithDefaultFlag adds a flag only when the selected command supports it and
@@ -23,10 +23,10 @@ func (c *CommandCatalog) CommandPath(argv []string) []string {
 func (c *CommandCatalog) WithDefaultFlag(argv, commandPath []string, name, value string) []string {
 	defer perf.Track(nil, "flags.CommandCatalog.WithDefaultFlag")()
 
-	if c == nil || len(argv) == 0 || len(commandPath) == 0 || c.commands[argv[0]] == nil {
+	if c == nil || c.root == nil || len(argv) == 0 || len(commandPath) == 0 || c.root.children[argv[0]] == nil {
 		return argv
 	}
-	entry := c.commands[argv[0]].resolve(commandPath[1:])
+	entry := c.root.children[argv[0]].resolve(commandPath[1:])
 	spelling := entry.flags[name]
 	present, index := entry.flagPosition(argv[1:], spelling)
 	if spelling == "" || present {

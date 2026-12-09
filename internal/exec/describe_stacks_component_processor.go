@@ -517,7 +517,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	// Filter: skip this component if it does not belong to the requested stack.
 	// Done before resolveComponentAuthManager (below) so out-of-scope components don't trigger a
 	// full auth cycle. See docs/fixes/2026-06-22-describe-stacks-scope-and-cache-per-component-auth.md.
-	if shouldFilterByStack(p.filterByStack, stackFileName, stackName) {
+	if shadowedScriptComponent(p.atmosConfig, stackName, stackManifestName) || shouldFilterByStack(p.filterByStack, stackFileName, stackName) {
 		return nil
 	}
 

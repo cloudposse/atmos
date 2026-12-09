@@ -15,7 +15,7 @@ import (
 // CommandCatalog is an immutable view of registered commands and their flag
 // spellings. Embedded clients use it without accessing mutable Cobra state.
 type CommandCatalog struct {
-	commands map[string]*commandEntry
+	root *commandEntry
 }
 
 type commandEntry struct {
@@ -33,20 +33,12 @@ type CompatibilityLookup func(path []string) map[string]compat.CompatibilityFlag
 func NewCommandCatalog(root *cobra.Command, lookup CompatibilityLookup) *CommandCatalog {
 	defer perf.Track(nil, "flags.NewCommandCatalog")()
 
-	catalog := &CommandCatalog{commands: make(map[string]*commandEntry)}
-	for _, command := range root.Commands() {
-		entry := snapshotCommand(command, []string{command.Name()}, lookup)
-		catalog.commands[command.Name()] = entry
-		for _, alias := range command.Aliases {
-			catalog.commands[alias] = entry
-		}
-	}
-	return catalog
+	return &CommandCatalog{root: snapshotCommand(root, nil, lookup)}
 }
 
 func snapshotCommand(command *cobra.Command, path []string, lookup CompatibilityLookup) *commandEntry {
 	entry := &commandEntry{path: slices.Clone(path), flags: make(map[string]string), takesValue: make(map[string]bool), children: make(map[string]*commandEntry)}
-	if lookup != nil {
+	if len(path) > 0 && lookup != nil {
 		for name, flag := range lookup(path) {
 			spelling := name
 			if flag.Behavior == compat.MapToAtmosFlag {
@@ -80,10 +72,10 @@ func snapshotCommand(command *cobra.Command, path []string, lookup Compatibility
 func (c *CommandCatalog) Names() []string {
 	defer perf.Track(nil, "flags.CommandCatalog.Names")()
 
-	if c == nil {
+	if c == nil || c.root == nil {
 		return nil
 	}
-	names := slices.Collect(maps.Keys(c.commands))
+	names := slices.Collect(maps.Keys(c.root.children))
 	slices.Sort(names)
 	return names
 }
@@ -96,10 +88,10 @@ func (c *CommandCatalog) FlagName(argv []string, key string) string {
 	if strings.HasPrefix(key, flagPrefix) {
 		return key
 	}
-	if c == nil || len(argv) == 0 {
+	if c == nil || c.root == nil || len(argv) == 0 {
 		return longFlagPrefix + key
 	}
-	entry := c.commands[argv[0]]
+	entry := c.root.children[argv[0]]
 	if entry == nil {
 		return longFlagPrefix + key
 	}

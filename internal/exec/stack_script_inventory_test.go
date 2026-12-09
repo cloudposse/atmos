@@ -1,0 +1,88 @@
+package exec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+func TestComputedStackInventoryShadowsOnlyItsDeclaredName(t *testing.T) {
+	root := t.TempDir()
+	disk := filepath.Join(root, "disk.yaml")
+	catalog := filepath.Join(root, "catalog.yaml")
+	require.NoError(t, os.WriteFile(disk, []byte("name: prod\ncomponents:\n  terraform:\n    old: {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(catalog, []byte("vars: {owner: imported}\n"), 0o600))
+	shared := filepath.Join(root, "shared.yaml")
+	require.NoError(t, os.WriteFile(shared, []byte("name: shared\ncomponents:\n  terraform:\n    other: {}\n"), 0o600))
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, StackConfigFilesAbsolutePaths: []string{disk, shared}, ScriptStacks: map[string]map[string]any{
+		"prod": {"name": "prod", "import": []string{"catalog"}, "components": map[string]any{"terraform": map[string]any{"app": map[string]any{"vars": map[string]any{"replicas": 6}}}}},
+	}}
+	for _, static := range []bool{true, false} {
+		got, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+		require.NoError(t, err)
+		require.Contains(t, got, "shared")
+		components := got["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+		require.NotContains(t, components, "old")
+		vars := components["app"].(map[string]any)["vars"].(map[string]any)
+		require.Equal(t, 6, vars["replicas"])
+		require.Equal(t, "imported", vars["owner"])
+	}
+}
+
+func TestComputedStackInventoryPreservesAuthoredManifestAtVirtualPath(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".atmos-script")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	disk := filepath.Join(dir, "prod.yaml")
+	require.NoError(t, os.WriteFile(disk, []byte("name: shared\ncomponents:\n  terraform:\n    other: {}\n"), 0o600))
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, StackConfigFilesAbsolutePaths: []string{disk}, ScriptStacks: map[string]map[string]any{
+		"prod": {"name": "prod", "import": []string{".atmos-script/prod"}, "components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}}},
+	}}
+	for _, static := range []bool{true, false} {
+		got, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+		require.NoError(t, err)
+		require.Contains(t, got, "prod")
+		require.Contains(t, got, "shared")
+		prod := got["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+		require.Contains(t, prod, "app")
+		require.Contains(t, prod, "other")
+	}
+}
+
+func TestComputedStackInventorySkipsOnlyShadowedImports(t *testing.T) {
+	const hcl = `stack "prod" { import = ["broken-prod"] }
+stack "shared" {
+  components = {terraform = {other = {}}}
+}
+`
+	for _, tc := range []struct{ filename, source string }{
+		{"prod.yaml", "name: prod\nimport: [broken-prod]\n"},
+		{"bundle.atmos.hcl", hcl},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			root := t.TempDir()
+			disk := filepath.Join(root, tc.filename)
+			require.NoError(t, os.WriteFile(disk, []byte(tc.source), 0o600))
+			config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: root, StackConfigFilesAbsolutePaths: []string{disk}, ScriptStacks: map[string]map[string]any{
+				"prod": {"name": "prod", "components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}}},
+			}}
+			for _, static := range []bool{true, false} {
+				got, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+				require.NoError(t, err)
+				require.Contains(t, got, "prod")
+				if tc.filename == "bundle.atmos.hcl" {
+					require.Contains(t, got, "shared")
+				}
+			}
+			unrelated := filepath.Join(root, "unrelated.yaml")
+			require.NoError(t, os.WriteFile(unrelated, []byte("name: unrelated\nimport: [broken-unrelated]\n"), 0o600))
+			config.StackConfigFilesAbsolutePaths = append(config.StackConfigFilesAbsolutePaths, unrelated)
+			_, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{}, nil)
+			require.ErrorContains(t, err, "broken-unrelated")
+		})
+	}
+}

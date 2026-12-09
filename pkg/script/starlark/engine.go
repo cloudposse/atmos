@@ -3,6 +3,7 @@ package starlark
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -110,6 +111,8 @@ type session struct {
 
 	moduleMu sync.Mutex
 	modules  map[string]*moduleEntry
+
+	stackDefinitions map[string]json.RawMessage
 
 	componentMu sync.Mutex
 	components  map[script.ComponentRef]*componentEntry
@@ -282,7 +285,7 @@ func stringDict(values map[string]string) *starlark.Dict {
 }
 
 func (s *session) predeclared() starlark.StringDict {
-	return starlark.StringDict{
+	globals := starlark.StringDict{
 		"config": configmodule.New(configmodule.Host{ReadFile: s.engine.readFile, ResolvePath: s.modulePath, HTTPClient: s.engine.schemaHTTP}),
 		"schema": configmodule.Schema(),
 		"struct": starlark.NewBuiltin("struct", starlarkstruct.Make),
@@ -334,6 +337,10 @@ func (s *session) predeclared() starlark.StringDict {
 		"log": module("log", s.logMembers()),
 		"ci":  s.ciModule(),
 	}
+	if s.spec.ParseCommand != nil {
+		globals["stack"] = module("stack", starlark.StringDict{"new": starlark.NewBuiltin("stack.new", s.newStack)})
+	}
+	return globals
 }
 
 // uiMembers builds ui.info/success/warning. Each call resolves its destination from the calling

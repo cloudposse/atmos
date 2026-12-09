@@ -1,8 +1,8 @@
-# Native Starlark Stack Definitions
+# Native Starlark Stack and Component Definitions
 
 **Date:** 2026-10-05
 
-**Last Updated:** 2026-10-06
+**Last Updated:** 2026-11-30
 
 **Status:** Exploratory proposal — not approved for implementation
 
@@ -87,7 +87,7 @@ Ordered by proposed evaluation priority:
     are available.
 4. As a platform maintainer, I want to identify which default or override supplied
     a value so that I can diagnose an unexpected configuration.
-5. As a catalog author, I want reusable presets and capabilities to remain isolated
+5. As a catalog author, I want inherited defaults and capabilities to remain isolated
     between instances so that configuring one service does not change another.
 6. As an existing Atmos user, I want YAML and native definitions to coexist so that
     I can evaluate the feature one stack at a time.
@@ -109,11 +109,12 @@ outside the initial scope. Detailed acceptance checks appear in
 
 | ID | Expected behavior and acceptance criteria | Constraints and dependencies |
 |----|------------------------------------------|------------------------------|
-| R1 | Authors define named stacks and components through native objects and reusable functions. Equivalent YAML and Starlark fixtures produce equivalent resolved behavior (AC-01, AC-05). | Reuse the stack processor and identity rules; dictionary-shaped configuration is not the primary authoring interface. |
+| R1 | Authors define named stacks and components through native objects and reusable functions. Independently authored YAML, native HCL, and Starlark fixtures resolve to the same expected component (AC-01, AC-05, AC-13). | Reuse the stack processor and identity rules; dictionary-shaped configuration is not the primary authoring interface. |
 | R2 | Inspection evaluates a complete, reproducible declaration graph without running actions. Unknown outputs remain references; errors cannot masquerade as an empty inventory (AC-02, AC-06, AC-10, AC-12). | Requires a restricted declaration host, tracked inputs, cancellation, and evaluation limits. |
 | R3 | Affected computation combines effective declaration changes, implementation dependencies, and deletions. Attached behavior is tracked if callbacks are supported (AC-03 through AC-06). | Depends on existing affected and dependency processing; callback dependency representation remains a blocking design question. |
-| R4 | Reusable configuration is isolated per instance and preserves explainable precedence. Invalid composition produces diagnostics (AC-07, AC-08). | Depends on merge semantics, source attribution, and a decision on the minimum preset/factory interface. |
+| R4 | Reusable configuration is isolated per instance and preserves explainable precedence. Invalid composition produces diagnostics (AC-07, AC-08). | Depends on merge semantics, source attribution, and a decision on the minimum inheritance and factory APIs. |
 | R5 | Mixed YAML/Starlark projects preserve parent ownership, duplicate handling, and existing command-wrapper contracts (AC-09, AC-11). | Requires loader integration and an audit of direct YAML consumers; native queries must not silently replace subprocess results. |
+| R12 | Export a constructed stack as a standalone YAML or native HCL manifest while preserving representable deferred operations, dependency edges, and policy behavior (AC-13 through AC-15). | Requires a format-aware serializer and diagnostics for values with no faithful representation. |
 
 ### Nice-to-Have (P1)
 
@@ -128,7 +129,7 @@ outside the initial scope. Detailed acceptance checks appear in
 | ID | Deferred capability and future acceptance criteria | Constraints and dependencies |
 |----|----------------------------------------------------|------------------------------|
 | R9 | Broader workflow and global-configuration authoring must preserve existing execution contracts and initialize without configuration/service cycles. | Separate scope decision and bootstrap design; not needed to validate stack authoring. |
-| R10 | If native templates or method-extending mixins are justified, they must preserve identity and define binding, overrides, repeated inclusion, and compatibility errors explicitly. | Requires evidence that functions and presets are insufficient; Starlark supplies no native class system. |
+| R10 | If native templates or method-extending mixins are justified, they must preserve identity and define binding, overrides, repeated inclusion, and compatibility errors explicitly. | Requires evidence that functions and abstract stacks are insufficient; Starlark supplies no native class system. |
 | R11 | If selective reevaluation or persisted assemblies are added, cached and uncached evaluation must agree after transitive input and evaluator changes. | Optimize only after measuring full evaluation; cache identity must include all declaration inputs. |
 
 ## Success Metrics
@@ -161,7 +162,7 @@ implementation approval; exploratory prototypes may compare alternatives.
 |----------|-------|--------|
 | Is the authoring benefit sufficient to justify a second stack language and its maintenance cost? | Product owner and stack authors | Blocking: go/no-go after spike. |
 | How do discovery, file naming, multi-stack files, and direct execution work? Does Atmos supply verbs or do files register them? | CLI and stack-loader engineering | Blocking for R1/R5 discovery; dispatch decision before R6. |
-| What is the smallest native object, preset, factory, and query interface, and how does it map to existing scopes? | API design and stack-processing engineering | Blocking for the applicable interface. |
+| What is the smallest stack, component, factory, and query interface, and how does it map to existing scopes? | API design and stack-processing engineering | Blocking for the applicable interface. |
 | Are concerns functions, registered capabilities, or method-extending mixins? What are their conflict, ordering, dependency, repeated-inclusion, and receiver rules? | API design and runtime engineering | Blocking before including R7; full method extension deferred. |
 | Which declaration inputs are allowed, and how are remote libraries, external context, secrets, and evaluator versions tracked? | Runtime and security engineering | Blocking. |
 | How are symbolic references and callback dependencies represented across resolution, serialization, and subprocess boundaries? | Runtime and affected-processing engineering | Blocking for references and any supported callbacks. |
@@ -189,37 +190,117 @@ approval should trigger an explicit scope and schedule review.
 
 ## Proposed authoring experience
 
-An executable `prod.stack` could look like this:
+A catalog can export an abstract stack with shared configuration. This example
+uses `.star` for the library and `.stack` for the entry file. The discovery suffix
+is still an open question.
+
+```python
+# defaults.star
+base = stack.new("defaults", type = Abstract, vars = {
+    "region": "us-east-1",
+    "tags": {"team": "platform", "stage": "default"},
+})
+```
+
+```python
+# prod.stack
+defaults = module.load("./defaults.star")
+
+prod = stack.new("prod", inherit = defaults.base, vars = {
+    "tags": {"stage": "prod"},
+})
+network = component.new("network", stack = prod, kind = "terraform", component = "vpc")
+foo = component.new("foo", stack = prod, kind = "terraform", component = "services/app")
+foo.vars(replicas = 2 * 3, vpc_id = network.output("vpc_id"))
+```
+
+The first argument to each constructor is the Atmos instance name.
+`stack.new("prod")` is sufficient for an empty concrete stack. The proposed
+`type = Abstract` marks a reusable stack whose configuration participates in
+inheritance and whose name stays out of deployable inventory. The concrete
+stack inherits the region and team tag and sets its own stage tag.
+
+For `component.new`, `stack` identifies the owning stack, `kind` selects the
+registered component type, and `component` identifies its implementation.
+For example, the network instance above maps to
+`components.terraform.network` with `metadata.component = "vpc"`.
+The same constructor should support other registered kinds. The existing automation
+function `components.get(name, stack, type)` looks up an existing instance.
+The declaration host registers each new instance with its owner and returns
+a handle for configuring it or referencing its outputs.
+
+### Executable stack file
+
+The shebang selects Atmos as the interpreter. Arguments following the filename
+belong to the script. A standalone automation script can already expose
+`plan` and `apply` for a discoverable stack by wiring its own handler:
 
 ```python
 #!/usr/bin/env atmos
+# storefront
+def main(args, flags):
+    operations = {"plan": "plan", "apply": "deploy"}
+    verb = args["operation"]
+    if verb not in operations:
+        fail("Expected plan or apply")
+    atmos.stack(operations[verb], flags = {"stack": "prod"})
 
-prod = stack("prod")
-prod.vars(stage = "prod", region = "us-east-1")
-
-network = prod.terraform("network", component = "vpc")
-network.vars(cidr = "10.0.0.0/16")
-
-foo = prod.terraform("foo", component = "services/app")
-foo.vars(
-    replicas = 3,
-    vpc_id = network.output("vpc_id"),
+cli.command(
+    description = "Plan or deploy the storefront",
+    args = [cli.arg("operation")],
+    run = main,
 )
 ```
 
-The desired executable-file experience is:
+`./storefront plan` invokes `main`, which calls `atmos stack plan --stack prod`.
+`./storefront apply` invokes the same handler and selects `atmos stack deploy
+--stack prod`. The script defines the alias. Use `./storefront --help` for
+usage. A later deploy does not implicitly consume a previously saved plan.
+[Executable scripts](../../website/docs/automation/standalone-cli-apps.mdx)
+and [stack command wrapper](../../website/docs/functions/automation/atmos.stack.mdx)
 
-```shell
-./prod.stack deploy foo
-./prod.stack list
-./prod.stack describe foo
+For native Starlark declarations, test this wrapper against a separate discoverable
+`prod` declaration first. The wrapper starts a child Atmos process that resolves
+the stack from project configuration. A single file that both constructs a stack
+and exposes commands needs an explicit registration and inventory handoff.
+During discovery the declaration host must never invoke the CLI callback,
+including when the lifecycle runner's children reload the inventory. During
+direct invocation, dispatch only the selected handler. Starlark already exposes the host command catalog through `atmos.*` and
+translates flags for the selected command path. Standalone `cli.command` already
+parses script-declared inputs with Cobra and Atmos's standard flag parser.
+Reuse these bindings for stack-file execution. The file chooses which registered
+lifecycle commands to expose and binds their inventory. A caller passing
+`plan --component=storefront-cdn --dry-run` should get the same selection,
+flag validation and dry-run behavior as `atmos stack plan` against that stack.
+Standalone scripts now expose bound lifecycle methods on concrete stack
+objects created with `stack.new(name, config = {...}, vars = {...})`. In the storefront example, the script can expose its own verb names
+and bind each directly to the corresponding method:
+
+```python
+prod = stack.new("prod")
+
+def main(args, flags):
+    operations = {"plan": prod.plan, "apply": prod.deploy}
+    operation = operations.get(args["operation"])
+    if operation == None:
+        fail("Expected plan or apply")
+    return operation()
 ```
 
-The existing standalone shebang mechanism provides a starting point, but these
-stack declarations and stack-scoped commands are proposed functionality. Whether
-`deploy` is supplied by Atmos or declared by the file remains open. File location,
-project discovery, stack selection, and configuration context must work equally
-through direct invocation and the ordinary Atmos CLI.
+The same `cli.command(..., run = main)` registers the handler. A script with a
+fixed operation can call `prod.plan()` directly. Each method binds the stack
+selector and dispatches through the existing lifecycle command and flag parser.
+For example, `prod.plan(flags = {"component": "storefront-cdn"})` selects a
+component within that stack. Reject a caller-supplied `stack` flag because the
+receiver already selects it. Keep `apply` as a script alias for `deploy`.
+
+Method lookup is inert. Invoking a lifecycle method requires an execution
+callback and a concrete stack. Help skips the run callback. The runner and its children read the same
+content-verified snapshot of the computed declarations. Imports and other
+project manifests continue to use the project loader. Native discovery of
+Starlark manifests and revision-backed affected selection remain proposed.
+[Catalog binding](../../pkg/script/starlark/stdlib/atmos/module.go) ·
+[Standalone command parser](../../cmd/standalone_command.go)
 
 `network.output("vpc_id")` would construct a symbolic reference, not read live
 Terraform state during declaration. It would preserve the producing component,
@@ -227,12 +308,39 @@ output name, and dependency relationship until execution can resolve the value.
 The graph must be discoverable without deployment-time outputs deciding which
 components exist.
 
+### Evidence from a standalone script and real lifecycle children
+
+A local diagnostic used a standalone Starlark script to compute six replicas,
+serialize an ordinary manifest under the existing stack base, and invoke the
+registered `stack plan` command. A custom component plan handler printed its
+resolved configuration. Both candidate manifests defined `script/prod/app`.
+This experiment used the existing manifest loader and no infrastructure provider.
+
+| Invocation | Observed result |
+|---|---|
+| Default project discovery | The component child read one replica from the original manifest. |
+| Set `ATMOS_STACKS_INCLUDED_PATHS` for the child to select the generated manifest | The child read six replicas. Its extensionless import still resolved against the project stack base. |
+| Add a required cross-stack dependency and select only the generated parent | Graph construction failed with the missing target `script/shared/upstream`. |
+| Also include the shared stack and request dependency expansion | The shared child ran first, then the consumer read six replicas. |
+| Have the upstream test handler edit the generated declaration before the consumer starts | The consumer read the edited value of 99, even within the same successful plan invocation. |
+
+For native loading, give the graph builder and every component child the same
+declaration inputs for the duration of one invocation. Spike two implementations:
+a source snapshot including transitive declaration modules, or a normalized
+inventory carrying parent scopes, provenance and symbolic references. A
+content-checked reload that fails if sources change is also a possible first
+implementation. Keep runtime state and secret lookups deferred until the
+component needs them. Preserve project-wide dependency discovery and evaluate
+BASE and HEAD from their respective revisions for affected selection. A
+temporary manifest and a replacement discovery glob demonstrate the process
+boundary but do not establish those guarantees.
+
 ## Evaluation and shared model
 
 The proposed boundary is:
 
 ```text
-YAML processing ----------+
+YAML and native HCL ------+
                           +--> shared stack model --> inspection and validation
 Starlark declarations ----+            |
                                       +--> affected selection --> execution
@@ -268,7 +376,7 @@ runtime versions.
 
 Preserve [Stack Name Identity](stack-name-identity.md): explicit name, name
 template, name pattern, then filename determine one canonical identifier. The
-illustrative `stack("prod")` supplies an explicit name; moving a file must not
+illustrative `stack.new("prod")` supplies an explicit name; moving a file must not
 silently change that identity. Component comparison uses canonical stack name,
 component type, and component instance name, independently of helper names or
 source locations. Renaming infrastructure identities is a separate concern from
@@ -287,14 +395,14 @@ Preserve [parent-scoped stack composition](top-level-stack-composition.md):
 Mixed YAML/Starlark discovery must maintain those rules. The meaning of duplicate
 definitions within one Starlark parent is a separate open design question.
 
-## Imports, presets, catalogs, and concerns
+## Imports, inheritance, catalogs, and concerns
 
 These operations have different jobs:
 
 | Concept | Proposed meaning |
 |---------|------------------|
 | Module loading | Bring reusable symbols into scope without implicitly registering components in a caller's stack. |
-| Configuration preset | Apply reusable defaults or configuration layers. |
+| Abstract stack | Export reusable configuration for explicit inheritance in another stack. |
 | Catalog factory | Instantiate named components, potentially including related components and references. |
 | Component template | Optional reusable base definition corresponding to abstract component patterns. |
 | Behavioral concern | Compose capabilities such as hooks, validation, commands, and their configuration. |
@@ -304,50 +412,185 @@ These operations have different jobs:
 ```python
 # catalog.star
 def web_service(stack, name, replicas = 2):
-    app = stack.terraform(name, component = "services/app")
+    app = component.new(name, stack = stack, kind = "terraform", component = "services/app")
     app.vars(replicas = replicas)
     return app
 ```
 
 ```python
 # prod.stack
-load("./catalog.star", "web_service")
+catalog = module.load("./catalog.star")
 
-prod = stack("prod")
-foo = web_service(prod, "foo", replicas = 3)
-bar = web_service(prod, "bar")
+prod = stack.new("prod")
+foo = catalog.web_service(prod, "foo", replicas = 3)
+bar = catalog.web_service(prod, "bar")
 ```
 
-Loading a library and instantiating its components are explicit separate actions.
+The existing [`module.load(path)` API](../../website/docs/automation/reference/execution-model.mdx)
+returns a namespace of public globals and accepts computed paths. The proposed declaration
+host should record each resolved module as a transitive input for affected detection.
+Loading a library exposes its exports. Calling a factory or inheriting an exported stack
+is what contributes configuration to the consuming stack.
 Function arguments replace many templated-import use cases. Local module paths
 should follow the existing file-relative Starlark loading convention. Cycles and
 missing imports need actionable diagnostics. Remote libraries would need pinned,
 tracked resolution; importing configuration still does not supply the referenced
 Terraform or other component source code.
 
-### Configuration presets
+### Catalog objects and public outputs
 
-An illustrative preset factory could declare reusable defaults:
+Pulumi component authors choose the constructor arguments and outputs that
+consumers see. The caller gives an instance a logical name, supplies its inputs,
+and can pass resource options separately. For Atmos, try a catalog function with
+named domain arguments and a narrow return value. The factory can select the
+component kind and implementation once for every caller. [Pulumi component example](https://www.pulumi.com/docs/iac/concepts/components/#example-consuming-a-component)
 
 ```python
-def production():
-    defaults = preset("production")
-    defaults.vars(stage = "prod", deletion_protection = True)
-    return defaults
+# platform.star
+def network(name, stack, cidr):
+    instance = component.new(name, stack = stack, kind = "terraform", component = "vpc")
+    instance.vars(cidr = cidr)
+    return struct(vpc_id = instance.output("vpc_id"))
 
-prod = stack("prod", presets = [production()])
+# prod.stack
+platform = module.load("./platform.star")
+prod = stack.new("prod")
+shared = platform.network("network", stack = prod, cidr = "10.0.0.0/16")
+api = component.new("api", stack = prod, kind = "terraform", component = "services/api")
+api.vars(vpc_id = shared.vpc_id)
 ```
 
-Configuration composition should preserve existing deep-merge and inheritance
-semantics where applicable. Ordered layers could retain later-layer precedence,
-with explicit component overrides, but the precise mapping of native operations
-onto existing scopes needs validation. Applying a preset must not mutate shared
-library state or another component's configuration.
+Here `shared` is a Starlark binding and `network` is the registered Atmos
+instance. The returned struct exposes one symbolic output. A factory could
+declare several instances the same way. Only the underlying instances appear
+in inventory or acquire a provisioner lifecycle. Try renaming `shared` and
+moving the factory between modules. Stack identity, component state selection,
+and the edge from `network` to `api` should survive both edits.
 
-A dedicated component-template object, with an API such as `extends=web`, is an
-alternative to factories. Its value should be demonstrated before adding another
-composition mechanism. Existing YAML abstract components remain relevant for
-interoperability regardless of whether native templates are introduced.
+Keep three relationships explicit. The `stack` argument selects the owner,
+`inherit` selects a configuration base, and passing an output creates a data
+dependency. Keep ordinary Atmos component dependencies available for ordering
+without a transferred value. At export, preserve both the lookup and the edge
+even when the target needs a separate dependency declaration.
+[Pulumi parent relationships](https://www.pulumi.com/docs/iac/concepts/resources/options/parent/)
+and [input and output dependencies](https://www.pulumi.com/docs/iac/concepts/inputs-outputs/)
+
+### Worked example — an online store
+
+The store runs at `shop.example.com`. Its catalog definition fits on one line:
+
+```python
+shop = platform.website("storefront", stack = prod, domain = "shop.example.com")
+```
+
+The factory declares the hosting and delivery components, wires their dependency,
+and exposes the public URL as `shop.url`. Reading the stack can identify the
+components and the URL reference even before the site is live.
+
+| What the store team wants | How Atmos represents it |
+|---|---|
+| Serve the store at `shop.example.com`. | Configuration. The domain belongs to the site across deployments. |
+| Check that the homepage loads after every rollout. | A lifecycle hook. The hosting component runs the check after deploy. |
+| The sale ended, but shoppers still see the old sale page. Clear its cache now. | A component action. An operator selects the store and the page once. |
+
+If the factory names its Terraform delivery instance `storefront-cdn`, its
+implementation could publish a `clear-cache` action. Under the proposed CLI:
+
+```shell
+atmos terraform actions run storefront-cdn clear-cache -s prod -- --path /sale
+```
+
+The next deploy checks the homepage again. It has no instruction to clear
+`/sale` again. For the spike, record calls to the cache handler. Expect zero
+during stack discovery, export and action help, then one for the explicit run
+with the selected stack, instance and path. [Component action proposal](component-commands.md)
+
+### Inheritance and merge order
+
+Start the spike with one explicit parent per stack. Resolve the parent's
+configuration first, then apply the child's declaration through the existing
+Atmos merge rules. Nested maps retain keys contributed by either layer and
+the child's scalar wins on conflict. Lists follow the applicable Atmos list
+merge strategy. Component-local overrides keep their existing precedence.
+Preserve the source of each contribution for provenance. Reusing a library
+object in two stacks must leave both children independent.
+
+Existing YAML abstract components and their inheritance rules remain the
+baseline for component reuse. A catalog factory can instantiate one or more
+components in the proposed model. Multiple stack parents and a dedicated
+abstract component constructor remain design questions for the spike.
+
+### Exporting the constructed stack
+
+```python
+manifest = prod.export(format = "yaml")
+hcl_manifest = prod.export(format = "hcl")
+```
+
+The proposed method takes a required keyword argument and returns a string for
+one logical stack. Compose its stack imports and inherited declarations into a
+standalone manifest. Component implementations, declared dependencies and
+deferred external lookups retain their identities. Export needs neither an
+output path nor provisioner credentials.
+
+| Input to export | Required behavior |
+|---|---|
+| Starlark arithmetic, loops and factories | Emit the resulting declarations and literal values. For the example above, emit six replicas. |
+| Deferred Atmos operation with matching target semantics | Preserve it as a native expression. A Terraform state lookup of `.vpc_id` from `network` in `prod` can be written as `!terraform.state network prod .vpc_id` in YAML or `atmos::terraform::state("network", "prod", ".vpc_id")` in HCL. |
+| Generic component output | Retain the producing stack, component kind, instance, output and dependency edge. Choose a target expression only if it represents that producer's lookup semantics. |
+| Runtime callback or reference with no faithful encoding | Fail the whole export. Report the stack, component, field path and unsupported value. Never invoke the callback or fetch a current output to produce a literal. |
+
+Two CLI operations serve different authoring tasks:
+
+| Operation | Input and filesystem behavior |
+|---|---|
+| `atmos stack convert stacks/prod.yaml --to hcl` | Translate one named source file, preserving imports. Stdout is the default. An explicit output path selects the destination. [Source conversion command](../../website/docs/cli/commands/stack/stack-convert.mdx) |
+| Proposed `atmos stack export --stack prod --format hcl` | Select a logical stack through the ordinary inventory and use the same serializer as the object method. Print the standalone manifest to stdout. |
+
+Neither operation implies renaming sources, changing discovery, or rewriting
+other files' imports. If YAML and HCL parents both contribute to the selected
+stack, export uses the existing parent-ownership and duplicate-component rules.
+A conflict must identify the contributing parents. Filename and extension do
+not decide which definition wins. The proposal adds no conversion mode to
+`atmos stack config`.
+
+### Component lifecycle hooks
+
+Treat existing manifest hooks as part of format parity. A proposed
+`component.hook(name, spec)` adds one entry to the owning component's `hooks`
+map. The hook name is its ordinary manifest key. A catalog factory can use the
+same method. For example, a factory can attach the existing owner check to the
+component it constructs:
+
+```python
+api.hook("require-owner", {
+    "events": ["before.terraform.plan"],
+    "kind": "step",
+    "type": "script",
+    "on_failure": "fail",
+    "with": {
+        "interpreter": "starlark",
+        "script": """if not ctx.component.vars.get("owner"):
+    fail("Set an owner before planning " + ctx.component.name)
+""",
+    },
+})
+```
+
+Declaration and export carry the script as data. Only the existing hook runner
+evaluates the body, with the selected instance in `ctx.component` and the
+canonical event in `ctx.hook.event`. The event registry, edition-specific
+validation, hook kinds, `when`, retries, failure handling and skip controls
+apply exactly as they do for a YAML-authored component. Stack defaults and
+component overrides merge by the existing manifest rules. The same contract
+applies to other component kinds that emit lifecycle events, such as Helm's
+`after.helm.apply`. [Component hook reference](../../website/docs/stacks/hooks.mdx)
+
+A regular hook declaration, including its script text, can be exported and
+reloaded in YAML or native HCL. Passing a live Starlark function as the hook
+body is a separate design question. A closure can capture values that have no
+manifest representation. An exporter encountering one must report the hook's
+field path before emitting output.
 
 ### Behavioral mixins from a language perspective
 
@@ -357,24 +600,30 @@ TypeScript's documented mixin pattern extends a base class with state and method
 These mechanisms compose behavior, not simply configuration values. See the
 official sources in [Prior art](#prior-art).
 
-Use “preset” or “configuration layer” for defaults such as production settings.
+An abstract stack can supply defaults such as production settings.
 Reserve “mixin” or “concern” for capabilities such as observability or backup.
-For example, a concern might configure metrics, attach a validation hook, and
-register a logs command:
+For a Terraform component, a catalog helper could enable metrics and attach
+a named plan hook through the same lifecycle API used elsewhere in a stack:
 
 ```python
-# check_observability and stream_logs are action callbacks supplied by the library.
 def observable(component):
     component.vars(metrics_enabled = True)
-    component.before("deploy", run = check_observability)
-    component.command("logs", run = stream_logs)
+    component.hook("check-observability", {
+        "events": ["before.terraform.plan"],
+        "kind": "step",
+        "type": "script",
+        "with": {
+            "interpreter": "starlark",
+            "script": "if not ctx.component.vars.get('metrics_enabled'): fail('Enable metrics before planning')",
+        },
+    })
 
-foo.include(observable)
+observable(foo)
 ```
 
-In this sketch, inclusion runs a declaration function; it does not execute the
-registered callbacks. This resembles concern inclusion behavior without claiming
-to reproduce Ruby's object model.
+Calling the helper registers one manifest hook. The existing hook runner executes
+its step when the named event fires. An operator-invoked command such as
+`logs` would be a component action with its own explicit invocation.
 
 Starlark has no native classes or inheritance. Composable functions operating on
 host-defined objects fit the language. Full method injection, such as a concern
@@ -407,7 +656,7 @@ Both graphs are relevant for removals and changed relationships.
 | Component implementation or declared input file changes | Existing source/dependency detection still applies even if declarations are identical. |
 | Component or entire stack disappears | Report deletion, retaining the existing [deleted affected behavior](describe-affected-deleted-detection.md). Do not automatically destroy it. |
 | Upstream component is affected | Dependent expansion can select consumers as potentially affected; it does not prove their resolved output values change. |
-| Attached action or hook implementation changes | Track executable behavior separately from configuration and conservatively select attached components. |
+| Hook declaration changes | Preserve the existing affected section policy. A hook-only manifest change is excluded by default. With hooks selected for comparison it reports as `stack.hooks`. Changes to implementation files can independently match source or file dependencies. |
 
 Library-load dependencies and infrastructure dependencies are different graphs.
 A library change invalidates evaluation of its users. A component output reference
@@ -445,6 +694,7 @@ An affected component may legitimately produce an empty Terraform plan.
 |---------|-------------------------------|
 | Discovery, list, and describe | Discover native definitions through the shared loader and inspect the resolved model without running actions. File extensions, include/exclude patterns, and multi-stack files need design. |
 | Component execution | Reuse provisioner lifecycles, authentication, hooks, environment handling, cancellation, and stack selection. Direct file invocation must carry the same context. |
+| Policies | Apply existing function and component policies at the same evaluation and operation boundaries as YAML and HCL. Preserve deferred operation identity across export and reload so policy can still inspect it (AC-15). |
 | Validation | Validate both declaration evaluation and resolved configuration. Preserve meaningful template/function processing controls and source diagnostics. |
 | Provenance | Retain declaration sites, factory call sites where useful, and contributing layers so users can explain effective values. |
 | Source editing and formatting | Computed values have no general inverse edit. Define clear unsupported cases or explicit override workflows for stack set/delete operations; Starlark formatting needs separate support. |
@@ -453,6 +703,68 @@ An affected component may legitimately produce an empty Terraform plan.
 | Integrations and tooling | Audit CI, external stack consumers, auth-default discovery, completion, LSP, and direct YAML readers; supporting the main loader alone does not establish parity. |
 | Workflows, hooks, and custom commands | Explore native construction of existing definitions and explicit registration of callbacks. Execution and serialization contracts remain open. |
 | Global configuration | Starlark-authored configuration analogous to atmos.yaml is a further possibility. Bootstrap must avoid depending on services or command registries that configuration itself creates. |
+
+### Custom component kinds and implementation source
+
+The proposed constructor accepts a registered kind and the manifest fields
+valid for that kind. Test a `config` keyword for sections without a dedicated
+method. This lets a project use a new manifest field without waiting for a new
+Starlark method. Map keys have the same spelling and scope as in the manifest.
+Validate the resulting declaration with the usual schema and kind-specific
+checks. If two constructor arguments set the same field, report the field and
+both inputs. For example, `component` and `config.metadata.component` both
+select the implementation.
+
+```python
+dev = stack.new("dev")
+app = component.new("deploy-app", stack = dev, kind = "example", config = {
+    "vars": {"app_name": "myapp", "version": "1.0.0", "replicas": 1},
+    "env": {"APP_VERSION": "1.0.0", "DEPLOY_REGION": "us-east-1"},
+})
+weather = component.new("weather", stack = dev, kind = "terraform", config = {
+    "source": {"uri": "../demo-library/weather"},
+    "provision": {"workdir": {"enabled": True}},
+    "vars": {"location": "San Francisco"},
+})
+```
+
+For `deploy-app`, the project supplies the `example` base path and the command
+with `component.type: example` in `atmos.yaml`. Running
+`atmos example deploy-app --stack dev` should receive the same variables,
+environment, component directory and invocation context as the YAML instance.
+The declaration alone grants no lifecycle handlers or output reader. Check
+available operations through the existing dispatch path. Component-local actions
+and their discovery remain a separate proposal. [Custom kind fixture](../../examples/custom-components/)
+and [component actions PRD](component-commands.md)
+
+For `weather`, declaration, inventory and standalone export must work before
+source materialization. Preserve the original URI, its resolution base, the
+requested version, path filters, retry and cache TTL where supplied. Loading a
+catalog relative to its calling Starlark file must never rebase the component's
+source URI against that library. The usual preparation path resolves the source
+and chooses the target directory when an operation needs files. An export moved
+to another project still needs the corresponding source and project configuration.
+[Source fixture](../../examples/source-provisioning/), [source normalization](../../pkg/provisioner/source/extract.go)
+and [provisioning capabilities by kind](../../website/docs/stacks/components/provision/index.mdx)
+
+### Manifest surface to exercise in the spike
+
+Use the embedded manifest schema and registered handlers to build the compatibility
+matrix. For each applicable field record its scope, a fixture and a normal command
+that observes it. Classify gaps as unsupported by the underlying kind, explicitly
+deferred by the Starlark proposal, or a parity defect. A field accepted and dropped
+during declaration or export is a defect. [Atmos manifest schema](../../pkg/datafetcher/schema/atmos/manifest/1.0.json)
+
+| Surface | Observable contract |
+|---|---|
+| Catalogs, locals and composition | Exercise conditional imports, context, stack and kind defaults, abstract component bases, overrides and list merge settings. Keep library-local variables lexical. Preserve declaration provenance and the existing visibility rules for manifest locals. Exercise existing compositions and workflows as manifest data. New native workflow APIs remain separate. |
+| Identity, metadata and selectors | Compare stack names, implementation aliases, component types, labels, tags, enabled/locked flags and abstract instances. List and select the same runnable inventory. A library refactor must leave Terraform workspace and backend selection stable. |
+| Custom and native operations | Exercise one command-backed custom kind and non-Terraform native kinds with distinct operations, such as Helm diff and Kubernetes render. Preserve plugin-owned configuration and diagnostics. A declared kind or custom command name alone does not imply support for deploy, destroy or outputs. |
+| Source, workdir and vendoring | Compare local and versioned remote source declarations, including URI shorthand and object form. Preserve workdir overrides, cache and refresh behavior. Keep vendoring commands and lockfile writes explicit. Verify the two stacks running one implementation get the isolation specified by the existing provisioner. |
+| Backend, providers and generated files | Keep backend configuration, remote-state lookups and optional backend bootstrap distinct. Preserve provider settings, tool versions, workspace overrides, mocks and generated file declarations. Check the generated varfiles and backend selection in a disposable local fixture. Export must create no backend, generated files or state. |
+| Authentication, secrets and policies | Preserve component identity selection, target authentication, environment inheritance and deferred secret/store references. Test a denied operation before dispatch and check exported manifests and diagnostics for secret leakage. |
+| Lifecycle and execution settings | Preserve tool or command selection, hooks, retries, timeouts and applicable kind-specific settings. Compare command arguments, working directory, environment and failure result through the same runner. |
+| DAG, affected and integrations | Exercise explicit cross-kind and cross-stack dependencies, file and folder changes, and deletion. Distinguish catalog changes from implementation source changes. Compare graph edges, affected selection and provenance through normal CLI entry points. Carry integration settings such as validation and CI metadata through export. |
 
 ### Existing command wrappers versus native queries
 
@@ -527,7 +839,7 @@ component dependency and a behavioral concern, which the baseline does not cover
 
 Compare native authoring with YAML for readability, effective configuration,
 diagnostics, provenance, refactoring, and evaluation cost. Exercise both revisions
-after a preset change, a helper-only refactor, a callback change, and a deletion.
+after an inherited default changes, a helper-only refactor, a callback change, and a deletion.
 Keep baseline fixtures intact and do not deploy infrastructure for the experiment.
 
 The spike should produce a go/no-go recommendation and a smaller proposed API,
@@ -555,7 +867,7 @@ support or tests required for this documentation-only change.
 - [ ] **AC-06:** Symbolic output references remain inspectable without live state
   and contribute dependency edges; dependent selection reports potential impact
   accurately.
-- [ ] **AC-07:** Reusing a preset or supported concern never mutates another
+- [ ] **AC-07:** Reusing an abstract stack or supported concern never mutates another
   instance. Conflicts, cycles, missing imports, and unsupported applications have
   actionable diagnostics.
 - [ ] **AC-08:** Provenance explains a default and its override, including useful
@@ -572,6 +884,52 @@ support or tests required for this documentation-only change.
 - [ ] **AC-12:** A successfully evaluated empty stack or inventory is distinguishable
   from a load failure and follows existing empty-result behavior. Deleting the last
   component remains visible in the base/head comparison.
+- [ ] **AC-13 — Format equivalence.** Extend the [shared format test](../../internal/exec/stack_manifest_source_test.go)
+  with an independently authored Starlark fixture. Resolve the same named component
+  from YAML, native HCL, Starlark, and both exported manifests. Compare each with
+  an explicit expected identity, variables, overrides, and dependency targets.
+  Check provenance against each fixture's own sources.
+- [ ] **AC-14 — Export without state.** Give the producer no live state. Reload
+  both exports and inspect the deferred lookup and producer-to-consumer DAG edge
+  before resolving outputs. The CLI and method agree for the same format. A
+  callback without an encoding fails with its field path and emits no partial manifest.
+- [ ] **AC-15 — Policy parity.** Run the same allowed and denied operations through
+  the ordinary policy entry points for each format, including a reloaded export.
+  Assert the same verdict and, for a denied lookup, zero calls to its backend.
+- [ ] **AC-16 — Lifecycle hook parity.** Run the [existing owner-check scenario](../../tests/test-cases/starlark-examples.yaml)
+  from a Starlark declaration and from each reloaded export. Inspection and export
+  run zero hooks. A provider-free plan runs the hook once for the owned component.
+  An empty owner blocks the plan through the same failure policy. Override a named
+  inherited hook and verify the effective hook count and configuration against YAML.
+- [ ] **AC-17 — Custom kind.** Use the `example deploy-app` registration from the
+  existing fixture unchanged. Compare command output and inherited environment from
+  YAML, Starlark and both exports. Verify the same kind, instance and operation
+  diagnostics through dispatch. No additional component type registration occurs
+  on declaration or reload.
+- [ ] **AC-18 — Source preparation.** Inspect and export the local and versioned
+  remote fixtures with an empty cache and a recording fetcher. Assert zero source
+  fetches and zero workdir writes. Run a provider-free operation on the local
+  source in two stacks, then verify file contents, per-instance directories and
+  state selection against YAML. Exercise a remote version change and fetch failure
+  with a test transport, including retry and error propagation.
+- [ ] **AC-19 — Surface audit.** Run the matrix against independently authored
+  fixtures before claiming parity for a kind. Include a generated-file comparison,
+  a denied operation, and a source-only affected change. Identify every unsupported
+  field by its manifest path and the affected operation.
+- [ ] **AC-20 — Repository commands from a clean checkout.** Run `atmos describe affected`
+  across two revisions where only a transitively loaded catalog changes. Read each
+  revision's own modules, compare a consumer with an overridden sibling, and check
+  hook-only changes under default and opt-in section policies. No entry script
+  needs to be invoked beforehand. [Affected comparison](../../internal/exec/describe_affected_utils.go)
+- [ ] **AC-21 — Pro inventory.** Run `atmos list instances --upload` against a
+  recording Pro client in a mixed-format project. Compare the request with an
+  independently authored baseline containing built-in and custom instances, a
+  disabled instance and an abstract base. Verify identity, effective Pro settings,
+  exclusion of abstract instances and the upload field allowlist. Libraries and
+  factories contribute only the instances they declare. A declaration failure
+  must prevent a partial upload. A local custom-kind fixture already demonstrated
+  a gap: stack plan found `script/prod/app` while list instances returned an empty
+  list. Exercise registration on both paths. [Inventory upload](../../pkg/list/list_instances.go)
 
 ## Inline computed configuration
 

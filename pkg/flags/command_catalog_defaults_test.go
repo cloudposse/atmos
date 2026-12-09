@@ -10,6 +10,8 @@ import (
 func TestCommandCatalogDefaultFlag(t *testing.T) {
 	t.Parallel()
 	root := &cobra.Command{Use: "atmos"}
+	root.PersistentFlags().Bool("no-color", false, "")
+	root.PersistentFlags().String("config", "", "")
 	list := &cobra.Command{Use: "list", Aliases: []string{"ls"}}
 	child := &cobra.Command{Use: "components", Aliases: []string{"comps"}}
 	child.Flags().StringP("format", "f", "table", "")
@@ -42,6 +44,15 @@ func TestCommandCatalogDefaultFlag(t *testing.T) {
 		assert.Equal(t, args, catalog.WithDefaultFlag(args, args, "format", "json"))
 	}
 	assert.Equal(t, []string{"list", "components"}, catalog.CommandPath([]string{"ls", "comps", "positional"}))
+	for _, argv := range [][]string{
+		{"--no-color", "ls", "comps"},
+		{"--config", "list", "ls", "--no-color=false", "comps"},
+		{"ls", "--config=components", "comps"},
+	} {
+		assert.Equal(t, []string{"list", "components"}, catalog.CommandPath(argv))
+	}
+	assert.Empty(t, catalog.CommandPath([]string{"--", "list", "components"}))
+
 	path := catalog.CommandPath([]string{"list", "components"})
 	path[0] = "changed"
 	assert.Equal(t, []string{"list", "components"}, catalog.CommandPath([]string{"list", "components"}))

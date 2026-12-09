@@ -2,10 +2,17 @@ package exec
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -13,6 +20,7 @@ type stackManifestInput struct {
 	path     string
 	document *manifest.Document
 	multiple bool
+	computed bool
 }
 
 func readManifestSource(path string, uncached bool, options *StackLoadOptions) (string, error) {
@@ -50,6 +58,70 @@ func expandManifestInputs(paths []string, uncached, ignoreMissing bool, options 
 		}
 	}
 	return inputs, nil
+}
+
+// addScriptStackInputs removes explicitly replaced manifests before they can
+// resolve imports, while retaining unnamed manifests for per-component naming.
+func addScriptStackInputs(inputs []stackManifestInput, base string, config *schema.AtmosConfiguration, options *StackLoadOptions) ([]stackManifestInput, error) {
+	if config == nil || len(config.ScriptStacks) == 0 {
+		return inputs, nil
+	}
+	delims, err := delimiters.Parse(config.Templates.Settings.Delimiters)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := scriptManifestDirectory(base, inputs)
+	if err != nil {
+		return nil, err
+	}
+	inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
+		name := input.explicitName(config, options, delims)
+		return config.ScriptStacks[name] != nil
+	})
+	for _, name := range slices.Sorted(maps.Keys(config.ScriptStacks)) {
+		doc := &manifest.Document{Name: name, Config: config.ScriptStacks[name]}
+		inputs = append(inputs, stackManifestInput{path: filepath.Join(dir, name+".yaml"), document: doc, computed: true})
+	}
+	return inputs, nil
+}
+
+// Keep inputs with unresolved names or unreadable source so normal loader
+// diagnostics, including missing-file and policy handling, remain in effect.
+func (input stackManifestInput) explicitName(config *schema.AtmosConfiguration, options *StackLoadOptions, delims delimiters.Delimiters) string {
+	if input.document != nil {
+		name, err := cfg.StaticStackManifestName(config, input.path, input.document.Name)
+		if err != nil {
+			return ""
+		}
+		return name
+	}
+	source, err := readManifestSource(input.path, config.TrackProvenance, options)
+	if err != nil {
+		return ""
+	}
+	name, _ := cfg.ExplicitYAMLManifestName(source, delims)
+	return name
+}
+
+// The merge pipeline uses physical paths for imports, provenance and inventory
+// keys. Select a vacant directory without creating it, so an authored manifest
+// can never be mistaken for a computed document or overwritten in the result.
+func scriptManifestDirectory(base string, inputs []stackManifestInput) (string, error) {
+	dir := filepath.Join(base, ".atmos-script")
+	for i := 1; ; i++ {
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			// A reader may provide a discovered file absent from the checkout.
+			prefix := dir + string(filepath.Separator)
+			if !slices.ContainsFunc(inputs, func(input stackManifestInput) bool {
+				return strings.HasPrefix(filepath.Clean(input.path), prefix)
+			}) {
+				return dir, nil
+			}
+		} else if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(base, fmt.Sprintf(".atmos-script-%d", i))
+	}
 }
 
 func (input stackManifestInput) options(base *StackLoadOptions) *StackLoadOptions {
@@ -97,4 +169,10 @@ func trimStackSuffix(path string, suffixes ...string) string {
 func localStackImportMatches(pattern string) ([]string, error) {
 	paths, err := u.GetGlobMatches(pattern)
 	return manifest.FilterStackPaths(paths), err
+}
+
+// Explicit names are handled by manifest collection. A nameless manifest can
+// also produce the same logical stack through its per-component name pattern.
+func shadowedScriptComponent(config *schema.AtmosConfiguration, logical, explicit string) bool {
+	return explicit == "" && config != nil && config.ScriptStacks[logical] != nil
 }

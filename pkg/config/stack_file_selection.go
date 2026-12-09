@@ -36,7 +36,7 @@ func SelectStaticStackFiles(config *schema.AtmosConfiguration, stack string, fil
 		if err != nil {
 			return nil, err
 		}
-		name, known := staticManifestName(source, delims)
+		name, known := ExplicitYAMLManifestName(source, delims)
 		if !known || name == stack {
 			selected = append(selected, file)
 		}
@@ -61,9 +61,11 @@ func physicalStackName(base, file string) string {
 	return path
 }
 
-// staticManifestName reads only a plain explicit name. Unknown or malformed
+// ExplicitYAMLManifestName reads only a plain explicit name. Unknown or malformed
 // source remains a candidate so the normal static loader can diagnose it.
-func staticManifestName(source string, delims delimiters.Delimiters) (string, bool) {
+func ExplicitYAMLManifestName(source string, delims delimiters.Delimiters) (string, bool) {
+	defer perf.Track(nil, "config.ExplicitYAMLManifestName")()
+
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(source), &document); err != nil || len(document.Content) != 1 {
 		return "", false

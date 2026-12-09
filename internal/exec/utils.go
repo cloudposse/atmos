@@ -455,7 +455,7 @@ func FindStacksMap(atmosConfig *schema.AtmosConfiguration, ignoreMissingFiles bo
 	defer perf.Track(atmosConfig, "exec.FindStacksMap")()
 
 	// Skip cache when provenance tracking is enabled, as we need to capture merge context and positions during processing.
-	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil {
+	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil && len(atmosConfig.ScriptStacks) == 0 {
 		// Generate cache key.
 		cacheKey := getFindStacksMapCacheKey(atmosConfig, ignoreMissingFiles)
 
@@ -491,7 +491,7 @@ func FindStacksMap(atmosConfig *schema.AtmosConfiguration, ignoreMissingFiles bo
 	}
 
 	// Cache the result only when provenance tracking is disabled.
-	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil {
+	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil && len(atmosConfig.ScriptStacks) == 0 {
 		cacheKey := getFindStacksMapCacheKey(atmosConfig, ignoreMissingFiles)
 		findStacksMapCacheMu.Lock()
 		findStacksMapCache[cacheKey] = &findStacksMapCacheEntry{
@@ -635,7 +635,7 @@ func findComponentInStacks(
 		// Check if user's requested stack matches the canonical name.
 		stackMatches := candidateInfo.Stack == canonicalStackName
 
-		if stackMatches {
+		if stackMatches && !shadowedScriptComponent(atmosConfig, canonicalStackName, stackManifestName) {
 			candidateInfo.StackFile = stackName
 			// Set StackManifestName if the stack has an explicit name.
 			if stackManifestName != "" {

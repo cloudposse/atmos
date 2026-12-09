@@ -631,6 +631,10 @@ func processYAMLConfigFilesWithOptions(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	inputs, err = addScriptStackInputs(inputs, stacksBasePath, atmosConfig, loadOptions)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	if loadOptions != nil && loadOptions.selectedStack != "" {
 		inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
 			if input.document == nil || input.document.Name == "" {
@@ -789,6 +793,13 @@ func processYAMLConfigFilesWithOptions(
 			return nil, nil, nil, nil, result.err
 		}
 
+		if atmosConfig != nil && !inputs[result.index].computed {
+			name, _ := result.finalConfig["name"].(string)
+			if _, shadowed := atmosConfig.ScriptStacks[name]; shadowed {
+				continue
+			}
+		}
+
 		// Store merge context for this stack file if provenance tracking is enabled.
 		if atmosConfig != nil && atmosConfig.TrackProvenance && result.mergeContext != nil && result.mergeContext.IsProvenanceEnabled() {
 			SetMergeContextForStack(result.stackFileName, result.mergeContext)
@@ -806,6 +817,9 @@ func processYAMLConfigFilesWithOptions(
 		deferredContextsResult[result.stackFileName] = result.deferredContexts
 	}
 
+	if atmosConfig != nil && len(atmosConfig.ScriptStacks) != 0 {
+		listResult = slices.DeleteFunc(listResult, func(doc string) bool { return doc == "" })
+	}
 	return listResult, mapResult, rawStackConfigs, deferredContextsResult, nil
 }
 

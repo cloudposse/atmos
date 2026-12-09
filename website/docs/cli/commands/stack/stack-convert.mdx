@@ -1,0 +1,22 @@
+---
+title: atmos stack convert
+sidebar_label: convert
+sidebar_class_name: command
+id: stack-convert
+description: Convert a stack manifest between YAML and native Atmos HCL.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+Convert one source file between YAML and native Atmos HCL. The command writes to stdout by default. Use `--output` to write the complete manifest to a file.
+</Intro>
+
+```shell
+atmos stack convert stacks/deploy/prod.yaml --to hcl --output stacks/deploy/prod.atmos.hcl
+atmos stack convert stacks/deploy/prod.atmos.hcl --to yaml
+```
+
+Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
+
+The HCL input must end in `.atmos.hcl`. Comments and layout can change, and pure HCL expressions become their resulting values. Expand YAML aliases and merge keys before converting. A multi-stack HCL input produces a YAML document stream with one document per stack. A YAML stream with multiple documents requires a distinct stack name in each document to convert to HCL.
