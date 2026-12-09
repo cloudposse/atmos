@@ -1,0 +1,54 @@
+---
+title: Atmos Kubernetes operator
+slug: /kubernetes/operator
+sidebar_label: Kubernetes operator
+description: Install the Atmos operator, select the stack components it should run, and gate GitOps delivery on a reviewed revision.
+---
+
+The operator runs Atmos components from Git inside an existing Kubernetes cluster. A namespace can run a team's Terraform database, Helm releases, image builds, and other components with the service accounts the platform team assigns. Each run gets a separate Pod. [See how the controller schedules runners](/kubernetes#how-component-runs-scale)
+
+## Install and upgrade
+
+Choose an existing namespace and a kubeconfig context. Set `ATMOS_IMAGE` to an operator image available to the cluster that matches your Atmos CLI version. Preview and install the controller using that image.
+
+```shell
+atmos operator install -n platform --context management --image "$ATMOS_IMAGE" --diff
+atmos operator install -n platform --context management --image "$ATMOS_IMAGE"
+```
+
+The diff exits with code `0` when the installation matches, `1` when it would change, and `2` when the comparison fails. A plain install reports the installed version when the operator is already present. To change versions, set `ATMOS_IMAGE` to the new image and run the install command with `--upgrade`.
+
+## Choose what the cluster runs
+
+Register the Git source with an `AtmosRepository`. Create an `AtmosComponent` in the same namespace for each component the cluster should manage. Its spec names the repository, Atmos stack, component, kind, and runner service account. The runner reads imports, overrides, and dependencies from that Git revision. Add an `AtmosStack` to report the components' combined readiness.
+
+Grant the runner the access its component needs. Terraform runners need a shared locking backend so successive Pods see the same state. Platform teams can also restrict a stack to a namespace before the controller creates a Pod. [Namespace policy example](/policies/admission#restrict-an-operator-run-to-a-namespace)
+
+## Supported component operations
+
+Use the component's key under `components` in the Atmos stack as its kind. The runner image needs the tools for that kind.
+
+| Component kind | Preview | Deploy | Teardown |
+| --- | --- | --- | --- |
+| `terraform` | Plan | Apply verified plan | Destroy |
+| `kubernetes` (manifests and Kustomize overlays) | Diff | Apply | Delete |
+| `helm` | Diff | Install or upgrade | Uninstall |
+| `helmfile` | Diff | Apply | Destroy |
+| `aws/cloudformation` | — | Deploy | Delete |
+| `packer` | — | Build image | — |
+| `ansible` | — | Run playbook | — |
+| `container`, `emulator` | — | Up | Down |
+
+Use `spec.approvePlan: auto` for kinds without a preview. Container and emulator runs need a reachable, persistent container runtime. For Kubernetes, Helm, and CloudFormation components, choose the direct deployment target.
+
+## Review a change on a pull request
+
+For Terraform, Kubernetes, Helm, and Helmfile components, set `spec.approvePlan: reviewed`. Run `atmos operator branch-plan` on the proposed Git revision using a planner service account. The branch planner records a receipt for the preview. Configure the PR workflow to show the plan to reviewers and protect the delivery branch so merging requires their approval.
+
+After merge, the runner computes the preview again. A different source tree or plan holds the apply until reviewers get a fresh preview. For Terraform, set `AtmosRepository.spec.planfileStore` to a named Atmos planfile store to retain the reviewed binary. The runner verifies both the downloaded plan and the fresh plan against the receipt before deploying. [Try a reviewed change with local Git and S3 storage](/examples/kubernetes-operator)
+
+## Check readiness and drift
+
+Use `atmos operator get -n platform` to inspect component status. Set `spec.driftDetectionInterval` on a Terraform component to schedule fresh plans under its approval policy. A dependent component waits for its producers to report that they applied the requested revision.
+
+With Argo CD, configure a health check for the current generation and delivery revision and put dependent workloads in a later sync wave. With Flux, configure an infrastructure Kustomization to check component readiness for the expected revision, then make the workload Kustomization depend on it. This keeps a previous commit's healthy status from releasing a workload while the new infrastructure change is pending.

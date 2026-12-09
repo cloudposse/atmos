@@ -29,13 +29,13 @@ That cost shows up again after launch. Suppose someone changes the database duri
 
 ## The Fix
 
-Kubernetes already runs a control loop for the application. Give it a Deployment and it keeps checking whether the requested replicas are available. The operator extends that model to the infrastructure described in Atmos. You register the Git repository and point to each stack component the cluster should manage. Atmos still resolves the catalog imports, environment overrides, and dependencies. A database can stay in your cloud provider while Kubernetes takes responsibility for running its Terraform component. [Operator guide](https://github.com/cloudposse/atmos/tree/main/operator)
+Kubernetes already runs a control loop for the application. Give it a Deployment and it keeps checking whether the requested replicas are available. The operator extends that model to the infrastructure described in Atmos. You register the Git repository and point to each stack component the cluster should manage. Atmos still resolves the catalog imports, environment overrides, and dependencies. A database can stay in your cloud provider while Kubernetes takes responsibility for running its Terraform component. [Operator guide](/kubernetes/operator)
 
 ### Launch a service from a standard stack
 
 Put a database, a Helm release, and their dependency in a starter stack. Include the operator resources for those components in your service template. The next team can open a pull request with its service name and environment settings. After the configured approvals, a Terraform runner provisions the database and the Helm runner waits for it before deploying the application. If you already offer a “create a service” form in a developer portal, it can open that same pull request. The portal can read readiness from the Kubernetes API to show the service owner which component is holding up launch. The platform team can add a new database option to the catalog without teaching the portal how to run Terraform.
 
-The same approach works for other things your platform supplies. An image team can publish a Packer component to build a machine image. An operations team can offer an Ansible playbook to configure hosts. Each uses its native operation and runs in its own Pod, so independent work can run concurrently. The operator also supports Helmfile, Kustomize overlays, and CloudFormation. [Supported operations by component kind](https://github.com/cloudposse/atmos/tree/main/operator#component-kinds)
+The same approach works for other things your platform supplies. An image team can publish a Packer component to build a machine image. An operations team can offer an Ansible playbook to configure hosts. Each uses its native operation and runs in its own Pod, so independent work can run concurrently. The operator also supports Helmfile, Kustomize overlays, and CloudFormation. [Supported operations by component kind](/kubernetes/operator#supported-component-operations)
 
 ### Let teams operate private environments with scoped access
 
@@ -43,7 +43,7 @@ For a production cluster in a private network, the cluster pulls the source and 
 
 ### Make the cluster answer what is running now
 
-Configure periodic Terraform plans to detect drift after deployment. For reviewed changes, the operator compares the plan after merge with the one reviewed on the pull request. If the database changed during the incident and the plan now differs, the apply waits for a fresh review. The component reports its status for the requested revision. Argo CD or Flux can use that status to hold a dependent release, and the on-call engineer has a specific component to investigate. [Review and reconciliation](https://github.com/cloudposse/atmos/tree/main/operator#review-on-the-pull-request)
+Configure periodic Terraform plans to detect drift after deployment. For reviewed changes, the operator compares the plan after merge with the one reviewed on the pull request. If the database changed during the incident and the plan now differs, the apply waits for a fresh review. The component reports its status for the requested revision. Argo CD or Flux can use that status to hold a dependent release, and the on-call engineer has a specific component to investigate. [Review and reconciliation](/kubernetes/operator#review-a-change-on-a-pull-request)
 
 ## How to Use It
 
