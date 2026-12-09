@@ -7,7 +7,7 @@ import (
 
 // ExecuteDescribeComponent describes component config and returns the final map of component configuration in the stack.
 //
-// PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions are returned as plain "!tag argument" strings.
+// PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions are returned as yamlsource.Unevaluated values.
 func ExecuteDescribeComponent(
 	component string,
 	stack string,

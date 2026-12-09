@@ -15,7 +15,7 @@ import (
 )
 
 // Regression tests for #3833: the public Spacelift APIs returned the internal YAML function
-// source transport for unevaluated functions.
+// source transport for unevaluated functions. They now return yamlsource.Unevaluated values.
 
 // spaceliftManifest is sourcetest.StackManifest with Spacelift enabled for the component.
 var spaceliftManifest = strings.Replace(sourcetest.StackManifest, "    app:\n", "    app:\n      settings:\n        spacelift:\n          workspace_enabled: true\n", 1)
@@ -42,7 +42,7 @@ func onlyStackVars(t *testing.T, stacks map[string]any) map[string]any {
 	return nil
 }
 
-func TestCreateSpaceliftStacksReturnsPlainFunctionStrings(t *testing.T) {
+func TestCreateSpaceliftStacksReturnsUnevaluatedFunctions(t *testing.T) {
 	for name, filePaths := range map[string]func(sourcetest.Project) []string{
 		"explicit file paths":  func(p sourcetest.Project) []string { return []string{p.StackFile} },
 		"discovered manifests": func(sourcetest.Project) []string { return nil },
@@ -61,7 +61,7 @@ func TestCreateSpaceliftStacksReturnsPlainFunctionStrings(t *testing.T) {
 	}
 }
 
-func TestTransformStackConfigToSpaceliftStacksReturnsPlainFunctionStrings(t *testing.T) {
+func TestTransformStackConfigToSpaceliftStacksReturnsUnevaluatedFunctions(t *testing.T) {
 	project := writeSpaceliftProject(t)
 	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{AtmosCliConfigPath: project.Dir, AtmosBasePath: project.Dir}, true)
 	require.NoError(t, err)
@@ -84,6 +84,6 @@ func TestTransformStackConfigToSpaceliftStacksReturnsPlainFunctionStrings(t *tes
 	require.NoError(t, err)
 
 	vars := onlyStackVars(t, result)
-	assert.Equal(t, "!env AWS_REGION", vars["region"])
+	assert.Equal(t, yamlsource.Unevaluated{Tag: "!env", Arg: "AWS_REGION"}, vars["region"])
 	sourcetest.RequireNoTransport(t, result, project)
 }

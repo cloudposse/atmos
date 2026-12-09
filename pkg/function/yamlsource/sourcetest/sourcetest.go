@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -33,12 +34,14 @@ components:
         quoted: "!env QUOTED"
 `
 
-// Expected maps each var with an unevaluated function to the plain string a public API must
-// return for it. !repo-root is omitted: depending on the phase it can resolve while loading.
-var Expected = map[string]string{
-	"vpc_id": "!terraform.output vpc vpc_id",
-	"region": "!env AWS_REGION",
-	"name":   "!template app-name",
+// Expected maps each var to the value a public API must return for it when YAML functions
+// are not evaluated: a yamlsource.Unevaluated value for each function, and the authored string
+// for "quoted", which only looks like a function. !repo-root is omitted: depending on the
+// phase it can resolve while loading.
+var Expected = map[string]any{
+	"vpc_id": yamlsource.Unevaluated{Tag: "!terraform.output", Arg: "vpc vpc_id"},
+	"region": yamlsource.Unevaluated{Tag: "!env", Arg: "AWS_REGION"},
+	"name":   yamlsource.Unevaluated{Tag: "!template", Arg: "app-name"},
 	"quoted": "!env QUOTED",
 }
 

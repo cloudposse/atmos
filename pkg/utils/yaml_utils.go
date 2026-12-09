@@ -948,9 +948,9 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 //
 // PUBLIC API - DO NOT REMOVE. Programs that embed Atmos (for example
 // terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
-// function tag that is not resolved while decoding is returned as the plain string
-// "!tag argument", never as the pipeline's internal source transport, which holds a
-// per-process id and the manifest path. Atmos code that re-parses rendered
+// function tag that is not resolved while decoding is returned as a yamlsource.Unevaluated
+// value (see yamlsource.Public), never as the pipeline's internal source transport, which
+// holds a per-process id and the manifest path. Atmos code that re-parses rendered
 // configuration uses UnmarshalYAMLWithSources to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
 	defer perf.Track(nil, "utils.UnmarshalYAML")()
@@ -959,10 +959,10 @@ func UnmarshalYAML[T any](input string) (T, error) {
 	if err != nil {
 		return value, err
 	}
-	if plain, ok := yamlsource.Plain(value).(T); ok {
-		return plain, nil
-	}
-	return value, nil
+	// Convert through a pointer, so the target type decides the form: an unevaluated
+	// function held as any becomes yamlsource.Unevaluated, one held as a string stays text.
+	// Public returns a pointer of the same type.
+	return *yamlsource.Public(&value).(*T), nil
 }
 
 // UnmarshalYAMLWithSources unmarshals YAML into a Go type, keeping each explicit YAML

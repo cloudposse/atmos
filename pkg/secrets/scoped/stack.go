@@ -25,7 +25,7 @@ func StackProviderSections(config *schema.AtmosConfiguration, filter string, ski
 	var sections []map[string]any
 	for _, path := range config.StackConfigFilesAbsolutePaths {
 		// The internal processor keeps YAML function sources for evaluation; the public
-		// stack.ProcessYAMLConfigFile returns them as plain strings.
+		// stack.ProcessYAMLConfigFile returns them as yamlsource.Unevaluated values.
 		result, err := e.ProcessYAMLConfigFile(config, config.StacksBaseAbsolutePath, path,
 			map[string]map[string]any{}, nil, false, false, config.Templates.Settings.IgnoreMissingTemplateValues,
 			false, nil, nil, nil, nil, "")

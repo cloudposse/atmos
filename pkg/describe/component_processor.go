@@ -7,12 +7,14 @@ import (
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // processOptions holds the resolved processing options for component resolution.
 type processOptions struct {
 	processTemplates     bool
 	processYamlFunctions bool
+	skipYamlFunctions    []string
 }
 
 // ProcessOption is a functional option for ProcessComponentInStack and ProcessComponentFromContext.
@@ -39,6 +41,29 @@ func WithProcessYamlFunctions(enabled bool) ProcessOption {
 	return func(o *processOptions) {
 		o.processYamlFunctions = enabled
 	}
+}
+
+// WithSkipYamlFunctions leaves the named YAML functions (for example "!terraform.output")
+// unevaluated while the others are evaluated. Skipped functions are returned as
+// yamlsource.Unevaluated values. It has no effect when YAML functions are disabled with
+// WithProcessYamlFunctions(false), which leaves every function unevaluated. Options
+// accumulate: each call adds to the functions to skip.
+//
+//nolint:lintroller // Trivial closure constructor - no perf tracking needed.
+func WithSkipYamlFunctions(functions ...string) ProcessOption {
+	return func(o *processOptions) {
+		o.skipYamlFunctions = append(o.skipYamlFunctions, functions...)
+	}
+}
+
+// ChildProcessYamlFunctions returns the YAML functions whose evaluation starts a child
+// process: !terraform.output runs terraform, and !exec runs a shell command. Programs
+// that cannot start child processes safely, such as a Terraform provider plugin, pass
+// them to WithSkipYamlFunctions. Each call returns a new slice.
+//
+//nolint:lintroller // Trivial constructor - no perf tracking needed.
+func ChildProcessYamlFunctions() []string {
+	return []string{u.AtmosYamlFuncTerraformOutput, u.AtmosYamlFuncExec}
 }
 
 // defaultProcessOptions returns the default processing options (both enabled).
@@ -72,17 +97,18 @@ type ComponentFromContextParams struct {
 // ProcessComponentInStack accepts a component and a stack name and returns the component configuration in the stack.
 //
 // PUBLIC API - DO NOT REMOVE. This function is the public API used by terraform-provider-utils
-// (data "utils_component_config"). Unevaluated YAML functions are returned as plain
-// "!tag argument" strings, never as Atmos's internal source transport.
+// (data "utils_component_config"). Unevaluated YAML functions are returned as
+// yamlsource.Unevaluated values, never as Atmos's internal source transport.
 // It was originally in pkg/component/component_processor.go but was moved here because
 // internal/exec imports pkg/component (for the registry/provider types), creating an import
 // cycle if pkg/component imports internal/exec.
 //
 // Functional options can be passed to control whether Go templates and YAML functions
-// (e.g. !terraform.output, !terraform.state) are resolved during processing.
-// When called from the terraform-provider-utils, both should be disabled to avoid spawning
-// child terraform processes inside the provider plugin. When omitted, both default to true
-// for backward compatibility.
+// (e.g. !terraform.output, !terraform.state) are resolved during processing, and which YAML
+// functions to leave unevaluated. When called from the terraform-provider-utils, the functions
+// that start child processes should be skipped (WithSkipYamlFunctions with
+// ChildProcessYamlFunctions) to avoid spawning child terraform processes inside the provider
+// plugin. When omitted, templates and YAML functions default to true for backward compatibility.
 func ProcessComponentInStack(
 	component string,
 	stack string,
@@ -166,7 +192,7 @@ func ProcessComponentFromContext(params *ComponentFromContextParams, opts ...Pro
 
 // processComponentInStackWithConfig is the shared implementation used by both public functions.
 // It accepts an already-initialized AtmosConfiguration to avoid redundant config parsing.
-// Unevaluated YAML functions are returned as plain "!tag argument" strings: see publicResult.
+// Unevaluated YAML functions are returned as yamlsource.Unevaluated values: see publicResult.
 func processComponentInStackWithConfig(
 	atmosConfig *schema.AtmosConfiguration,
 	component string,
@@ -179,17 +205,19 @@ func processComponentInStackWithConfig(
 		Stack:                stack,
 		ProcessTemplates:     opts.processTemplates,
 		ProcessYamlFunctions: opts.processYamlFunctions,
+		Skip:                 opts.skipYamlFunctions,
 	}))
 }
 
 // publicResult prepares a result for callers outside Atmos. The configuration pipeline
 // carries each explicit YAML function tag (for example !terraform.output) as an internal
 // source transport that holds a per-process id and the manifest's absolute path. A
-// function that was not evaluated, such as when YAML functions are disabled, is returned
-// as the plain string "!tag argument" instead, as before explicit tags.
+// function that was not evaluated, such as when YAML functions are disabled or skipped, is
+// returned as a yamlsource.Unevaluated value instead, so callers can tell it apart from an
+// authored string that only looks like a function.
 func publicResult(result map[string]any, err error) (map[string]any, error) {
 	if err != nil {
 		return result, err
 	}
-	return yamlsource.PlainMap(result), nil
+	return yamlsource.PublicMap(result), nil
 }

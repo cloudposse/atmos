@@ -1,6 +1,6 @@
 # Fix: Public Go API returns internal `!atmos-yaml-source:` markers for YAML function tags
 
-**Date:** 2026-12-06
+**Date:** 2026-12-06 (contract revised 2026-12-09)
 
 ## Summary
 
@@ -15,11 +15,14 @@ The CLI converts the transport back before printing, but the public Go packages 
 import did not. Programs that embed Atmos, such as `cloudposse/terraform-provider-utils`, received the
 transport for every YAML function that was not evaluated. The output changed on every run (the id is
 random per process), leaked the absolute path of the stack manifest, and forced callers to depend on
-Atmos internals. `stack.ProcessYAMLConfigFiles` also returned YAML documents with custom tags
-(`!env "AWS_REGION"`), which Terraform's `yamldecode()` rejects.
+Atmos internals.
 
-Public APIs now return an unevaluated function as the plain string `"!tag argument"`, as in v1.227.0
+Public APIs now return an unevaluated function as a typed `yamlsource.Unevaluated{Tag, Arg}` value
 (issue #3833). The CLI and the internal pipeline are unchanged.
+
+A plain `"!tag argument"` string, as Atmos returned before explicit tags, is not used: since #3463 an
+authored quoted string such as `'!env X'` is a literal, so returning the same string for the literal and
+for the unevaluated function would make them impossible to tell apart.
 
 ## Context
 
@@ -43,98 +46,115 @@ Affected public entry points:
 
 ## Changes
 
-- `pkg/function/yamlsource/plain.go` (new):
-  - `Plain` returns a value with every transport replaced by its `"!tag argument"` expression. It walks
-    map keys and values, slices, arrays, pointers, interfaces and the exported fields of structs, keeps
-    container, named and defined pointer types, and never modifies its input. It first indexes every
-    pointer, map and slice reachable from the input and propagates "reaches a source" along the
-    references, so only containers on a path to a source are copied. Each pointer, map and slice is
-    converted once: a value shared by several paths stays shared in the result, a cycle in the input
-    becomes the same cycle in the copy, and trees of any depth are converted (there is no depth limit).
-    Slices are identified by address, type and length, so slices of different lengths that share a
-    backing array are copied separately and their copies no longer share storage. Exported fields
-    promoted through an unexported embedded struct are converted too; an unexported embedded pointer is
-    left as is. `PlainMap` is the `map[string]any` form.
-  - Public output uses a formatter that also converts sources nested in another source's argument (for
-    example an `!env` value interpolated into an unevaluated `!template`). `Expression` keeps nested
-    sources for explicit evaluators and is unchanged.
+- `pkg/function/yamlsource/unevaluated.go` (new): the exported `Unevaluated` type, with `Tag`, `Arg`
+  and `Sequence` (the argument was written as a YAML sequence, such as `!terraform.state [vpc, vpc_id]`).
+  - `MarshalYAML` returns the tagged node, built by the same code as `RestoreTags`, so a public result
+    marshals to exactly the YAML the CLI prints (`!env "AWS_REGION"`, `!ci.labels [a, b]`).
+  - `MarshalJSON` returns the string `"!tag argument"`: JSON has no tags. `String` returns the same text.
+  - `FindUnevaluated` lists the `Unevaluated` values in a public result with their paths (such as
+    `assume_role.role_arn` or `subnets[1]`), in path order, for callers that must reject configuration
+    that is not fully evaluated, such as a Terraform backend.
+- `pkg/function/yamlsource/public.go` (new):
+  - `Public` returns a value without the transport. A source held where any value can be stored (a map
+    value or slice element of type `any`, or the root) becomes an `Unevaluated` value. A source that
+    cannot be replaced by a typed value becomes the readable text `"!tag argument"`: a typed `string`
+    (such as a field of a provenance record, or a `map[string]string` value), a map key, or a source a
+    template interpolated into larger text. `PublicMap` is the `map[string]any` form.
+  - It walks map keys and values, slices, arrays, pointers, interfaces and the exported fields of
+    structs, keeps container, named and defined pointer types, and never modifies its input. It first
+    indexes every pointer, map and slice reachable from the input and propagates "reaches a source"
+    along the references, so only containers on a path to a source are copied. Each pointer, map and
+    slice is converted once: a value shared by several paths stays shared in the result, a cycle in the
+    input becomes the same cycle in the copy, and trees of any depth are converted. Slices are identified
+    by address, type and length, so slices of different lengths that share a backing array are copied
+    separately. Exported fields promoted through an unexported embedded struct are converted too; an
+    unexported embedded pointer is left as is.
+  - Sources nested in another source's argument (for example an `!env` value interpolated into an
+    unevaluated `!template`) become readable text in the argument. `Expression` keeps nested sources for
+    explicit evaluators and is unchanged.
   - A converted map key never replaces another entry: an authored key that already reads
     `"!tag argument"` keeps its value, and among converted keys that collide the one whose original
-    spelling (formatted with `fmt.Sprint`) sorts first wins. This is deterministic whenever the
-    formatted spellings differ, which they always do for string keys; keys that format identically keep
-    map iteration order.
-  - `PlainTags` is the YAML-node counterpart of `RestoreTags`: it turns each node tagged with an explicit
-    function (a scalar or a flow sequence) into a plain string scalar, rewrites transports embedded in
-    other scalars (for example a template that interpolated a function value into text) and inside tagged
-    arguments (the elements of a sequence argument are converted before it is serialized), keeps core tags
-    such as `!!str`, and reports whether anything changed. In a mapping it applies the same key-collision
-    rule as `Plain`, so a converted key never duplicates another key and the document stays valid.
+    spelling (formatted with `fmt.Sprint`) sorts first wins.
+- `pkg/function/yamlsource/public_tags.go` (new): `PublicTags` is the YAML-node counterpart of `Public`.
+  It keeps explicit function tags and removes only the transport: a scalar that is exactly one source
+  becomes its tagged node, and a source inside other text (including the argument of a tagged node)
+  becomes readable text. In a mapping, a key that becomes text follows `Public`'s collision rule, and
+  tagged keys with the same tag and argument (kept apart by their positions while merging) keep the first
+  in document order, so the document stays valid YAML.
 - `pkg/describe`: the four public functions return their result through `publicResult`, which applies
-  `PlainMap` and returns error results unchanged.
-- `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PlainMap` on its
+  `PublicMap` and returns error results unchanged. New options for `ProcessComponentInStack` and
+  `ProcessComponentFromContext`: `WithSkipYamlFunctions(functions...)` leaves the named functions
+  unevaluated while the others are evaluated (it fills the existing internal `Skip` list), and
+  `ChildProcessYamlFunctions()` returns the functions whose evaluation starts a child process
+  (`!terraform.output` runs terraform, `!exec` runs a shell command). A Terraform provider plugin passes
+  them to `WithSkipYamlFunctions` instead of disabling every YAML function.
+- `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PublicMap` on its
   single success return. `CreateSpaceliftStacks` now processes manifests with the internal
   `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
   converted result of `TransformStackConfigToSpaceliftStacks`.
-- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PlainMap`. The document at index `i` is
-  the YAML of the stack config of `filePaths[i]`, stored under the name the new
-  `exec.StackFileName` derives (extracted from `exec.ProcessYAMLConfigFiles`, which now uses it too).
-  A document that needs a change is paired with its own stack config by that name, never by content,
-  and rendered again from the converted config (new `pkg/stack/public_yaml.go`). A document rendered
-  this way agrees exactly with its map entry, including which entry is kept when converted keys collide:
-  `Plain` chooses it while the source metadata is still available, and the YAML encoder's key order
-  (which compares digit runs as numbers) no longer matters. A document is rendered from its config only
-  when that config's YAML is the document itself. When two files share a name (`a.yaml` and `a.yml`
-  with different content), the map holds only one of them, so the other file's document cannot match
-  that entry; it is converted with `PlainTags` instead, which still removes every transport. Documents that
-  need no change are returned byte for byte, and parse or encode failures are wrapped with the new static
-  error `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
-- `pkg/utils/yaml_utils.go`: `UnmarshalYAML` returns plain strings. The previous behavior is kept as
-  `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`, `pkg/config`,
-  `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/utils/yq_utils.go`,
-  `pkg/yaml`) and two internal round-trip tests now use.
+- `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PublicMap`. Its YAML documents keep the
+  tagged nodes the CLI prints. A document that still needs a change (a source inside text, or repeated
+  tagged keys) is paired with its own stack config by the name the new `exec.StackFileName` derives
+  (extracted from `exec.ProcessYAMLConfigFiles`, which now uses it too), never by content, and rendered
+  again from the converted config (`pkg/stack/public_yaml.go`), so it agrees with its map entry. A
+  document is rendered from its config only when that config's YAML is the document itself. When two
+  files share a name (`a.yaml` and `a.yml` with different content), the other file's document is
+  converted with `PublicTags` instead, which still removes every transport. Documents that need no change
+  are returned byte for byte, and parse or encode failures are wrapped with the new static error
+  `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
+- `pkg/utils/yaml_utils.go`: `UnmarshalYAML` converts its result with `Public`, through a pointer to the
+  target, so the target type decides the form (`any` holds `Unevaluated`, `string` holds text). The
+  previous behavior is kept as `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`,
+  `pkg/config`, `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`,
+  `pkg/utils/yq_utils.go`, `pkg/yaml`) and the internal round-trip tests now use.
+- `pkg/merge`: the deep copy keeps an `Unevaluated` value as an immutable leaf. Without it, merging
+  public results (as `utils_deep_merge_yaml` does) turned the value into a map of its fields.
 - `pkg/secrets/scoped/stack.go` called the public `stack.ProcessYAMLConfigFile`; it now calls the internal
   `exec.ProcessYAMLConfigFile`, so it keeps the transport it needs.
 - The public functions are marked `PUBLIC API - DO NOT REMOVE`, as in #2996.
 - New test helper package `pkg/function/yamlsource/sourcetest`: a minimal project whose manifest uses
   `!terraform.output`, `!env`, `!template`, the argument-less `!repo-root` and an authored quoted
-  string, plus assertions that no transport or encoded metadata remains.
+  string, the values a public API must return for them, and assertions that no transport or encoded
+  metadata remains.
 
 ## Validation
 
-- New regression tests run every public entry point listed above on that project and assert the plain
-  strings (`!terraform.output vpc vpc_id`, `!env AWS_REGION`, `!template app-name`, the unchanged
-  authored `!env QUOTED`) and the absence of `atmos-yaml-source` and encoded source metadata:
-  `pkg/describe/public_api_sources_test.go`, `pkg/spacelift/public_api_sources_test.go` (explicit and
-  discovered manifests), `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that
-  decode without custom tags, and error results), and `pkg/utils/yaml_unmarshal_public_test.go` (map,
-  typed map, struct and `any` targets, plus `UnmarshalYAMLWithSources` keeping the transport).
-- A temporary test confirmed that the internal `exec.ExecuteDescribeComponent`, which the public wrapper
-  returned unchanged before this fix, still contains the transport for the same project.
-- `pkg/function/yamlsource/plain_test.go` covers nested and typed containers, structs with unexported
+- Regression tests run every public entry point listed above on that project and assert an
+  `Unevaluated` value for each function, the authored `'!env QUOTED'` as a `string`, and the absence of
+  `atmos-yaml-source` and encoded source metadata: `pkg/describe/public_api_sources_test.go`,
+  `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests),
+  `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that keep their tags and
+  decode back with `UnmarshalYAML` into the same values, and error results), and
+  `pkg/utils/yaml_unmarshal_public_test.go` (map, typed map and struct targets, a YAML round trip, plus
+  `UnmarshalYAMLWithSources` keeping the transport).
+- `TestProcessComponentInStackSkipsOnlyTheNamedFunctions` evaluates `!env` and `!template` while
+  `!terraform.output` is skipped and returned as `Unevaluated`, without running terraform.
+- `pkg/function/yamlsource/unevaluated_test.go` covers YAML and JSON marshaling (scalar, empty and
+  sequence arguments) and `FindUnevaluated`. `TestPublicMarshalsLikeRestoreTags` checks that the YAML of
+  a public result equals the CLI's `RestoreTags` output for the same transported values.
+- `pkg/function/yamlsource/public_test.go` covers nested and typed containers, structs with unexported
   fields, pointers, defined pointer types, named string types, arrays, map keys and key collisions,
   unchanged inputs and unchanged neighbors returned without a copy, input isolation, authored strings
   and foreign markers left alone, pointer and map cycles (including a source reachable only through a
   cycle, from either start), branching pointer graphs, shared pointers and slices, a 1000-level tree,
   fields promoted through an unexported embedded struct, sources nested in a `!template` argument, and
-  `PlainTags` on scalars, sequences, argument-less tags, core tags, embedded transports, transports
-  inside tagged scalar and sequence arguments, and colliding mapping keys (checked against `PlainMap`),
-  including a `RestoreTags` round trip. `TestPlainYAMLDocumentsDropCollidingConvertedKeys` checks that a
-  stack document with a tagged key and the same authored key still decodes, and
-  `TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions` checks over 90 pairs of colliding transported
+  `PublicTags` on tagged scalars and sequences, core tags, embedded transports, transports inside tagged
+  arguments, colliding converted keys (checked against `PublicMap`) and repeated tagged keys.
+- `TestPublicStackDocumentsAgreeWithMapsOnKeyCollisions` checks over 90 pairs of colliding transported
   keys that the document keeps the same entry as the map.
-  `TestPlainStackDocumentsPairEachDocumentWithItsOwnStack` uses two stacks whose YAML is identical once
-  tags are restored but whose maps keep different entries, `TestPlainStackDocumentsIgnoreAStackWhoseYAMLDiffers`
+  `TestPublicStackDocumentsPairEachDocumentWithItsOwnStack` uses two stacks whose YAML is identical once
+  tags are restored but whose maps keep different entries, `TestPublicStackDocumentsIgnoreAStackWhoseYAMLDiffers`
   covers two files sharing a name, `TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName` runs two
   stack files end to end, and `TestStackFileName` covers the extracted name helper.
 - `TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates` passes a `!env` value through
   an import `context` into a template in the imported file, which puts the transport inside ordinary
   text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.
-- Patch coverage of the changed non-test lines: 97.1%. The uncovered lines are YAML encoder errors and a
-  parse error on YAML Atmos just produced.
-- `go test` passes for `pkg/function/yamlsource`, `pkg/utils`, `pkg/describe`, `pkg/spacelift`,
-  `pkg/stack/...`, `pkg/secrets/...`, `pkg/config/...`, `pkg/yaml/...`, `pkg/merge`,
-  `pkg/component/helm`, `pkg/terraform/backend`, `internal/exec/...` and `cmd/...`.
+- `TestMergeKeepsUnevaluatedFunctions` checks that an `Unevaluated` value merges exactly like a string
+  in the same position, for every list merge option.
 
 ## Follow-ups
 
-None.
+`cloudposse/terraform-provider-utils` adopts the new contract after this ships: it skips only
+`ChildProcessYamlFunctions()` (so `!env`, `!terraform.state`, `!store` and the others are evaluated in
+the provider) and fails with an error naming the function when `backend`, `remote_state_backend` or
+`workspace` holds an `Unevaluated` value (`FindUnevaluated`).

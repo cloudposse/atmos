@@ -4,20 +4,22 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
-
-	"gopkg.in/yaml.v3"
 )
 
-// Plain returns value with every transported source replaced by its readable
-// "!tag argument" expression, the form Atmos returned before explicit YAML tags.
-// It walks maps (keys and values), slices, arrays, pointers, interfaces, and the
-// exported fields of structs, so typed sections such as provenance records are
-// converted as well.
+// Public returns value without the internal source transport, for results that leave
+// Atmos through a public Go API. An explicit YAML function that was not evaluated, held
+// where any value can be stored (a map value or slice element of type any), becomes an
+// Unevaluated value, which marshals back to the tagged YAML node. Callers can therefore
+// tell an unevaluated function apart from an authored string such as '!env X', which
+// stays a string. A source that cannot be replaced by a typed value is shown as the
+// readable text "!tag argument" instead: a typed string field (such as in provenance
+// records), a map key, or a source a template interpolated into larger text.
 //
-// Public Go APIs call Plain before returning results: the transport encodes a
-// per-process random id and the absolute path of the manifest, so it must never
-// reach callers outside the configuration pipeline. Containers are copied only
-// when something inside them changes; the input is never modified.
+// Public walks maps (keys and values), slices, arrays, pointers, interfaces, and the
+// exported fields of structs. The transport encodes a per-process random id and the
+// absolute path of the manifest, so it must never reach callers outside the
+// configuration pipeline. Containers are copied only when something inside them
+// changes; the input is never modified.
 //
 // Each pointer, map, and slice is converted once, so a value shared by several
 // paths is converted once and stays shared in the result, and a cycle in the input
@@ -26,11 +28,12 @@ import (
 // backing array are copied separately, so their copies no longer share storage.
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
-func Plain(value any) any {
+func Public(value any) any {
 	if value == nil {
 		return nil
 	}
-	root := reflect.ValueOf(value)
+	// value is held by an interface, so a whole source at the root becomes Unevaluated too.
+	root := reflect.ValueOf(&value).Elem()
 	converted, changed := newConverter(root).value(root)
 	if !changed {
 		return value
@@ -38,10 +41,10 @@ func Plain(value any) any {
 	return converted.Interface()
 }
 
-// PlainMap is Plain for the map[string]any results most public APIs return.
+// PublicMap is Public for the map[string]any results most public APIs return.
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
-func PlainMap(value map[string]any) map[string]any {
+func PublicMap(value map[string]any) map[string]any {
 	if value == nil {
 		return nil
 	}
@@ -284,10 +287,34 @@ func plainString(rv reflect.Value) (reflect.Value, bool) {
 	return out, true
 }
 
+// interfaceValue converts the value held by an interface. A whole transported source
+// becomes an Unevaluated value when the interface type can hold one.
 func (c *converter) interfaceValue(rv reflect.Value) (reflect.Value, bool) {
 	if rv.IsNil() {
 		return rv, false
 	}
+	if unevaluated, ok := unevaluatedValue(rv); ok {
+		return unevaluated, true
+	}
+	return c.wrap(rv)
+}
+
+// key converts a map key. A key is never replaced by an Unevaluated value: the key of a
+// map with string keys cannot hold one, and keys of other maps are converted the same way
+// so that both maps of an equivalent configuration have the same keys.
+func (c *converter) key(rv reflect.Value) (reflect.Value, bool) {
+	if rv.Kind() != reflect.Interface {
+		return c.value(rv)
+	}
+	if rv.IsNil() {
+		return rv, false
+	}
+	return c.wrap(rv)
+}
+
+// wrap converts the value held by the non-nil interface rv and stores the result in a new
+// interface value of the same type.
+func (c *converter) wrap(rv reflect.Value) (reflect.Value, bool) {
 	inner, changed := c.value(rv.Elem())
 	if !changed {
 		return rv, false
@@ -373,7 +400,7 @@ func (c *converter) mapValue(rv reflect.Value) (reflect.Value, bool) {
 	entries := make([]mapEntry, 0, rv.Len())
 	changed := false
 	for iter := rv.MapRange(); iter.Next(); {
-		key, keyChanged := c.value(iter.Key())
+		key, keyChanged := c.key(iter.Key())
 		value, valueChanged := c.value(iter.Value())
 		changed = changed || keyChanged || valueChanged
 		entries = append(entries, mapEntry{key: key, value: value, keyChanged: keyChanged, order: fmt.Sprint(iter.Key().Interface())})
@@ -461,122 +488,4 @@ func (c *converter) convertFields(src, dst reflect.Value) bool {
 		}
 	}
 	return changed
-}
-
-// PlainTags is the YAML-node counterpart of Plain. It replaces each node that
-// RestoreTags tagged with an explicit YAML function by a plain string scalar
-// holding "!tag argument", and rewrites transported sources embedded in other
-// scalars (for example a template that interpolated a function value into text),
-// so the document decodes without custom tag support (for example with Terraform's
-// yamldecode). Core tags such as !!str are kept. It reports whether anything changed.
-//
-//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
-func PlainTags(node *yaml.Node) bool {
-	if node == nil {
-		return false
-	}
-	if isFunctionTag(node.Tag) {
-		plainTaggedNode(node)
-		return true
-	}
-	switch node.Kind {
-	case yaml.ScalarNode:
-		text := readable(node.Value)
-		if text == node.Value {
-			return false
-		}
-		node.Value, node.Tag, node.Style = text, "!!str", 0
-		return true
-	case yaml.MappingNode:
-		return plainMapping(node)
-	default:
-		changed := false
-		for _, child := range node.Content {
-			changed = PlainTags(child) || changed
-		}
-		return changed
-	}
-}
-
-// plainMapping converts a mapping's keys and values. A converted key never duplicates
-// another key, which would make the document invalid: it follows Plain's map rule, so an
-// authored key that already reads "!tag argument" keeps its entry, and among converted keys
-// that collide the first in document order wins (the encoder writes map keys sorted by their
-// original spelling, as Plain orders them).
-func plainMapping(node *yaml.Node) bool {
-	pairs := make([]mappingPair, 0, len(node.Content)/2)
-	changed := false
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, value := node.Content[i], node.Content[i+1]
-		keyChanged := PlainTags(key)
-		valueChanged := PlainTags(value)
-		changed = changed || keyChanged || valueChanged
-		pairs = append(pairs, mappingPair{key: key, value: value, converted: keyChanged})
-	}
-	if changed {
-		node.Content = dropCollidingKeys(pairs)
-	}
-	return changed
-}
-
-// mappingPair is one key and value of a mapping; converted marks a key that held a source.
-type mappingPair struct {
-	key, value *yaml.Node
-	converted  bool
-}
-
-// dropCollidingKeys returns the mapping content without converted keys that duplicate an
-// authored key or an earlier converted key.
-func dropCollidingKeys(pairs []mappingPair) []*yaml.Node {
-	authored := map[string]bool{}
-	for _, p := range pairs {
-		if !p.converted && p.key.Kind == yaml.ScalarNode {
-			authored[p.key.Value] = true
-		}
-	}
-	taken := map[string]bool{}
-	content := make([]*yaml.Node, 0, 2*len(pairs))
-	for _, p := range pairs {
-		if p.converted && p.key.Kind == yaml.ScalarNode {
-			if authored[p.key.Value] || taken[p.key.Value] {
-				continue
-			}
-			taken[p.key.Value] = true
-		}
-		content = append(content, p.key, p.value)
-	}
-	return content
-}
-
-// isFunctionTag reports whether tag is a local tag such as !env, not a core tag such as !!str.
-func isFunctionTag(tag string) bool {
-	return len(tag) > 1 && tag[0] == '!' && tag[1] != '!'
-}
-
-// plainTaggedNode turns a tagged scalar or flow sequence into the string "!tag argument".
-// Sources inside the argument are made readable too: a scalar argument is formatted like
-// any other text, and the elements of a collection argument are converted before it is
-// serialized, so the flow representation (such as [a, b]) stays valid YAML.
-func plainTaggedNode(node *yaml.Node) {
-	argument := readable(node.Value)
-	if node.Kind != yaml.ScalarNode {
-		untagged := *node
-		untagged.Tag = ""
-		untagged.Style = yaml.FlowStyle
-		for _, child := range untagged.Content {
-			PlainTags(child)
-		}
-		if encoded, err := yaml.Marshal(&untagged); err == nil {
-			argument = trimTrailingNewline(string(encoded))
-		}
-	}
-	node.Value = (Source{Tag: node.Tag, Argument: argument}).Expression()
-	node.Kind, node.Tag, node.Style, node.Content = yaml.ScalarNode, "!!str", 0, nil
-}
-
-func trimTrailingNewline(text string) string {
-	for len(text) > 0 && (text[len(text)-1] == '\n' || text[len(text)-1] == '\r') {
-		text = text[:len(text)-1]
-	}
-	return text
 }

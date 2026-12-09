@@ -11,40 +11,41 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
-// plainStackDocuments returns the public form of the stack config YAML documents.
+// publicStackDocuments returns the public form of the stack config YAML documents.
 // The document at index i is the YAML of the stack config stored under names[i] in stacks, so a document
-// that needs a change is rendered again from that config's public form in plainStacks. A document
+// that needs a change is rendered again from that config's public form in publicStacks. A document
 // rendered this way agrees exactly with its map entry, including which entry is kept when converted
-// keys collide (Plain chooses it while the source metadata is still available). Each document is
+// keys collide (Public chooses it while the source metadata is still available). Each document is
 // paired with its own stack by name, never by content, and only when the stack's YAML is the
 // document itself. Two files can share a name (a.yaml and a.yml); the map then holds only one of
-// them, and the other file's document falls back to plainYAMLDocument, which still removes every
+// them, and the other file's document falls back to publicYAMLDocument, which still removes every
 // transport but cannot agree with a map entry that belongs to the other file.
-func plainStackDocuments(documents, names []string, stacks, plainStacks map[string]any) ([]string, error) {
+func publicStackDocuments(documents, names []string, stacks, publicStacks map[string]any) ([]string, error) {
 	if documents == nil {
 		return nil, nil
 	}
 	result := make([]string, len(documents))
 	for i, document := range documents {
-		plain, err := plainYAMLDocument(document)
+		public, err := publicYAMLDocument(document)
 		if err != nil {
 			return nil, err
 		}
-		if plain != document && i < len(names) {
-			if rendered, ok, err := renderPlainStack(document, names[i], stacks, plainStacks); err != nil {
+		if public != document && i < len(names) {
+			if rendered, ok, err := renderPublicStack(document, names[i], stacks, publicStacks); err != nil {
 				return nil, err
 			} else if ok {
-				plain = rendered
+				public = rendered
 			}
 		}
-		result[i] = plain
+		result[i] = public
 	}
 	return result, nil
 }
 
-// renderPlainStack renders the public YAML of the stack config stored under name when that
-// config's YAML, as the stack processor writes it, is document.
-func renderPlainStack(document, name string, stacks, plainStacks map[string]any) (string, bool, error) {
+// renderPublicStack renders the public YAML of the stack config stored under name when that
+// config's YAML, as the stack processor writes it, is document. Unevaluated values render as
+// the same tagged nodes the stack processor writes.
+func renderPublicStack(document, name string, stacks, publicStacks map[string]any) (string, bool, error) {
 	config, ok := stacks[name]
 	if !ok {
 		return "", false, nil
@@ -56,23 +57,23 @@ func renderPlainStack(document, name string, stacks, plainStacks map[string]any)
 	if original != document {
 		return "", false, nil
 	}
-	plain, err := u.ConvertToYAML(plainStacks[name])
+	public, err := u.ConvertToYAML(publicStacks[name])
 	if err != nil {
 		return "", false, conversionError(err)
 	}
-	return plain, true, nil
+	return public, true, nil
 }
 
-// plainYAMLDocument rewrites one stack config YAML document so that explicit YAML function
-// tags (for example `!env "AWS_REGION"`) become plain string scalars ('!env AWS_REGION'), and
-// transported sources embedded in other text become readable. A document that needs no change
-// is returned unchanged.
-func plainYAMLDocument(document string) (string, error) {
+// publicYAMLDocument removes the source transport from one stack config YAML document.
+// Explicit YAML function tags (for example `!env "AWS_REGION"`) are kept; transported sources
+// embedded in other text become readable (see yamlsource.PublicTags). A document that needs no
+// change is returned unchanged.
+func publicYAMLDocument(document string) (string, error) {
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(document), &node); err != nil {
 		return "", conversionError(err)
 	}
-	if !yamlsource.PlainTags(&node) {
+	if !yamlsource.PublicTags(&node) {
 		return document, nil
 	}
 	var buf bytes.Buffer
@@ -87,14 +88,14 @@ func plainYAMLDocument(document string) (string, error) {
 	return buf.String(), nil
 }
 
-// plainStackConfigs applies yamlsource.PlainMap to every raw stack config.
-func plainStackConfigs(configs map[string]map[string]any) map[string]map[string]any {
+// publicStackConfigs applies yamlsource.PublicMap to every raw stack config.
+func publicStackConfigs(configs map[string]map[string]any) map[string]map[string]any {
 	if configs == nil {
 		return nil
 	}
 	result := make(map[string]map[string]any, len(configs))
 	for name, config := range configs {
-		result[name] = yamlsource.PlainMap(config)
+		result[name] = yamlsource.PublicMap(config)
 	}
 	return result
 }

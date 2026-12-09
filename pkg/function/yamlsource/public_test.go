@@ -10,6 +10,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// fn is the Unevaluated value Public returns for an unevaluated function.
+func fn(tag, argument string) Unevaluated {
+	return Unevaluated{Tag: tag, Arg: argument}
+}
+
 func marker(tag, argument string) string {
 	return (Source{Tag: tag, Argument: argument, File: "/abs/path/stacks/dev.yaml", Line: 8, Column: 17}).Encode()
 }
@@ -33,7 +38,7 @@ type provenanceRecord struct {
 
 type label string
 
-func TestPlainConvertsNestedContainers(t *testing.T) {
+func TestPublicConvertsNestedContainers(t *testing.T) {
 	input := map[string]any{
 		"vars": map[string]any{
 			"vpc_id":   marker("!terraform.output", "vpc vpc_id"),
@@ -48,18 +53,19 @@ func TestPlainConvertsNestedContainers(t *testing.T) {
 		},
 	}
 
-	got := PlainMap(input)
+	got := PublicMap(input)
 
 	vars := got["vars"].(map[string]any)
-	assert.Equal(t, "!terraform.output vpc vpc_id", vars["vpc_id"])
-	assert.Equal(t, "!env AWS_REGION", vars["region"])
-	assert.Equal(t, "!repo-root", vars["root"], "a tag without an argument keeps only the tag")
+	assert.Equal(t, fn("!terraform.output", "vpc vpc_id"), vars["vpc_id"])
+	assert.Equal(t, fn("!env", "AWS_REGION"), vars["region"])
+	assert.Equal(t, fn("!repo-root", ""), vars["root"], "a tag without an argument has an empty argument")
 	assert.Equal(t, "dev", vars["stage"])
 	assert.Equal(t, 3, vars["count"])
-	assert.Equal(t, []any{"!env A", "plain"}, vars["list"])
+	assert.Equal(t, []any{fn("!env", "A"), "plain"}, vars["list"])
+	// A typed string cannot hold an Unevaluated value: it holds the readable text.
 	assert.Equal(t, map[string]string{"k": "!env B"}, vars["typed"], "typed containers keep their type")
 	assert.Equal(t, []string{"!env C"}, vars["strings"])
-	assert.Equal(t, "prefix-!env D-suffix", vars["embedded"])
+	assert.Equal(t, "prefix-!env D-suffix", vars["embedded"], "a source inside text stays text")
 	requireNoTransport(t, got)
 
 	// The input is not modified.
@@ -69,7 +75,7 @@ func TestPlainConvertsNestedContainers(t *testing.T) {
 	assert.Equal(t, "dev", input["vars"].(map[string]any)["stage"])
 }
 
-func TestPlainConvertsStructsAndPointers(t *testing.T) {
+func TestPublicConvertsStructsAndPointers(t *testing.T) {
 	record := &provenanceRecord{
 		Name:    marker("!env", "NAME"),
 		Values:  []string{"a", marker("!env", "VALUE")},
@@ -78,35 +84,35 @@ func TestPlainConvertsStructsAndPointers(t *testing.T) {
 		private: marker("!env", "HIDDEN"),
 	}
 
-	got, ok := PlainMap(map[string]any{"sources": record, "label": label(marker("!env", "L"))})["sources"].(*provenanceRecord)
+	got, ok := PublicMap(map[string]any{"sources": record, "label": label(marker("!env", "L"))})["sources"].(*provenanceRecord)
 	require.True(t, ok, "the pointer type is preserved")
 
 	assert.Equal(t, "!env NAME", got.Name)
 	assert.Equal(t, []string{"a", "!env VALUE"}, got.Values)
 	assert.Equal(t, "!store ssm key", got.Nested.Name)
-	assert.Equal(t, "!include file.yaml", got.Meta["source"])
+	assert.Equal(t, fn("!include", "file.yaml"), got.Meta["source"], "a value of type any holds an Unevaluated value")
 	assert.Equal(t, record.private, got.private, "unexported fields are copied unchanged")
 	assert.NotSame(t, record, got, "a changed struct is copied")
 	assert.True(t, strings.HasPrefix(record.Name, "!atmos-yaml-source:"), "the input struct is not modified")
 
-	named := Plain(label(marker("!env", "L")))
+	named := Public(label(marker("!env", "L")))
 	assert.Equal(t, label("!env L"), named, "named string types keep their type")
 }
 
-func TestPlainReturnsUnchangedValuesAsIs(t *testing.T) {
+func TestPublicReturnsUnchangedValuesAsIs(t *testing.T) {
 	input := map[string]any{"a": "plain", "b": []any{1, "two"}, "c": []byte("bytes")}
-	got := Plain(input)
+	got := Public(input)
 	assert.Equal(t, reflect.ValueOf(input).Pointer(), reflect.ValueOf(got).Pointer(), "no copy without a change")
 
-	assert.Nil(t, Plain(nil))
-	assert.Nil(t, PlainMap(nil))
-	assert.Equal(t, 42, Plain(42))
+	assert.Nil(t, Public(nil))
+	assert.Nil(t, PublicMap(nil))
+	assert.Equal(t, 42, Public(42))
 	var nilMap map[string]any
-	assert.Nil(t, PlainMap(map[string]any{"m": nilMap})["m"])
-	assert.Equal(t, [2]string{"!env X", "y"}, Plain([2]string{marker("!env", "X"), "y"}))
+	assert.Nil(t, PublicMap(map[string]any{"m": nilMap})["m"])
+	assert.Equal(t, [2]string{"!env X", "y"}, Public([2]string{marker("!env", "X"), "y"}))
 }
 
-func TestPlainKeepsUnchangedNeighborsOfChangedValues(t *testing.T) {
+func TestPublicKeepsUnchangedNeighborsOfChangedValues(t *testing.T) {
 	type record struct{ Name string }
 	nested := map[string]any{"x": 1}
 	input := map[string]any{
@@ -118,8 +124,8 @@ func TestPlainKeepsUnchangedNeighborsOfChangedValues(t *testing.T) {
 		"bytes":  []byte("raw"),
 		"nested": nested,
 	}
-	got := PlainMap(input)
-	assert.Equal(t, "!env X", got["source"])
+	got := PublicMap(input)
+	assert.Equal(t, fn("!env", "X"), got["source"])
 	assert.Nil(t, got["nil"])
 	assert.Equal(t, [2]string{"a", "b"}, got["array"])
 	assert.Equal(t, record{Name: "plain"}, got["record"])
@@ -128,22 +134,27 @@ func TestPlainKeepsUnchangedNeighborsOfChangedValues(t *testing.T) {
 	assert.Equal(t, reflect.ValueOf(nested).Pointer(), reflect.ValueOf(got["nested"]).Pointer(), "an unchanged map is shared, not copied")
 }
 
-func TestPlainLeavesAuthoredFunctionStringsAlone(t *testing.T) {
-	// A quoted expression is ordinary text and must not change.
-	assert.Equal(t, "!env AWS_REGION", Plain("!env AWS_REGION"))
+func TestPublicLeavesAuthoredFunctionStringsAlone(t *testing.T) {
+	// A quoted expression is ordinary text and must not change: it stays a string, while the
+	// unevaluated function with the same spelling becomes an Unevaluated value.
+	assert.Equal(t, "!env AWS_REGION", Public("!env AWS_REGION"))
+	assert.Equal(t, fn("!env", "AWS_REGION"), Public(marker("!env", "AWS_REGION")))
+	got := PublicMap(map[string]any{"authored": "!env AWS_REGION", "function": marker("!env", "AWS_REGION")})
+	assert.IsType(t, "", got["authored"])
+	assert.IsType(t, Unevaluated{}, got["function"])
 	// A marker from another process cannot be decoded and stays as text.
 	foreign := strings.Replace(marker("!env", "X"), processID, "other-process", 2)
-	assert.Equal(t, foreign, Plain(foreign))
+	assert.Equal(t, foreign, Public(foreign))
 }
 
-func TestPlainKeepsPointerCycles(t *testing.T) {
+func TestPublicKeepsPointerCycles(t *testing.T) {
 	type node struct {
 		Name string
 		Next *node
 	}
 	cycle := &node{Name: marker("!env", "CYCLE")}
 	cycle.Next = cycle
-	got, ok := Plain(cycle).(*node)
+	got, ok := Public(cycle).(*node)
 	require.True(t, ok)
 	assert.Equal(t, "!env CYCLE", got.Name)
 	assert.Same(t, got, got.Next, "the copy has the same cycle")
@@ -151,7 +162,7 @@ func TestPlainKeepsPointerCycles(t *testing.T) {
 	assert.Same(t, cycle, cycle.Next, "the input is unchanged")
 }
 
-func TestPlainConvertsBranchingPointerGraphsOnce(t *testing.T) {
+func TestPublicConvertsBranchingPointerGraphsOnce(t *testing.T) {
 	// Each node points back to itself through two fields: without identity tracking the
 	// walk would branch at every level and never finish.
 	type node struct {
@@ -160,7 +171,7 @@ func TestPlainConvertsBranchingPointerGraphsOnce(t *testing.T) {
 	}
 	root := &node{Name: marker("!env", "ROOT")}
 	root.Left, root.Right = root, root
-	got, ok := Plain(root).(*node)
+	got, ok := Public(root).(*node)
 	require.True(t, ok)
 	assert.Equal(t, "!env ROOT", got.Name)
 	assert.Same(t, got, got.Left)
@@ -168,16 +179,16 @@ func TestPlainConvertsBranchingPointerGraphsOnce(t *testing.T) {
 
 	shared := &node{Name: marker("!env", "SHARED")}
 	pair := struct{ A, B *node }{A: shared, B: shared}
-	converted := Plain(pair).(struct{ A, B *node })
+	converted := Public(pair).(struct{ A, B *node })
 	assert.Same(t, converted.A, converted.B, "a value shared by two paths stays shared")
 	assert.Equal(t, "!env SHARED", converted.A.Name)
 
 	unchanged := &node{Name: "plain"}
 	unchanged.Left = unchanged
-	assert.Same(t, unchanged, Plain(unchanged), "a cycle without sources is returned as is")
+	assert.Same(t, unchanged, Public(unchanged), "a cycle without sources is returned as is")
 }
 
-func TestPlainConvertsSourcesReachableOnlyThroughACycle(t *testing.T) {
+func TestPublicConvertsSourcesReachableOnlyThroughACycle(t *testing.T) {
 	type node struct {
 		Name string
 		Next *node
@@ -189,7 +200,7 @@ func TestPlainConvertsSourcesReachableOnlyThroughACycle(t *testing.T) {
 	a.Next = b
 	for name, start := range map[string]*node{"from a": a, "from b": b} {
 		t.Run(name, func(t *testing.T) {
-			got, ok := Plain(start).(*node)
+			got, ok := Public(start).(*node)
 			require.True(t, ok)
 			assert.NotSame(t, start, got)
 			assert.NotSame(t, start.Next, got.Next)
@@ -201,57 +212,61 @@ func TestPlainConvertsSourcesReachableOnlyThroughACycle(t *testing.T) {
 	}
 }
 
-func TestPlainConvertsDeepTrees(t *testing.T) {
+func TestPublicConvertsDeepTrees(t *testing.T) {
 	const depth = 1000
 	leaf := map[string]any{"value": marker("!env", "DEEP")}
 	tree := leaf
 	for range depth {
 		tree = map[string]any{"child": tree}
 	}
-	got := PlainMap(tree)
+	got := PublicMap(tree)
 	for range depth {
 		got = got["child"].(map[string]any)
 	}
-	assert.Equal(t, "!env DEEP", got["value"])
+	assert.Equal(t, fn("!env", "DEEP"), got["value"])
 }
 
-func TestPlainKeepsMapCyclesAndSliceSharing(t *testing.T) {
+func TestPublicKeepsMapCyclesAndSliceSharing(t *testing.T) {
 	cyclic := map[string]any{"value": marker("!env", "M")}
 	cyclic["self"] = cyclic
-	got := PlainMap(cyclic)
-	assert.Equal(t, "!env M", got["value"])
+	got := PublicMap(cyclic)
+	assert.Equal(t, fn("!env", "M"), got["value"])
 	self, ok := got["self"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, reflect.ValueOf(got).Pointer(), reflect.ValueOf(self).Pointer(), "the copy has the same cycle")
 
 	list := []any{marker("!env", "S")}
-	pair := PlainMap(map[string]any{"a": list, "b": list})
-	assert.Equal(t, []any{"!env S"}, pair["a"])
+	pair := PublicMap(map[string]any{"a": list, "b": list})
+	assert.Equal(t, []any{fn("!env", "S")}, pair["a"])
 	assert.Equal(t, reflect.ValueOf(pair["a"]).Pointer(), reflect.ValueOf(pair["b"]).Pointer(), "a shared slice stays shared")
 }
 
 type stringPointer *string
 
-func TestPlainPreservesDefinedPointerTypes(t *testing.T) {
+func TestPublicPreservesDefinedPointerTypes(t *testing.T) {
 	text := marker("!env", "P")
 	var value stringPointer = &text
-	got, ok := Plain(value).(stringPointer)
+	got, ok := Public(value).(stringPointer)
 	require.True(t, ok, "the defined pointer type is preserved")
 	assert.Equal(t, "!env P", *got)
 	assert.True(t, strings.HasPrefix(text, "!atmos-yaml-source:"), "the input is unchanged")
 }
 
-func TestPlainConvertsMapKeys(t *testing.T) {
-	got := PlainMap(map[string]any{marker("!env", "KEY"): "value", "plain": marker("!env", "V")})
-	assert.Equal(t, map[string]any{"!env KEY": "value", "plain": "!env V"}, got)
+func TestPublicConvertsMapKeys(t *testing.T) {
+	// A key is always text, and a value of type any holds an Unevaluated value.
+	got := PublicMap(map[string]any{marker("!env", "KEY"): "value", "plain": marker("!env", "V")})
+	assert.Equal(t, map[string]any{"!env KEY": "value", "plain": fn("!env", "V")}, got)
 
-	typed := Plain(map[any]any{marker("!env", "KEY"): 1}).(map[any]any)
-	assert.Equal(t, map[any]any{"!env KEY": 1}, typed)
+	typed := Public(map[any]any{marker("!env", "KEY"): marker("!env", "V")}).(map[any]any)
+	assert.Equal(t, map[any]any{"!env KEY": fn("!env", "V")}, typed, "keys of type any are text too")
+
+	withNilKey := Public(map[any]any{nil: marker("!env", "V")}).(map[any]any)
+	assert.Equal(t, map[any]any{nil: fn("!env", "V")}, withNilKey, "a nil key is kept")
 }
 
-func TestPlainMapKeyCollisionsAreDeterministic(t *testing.T) {
+func TestPublicMapKeyCollisionsAreDeterministic(t *testing.T) {
 	// An authored key that already reads "!env KEY" keeps its value.
-	authored := PlainMap(map[string]any{"!env KEY": "authored", marker("!env", "KEY"): "transported"})
+	authored := PublicMap(map[string]any{"!env KEY": "authored", marker("!env", "KEY"): "transported"})
 	assert.Equal(t, map[string]any{"!env KEY": "authored"}, authored)
 
 	// Among transported keys that collide, the one whose original spelling sorts first wins,
@@ -263,65 +278,81 @@ func TestPlainMapKeyCollisionsAreDeterministic(t *testing.T) {
 		want = map[string]any{"!env KEY": "second"}
 	}
 	for range 20 {
-		assert.Equal(t, want, PlainMap(map[string]any{first: "first", second: "second"}))
+		assert.Equal(t, want, PublicMap(map[string]any{first: "first", second: "second"}))
 	}
 }
 
-func TestPlainTags(t *testing.T) {
-	var document yaml.Node
-	require.NoError(t, yaml.Unmarshal([]byte(`vars:
-  region: !env "AWS_REGION"
-  vpc_id: !terraform.output "vpc vpc_id"
-  root: !repo-root
-  labels: !ci.labels [a, b]
-  count: !!int "3"
-  name: dev
-`), &document))
+func TestPublicTagsKeepsFunctionTags(t *testing.T) {
+	// yaml.Marshal indents by four spaces.
+	const document = `vars:
+    region: !env "AWS_REGION"
+    vpc_id: !terraform.output "vpc vpc_id"
+    labels: !ci.labels [a, b]
+    count: !!int "3"
+    name: dev
+`
+	var node yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(document), &node))
 
-	assert.True(t, PlainTags(&document))
-
-	out, err := yaml.Marshal(&document)
+	assert.False(t, PublicTags(&node), "a document without the transport is unchanged")
+	out, err := yaml.Marshal(&node)
 	require.NoError(t, err)
-	var decoded map[string]map[string]any
-	require.NoError(t, yaml.Unmarshal(out, &decoded), "the result decodes without custom tags:\n%s", out)
-	assert.Equal(t, map[string]any{
-		"region": "!env AWS_REGION",
-		"vpc_id": "!terraform.output vpc vpc_id",
-		"root":   "!repo-root",
-		"labels": "!ci.labels [a, b]",
-		"count":  3,
-		"name":   "dev",
-	}, decoded["vars"])
+	assert.Equal(t, document, string(out))
 
-	assert.False(t, PlainTags(nil))
+	assert.False(t, PublicTags(nil))
 }
 
-func TestPlainTagsConvertsEmbeddedSources(t *testing.T) {
+func TestPublicTagsConvertsEmbeddedSources(t *testing.T) {
 	var document yaml.Node
 	embedded := "prefix-" + marker("!env", "X") + "-suffix"
 	require.NoError(t, document.Encode(map[string]any{"name": embedded, "plain": "text"}))
 
-	assert.True(t, PlainTags(&document))
+	assert.True(t, PublicTags(&document))
 	var decoded map[string]any
 	require.NoError(t, document.Decode(&decoded))
 	assert.Equal(t, map[string]any{"name": "prefix-!env X-suffix", "plain": "text"}, decoded)
 
 	var unchanged yaml.Node
 	require.NoError(t, unchanged.Encode(map[string]any{"plain": "text"}))
-	assert.False(t, PlainTags(&unchanged), "a document without sources reports no change")
+	assert.False(t, PublicTags(&unchanged), "a document without sources reports no change")
 }
 
-func TestPlainTagsMatchesRestoreTagsRoundTrip(t *testing.T) {
-	// The CLI restores markers as real tags; PlainTags must turn that output into the same
-	// strings Plain produces from the markers themselves.
-	values := map[string]any{"region": marker("!env", "AWS_REGION"), "root": marker("!repo-root", "")}
-	var node yaml.Node
-	require.NoError(t, node.Encode(values))
-	RestoreTags(&node)
-	PlainTags(&node)
-	var decoded map[string]any
-	require.NoError(t, node.Decode(&decoded))
-	assert.Equal(t, Plain(values), decoded)
+func TestPublicTagsRestoresWholeSources(t *testing.T) {
+	// A scalar that is exactly one source becomes its tagged node, as RestoreTags writes it.
+	var document yaml.Node
+	require.NoError(t, document.Encode(map[string]any{
+		"region": marker("!env", "AWS_REGION"),
+		"labels": (Source{Tag: "!ci.labels", Argument: "[a, b]", Sequence: true}).Encode(),
+	}))
+	assert.True(t, PublicTags(&document))
+	out, err := yaml.Marshal(&document)
+	require.NoError(t, err)
+	assert.Equal(t, "labels: !ci.labels [a, b]\nregion: !env \"AWS_REGION\"\n", string(out))
+}
+
+func TestPublicMarshalsLikeRestoreTags(t *testing.T) {
+	// The CLI restores sources as real tags; the Unevaluated values Public returns must marshal
+	// to exactly the same YAML.
+	values := map[string]any{
+		"region":  marker("!env", "AWS_REGION"),
+		"root":    marker("!repo-root", ""),
+		"labels":  (Source{Tag: "!ci.labels", Argument: "[a, b]", Sequence: true}).Encode(),
+		"list":    []any{marker("!store", "ssm /path key"), "plain"},
+		"quoted":  "!env QUOTED",
+		"wrapped": "prefix-" + marker("!env", "X"),
+	}
+	var restored yaml.Node
+	require.NoError(t, restored.Encode(values))
+	RestoreTags(&restored)
+	PublicTags(&restored)
+	want, err := yaml.Marshal(&restored)
+	require.NoError(t, err)
+
+	got, err := yaml.Marshal(Public(values))
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+	assert.Contains(t, string(got), "region: !env \"AWS_REGION\"")
+	assert.Contains(t, string(got), "quoted: '!env QUOTED'", "an authored string stays a quoted string")
 }
 
 type hidden struct {
@@ -335,9 +366,9 @@ type Record struct {
 	Label string
 }
 
-func TestPlainConvertsFieldsPromotedThroughUnexportedEmbeds(t *testing.T) {
+func TestPublicConvertsFieldsPromotedThroughUnexportedEmbeds(t *testing.T) {
 	record := Record{hidden: hidden{Name: marker("!env", "NAME"), inner: marker("!env", "PRIVATE")}, Label: "plain"}
-	got, ok := Plain(record).(Record)
+	got, ok := Public(record).(Record)
 	require.True(t, ok)
 	assert.Equal(t, "!env NAME", got.Name, "the promoted field is converted")
 	assert.Equal(t, record.inner, got.inner, "unexported fields are copied unchanged")
@@ -345,49 +376,67 @@ func TestPlainConvertsFieldsPromotedThroughUnexportedEmbeds(t *testing.T) {
 	assert.True(t, strings.HasPrefix(record.Name, "!atmos-yaml-source:"), "the input is unchanged")
 
 	// A source reachable only through the promoted field is found by the index too.
-	pointer, ok := Plain(&record).(*Record)
+	pointer, ok := Public(&record).(*Record)
 	require.True(t, ok)
 	assert.Equal(t, "!env NAME", pointer.Name)
 }
 
-func TestPlainConvertsSourcesNestedInArguments(t *testing.T) {
+func TestPublicConvertsSourcesNestedInArguments(t *testing.T) {
 	// An unevaluated !template whose argument interpolated an !env value.
 	nested := (Source{Tag: "!template", Argument: "prefix-" + marker("!env", "AWS_REGION")}).Encode()
-	assert.Equal(t, "!template prefix-!env AWS_REGION", Plain(nested))
-	assert.Equal(t, map[string]any{"v": "!template prefix-!env AWS_REGION"}, PlainMap(map[string]any{"v": nested}))
+	assert.Equal(t, fn("!template", "prefix-!env AWS_REGION"), Public(nested))
+	assert.Equal(t, map[string]any{"v": fn("!template", "prefix-!env AWS_REGION")}, PublicMap(map[string]any{"v": nested}))
 	// Expression keeps the nested source for explicit evaluators.
 	assert.Contains(t, Expression(nested), "atmos-yaml-source")
-	assert.Equal(t, "!env QUOTED", Plain("!env QUOTED"), "an authored expression is unchanged")
+	assert.Equal(t, "!env QUOTED", Public("!env QUOTED"), "an authored expression is unchanged")
 }
 
-func TestPlainTagsCleansSourcesInsideTaggedArguments(t *testing.T) {
+func TestPublicTagsCleansSourcesInsideTaggedArguments(t *testing.T) {
 	scalar := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!template", Value: "prefix-" + marker("!env", "X")}
-	assert.True(t, PlainTags(scalar))
-	assert.Equal(t, "!template prefix-!env X", scalar.Value)
+	assert.True(t, PublicTags(scalar))
+	assert.Equal(t, "!template", scalar.Tag, "the function tag is kept")
+	assert.Equal(t, "prefix-!env X", scalar.Value)
 
-	sequence := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!ci.labels", Content: []*yaml.Node{
+	sequence := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!ci.labels", Style: yaml.FlowStyle, Content: []*yaml.Node{
 		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "team-" + marker("!env", "TEAM")},
 		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "it's"},
 	}}
-	assert.True(t, PlainTags(sequence))
-	assert.NotContains(t, sequence.Value, "atmos-yaml-source")
-	assert.Equal(t, "!ci.labels [team-!env TEAM, it's]", sequence.Value)
-	var labels []string
-	require.NoError(t, yaml.Unmarshal([]byte(strings.TrimPrefix(sequence.Value, "!ci.labels ")), &labels))
-	assert.Equal(t, []string{"team-!env TEAM", "it's"}, labels)
+	assert.True(t, PublicTags(sequence))
+	assert.Equal(t, "!ci.labels", sequence.Tag)
+	out, err := yaml.Marshal(sequence)
+	require.NoError(t, err)
+	assert.Equal(t, "!ci.labels [team-!env TEAM, it's]\n", string(out))
 }
 
-func TestPlainTagsAppliesTheMapKeyCollisionRule(t *testing.T) {
+func TestPublicTagsAppliesTheMapKeyCollisionRule(t *testing.T) {
+	// Keys that become text follow Public's map rule: an authored key keeps its entry, and a
+	// converted key never duplicates another key.
+	embedded := "k-" + marker("!env", "KEY")
+	other := "k-" + marker("!env", "OTHER")
 	var document yaml.Node
-	require.NoError(t, yaml.Unmarshal([]byte("? !env KEY\n: from_tag\n'!env KEY': authored\n? !env OTHER\n: kept\n"), &document))
-	assert.True(t, PlainTags(&document))
+	require.NoError(t, document.Encode(map[string]any{embedded: "converted", "k-!env KEY": "authored", other: "kept"}))
+	assert.True(t, PublicTags(&document))
 	out, err := yaml.Marshal(&document)
 	require.NoError(t, err)
 	var decoded map[string]any
 	require.NoError(t, yaml.Unmarshal(out, &decoded), "the document has no duplicate keys:\n%s", out)
-	assert.Equal(t, map[string]any{"!env KEY": "authored", "!env OTHER": "kept"}, decoded)
+	assert.Equal(t, map[string]any{"k-!env KEY": "authored", "k-!env OTHER": "kept"}, decoded)
 
-	// Plain applies the same rule to the equivalent Go map.
-	values := map[string]any{"!env KEY": "authored", marker("!env", "KEY"): "from_tag", marker("!env", "OTHER"): "kept"}
-	assert.Equal(t, decoded, PlainMap(values))
+	// Public applies the same rule to the equivalent Go map.
+	assert.Equal(t, decoded, PublicMap(map[string]any{embedded: "converted", "k-!env KEY": "authored", other: "kept"}))
+
+	// A tagged key keeps its tag and never collides with an authored string key.
+	var tagged yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("? !env KEY\n: from_tag\n'!env KEY': authored\n"), &tagged))
+	assert.False(t, PublicTags(&tagged))
+	assert.Len(t, tagged.Content[0].Content, 4, "both entries are kept")
+
+	// Two sources for the same tagged key (kept apart by their positions while merging) restore
+	// to the same tagged key: the first in document order is kept, so the document stays valid.
+	var repeated yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("? !env KEY\n: first\n? !env KEY\n: second\nplain: kept\n"), &repeated))
+	assert.True(t, PublicTags(&repeated))
+	out, err = yaml.Marshal(&repeated)
+	require.NoError(t, err)
+	assert.Equal(t, "!env KEY: first\nplain: kept\n", string(out))
 }

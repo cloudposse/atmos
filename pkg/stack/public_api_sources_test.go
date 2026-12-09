@@ -18,7 +18,8 @@ import (
 )
 
 // Regression tests for #3833: the public stack APIs returned the internal YAML function source
-// transport in their maps and custom YAML tags (which yamldecode rejects) in their documents.
+// transport. Their maps now hold yamlsource.Unevaluated values, and their documents hold the
+// tagged nodes the Atmos CLI prints.
 
 func loadProjectConfig(t *testing.T, project sourcetest.Project) schema.AtmosConfiguration {
 	t.Helper()
@@ -42,7 +43,7 @@ func appVars(t *testing.T, stackConfig map[string]any) map[string]any {
 	return vars
 }
 
-func TestProcessYAMLConfigFilesReturnsPlainFunctionStrings(t *testing.T) {
+func TestProcessYAMLConfigFilesReturnsUnevaluatedFunctions(t *testing.T) {
 	project := sourcetest.WriteProject(t)
 	atmosConfig := loadProjectConfig(t, project)
 
@@ -61,21 +62,19 @@ func TestProcessYAMLConfigFilesReturnsPlainFunctionStrings(t *testing.T) {
 		sourcetest.RequireNoTransport(t, rawConfigs, project)
 	})
 
-	t.Run("documents decode without custom tags", func(t *testing.T) {
+	t.Run("documents keep function tags", func(t *testing.T) {
 		require.Len(t, list, 1)
 		sourcetest.RequireNoTransportText(t, list[0], project)
-		assert.NotContains(t, list[0], `!env "AWS_REGION"`, "a custom tag would make yamldecode fail")
-		var document map[string]any
-		require.NoError(t, yaml.Unmarshal([]byte(list[0]), &document))
+		assert.Contains(t, list[0], `region: !env "AWS_REGION"`)
+		assert.Contains(t, list[0], `quoted: '!env QUOTED'`, "an authored string stays a string")
+		// The public decoder reads a document back into the same values the maps hold.
+		document, err := u.UnmarshalYAML[map[string]any](list[0])
+		require.NoError(t, err)
 		sourcetest.RequireExpectedVars(t, appVars(t, document))
-		// Every remaining tag must be a core tag: a plain decoder would reject anything else.
-		var node yaml.Node
-		require.NoError(t, yaml.Unmarshal([]byte(list[0]), &node))
-		assert.False(t, hasFunctionTag(&node))
 	})
 }
 
-func TestProcessYAMLConfigFileReturnsPlainFunctionStrings(t *testing.T) {
+func TestProcessYAMLConfigFileReturnsUnevaluatedFunctions(t *testing.T) {
 	project := sourcetest.WriteProject(t)
 	atmosConfig := loadProjectConfig(t, project)
 
@@ -88,28 +87,28 @@ func TestProcessYAMLConfigFileReturnsPlainFunctionStrings(t *testing.T) {
 	sourcetest.RequireNoTransport(t, result, project)
 }
 
-func TestPlainYAMLDocuments(t *testing.T) {
+func TestPublicYAMLDocuments(t *testing.T) {
 	untagged := "vars:\n  stage: dev\n"
 	tagged := "vars:\n  region: !env \"AWS_REGION\"\n  labels: !ci.labels [a, b]\n"
 
-	got, err := plainStackDocuments([]string{untagged, tagged}, nil, nil, nil)
+	got, err := publicStackDocuments([]string{untagged, tagged}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.Equal(t, untagged, got[0], "a document without custom tags is returned byte for byte")
-	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n  labels: '!ci.labels [a, b]'\n", got[1])
+	assert.Equal(t, untagged, got[0], "a document without the transport is returned byte for byte")
+	assert.Equal(t, tagged, got[1], "function tags are kept")
 
-	got, err = plainStackDocuments(nil, nil, nil, nil)
+	got, err = publicStackDocuments(nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 
-	_, err = plainStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
+	_, err = publicStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
 	require.Error(t, err, "a document that cannot be parsed is an error, not silently passed through")
 }
 
-func TestPlainStackConfigs(t *testing.T) {
-	assert.Nil(t, plainStackConfigs(nil))
+func TestPublicStackConfigs(t *testing.T) {
+	assert.Nil(t, publicStackConfigs(nil))
 	configs := map[string]map[string]any{"dev": {"vars": map[string]any{"stage": "dev"}}}
-	got := plainStackConfigs(configs)
+	got := publicStackConfigs(configs)
 	assert.Equal(t, configs, got)
 	got["prod"] = map[string]any{}
 	_, leaked := configs["prod"]
@@ -134,39 +133,26 @@ func TestPublicStackAPIsReturnProcessingErrors(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// hasFunctionTag reports whether any node carries a local tag such as !env (not a core tag such as !!str).
-func hasFunctionTag(node *yaml.Node) bool {
-	if len(node.Tag) > 1 && node.Tag[0] == '!' && node.Tag[1] != '!' {
-		return true
-	}
-	for _, child := range node.Content {
-		if hasFunctionTag(child) {
-			return true
-		}
-	}
-	return false
-}
-
-func TestPlainYAMLDocumentsConvertEmbeddedSources(t *testing.T) {
+func TestPublicYAMLDocumentsConvertEmbeddedSources(t *testing.T) {
 	// A template that interpolates a function value into text leaves the source inside an
 	// ordinary scalar; the document must read the same as the converted map.
 	embedded := "prefix-" + (yamlsource.Source{Tag: "!env", Argument: "AWS_REGION", File: "/abs/stacks/dev.yaml"}).Encode() + "-suffix"
 	document, err := yaml.Marshal(map[string]any{"vars": map[string]any{"name": embedded}})
 	require.NoError(t, err)
 
-	got, err := plainStackDocuments([]string{string(document)}, nil, nil, nil)
+	got, err := publicStackDocuments([]string{string(document)}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.NotContains(t, got[0], "atmos-yaml-source")
 	var decoded map[string]map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded))
 	assert.Equal(t, "prefix-!env AWS_REGION-suffix", decoded["vars"]["name"])
-	assert.Equal(t, yamlsource.PlainMap(map[string]any{"name": embedded})["name"], decoded["vars"]["name"],
+	assert.Equal(t, yamlsource.PublicMap(map[string]any{"name": embedded})["name"], decoded["vars"]["name"],
 		"the document and the map agree")
 }
 
-func TestPlainYAMLDocumentsWrapParseErrors(t *testing.T) {
-	_, err := plainStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
+func TestPublicYAMLDocumentsWrapParseErrors(t *testing.T) {
+	_, err := publicStackDocuments([]string{"vars: [unclosed"}, nil, nil, nil)
 	require.ErrorIs(t, err, errUtils.ErrPublicYAMLConversion)
 }
 
@@ -200,17 +186,18 @@ func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *t
 	}
 }
 
-func TestPlainYAMLDocumentsDropCollidingConvertedKeys(t *testing.T) {
-	document := "vars:\n  ? !env KEY\n  : from_tag\n  '!env KEY': authored\n  ? !env OTHER\n  : kept\n"
-	got, err := plainStackDocuments([]string{document}, nil, nil, nil)
+func TestPublicYAMLDocumentsDropRepeatedTaggedKeys(t *testing.T) {
+	// The same tagged key from two positions restores to two identical keys; the public
+	// document keeps the first, so it decodes.
+	document := "vars:\n  ? !env KEY\n  : first\n  ? !env KEY\n  : second\n  '!env KEY': authored\n"
+	got, err := publicStackDocuments([]string{document}, nil, nil, nil)
 	require.NoError(t, err)
+	assert.Equal(t, "vars:\n  !env KEY: first\n  '!env KEY': authored\n", got[0])
 	var decoded map[string]map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded), "the public document must decode:\n%s", got[0])
-	assert.Equal(t, map[string]any{"!env KEY": "authored", "!env OTHER": "kept"}, decoded["vars"],
-		"an authored key keeps its entry, as in the public maps")
 }
 
-func TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions(t *testing.T) {
+func TestPublicStackDocumentsAgreeWithMapsOnKeyCollisions(t *testing.T) {
 	// Two manifests can define the same tagged key; their sources differ only by position, so
 	// both keys survive the merge and convert to the same "!env KEY". The document must keep
 	// the same entry as the map, whatever order the YAML encoder writes the keys in.
@@ -222,25 +209,34 @@ func TestPlainStackDocumentsAgreeWithMapsOnKeyCollisions(t *testing.T) {
 			stacks := map[string]any{"dev": stack}
 			document, err := u.ConvertToYAML(stack)
 			require.NoError(t, err)
-			plainStacks := yamlsource.PlainMap(stacks)
+			publicStacks := yamlsource.PublicMap(stacks)
 
-			got, err := plainStackDocuments([]string{document}, []string{"dev"}, stacks, plainStacks)
+			got, err := publicStackDocuments([]string{document}, []string{"dev"}, stacks, publicStacks)
 			require.NoError(t, err)
 			var decoded map[string]any
 			require.NoError(t, yaml.Unmarshal([]byte(got[0]), &decoded))
-			require.Equal(t, plainStacks["dev"], decoded, "lines %d and %d", first, second)
+			require.Equal(t, publicStacks["dev"], decoded, "lines %d and %d", first, second)
 		}
 	}
 }
 
-func TestPlainStackDocumentsFallBackWithoutAMatchingStack(t *testing.T) {
-	document := "vars:\n  region: !env \"AWS_REGION\"\n"
-	got, err := plainStackDocuments([]string{document}, []string{"dev"}, map[string]any{"other": map[string]any{"a": 1}}, map[string]any{"other": map[string]any{"a": 1}})
+// embeddedDocument is a stack document whose var holds a source a template interpolated into text.
+func embeddedDocument(t *testing.T) string {
+	t.Helper()
+	embedded := "prefix-" + (yamlsource.Source{Tag: "!env", Argument: "AWS_REGION", File: "/abs/stacks/dev.yaml"}).Encode()
+	document, err := u.ConvertToYAML(map[string]any{"vars": map[string]any{"region": embedded}})
 	require.NoError(t, err)
-	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n", got[0])
+	return document
 }
 
-func TestPlainStackDocumentsPairEachDocumentWithItsOwnStack(t *testing.T) {
+func TestPublicStackDocumentsFallBackWithoutAMatchingStack(t *testing.T) {
+	other := map[string]any{"other": map[string]any{"a": 1}}
+	got, err := publicStackDocuments([]string{embeddedDocument(t)}, []string{"dev"}, other, other)
+	require.NoError(t, err)
+	assert.Equal(t, "vars:\n  region: prefix-!env AWS_REGION\n", got[0])
+}
+
+func TestPublicStackDocumentsPairEachDocumentWithItsOwnStack(t *testing.T) {
 	// Two stacks whose YAML is identical once tags are restored, but whose colliding keys come
 	// from different positions: Plain may keep a different entry in each, and each document must
 	// follow its own stack, not the other stack's rendering.
@@ -256,26 +252,25 @@ func TestPlainStackDocumentsPairEachDocumentWithItsOwnStack(t *testing.T) {
 		require.NoError(t, err)
 		documents = append(documents, document)
 	}
-	plainStacks := yamlsource.PlainMap(stacks)
+	publicStacks := yamlsource.PublicMap(stacks)
 
-	got, err := plainStackDocuments(documents, []string{"one", "two"}, stacks, plainStacks)
+	got, err := publicStackDocuments(documents, []string{"one", "two"}, stacks, publicStacks)
 	require.NoError(t, err)
 	for i, name := range []string{"one", "two"} {
 		var decoded map[string]any
 		require.NoError(t, yaml.Unmarshal([]byte(got[i]), &decoded))
-		assert.Equal(t, plainStacks[name], decoded, "document %d follows stack %q", i, name)
+		assert.Equal(t, publicStacks[name], decoded, "document %d follows stack %q", i, name)
 	}
-	assert.NotEqual(t, plainStacks["one"], plainStacks["two"], "the two stacks keep different entries")
+	assert.NotEqual(t, publicStacks["one"], publicStacks["two"], "the two stacks keep different entries")
 }
 
-func TestPlainStackDocumentsIgnoreAStackWhoseYAMLDiffers(t *testing.T) {
+func TestPublicStackDocumentsIgnoreAStackWhoseYAMLDiffers(t *testing.T) {
 	// a.yaml and a.yml share the name "a"; the map holds only one of them, so the other
 	// document must not be rendered from it.
-	document := "vars:\n  region: !env \"AWS_REGION\"\n"
 	stacks := map[string]any{"a": map[string]any{"vars": map[string]any{"region": "other"}}}
-	got, err := plainStackDocuments([]string{document}, []string{"a"}, stacks, stacks)
+	got, err := publicStackDocuments([]string{embeddedDocument(t)}, []string{"a"}, stacks, stacks)
 	require.NoError(t, err)
-	assert.Equal(t, "vars:\n  region: '!env AWS_REGION'\n", got[0])
+	assert.Equal(t, "vars:\n  region: prefix-!env AWS_REGION\n", got[0])
 }
 
 func TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName(t *testing.T) {
@@ -290,12 +285,13 @@ func TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	for i, name := range []string{"prod", "dev"} {
-		var document, expected map[string]any
-		require.NoError(t, yaml.Unmarshal([]byte(list[i]), &document))
-		encoded, err := yaml.Marshal(stacks[name])
+		document, err := u.UnmarshalYAML[map[string]any](list[i])
 		require.NoError(t, err)
-		require.NoError(t, yaml.Unmarshal(encoded, &expected), "compare decoded values, not Go container types")
+		encoded, err := u.ConvertToYAML(stacks[name])
+		require.NoError(t, err)
+		expected, err := u.UnmarshalYAML[map[string]any](encoded)
+		require.NoError(t, err, "compare decoded values, not Go container types")
 		assert.Equal(t, expected, document, "document %d is stack %q", i, name)
 	}
-	assert.Equal(t, "!env PROD_REGION", appVars(t, stacks["prod"].(map[string]any))["region"])
+	assert.Equal(t, yamlsource.Unevaluated{Tag: "!env", Arg: "PROD_REGION"}, appVars(t, stacks["prod"].(map[string]any))["region"])
 }
