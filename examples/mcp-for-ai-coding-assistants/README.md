@@ -35,7 +35,7 @@ see the [Atmos AI example](../mcp/README.md#use-mcp-tools-from-atmos-ai).
 
 ## Distribute the catalog to your client
 
-Choose the export for your client. Each command writes a complete file.
+Choose the [export command](https://atmos.tools/cli/commands/mcp/export) for your client. Each command writes a complete file.
 If the destination already contains settings, export to a temporary file with
 the same extension and merge the server entries you want to keep.
 

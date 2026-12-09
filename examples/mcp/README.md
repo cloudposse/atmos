@@ -10,7 +10,7 @@ related_docs:
 
 # Run, share, and use MCP servers with Atmos
 
-Define your team's MCP servers once under [`mcp.servers` in atmos.yaml](atmos.yaml).
+Define your team's MCP servers once under [`mcp.servers`](https://atmos.tools/cli/configuration/mcp) in [atmos.yaml](atmos.yaml).
 Those definitions tell MCP clients how to launch servers locally, can be exported
 for other IDEs and agent harnesses, and are available to the Atmos AI harness.
 
