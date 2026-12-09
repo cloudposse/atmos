@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependency"
 	"github.com/cloudposse/atmos/pkg/provisioner/target"
@@ -29,7 +30,7 @@ type nativeLifecycle struct {
 
 var nativeLifecycles = map[string]nativeLifecycle{
 	cfg.KubernetesComponentType:     {registered: true, render: "render"},
-	cfg.HelmComponentType:           {registered: true, render: "template"},
+	cfg.HelmComponentType:           {registered: true, render: "plan"},
 	cfg.HelmfileComponentType:       {registered: true, render: "template"},
 	cfg.CloudFormationComponentType: {registered: true},
 	cfg.PackerComponentType:         {fallbackDeploy: "build"},
@@ -79,8 +80,8 @@ func (r *runner) runNative(ctx context.Context, destroying bool) error {
 		}
 		return r.record(runResult{Reason: "Destroyed"})
 	}
-	if ops.render == "" {
-		return r.applyNative(ctx, "")
+	if ops.render == "" || (r.spec.Kind == cfg.HelmComponentType && r.spec.ApprovePlan == "auto" && !r.spec.PlanOnly) {
+		return r.applyNative(ctx, nativePreview{})
 	}
 	plan, err := r.nativePlan(ctx, ops.render)
 	if err != nil {
@@ -89,52 +90,67 @@ func (r *runner) runNative(ctx context.Context, destroying bool) error {
 	return r.applyApprovedNative(ctx, plan)
 }
 
-func (r *runner) applyApprovedNative(ctx context.Context, plan string) error {
+func (r *runner) applyApprovedNative(ctx context.Context, plan nativePreview) error {
 	if r.spec.PlanOnly || r.spec.ApprovePlan == "" {
-		return r.record(runResult{Reason: "PendingApproval", Plan: plan})
+		return r.record(runResult{Reason: "PendingApproval", Plan: plan.id})
 	}
-	ok, err := r.nativeApproved(ctx, plan)
+	ok, err := r.nativeApproved(ctx, plan.id)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return r.record(runResult{Reason: "PlanMismatch", Plan: plan})
+		return r.record(runResult{Reason: "PlanMismatch", Plan: plan.id})
 	}
 	return r.applyNative(ctx, plan)
 }
 
-func (r *runner) applyNative(ctx context.Context, plan string) error {
+func (r *runner) applyNative(ctx context.Context, plan nativePreview) error {
 	if err := r.record(runResult{DeployStarted: true}); err != nil {
 		return err
 	}
-	if err := r.eventCommand(ctx, os.Stdout, lifecycle.Deploy); err != nil {
+	var guard []string
+	if plan.helmDigest != "" {
+		guard = []string{"--" + nativehelm.RequireReviewDigestFlag, plan.helmDigest}
+	}
+	if err := r.eventCommand(ctx, os.Stdout, lifecycle.Deploy, guard...); err != nil {
 		return err
 	}
-	return r.record(runResult{Reason: reasonApplied, Plan: plan})
+	return r.record(runResult{Reason: reasonApplied, Plan: plan.id})
 }
 
-func (r *runner) eventCommand(ctx context.Context, out io.Writer, event lifecycle.Event) error {
+func (r *runner) eventCommand(ctx context.Context, out io.Writer, event lifecycle.Event, extra ...string) error {
+	args, err := r.eventArgs(event)
+	if err != nil {
+		return err
+	}
+	return r.command(ctx, out, nil, cfg.AtmosCommand, append(args, extra...)...)
+}
+
+func (r *runner) planCommand(ctx context.Context, stdout, stderr io.Writer, extra ...string) error {
+	args, err := r.eventArgs(lifecycle.PlanEvent)
+	if err != nil {
+		return err
+	}
+	return r.previewCommand(ctx, stdout, stderr, append(args, extra...)...)
+}
+
+func (r *runner) eventArgs(event lifecycle.Event) ([]string, error) {
 	ops := nativeLifecycles[r.spec.Kind]
 	h, ok := lifecycle.DefaultRegistry.Lookup(r.spec.Kind, event)
 	if !ok && !ops.registered {
 		h = ops.fallbackHandler(r.spec.Kind, event)
 	}
 	if h == nil {
-		return fmt.Errorf("%w: %s has no %s handler", errUtils.ErrProviderNotSupported, r.spec.Kind, event)
+		return nil, fmt.Errorf("%w: %s has no %s handler", errUtils.ErrProviderNotSupported, r.spec.Kind, event)
 	}
 	args, err := h.Arguments(&dependency.Node{Component: r.spec.Component, Stack: r.spec.Stack})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if event != lifecycle.PlanEvent {
 		args = append(args, h.ApprovalArgs...)
 	}
-	if event == lifecycle.PlanEvent {
-		// UI-only actions (for example a redacted Kubernetes Secret change)
-		// are written to stderr. Compare the same combined preview we show.
-		return r.previewCommand(ctx, out, nil, cfg.AtmosCommand, args...)
-	}
-	return r.command(ctx, out, nil, cfg.AtmosCommand, args...)
+	return args, nil
 }
 
 func (ops nativeLifecycle) fallbackHandler(kind string, event lifecycle.Event) *lifecycle.Handler {
@@ -193,30 +209,65 @@ func (r *runner) nativeApproved(ctx context.Context, plan string) (bool, error) 
 	return r.spec.ApprovePlan == "auto" || r.spec.ApprovePlan == plan, nil
 }
 
-func (r *runner) nativePlan(ctx context.Context, render string) (string, error) {
-	// Some native diffs redact Secret values. Bind the complete desired
-	// manifests as well, without copying their raw content to Pod or PR logs.
-	desired, err := r.nativeManifestDigest(ctx, render)
+type nativePreview struct {
+	id, helmDigest string
+}
+
+func (r *runner) nativePlan(ctx context.Context, render string) (nativePreview, error) {
+	// Bind the complete desired state privately alongside the human-readable
+	// diff, which can redact Secret values.
+	// Subprocesses can flush stdout and stderr in either order. Hash each
+	// stream independently so action lines remain binding across runners.
+	diff, actions := sha256.New(), sha256.New()
+	stdout, stderr := io.MultiWriter(os.Stdout, diff), io.MultiWriter(os.Stderr, actions)
+	var plan nativePreview
+	var desired string
+	var err error
+	if r.spec.Kind == cfg.HelmComponentType {
+		desired, err = r.helmPreview(ctx, stdout, stderr)
+		plan.helmDigest = desired
+	} else {
+		desired, err = r.nativeManifestDigest(ctx, render)
+		if err == nil {
+			err = r.planCommand(ctx, stdout, stderr)
+		}
+	}
 	if err != nil {
-		return "", err
+		return nativePreview{}, err
 	}
-	diff := sha256.New()
-	if err := r.eventCommand(ctx, io.MultiWriter(os.Stdout, diff), lifecycle.PlanEvent); err != nil {
-		return "", err
-	}
-	identity, err := json.Marshal([]string{r.repository, r.tree, r.spec.Kind, r.spec.Stack, r.spec.Component, desired, fmt.Sprintf("%x", diff.Sum(nil))})
+	identity, err := json.Marshal([]string{r.repository, r.tree, r.spec.Kind, r.spec.Stack, r.spec.Component, desired, fmt.Sprintf("%x", diff.Sum(nil)), fmt.Sprintf("%x", actions.Sum(nil))})
 	if err != nil {
-		return "", err
+		return nativePreview{}, err
 	}
-	plan := "plan-" + sha256Hex(identity)
-	fmt.Fprintln(os.Stdout, "Reviewed plan ID:", plan)
+	plan.id = "plan-" + sha256Hex(identity)
+	fmt.Fprintln(os.Stdout, "Reviewed plan ID:", plan.id)
 	return plan, nil
+}
+
+func (r *runner) helmPreview(ctx context.Context, stdout, stderr io.Writer) (string, error) {
+	dir, err := os.MkdirTemp("", "atmos-helm-review-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "digest")
+	if err := r.planCommand(ctx, stdout, stderr, "--"+nativehelm.ReviewDigestFileFlag, path); err != nil {
+		return "", err
+	}
+	digest, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if !planID.MatchString("plan-" + string(digest)) {
+		return "", fmt.Errorf("%w: invalid Helm render digest", errUtils.ErrOperatorPlanID)
+	}
+	return string(digest), nil
 }
 
 func (r *runner) nativeManifestDigest(ctx context.Context, verb string) (string, error) {
 	h := sha256.New()
 	if r.spec.Kind == cfg.HelmfileComponentType {
-		if err := r.command(ctx, h, nil, cfg.AtmosCommand, r.spec.Kind, verb, r.spec.Component, "-s", r.spec.Stack); err != nil {
+		if err := r.command(ctx, h, append(os.Environ(), "ATMOS_LOGS_FILE=/dev/stderr"), cfg.AtmosCommand, r.spec.Kind, verb, r.spec.Component, "-s", r.spec.Stack); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("%x", h.Sum(nil)), nil

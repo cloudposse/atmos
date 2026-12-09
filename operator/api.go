@@ -19,15 +19,16 @@ import (
 )
 
 const (
-	specField     = "spec"
-	reasonApplied = "Applied"
-	Component     = "AtmosComponent"
-	Repository    = "AtmosRepository"
-	Stack         = "AtmosStack"
-	syncRevision  = "atmos.tools/sync-revision"
-	finalizer     = "atmos.tools/destroy"
-	ownerLabel    = "atmos.tools/component-uid"
-	OperatorName  = "atmos-operator"
+	specField       = "spec"
+	reasonApplied   = "Applied"
+	reasonDestroyed = "Destroyed"
+	Component       = "AtmosComponent"
+	Repository      = "AtmosRepository"
+	Stack           = "AtmosStack"
+	syncRevision    = "atmos.tools/sync-revision"
+	finalizer       = "atmos.tools/destroy"
+	ownerLabel      = "atmos.tools/component-uid"
+	OperatorName    = "atmos-operator"
 )
 
 var group = schema.GroupVersion{Group: "atmos.tools", Version: "v1alpha1"}
@@ -74,13 +75,14 @@ type runResult struct {
 
 // deployAttempt identifies the checkout a particular runner Pod may have applied.
 type deployAttempt struct {
-	PodUID     types.UID     `json:"podUID"`
+	PodUID     types.UID     `json:"podUID,omitempty"`
 	Spec       componentSpec `json:"spec"`
 	Repository string        `json:"repository"`
 }
 
 type status struct {
-	PendingDeploy *deployAttempt `json:"pendingDeploy,omitempty"`
+	PendingDeploy     *deployAttempt  `json:"pendingDeploy,omitempty"`
+	RetainedTeardowns []deployAttempt `json:"retainedTeardowns,omitempty"`
 
 	Conditions               []metav1.Condition `json:"conditions"`
 	ObservedRevision         string             `json:"observedRevision"`
@@ -128,7 +130,7 @@ func field[T any](obj *unstructured.Unstructured, key string) (T, error) {
 func (s *status) report(ctx context.Context, c client.Client, o *unstructured.Unstructured, reason, revision string) error {
 	cond := metav1.ConditionFalse
 	switch reason {
-	case "RevisionProvidedByComponent", reasonApplied, "Resolved", "ComponentsReady", "Destroyed":
+	case "RevisionProvidedByComponent", reasonApplied, "Resolved", "ComponentsReady", reasonDestroyed:
 		cond = metav1.ConditionTrue
 	}
 	meta.SetStatusCondition(&s.Conditions, metav1.Condition{Type: "Ready", Status: cond, Reason: reason, Message: readyMessage(s, reason), ObservedGeneration: o.GetGeneration()})

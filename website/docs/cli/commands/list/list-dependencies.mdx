@@ -70,6 +70,25 @@ atmos list dependencies --format json
 atmos list dependencies --format yaml
 ```
 
+When a stack contains same-named components of different kinds, ask for the kind in the structured output. For example, a Kubernetes service in `prod` can depend on both the Helm and Terraform components named `shared`.
+
+```shell
+atmos list dependencies service -s prod --direction forward --format yaml --include-kind
+```
+
+```yaml
+- kind: kubernetes
+  component: service
+  stack: prod
+  depends_on:
+    - kind: helm
+      component: shared
+      stack: prod
+    - kind: terraform
+      component: shared
+      stack: prod
+```
+
 ## Tree Output
 
 The default `tree` format keeps stack context next to the component dependency
@@ -154,6 +173,9 @@ at level `0`.
 
   <dt>`--format` / `-f`</dt>
   <dd>Output format: `tree` (default), `json`, `yaml`, or `levels`.<br/>Environment variable: `ATMOS_LIST_DEPENDENCIES_FORMAT`</dd>
+
+  <dt>`--include-kind`</dt>
+  <dd>Add a `kind` field to each component, dependency, and dependent in JSON and YAML output. The default is `false`. Tree output always uses the Type column. Set `list.dependencies.include_kind` in `atmos.yaml` for a project default, or override it with `ATMOS_LIST_DEPENDENCIES_INCLUDE_KIND` or the flag.</dd>
 
   <dt>`--identity` / `-i` <em>(optional)</em></dt>
   <dd>Authenticate with a specific identity before listing dependencies.<br/>This is required when stack configurations use YAML template functions<br/>(e.g., `!terraform.state`, `!terraform.output`) that require authentication.<br/>Environment variable: `ATMOS_IDENTITY`</dd>

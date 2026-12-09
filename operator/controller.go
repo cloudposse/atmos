@@ -252,13 +252,17 @@ func (r *componentReconciliation) component(ctx context.Context) error {
 
 func (r *componentReconciliation) reconcileDeletion(ctx context.Context) error {
 	s := &r.status
-	// A lost Pod may have deployed before reporting its final result.
-	s.retainPendingDeploy()
-	if s.AppliedSpec == nil || (s.FinishedDestroy && s.RunReason == "Destroyed") {
+	// Older controllers kept appliedSpec after completing their only teardown.
+	if s.legacyTeardownComplete() {
 		return r.setFinalizer(ctx, r.object, false)
 	}
-	r.spec = *s.AppliedSpec
-	return r.schedule(ctx, s.AppliedRepository)
+	s.retainPendingDeploy()
+	spec, repository := s.nextTeardown()
+	if spec == nil {
+		return r.setFinalizer(ctx, r.object, false)
+	}
+	r.spec = *spec
+	return r.schedule(ctx, repository)
 }
 
 func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
@@ -305,7 +309,9 @@ func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
 func (r *componentReconciliation) schedule(ctx context.Context, url string) error {
 	o, spec, s := r.object, &r.spec, &r.status
 	deleting := o.GetDeletionTimestamp() != nil
-	if !r.driftDue(deleting) && r.sameRun(deleting) && r.sameSource(url) {
+	// A completed destroy retires one checkout. The next checkout may even
+	// share its revision and repository but address another stack or component.
+	if (!deleting || s.RunReason != reasonDestroyed) && !r.driftDue(deleting) && r.sameRun(deleting) && r.sameSource(url) {
 		return s.report(ctx, r.Client, o, s.RunReason, spec.Revision)
 	}
 	// Keep the failed Pod available for logs until a new run is due.
@@ -392,10 +398,19 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 	if err := s.recordFinishedPod(p, &result, reason); err != nil {
 		return err
 	}
+	return s.report(ctx, r.Client, o, s.finishedReason(o, reason), s.FinishedRevision)
+}
+
+func (s *status) finishedReason(o *unstructured.Unstructured, reason string) string {
 	if s.FinishedGeneration != o.GetGeneration() || s.FinishedSync != o.GetAnnotations()[syncRevision] {
-		reason = "Reconciling"
+		return "Reconciling"
 	}
-	return s.report(ctx, r.Client, o, reason, s.FinishedRevision)
+	if reason == reasonDestroyed {
+		if next, _ := s.nextTeardown(); next != nil {
+			return "Destroying"
+		}
+	}
+	return reason
 }
 
 // Kubernetes cannot schedule the Pod until its exact UID and checkout are durable.
@@ -446,11 +461,87 @@ func (r *componentReconciliation) cancelGatedPod(ctx context.Context, p *core.Po
 	return nil
 }
 
+// sameTarget compares fields that can select different infrastructure during
+// teardown. In particular the repository revision can change the state backend,
+// and the runner service account can change the cloud account.
+func (a *deployAttempt) sameTarget(spec *componentSpec, repo string) bool {
+	return spec != nil && a.Repository == repo && a.Spec.Revision == spec.Revision &&
+		a.Spec.Kind == spec.Kind && a.Spec.Stack == spec.Stack && a.Spec.Component == spec.Component &&
+		a.Spec.ServiceAccountName == spec.ServiceAccountName && a.Spec.RepositorySecret == spec.RepositorySecret
+}
+
 func (s *status) retainPendingDeploy() {
 	if s.PendingDeploy != nil {
-		s.AppliedSpec = &s.PendingDeploy.Spec
-		s.AppliedRepository = s.PendingDeploy.Repository
+		s.rememberUncertain(s.PendingDeploy)
 		s.PendingDeploy = nil
+	}
+}
+
+// Preserve the known-good checkout as well: another successful run could
+// replace appliedSpec before the ambiguous migration is torn down.
+func (s *status) rememberUncertain(attempt *deployAttempt) {
+	if s.AppliedSpec != nil {
+		s.retainTeardown(&deployAttempt{Repository: s.AppliedRepository, Spec: *s.AppliedSpec})
+	}
+	s.retainTeardown(attempt)
+}
+
+func (s *status) retainTeardown(attempt *deployAttempt) {
+	for i := range s.RetainedTeardowns {
+		if attempt.sameTarget(&s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
+			return
+		}
+	}
+	s.RetainedTeardowns = append(s.RetainedTeardowns, *attempt)
+}
+
+func (s *status) forgetTeardown(checkout *deployAttempt) {
+	for i := range s.RetainedTeardowns {
+		if checkout.sameTarget(&s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
+			s.RetainedTeardowns = slices.Delete(s.RetainedTeardowns, i, i+1)
+			return
+		}
+	}
+}
+
+func (s *status) legacyTeardownComplete() bool {
+	return s.PendingDeploy == nil && len(s.RetainedTeardowns) == 0 && s.AppliedSpec != nil &&
+		s.FinishedDestroy && s.RunReason == reasonDestroyed && s.FinishedRevision == s.AppliedSpec.Revision &&
+		s.FinishedRepository == s.AppliedRepository
+}
+
+func (s *status) nextTeardown() (*componentSpec, string) {
+	if s.AppliedSpec != nil {
+		return s.AppliedSpec, s.AppliedRepository
+	}
+	if len(s.RetainedTeardowns) > 0 {
+		return &s.RetainedTeardowns[0].Spec, s.RetainedTeardowns[0].Repository
+	}
+	return nil, ""
+}
+
+func (s *status) recordDeployment(checkout *deployAttempt, destroy bool, result *runResult, reason string) {
+	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == checkout.PodUID {
+		// A matching terminal result supersedes the Pod reservation. A
+		// failure without a result cannot rule out a partial deploy.
+		if reason == "RunnerFailed" {
+			s.rememberUncertain(checkout)
+		}
+		s.PendingDeploy = nil
+	}
+	s.retainPendingDeploy()
+	switch {
+	case destroy && reason == reasonDestroyed:
+		s.forgetTeardown(checkout)
+		if checkout.sameTarget(s.AppliedSpec, s.AppliedRepository) {
+			s.AppliedSpec = nil
+			s.AppliedRepository = ""
+		}
+	case reason == reasonApplied:
+		s.AppliedSpec = &checkout.Spec
+		s.AppliedRepository = checkout.Repository
+	case result.DeployStarted:
+		s.rememberUncertain(checkout)
 	}
 }
 
@@ -471,7 +562,7 @@ func podResult(p *core.Pod) (runResult, string) {
 		}
 		if json.Unmarshal([]byte(term.Message), &result) == nil && term.ExitCode == 0 {
 			switch result.Reason {
-			case reasonApplied, "Destroyed", "PlanMismatch", "PendingApproval":
+			case reasonApplied, reasonDestroyed, "PlanMismatch", "PendingApproval":
 				return result, result.Reason
 			}
 		}
@@ -484,13 +575,6 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	if err != nil {
 		return err
 	}
-	// Only a definitive result from the reserved Pod can rule out an apply.
-	// An opaque failure may follow a partially completed deploy.
-	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID &&
-		(reason == "PlanMismatch" || reason == "PendingApproval") {
-		s.PendingDeploy = nil
-	}
-	s.retainPendingDeploy()
 	executed := checkout.Spec
 	s.FinishedRepository = checkout.Repository
 	s.FinishedDestroy = destroy
@@ -506,6 +590,7 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	s.FinishedPlanfileStore = executed.PlanfileStore
 	s.FinishedRepositorySecret = executed.RepositorySecret
 	s.FinishedSync = p.Annotations[syncRevision]
+	s.recordDeployment(checkout, destroy, result, reason)
 	s.recordPlan(&executed, result, reason)
 	return nil
 }
@@ -612,8 +697,4 @@ func (s *status) recordPlan(executed *componentSpec, result *runResult, reason s
 	}
 	s.Changes = result.Changes
 	s.Plan = result.Plan
-	if reason == reasonApplied || result.DeployStarted {
-		s.AppliedSpec = executed
-		s.AppliedRepository = s.FinishedRepository
-	}
 }

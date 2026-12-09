@@ -109,6 +109,11 @@ func TestManifestFilesInDirFiltersAndSortsManifestFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "ignored.yaml"), []byte("ignored"), 0o644))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, ".atmos"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".atmos", "source.json"), []byte(`{"component":"flux"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".atmos", "metadata.json"), []byte(`{"component":"flux"}`), 0o644))
+	inside := filepath.Join(dir, ".atmos", "valid.yaml")
+	source := filepath.Join(dir, "source.json")
+	require.NoError(t, os.WriteFile(inside, []byte("kind: ConfigMap"), 0o644))
+	require.NoError(t, os.WriteFile(source, []byte(`{"kind":"Service"}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.yml"), []byte("b"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("a"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "c.json"), []byte("{}"), 0o644))
@@ -118,10 +123,16 @@ func TestManifestFilesInDirFiltersAndSortsManifestFiles(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []string{
+		inside,
 		filepath.Join(dir, "a.yaml"),
 		filepath.Join(dir, "b.yml"),
 		filepath.Join(dir, "c.json"),
+		source,
 	}, files)
+
+	files, err = manifestFilesInDir(filepath.Join(dir, ".atmos"))
+	require.NoError(t, err)
+	require.Equal(t, []string{inside}, files)
 }
 
 func TestManifestLoaderErrors(t *testing.T) {

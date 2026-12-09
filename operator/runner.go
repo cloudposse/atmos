@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -110,7 +112,8 @@ var podEnv = func() *viper.Viper {
 type runnerCommand func(context.Context, io.Writer, []string, string, ...string) error
 
 type runner struct {
-	command, previewCommand   runnerCommand
+	command                   runnerCommand
+	previewCommand            func(context.Context, io.Writer, io.Writer, ...string) error
 	terminationPath           string
 	client                    client.Client
 	namespace                 string
@@ -122,8 +125,8 @@ type runner struct {
 func Run(ctx context.Context, c client.Client, namespace string) error {
 	defer perf.Track(nil, "operator.Run")()
 	r := runner{client: c, namespace: namespace, repository: podEnv.GetString("REPOSITORY"), terminationPath: terminationLog}
-	r.command = r.execCommand(false)
-	r.previewCommand = r.execCommand(true)
+	r.command = r.execCommand
+	r.previewCommand = r.execPreview
 	if err := json.Unmarshal([]byte(podEnv.GetString("COMPONENT")), &r.spec); err != nil {
 		return err
 	}
@@ -163,18 +166,36 @@ func (r *runner) reconcileKind(ctx context.Context, destroying bool) error {
 	return r.planAndDeploy(ctx, filepath.Join(filepath.Dir(r.workdir), "review.tfplan"))
 }
 
-// Native plan output includes actions on stderr and resource diffs on stdout.
-func (r *runner) execCommand(combineOutput bool) runnerCommand {
-	return func(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Dir = r.workdir
-		cmd.Env = env
-		cmd.Stdout, cmd.Stderr = stdout, os.Stderr
-		if combineOutput {
-			cmd.Stderr = stdout
-		}
-		return cmd.Run()
+func (r *runner) execCommand(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = r.workdir
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+	return cmd.Run()
+}
+
+// Native previews emit semantic changes on both streams. Separate diagnostics
+// while retaining stderr actions, including redacted Secret changes.
+func (r *runner) execPreview(ctx context.Context, stdout, stderr io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, cfg.AtmosCommand, args...) // #nosec G204 -- fixed executable, registered preview verbs, and validated operands passed as separate arguments.
+	cmd.Dir = r.workdir
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return runPreviewCommand(cmd, os.Stderr)
+}
+
+func runPreviewCommand(cmd *exec.Cmd, diagnostics io.Writer) error {
+	logfile, err := os.CreateTemp("", "atmos-preview-log-*")
+	if err != nil {
+		return err
 	}
+	defer os.Remove(logfile.Name())
+	defer logfile.Close()
+	// The invocation timing summary is also written to stderr and varies per run.
+	cmd.Env = append(cmd.Environ(), "ATMOS_LOGS_FILE="+logfile.Name(), "ATMOS_SETTINGS_METRICS_ENABLED=false")
+	runErr := cmd.Run()
+	// The child opens its own append handle. Our reader is still at offset zero.
+	_, copyErr := io.Copy(diagnostics, logfile)
+	return errors.Join(runErr, copyErr)
 }
 
 func (r *runner) checkout(ctx context.Context) error {

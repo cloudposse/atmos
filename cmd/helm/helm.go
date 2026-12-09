@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/component"
+	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
@@ -225,6 +227,7 @@ func operationFlagOptions(name string) []flags.Option {
 	if name == "apply" || name == "deploy" {
 		options = append(
 			options,
+			flags.WithStringFlag(nativehelm.RequireReviewDigestFlag, "", "", "Require this server-side review digest before modifying the Helm release."),
 			flags.WithStringFlag("target", "", "", "Provision target to deliver to (e.g. a git deployment repository). Defaults to provision.default, otherwise the cluster."),
 			flags.WithStringFlag("on-failure", "", "", "Failure action for the selected operation: uninstall or keep for install; rollback or keep for upgrade."),
 			flags.WithBoolFlag("cleanup-on-failure", "", false, "Remove resources newly created during a failed upgrade."),
@@ -253,6 +256,7 @@ func operationFlagOptions(name string) []flags.Option {
 	if name == "diff" || name == "plan" {
 		options = append(
 			options,
+			flags.WithStringFlag(nativehelm.ReviewDigestFileFlag, "", "", "Preview the real install or upgrade and write its SHA-256 review digest to a file."),
 			flags.WithStringFlag("against", "", "", "Baseline to diff against: 'release' (the deployed release, default), or 'target[:<name>]' for the git deployment-repo provision target (offline)."),
 			flags.WithStringFlag("from-manifest", "", "", "Diff against a local baseline manifest file instead of the cluster (offline)."),
 			flags.WithIntFlag("context", "", 3, "Number of unchanged context lines to show around each change."),
@@ -326,6 +330,9 @@ func componentArgCompletion(cmd *cobra.Command, args []string, _ string) ([]stri
 }
 
 func validateSelectionFlags(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed(nativehelm.ReviewDigestFileFlag) || cmd.Flags().Changed(nativehelm.RequireReviewDigestFlag) {
+		return fmt.Errorf("%w: Helm review flags require a single component", errUtils.ErrInvalidConfig)
+	}
 	if len(args) != 0 {
 		return errUtils.ErrHelmComponentArgWithSelection
 	}
@@ -366,6 +373,11 @@ func getOperationFlags(cmd *cobra.Command) map[string]any {
 	for _, name := range []string{"repo-path", "base", "ref", "sha", "ssh-key", "ssh-key-password", "target", "against", "from-manifest"} {
 		if flag := cmd.Flag(name); flag != nil {
 			result[name] = flag.Value.String()
+		}
+	}
+	for _, key := range []string{nativehelm.ReviewDigestFileFlag, nativehelm.RequireReviewDigestFlag} {
+		if flag := cmd.Flag(key); flag != nil && flag.Changed {
+			result[key] = flag.Value.String()
 		}
 	}
 	if contextFlag := cmd.Flag("context"); contextFlag != nil {

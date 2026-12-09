@@ -40,6 +40,11 @@ func (c *nativeTestCommands) run(_ context.Context, stdout io.Writer, _ []string
 	kindWords := strings.Split(c.kind, "/")
 	switch verb := args[len(kindWords)]; verb {
 	case "plan", "diff":
+		if c.kind == "helm" {
+			if err := os.WriteFile(args[len(args)-1], []byte(sha256Hex([]byte(c.manifest))), privateFileMode); err != nil {
+				return err
+			}
+		}
 		_, err := io.WriteString(stdout, c.diff)
 		return err
 	case "render", "template":
@@ -59,7 +64,10 @@ func newNativeTestRunner(t *testing.T, kind string) (*runner, *nativeTestCommand
 	commands := &nativeTestCommands{kind: kind, manifest: "desired", diff: "diff", provision: "{}"}
 	r := &runner{
 		terminationPath: filepath.Join(t.TempDir(), "result"), client: fake.NewClientBuilder().Build(),
-		namespace: "tenant", spec: componentSpec{Kind: kind, Component: "app", Stack: "dev"}, repository: "repo", tree: "tree", command: commands.run, previewCommand: commands.run,
+		namespace: "tenant", spec: componentSpec{Kind: kind, Component: "app", Stack: "dev"}, repository: "repo", tree: "tree", command: commands.run,
+		previewCommand: func(ctx context.Context, out, _ io.Writer, args ...string) error {
+			return commands.run(ctx, out, nil, "atmos", args...)
+		},
 	}
 	return r, commands
 }
@@ -110,7 +118,11 @@ func TestNativeReviewedDelivery(t *testing.T) {
 			if kind == "helmfile" {
 				verb = "apply"
 			}
-			require.Equal(t, []string{kind, verb, "--stack=dev", "app"}, cmd.mutations[0])
+			want := []string{kind, verb, "--stack=dev", "app"}
+			if kind == "helm" {
+				want = append(want, "--require-review-digest", sha256Hex([]byte(cmd.manifest)))
+			}
+			require.Equal(t, want, cmd.mutations[0])
 			require.NoError(t, r.runNative(t.Context(), true))
 			require.Equal(t, "Destroyed", nativeTestResult(t, r).Reason)
 		})

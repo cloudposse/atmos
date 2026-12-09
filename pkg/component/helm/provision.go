@@ -61,7 +61,7 @@ func deliverApply(
 		}
 		return summary, err
 	}
-	if hasExplicitLifecycleFlags(flags) {
+	if spec.review != nil || hasExplicitLifecycleFlags(flags) {
 		return summary, errUtils.ErrHelmLifecycleExternalTarget
 	}
 	summary["release"] = map[string]any{

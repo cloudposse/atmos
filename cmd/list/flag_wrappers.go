@@ -10,11 +10,12 @@ import (
 
 const (
 	// Flag names.
-	flagColumns = "columns"
-	flagSkip    = "skip"
-	flagFormat  = "format"
-	flagTags    = "tags"
-	flagLabels  = "labels"
+	flagColumns     = "columns"
+	flagSkip        = "skip"
+	flagFormat      = "format"
+	flagIncludeKind = "include-kind"
+	flagTags        = "tags"
+	flagLabels      = "labels"
 
 	// Viper keys for the tags and labels selectors. These are deliberately namespaced: a bare
 	// "tags" or "labels" key is resolved by Viper's AutomaticEnv() from ATMOS_TAGS / ATMOS_LABELS,
@@ -72,6 +73,16 @@ func WithDependenciesFormatFlag(options *[]flags.Option) {
 		flags.WithStringFlag(flagFormat, "f", "", "Output format: tree (default), json, yaml, levels"),
 		flags.WithEnvVars(flagFormat, "ATMOS_LIST_DEPENDENCIES_FORMAT"),
 		flags.WithValidValues(flagFormat, "tree", "json", "yaml", dependencies.FormatLevels),
+	)
+}
+
+// WithIncludeKindFlag identifies the component kind in structured dependency output.
+func WithIncludeKindFlag(options *[]flags.Option) {
+	defer perf.Track(nil, "list.WithIncludeKindFlag")()
+	*options = append(
+		*options,
+		flags.WithBoolFlag(flagIncludeKind, "", false, "Include the component kind in JSON and YAML dependency references"),
+		flags.WithEnvVars(flagIncludeKind, "ATMOS_LIST_DEPENDENCIES_INCLUDE_KIND"),
 	)
 }
 

@@ -9,7 +9,7 @@ import Intro from "@site/src/components/Intro";
 
 <Intro>
   Preview the changes a Helm apply would make. `plan` is an alias for
-  [`diff`](/cli/commands/helm/diff): it renders the chart client-side and shows a
+  [`diff`](/cli/commands/helm/diff): by default it renders the chart client-side and shows a
   unified diff against a baseline (the deployed release, a local manifest file, or
   a GitOps deployment repository). See [`diff`](/cli/commands/helm/diff) for the
   full description of baselines and flags.
@@ -44,6 +44,9 @@ changed components.
 
   <dt>`--against=<source>` / `--from-manifest=<path>` / `--context=<n>` <em>(optional)</em></dt>
   <dd>Select and tune the diff baseline. See [`diff`](/cli/commands/helm/diff#flags).</dd>
+
+  <dt>`--review-digest-file=<path>` <em>(optional)</em></dt>
+  <dd>Run a server-side install or upgrade preview and write the digest for a guarded deployment. See [`diff`](/cli/commands/helm/diff#flags).</dd>
 
   <dt>`--dependency-update` <em>(optional)</em></dt>
   <dd>Fetch declared chart dependencies when they are missing. See [`diff`](/cli/commands/helm/diff#flags).</dd>

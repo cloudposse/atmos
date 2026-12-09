@@ -19,6 +19,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 )
 
@@ -212,10 +213,13 @@ func manifestFilesInDir(root string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			// Source provisioning writes its own JSON metadata alongside the manifests.
-			if entry.Name() == ".git" || entry.Name() == workdir.AtmosDir {
+			if entry.Name() == ".git" {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// Provisioning records provenance in shared component directories and metadata in workdirs.
+		if (entry.Name() == source.ProvenanceFile || entry.Name() == workdir.MetadataFile) && filepath.Base(filepath.Dir(path)) == workdir.AtmosDir {
 			return nil
 		}
 		if isManifestFile(path) {

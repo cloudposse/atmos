@@ -293,6 +293,12 @@ func prepareChartSpec(
 	}
 	if operation == OperationApply {
 		spec.LifecycleFlags = ctx.Flags
+		if digest, ok := ctx.Flags[RequireReviewDigestFlag].(string); ok {
+			if !validReviewDigest(digest) {
+				return nil, fmt.Errorf("%w: --%s requires a SHA-256 digest", errUtils.ErrInvalidConfig, RequireReviewDigestFlag)
+			}
+			spec.review = newReleaseReview(spec, digest)
+		}
 	}
 	if operation == OperationDelete {
 		spec.Lifecycle, err = resolveReleaseLifecycleWithFlags(spec.Release, releaseOperationDelete, ctx.Flags)
@@ -415,11 +421,7 @@ func runDiff(
 	ctx, cancel := context.WithTimeout(callerCtx, renderTimeout)
 	defer cancel()
 
-	baseline, renderSpec, err := prepareDiff(ctx, atmosConfig, info, flags, spec)
-	if err != nil {
-		return "", err
-	}
-	desired, err := renderChartManifest(ctx, renderSpec)
+	baseline, desired, err := diffManifests(ctx, atmosConfig, info, flags, spec)
 	if err != nil {
 		return "", err
 	}

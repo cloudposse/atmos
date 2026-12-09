@@ -97,9 +97,8 @@ func parseDependenciesOptions(cmd *cobra.Command, v *viper.Viper, args []string)
 		component = args[0]
 	}
 
-	includeKind, _ := cmd.Flags().GetBool("include-kind")
 	return &DependenciesOptions{
-		IncludeKind:      includeKind,
+		IncludeKind:      v.GetBool(flagIncludeKind),
 		Flags:            flags.ParseGlobalFlags(cmd, v),
 		Format:           v.GetString("format"),
 		Direction:        v.GetString("direction"),
@@ -116,6 +115,7 @@ func parseDependenciesOptions(cmd *cobra.Command, v *viper.Viper, args []string)
 func init() {
 	dependenciesParser = NewListParser(
 		WithDependenciesFormatFlag,
+		WithIncludeKindFlag,
 		WithDirectionFlag,
 		WithStackFlag,
 		WithTagsFlag,
@@ -126,7 +126,6 @@ func init() {
 	)
 
 	dependenciesParser.RegisterFlags(dependenciesCmd)
-	dependenciesCmd.Flags().Bool("include-kind", false, "Include the component kind in JSON and YAML dependency references")
 
 	if err := dependenciesParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
@@ -150,6 +149,9 @@ func executeListDependenciesCmd(cmd *cobra.Command, args []string, opts *Depende
 		return nil
 	}
 
+	if describeCtx.atmosConfig.List.Dependencies.IncludeKind && !dependenciesParser.IsFlagExplicitlySet(cmd, flagIncludeKind) {
+		opts.IncludeKind = true
+	}
 	leftDelim, rightDelim := describeCtx.delims()
 	output, err := dependencies.Render(graph, dependencies.Options{
 		Format:      opts.Format,

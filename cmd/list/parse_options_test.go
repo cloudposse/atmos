@@ -223,6 +223,19 @@ func TestParseDependenciesOptions(t *testing.T) {
 		assert.Empty(t, opts.Skip)
 	})
 
+	t.Run("include_kind_precedence", func(t *testing.T) {
+		cmd := buildCmd()
+		v := bindFlagsToViper(t, cmd, dependenciesParser)
+		require.False(t, parseDependenciesOptions(cmd, v, nil).IncludeKind)
+		require.NoError(t, v.MergeConfigMap(map[string]any{flagIncludeKind: true}))
+		require.True(t, parseDependenciesOptions(cmd, v, nil).IncludeKind)
+		t.Setenv("ATMOS_LIST_DEPENDENCIES_INCLUDE_KIND", "false")
+		require.False(t, parseDependenciesOptions(cmd, v, nil).IncludeKind)
+		t.Setenv("ATMOS_LIST_DEPENDENCIES_INCLUDE_KIND", "true")
+		setFlag(t, cmd, flagIncludeKind, "false")
+		require.False(t, parseDependenciesOptions(cmd, v, nil).IncludeKind)
+	})
+
 	t.Run("component_from_args", func(t *testing.T) {
 		cmd := buildCmd()
 		v := bindFlagsToViper(t, cmd, dependenciesParser)
