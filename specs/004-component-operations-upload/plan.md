@@ -4,7 +4,7 @@
 
 **Input**: Feature specification from `/specs/004-component-operations-upload/spec.md`
 
-**Source model**: [docs/modeling/component-superclass.md](../../docs/modeling/component-superclass.md), slides 1, 8 and 9.
+**Source model**: `docs/modeling/component-superclass.md` (a local file, not in the repository), slides 1, 8 and 9.
 
 ## Summary
 
