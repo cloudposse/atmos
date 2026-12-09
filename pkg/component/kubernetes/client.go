@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -77,6 +78,12 @@ func newSDKClient() (*sdkClient, error) {
 		namespace = "default"
 	}
 
+	return NewManifestClient(restConfig, namespace)
+}
+
+// NewManifestClient provides the Atmos manifest apply, diff and delete operations for a cluster.
+func NewManifestClient(restConfig *rest.Config, namespace string) (*sdkClient, error) {
+	defer perf.Track(nil, "kubernetes.NewManifestClient")()
 	dynamicClient, err := dynamic.NewForConfig(restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to create dynamic client: %w", errUtils.ErrKubernetesClientInit, err)

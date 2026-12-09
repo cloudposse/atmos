@@ -1,0 +1,49 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure
+  namespace: flux-system
+spec:
+  interval: 15s
+  retryInterval: 10s
+  timeout: 2m
+  path: ./infra
+  prune: true
+  targetNamespace: default
+  sourceRef:
+    kind: GitRepository
+    name: deliveries
+  healthChecks:
+    - {apiVersion: atmos.tools/v1alpha1, kind: AtmosComponent, name: example, namespace: default}
+    - {apiVersion: atmos.tools/v1alpha1, kind: AtmosComponent, name: seed, namespace: default}
+  healthCheckExprs:
+    - apiVersion: atmos.tools/v1alpha1
+      kind: AtmosComponent
+      current: >-
+        has(status.observedGeneration) && status.observedGeneration == metadata.generation &&
+        has(status.observedRevision) && status.observedRevision == spec.revision &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.observedGeneration == metadata.generation &&
+        c.status == 'True' && c.reason == 'Applied')
+      failed: >-
+        has(status.observedGeneration) && status.observedGeneration == metadata.generation &&
+        has(status.observedRevision) && status.observedRevision == spec.revision &&
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.observedGeneration == metadata.generation &&
+        c.status == 'False' && c.reason in ['PlanMismatch', 'RunnerFailed', 'ReconcileFailed', 'PendingApproval'])
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: workload
+  namespace: flux-system
+spec:
+  interval: 15s
+  retryInterval: 10s
+  path: ./workload
+  prune: true
+  wait: true
+  targetNamespace: default
+  sourceRef:
+    kind: GitRepository
+    name: deliveries
+  dependsOn:
+    - name: infrastructure

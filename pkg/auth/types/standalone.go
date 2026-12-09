@@ -9,6 +9,7 @@ import "context"
 // keeps the generic auth chain manager free of imports on concrete identity
 // implementations — the manager asks `types`, never `identities/aws|ambient|emulator`.
 const (
+	IdentityKindAWSIRSA    = "aws/irsa"
 	IdentityKindAWSUser    = "aws/user"
 	IdentityKindAWSAmbient = "aws/ambient"
 	IdentityKindAmbient    = "ambient"
@@ -34,7 +35,7 @@ const (
 // counterpart is the StandaloneIdentity interface below.
 func IsStandaloneIdentityKind(kind string) bool {
 	switch kind {
-	case IdentityKindAWSUser, IdentityKindAWSAmbient, IdentityKindAWSCredentialProcess, IdentityKindAmbient, IdentityKindOCIUser:
+	case IdentityKindAWSIRSA, IdentityKindAWSUser, IdentityKindAWSAmbient, IdentityKindAWSCredentialProcess, IdentityKindAmbient, IdentityKindOCIUser:
 		return true
 	default:
 		return IsEmulatorIdentityKind(kind)

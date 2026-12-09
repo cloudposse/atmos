@@ -1,0 +1,20 @@
+data:
+  resource.customizations.health.atmos.tools_AtmosComponent: |
+    local hs = {status = "Progressing", message = "Waiting for this component generation and source revision"}
+    local s = obj.status
+    local annotations = obj.metadata.annotations or {}
+    local sync = annotations["atmos.tools/sync-revision"]
+    if not sync or not s or s.observedSyncRevision ~= sync or s.observedGeneration ~= obj.metadata.generation or s.observedRevision ~= (obj.spec.revision or sync) then
+      return hs
+    end
+    for _, condition in ipairs(s.conditions or {}) do
+      if condition.type == "Ready" and condition.observedGeneration == obj.metadata.generation then
+        hs.message = condition.message
+        if condition.status == "True" and condition.reason == "Applied" then
+          hs.status = "Healthy"
+        elseif condition.reason == "PendingApproval" or condition.reason == "RunnerFailed" or condition.reason == "PlanMismatch" or condition.reason == "RepositoryMissing" or condition.reason == "SourceStale" or condition.reason == "ReconcileFailed" then
+          hs.status = "Degraded"
+        end
+      end
+    end
+    return hs

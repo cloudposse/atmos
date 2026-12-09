@@ -62,6 +62,7 @@ module.exports = {
                 'quick-start/install-atmos',
                 'intro/features',
                 'intro/use-cases',
+                'intro/kubernetes',
                 'intro/faq',
             ]
         },

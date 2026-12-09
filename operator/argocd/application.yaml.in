@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: atmos-example
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: DELIVERY_REPO
+    targetRevision: main
+    path: resources
+    kustomize:
+      commonAnnotationsEnvsubst: true
+      commonAnnotations:
+        atmos.tools/sync-revision: ${ARGOCD_APP_REVISION}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated: {selfHeal: true}
+    retry: {limit: 0}

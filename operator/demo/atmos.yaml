@@ -1,0 +1,16 @@
+base_path: .
+components:
+  terraform:
+    base_path: components/terraform
+    planfiles:
+      stores:
+        reviews:
+          type: aws/s3
+          options:
+            bucket: operator-reviewed-plans
+            region: us-east-1
+    apply_auto_approve: false
+stacks:
+  base_path: stacks
+  included_paths: ["deploy/**/*"]
+  name_template: "{{.vars.stage}}"

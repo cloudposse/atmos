@@ -1,0 +1,27 @@
+# Configure the protected branch to require this check and a review of the latest push.
+name: Atmos branch plan
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+permissions: {}
+jobs:
+  plan:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, atmos-planner]
+    environment: infra-preview
+    permissions:
+      pull-requests: write
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Generate the Terraform plan and attach it to the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          atmos operator branch-plan -n platform --service-account atmos-planner platform "$REVISION" prod networking
+          if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -lt 60000 ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
+          else
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Review the full Atmos plan for \`$REVISION\` in the [job summary]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          fi

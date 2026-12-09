@@ -1,0 +1,68 @@
+---
+title: Kubernetes operations with Atmos
+slug: /kubernetes
+sidebar_label: Kubernetes
+description: Deploy Helm charts, Kubernetes manifests, and Kustomize overlays by stack. Preview live changes, deliver through GitOps, or gate an Argo CD sync on Terraform.
+---
+
+import Intro from '@site/src/components/Intro'
+import TryExample from '@site/src/components/TryExample'
+
+<Intro>
+Use an Atmos stack to describe what runs in each environment. For example, development and production can share a Helm chart while choosing different chart versions, replica counts, and namespaces. From your laptop or CI, you can preview a stack against a live cluster or publish its rendered manifests for Argo CD or Flux.
+</Intro>
+
+## Choose how to describe the workload
+
+| What you maintain | How Atmos uses it | Example |
+| --- | --- | --- |
+| **Helm charts** | Configure a local, repository, or OCI chart as a release. Override values and the target namespace per stack. [Native Helm guide](/components/helm) | [Deploy a chart](/examples/helm) |
+| **Helmfile releases** | Keep multi-release state files, selectors, and `needs` ordering. Pass stack-specific values into Helmfile. [Helmfile guide](/components/helmfile) | [Run a Helmfile project](/examples/demo-helmfile) |
+| **Kubernetes manifests** | Combine YAML files with objects declared in the stack. Render the result or apply it through the Kubernetes API. [Kubernetes component guide](/components/kubernetes) | [Apply raw manifests](/examples/kubernetes) |
+| **Kustomize overlays** | Share a base and configure each stack to build its overlay with `provider: kustomize`. The rendered objects use the same diff and deploy commands as raw manifests. [Provider configuration](/stacks/components/kubernetes#providers) | [Build a dev overlay](/examples/kustomize) |
+
+## Preview and deploy to a cluster
+
+The [native Helm example](/examples/helm) includes a chart, a dev stack, and a local K3s identity. From the example directory, render the chart offline, start the test cluster, then compare and apply the release.
+
+```shell
+atmos helm template demo -s dev
+atmos emulator up kubernetes -s dev
+atmos helm diff demo -s dev --identity local-k3s
+atmos helm apply demo -s dev --identity local-k3s
+atmos emulator exec kubernetes -s dev -- kubectl -n demo get deployment demo
+atmos emulator down kubernetes -s dev
+```
+
+For manifests and overlays, use `atmos kubernetes render`, `diff`, and `apply`. To deploy several Kubernetes components, declare dependencies such as an application requiring its namespace. Then `atmos kubernetes apply --all -s dev` walks the stack in dependency order. [Kubernetes CLI guide](/cli/commands/kubernetes/usage)
+
+## Deliver through Git with Argo CD or Flux
+
+When a controller owns the cluster, configure a Git delivery target on the component. Atmos renders the manifests and commits them to the configured path in the deployment repository. Enable `pull_request.enabled` to review the rendered YAML before merge. Argo CD or Flux watches that path and applies the merged revision. [Configure a Git target and pull requests](/stacks/components/kubernetes#publishing-through-a-pull-request)
+
+<TryExample example="local-gitops" label="Try Flux on K3s">
+
+With Docker or Podman running, use the example's `atmos gitops up` command to start Gitea and K3s, install Flux, and publish the demo app to Git. Wait for Flux to reconcile the commit, then read the ConfigMap from the cluster.
+
+```shell
+atmos gitops up
+atmos emulator exec kubernetes -s local -- kubectl -n flux-system \
+  wait kustomization.kustomize.toolkit.fluxcd.io/apps --for=condition=Ready --timeout=3m
+atmos emulator exec kubernetes -s local -- kubectl -n gitops-demo get configmap demo-app -o yaml
+```
+
+To try another deployment, change the message in `stacks/catalog/demo-app.yaml` and run `atmos kubernetes apply demo-app -s local --target deployments`. Flux picks up the new commit. When you're finished, remove the local cluster and Git server.
+
+```shell
+atmos gitops down
+```
+
+</TryExample>
+
+## Gate a deployment on Terraform with the Atmos operator
+
+An application may need a Terraform-managed database or network before its Pods can start. The **Atmos operator**, currently a development preview, reconciles Terraform components in Kubernetes. Put an `AtmosComponent` in an earlier Argo CD sync wave than the application and set `approvePlan: reviewed`.
+
+A pull-request check runs `atmos operator branch-plan` and shows the Terraform plan for review. After merge, the operator compares a fresh plan with the reviewed plan before applying it. Argo CD's custom health check waits for readiness on the current generation and Git revision. A plan mismatch fails the sync and holds the application wave.
+
+In a development checkout, `operator/README.md` walks through installation and upgrades with `atmos operator install`. The `operator/argocd/` directory contains the health check and a sample Application with revision annotations.

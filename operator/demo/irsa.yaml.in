@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: irsa-config
+data:
+  atmos.yaml: |
+    base_path: .
+    auth:
+      identities:
+        runner:
+          kind: aws/irsa
+          principal:
+            audience: sts.amazonaws.com
+            region: us-east-1
+          spec:
+            endpoint_url: FLOCI_URL
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: irsa-check
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 90
+  serviceAccountName: demo-runner
+  volumes:
+    - name: config
+      configMap: {name: irsa-config}
+    - name: identity
+      projected:
+        sources:
+          - serviceAccountToken:
+              audience: sts.amazonaws.com
+              path: token
+  containers:
+    - name: auth
+      image: OPERATOR_IMAGE
+      workingDir: /config
+      command: [atmos, auth, exec, --identity, runner, --, sh, -ec]
+      args:
+        - |
+          test "$AWS_PROFILE" = runner
+          test -s "$AWS_SHARED_CREDENTIALS_FILE"
+          test -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}"
+          grep -q aws_session_token "$AWS_SHARED_CREDENTIALS_FILE"
+      volumeMounts:
+        - {name: config, mountPath: /config, readOnly: true}
+        - {name: identity, mountPath: /var/run/web-identity, readOnly: true}
+      env:
+        - {name: AWS_ROLE_ARN, value: "arn:aws:iam::000000000000:role/operator-test"}
+        - {name: AWS_WEB_IDENTITY_TOKEN_FILE, value: /var/run/web-identity/token}

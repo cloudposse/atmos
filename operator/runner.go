@@ -1,0 +1,317 @@
+package operator
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/viper"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/cloudposse/atmos/pkg/perf"
+)
+
+const (
+	terminationLog         = "/dev/termination-log"
+	receiptLabelLength     = 32
+	maxSummaryBytes        = 3000
+	privateFileMode        = 0o600
+	privateDirMode         = 0o700
+	terraformArgsSeparator = "--"
+)
+
+type planChange struct {
+	Address string   `json:"address"`
+	Actions []string `json:"actions"`
+}
+
+type planSummary struct {
+	Resources []planChange `json:"resources"`
+	Total     int          `json:"total"`
+}
+
+func receiptName(plan string) string {
+	digest := strings.TrimPrefix(plan, "plan-")
+	return "atmos-review-" + digest[:receiptLabelLength] + "." + digest[receiptLabelLength:]
+}
+
+func validReceipt(cm *core.ConfigMap, plan string) bool {
+	return cm.Immutable != nil && *cm.Immutable && cm.Data["plan"] == plan
+}
+
+func fingerprint(raw []byte, url, tree string, s *componentSpec) (string, *planSummary, error) {
+	// UseNumber preserves arbitrary-precision Terraform values while Marshal sorts map keys.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var doc map[string]any
+	if err := decoder.Decode(&doc); err != nil {
+		return "", nil, err
+	}
+	delete(doc, "timestamp")
+	identity, err := json.Marshal([]any{url, tree, []string{s.Component, "-s", s.Stack}, doc})
+	if err != nil {
+		return "", nil, err
+	}
+	var view struct {
+		Resources []struct {
+			Address string `json:"address"`
+			Change  struct {
+				Actions []string `json:"actions"`
+			} `json:"change"`
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil {
+		return "", nil, err
+	}
+	summary := &planSummary{Resources: []planChange{}}
+	used := 0
+	for _, r := range view.Resources {
+		actions := r.Change.Actions
+		if len(actions) == 1 && actions[0] == "no-op" {
+			continue
+		}
+		summary.Total++
+		change := planChange{r.Address, actions}
+		encoded, err := json.Marshal(change)
+		if err != nil {
+			return "", nil, err
+		}
+		used += len(encoded) + 1
+		if used <= maxSummaryBytes {
+			summary.Resources = append(summary.Resources, change)
+		}
+	}
+	return "plan-" + sha256Hex(identity), summary, nil
+}
+
+func record(result runResult) error {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(terminationLog, raw, privateFileMode)
+}
+
+var podEnv = func() *viper.Viper {
+	v := viper.New()
+	v.AutomaticEnv()
+	return v
+}()
+
+type runner struct {
+	client                    client.Client
+	namespace                 string
+	spec                      componentSpec
+	repository, workdir, tree string
+}
+
+// Run is the entry point for a single ephemeral runner Pod.
+func Run(ctx context.Context, c client.Client, namespace string) error {
+	defer perf.Track(nil, "operator.Run")()
+	r := runner{client: c, namespace: namespace, repository: podEnv.GetString("REPOSITORY")}
+	if err := json.Unmarshal([]byte(podEnv.GetString("COMPONENT")), &r.spec); err != nil {
+		return err
+	}
+	if !commitSHA.MatchString(r.spec.Revision) {
+		return errSourceRevision
+	}
+	dir, err := os.MkdirTemp("", "atmos-run-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	r.workdir = filepath.Join(dir, "source")
+	if err := os.Mkdir(r.workdir, privateDirMode); err != nil {
+		return err
+	}
+	if err := r.checkout(ctx); err != nil {
+		return err
+	}
+	if podEnv.GetString("DESTROY") == "true" {
+		if err := r.terraform(ctx, os.Stdout, "destroy", terraformArgsSeparator, "-auto-approve"); err != nil {
+			return err
+		}
+		return record(runResult{Reason: "Destroyed"})
+	}
+	if !r.spec.PlanOnly {
+		if err := r.awaitDependencies(ctx); err != nil {
+			return err
+		}
+	}
+	return r.planAndDeploy(ctx, filepath.Join(dir, "review.tfplan"))
+}
+
+func (r *runner) command(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = r.workdir
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+	return cmd.Run()
+}
+
+func (r *runner) checkout(ctx context.Context) error {
+	env, err := gitEnvironment(ctx, r.client, r.namespace, r.repository, r.spec.RepositorySecret)
+	if err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"fetch", "--depth=1", terraformArgsSeparator, r.repository, r.spec.Revision}, {"checkout", "--detach", "FETCH_HEAD"}} {
+		if err := r.command(ctx, os.Stdout, env, "git", args...); err != nil {
+			return err
+		}
+	}
+	var refs bytes.Buffer
+	if err := r.command(ctx, &refs, env, "git", "rev-parse", "HEAD", "HEAD^{tree}"); err != nil {
+		return err
+	}
+	ids := strings.Fields(refs.String())
+	if len(ids) != 2 || ids[0] != r.spec.Revision || !commitSHA.MatchString(ids[1]) {
+		return errCheckoutRevision
+	}
+	r.tree = ids[1]
+	return nil
+}
+
+func (r *runner) terraform(ctx context.Context, stdout io.Writer, action string, args ...string) error {
+	args = append([]string{"terraform", action, r.spec.Component, "-s", r.spec.Stack}, args...)
+	return r.command(ctx, stdout, nil, "atmos", args...)
+}
+
+func (r *runner) awaitDependencies(ctx context.Context) error {
+	var graph bytes.Buffer
+	if err := r.command(ctx, &graph, nil, "atmos", "list", "dependencies", r.spec.Component, "-s", r.spec.Stack, "--direction", "forward", "--format", "json"); err != nil {
+		return err
+	}
+	deps, err := directDependencies(graph.Bytes(), &r.spec)
+	if err != nil {
+		return err
+	}
+	return r.waitDependencies(ctx, deps)
+}
+
+func (r *runner) readPlan(ctx context.Context, path string) (string, *planSummary, error) {
+	var show bytes.Buffer
+	if err := r.terraform(ctx, &show, "show", terraformArgsSeparator, "-json", path); err != nil {
+		return "", nil, err
+	}
+	return fingerprint(show.Bytes(), r.repository, r.tree, &r.spec)
+}
+
+// Address the PR artifact by the Git tree, which survives a merge or squash.
+// Verify the downloaded content even if the store accepted an overwrite.
+func (r *runner) storedPlan(ctx context.Context, action, flag, path string) error {
+	env := append(os.Environ(), "ATMOS_CI_SHA="+r.tree)
+	return r.command(ctx, os.Stdout, env, "atmos", "terraform", "planfile", action, r.spec.Component, "-s", r.spec.Stack,
+		"--store", r.spec.PlanfileStore, flag, path)
+}
+
+func (r *runner) planAndDeploy(ctx context.Context, path string) error {
+	if err := r.terraform(ctx, os.Stdout, "plan", terraformArgsSeparator, "-out="+path); err != nil {
+		return err
+	}
+	plan, changes, err := r.readPlan(ctx, path)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, "Reviewed plan ID:", plan)
+	if r.spec.PlanOnly && r.spec.PlanfileStore != "" {
+		if err := r.storedPlan(ctx, "upload", "--planfile", path); err != nil {
+			return fmt.Errorf("upload reviewed plan: %w", err)
+		}
+	}
+	if r.spec.PlanOnly || r.spec.ApprovePlan == "" {
+		return record(runResult{Reason: "PendingApproval", Plan: plan, Changes: changes})
+	}
+	approved, err := r.approved(ctx, plan)
+	if err != nil {
+		return err
+	}
+	if !approved {
+		return record(runResult{Reason: "PlanMismatch", Plan: plan, Changes: changes})
+	}
+	return r.deploy(ctx, path, plan, changes)
+}
+
+func (r *runner) deploy(ctx context.Context, path, plan string, changes *planSummary) error {
+	if err := record(runResult{DeployStarted: true}); err != nil {
+		return err
+	}
+	args := []string{"--planfile", path}
+	if r.spec.ApprovePlan == "reviewed" && r.spec.PlanfileStore != "" {
+		// The operator already compared the binary to its receipt and fresh plan.
+		// Keep deploy from substituting another plan selected by a CI hook.
+		args = append(args, "--verify-plan=false")
+	}
+	if err := r.terraform(ctx, os.Stdout, "deploy", args...); err != nil {
+		return err
+	}
+	if r.spec.Outputs != nil {
+		if err := r.writeOutputs(ctx, r.spec.Outputs.Name); err != nil {
+			return err
+		}
+	}
+	return record(runResult{Reason: reasonApplied, Plan: plan, Changes: changes})
+}
+
+func (r *runner) approved(ctx context.Context, plan string) (bool, error) {
+	if r.spec.ApprovePlan != "reviewed" {
+		return r.spec.ApprovePlan == plan || r.spec.ApprovePlan == "auto", nil
+	}
+	var cm core.ConfigMap
+	err := r.client.Get(ctx, client.ObjectKey{Namespace: r.namespace, Name: receiptName(plan)}, &cm)
+	if err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if !validReceipt(&cm, plan) {
+		return false, nil
+	}
+	if r.spec.PlanfileStore == "" {
+		return true, nil
+	}
+	dir, err := os.MkdirTemp("", "atmos-reviewed-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "reviewed.tfplan")
+	if err := r.storedPlan(ctx, "download", "--output", path); err != nil {
+		return false, fmt.Errorf("download reviewed plan: %w", err)
+	}
+	reviewed, _, err := r.readPlan(ctx, path)
+	return reviewed == plan, err
+}
+
+func (r *runner) writeOutputs(ctx context.Context, name string) error {
+	var out bytes.Buffer
+	if err := r.terraform(ctx, &out, "output", terraformArgsSeparator, "-json"); err != nil {
+		return err
+	}
+	var values map[string]struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &values); err != nil {
+		return err
+	}
+	data := map[string][]byte{}
+	for key, value := range values {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, value.Value); err != nil {
+			return err
+		}
+		data[key] = compact.Bytes()
+	}
+	patch, err := json.Marshal([]map[string]any{{"op": "add", "path": "/data", "value": data}})
+	if err != nil {
+		return err
+	}
+	var secret core.Secret
+	secret.Name, secret.Namespace = name, r.namespace
+	return r.client.Patch(ctx, &secret, client.RawPatch(types.JSONPatchType, patch))
+}

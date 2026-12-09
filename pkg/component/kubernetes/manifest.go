@@ -159,7 +159,11 @@ func loadManifestFile(path string) ([]*unstructured.Unstructured, error) {
 	return decodeObjects(data)
 }
 
-func decodeObjects(data []byte) ([]*unstructured.Unstructured, error) {
+func decodeObjects(data []byte) ([]*unstructured.Unstructured, error) { return DecodeManifest(data) }
+
+// DecodeManifest reads a multi-document Kubernetes YAML or JSON stream.
+func DecodeManifest(data []byte) ([]*unstructured.Unstructured, error) {
+	defer perf.Track(nil, "kubernetes.DecodeManifest")()
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), yamlDecodeBufferSize)
 	objects := make([]*unstructured.Unstructured, 0)
 

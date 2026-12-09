@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitea-planner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gitea-planner
+rules:
+  - apiGroups: ["atmos.tools"]
+    resources: ["atmoscomponents"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gitea-planner
+subjects:
+  - kind: ServiceAccount
+    name: gitea-planner
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gitea-planner
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gitea-planner
+spec:
+  serviceAccountName: gitea-planner
+  initContainers:
+    - name: copy-atmos
+      image: OPERATOR_IMAGE
+      command: ["cp", "/usr/local/bin/atmos", "/tools/atmos"]
+      volumeMounts:
+        - { name: tools, mountPath: /tools }
+  containers:
+    - name: runner
+      image: gitea/runner:5.4.1
+      env:
+        - { name: GITEA_INSTANCE_URL, value: GIT_URL }
+        - { name: GITEA_RUNNER_NAME, value: operator-planner }
+        - { name: GITEA_RUNNER_LABELS, value: "atmos-planner:host" }
+        - name: GITEA_RUNNER_REGISTRATION_TOKEN
+          valueFrom:
+            secretKeyRef: {name: planner-registration, key: token}
+        - { name: CONFIG_FILE, value: /planner/runner.yaml }
+      volumeMounts:
+        - { name: tools, mountPath: /tools, readOnly: true }
+        - { name: scripts, mountPath: /planner, readOnly: true }
+  volumes:
+    - { name: tools, emptyDir: {} }
+    - name: scripts
+      configMap: {name: planner-scripts}

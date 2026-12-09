@@ -1,0 +1,47 @@
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosRepository
+metadata:
+  name: demo
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  url: REPOSITORY_URL
+  planfileStore: reviews
+---
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosStack
+metadata:
+  name: local
+spec:
+  repositoryRef: {name: demo}
+  stack: local
+---
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosComponent
+metadata:
+  name: example
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  repositoryRef: {name: demo}
+  approvePlan: reviewed
+  stack: local
+  component: example
+  kind: terraform
+  destroyResourcesOnDeletion: true
+  serviceAccountName: demo-runner
+  writeOutputsToSecret: {name: demo-outputs}
+---
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosComponent
+metadata:
+  name: seed
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  repositoryRef: {name: demo}
+  stack: local
+  component: seed
+  kind: terraform
+  approvePlan: auto
+  destroyResourcesOnDeletion: true
+  serviceAccountName: demo-runner

@@ -1,0 +1,15 @@
+name: Atmos branch plan
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+jobs:
+  plan:
+    if: gitea.event.pull_request.head.repo.full_name == gitea.repository
+    runs-on: atmos-planner
+    steps:
+      - name: Plan the proposed revision and post it to the PR
+        env:
+          REVISION: ${{ gitea.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ gitea.event.pull_request.number }}
+          PLAN_COMMENT_TOKEN: ${{ secrets.PLAN_COMMENT_TOKEN }}
+        run: /tools/atmos /planner/plan.star
