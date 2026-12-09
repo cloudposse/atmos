@@ -145,18 +145,21 @@ func (r *releaseReview) permitsRecovery() bool {
 func diffManifests(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo,
 	flags map[string]any, spec *chartSpec,
 ) (string, string, error) {
-	path, reviewed := flags[ReviewDigestFileFlag].(string)
-	if !reviewed {
-		if hasExplicitLifecycleFlags(flags) {
-			return "", "", fmt.Errorf("%w: Helm lifecycle overrides on a preview require --%s", errUtils.ErrInvalidConfig, ReviewDigestFileFlag)
-		}
-		baseline, renderSpec, err := prepareDiff(ctx, config, info, flags, spec)
-		if err != nil {
-			return "", "", err
-		}
-		desired, err := renderChartManifest(ctx, renderSpec)
-		return baseline, desired, err
+	if path, reviewed := flags[ReviewDigestFileFlag].(string); reviewed {
+		return reviewedReleaseDiff(ctx, spec, flags, path)
 	}
+	if hasExplicitLifecycleFlags(flags) {
+		return "", "", fmt.Errorf("%w: Helm lifecycle overrides on a preview require --%s", errUtils.ErrInvalidConfig, ReviewDigestFileFlag)
+	}
+	baseline, renderSpec, err := prepareDiff(ctx, config, info, flags, spec)
+	if err != nil {
+		return "", "", err
+	}
+	desired, err := renderChartManifest(ctx, renderSpec)
+	return baseline, desired, err
+}
+
+func reviewedReleaseDiff(ctx context.Context, spec *chartSpec, flags map[string]any, path string) (string, string, error) {
 	if against := flagString(flags, flagAgainst); path == "" || flagString(flags, flagFromManifest) != "" || (against != "" && against != againstRelease) {
 		return "", "", fmt.Errorf("%w: --%s requires an output file and the live release baseline", errUtils.ErrInvalidConfig, ReviewDigestFileFlag)
 	}
