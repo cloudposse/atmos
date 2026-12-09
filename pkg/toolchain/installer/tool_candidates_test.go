@@ -190,7 +190,7 @@ func TestPreserveLegacyLatestIdentity(t *testing.T) {
 	require.NoError(t, os.WriteFile(catalog, []byte(`backends=["aqua:fixture/tools/dev"]`), 0o600))
 	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Registries: []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}}}
 	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")))
-	binary := inst.GetBinaryPath("fixture", "tools/dev", "2.0", "dev")
+	binary := inst.GetBinaryPath("fixture", "tools/dev", "2.0", EnsureWindowsExeExtension("dev"))
 	require.NoError(t, os.MkdirAll(filepath.Dir(binary), 0o700))
 	require.NoError(t, os.WriteFile(binary, nil, 0o700))
 	require.NoError(t, inst.CreateLatestFile("fixture", "tools/dev", "2.0"))

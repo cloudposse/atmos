@@ -16,6 +16,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/tests/testhelpers"
 )
 
 // outputToolchain is a pre-seeded toolchain install: no tool is downloaded, and the install
@@ -223,22 +224,14 @@ func TestPluginOwnedOutputReadUsesIdentityEnvironmentAndToolchain(t *testing.T) 
 func TestOutputPathUsesSelectedExternalCommand(t *testing.T) {
 	setup := newOutputToolchain(t)
 	custom := t.TempDir()
-	name := "fixture-tool"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
 	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
-	require.NoError(t, os.WriteFile(filepath.Join(setup.ambient, name), []byte("selected"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(custom, name), []byte("shadow"), 0o700))
+	testhelpers.WritePathCommand(t, setup.ambient, "fixture-tool", "selected")
+	testhelpers.WritePathCommand(t, custom, "fixture-tool", "shadow")
 	run := setup.read(t, "", func(sections map[string]any) {
 		sections["dependencies"] = map[string]any{"tools": map[string]any{"fixture-tool": "system"}}
 		sections[cfg.EnvSectionName] = map[string]any{"PATH": custom}
 	}, nil)
-	path, ok := hasFixtureTool(run.env["PATH"])
-	require.True(t, ok)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "selected", string(data))
+	require.Equal(t, "selected", testhelpers.RunPathCommand(t, run.env["PATH"], "fixture-tool"))
 	require.Contains(t, filepath.SplitList(run.env["PATH"]), custom)
 	require.NotContains(t, filepath.SplitList(run.env["PATH"]), setup.ambient)
 }

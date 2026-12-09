@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/lockfile"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry/aqua"
@@ -497,7 +498,7 @@ func TestMiseAquaSubpackagesHaveIndependentArtifacts(t *testing.T) {
 		mux.HandleFunc("/pkgs/"+id+"/registry.yaml", func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, "packages:\n  - type: http\n    name: %s\n    repo_owner: kubernetes\n    repo_name: kubernetes\n    url: %s/asset/{{.RepoName}}/%s\n    format: raw\n", id, server.URL, name)
 		})
-		mux.HandleFunc("/asset/kubernetes/"+name, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, name+" artifact") })
+		mux.HandleFunc("/asset/kubernetes/"+installer.EnsureWindowsExeExtension(name), func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, name+" artifact") })
 	}
 	mux.HandleFunc("/repos/kubernetes/kubernetes/releases", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `[{"tag_name":"v1.31.3"}]`) })
 	inst := NewInstallerForConfig(cfg)
@@ -527,7 +528,7 @@ func TestMiseAquaSubpackagesHaveIndependentArtifacts(t *testing.T) {
 	for _, name := range []string{"kubectl", "kubeadm"} {
 		id := "kubernetes/kubernetes/" + name
 		entry := lock.Tools[id].Versions["1.31.3"].Platforms[runtime.GOOS+"_"+runtime.GOARCH]
-		require.Equal(t, server.URL+"/asset/kubernetes/"+name, entry.URL)
+		require.Equal(t, server.URL+"/asset/kubernetes/"+installer.EnsureWindowsExeExtension(name), entry.URL)
 		require.NotEmpty(t, entry.Checksum)
 	}
 	cfg.Toolchain.FrozenLockFile = true

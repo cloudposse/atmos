@@ -41,7 +41,11 @@ func RunPackageRequests(ctx context.Context, args []string, o PackageOptions) (b
 		}
 		return true, err
 	}
-	p := packagePlan{cfg: cfg, options: o, requests: map[string]string{}, identities: map[string]string{}, namesByIdentity: map[string]string{}, groups: map[string][]SystemSelection{}}
+	p := packagePlan{
+		cfg: cfg, options: o,
+		requests: map[string]string{}, identities: map[string]string{}, namesByIdentity: map[string]string{},
+		groups: map[string][]SystemSelection{}, nativeJobByRequest: map[string]string{},
+	}
 	for _, spec := range specs {
 		if err := p.addSpec(spec, len(args) > 0); err != nil {
 			return true, err
@@ -81,6 +85,7 @@ type packagePlan struct {
 	requests, identities, namesByIdentity map[string]string
 	groups                                map[string][]SystemSelection
 	native                                []string
+	nativeJobByRequest                    map[string]string
 	completedNative                       map[string]string
 	pathTools                             []string
 	skipped                               int
@@ -210,7 +215,9 @@ func (p *packagePlan) collect(s *SystemSelection) error {
 		p.skipped++
 		ui.Infof("Skipped %s (already installed)", s.Name)
 	case s.Manager == managerAtmos:
-		p.native = append(p.native, s.nativeTarget+"@"+s.Pin)
+		job := s.nativeTarget + "@" + s.Pin
+		p.nativeJobByRequest[s.Name] = job
+		p.native = append(p.native, job)
 	default:
 		p.groups[s.Manager] = append(p.groups[s.Manager], *s)
 	}
@@ -275,16 +282,23 @@ func (p *packagePlan) preview() error {
 }
 
 // Record explicit arguments in declaration order, including successful native
-// jobs when a sibling failed. Implicit fallback jobs have no argument to record.
+// jobs when a sibling failed. A system declaration keeps its requested pin.
 func (p *packagePlan) record(args []string, partial bool) error {
 	var errs []error
 	for _, spec := range args {
 		key, v, _ := ParseToolVersionArg(spec)
-		if pin, ok := p.completedNative[spec]; ok {
-			v = pin
-		} else if partial {
+		job := spec
+		request, system := p.requests[key]
+		if system {
+			job = p.nativeJobByRequest[key]
+		}
+		pin, completed := p.completedNative[job]
+		if partial && !completed {
 			continue
-		} else if pin, ok := p.requests[key]; ok {
+		}
+		if system {
+			v = request
+		} else if completed {
 			v = pin
 		}
 		if v != "" {

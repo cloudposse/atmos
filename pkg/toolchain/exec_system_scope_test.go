@@ -184,11 +184,10 @@ func TestExternalPathChildProcess(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	source := filepath.Join(ambient, name)
-	if err := os.Link(self, source); err != nil {
-		data, err := os.ReadFile(self)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(source, data, 0o700))
-	}
+	// A hard link to this running test executable cannot be removed on Windows.
+	data, err := os.ReadFile(self)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(source, data, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(managed, name), []byte("wrong executable"), 0o700))
 	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
 	t.Setenv("PATH", strings.Join([]string{managed, ambient}, string(os.PathListSeparator)))

@@ -27,6 +27,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/provisioner"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/tests/testhelpers"
 )
 
 // testEnvToolchainProbe names a file. A process started with it set records how it was
@@ -935,14 +936,10 @@ func TestRestoredPlanRetriesAfterModuleDownloadFailure(t *testing.T) {
 
 func TestComponentPathKeepsExternalCommand(t *testing.T) {
 	host, component := t.TempDir(), t.TempDir()
-	name := "probe"
-	if runtime.GOOS == "windows" {
-		name = "probe.exe"
-	}
 	for _, fixture := range []struct{ dir, name, value string }{
-		{host, name, "selected"}, {component, name, "shadow"}, {host, "sibling", "unselected"}, {component, "sibling", "component"},
+		{host, "probe", "selected"}, {component, "probe", "shadow"}, {host, "sibling", "unselected"}, {component, "sibling", "component"},
 	} {
-		require.NoError(t, os.WriteFile(filepath.Join(fixture.dir, fixture.name), []byte(fixture.value), 0o700))
+		testhelpers.WritePathCommand(t, fixture.dir, fixture.name, fixture.value)
 	}
 	t.Setenv("PATH", host)
 	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
@@ -959,10 +956,9 @@ func TestComponentPathKeepsExternalCommand(t *testing.T) {
 		dirs := filepath.SplitList(strings.TrimPrefix(env[0], "PATH="))
 		require.Len(t, dirs, 2)
 		require.Equal(t, component, dirs[1])
-		got, err := os.ReadFile(filepath.Join(dirs[0], name))
-		require.NoError(t, err)
-		require.Equal(t, "selected", string(got))
-		require.NoFileExists(t, filepath.Join(dirs[0], "sibling"))
+		path := strings.TrimPrefix(env[0], "PATH=")
+		require.Equal(t, "selected", testhelpers.RunPathCommand(t, path, "probe"))
+		require.Equal(t, "component", testhelpers.RunPathCommand(t, path, "sibling"))
 	}
 	require.Empty(t, tenv.ToolchainDirs(), "rebasing a child must not change the shared environment")
 }

@@ -315,7 +315,8 @@ func TestUnsatisfiedHostInstallSuggestsAvailableVersions(t *testing.T) {
 
 func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
 	cfg, root := packageFixture(t)
-	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("# retained\n"), 0o600))
+	cfg.Toolchain.Prefer = []string{managerAtmos}
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("# retained\ndemo/fresh 2\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "localcmd"), nil, 0o700))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "failed") {
@@ -331,7 +332,7 @@ func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
 	inst := NewInstallerForConfig(cfg)
 	_, err := inst.Install("demo", "cached", "1")
 	require.NoError(t, err)
-	handled, err := RunPackageRequests(t.Context(), []string{"localcmd@system", "demo/fresh@2", "demo/cached@1", "demo/failed@1", "demo/fresh@1"}, PackageOptions{Action: "install", AsDefault: true, MaxConcurrency: 3})
+	handled, err := RunPackageRequests(t.Context(), []string{"localcmd@system", "demo/fresh@2", "demo/cached@1", "system:demo/failed@1", "demo/fresh@1", "system:demo/fresh"}, PackageOptions{Action: "install", AsDefault: true, MaxConcurrency: 3})
 	require.True(t, handled)
 	require.ErrorContains(t, err, "demo/failed")
 	manifest, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
@@ -342,6 +343,8 @@ func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
 	_, err = inst.FindBinaryPath("demo", "fresh", "2")
 	require.NoError(t, err)
 	require.Equal(t, []string{"1"}, manifest.Tools["demo/cached"])
+	require.Equal(t, []string{"present"}, manifest.Tools["system:demo/fresh"])
+	require.NotContains(t, manifest.Tools, "system:demo/failed")
 	require.NotContains(t, manifest.Tools, "demo/failed")
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry/aqua"
 	"github.com/stretchr/testify/require"
@@ -282,7 +283,7 @@ func TestBoundedMiseInspectionAndUpdate(t *testing.T) {
 		mux.HandleFunc("/pkgs/"+owner+"/tool/registry.yaml", func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, "packages:\n  - type: http\n    repo_owner: %s\n    repo_name: tool\n    version_source: github_tag\n    url: %s/assets/%s\n    format: raw\n", owner, server.URL, owner)
 		})
-		mux.HandleFunc("/assets/"+owner, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, owner+" payload") })
+		mux.HandleFunc("/assets/"+installer.EnsureWindowsExeExtension(owner), func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, owner+" payload") })
 		mux.HandleFunc("/repos/"+owner+"/tool/tags", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("per_page") == "1" {
 				fmt.Fprint(w, `[{"name":"1.9.0"}]`)

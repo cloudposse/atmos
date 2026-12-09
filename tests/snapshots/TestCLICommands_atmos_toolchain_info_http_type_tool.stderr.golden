@@ -4,4 +4,4 @@ Repository: https://github.com/aws/aws-cli
 
 No versions installed
 
-💡 Use atmos toolchain install aws/aws-cli@<version> to install
+💡 Use atmos toolchain install aws/aws-cli@X.X.X to install
