@@ -117,6 +117,7 @@ var (
 	ErrFailedMarshalConfigToYaml             = errors.New("failed to marshal config to YAML")
 	ErrPublicYAMLConversion                  = errors.New("failed to convert stack config YAML for the public API")
 	ErrPublicYAMLUnconvertibleFunction       = errors.New("a YAML function tag was decoded into a field the public decoder cannot convert")
+	ErrSpaceliftInvalidLabels                = errors.New("settings.spacelift.labels must be a list of strings")
 	ErrStacksDirectoryDoesNotExist           = errors.New("directory for Atmos stacks does not exist")
 	ErrMissingAtmosConfig                    = errors.New("atmos configuration not found or invalid")
 	ErrNotInGitRepository                    = errors.New("not inside a git repository")

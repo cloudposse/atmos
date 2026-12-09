@@ -100,7 +100,7 @@ Affected public entry points:
   converted result of `TransformStackConfigToSpaceliftStacks`.
 - `pkg/stack`: `ProcessYAMLConfigFiles` converts its maps with `PublicMap`. Its YAML documents keep the
   tagged nodes the CLI prints. A document that still needs a change (a source inside text, or repeated
-  tagged keys) is paired with its own stack config by the name the new `exec.StackFileName` derives
+  tagged keys) is paired with its own stack config by the name the new `config.StackFileName` (in `pkg/config`, which owns stack naming) derives
   (extracted from `exec.ProcessYAMLConfigFiles`, which now uses it too), never by content, and rendered
   again from the converted config (`pkg/stack/public_yaml.go`), so it agrees with its map entry. A
   document is rendered from its config only when that config's YAML is the document itself. When two
@@ -149,6 +149,11 @@ Affected public entry points:
   caller's value, such as a promoted field of an unexported embedded pointer that a custom `UnmarshalYAML`
   filled (`yamlsource.HoldsTransport`).
 - The `Public` doc states that sharing is kept between references of the same type only.
+- `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` reads `settings.spacelift.labels` with checked
+  assertions. A label that is an `Unevaluated` value (as public stack output holds a tagged label) becomes its
+  readable text `!tag argument`, the same text the internal pipeline's labels become in the public result;
+  any other non-string label, or labels that are not a list, fail with `ErrSpaceliftInvalidLabels` instead
+  of panicking.
 
 ## Validation
 
@@ -193,6 +198,9 @@ Affected public entry points:
   `TestUnmarshalYAMLRejectsFunctionsItCannotConvert` and `TestHoldsTransport`. `TestWriteProjectEncodesTheBasePath`
   now really creates the project under the quoted directory (through `GOTMPDIR`), and
   `TestLeaksPathChecksDecodedScalars` covers a Windows path escaped in a quoted scalar.
+- `TestTransformStackConfigToSpaceliftStacksAcceptsUnevaluatedLabels`,
+  `TestTransformStackConfigToSpaceliftStacksRejectsInvalidLabels` and `TestExplicitSpaceliftLabels` cover the
+  label handling; `TestStackFileName` moved with the helper to `pkg/config`.
 - `go test` passed for `pkg/utils`, `pkg/merge`, `pkg/describe`, `pkg/stack`, `pkg/spacelift`,
   `pkg/function/...`, `pkg/list/...`, `pkg/secrets/...` and `internal/exec`. golangci-lint was not run
   locally; CI is the first lint pass.

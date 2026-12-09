@@ -1,4 +1,4 @@
-package exec
+package config
 
 import (
 	"path/filepath"

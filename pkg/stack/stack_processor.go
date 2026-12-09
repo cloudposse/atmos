@@ -2,6 +2,7 @@ package stack
 
 import (
 	"github.com/cloudposse/atmos/internal/exec"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -54,7 +55,7 @@ func ProcessYAMLConfigFiles(
 	}
 	names := make([]string, len(filePaths))
 	for i, filePath := range filePaths {
-		names[i] = exec.StackFileName(stacksBasePath, filePath)
+		names[i] = cfg.StackFileName(stacksBasePath, filePath)
 	}
 	publicStacks := yamlsource.PublicMap(mapResult)
 	listResult, err = publicStackDocuments(listResult, names, mapResult, publicStacks)

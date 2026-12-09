@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
@@ -174,9 +175,9 @@ func TransformStackConfigToSpaceliftStacks(
 						continue
 					}
 
-					spaceliftExplicitLabels := []any{}
-					if i, ok2 := spaceliftSettings["labels"]; ok2 {
-						spaceliftExplicitLabels = i.([]any)
+					spaceliftExplicitLabels, labelsErr := explicitSpaceliftLabels(spaceliftSettings)
+					if labelsErr != nil {
+						return nil, fmt.Errorf("%w: component '%s' in stack '%s'", labelsErr, component, stackName)
 					}
 
 					spaceliftConfig := map[string]any{}
@@ -296,9 +297,7 @@ func TransformStackConfigToSpaceliftStacks(
 					for _, v := range componentDeps {
 						labels = append(labels, fmt.Sprintf("deps:"+stackConfigPathTemplate, v))
 					}
-					for _, v := range spaceliftExplicitLabels {
-						labels = append(labels, v.(string))
-					}
+					labels = append(labels, spaceliftExplicitLabels...)
 
 					var terraformComponentNamesInCurrentStack []string
 
@@ -463,4 +462,34 @@ func TransformStackConfigToSpaceliftStacks(
 	}
 
 	return yamlsource.PublicMap(res), nil
+}
+
+// explicitSpaceliftLabels returns settings.spacelift.labels. A label that is an unevaluated YAML
+// function, as public results hold it (for example from stack.ProcessYAMLConfigFiles), is its
+// readable text "!tag argument", the same text the internal pipeline's labels become in the
+// public result. Any other value that is not a string is an error rather than a panic.
+func explicitSpaceliftLabels(spaceliftSettings map[string]any) ([]string, error) {
+	raw, ok := spaceliftSettings["labels"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	switch items := raw.(type) {
+	case []string:
+		return items, nil
+	case []any:
+		labels := make([]string, 0, len(items))
+		for i, item := range items {
+			switch label := item.(type) {
+			case string:
+				labels = append(labels, label)
+			case yamlsource.Unevaluated:
+				labels = append(labels, label.String())
+			default:
+				return nil, fmt.Errorf("%w: item %d is %T", errUtils.ErrSpaceliftInvalidLabels, i, item)
+			}
+		}
+		return labels, nil
+	default:
+		return nil, fmt.Errorf("%w: got %T", errUtils.ErrSpaceliftInvalidLabels, raw)
+	}
 }
