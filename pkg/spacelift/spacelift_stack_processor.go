@@ -483,19 +483,25 @@ func explicitSpaceliftLabels(spaceliftSettings map[string]any) ([]string, error)
 		}
 		return labels, nil
 	case []any:
-		labels := make([]string, 0, len(items))
-		for i, item := range items {
-			switch label := item.(type) {
-			case string:
-				labels = append(labels, yamlsource.Readable(label))
-			case yamlsource.Unevaluated:
-				labels = append(labels, label.String())
-			default:
-				return nil, fmt.Errorf("%w: item %d is %T", errUtils.ErrSpaceliftInvalidLabels, i, item)
-			}
-		}
-		return labels, nil
+		return readableSpaceliftLabelItems(items)
 	default:
 		return nil, fmt.Errorf("%w: got %T", errUtils.ErrSpaceliftInvalidLabels, raw)
 	}
+}
+
+// readableSpaceliftLabelItems returns the readable text of each label in a decoded YAML list, and
+// an error for an item that is neither a string nor an unevaluated YAML function.
+func readableSpaceliftLabelItems(items []any) ([]string, error) {
+	labels := make([]string, 0, len(items))
+	for i, item := range items {
+		switch label := item.(type) {
+		case string:
+			labels = append(labels, yamlsource.Readable(label))
+		case yamlsource.Unevaluated:
+			labels = append(labels, label.String())
+		default:
+			return nil, fmt.Errorf("%w: item %d is %T", errUtils.ErrSpaceliftInvalidLabels, i, item)
+		}
+	}
+	return labels, nil
 }

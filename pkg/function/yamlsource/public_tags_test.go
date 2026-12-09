@@ -1,6 +1,8 @@
 package yamlsource
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -178,4 +180,53 @@ func TestPublicTagsGivesRepairedAnchorsUniqueNames(t *testing.T) {
 	again := reparsed.Content[0].Content[7]
 	require.Equal(t, yaml.AliasNode, again.Kind)
 	assert.Equal(t, "kept", again.Alias.Value, "the retained alias still refers to the retained anchor")
+}
+
+func TestPublicTagsResumesSuffixesWithoutReusingRetainedAnchors(t *testing.T) {
+	// The retained &saved-3 must be skipped even though the search for "saved" resumes after the
+	// last suffix it gave out, or "again" would resolve to the repaired copy.
+	var document yaml.Node
+	input := "x: &saved [*saved]\nk-!env KEY: authored\nbase: &saved-3 kept\n" +
+		"c1: *saved\nc2: *saved\nc3: *saved\nagain: *saved-3\n"
+	require.NoError(t, yaml.Unmarshal([]byte(input), &document))
+	document.Content[0].Content[0].Value = "k-" + marker("!env", "KEY")
+	assert.True(t, PublicTags(&document))
+
+	out, err := yaml.Marshal(&document)
+	require.NoError(t, err)
+	want := "k-!env KEY: authored\nbase: &saved-3 kept\n" +
+		"c1: &saved [*saved]\nc2: &saved-2 [*saved-2]\nc3: &saved-4 [*saved-4]\nagain: *saved-3\n"
+	assert.Equal(t, want, string(out))
+
+	var reparsed yaml.Node
+	require.NoError(t, yaml.Unmarshal(out, &reparsed))
+	again := reparsed.Content[0].Content[11]
+	require.Equal(t, yaml.AliasNode, again.Kind)
+	assert.Equal(t, "kept", again.Alias.Value, "the retained alias still refers to the retained anchor")
+}
+
+func TestPublicTagsNamesManyRepairedCopiesOfOneAnchor(t *testing.T) {
+	// Every surviving alias to the dropped recursive value gets its own copy and its own anchor.
+	const copies = 10_000
+	var input strings.Builder
+	input.WriteString("x: &saved [*saved]\nk-!env KEY: authored\n")
+	for i := range copies {
+		input.WriteString("c" + strconv.Itoa(i) + ": *saved\n")
+	}
+	var document yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(input.String()), &document))
+	document.Content[0].Content[0].Value = "k-" + marker("!env", "KEY")
+	assert.True(t, PublicTags(&document))
+
+	entries := document.Content[0].Content
+	require.Len(t, entries, 2*(copies+1))
+	assert.Equal(t, "saved", entries[3].Anchor)
+	assert.Equal(t, "saved-2", entries[5].Anchor)
+	assert.Equal(t, "saved-"+strconv.Itoa(copies), entries[len(entries)-1].Anchor)
+	seen := map[string]bool{}
+	for i := 3; i < len(entries); i += 2 {
+		anchor := entries[i].Anchor
+		require.False(t, seen[anchor], "anchor %q is given out once", anchor)
+		seen[anchor] = true
+	}
 }

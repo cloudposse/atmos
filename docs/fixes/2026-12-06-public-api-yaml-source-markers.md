@@ -159,6 +159,10 @@ Affected public entry points:
 - Alias repair gives each repaired copy that refers to itself an anchor name unused in the document
   (`saved-2`), so an alias to a retained anchor with the same name is not redirected, and turns a value
   reached directly while it is being copied into an alias to its copy, so it cannot recurse without end.
+  The suffix search for a base name resumes after the last suffix it gave out (still checking every anchor
+  in the document), so naming many copies of one anchor is linear rather than quadratic.
+- The `[]any` branch of the Spacelift label reading moved into its own helper, to keep the cyclomatic
+  complexity within the lint limit.
 
 ## Validation
 
@@ -211,6 +215,9 @@ Affected public entry points:
 - `TestPublicTagsGivesRepairedAnchorsUniqueNames`, the "an ancestor reached directly" case (a stack
   overflow before) and `TestTransformStackConfigToSpaceliftStacksDeduplicatesLabelsAsTheyRead` fail on the
   previous code and pass now.
+- `TestPublicTagsNamesManyRepairedCopiesOfOneAnchor` names 10,000 copies of one anchor in 0.01s (2.67s
+  with the previous suffix search), and `TestPublicTagsResumesSuffixesWithoutReusingRetainedAnchors`
+  checks that a resumed search still skips a retained `saved-3`.
 - `go test` passed for `pkg/utils`, `pkg/merge`, `pkg/describe`, `pkg/stack`, `pkg/spacelift`,
   `pkg/function/...`, `pkg/list/...`, `pkg/secrets/...` and `internal/exec`. golangci-lint was not run
   locally; CI is the first lint pass.

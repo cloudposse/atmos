@@ -21,7 +21,12 @@ func PublicTags(node *yaml.Node) bool {
 	t := &tagger{dropped: map[*yaml.Node]bool{}}
 	changed := t.visit(node)
 	if len(t.dropped) > 0 {
-		repair := &aliasRepair{dropped: t.dropped, copying: map[*yaml.Node]*yaml.Node{}, anchors: map[string]bool{}}
+		repair := &aliasRepair{
+			dropped:    t.dropped,
+			copying:    map[*yaml.Node]*yaml.Node{},
+			anchors:    map[string]bool{},
+			nextSuffix: map[string]int{},
+		}
 		collectAnchors(node, repair.anchors)
 		repair.expand(node)
 	}
@@ -220,11 +225,13 @@ func markDropped(node *yaml.Node, dropped map[*yaml.Node]bool) {
 // the values being copied on the current path, mapped to their copies, so a value that refers to
 // itself (`&saved [*saved]`) becomes a copy that refers to itself instead of being copied without
 // end. Anchors holds every anchor name in the document, so such a copy gets a name of its own
-// and no alias to a retained anchor is redirected to it.
+// and no alias to a retained anchor is redirected to it. NextSuffix holds, for each base name,
+// the suffix to try next, so naming many copies of one anchor does not rescan the taken suffixes.
 type aliasRepair struct {
-	dropped map[*yaml.Node]bool
-	copying map[*yaml.Node]*yaml.Node
-	anchors map[string]bool
+	dropped    map[*yaml.Node]bool
+	copying    map[*yaml.Node]*yaml.Node
+	anchors    map[string]bool
+	nextSuffix map[string]int
 }
 
 // expand repairs the aliases under node.
@@ -264,15 +271,24 @@ func (r *aliasRepair) copy(node *yaml.Node) *yaml.Node {
 	return &out
 }
 
-// uniqueAnchor returns name, or name with the first free numeric suffix, and records it.
+// firstAnchorSuffix is the suffix of the second anchor with a base name: "saved", then "saved-2".
+const firstAnchorSuffix = 2
+
+// uniqueAnchor returns name, or name with the first free numeric suffix, and records it. The
+// search for a base name resumes after the suffix it last gave out: anchors are only ever added,
+// so every suffix before that one is still taken. Each candidate is still checked against every
+// anchor in the document, so retained anchors such as "saved-3" are never reused.
 func (r *aliasRepair) uniqueAnchor(name string) string {
 	if name == "" {
 		name = "repaired"
 	}
+	suffix := max(r.nextSuffix[name], firstAnchorSuffix)
 	candidate := name
-	for i := 2; r.anchors[candidate]; i++ {
-		candidate = name + "-" + strconv.Itoa(i)
+	for r.anchors[candidate] {
+		candidate = name + "-" + strconv.Itoa(suffix)
+		suffix++
 	}
+	r.nextSuffix[name] = suffix
 	r.anchors[candidate] = true
 	return candidate
 }
