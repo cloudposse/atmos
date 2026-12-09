@@ -16,7 +16,7 @@ data:
         hs.message = condition.message
         if condition.status == "True" and condition.reason == "Applied" then
           hs.status = "Healthy"
-        elseif condition.reason == "PendingApproval" or condition.reason == "RunnerFailed" or condition.reason == "PlanMismatch" or condition.reason == "RepositoryMissing" or condition.reason == "SourceStale" or condition.reason == "ReconcileFailed" then
+        elseif condition.reason == "PendingApproval" or condition.reason == "RunnerFailed" or condition.reason == "PlanMismatch" or condition.reason == "RepositoryMissing" or condition.reason == "SourceStale" or condition.reason == "ReconcileFailed" or condition.reason == "PolicyDenied" or condition.reason == "PolicyEvaluationFailed" then
           hs.status = "Degraded"
         end
       end

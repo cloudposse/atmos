@@ -88,7 +88,8 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 		v, err := field[status](preview, "status")
 		s = v
 		if cond := meta.FindStatusCondition(s.Conditions, "Ready"); cond != nil && cond.ObservedGeneration == preview.GetGeneration() {
-			if cond.Reason == "RepositoryMissing" || cond.Reason == "SourceStale" || cond.Reason == "ReconcileFailed" || cond.Reason == "StackSuspended" {
+			switch cond.Reason {
+			case "RepositoryMissing", "SourceStale", "ReconcileFailed", "StackSuspended", reasonPolicyDenied, reasonPolicyEvaluationFailed:
 				return false, fmt.Errorf("%w: %s: %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), cond.Message)
 			}
 		}

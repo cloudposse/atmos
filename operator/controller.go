@@ -313,6 +313,9 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 	if r.reuseFinishedRun(url, deleting) {
 		return s.report(ctx, r.Client, o, s.RunReason, spec.Revision)
 	}
+	if blocked := r.runPolicyCondition(ctx, deleting); blocked != nil {
+		return s.reportReady(ctx, r.Client, o, spec.Revision, blocked)
+	}
 	// Keep the failed Pod available for logs until a new run is due.
 	if r.failedPod != nil {
 		return client.IgnoreNotFound(r.Delete(ctx, r.failedPod))

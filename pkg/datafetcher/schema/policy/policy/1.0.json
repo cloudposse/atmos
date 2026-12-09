@@ -115,7 +115,7 @@
             "required": ["on", "action"],
             "properties": {
               "description": {"type": "string"},
-              "on": {"oneOf": [{"enum": ["terraform.plan", "operation", "atmos.affected", "function", "command", "component.command", "source", "plugin", "file", "auth"]}, {"$ref": "#/$defs/error_events"}]},
+              "on": {"oneOf": [{"enum": ["terraform.plan", "operation", "atmos.affected", "function", "command", "component.command", "operator.run", "source", "plugin", "file", "auth"]}, {"$ref": "#/$defs/error_events"}]},
               "allowed_roots": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
               "engine": {"enum": ["cel", "starlark", "opa", "jsonschema"], "default": "cel"},
               "opa": {"type": "object", "additionalProperties": false, "required": ["query", "modules"], "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 65536}, "modules": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "rego_version": {"enum": [0, 1], "default": 0}}},
@@ -200,6 +200,7 @@
               }
             },
             "allOf": [
+              {"if": {"properties": {"on": {"const": "operator.run"}}}, "then": {"properties": {"action": {"const": "deny"}}, "not": {"required": ["match"]}}},
               {"if": {"properties": {"action": {"const": "retry"}}}, "then": {"required": ["with"], "properties": {"on": {"$ref": "#/$defs/error_events"}, "with": {"$ref": "#/$defs/retry"}}}},
               {"if": {"properties": {"on": {"$ref": "#/$defs/error_events"}}}, "then": {"properties": {"action": {"enum": ["deny", "retry"]}}}},{"if": {"properties": {"on": {"const": "file"}}}, "then": {"required": ["files"]}, "else": {"not": {"required": ["files"]}}},
               {"if": {"required": ["engine"], "properties": {"engine": {"const": "opa"}}}, "then": {"required": ["opa"], "not": {"anyOf": [{"required": ["rule"]}, {"required": ["schema"]}]}}, "else": {"not": {"required": ["opa"]}}},

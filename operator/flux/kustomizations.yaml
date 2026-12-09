@@ -28,7 +28,7 @@ spec:
         has(status.observedGeneration) && status.observedGeneration == metadata.generation &&
         has(status.observedRevision) && status.observedRevision == spec.revision &&
         has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.observedGeneration == metadata.generation &&
-        c.status == 'False' && c.reason in ['PlanMismatch', 'RunnerFailed', 'ReconcileFailed', 'PendingApproval'])
+        c.status == 'False' && c.reason in ['PlanMismatch', 'RunnerFailed', 'ReconcileFailed', 'PolicyDenied', 'PolicyEvaluationFailed', 'PendingApproval'])
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

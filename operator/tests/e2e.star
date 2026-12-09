@@ -22,6 +22,35 @@ def install(image, work):
     operator(args + ["--upgrade"])
     operator(args + ["--diff"])
 
+def check_namespace_policy(root, work, image):
+    # Run the documented overlay with the image built from this checkout.
+    directory = work + "/bootstrap/components/kubernetes/policy-controller"
+    run(["cp", "-R", root + "/operator/demo/namespace-policy", directory])
+    run(["cp", "-R", root + "/operator/config", directory + "/config"])
+    path = directory + "/kustomization.yaml"
+    overlay = yaml.decode(fs.read_file(path))
+    overlay["resources"] = ["config"]
+    overlay["images"] = [{"name": "ghcr.io/cloudposse/atmos", "newName": image.split(":")[0], "newTag": image.split(":")[1]}]
+    fs.write_file(path, json.encode(overlay), overwrite=True)
+    fixture(work, "policy-controller")
+    kubectl(["rollout", "status", "deploy/atmos-operator", "--timeout=2m"])
+    repository = {"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosRepository", "metadata": {"name": "policy-test"},
+                  "spec": {"url": "https://example.org/unused.git"}}
+    fixture(work, "policy-repository", json.encode(repository))
+    revision = "a" * 40
+    component = {"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent", "metadata": {"name": "wrong-namespace"},
+                 "spec": {"repositoryRef": {"name": "policy-test"}, "kind": "helm", "component": "network", "stack": "payments-prod",
+                          "approvePlan": "auto", "revision": revision}}
+    fixture(work, "policy-component", json.encode(component))
+    kubectl(["wait", "atmoscomponent/wrong-namespace", "--for=jsonpath={.status.conditions[0].reason}=PolicyDenied", "--timeout=45s"])
+    denied = resource("atmoscomponent", "wrong-namespace")
+    uid = denied["metadata"]["uid"]
+    check(denied["status"]["observedRevision"] == revision, "Denial did not identify the requested revision")
+    check(not kubectl(["get", "pods", "-l", "atmos.tools/component-uid=" + uid, "-o", "name"]).stdout, "Denied apply created a runner")
+    preview = operator(["branch-plan", "policy-test", revision, "payments-prod", "network"], check=False)
+    check(preview.exit_code != 0 and "payments/require-namespace" in preview.stderr, "Branch preview did not report the namespace denial")
+    check(not kubectl(["get", "pods", "-l", "atmos.tools/component-uid", "-o", "name"]).stdout, "Denied preview created a runner")
+
 def install_argo(root, work):
     fixture(work, "runner-rbac", fs.read_file(root + "/operator/demo/rbac.yaml"))
     fixture(work, "argocd")
@@ -169,6 +198,7 @@ def main():
     prepare_fixtures(root, work)
     cluster = cluster_up(root, work)
     install(cluster["image"], work)
+    check_namespace_policy(root, work, cluster["image"])
     install_argo(root, work)
     s = services_up(root, work, cluster)
     repo = propose(root, s, cluster["ip"])

@@ -18,6 +18,7 @@ const (
 	TerraformPlan    InputKind = "terraform.plan"
 	Operation        InputKind = "operation"
 	Command          InputKind = "command"
+	OperatorRun      InputKind = "operator.run"
 	ComponentCommand InputKind = "component.command"
 	Auth             InputKind = "auth"
 	Function         InputKind = "function"

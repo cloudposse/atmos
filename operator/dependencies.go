@@ -86,7 +86,7 @@ func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync s
 		return false, nil
 	}
 	switch cond.Reason {
-	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed":
+	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed", reasonPolicyDenied, reasonPolicyEvaluationFailed:
 		return false, fmt.Errorf("%w: %s/%s: %s", errUtils.ErrOperatorFailedDependency, dep.Stack, dep.Component, cond.Reason)
 	case reasonApplied:
 		return cond.Status == metav1.ConditionTrue, nil

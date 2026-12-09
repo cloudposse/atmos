@@ -6,6 +6,11 @@ components:
     argocd:
       provider: kustomize
       paths: ["."]
+    policy-controller:
+      provider: kustomize
+      paths: ["."]
+    policy-repository: {}
+    policy-component: {}
     flux:
       source:
         uri: https://github.com/fluxcd/flux2/releases/download/v2.6.4/install.yaml

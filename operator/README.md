@@ -43,6 +43,12 @@ The CLI uses the Kubernetes API with your kubeconfig and context. The installer 
 
 For private HTTPS sources, set `AtmosRepository.spec.secretRef.name` to a namespace-local `kubernetes.io/basic-auth` Secret. Grant each runner service account `get` on that named Secret. Grant the controller the same permission if it polls a branch. Use a read-only Git token as the password.
 
+## Restrict a stack to a runner namespace
+
+The [namespace policy overlay](demo/namespace-policy/kustomization.yaml) mounts a platform-owned Atmos policy on the controller. It denies runner Pods for the `payments-prod` stack in any other namespace. Set `namespace` and pin the controller image with Kustomize's `images` field. The overlay uses the same image for runner Pods. Manage this installation through the overlay so upgrades retain the policy. Restrict write access to its Deployment and policy ConfigMap.
+
+The controller evaluates the [example policy](demo/namespace-policy/policy.yaml) before scheduling previews, applies, and teardown. A denied component reports `Ready=False` and `PolicyDenied` with the rule name and reason for the current revision. See the [operator policy input fields](../website/docs/policies/admission.mdx#restrict-an-operator-run-to-a-namespace).
+
 ## Review on the pull request
 
 Register an AtmosRepository in the tenant namespace. Install this Atmos CLI and GitHub CLI on a trusted CI runner with access to that namespace. Configure the repository, stack, component and service account in the [GitHub workflow](github/branch-plan.yaml.in). Require the plan check and approval of the latest changes on the branch Argo tracks.
@@ -107,7 +113,7 @@ From the repository root, run the Starlark scenario with Docker running and Go, 
 go run . ./operator/tests/e2e.star
 ```
 
-This uses the checkout’s Atmos CLI for the host-side assertions, builds the same revision into the runner image, and imports it into an isolated K3s cluster. It verifies projected-token authentication against Floci STS, provisions local Gitea and Floci S3 planfile storage, opens a PR, generates its plan, records a second user's approval and merges. Argo then applies a dependent pair of components. The test checks the SSM parameter and output Secret, then confirms that an unreviewed commit fails its sync. It checks that a corrupt S3 archive fails the storage integrity check and a valid older archive fails the reviewed-plan comparison. Restoring the reviewed artifact allows apply. It disables a deployed Helm component in Git, verifies the release stays live, then deletes the component and checks that the operator uninstalls the release from its last applied checkout. It also exercises branch polling, CLI approval, stack suspension, destroy, and uninstall. The harness removes its disposable containers and keeps the plan and test diagnostics under `.context/`. Initial setup downloads images, Terraform's AWS provider and Argo CD manifests.
+This uses the checkout’s Atmos CLI for the host-side assertions, builds the same revision into the runner image, and imports it into an isolated K3s cluster. It mounts the namespace policy, checks that a denied branch plan creates no runner Pod, verifies projected-token authentication against Floci STS, provisions local Gitea and Floci S3 planfile storage, opens a PR, generates its plan, records a second user's approval and merges. Argo then applies a dependent pair of components. The test checks the SSM parameter and output Secret, then confirms that an unreviewed commit fails its sync. It checks that a corrupt S3 archive fails the storage integrity check and a valid older archive fails the reviewed-plan comparison. Restoring the reviewed artifact allows apply. It disables a deployed Helm component in Git, verifies the release stays live, then deletes the component and checks that the operator uninstalls the release from its last applied checkout. It also exercises branch polling, CLI approval, stack suspension, destroy, and uninstall. The harness removes its disposable containers and keeps the plan and test diagnostics under `.context/`. Initial setup downloads images, Terraform's AWS provider and Argo CD manifests.
 
 ## Run the Flux acceptance test
 

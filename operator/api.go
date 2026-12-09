@@ -135,7 +135,12 @@ func (s *status) report(ctx context.Context, c client.Client, o *unstructured.Un
 	case "RevisionProvidedByComponent", reasonApplied, "Resolved", "ComponentsReady", reasonDestroyed:
 		cond = metav1.ConditionTrue
 	}
-	meta.SetStatusCondition(&s.Conditions, metav1.Condition{Type: "Ready", Status: cond, Reason: reason, Message: readyMessage(s, reason), ObservedGeneration: o.GetGeneration()})
+	return s.reportReady(ctx, c, o, revision, &metav1.Condition{Status: cond, Reason: reason, Message: readyMessage(s, reason)})
+}
+
+func (s *status) reportReady(ctx context.Context, c client.Client, o *unstructured.Unstructured, revision string, ready *metav1.Condition) error {
+	ready.Type, ready.ObservedGeneration = "Ready", o.GetGeneration()
+	meta.SetStatusCondition(&s.Conditions, *ready)
 	s.ObservedRevision, s.ObservedSync, s.ObservedGeneration = revision, o.GetAnnotations()[syncRevision], o.GetGeneration()
 	prev, err := field[status](o, "status")
 	if err != nil {

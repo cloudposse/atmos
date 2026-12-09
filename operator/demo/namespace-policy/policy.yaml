@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: payments
+spec:
+  policies:
+    require-namespace:
+      on: operator.run
+      action: deny
+      rule: input.stack == 'payments-prod' && input.namespace != 'payments-prod'
+      reason: The payments-prod stack must run in the payments-prod namespace.

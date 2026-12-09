@@ -63,6 +63,8 @@ atmos gitops down
 
 Declare an `AtmosRepository` for the Git source and an `AtmosComponent` for each component in the stack that Kubernetes should reconcile. An `AtmosStack` reports how many of those components are ready. Argo CD or Flux can wait for readiness at the requested revision before releasing a dependent workload.
 
+Platform teams can restrict a stack to a runner namespace before the controller creates a Pod. [Operator admission policies](/policies/admission#restrict-an-operator-run-to-a-namespace)
+
 ### How component runs scale
 
 One controller Pod watches the namespace and creates a separate runner Pod for each component run. Each runner checks out the requested Git revision and executes Atmos with the component's service account. Kubernetes can schedule independent runners on different nodes.
