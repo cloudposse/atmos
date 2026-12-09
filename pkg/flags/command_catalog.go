@@ -9,19 +9,23 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/cloudposse/atmos/pkg/flags/compat"
+	"github.com/cloudposse/atmos/pkg/flags/preprocess"
 	"github.com/cloudposse/atmos/pkg/perf"
+	terminalenv "github.com/cloudposse/atmos/pkg/terminal/env"
 )
 
 // CommandCatalog is an immutable view of registered commands and their flag
 // spellings. Embedded clients use it without accessing mutable Cobra state.
 type CommandCatalog struct {
-	root *commandEntry
+	root        *commandEntry
+	globalFlags *preprocess.Pipeline
 }
 
 type commandEntry struct {
 	path       []string
 	flags      map[string]string
 	takesValue map[string]bool
+	boolFlags  map[string]bool
 	children   map[string]*commandEntry
 }
 
@@ -33,11 +37,23 @@ type CompatibilityLookup func(path []string) map[string]compat.CompatibilityFlag
 func NewCommandCatalog(root *cobra.Command, lookup CompatibilityLookup) *CommandCatalog {
 	defer perf.Track(nil, "flags.NewCommandCatalog")()
 
-	return &CommandCatalog{root: snapshotCommand(root, nil, lookup)}
+	entry := snapshotCommand(root, nil, lookup)
+	return &CommandCatalog{
+		root: entry,
+		globalFlags: GlobalFlagsRegistry().ValuePreprocessor(func(name string) bool {
+			return entry.children[name] != nil
+		}),
+	}
 }
 
 func snapshotCommand(command *cobra.Command, path []string, lookup CompatibilityLookup) *commandEntry {
-	entry := &commandEntry{path: slices.Clone(path), flags: make(map[string]string), takesValue: make(map[string]bool), children: make(map[string]*commandEntry)}
+	entry := &commandEntry{
+		path:       slices.Clone(path),
+		flags:      make(map[string]string),
+		takesValue: make(map[string]bool),
+		boolFlags:  make(map[string]bool),
+		children:   make(map[string]*commandEntry),
+	}
 	if len(path) > 0 && lookup != nil {
 		for name, flag := range lookup(path) {
 			spelling := name
@@ -48,9 +64,12 @@ func snapshotCommand(command *cobra.Command, path []string, lookup Compatibility
 		}
 	}
 	add := func(flag *pflag.Flag) {
+		isBool := AcceptsBoolLiteral(flag, command.Root())
+		entry.boolFlags[flag.Name] = isBool
 		entry.flags[flag.Name] = longFlagPrefix + flag.Name
 		entry.takesValue["--"+flag.Name] = flag.NoOptDefVal == ""
 		if flag.Shorthand != "" {
+			entry.boolFlags[flag.Shorthand] = isBool
 			entry.flags[flag.Shorthand] = longFlagPrefix + flag.Name
 			entry.takesValue["-"+flag.Shorthand] = flag.NoOptDefVal == ""
 		}
@@ -66,6 +85,14 @@ func snapshotCommand(command *cobra.Command, path []string, lookup Compatibility
 		}
 	}
 	return entry
+}
+
+// AcceptsBoolLiteral reports whether native CLI preprocessing folds a separate
+// true/false value for this flag. The root docs flag also accepts output formats.
+func AcceptsBoolLiteral(flag *pflag.Flag, root *cobra.Command) bool {
+	defer perf.Track(nil, "flags.AcceptsBoolLiteral")()
+
+	return flag.Value.Type() == "bool" || flag == root.PersistentFlags().Lookup("docs")
 }
 
 // Names returns a sorted copy of the available top-level command names and aliases.
@@ -116,7 +143,8 @@ func (entry *commandEntry) resolve(args []string) *commandEntry {
 			if !known {
 				break
 			}
-			if takesValue && !hasValue {
+			boolValue := i+1 < len(args) && terminalenv.ShouldFoldBoolValue(arg, args[i+1], entry.isBoolFlag)
+			if !hasValue && (takesValue || boolValue) {
 				i++
 			}
 			continue
@@ -128,4 +156,8 @@ func (entry *commandEntry) resolve(args []string) *commandEntry {
 		entry = child
 	}
 	return entry
+}
+
+func (entry *commandEntry) isBoolFlag(name string) bool {
+	return entry.boolFlags[name]
 }

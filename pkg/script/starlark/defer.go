@@ -13,6 +13,7 @@ import (
 	"go.starlark.net/starlark"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	climodule "github.com/cloudposse/atmos/pkg/script/starlark/stdlib/cli"
 	"github.com/cloudposse/atmos/pkg/signals"
 )
 
@@ -24,6 +25,7 @@ const deferGracePeriod = 30 * time.Second
 
 // deferred is one registered call: the function plus the arguments captured at registration.
 type deferred struct {
+	inRun  bool
 	fn     starlark.Callable
 	args   starlark.Tuple
 	kwargs []starlark.Tuple
@@ -55,6 +57,7 @@ func deferCall(t *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwa
 	}
 	stack := deferStackOf(t)
 	stack.calls = append(stack.calls, &deferred{
+		inRun:  climodule.InRun(t),
 		fn:     fn,
 		args:   append(starlark.Tuple(nil), args[1:]...),
 		kwargs: append([]starlark.Tuple(nil), kwargs...),
@@ -83,11 +86,18 @@ func (s *session) runDeferred(ctx context.Context, t *starlark.Thread, bodyErr e
 		last := len(stack.calls) - 1
 		call := stack.calls[last]
 		stack.calls = stack.calls[:last]
-		if _, err := starlark.Call(thread, call.fn, call.args, call.kwargs); err != nil {
+		if err := call.invoke(thread); err != nil {
 			failures = append(failures, failWith(failureKind(err), err, "deferred %s failed: %s", call.fn.Name(), evalSummary(err)))
 		}
 	}
 	return combineDeferred(bodyErr, failures)
+}
+
+// invoke restores only the registration's run scope, preserving the cleanup thread's deadline.
+func (d *deferred) invoke(t *starlark.Thread) error {
+	defer climodule.SetRunScope(t, d.inRun)()
+	_, err := starlark.Call(t, d.fn, d.args, d.kwargs)
+	return err
 }
 
 // combineDeferred merges deferred failures into the script's result.

@@ -61,6 +61,7 @@ stack "shared" {
 `
 	for _, tc := range []struct{ filename, source string }{
 		{"prod.yaml", "name: prod\nimport: [broken-prod]\n"},
+		{"literal.yaml", "name: !literal prod\nimport: [broken-prod]\n"},
 		{"bundle.atmos.hcl", hcl},
 	} {
 		t.Run(tc.filename, func(t *testing.T) {

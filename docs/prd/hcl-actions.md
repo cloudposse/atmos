@@ -60,6 +60,8 @@ The instance has the address `action.aws_lambda_invoke.reindex`. Accept the full
 
 For a supported Terraform version (1.14+) and provider, route `plan` and `run` through the existing Atmos Terraform plan and apply paths, passing the selected address as one `-invoke=<address>` argument. This preserves the prepared module, variable bindings, provider aliases, backend, workspace, and apply approval. Terraform evaluates the configuration and invokes the provider. Dynamic instances, child-module discovery, and actions requiring a resource lifecycle caller are outside the v1 invocation subset. Identify unsupported declarations as such rather than advertising them as runnable. [Terraform action invocation](https://developer.hashicorp.com/terraform/language/invoke-actions)
 
+The plan change detector must count planned action invocations before deciding that a plan has no changes. When the selected action is the only planned operation, `plan` must show it and `run` must proceed to the usual apply approval.
+
 ## Compatibility and state ownership
 
 | Configuration | First-release behavior |
@@ -85,7 +87,7 @@ Discover files in the resolved component root only. Read metadata before executi
 
 1. With the plugin enabled, a Helmfile component can discover, preview and run a sidecar command with no Terraform installation. Discovery ignores Terraform provider declarations for this type. The same sidecar is discoverable and runnable in a YAML-defined component under both engines and in an Atmos-managed Stack Adapter component. Listing performs no execution or backend initialization.
 2. A script fixture records the selected working directory and argument boundaries. Preview runs only the preview command. A missing preview, unknown action, or ownership restriction leaves the fixture untouched.
-3. With a compatible Terraform binary and a test provider, a targeted plan makes no invocation. An approved run invokes the selected action once with the selected stack's inputs. Declining approval invokes it zero times.
+3. With a compatible Terraform binary and a test provider, create a plan containing one action invocation and no resource or output changes. A targeted plan shows the action without invoking it. An approved run invokes the selected action once with the selected stack's inputs. Declining approval invokes it zero times.
 4. An OpenTofu component containing only a sidecar and portable module code still passes ordinary OpenTofu validation. Attempting a provider invocation with OpenTofu produces a capability diagnostic and never launches Terraform as a fallback.
 5. Duplicate names, ambiguous addresses, unsupported instance shapes, process failure, and cancellation produce actionable diagnostics or exit status. A failed action is never automatically replayed.
 

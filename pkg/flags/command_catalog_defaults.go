@@ -15,7 +15,8 @@ func (c *CommandCatalog) CommandPath(argv []string) []string {
 	if c == nil || c.root == nil {
 		return nil
 	}
-	return slices.Clone(c.root.resolve(argv).path)
+	// Preprocess only for discovery. The subprocess receives the original argv.
+	return slices.Clone(c.root.resolve(c.globalFlags.Run(argv)).path)
 }
 
 // WithDefaultFlag adds a flag only when the selected command supports it and

@@ -17,6 +17,8 @@ atmos stack convert stacks/deploy/prod.yaml --to hcl --output stacks/deploy/prod
 atmos stack convert stacks/deploy/prod.atmos.hcl --to yaml
 ```
 
+To migrate this stack to HCL, compare the YAML printed by the second command with the original manifest. Once you have verified the conversion, move `stacks/deploy/prod.yaml` outside the stack discovery paths or add `deploy/prod.yaml` to `stacks.excluded_paths` if your stack base path is `stacks`. Resume normal stack operations with only `prod.atmos.hcl` active. If discovery loads both files, either manifest can supply the `prod` inventory.
+
 Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
 
 The HCL input must end in `.atmos.hcl`. Comments and layout can change, and pure HCL expressions become their resulting values. Expand YAML aliases and merge keys before converting. A multi-stack HCL input produces a YAML document stream with one document per stack. A YAML stream with multiple documents requires a distinct stack name in each document to convert to HCL.

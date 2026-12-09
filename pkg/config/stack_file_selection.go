@@ -10,6 +10,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // SelectStaticStackFiles preserves physical and possible logical matches from
@@ -61,7 +62,7 @@ func physicalStackName(base, file string) string {
 	return path
 }
 
-// ExplicitYAMLManifestName reads only a plain explicit name. Unknown or malformed
+// ExplicitYAMLManifestName reads a static string or !literal name. Unknown or malformed
 // source remains a candidate so the normal static loader can diagnose it.
 func ExplicitYAMLManifestName(source string, delims delimiters.Delimiters) (string, bool) {
 	defer perf.Track(nil, "config.ExplicitYAMLManifestName")()
@@ -71,8 +72,13 @@ func ExplicitYAMLManifestName(source string, delims delimiters.Delimiters) (stri
 		return "", false
 	}
 	name := uniqueManifestNameNode(document.Content[0])
-	if name == nil || name.Kind != yaml.ScalarNode || name.ShortTag() != "!!str" || name.Value == "" ||
-		delims.ContainsAny(name.Value) || strings.HasPrefix(name.Value, "!") {
+	if name == nil || name.Kind != yaml.ScalarNode || name.Value == "" {
+		return "", false
+	}
+	if name.Tag == u.AtmosYamlFuncLiteral {
+		return name.Value, true
+	}
+	if name.ShortTag() != "!!str" || delims.ContainsAny(name.Value) || strings.HasPrefix(name.Value, "!") {
 		return "", false
 	}
 	return name.Value, true

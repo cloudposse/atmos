@@ -98,7 +98,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/flags/osargs"
-	"github.com/cloudposse/atmos/pkg/flags/preprocess"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
 	// Import hook format handlers to register them with the hooks package.
 	_ "github.com/cloudposse/atmos/pkg/hooks/sarif"
@@ -2185,29 +2184,7 @@ func isRootCommandToken(token string) bool {
 // This function rewrites: --identity value → --identity=value
 // So that Cobra properly assigns "value" to the identity flag.
 func preprocessNoOptDefValFlags(args []string) []string {
-	registry := flags.GlobalFlagsRegistry()
-	if registry == nil {
-		return args
-	}
-
-	// Convert flags.Flag to preprocess.FlagInfo for the preprocessor.
-	// The flags.Flag interface satisfies preprocess.FlagInfo.
-	allFlags := registry.All()
-	flagInfos := make([]preprocess.FlagInfo, len(allFlags))
-	for i, f := range allFlags {
-		flagInfos[i] = f
-	}
-
-	// Use the preprocess pipeline for native flag preprocessing.
-	// A registered command name or alias directly after an optional-value flag stays the command:
-	// "--pager terraform plan" must not become "--pager=terraform plan".
-	pipeline := preprocess.NewPipeline(
-		preprocess.NewNoOptDefValPreprocessor(flagInfos, preprocess.WithCommandMatcher(isRootCommandToken)),
-		// Fold "--bool-flag true|false" into "--bool-flag=true|false" so the literal
-		// is not left behind as a stray positional argument.
-		preprocess.NewBoolValuePreprocessor(flagInfos),
-	)
-	return pipeline.Run(args)
+	return flags.GlobalFlagsRegistry().ValuePreprocessor(isRootCommandToken).Run(args)
 }
 
 // preprocessCommandBoolFlags rewrites "--flag true|false" to "--flag=true|false" for the
@@ -2228,7 +2205,7 @@ func preprocessCommandBoolFlags(args []string) []string {
 
 	boolFlags := make(map[string]bool)
 	collect := func(f *pflag.Flag) {
-		if f.Value.Type() != "bool" && f != RootCmd.PersistentFlags().Lookup("docs") {
+		if !flags.AcceptsBoolLiteral(f, RootCmd) {
 			return
 		}
 		boolFlags[f.Name] = true

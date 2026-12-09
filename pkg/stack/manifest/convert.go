@@ -55,10 +55,10 @@ func yamlToHCL(path string, src []byte) ([]byte, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, path, err)
 		}
 		if err := appendManifestBlock(file, doc.Content[0]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	result := file.Bytes()
@@ -163,7 +163,7 @@ func functionTokens(n *yaml.Node) (hclwrite.Tokens, error) {
 func numericOrBoolTokens(n *yaml.Node) (hclwrite.Tokens, error) {
 	var value any
 	if err := n.Decode(&value); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w at line %d, column %d: %w", errUtils.ErrInvalidStackManifest, n.Line, n.Column, err)
 	}
 	if b, ok := value.(bool); ok {
 		return hclwrite.TokensForValue(cty.BoolVal(b)), nil

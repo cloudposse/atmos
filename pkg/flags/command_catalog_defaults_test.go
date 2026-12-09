@@ -11,11 +11,16 @@ func TestCommandCatalogDefaultFlag(t *testing.T) {
 	t.Parallel()
 	root := &cobra.Command{Use: "atmos"}
 	root.PersistentFlags().Bool("no-color", false, "")
+	root.PersistentFlags().String("identity", "", "")
+	root.PersistentFlags().Lookup("identity").NoOptDefVal = "select"
+	root.PersistentFlags().String("docs", "", "")
+	root.PersistentFlags().Lookup("docs").NoOptDefVal = "true"
 	root.PersistentFlags().String("config", "", "")
 	list := &cobra.Command{Use: "list", Aliases: []string{"ls"}}
 	child := &cobra.Command{Use: "components", Aliases: []string{"comps"}}
 	child.Flags().StringP("format", "f", "table", "")
 	child.Flags().String("query", "", "")
+	list.PersistentFlags().Bool("list-option", false, "")
 	list.AddCommand(child, &cobra.Command{Use: "plain"})
 	root.AddCommand(list)
 	catalog := NewCommandCatalog(root, nil)
@@ -46,6 +51,11 @@ func TestCommandCatalogDefaultFlag(t *testing.T) {
 	assert.Equal(t, []string{"list", "components"}, catalog.CommandPath([]string{"ls", "comps", "positional"}))
 	for _, argv := range [][]string{
 		{"--no-color", "ls", "comps"},
+		{"--no-color", "FALSE", "ls", "comps"},
+		{"--identity", "dev", "ls", "comps"},
+		{"--identity", "ls", "comps"},
+		{"ls", "--list-option", "true", "comps"},
+		{"--docs", "false", "ls", "--list-option", "false", "comps"},
 		{"--config", "list", "ls", "--no-color=false", "comps"},
 		{"ls", "--config=components", "comps"},
 	} {
