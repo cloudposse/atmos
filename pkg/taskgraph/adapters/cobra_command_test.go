@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -313,4 +314,81 @@ func TestInDependencyRunAndWithOwnDependencies(t *testing.T) {
 	cmd.SetContext(WithOwnDependencies(ctx))
 	assert.True(t, InDependencyRun(cmd), "the sink is kept")
 	assert.False(t, DependenciesAlreadyResolved(cmd), "the resolved marker is cleared")
+}
+
+// TestCustomCommandRunner_NestedDispatchOfHeldCommand is the regression case for the deadlock
+// where a command's dispatch chain dispatches the same command again (a parent's default
+// subcommand depending on the parent): the nested dispatch must complete instead of waiting on
+// the lock its own enclosing dispatch holds, and must leave the enclosing run's flags as they were.
+func TestCustomCommandRunner_NestedDispatchOfHeldCommand(t *testing.T) {
+	root := newFakeRoot()
+	parent := markCustom(&cobra.Command{Use: "parent"})
+	parent.PersistentFlags().String("mode", "default", "")
+	parent.PersistentFlags().StringSlice("tags", nil, "")
+	root.AddCommand(parent)
+	runner := CustomCommandRunner(root, isCustomForTest)
+
+	var innerMode, outerModeAfter string
+	var outerTagsAfter []string
+	var nestedErr error
+	parent.Run = func(cmd *cobra.Command, _ []string) {
+		mode, _ := cmd.PersistentFlags().GetString("mode")
+		if mode != "outer" {
+			innerMode = mode
+			return
+		}
+		nestedErr = runner(cmd.Context(), taskgraph.Ref{
+			Kind:  taskgraph.KindCommand,
+			Name:  "parent",
+			Flags: map[string]string{"mode": "inner", "tags": "x"},
+		})
+		outerModeAfter, _ = cmd.PersistentFlags().GetString("mode")
+		outerTagsAfter, _ = cmd.PersistentFlags().GetStringSlice("tags")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runner(context.Background(), taskgraph.Ref{
+			Kind:  taskgraph.KindCommand,
+			Name:  "parent",
+			Flags: map[string]string{"mode": "outer", "tags": "a,b"},
+		})
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested dispatch of a command its own chain already holds deadlocked")
+	}
+	require.NoError(t, nestedErr)
+	assert.Equal(t, "inner", innerMode)
+	assert.Equal(t, "outer", outerModeAfter, "the nested dispatch must restore the enclosing run's flags")
+	assert.Equal(t, []string{"a", "b"}, outerTagsAfter, "slice flags must be restored, not appended to")
+}
+
+// TestLockCommandContext_SeparateChainsSerialize verifies that only the chain holding a command
+// skips its shared lock: a dispatch from an unrelated context still waits for the holder.
+func TestLockCommandContext_SeparateChainsSerialize(t *testing.T) {
+	cmd := &cobra.Command{Use: "shared"}
+	_, unlock := LockCommandContext(context.Background(), cmd)
+
+	acquired := make(chan struct{})
+	go func() {
+		_, release := LockCommandContext(context.Background(), cmd)
+		close(acquired)
+		release()
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("an unrelated dispatch must wait for the command's holder")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-acquired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting dispatch must proceed once the holder releases the lock")
+	}
 }

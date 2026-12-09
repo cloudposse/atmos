@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -38,7 +39,7 @@ func TestScriptErrorKeepsDeferredFailuresWithHostRefusal(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled, "the refusal stays the primary error")
 	require.ErrorIs(t, err, errCleanup, "a failed cleanup is not lost")
 	assert.NotErrorIs(t, err, errUtils.ErrStarlark, "still not reported as a script failure")
-	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "Deferred calls also failed")
+	assert.Contains(t, formatPlain(err), "Deferred calls also failed")
 }
 
 func TestScriptErrorKeepsBodyErrorWhenCleanupRefuses(t *testing.T) {
@@ -51,5 +52,11 @@ func TestScriptErrorKeepsBodyErrorWhenCleanupRefuses(t *testing.T) {
 	require.ErrorIs(t, err, errBody, "the body's error stays the primary failure")
 	require.ErrorIs(t, err, errUtils.ErrExperimentalDisabled, "the cleanup refusal stays in the chain")
 	assert.ErrorIs(t, err, errUtils.ErrStarlark, "reported as a script failure, not as the cleanup's refusal")
-	assert.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "body failed")
+	assert.Contains(t, formatPlain(err), "body failed")
+}
+
+// formatPlain renders err as the user sees it, without color codes: CI runners report color support,
+// and the formatter then styles each word separately.
+func formatPlain(err error) string {
+	return ansi.Strip(errUtils.Format(err, errUtils.DefaultFormatterConfig()))
 }

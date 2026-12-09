@@ -196,14 +196,97 @@ func (c *commandLocks) lockFor(target *cobra.Command) *sync.Mutex {
 // into the other's error sink.
 var dispatchLocks commandLocks
 
+// heldLocksKey is the context key under which a dispatch chain records the commands whose
+// lifecycle it already holds (see LockCommandContext).
+type heldLocksKey struct{}
+
+// heldLocks maps each command a dispatch chain holds to the lock its nested dispatches of that
+// command share. It is never mutated after creation; LockCommandContext copies it to add an entry.
+type heldLocks map[*cobra.Command]*sync.Mutex
+
 // LockCommand locks cmd's lifecycle against other direct dispatches of the same command and
 // returns the unlock function. Hold it for the whole flag/context setup, PreRun, Run, and restore.
 func LockCommand(cmd *cobra.Command) func() {
 	defer perf.Track(nil, "adapters.LockCommand")()
 
-	lock := dispatchLocks.lockFor(cmd)
+	_, unlock := LockCommandContext(context.Background(), cmd)
+	return unlock
+}
+
+// LockCommandContext locks cmd's lifecycle like LockCommand and returns ctx marked as holding
+// it, plus the function that releases it. Run the dispatch on the returned context.
+//
+// When ctx already holds cmd, the dispatch is nested inside the holder's own run (a parent's
+// default subcommand depending on the parent, for example), and the holder waits for it to
+// finish. Taking the shared lock again would deadlock. The nested dispatch instead takes a lock
+// that only its siblings in the same chain share, so they still run one at a time, and it saves
+// cmd's flags and context, which the returned function restores for the holder.
+func LockCommandContext(ctx context.Context, cmd *cobra.Command) (context.Context, func()) {
+	defer perf.Track(nil, "adapters.LockCommandContext")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	held, _ := ctx.Value(heldLocksKey{}).(heldLocks)
+	nested := held[cmd]
+
+	lock := nested
+	if lock == nil {
+		lock = dispatchLocks.lockFor(cmd)
+	}
 	lock.Lock()
-	return lock.Unlock
+
+	restore := func() {}
+	if nested != nil {
+		restore = saveCommandState(cmd)
+	}
+
+	next := make(heldLocks, len(held)+1)
+	for c, l := range held {
+		next[c] = l
+	}
+	next[cmd] = &sync.Mutex{}
+
+	return context.WithValue(ctx, heldLocksKey{}, next), func() {
+		restore()
+		lock.Unlock()
+	}
+}
+
+// saveCommandState records cmd's persistent flag values and context, and returns a function
+// that puts them back, so a nested dispatch leaves the enclosing run of cmd as it found it.
+func saveCommandState(cmd *cobra.Command) func() {
+	type savedFlag struct {
+		value   string
+		slice   []string
+		changed bool
+	}
+	saved := make(map[string]savedFlag)
+	cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		s := savedFlag{value: f.Value.String(), changed: f.Changed}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			s.slice = sv.GetSlice()
+		}
+		saved[f.Name] = s
+	})
+	ctx := cmd.Context()
+
+	return func() {
+		cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+			s, ok := saved[f.Name]
+			if !ok {
+				return
+			}
+			// A slice flag's Set appends once it has changed, so replace its contents instead.
+			if sv, isSlice := f.Value.(pflag.SliceValue); isSlice {
+				_ = sv.Replace(s.slice)
+			} else {
+				_ = f.Value.Set(s.value)
+			}
+			f.Changed = s.changed
+		})
+		cmd.SetContext(ctx)
+	}
 }
 
 // resetFlagsToDeclaredDefaults resets every flag in fs NOT present in overrides back to its
@@ -245,9 +328,10 @@ func CustomCommandRunner(root *cobra.Command, isCustom IsCustomCommand) taskgrap
 			return fmt.Errorf("%w: %q", errUtils.ErrCustomCommandDependencyNotRegistered, ref.Name)
 		}
 
-		defer LockCommand(target)()
+		lockedCtx, unlock := LockCommandContext(ctx, target)
+		defer unlock()
 
-		return dispatchCustomCommand(ctx, target, &ref)
+		return dispatchCustomCommand(lockedCtx, target, &ref)
 	}
 }
 

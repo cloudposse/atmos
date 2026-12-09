@@ -498,13 +498,16 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
 	// A dependency dispatch of the subcommand itself may run at the same time; take the same
-	// lifecycle lock so the two never overlap on its flags, context, or error sink.
-	defer adapters.LockCommand(subcommand)()
+	// lifecycle lock so the two never overlap on its flags, context, or error sink. The lock is
+	// taken on the parent's context, which records the locks this dispatch chain already holds:
+	// a dependency of the subcommand on the parent then runs nested instead of deadlocking.
+	lockedCtx, unlock := adapters.LockCommandContext(cmd.Context(), subcommand)
+	defer unlock()
 	// The subcommand runs on the parent's context, so a parent dispatched as a dependency keeps
 	// its error sink: the subcommand then never prompts and reports failures to the dispatcher
 	// instead of exiting. The dependencies-resolved marker is cleared, because the graph
 	// expanded only the parent's dependencies; the subcommand still resolves its own.
-	restoreContext := shareContext(cmd, subcommand)
+	restoreContext := shareContext(lockedCtx, subcommand)
 	defer restoreContext()
 
 	if subcommand.PreRunE != nil {
@@ -528,13 +531,9 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	return true
 }
 
-// shareContext runs to on from's context, with the dependencies-resolved marker cleared, and
-// returns a function that restores to's own.
-func shareContext(from, to *cobra.Command) func() {
-	ctx := from.Context()
-	if ctx == nil {
-		return func() {}
-	}
+// shareContext runs to on ctx, the parent's context, with the dependencies-resolved marker
+// cleared, and returns a function that restores to's own.
+func shareContext(ctx context.Context, to *cobra.Command) func() {
 	original := to.Context()
 	to.SetContext(adapters.WithOwnDependencies(ctx))
 	return func() { to.SetContext(original) }

@@ -115,6 +115,16 @@ A fourth review round found four more problems on the same path:
   dependencies, so the default subcommand now resolves its own. It still reports into the parent's error sink,
   and it still does not prompt.
 
+A fifth review round found two more problems:
+
+- `pkg/taskgraph/adapters/cobra_command.go`, `cmd/cmd_utils.go`: a default subcommand that depends on its own
+  parent no longer deadlocks when the parent runs as a dependency. The dispatch context now records the command
+  locks its chain holds. A nested dispatch of a held command takes a lock that only its siblings share, and
+  afterwards restores the enclosing run's flags and context. Dispatches from separate chains still wait for
+  each other.
+- `pkg/script/starlark/host_refusal_test.go`: the error-format assertions strip color codes. CI runners report
+  color support, and the formatter then styles each word separately, so `body failed` did not match.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -144,6 +154,9 @@ A fourth review round found four more problems on the same path:
 - Fourth review round: `TestDefaultPathSkipsRequiredArgumentCount`,
   `TestDefaultSubcommandResolvesItsOwnDependencies`, `TestEmptyDefaultSubcommandReportsToDependencySink`,
   `TestDefaultSubcommandWaitsForDirectDispatch`, and `TestInDependencyRunAndWithOwnDependencies`, with `-race`.
+- Fifth review round: `TestCustomCommandRunner_NestedDispatchOfHeldCommand` and
+  `TestLockCommandContext_SeparateChainsSerialize` with `-race`, and the `TestScriptError` tests with
+  `ATMOS_FORCE_COLOR=true`.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.
