@@ -252,6 +252,14 @@ func (b *Bundle) RulesFor(kind InputKind) []Rule {
 
 var outputName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
+// Native Terraform CI can publish these keys for single-component or aggregate plans.
+var nativePlanOutputs = []string{
+	"has_changes", "has_errors", "exit_code",
+	"resources_to_create", "resources_to_change", "resources_to_replace", "resources_to_destroy",
+	"stack", "component", "command", "summary",
+	"components_total", "components_succeeded", "components_failed", "components_changed", "components_no_changes", "components_skipped",
+}
+
 // policyOutputs keeps YAML scalar coercion from turning booleans or null into routes.
 type policyOutputs map[string]string
 
@@ -267,6 +275,9 @@ func (o *policyOutputs) UnmarshalYAML(node *yaml.Node) error {
 		literal, ok := value.(string)
 		if !ok || !outputName.MatchString(key) {
 			return fmt.Errorf("%w: output %q requires a lowercase identifier and a string value", errUtils.ErrPolicyInvalid, key)
+		}
+		if slices.Contains(nativePlanOutputs, key) {
+			return fmt.Errorf("%w: output %q is reserved for native Terraform plan reporting", errUtils.ErrPolicyInvalid, key)
 		}
 		outputs[key] = literal
 	}

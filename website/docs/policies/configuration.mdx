@@ -231,7 +231,7 @@ spec:
         environment: prod-destroy
 ```
 
-Use static string values and lowercase output names such as `environment` or `deployment_tier`. A rule that does not match leaves its outputs unset. Matching rules can assign the same value to a key. Conflicting values fail the plan. Atmos publishes through the CI output reporter after the saved plan passes policy checks. Enable CI outputs in the plan job.
+Use static string values and lowercase output names such as `environment` or `deployment_tier`. Atmos reserves native Terraform plan output names, including `has_changes`, `resources_to_destroy`, and `summary`. Using one in a policy fails bundle validation. A rule that does not match leaves its outputs unset. Matching rules can assign the same value to a key. Conflicting values fail the plan. Atmos publishes through the CI output reporter after the saved plan passes policy checks. Enable CI outputs in the plan job.
 
 In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. This excerpt uses `prod` as the normal environment. Configure required reviewers on the existing `prod-destroy` environment.
 
