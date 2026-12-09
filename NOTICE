@@ -801,6 +801,10 @@ APACHE 2.0 LICENSED DEPENDENCIES
     License: Apache-2.0
     URL: https://github.com/google/go-cloud/blob/v0.46.0/LICENSE
 
+  - gomodules.xyz/jsonpatch/v2
+    License: Apache-2.0
+    URL: https://github.com/gomodules/jsonpatch/blob/v2.4.0/v2/LICENSE
+
   - google.golang.org/genai
     License: Apache-2.0
     URL: https://github.com/googleapis/go-genai/blob/v1.58.0/LICENSE
@@ -881,11 +885,15 @@ APACHE 2.0 LICENSED DEPENDENCIES
     License: Apache-2.0
     URL: https://github.com/kubernetes/utils/blob/ff6756f316d2/LICENSE
 
+  - k8s.io/utils/third_party/forked/golang/btree
+    License: Apache-2.0
+    URL: https://github.com/kubernetes/utils/blob/ff6756f316d2/third_party/forked/golang/btree/LICENSE
+
   - oras.land/oras-go/v2
     License: Apache-2.0
     URL: https://github.com/oras-project/oras-go/blob/v2.6.2/LICENSE
 
-  - sigs.k8s.io/controller-runtime/pkg
+  - sigs.k8s.io/controller-runtime
     License: Apache-2.0
     URL: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.24.1/LICENSE
 
@@ -1146,6 +1154,10 @@ BSD LICENSED DEPENDENCIES
     License: BSD-3-Clause
     URL: https://github.com/pmezard/go-difflib/blob/5d4384ee4fb2/LICENSE
 
+  - github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil
+    License: BSD-3-Clause
+    URL: https://github.com/prometheus/client_golang/blob/v1.24.1/internal/github.com/golang/gddo/LICENSE
+
   - github.com/rcrowley/go-metrics
     License: BSD-2-Clause-FreeBSD
     URL: https://github.com/rcrowley/go-metrics/blob/65e299d6c5c9/LICENSE
@@ -1294,7 +1306,7 @@ BSD LICENSED DEPENDENCIES
     License: BSD-3-Clause
     URL: https://github.com/kubernetes/kube-openapi/blob/aa012df4f4af/pkg/internal/third_party/go-json-experiment/json/LICENSE
 
-  - k8s.io/utils/internal/third_party/forked/golang/net
+  - k8s.io/utils/internal/third_party/forked/golang
     License: BSD-3-Clause
     URL: https://github.com/kubernetes/utils/blob/ff6756f316d2/internal/third_party/forked/golang/LICENSE
 
