@@ -7,9 +7,14 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/tests"
 )
 
 func TestMainHooksAndStoreIntegration(t *testing.T) {
+	tests.UseTerraformTestCLI(t)
+
 	// Run the miniredis server so we can store values across calls to main().
 	s := miniredis.RunT(t)
 	defer s.Close()
@@ -19,15 +24,11 @@ func TestMainHooksAndStoreIntegration(t *testing.T) {
 
 	// Disable CI auto-detection so deploy hooks don't try to download
 	// planfiles from GitHub Artifacts during tests.
-	os.Unsetenv("GITHUB_ACTIONS")
+	t.Setenv("GITHUB_ACTIONS", "")
 
-	origDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get current working directory: %v", err)
-	}
-	defer os.RemoveAll(filepath.Join(origDir, "tests", "fixtures", "scenarios", "hooks-test", ".terraform"))
-
-	t.Chdir("tests/fixtures/scenarios/hooks-test")
+	fixtureDir := t.TempDir()
+	require.NoError(t, os.CopyFS(fixtureDir, os.DirFS(filepath.Join("tests", "fixtures", "scenarios", "hooks-test"))))
+	t.Chdir(fixtureDir)
 
 	// This integration test calls run() (not main()) to avoid os.Exit() which panics in Go 1.25+.
 	// run() returns an exit code instead of calling os.Exit().
