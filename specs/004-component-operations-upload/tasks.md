@@ -61,11 +61,11 @@ Single Go module at the repository root: `cmd/`, `internal/exec/`, `pkg/`, `webs
 
 **Independent Test**: Run `describe affected` for a pull request, a push, a forced push and a merge queue event against the stub. Assert both fields.
 
-- [ ] T013 [P] [US2] Write failing tests for `head_sha` and `base_sha` on pull request, push, forced push and merge queue events in `internal/exec/describe_affected_upload_test.go` (PR1)
-- [ ] T014 [US2] Find where the `describe affected` extension is built and where the base is resolved (`pkg/ci/providers/github/base.go`) *(locate)*, and list the files in the PR description (PR1)
-- [ ] T015 [US2] Add `head_sha` and `base_sha` to the extension and move it to `version: 2` in `internal/exec/describe_affected.go` (PR1)
-- [ ] T016 [US2] Set `head_sha` to the pull request head on pull request events and to the checked-out commit otherwise (PR1)
-- [ ] T017 [US2] Handle an unknown base: send an empty `base_sha`, keep the existing fallback and never abort. Add a test (PR1)
+- [X] T013 [P] [US2] Write failing tests for `head_sha` and `base_sha` on pull request, push, forced push and merge queue events in `internal/exec/describe_affected_upload_test.go` (PR1)
+- [X] T014 [US2] Find where the `describe affected` extension is built and where the base is resolved (`pkg/ci/providers/github/base.go`) *(locate)*, and list the files in the PR description (PR1)
+- [X] T015 [US2] Add `head_sha` and `base_sha` to the extension and move it to `version: 2` in `internal/exec/describe_affected.go` (PR1)
+- [X] T016 [US2] Set `head_sha` to the pull request head on pull request events and to the checked-out commit otherwise (PR1)
+- [X] T017 [US2] Handle an unknown base: send an empty `base_sha`, keep the existing fallback and never abort. Add a test (PR1)
 - [ ] T018 [US2] Add a test that a version 1 reader still decodes the version 2 body in `pkg/pro/dtos/exec_test.go` (PR1)
 
 **Checkpoint (PR1)**: US2 passes. Pact for this extension is in T041. Open stacked PR 1.
@@ -122,7 +122,7 @@ Single Go module at the repository root: `cmd/`, `internal/exec/`, `pkg/`, `webs
 
 **Independent Test**: Rename one field in one extension. The contract test fails. Restore it. The test passes.
 
-- [ ] T041 [P] [US3] Add Pact interactions for `describe affected` v2 (`base_sha` present and empty) in `pkg/pro/consumer_pact_exec_describe_affected_test.go` (PR1)
+- [X] T041 [P] [US3] Add Pact interactions for `describe affected` v2 (`base_sha` present and empty) in `pkg/pro/consumer_pact_exec_describe_affected_test.go` (PR1)
 - [ ] T042 [P] [US3] Add Pact interactions for `terraform destroy` (no changes, changes, failure) in `pkg/pro/consumer_pact_exec_destroy_test.go` (PR3)
 - [ ] T043 [P] [US3] Add Pact interactions for Helm in `pkg/pro/consumer_pact_exec_helm_test.go` (PR4)
 - [ ] T044 [P] [US3] Add Pact interactions for Helmfile in `pkg/pro/consumer_pact_exec_helmfile_test.go` (PR4)
