@@ -547,6 +547,7 @@ jobs:
             github-releases
             hashicorp-releases
             opentofu
+            docker-mirror
             go-checksums
             go-proxy
             go-toolchain
@@ -559,10 +560,22 @@ jobs:
         with:
           target: linux
       - uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: go.mod
       - name: Run Terraform compatibility tests
         run: atmos test terraform-compatibility
+      - name: Add the locked Terraform binary to PATH
+        run: |
+          terraform_bin=$(atmos toolchain which hashicorp/terraform@1.15.8)
+          dirname "$terraform_bin" >> "$GITHUB_PATH"
+      - name: Run Terraform test-scope variable assertions against Floci
+        working-directory: examples/terraform-tests
+        env:
+          ATMOS_COMPONENTS_TERRAFORM_COMMAND: terraform
+          TF_CLI_ARGS_init: "-lockfile=readonly"
+          CHECKPOINT_DISABLE: "1"
+        run: atmos test
 
   # run acceptance tests
   test:
@@ -1489,7 +1502,7 @@ jobs:
       matrix:
         demo-folder:
           - emulator-aws
-          - terraform-tests
+          # terraform-tests exercises BSL test-scope variables in terraform-compatibility.
           - backend-provisioning
           - cloudformation-advanced
           - cdk-cloudformation

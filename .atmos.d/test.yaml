@@ -154,7 +154,7 @@ commands:
               set -eu
               terraform_bin=$(atmos toolchain which hashicorp/terraform@1.15.8)
               export PATH="$(dirname "$terraform_bin"):$PATH"
-              go test -count=1 -v . ./internal/exec ./pkg/component/terraform ./tests -run '^(TestYamlFuncTerraformState|TestYamlFuncTerraformStateWorkspacesDisabled|TestMainHooksAndKeychainStoreIntegration|TestMainHooksAndStoreIntegration|TestMainTerraformPlanDiffIntegration|TestExecuteTerraformAll_RefreshesDependencyOutputs|TestTerraformPolicyRealPlanAndApply|TestCLITerraformClean|TestTerraformPluginCache|TestTerraformToolchain_WithoutDependencies|TestTerraformToolchain_PathPropagation|TestTerraformToolchain_WithDependencies|TestTerraformToolchain_MixinLevelDependencies_PlanCommand)$'
+              go test -count=1 -v . ./internal/exec ./pkg/component/terraform ./tests -run '^(TestAtmosComponentInManifestWithLocals|TestAtmosComponentInEagerlyRenderedManifest|TestDoubleHyphenWithConsolidateWarnings|TestSkipInitFlag|TestYamlFuncTerraformState|TestYamlFuncTerraformStateWorkspacesDisabled|TestMainHooksAndKeychainStoreIntegration|TestMainHooksAndStoreIntegration|TestMainTerraformPlanDiffIntegration|TestExecuteTerraformAll_RefreshesDependencyOutputs|TestTerraformPolicyRealPlanAndApply|TestCLITerraformClean|TestTerraformPluginCache|TestTerraformToolchain_WithoutDependencies|TestTerraformToolchain_PathPropagation|TestTerraformToolchain_WithDependencies|TestTerraformToolchain_MixinLevelDependencies_PlanCommand)$'
               go test -count=1 -v ./tests -run '^TestCLICommands$/^atmos_terraform_-(help|version)_passthrough$'
 
       - name: acc

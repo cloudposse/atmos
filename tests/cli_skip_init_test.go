@@ -14,6 +14,7 @@ import (
 // TestSkipInitFlag tests that the --skip-init flag prevents terraform init from running.
 // This test addresses DEV-3847: Atmos version 1.202.0 ignores --skip-init for terraform output.
 func TestSkipInitFlag(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -21,13 +22,7 @@ func TestSkipInitFlag(t *testing.T) {
 		t.Skipf("Skipping test: %s", skipReason)
 	}
 
-	// Use t.Setenv for automatic cleanup after test.
-	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
-	t.Setenv("ATMOS_BASE_PATH", "")
-
-	// Use the basic fixture which has a simple terraform component.
-	workDir := "fixtures/scenarios/basic"
-	t.Chdir(workDir)
+	sandbox := setupTerraformCLISandbox(t, "fixtures/scenarios/basic")
 
 	// First, run terraform apply to set up the state so we can run output later.
 	t.Run("setup_apply", func(t *testing.T) {
@@ -53,8 +48,8 @@ func TestSkipInitFlag(t *testing.T) {
 	// correctly skip init on its own. Remove the smart-init marker so Test 1 below genuinely
 	// needs to re-initialize, which is what actually exercises the DEV-3847 regression this
 	// test guards: that --skip-init isn't silently honored when the flag wasn't passed.
-	markerPath := filepath.Join("components", "terraform", "mock", ".terraform", "atmos-init.json")
-	_ = os.Remove(markerPath)
+	markerPath := filepath.Join(sandbox.ComponentsPath, "terraform", "mock", ".terraform", "atmos-init.json")
+	require.NoError(t, os.Remove(markerPath))
 
 	// Test 1: Without --skip-init, terraform output should show "Initializing the backend..."
 	t.Run("without_skip_init_shows_initializing", func(t *testing.T) {
@@ -77,6 +72,7 @@ func TestSkipInitFlag(t *testing.T) {
 
 	// Test 2: With --skip-init, terraform output should NOT show "Initializing the backend..."
 	t.Run("with_skip_init_skips_initializing", func(t *testing.T) {
+		require.NoError(t, os.Remove(markerPath))
 		cmd := atmosRunner.Command("terraform", "output", "mycomponent", "-s", "prod", "--skip-init")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout

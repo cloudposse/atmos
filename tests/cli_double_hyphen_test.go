@@ -7,27 +7,26 @@ import (
 
 	"github.com/cloudposse/atmos/tests/testhelpers"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const doubleHyphenWorkDir = "fixtures/scenarios/workflows"
 
-func setupDoubleHyphenSandbox(t *testing.T) {
+func setupTerraformCLISandbox(t *testing.T, workDir string) *testhelpers.SandboxEnvironment {
 	t.Helper()
 
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 
-	sandbox, err := testhelpers.SetupSandbox(t, doubleHyphenWorkDir)
-	if err != nil {
-		t.Fatalf("failed to setup sandbox for %q: %v", doubleHyphenWorkDir, err)
-	}
+	sandbox := createIsolatedSandbox(t, workDir)
 	t.Cleanup(sandbox.Cleanup)
 
 	for key, value := range sandbox.GetEnvironmentVariables() {
 		t.Setenv(key, value)
 	}
 
-	t.Chdir(doubleHyphenWorkDir)
+	t.Chdir(workDir)
+	return sandbox
 }
 
 // TestDoubleHyphenSeparator tests that args after "--" are correctly passed through
@@ -70,7 +69,7 @@ func TestDoubleHyphenSeparator(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setupDoubleHyphenSandbox(t)
+			setupTerraformCLISandbox(t, doubleHyphenWorkDir)
 
 			cmd := atmosRunner.Command(tt.args...)
 			var stdout, stderr bytes.Buffer
@@ -114,7 +113,7 @@ func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 		t.Skipf("Skipping test: %s", skipReason)
 	}
 
-	setupDoubleHyphenSandbox(t)
+	setupTerraformCLISandbox(t, doubleHyphenWorkDir)
 
 	// This is the exact command pattern from issue #1967.
 	cmd := atmosRunner.Command(
@@ -127,13 +126,18 @@ func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	_ = cmd.Run() // We expect this to fail because -consolidate-warnings is not a real TF flag.
+	err := cmd.Run()
 
 	combinedOutput := stdout.String() + stderr.String()
 	t.Logf("Output:\n%s", combinedOutput)
 
-	assert.Contains(t, strings.ToLower(combinedOutput), "flag provided but not defined: -consolidate-warnings",
-		"terraform should receive the native flag after --")
+	if TerraformTestCommand() == "tofu" {
+		require.NoError(t, err, combinedOutput)
+		assert.Contains(t, combinedOutput, `stage           = "nonprod"`)
+	} else {
+		require.Error(t, err)
+		assert.Contains(t, combinedOutput, "flag provided but not defined: -consolidate-warnings")
+	}
 
 	// Verify no stack corruption occurred.
 	assert.NotContains(t, combinedOutput, "olidate-warnings=false",
@@ -152,7 +156,7 @@ func TestDoubleHyphenStackNotOverwritten(t *testing.T) {
 		t.Skipf("Skipping test: %s", skipReason)
 	}
 
-	setupDoubleHyphenSandbox(t)
+	setupTerraformCLISandbox(t, doubleHyphenWorkDir)
 
 	// Test that -s after -- doesn't get parsed as the stack flag.
 	cmd := atmosRunner.Command(
