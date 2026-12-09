@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: operator-release-marker
+  namespace: default
+data:
+  release: first

@@ -2,7 +2,7 @@
 title: Kubernetes operations with Atmos
 slug: /kubernetes
 sidebar_label: Kubernetes
-description: Deploy Helm charts, Kubernetes manifests, and Kustomize overlays by stack. Preview live changes, deliver through GitOps, or gate an Argo CD sync on Terraform.
+description: Deploy Helm charts, Kubernetes manifests, and Kustomize overlays by stack. Preview live changes, deliver through GitOps, or gate GitOps delivery on Atmos stack readiness.
 ---
 
 import Intro from '@site/src/components/Intro'
@@ -59,10 +59,10 @@ atmos gitops down
 
 </TryExample>
 
-## Gate a deployment on Terraform with the Atmos operator
+## Reconcile Atmos stacks and components with the operator
 
-An application may need a Terraform-managed database or network before its Pods can start. The **Atmos operator**, currently a development preview, reconciles Terraform components in Kubernetes. Put an `AtmosComponent` in an earlier Argo CD sync wave than the application and set `approvePlan: reviewed`.
+Declare an `AtmosRepository` for the Git source and an `AtmosComponent` for each component in the stack that Kubernetes should reconcile. An `AtmosStack` reports how many of those components are ready. For example, a Kubernetes component that deploys a ConfigMap can depend on a Terraform component that provisions the service it configures. Argo CD or Flux can wait until both have applied the requested revision.
 
-A pull-request check runs `atmos operator branch-plan` and shows the Terraform plan for review. After merge, the operator compares a fresh plan with the reviewed plan before applying it. Argo CD's custom health check waits for readiness on the current generation and Git revision. A plan mismatch fails the sync and holds the application wave.
+The development-preview operator runs the native lifecycle for each supported kind. Kubernetes manifests and Kustomize overlays use the Kubernetes component, Helm charts use the Helm component, and Terraform components support saved-plan deployment. For a reviewed Terraform change, `atmos operator branch-plan` shows the plan on the pull request. After merge, a changed plan holds the apply and the dependent workload.
 
-In a development checkout, `operator/README.md` walks through installation and upgrades with `atmos operator install`. The `operator/argocd/` directory contains the health check and a sample Application with revision annotations.
+Install the controller with `atmos operator install`. The operator guide lists the supported kinds, approval modes and teardown operations. It also includes the Argo CD and Flux health configurations and a mixed-stack acceptance scenario. [Operator guide](https://github.com/cloudposse/atmos/tree/main/operator)

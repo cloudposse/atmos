@@ -36,6 +36,8 @@ const (
 
 // Options configures dependency rendering.
 type Options struct {
+	// IncludeKind disambiguates names shared by different component kinds in structured output.
+	IncludeKind bool
 	// Format is the output format: tree (default), json, yaml, or levels.
 	Format string
 	// Direction selects forward, reverse, or both edge directions.

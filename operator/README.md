@@ -1,6 +1,23 @@
 # Atmos operator
 
-The Atmos operator runs Terraform components in Kubernetes. A pull-request check plans the proposed source tree. After merge, Argo CD submits the delivery revision and waits for the operator. The runner compares a fresh Terraform plan with the PR receipt before deploying the exact saved planfile it verified.
+The Atmos operator reconciles components from an Atmos stack at a Git revision. Declare an `AtmosRepository` for the source, an `AtmosComponent` for each component you want to run, and an `AtmosStack` to report their combined readiness. Components can depend on other component kinds in the Atmos dependency graph. Argo CD or Flux can wait for the resulting status before releasing a workload.
+
+## Component kinds
+
+| Stack component kind | Preview | Apply | Teardown |
+| --- | --- | --- | --- |
+| `terraform` | Terraform plan | Deploy the verified saved plan | Destroy |
+| `kubernetes` (manifests and Kustomize) | Diff | Apply | Delete |
+| `helm` | Diff | Apply | Delete |
+| `helmfile` | Diff | Apply | Destroy |
+| `packer` | — | Build | — |
+| `ansible` | — | Run playbook | — |
+| `container`, `emulator` | — | Up | Down |
+| `aws/cloudformation` | — | Deploy | Delete |
+
+Set `spec.kind` to the component's key under `components` in the stack. For example, a component with `spec.kind: kubernetes` can depend on a `terraform` component through `dependencies.components` in the stack. Use distinct Kubernetes object names. Stack readiness includes all declared members.
+
+Use `approvePlan: auto` for kinds without a reviewable preview. The API rejects a plan-only run for those kinds and rejects a destroy finalizer for Packer or Ansible. For Kubernetes, Helm and Helmfile, reviewed approval compares the native preview before invoking the native apply operation. Only Terraform has an executable saved plan and supports planfile storage and `writeOutputsToSecret`. Provide the target-specific tooling and credentials in the runner image and service account. Container and emulator lifecycles need a persistent, reachable container runtime. For Kubernetes, Helm and CloudFormation, choose the direct deployment target. Git delivery targets are operated by the existing Atmos CLI GitOps workflow.
 
 ## Install and upgrade
 
@@ -14,7 +31,7 @@ atmos operator install -n platform --context management --image "$ATMOS_IMAGE" -
 
 A plain install reports the installed operator version if the Deployment exists. An upgrade applies the manifests and waits for rollout. A diff previews the bundled manifests against the cluster using server-side dry run. Its exit codes are 0 for no changes, 1 for differences and 2 for comparison errors.
 
-The CLI uses the Kubernetes API with your kubeconfig and context. The installer creates three shared CRDs and a controller-runtime Deployment with namespaced RBAC. The controller watches the resources and their runner Pods. Each runner uses the component's service account, checks out an immutable commit and executes Atmos against the repository configuration. Use a shared, locking Terraform backend so a subsequent Pod can read state.
+The CLI uses the Kubernetes API with your kubeconfig and context. The installer creates three shared CRDs and a controller-runtime Deployment with namespaced RBAC. The controller watches the resources and their runner Pods. Each runner uses the component's service account, checks out an immutable commit and executes Atmos against the repository configuration. For Terraform components, use a shared, locking Terraform backend so a subsequent Pod can read state.
 
 For private HTTPS sources, set `AtmosRepository.spec.secretRef.name` to a namespace-local `kubernetes.io/basic-auth` Secret. Grant each runner service account `get` on that named Secret. Grant the controller the same permission if it polls a branch. Use a read-only Git token as the password.
 
@@ -26,9 +43,11 @@ Register an AtmosRepository in the tenant namespace. Install this Atmos CLI and 
 atmos operator branch-plan -n platform --service-account atmos-planner platform "$PR_HEAD_SHA" prod networking
 ```
 
-The CLI creates a temporary plan-only component. It returns the plan ID on stdout, writes the human-readable Terraform output to the GitHub job summary when available, and stores an immutable digest in a ConfigMap. The workflow posts the plan to the PR. Large plans link to the job summary.
+The CLI creates a temporary plan-only component. It returns the plan ID on stdout, writes the human-readable preview output to the GitHub job summary when available, and stores an immutable digest in a ConfigMap. The workflow posts the plan to the PR. Large plans link to the job summary.
 
-The digest covers the repository URL, full Git tree, component, stack and Terraform JSON plan, excluding its top-level execution timestamp. A merge or squash with the reviewed tree and plan can proceed. A changed tree or plan requires another preview. Protect receipt creation and the delivery branch. The branch's merge policy supplies the approval. Treat preview logs as infrastructure data.
+Use `--kind kubernetes`, `--kind helm`, or `--kind helmfile` to preview those components. The default kind is `terraform`.
+
+The Terraform digest covers the repository URL, full Git tree, component, stack and Terraform JSON plan, excluding its top-level execution timestamp. A merge or squash with the reviewed tree and plan can proceed. A changed tree or plan requires another preview. Protect receipt creation and the delivery branch. The branch's merge policy supplies the approval. Treat preview logs as infrastructure data.
 
 The CI identity needs create/get/delete on AtmosComponent previews, read access to Pod logs, and create/get on receipt ConfigMaps. Give the planner service account infrastructure read and backend planning permissions. The deploy service account needs infrastructure write access, access to its backend, get on receipts, and list on AtmosComponents when dependencies are declared. Restrict which identities may choose runner service accounts and approval policies. Run previews only for trusted source code, including Terraform provisioners and Atmos hooks.
 
@@ -38,7 +57,7 @@ Install the [health customization](argocd/health.yaml) in argocd-cm and enable K
 
 Set `spec.approvePlan: reviewed`. Argo stamps its delivery SHA into `atmos.tools/sync-revision`. For a separate infrastructure repository, pin its full SHA in `spec.revision`. Health requires the current generation, delivery SHA and source SHA. A missing or mismatched review fails that sync and keeps later waves at their previous revision. Argo self-heal can stay enabled.
 
-After merge, the runner checks the fresh plan against the receipt and runs `atmos terraform deploy --planfile` with that binary plan. Set `AtmosRepository.spec.planfileStore` to a named shared store from `components.terraform.planfiles.stores` to retain the reviewed binary. The planner uploads the bundle through `atmos terraform planfile upload`, keyed by Git tree so a merge commit can retrieve it. The deploy runner downloads it and checks both the stored and fresh plan against the receipt. An unavailable artifact or failed comparison blocks apply. Grant the planner write and the deploy runner read access to the store. With this setting omitted, the binary stays in the Pod and the immutable review digest persists in the cluster. A new operator version that changes the digest format requires a fresh preview.
+For Terraform, after merge the runner checks the fresh plan against the receipt and runs `atmos terraform deploy --planfile` with that binary plan. Set `AtmosRepository.spec.planfileStore` to a named shared store from `components.terraform.planfiles.stores` to retain the reviewed binary. The planner uploads the bundle through `atmos terraform planfile upload`, keyed by Git tree so a merge commit can retrieve it. The deploy runner downloads it and checks both the stored and fresh plan against the receipt. An unavailable artifact or failed comparison blocks apply. Grant the planner write and the deploy runner read access to the store. With this setting omitted, the binary stays in the Pod and the immutable review digest persists in the cluster. A new operator version that changes the digest format requires a fresh preview.
 
 ## Reconciliation and operation
 
@@ -93,4 +112,4 @@ The test starts K3s, Gitea and Floci as ephemeral Atmos emulators in a unique st
 
 Flux watches the delivery repository through a `GitRepository`. The [two Kustomizations](flux/kustomizations.yaml) use the same source. The infrastructure health check requires an applied component at the specified source revision and current generation. The workload depends on that infrastructure Kustomization.
 
-The scenario changes Terraform and requests a new web release without a review, then submits and merges a reviewed replacement. At each stage it checks the Flux revision, operator condition, Terraform output and the HTTP response from the workload. It saves those observations in `reviewed.json`, `unreviewed.json` and `recovered.json` under the `.context/operator-flux-…` directory printed at startup. Teardown removes the emulators.
+The test stack also includes a native Kubernetes component that depends on a Terraform component and applies a ConfigMap. The test runs a Kubernetes branch preview for each proposal, checks that preview leaves the live ConfigMap untouched, and compares the reviewed ID with the applied ID. The scenario changes Terraform and requests a new web release without a review, then submits and merges a reviewed replacement. At each stage it checks the Flux revision, operator condition, Terraform output and the HTTP response from the workload. It saves those observations in `reviewed.json`, `unreviewed.json` and `recovered.json` under the `.context/operator-flux-…` directory printed at startup. Teardown removes the emulators.

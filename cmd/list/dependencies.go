@@ -31,6 +31,7 @@ type DependenciesOptions struct {
 	Direction        string
 	Stack            string
 	Component        string
+	IncludeKind      bool
 	ProcessTemplates bool
 	ProcessFunctions bool
 	Skip             []string
@@ -96,7 +97,9 @@ func parseDependenciesOptions(cmd *cobra.Command, v *viper.Viper, args []string)
 		component = args[0]
 	}
 
+	includeKind, _ := cmd.Flags().GetBool("include-kind")
 	return &DependenciesOptions{
+		IncludeKind:      includeKind,
 		Flags:            flags.ParseGlobalFlags(cmd, v),
 		Format:           v.GetString("format"),
 		Direction:        v.GetString("direction"),
@@ -123,6 +126,7 @@ func init() {
 	)
 
 	dependenciesParser.RegisterFlags(dependenciesCmd)
+	dependenciesCmd.Flags().Bool("include-kind", false, "Include the component kind in JSON and YAML dependency references")
 
 	if err := dependenciesParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
@@ -148,14 +152,15 @@ func executeListDependenciesCmd(cmd *cobra.Command, args []string, opts *Depende
 
 	leftDelim, rightDelim := describeCtx.delims()
 	output, err := dependencies.Render(graph, dependencies.Options{
-		Format:     opts.Format,
-		Direction:  dependencies.Direction(opts.Direction),
-		Component:  opts.Component,
-		Stack:      opts.Stack,
-		Tags:       opts.Tags,
-		Labels:     opts.Labels,
-		LeftDelim:  leftDelim,
-		RightDelim: rightDelim,
+		Format:      opts.Format,
+		IncludeKind: opts.IncludeKind,
+		Direction:   dependencies.Direction(opts.Direction),
+		Component:   opts.Component,
+		Stack:       opts.Stack,
+		Tags:        opts.Tags,
+		Labels:      opts.Labels,
+		LeftDelim:   leftDelim,
+		RightDelim:  rightDelim,
 	})
 	if err != nil {
 		return err

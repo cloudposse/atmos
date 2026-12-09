@@ -52,7 +52,7 @@ func (i *irsaIdentity) Authenticate(ctx context.Context, _ types.ICredentials) (
 	}
 	token, err := os.ReadFile(i.setting("token_file", "AWS_WEB_IDENTITY_TOKEN_FILE"))
 	if err != nil {
-		return nil, fmt.Errorf("read projected service account token: %w", err)
+		return nil, fmt.Errorf("%w: read projected service account token: %w", errUtils.ErrAuthenticationFailed, err)
 	}
 	tokenText := strings.TrimSpace(string(token))
 	if tokenText == "" {

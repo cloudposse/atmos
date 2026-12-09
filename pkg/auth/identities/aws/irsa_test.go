@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/golang-jwt/jwt/v5"
@@ -31,6 +33,7 @@ func TestIRSATokenExchange(t *testing.T) {
 	require.NoError(t, err)
 	_, err = id.Authenticate(context.Background(), nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, errUtils.ErrAuthenticationFailed)
 	require.NoError(t, os.WriteFile(file, []byte("projected"), 0o600))
 	_, err = id.Authenticate(context.Background(), nil)
 	require.ErrorContains(t, err, "audience")

@@ -24,7 +24,8 @@ type (
 )
 
 func init() {
-	var namespace, kubeconfig, kubeContext, image, account string
+	var namespace, kubeconfig, kubeContext, image string
+	var previewOptions operator.PreviewOptions
 	var diff, upgrade bool
 	tag := strings.TrimPrefix(version.Version, "v")
 	if tag == "test" || tag == "" {
@@ -70,9 +71,10 @@ func init() {
 	})
 	addOperatorActions(add)
 	preview := add("branch-plan REPOSITORY REVISION STACK COMPONENT", "Plan a PR revision and store its review receipt", cobra.ExactArgs(4), func(cmd *cobra.Command, args []string, c operator.Cluster) error {
-		return c.Preview(cmd.Context(), cmd.OutOrStdout(), args, account)
+		return c.PreviewComponent(cmd.Context(), cmd.OutOrStdout(), args, previewOptions)
 	})
-	preview.Flags().StringVar(&account, "service-account", "atmos-planner", "Planner service account")
+	preview.Flags().StringVar(&previewOptions.Kind, "kind", "terraform", "Atmos component kind to preview")
+	preview.Flags().StringVar(&previewOptions.ServiceAccount, "service-account", "atmos-planner", "Planner service account")
 	addOperatorRuntime(group)
 	RootCmd.AddCommand(group)
 }

@@ -11,9 +11,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 type dependencyRef struct {
+	Kind      string `json:"kind,omitempty"`
 	Stack     string `json:"stack"`
 	Component string `json:"component"`
 	Optional  bool   `json:"optional"`
@@ -29,11 +32,11 @@ func directDependencies(raw []byte, s *componentSpec) ([]dependencyRef, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		if e.Stack == s.Stack && e.Component == s.Component {
+		if e.Stack == s.Stack && e.Component == s.Component && e.Kind == s.Kind {
 			return e.DependsOn, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %s/%s", errGraphComponent, s.Stack, s.Component)
+	return nil, fmt.Errorf("%w: %s/%s", errUtils.ErrOperatorGraphComponent, s.Stack, s.Component)
 }
 
 func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) error {
@@ -84,7 +87,7 @@ func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync s
 	}
 	switch cond.Reason {
 	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed":
-		return false, fmt.Errorf("%w: %s/%s: %s", errFailedDependency, dep.Stack, dep.Component, cond.Reason)
+		return false, fmt.Errorf("%w: %s/%s: %s", errUtils.ErrOperatorFailedDependency, dep.Stack, dep.Component, cond.Reason)
 	case reasonApplied:
 		return cond.Status == metav1.ConditionTrue, nil
 	default:
@@ -100,11 +103,11 @@ func dependencyProducer(items []unstructured.Unstructured, s *componentSpec, dep
 		if err != nil {
 			return nil, err
 		}
-		if peer.PlanOnly || peer.RepositoryRef != s.RepositoryRef || peer.Component != dep.Component || peer.Stack != dep.Stack {
+		if peer.PlanOnly || peer.RepositoryRef != s.RepositoryRef || !dep.matches(&peer) {
 			continue
 		}
 		if producer != nil {
-			return nil, fmt.Errorf("%w: %s/%s", errAmbiguousDependency, dep.Stack, dep.Component)
+			return nil, fmt.Errorf("%w: %s/%s", errUtils.ErrOperatorAmbiguousDependency, dep.Stack, dep.Component)
 		}
 		producer = o
 	}
@@ -113,4 +116,8 @@ func dependencyProducer(items []unstructured.Unstructured, s *componentSpec, dep
 
 func producerCurrent(producer *unstructured.Unstructured, st *status, revision, sync string) bool {
 	return producer.GetDeletionTimestamp() == nil && st.ObservedGeneration == producer.GetGeneration() && st.ObservedRevision == revision && st.ObservedSync == sync && producer.GetAnnotations()[syncRevision] == sync
+}
+
+func (d dependencyRef) matches(peer *componentSpec) bool {
+	return d.Component == peer.Component && d.Stack == peer.Stack && d.Kind == peer.Kind
 }

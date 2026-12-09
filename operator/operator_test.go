@@ -1,9 +1,12 @@
 package operator
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,20 +43,22 @@ func TestReviewedPlanIdentity(t *testing.T) {
 }
 
 func TestDependencyRequiresCurrentProducer(t *testing.T) {
-	s := componentSpec{RepositoryRef: reference{Name: "source"}, Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40)}
-	deps, err := directDependencies([]byte(`[{"component":"app","stack":"prod","depends_on":[{"component":"network","stack":"shared"}]}]`), &s)
+	s := componentSpec{Kind: "kubernetes", RepositoryRef: reference{Name: "source"}, Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40)}
+	deps, err := directDependencies([]byte(`[{"kind":"helm","component":"app","stack":"prod","depends_on":[]},{"kind":"kubernetes","component":"app","stack":"prod","depends_on":[{"kind":"terraform","component":"network","stack":"shared"}]}]`), &s)
 	require.NoError(t, err)
 	require.Len(t, deps, 1)
 	o := object(Component)
 	o.SetGeneration(3)
 	o.SetAnnotations(map[string]string{syncRevision: "delivery"})
-	o.Object["spec"] = map[string]any{"component": "network", "stack": "shared", "repositoryRef": map[string]any{"name": "source"}}
+	o.Object["spec"] = map[string]any{"kind": "terraform", "component": "network", "stack": "shared", "repositoryRef": map[string]any{"name": "source"}}
 	state := map[string]any{"observedGeneration": int64(3), "observedRevision": s.Revision, "observedSyncRevision": "delivery", "conditions": []any{
 		map[string]any{"type": "Reconciling", "status": "False"},
 		map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(3), "reason": "Applied"},
 	}}
 	o.Object["status"] = state
-	items := []unstructured.Unstructured{*o}
+	otherKind := o.DeepCopy()
+	otherKind.Object[specField].(map[string]any)["kind"] = "helm"
+	items := []unstructured.Unstructured{*otherKind, *o}
 	ready, err := dependencyReady(items, &s, "delivery", deps[0])
 	require.NoError(t, err)
 	require.True(t, ready)
@@ -135,7 +140,7 @@ func TestCompletedRunnerCannotMarkNewDeliveryReady(t *testing.T) {
 	require.NoError(t, err)
 	pod := &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "previous-run", Annotations: map[string]string{"atmos.tools/generation": "4", syncRevision: "previous-delivery"}},
-		Spec:       core.PodSpec{Containers: []core.Container{{Env: []core.EnvVar{{Name: "COMPONENT", Value: string(raw)}}}}},
+		Spec:       core.PodSpec{Containers: []core.Container{{Name: "runner", Env: []core.EnvVar{{Name: "COMPONENT", Value: string(raw)}}}}},
 		Status:     core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: `{"reason":"Applied"}`}}}}},
 	}
 	r := reconciler{Client: c}
@@ -153,23 +158,6 @@ func TestCompletedRunnerCannotMarkNewDeliveryReady(t *testing.T) {
 
 func TestReviewedArtifactMustMatchReceipt(t *testing.T) {
 	dir := t.TempDir()
-	script := `#!/bin/sh
-set -eu
-case "$2" in
-    planfile)
-        [ "$3" = download ] && [ -n "$ATMOS_CI_SHA" ]
-        while [ "$1" != --output ]; do shift; done
-        printf '%s' "$STORED_PLAN" > "$2"
-        ;;
-    show)
-        for arg in "$@"; do path="$arg"; done
-        cat "$path"
-        ;;
-    *) exit 1 ;;
-esac
-`
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos"), []byte(script), 0o700))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	spec := componentSpec{Stack: "prod", Component: "app", ApprovePlan: "reviewed", PlanfileStore: "reviews"}
 	const fresh = `{"output_changes":{"message":{"after":"reviewed"}}}`
 	const url = "https://example.org/infra.git"
@@ -178,12 +166,82 @@ esac
 	require.NoError(t, err)
 	receipt := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: receiptName(plan)}, Immutable: ptr.To(true), Data: map[string]string{"plan": plan}}
 	r := runner{client: fake.NewClientBuilder().WithObjects(receipt).Build(), namespace: "tenant", workdir: dir, spec: spec, repository: url, tree: tree}
-	t.Setenv("STORED_PLAN", fresh)
+	stored := fresh
+	r.command = func(_ context.Context, out io.Writer, env []string, name string, args ...string) error {
+		require.Equal(t, "atmos", name)
+		require.Equal(t, "terraform", args[0])
+		path := args[len(args)-1]
+		switch args[1] {
+		case "planfile":
+			require.Contains(t, env, "ATMOS_CI_SHA="+tree)
+			require.Equal(t, []string{"planfile", "download", "app", "-s", "prod", "--store", "reviews", "--output", path}, args[1:])
+			return os.WriteFile(path, []byte(stored), 0o600)
+		case "show":
+			require.Equal(t, []string{"show", "app", "-s", "prod", "--", "-json", path}, args[1:])
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			_, err = out.Write(raw)
+			return err
+		default:
+			t.Fatalf("unexpected command: %v", args)
+			return nil
+		}
+	}
 	ok, err := r.approved(t.Context(), plan)
 	require.NoError(t, err)
 	require.True(t, ok)
-	t.Setenv("STORED_PLAN", `{"output_changes":{"message":{"after":"substituted"}}}`)
+	stored = `{"output_changes":{"message":{"after":"substituted"}}}`
 	ok, err = r.approved(t.Context(), plan)
 	require.NoError(t, err)
 	require.False(t, ok)
+}
+
+func TestExplicitApprovalDeploysExactLocalPlan(t *testing.T) {
+	spec := componentSpec{Stack: "prod", Component: "app", PlanfileStore: "reviews"}
+	const rawPlan = `{"resource_changes":[]}`
+	const repo = "https://example.org/infra.git"
+	const tree = "tree"
+	approvedID, _, err := fingerprint([]byte(rawPlan), repo, tree, &spec)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, approval, reason string
+	}{
+		{"explicit", approvedID, reasonApplied},
+		{"auto", "auto", reasonApplied},
+		{"mismatch", approvedID + "x", "PlanMismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "fresh.tfplan")
+			r := runner{spec: spec, repository: repo, tree: tree, terminationPath: filepath.Join(dir, "termination")}
+			r.spec.ApprovePlan = tc.approval
+			var calls []string
+			r.command = func(_ context.Context, out io.Writer, _ []string, name string, args ...string) error {
+				require.Equal(t, "atmos", name)
+				require.Equal(t, "terraform", args[0])
+				calls = append(calls, args[1])
+				switch args[1] {
+				case "plan":
+					require.Contains(t, args, "-out="+path)
+				case "show":
+					require.Equal(t, path, args[len(args)-1])
+					_, err := io.WriteString(out, rawPlan)
+					return err
+				case "deploy":
+					require.Equal(t, []string{"deploy", "app", "-s", "prod", "--planfile", path, "--verify-plan=false"}, args[1:])
+				default:
+					t.Fatalf("unexpected command: %v", args)
+				}
+				return nil
+			}
+			require.NoError(t, r.planAndDeploy(t.Context(), path))
+			raw, err := os.ReadFile(r.terminationPath)
+			require.NoError(t, err)
+			var result runResult
+			require.NoError(t, json.Unmarshal(raw, &result))
+			require.Equal(t, tc.reason, result.Reason)
+			require.Equal(t, approvedID, result.Plan)
+			require.Equal(t, tc.reason == reasonApplied, slices.Contains(calls, "deploy"))
+		})
+	}
 }

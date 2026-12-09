@@ -1,16 +1,26 @@
 ---
 slug: atmos-kubernetes-operator
-title: "Gate Kubernetes Deployments on a Reviewed Terraform Plan"
+title: "Reconcile Atmos Stacks and Components in Kubernetes"
 authors: [osterman]
 tags: [feature]
 ---
-When a Kubernetes workload depends on Terraform-managed infrastructure, the Atmos operator lets Argo CD or Flux wait until the infrastructure is ready for the revision being deployed.
+A workload can roll out before a change to the Atmos stack it depends on has finished. The [Atmos Kubernetes operator](https://github.com/cloudposse/atmos/tree/main/operator) lets Argo CD and Flux check the revision each component has applied before releasing dependent workloads.
 
 <!--truncate-->
 
-With reviewed approval enabled, the branch planner runs Terraform against the pull request's exact commit and records the plan for review. After merge, the operator plans again. If the result matches the reviewed plan, the operator deploys it and reports the applied revision on the `AtmosComponent`. If it differs, the operator reports `PlanMismatch` and holds the apply. Argo CD sync waves and Flux health checks can use that status to keep the previous workload running.
+## The Problem
 
-To preview the installation in an existing namespace, run:
+A component can still show a successful deployment from yesterday while a new commit waits for approval today. If a GitOps controller accepts that old result, it can start an application before its required infrastructure is ready.
+
+## The Fix
+
+An `AtmosComponent` identifies a component in a particular Atmos stack and repository. The operator reports the component's reconciliation status with the revision it observed. An `AtmosStack` summarizes readiness across its components. Argo CD sync waves and Flux health checks can use these results to order deployments.
+
+For Terraform components with reviewed approval enabled, the branch planner records a plan for the pull request's exact commit. After merge, the operator compares a fresh plan with the reviewed plan. A match allows the apply. A `PlanMismatch` holds the apply and keeps dependent workloads on the previous release.
+
+## How to Use It
+
+To preview the installation in an existing namespace, run
 
 ```shell
 atmos operator install --namespace platform --diff
@@ -18,4 +28,8 @@ atmos operator install --namespace platform --diff
 
 The preview exits with code `1` when it finds changes. Run `atmos operator install --namespace platform` to install. Repeating the command reports the installed version. Use `--upgrade` to update it.
 
-The [operator guide](https://github.com/cloudposse/atmos/tree/main/operator) includes the branch planner, Argo CD and Flux health configurations, and two Starlark scenarios that exercise the full delivery path on K3s. For Helm, Kustomize, or direct manifest delivery, see [Kubernetes operations with Atmos](/kubernetes).
+Use the [sample repository, stack, and component resources](https://github.com/cloudposse/atmos/blob/main/operator/demo/resources.yaml.in) to point the operator at a stack in Git. The operator guide includes the branch planner, Argo CD and Flux health configurations, and two K3s acceptance scenarios. For Helm, Kustomize, and direct manifest delivery, see [Kubernetes operations with Atmos](/kubernetes).
+
+## Get Involved
+
+To share feedback on component reconciliation or the GitOps health checks, join the [discussion on PR #3857](https://github.com/cloudposse/atmos/pull/3857).

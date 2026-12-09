@@ -15,3 +15,10 @@ components:
           - component: seed
       vars:
         message: Hello from Atmos
+  kubernetes:
+    release-marker:
+      dependencies:
+        components:
+          - component: example
+            kind: terraform
+      paths: [configmap.yaml]

@@ -1,5 +1,7 @@
 base_path: .
 components:
+  kubernetes:
+    base_path: components/kubernetes
   terraform:
     base_path: components/terraform
     planfiles:

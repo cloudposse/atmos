@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	kjson "k8s.io/apimachinery/pkg/util/json"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -71,7 +72,16 @@ type runResult struct {
 	Changes       *planSummary `json:"changes,omitempty"`
 }
 
+// deployAttempt identifies the checkout a particular runner Pod may have applied.
+type deployAttempt struct {
+	PodUID     types.UID     `json:"podUID"`
+	Spec       componentSpec `json:"spec"`
+	Repository string        `json:"repository"`
+}
+
 type status struct {
+	PendingDeploy *deployAttempt `json:"pendingDeploy,omitempty"`
+
 	Conditions               []metav1.Condition `json:"conditions"`
 	ObservedRevision         string             `json:"observedRevision"`
 	ObservedSync             string             `json:"observedSyncRevision"`

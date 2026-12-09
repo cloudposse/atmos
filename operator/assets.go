@@ -7,6 +7,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cluster "github.com/cloudposse/atmos/pkg/component/kubernetes"
 	"github.com/cloudposse/atmos/pkg/version"
 )
@@ -68,7 +69,7 @@ func configureDeployment(o *unstructured.Unstructured, image string) error {
 	}
 	containers, _, err := unstructured.NestedSlice(o.Object, specField, "template", specField, "containers")
 	if err != nil || len(containers) != 1 {
-		return errEmbeddedDeployment
+		return errUtils.ErrOperatorEmbeddedDeployment
 	}
 	c := containers[0].(map[string]any)
 	c["image"] = image

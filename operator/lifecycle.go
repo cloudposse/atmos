@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cluster "github.com/cloudposse/atmos/pkg/component/kubernetes"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -120,12 +121,13 @@ func (c Cluster) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	key := client.ObjectKeyFromObject(o)
 	uid := o.GetUID()
 	if err := c.Client.Delete(ctx, o, client.Preconditions{UID: &uid}); err != nil {
 		return err
 	}
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		err := c.Client.Get(ctx, c.key(name), o)
+		err := c.Client.Get(ctx, key, o)
 		if apierrors.IsNotFound(err) {
 			return true, nil
 		}
@@ -155,12 +157,12 @@ func (c Cluster) resolveComponent(ctx context.Context, name string) (*unstructur
 			continue
 		}
 		if match != nil {
-			return nil, fmt.Errorf("%w: %s", errAmbiguousComponent, name)
+			return nil, fmt.Errorf("%w: %s", errUtils.ErrOperatorAmbiguousComponent, name)
 		}
 		match = o
 	}
 	if match == nil {
-		return nil, fmt.Errorf("%w: %s in namespace %s", errComponentMissing, name, c.Namespace)
+		return nil, fmt.Errorf("%w: %s in namespace %s", errUtils.ErrOperatorComponentMissing, name, c.Namespace)
 	}
 	return match, nil
 }
@@ -177,12 +179,12 @@ func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 			return err
 		}
 		if st.RunReason != "PendingApproval" || st.FinishedGeneration != o.GetGeneration() || st.FinishedSync != o.GetAnnotations()[syncRevision] {
-			return fmt.Errorf("%w: %s", errPendingPlan, name)
+			return fmt.Errorf("%w: %s", errUtils.ErrOperatorPendingPlan, name)
 		}
 		plan = st.Plan
 	}
 	if !planID.MatchString(plan) {
-		return errPlanID
+		return errUtils.ErrOperatorPlanID
 	}
 	base := o.DeepCopy()
 	if err := unstructured.SetNestedField(o.Object, plan, specField, "approvePlan"); err != nil {

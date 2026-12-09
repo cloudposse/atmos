@@ -16,7 +16,7 @@ rules:
     verbs: [get, patch, update]
   - apiGroups: [""]
     resources: [pods]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

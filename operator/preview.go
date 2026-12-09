@@ -20,13 +20,24 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 var planID = regexp.MustCompile("^plan-[a-f0-9]{64}$")
 
+type PreviewOptions struct {
+	Kind           string
+	ServiceAccount string
+}
+
 func (c Cluster) Preview(ctx context.Context, out io.Writer, args []string, account string) (err error) {
 	defer perf.Track(nil, "operator.Cluster.Preview")()
+	return c.PreviewComponent(ctx, out, args, PreviewOptions{Kind: "terraform", ServiceAccount: account})
+}
+
+func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []string, opts PreviewOptions) (err error) {
+	defer perf.Track(nil, "operator.Cluster.PreviewComponent")()
 	preview := object(Component)
 	preview.SetNamespace(c.Namespace)
 	preview.SetGenerateName("branch-plan-")
@@ -34,7 +45,7 @@ func (c Cluster) Preview(ctx context.Context, out io.Writer, args []string, acco
 	preview.Object[specField] = map[string]any{
 		"repositoryRef": map[string]any{"name": args[0]},
 		"revision":      args[1], "stack": args[2], "component": args[3],
-		"kind": "terraform", "serviceAccountName": account, "planOnly": true,
+		"kind": opts.Kind, "serviceAccountName": opts.ServiceAccount, "planOnly": true,
 	}
 	if err = c.Client.Create(ctx, preview); err != nil {
 		return err
@@ -55,7 +66,7 @@ func (c Cluster) Preview(ctx context.Context, out io.Writer, args []string, acco
 		return err
 	}
 	if s.RunReason != "PendingApproval" || !planID.MatchString(s.Plan) {
-		return fmt.Errorf("%w: %s ended with %s", errPreviewFailed, preview.GetName(), s.RunReason)
+		return fmt.Errorf("%w: %s ended with %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), s.RunReason)
 	}
 	if err := c.storeReceipt(ctx, s.Plan); err != nil {
 		return err
@@ -74,7 +85,7 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 		s = v
 		if cond := meta.FindStatusCondition(s.Conditions, "Ready"); cond != nil && cond.ObservedGeneration == preview.GetGeneration() {
 			if cond.Reason == "RepositoryMissing" || cond.Reason == "SourceStale" || cond.Reason == "ReconcileFailed" || cond.Reason == "StackSuspended" {
-				return false, fmt.Errorf("%w: %s: %s", errPreviewFailed, preview.GetName(), cond.Message)
+				return false, fmt.Errorf("%w: %s: %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), cond.Message)
 			}
 		}
 		return s.FinishedRun != "" && s.FinishedGeneration == preview.GetGeneration(), err
@@ -126,7 +137,7 @@ func (c Cluster) storeReceipt(ctx context.Context, plan string) error {
 			return err
 		}
 		if !validReceipt(cm, plan) {
-			return fmt.Errorf("%w: %s", errReviewConflict, cm.Name)
+			return fmt.Errorf("%w: %s", errUtils.ErrOperatorReviewConflict, cm.Name)
 		}
 	} else if err != nil {
 		return err

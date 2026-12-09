@@ -27,12 +27,14 @@ import (
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 var commitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
 const (
+	deployIdentityGate  = "atmos.tools/teardown-identity"
 	pollJitterFraction  = 0.2
 	generationBits      = 64
 	pollInterval        = 10 * time.Second
@@ -50,7 +52,7 @@ type reconciler struct {
 func Serve(ctx context.Context, config *rest.Config, namespace, image string) error {
 	defer perf.Track(nil, "operator.Serve")()
 	if namespace == "" || image == "" {
-		return errOperatorConfig
+		return errUtils.ErrOperatorConfig
 	}
 	ctrl.SetLogger(logr.FromSlogHandler(slog.NewJSONHandler(os.Stderr, nil)))
 	manager, err := ctrl.NewManager(config, ctrl.Options{
@@ -250,6 +252,8 @@ func (r *componentReconciliation) component(ctx context.Context) error {
 
 func (r *componentReconciliation) reconcileDeletion(ctx context.Context) error {
 	s := &r.status
+	// A lost Pod may have deployed before reporting its final result.
+	s.retainPendingDeploy()
 	if s.AppliedSpec == nil || (s.FinishedDestroy && s.RunReason == "Destroyed") {
 		return r.setFinalizer(ctx, r.object, false)
 	}
@@ -308,9 +312,21 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 	if r.failedPod != nil {
 		return client.IgnoreNotFound(r.Delete(ctx, r.failedPod))
 	}
-	encoded, err := json.Marshal(spec)
+	pod, err := r.runnerPod(url, deleting)
 	if err != nil {
 		return err
+	}
+	if err := r.Create(ctx, pod); err != nil {
+		return err
+	}
+	return s.report(ctx, r.Client, o, "Running", spec.Revision)
+}
+
+func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Pod, error) {
+	o, spec, s := r.object, &r.spec, &r.status
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
 	}
 	runID := fmt.Sprintf("%s/%d/%s/%s/%t/%s", o.GetUID(), o.GetGeneration(), o.GetAnnotations()[syncRevision], spec.Revision, deleting, s.FinishedRun)
 	owner := metav1.NewControllerRef(o, group.WithKind(Component))
@@ -341,10 +357,10 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 			}},
 		},
 	}
-	if err := r.Create(ctx, pod); err != nil {
-		return err
+	if !deleting && !spec.PlanOnly && spec.ApprovePlan != "" {
+		pod.Spec.SchedulingGates = []core.PodSchedulingGate{{Name: deployIdentityGate}}
 	}
-	return s.report(ctx, r.Client, o, "Running", spec.Revision)
+	return pod, nil
 }
 
 func (r *reconciler) setFinalizer(ctx context.Context, o *unstructured.Unstructured, add bool) error {
@@ -360,6 +376,9 @@ func (r *reconciler) setFinalizer(ctx context.Context, o *unstructured.Unstructu
 func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) error {
 	o, spec, s := r.object, &r.spec, &r.status
 	deleting := o.GetDeletionTimestamp() != nil
+	if slices.Contains(p.Spec.SchedulingGates, core.PodSchedulingGate{Name: deployIdentityGate}) {
+		return r.prepareDeploy(ctx, p)
+	}
 	if p.Status.Phase != core.PodSucceeded && p.Status.Phase != core.PodFailed {
 		return s.report(ctx, r.Client, o, "Running", sourceSHA(spec, o))
 	}
@@ -377,6 +396,62 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 		reason = "Reconciling"
 	}
 	return s.report(ctx, r.Client, o, reason, s.FinishedRevision)
+}
+
+// Kubernetes cannot schedule the Pod until its exact UID and checkout are durable.
+// Persisting and releasing the gate in separate reconciles also makes status-write failures safe.
+func (r *componentReconciliation) prepareDeploy(ctx context.Context, p *core.Pod) error {
+	o, s := r.object, &r.status
+	if r.cancelBeforeDeploy(p) {
+		return r.cancelGatedPod(ctx, p)
+	}
+	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID {
+		base := p.DeepCopy()
+		p.Spec.SchedulingGates = slices.DeleteFunc(p.Spec.SchedulingGates, func(gate core.PodSchedulingGate) bool { return gate.Name == deployIdentityGate })
+		return r.Patch(ctx, p, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	}
+	checkout, _, err := podCheckout(p)
+	if err != nil {
+		return err
+	}
+	if checkout.PodUID == "" || checkout.Repository == "" || !commitSHA.MatchString(checkout.Spec.Revision) {
+		return errUtils.ErrOperatorRunnerCheckout
+	}
+	// The previous attempt disappeared without a terminal result. A later
+	// plan mismatch proves nothing about what that earlier Pod deployed.
+	s.retainPendingDeploy()
+	s.PendingDeploy = checkout
+	return s.report(ctx, r.Client, o, "Running", checkout.Spec.Revision)
+}
+
+func (r *componentReconciliation) cancelBeforeDeploy(p *core.Pod) bool {
+	o := r.object
+	return o.GetDeletionTimestamp() != nil || p.DeletionTimestamp != nil ||
+		p.Annotations["atmos.tools/generation"] != strconv.FormatInt(o.GetGeneration(), decimalBase) ||
+		p.Annotations[syncRevision] != o.GetAnnotations()[syncRevision]
+}
+
+func (r *componentReconciliation) cancelGatedPod(ctx context.Context, p *core.Pod) error {
+	// The gate is still present. Delete this resource version so a concurrently
+	// released (or name-reused) Pod cannot be mistaken for an unstarted one.
+	err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion})
+	if err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	s := &r.status
+	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID {
+		s.PendingDeploy = nil
+		return s.report(ctx, r.Client, r.object, "Reconciling", sourceSHA(&r.spec, r.object))
+	}
+	return nil
+}
+
+func (s *status) retainPendingDeploy() {
+	if s.PendingDeploy != nil {
+		s.AppliedSpec = &s.PendingDeploy.Spec
+		s.AppliedRepository = s.PendingDeploy.Repository
+		s.PendingDeploy = nil
+	}
 }
 
 func componentReady(child *unstructured.Unstructured, cs *status, sync string) bool {
@@ -405,19 +480,20 @@ func podResult(p *core.Pod) (runResult, string) {
 }
 
 func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string) error {
-	var executed componentSpec
-	for _, v := range p.Spec.Containers[0].Env {
-		switch v.Name {
-		case "COMPONENT":
-			if err := json.Unmarshal([]byte(v.Value), &executed); err != nil {
-				return err
-			}
-		case "REPOSITORY":
-			s.FinishedRepository = v.Value
-		case "DESTROY":
-			s.FinishedDestroy = v.Value == "true"
-		}
+	checkout, destroy, err := podCheckout(p)
+	if err != nil {
+		return err
 	}
+	// Only a definitive result from the reserved Pod can rule out an apply.
+	// An opaque failure may follow a partially completed deploy.
+	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID &&
+		(reason == "PlanMismatch" || reason == "PendingApproval") {
+		s.PendingDeploy = nil
+	}
+	s.retainPendingDeploy()
+	executed := checkout.Spec
+	s.FinishedRepository = checkout.Repository
+	s.FinishedDestroy = destroy
 	generation, err := strconv.ParseInt(p.Annotations["atmos.tools/generation"], decimalBase, generationBits)
 	if err != nil {
 		return err
@@ -432,6 +508,34 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	s.FinishedSync = p.Annotations[syncRevision]
 	s.recordPlan(&executed, result, reason)
 	return nil
+}
+
+func podCheckout(p *core.Pod) (*deployAttempt, bool, error) {
+	checkout := &deployAttempt{PodUID: p.UID}
+	destroy := false
+	var env []core.EnvVar
+	for i := range p.Spec.Containers {
+		if p.Spec.Containers[i].Name == "runner" {
+			env = p.Spec.Containers[i].Env
+			break
+		}
+	}
+	if env == nil {
+		return nil, false, errUtils.ErrOperatorRunnerCheckout
+	}
+	for _, v := range env {
+		switch v.Name {
+		case "COMPONENT":
+			if err := json.Unmarshal([]byte(v.Value), &checkout.Spec); err != nil {
+				return nil, false, err
+			}
+		case "REPOSITORY":
+			checkout.Repository = v.Value
+		case "DESTROY":
+			destroy = v.Value == "true"
+		}
+	}
+	return checkout, destroy, nil
 }
 
 func (s *status) stackReason(suspended bool) string {

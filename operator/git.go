@@ -12,6 +12,7 @@ import (
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/version/resolver"
 )
 
@@ -28,7 +29,7 @@ func gitEnvironment(ctx context.Context, reader client.Reader, namespace, addres
 		return env, nil
 	}
 	if remote.Scheme != "https" {
-		return nil, errGitHTTPS
+		return nil, errUtils.ErrOperatorGitHTTPS
 	}
 	var secret core.Secret
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: secretName}, &secret); err != nil {
@@ -36,7 +37,7 @@ func gitEnvironment(ctx context.Context, reader client.Reader, namespace, addres
 	}
 	username, password := secret.Data[core.BasicAuthUsernameKey], secret.Data[core.BasicAuthPasswordKey]
 	if secret.Type != core.SecretTypeBasicAuth || len(username) == 0 || len(password) == 0 {
-		return nil, fmt.Errorf("%w: %q", errGitCredentials, secretName)
+		return nil, fmt.Errorf("%w: %q", errUtils.ErrOperatorGitCredentials, secretName)
 	}
 	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(string(username)+":"+string(password)))
 	return append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+address+".extraHeader", "GIT_CONFIG_VALUE_0="+header), nil
@@ -46,7 +47,7 @@ func resolveSource(ctx context.Context, c client.Reader, namespace string, spec 
 	ref := spec.Ref
 	if ref.Commit != "" {
 		if !commitSHA.MatchString(ref.Commit) {
-			return "", errSourceCommit
+			return "", errUtils.ErrOperatorSourceCommit
 		}
 		return ref.Commit, nil
 	}
@@ -82,7 +83,7 @@ func selectRemoteRef(output string, ref sourceRef) (string, error) {
 	for line := range strings.Lines(output) {
 		fields := strings.Fields(line)
 		if len(fields) != 2 || !commitSHA.MatchString(fields[0]) {
-			return "", errGitResponse
+			return "", errUtils.ErrOperatorGitResponse
 		}
 		name := fields[1]
 		refs[name] = fields[0]
@@ -104,13 +105,13 @@ func selectRemoteRef(output string, ref sourceRef) (string, error) {
 	if sha := refs[target]; sha != "" {
 		return sha, nil
 	}
-	return "", fmt.Errorf("%w: %s", errMissingRef, target)
+	return "", fmt.Errorf("%w: %s", errUtils.ErrOperatorMissingRef, target)
 }
 
 func repositoryURL(address string) (*url.URL, error) {
 	remote, err := url.Parse(address)
 	if err != nil || remote.Host == "" || remote.User != nil || (remote.Scheme != "https" && remote.Scheme != "http" && remote.Scheme != "git") {
-		return nil, errRepositoryURL
+		return nil, errUtils.ErrOperatorRepositoryURL
 	}
 	return remote, nil
 }

@@ -184,3 +184,20 @@ func TestRenderStructured_InvalidFormat(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrInvalidFormat)
 }
+
+func TestStructuredOutputCanIdentifyKindsAcrossStackDependencies(t *testing.T) {
+	graph, err := BuildGraph(map[string]any{"prod": map[string]any{"components": map[string]any{
+		"terraform":  map[string]any{"shared": map[string]any{}},
+		"helm":       map[string]any{"shared": map[string]any{}},
+		"kubernetes": map[string]any{"service": map[string]any{"dependencies": map[string]any{"components": []any{map[string]any{"component": "shared", "kind": "terraform"}}}}},
+	}}})
+	require.NoError(t, err)
+	opts := Options{Format: "json", Direction: DirectionForward, Stack: "prod", Component: "service", IncludeKind: true}
+	output, err := Render(graph, opts)
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"kind":"kubernetes","stack":"prod","component":"service","depends_on":[{"kind":"terraform","stack":"prod","component":"shared"}]}]`, output)
+	opts.IncludeKind = false
+	output, err = Render(graph, opts)
+	require.NoError(t, err)
+	require.NotContains(t, output, `"kind"`)
+}

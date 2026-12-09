@@ -34,6 +34,13 @@ spec:
             - stack
             - component
             - kind
+            x-kubernetes-validations:
+            - rule: "self.kind == 'terraform' || !has(self.writeOutputsToSecret)"
+              message: writeOutputsToSecret is supported for Terraform components
+            - rule: "!(self.kind in ['packer','ansible']) || !has(self.destroyResourcesOnDeletion) || !self.destroyResourcesOnDeletion"
+              message: this component kind has no native destroy operation
+            - rule: "self.kind in ['terraform','helm','helmfile','kubernetes'] || (has(self.approvePlan) && self.approvePlan == 'auto' && (!has(self.planOnly) || !self.planOnly))"
+              message: this component kind requires auto approval and does not support a plan preview
             properties:
               repositoryRef:
                 type: object
@@ -55,6 +62,14 @@ spec:
                 type: string
                 enum:
                 - terraform
+                - kubernetes
+                - helm
+                - helmfile
+                - ansible
+                - packer
+                - container
+                - emulator
+                - aws/cloudformation
               revision:
                 type: string
                 minLength: 1

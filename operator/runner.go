@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -92,12 +93,12 @@ func fingerprint(raw []byte, url, tree string, s *componentSpec) (string, *planS
 	return "plan-" + sha256Hex(identity), summary, nil
 }
 
-func record(result runResult) error {
+func (r *runner) record(result runResult) error {
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(terminationLog, raw, privateFileMode)
+	return os.WriteFile(r.terminationPath, raw, privateFileMode)
 }
 
 var podEnv = func() *viper.Viper {
@@ -106,7 +107,11 @@ var podEnv = func() *viper.Viper {
 	return v
 }()
 
+type runnerCommand func(context.Context, io.Writer, []string, string, ...string) error
+
 type runner struct {
+	command, previewCommand   runnerCommand
+	terminationPath           string
 	client                    client.Client
 	namespace                 string
 	spec                      componentSpec
@@ -116,12 +121,14 @@ type runner struct {
 // Run is the entry point for a single ephemeral runner Pod.
 func Run(ctx context.Context, c client.Client, namespace string) error {
 	defer perf.Track(nil, "operator.Run")()
-	r := runner{client: c, namespace: namespace, repository: podEnv.GetString("REPOSITORY")}
+	r := runner{client: c, namespace: namespace, repository: podEnv.GetString("REPOSITORY"), terminationPath: terminationLog}
+	r.command = r.execCommand(false)
+	r.previewCommand = r.execCommand(true)
 	if err := json.Unmarshal([]byte(podEnv.GetString("COMPONENT")), &r.spec); err != nil {
 		return err
 	}
 	if !commitSHA.MatchString(r.spec.Revision) {
-		return errSourceRevision
+		return errUtils.ErrOperatorSourceRevision
 	}
 	dir, err := os.MkdirTemp("", "atmos-run-")
 	if err != nil {
@@ -135,26 +142,39 @@ func Run(ctx context.Context, c client.Client, namespace string) error {
 	if err := r.checkout(ctx); err != nil {
 		return err
 	}
-	if podEnv.GetString("DESTROY") == "true" {
-		if err := r.terraform(ctx, os.Stdout, "destroy", terraformArgsSeparator, "-auto-approve"); err != nil {
-			return err
-		}
-		return record(runResult{Reason: "Destroyed"})
-	}
-	if !r.spec.PlanOnly {
+	return r.reconcileKind(ctx, podEnv.GetString("DESTROY") == "true")
+}
+
+func (r *runner) reconcileKind(ctx context.Context, destroying bool) error {
+	if !destroying && !r.spec.PlanOnly {
 		if err := r.awaitDependencies(ctx); err != nil {
 			return err
 		}
 	}
-	return r.planAndDeploy(ctx, filepath.Join(dir, "review.tfplan"))
+	if r.spec.Kind != "terraform" {
+		return r.runNative(ctx, destroying)
+	}
+	if destroying {
+		if err := r.terraform(ctx, os.Stdout, "destroy", terraformArgsSeparator, "-auto-approve"); err != nil {
+			return err
+		}
+		return r.record(runResult{Reason: "Destroyed"})
+	}
+	return r.planAndDeploy(ctx, filepath.Join(filepath.Dir(r.workdir), "review.tfplan"))
 }
 
-func (r *runner) command(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = r.workdir
-	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
-	return cmd.Run()
+// Native plan output includes actions on stderr and resource diffs on stdout.
+func (r *runner) execCommand(combineOutput bool) runnerCommand {
+	return func(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = r.workdir
+		cmd.Env = env
+		cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+		if combineOutput {
+			cmd.Stderr = stdout
+		}
+		return cmd.Run()
+	}
 }
 
 func (r *runner) checkout(ctx context.Context) error {
@@ -173,7 +193,7 @@ func (r *runner) checkout(ctx context.Context) error {
 	}
 	ids := strings.Fields(refs.String())
 	if len(ids) != 2 || ids[0] != r.spec.Revision || !commitSHA.MatchString(ids[1]) {
-		return errCheckoutRevision
+		return errUtils.ErrOperatorCheckoutRevision
 	}
 	r.tree = ids[1]
 	return nil
@@ -186,7 +206,7 @@ func (r *runner) terraform(ctx context.Context, stdout io.Writer, action string,
 
 func (r *runner) awaitDependencies(ctx context.Context) error {
 	var graph bytes.Buffer
-	if err := r.command(ctx, &graph, nil, "atmos", "list", "dependencies", r.spec.Component, "-s", r.spec.Stack, "--direction", "forward", "--format", "json"); err != nil {
+	if err := r.command(ctx, &graph, nil, "atmos", "list", "dependencies", r.spec.Component, "-s", r.spec.Stack, "--direction", "forward", "--format", "json", "--include-kind"); err != nil {
 		return err
 	}
 	deps, err := directDependencies(graph.Bytes(), &r.spec)
@@ -227,29 +247,25 @@ func (r *runner) planAndDeploy(ctx context.Context, path string) error {
 		}
 	}
 	if r.spec.PlanOnly || r.spec.ApprovePlan == "" {
-		return record(runResult{Reason: "PendingApproval", Plan: plan, Changes: changes})
+		return r.record(runResult{Reason: "PendingApproval", Plan: plan, Changes: changes})
 	}
 	approved, err := r.approved(ctx, plan)
 	if err != nil {
 		return err
 	}
 	if !approved {
-		return record(runResult{Reason: "PlanMismatch", Plan: plan, Changes: changes})
+		return r.record(runResult{Reason: "PlanMismatch", Plan: plan, Changes: changes})
 	}
 	return r.deploy(ctx, path, plan, changes)
 }
 
 func (r *runner) deploy(ctx context.Context, path, plan string, changes *planSummary) error {
-	if err := record(runResult{DeployStarted: true}); err != nil {
+	if err := r.record(runResult{DeployStarted: true}); err != nil {
 		return err
 	}
-	args := []string{"--planfile", path}
-	if r.spec.ApprovePlan == "reviewed" && r.spec.PlanfileStore != "" {
-		// The operator already compared the binary to its receipt and fresh plan.
-		// Keep deploy from substituting another plan selected by a CI hook.
-		args = append(args, "--verify-plan=false")
-	}
-	if err := r.terraform(ctx, os.Stdout, "deploy", args...); err != nil {
+	// Approval covers this exact local plan, including the artifact and receipt
+	// comparison in reviewed mode. Never let a deploy hook substitute a plan.
+	if err := r.terraform(ctx, os.Stdout, "deploy", "--planfile", path, "--verify-plan=false"); err != nil {
 		return err
 	}
 	if r.spec.Outputs != nil {
@@ -257,20 +273,16 @@ func (r *runner) deploy(ctx context.Context, path, plan string, changes *planSum
 			return err
 		}
 	}
-	return record(runResult{Reason: reasonApplied, Plan: plan, Changes: changes})
+	return r.record(runResult{Reason: reasonApplied, Plan: plan, Changes: changes})
 }
 
 func (r *runner) approved(ctx context.Context, plan string) (bool, error) {
 	if r.spec.ApprovePlan != "reviewed" {
 		return r.spec.ApprovePlan == plan || r.spec.ApprovePlan == "auto", nil
 	}
-	var cm core.ConfigMap
-	err := r.client.Get(ctx, client.ObjectKey{Namespace: r.namespace, Name: receiptName(plan)}, &cm)
-	if err != nil {
-		return false, client.IgnoreNotFound(err)
-	}
-	if !validReceipt(&cm, plan) {
-		return false, nil
+	hasReceipt, err := r.hasReviewReceipt(ctx, plan)
+	if err != nil || !hasReceipt {
+		return false, err
 	}
 	if r.spec.PlanfileStore == "" {
 		return true, nil
@@ -286,6 +298,15 @@ func (r *runner) approved(ctx context.Context, plan string) (bool, error) {
 	}
 	reviewed, _, err := r.readPlan(ctx, path)
 	return reviewed == plan, err
+}
+
+func (r *runner) hasReviewReceipt(ctx context.Context, plan string) (bool, error) {
+	var cm core.ConfigMap
+	err := r.client.Get(ctx, client.ObjectKey{Namespace: r.namespace, Name: receiptName(plan)}, &cm)
+	if err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return validReceipt(&cm, plan), nil
 }
 
 func (r *runner) writeOutputs(ctx context.Context, name string) error {

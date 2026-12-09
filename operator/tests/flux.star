@@ -38,6 +38,31 @@ def gitea_preview(s, sha, pr):
     plans = [c["body"] for c in comments if "Revision: " + sha in c["body"] and "terraform_data.demo" in c["body"] and "Plan: plan-" in c["body"]]
     check(len(plans) == 1, "Expected one plan comment for the PR head")
     fs.write_file(s["work"] + "/pr-" + str(pr) + ".md", plans[0])
+    review_kubernetes(s, sha, pr)
+
+def marker_version():
+    return kubectl(["get", "cm", "operator-release-marker", "--ignore-not-found", "-o", "jsonpath={.metadata.resourceVersion}"]).stdout.strip()
+
+def review_kubernetes(s, sha, pr):
+    # An empty version proves that preview of the first release created no
+    # ConfigMap. An existing version must survive preview of the replacement.
+    before = marker_version()
+    summary = s["work"] + "/kubernetes-pr-" + str(pr) + ".md"
+    plan = operator(["branch-plan", "--kind", "kubernetes", "--service-account", "demo-manifests",
+                     "demo", sha, "local", "release-marker"], env={"GITHUB_STEP_SUMMARY": summary}).stdout.strip()
+    check(regex.search("^plan-[a-f0-9]{64}$", plan), "Missing Kubernetes preview ID")
+    check(before == marker_version(), "Kubernetes preview changed the live ConfigMap")
+    body = fs.read_file(summary)
+    check("Revision: " + sha in body and "Plan: " + plan in body and "operator-release-marker" in body,
+          "Kubernetes review lacked the revision, plan ID or ConfigMap diff")
+    comment = api(s, "repos/author/source/issues/{}/comments".format(pr), "POST", {"body": body})
+    evidence = {"head": sha, "plan": plan, "comment": comment.data["id"], "liveConfigMapVersion": before}
+    fs.write_file(s["work"] + "/kubernetes-preview-" + sha + ".json", json.encode(evidence))
+
+def reviewed_delivery(s):
+    head = git(s, ["rev-parse", "HEAD"])
+    review_and_merge(s, head, on_pr=gitea_preview)
+    return json.decode(fs.read_file(s["work"] + "/kubernetes-preview-" + head + ".json"))
 
 def bootstrap(root, s):
     kubectl(["apply", "--server-side", "-f", "https://github.com/fluxcd/flux2/releases/download/v2.6.4/install.yaml"])
@@ -48,7 +73,13 @@ def bootstrap(root, s):
               "metadata": {"name": "deliveries", "namespace": "flux-system"},
               "spec": {"interval": "10s", "url": url, "ref": {"branch": "main"}}}
     kubectl(["apply", "-f", "-"], stdin=json.encode(source))
-    kubectl(["apply", "-f", root + "/operator/flux/kustomizations.yaml"])
+    # Include the additional Kubernetes component in the mixed stack's Flux gate.
+    for raw in fs.read_file(root + "/operator/flux/kustomizations.yaml").split("\n---\n"):
+        obj = yaml.decode(raw)
+        if obj["metadata"]["name"] == "infrastructure":
+            obj["spec"]["healthChecks"].append({"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent",
+                                                "name": "release-marker", "namespace": "default"})
+        kubectl(["apply", "-f", "-"], stdin=json.encode(obj))
 
 def delivery_repo(s):
     api(s, "user/repos", "POST", {"name": "deliveries", "default_branch": "main", "private": False})
@@ -64,8 +95,13 @@ def publish(root, d, revision, release):
     # Pin the infrastructure SHA in Git. Flux can then distinguish an old Ready from
     # a completed run for the new source without needing a self-referential commit.
     docs = fs.read_file(root + "/operator/demo/resources.yaml.in").replace("REPOSITORY_URL", d["source"]).split("\n---\n")
-    for raw in docs:
-        obj = yaml.decode(raw)
+    components = [yaml.decode(raw) for raw in docs]
+    components.append({
+        "apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent", "metadata": {"name": "release-marker"},
+        "spec": {"repositoryRef": {"name": "demo"}, "kind": "kubernetes", "component": "release-marker",
+                 "stack": "local", "approvePlan": "reviewed", "serviceAccountName": "demo-manifests"},
+    })
+    for obj in components:
         obj["metadata"].pop("annotations", None)
         if obj["kind"] == "AtmosComponent":
             obj["spec"]["revision"] = revision
@@ -100,14 +136,24 @@ def capture(s, release, revision, delivery):
     source = resource("gitrepository.source.toolkit.fluxcd.io", "deliveries", "flux-system")
     infra, workload = flux("infrastructure"), flux("workload")
     component = resource("atmoscomponent", "example")
+    native = resource("atmoscomponent", "release-marker")
+    stack = resource("atmosstack", "local")
+    marker = resource("configmap", "operator-release-marker")
     deploy = resource("deployment", "dependent")
     pods = kubectl(["get", "pods", "-l", "app=dependent", "-o", "json"]).data["items"]
     running = [p["metadata"]["labels"]["release"] for p in pods if condition(p).get("status") == "True" and not p["metadata"].get("deletionTimestamp")]
     check(source["status"]["artifact"]["revision"].endswith(":" + delivery), "Flux did not fetch the expected Gitea commit")
     status = component["status"]
     check(status["observedGeneration"] == component["metadata"]["generation"] and status["observedRevision"] == revision, "Stale operator result")
+    check(native["spec"]["revision"] == revision and native["status"]["observedRevision"] == revision and
+          condition(native)["observedGeneration"] == native["metadata"]["generation"], "Stale Kubernetes component result")
+    check(stack["status"]["components"] == 3 and condition(stack)["observedGeneration"] == stack["metadata"]["generation"], "Stale mixed stack result")
     served = kubectl(["get", "--raw", "/api/v1/namespaces/default/services/http:dependent:http/proxy/"]).stdout.strip()
     result = {"stage": release, "httpResponse": served, "sourceSHA": revision, "deliverySHA": delivery, "fluxArtifact": source["status"]["artifact"]["revision"],
+              "kubernetes": condition(native)["reason"], "kubernetesPlan": native["status"].get("plan"),
+              "kubernetesGeneration": native["metadata"]["generation"],
+              "configMapRelease": marker["data"]["release"], "configMapVersion": marker["metadata"]["resourceVersion"],
+              "stack": condition(stack)["reason"], "stackReady": stack["status"].get("ready", 0),
               "operator": condition(component)["reason"], "planID": status.get("plan"), "infrastructure": condition(infra)["reason"],
               "workload": condition(workload)["reason"], "lastAppliedWorkload": workload["status"]["lastAppliedRevision"],
               "terraformOutput": output_message(), "deploymentGeneration": deploy["metadata"]["generation"], "readyPods": running}
@@ -120,12 +166,17 @@ def applied(delivery):
         obj = flux(k)
         if condition(obj).get("status") != "True" or not obj.get("status", {}).get("lastAppliedRevision", "").endswith(":" + delivery):
             return False
-    return True
+    stack = resource("atmosstack", "local")
+    return condition(stack).get("reason") == "ComponentsReady" and stack.get("status", {}).get("ready") == 3
 
 def held(revision, delivery):
     infra = flux("infrastructure")
     example = resource("atmoscomponent", "example")["status"]
-    return (example.get("observedRevision") == revision and example.get("runReason") == "PlanMismatch" and
+    native = resource("atmoscomponent", "release-marker")
+    stack = resource("atmosstack", "local")
+    return (native.get("status", {}).get("observedRevision") == revision and condition(native).get("reason") == "RunnerFailed" and
+            condition(stack).get("reason") == "ComponentsPending" and
+            example.get("observedRevision") == revision and example.get("runReason") == "PlanMismatch" and
             infra.get("status", {}).get("lastAttemptedRevision", "").endswith(":" + delivery) and
             condition(infra).get("reason") == "HealthCheckFailed" and condition(flux("workload")).get("reason") == "DependencyNotReady")
 
@@ -138,32 +189,46 @@ def main():
     operator(["install", "--image", image])
     repo = propose(root, s, ip, workflow=fs.read_file(root + "/operator/tests/gitea/plan.yaml"))
     start_planner(root, s, image)
-    review_and_merge(s, git(s, ["rev-parse", "HEAD"]), on_pr=gitea_preview)
+    first_review = reviewed_delivery(s)
     revision = git(s, ["rev-parse", "HEAD"])
     d = delivery_repo(s)
     first = publish(root, d, revision, "first")
     bootstrap(root, s)
     until("both Flux Kustomizations to apply the reviewed delivery", lambda: applied(first))
     initial = capture(s, "reviewed", revision, first)
+    check(initial["kubernetesPlan"] == first_review["plan"] and first_review["liveConfigMapVersion"] == "",
+          "Initial Kubernetes apply did not match the PR preview")
+    check(initial["kubernetes"] == "Applied" and initial["configMapRelease"] == "first" and initial["stackReady"] == 3, "Kubernetes component or mixed stack not ready")
     check(initial["operator"] == "Applied" and initial["terraformOutput"] == "Hello from Atmos" and initial["readyPods"] == ["first"] and initial["httpResponse"] == "first", "Reviewed release was not running")
     check(aws(s["endpoint"], ["ssm", "get-parameter", "--name", "/atmos/pr5/floci/operator/seed"]).data["Parameter"]["Value"] == "ready", "Missing Terraform seed")
     stack = repo + "/stacks/deploy/local.yaml"
     fs.write_file(stack, fs.read_file(stack).replace("Hello from Atmos", "Unreviewed change"), overwrite=True)
-    commit(s, "Change Terraform without a new plan review")
+    marker = repo + "/components/kubernetes/release-marker/configmap.yaml"
+    fs.write_file(marker, fs.read_file(marker).replace("release: first", "release: second"), overwrite=True)
+    commit(s, "Change infrastructure and its dependent ConfigMap without a new plan review")
     revision = git(s, ["rev-parse", "HEAD"])
     second = publish(root, d, revision, "second")
     until("Flux to report the missing review and block its dependent", lambda: held(revision, second))
     blocked = capture(s, "unreviewed", revision, second)
+    check(blocked["kubernetesGeneration"] > initial["kubernetesGeneration"] and
+          blocked["configMapRelease"] == "first" and blocked["configMapVersion"] == initial["configMapVersion"] and
+          blocked["stackReady"] < 3, "Kubernetes dependency applied despite the unreviewed Terraform change")
     check(blocked["lastAppliedWorkload"] == initial["lastAppliedWorkload"] and blocked["deploymentGeneration"] == initial["deploymentGeneration"] and
           blocked["readyPods"] == ["first"] and blocked["httpResponse"] == "first" and blocked["terraformOutput"] == initial["terraformOutput"], "Unreviewed release escaped the gate")
     git(s, ["checkout", "-B", "feature"])
     fs.write_file(stack, fs.read_file(stack).replace("Unreviewed change", "Reviewed replacement"), overwrite=True)
+    fs.write_file(marker, fs.read_file(marker).replace("release: second", "release: third"), overwrite=True)
     commit(s, "Propose a reviewed replacement")
-    review_and_merge(s, git(s, ["rev-parse", "HEAD"]), on_pr=gitea_preview)
+    third_review = reviewed_delivery(s)
     revision = git(s, ["rev-parse", "HEAD"])
     third = publish(root, d, revision, "third")
     until("Flux to deploy the reviewed replacement", lambda: applied(third))
     final = capture(s, "recovered", revision, third)
+    check(final["kubernetesPlan"] == third_review["plan"] and final["kubernetesPlan"] != first_review["plan"] and
+          third_review["liveConfigMapVersion"] == initial["configMapVersion"], "Kubernetes recovery did not match the replacement PR preview")
+    check(final["kubernetesGeneration"] > blocked["kubernetesGeneration"] and final["kubernetes"] == "Applied" and
+          final["configMapRelease"] == "third" and final["configMapVersion"] != initial["configMapVersion"] and
+          final["stackReady"] == 3, "Mixed stack failed to recover after review")
     check(final["operator"] == "Applied" and final["terraformOutput"] == "Reviewed replacement" and final["readyPods"] == ["third"] and final["httpResponse"] == "third" and
           final["deploymentGeneration"] == initial["deploymentGeneration"] + 1, "Expected precisely one workload upgrade after review")
     kubectl(["wait", "pod/irsa-check", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=30s"])

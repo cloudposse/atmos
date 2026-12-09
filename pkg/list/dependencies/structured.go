@@ -13,6 +13,7 @@ import (
 
 // componentRef identifies a component in a stack in structured output.
 type componentRef struct {
+	Kind      string `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Component string `json:"component" yaml:"component"`
 	Stack     string `json:"stack" yaml:"stack"`
 	Optional  bool   `json:"optional,omitempty" yaml:"optional,omitempty"`
@@ -25,6 +26,7 @@ type componentRef struct {
 // distinguishes a leaf/root node (empty array []) from an excluded direction
 // (field absent), preserving the contract described in this file.
 type dependencyEntry struct {
+	Kind       string          `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Component  string          `json:"component" yaml:"component"`
 	Stack      string          `json:"stack" yaml:"stack"`
 	DependsOn  *[]componentRef `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
@@ -38,13 +40,13 @@ func renderStructured(graph *dependency.Graph, tops []*dependency.Node, opts Opt
 
 	entries := make([]dependencyEntry, 0, len(tops))
 	for _, node := range tops {
-		entry := dependencyEntry{Component: node.Component, Stack: node.Stack}
+		entry := dependencyEntry{Kind: outputKind(node, opts.IncludeKind), Component: node.Component, Stack: node.Stack}
 		if opts.Direction == DirectionForward || opts.Direction == DirectionBoth {
-			refs := refsForOutgoing(graph, node, node.Dependencies)
+			refs := refsForOutgoing(graph, node, node.Dependencies, opts.IncludeKind)
 			entry.DependsOn = &refs
 		}
 		if opts.Direction == DirectionReverse || opts.Direction == DirectionBoth {
-			refs := refsForIncoming(graph, node, node.Dependents)
+			refs := refsForIncoming(graph, node, node.Dependents, opts.IncludeKind)
 			entry.RequiredBy = &refs
 		}
 		entries = append(entries, entry)
@@ -65,10 +67,10 @@ func renderStructured(graph *dependency.Graph, tops []*dependency.Node, opts Opt
 // empty result serialises as [] rather than null, allowing callers to distinguish
 // a leaf/root node (empty array) from an excluded direction (nil pointer field).
 func refsFor(graph *dependency.Graph, ids []string) []componentRef {
-	return refsForOutgoing(graph, nil, ids)
+	return refsForOutgoing(graph, nil, ids, false)
 }
 
-func refsForOutgoing(graph *dependency.Graph, source *dependency.Node, ids []string) []componentRef {
+func refsForOutgoing(graph *dependency.Graph, source *dependency.Node, ids []string, includeKind bool) []componentRef {
 	refs := make([]componentRef, 0, len(ids))
 	for _, id := range ids {
 		node, exists := graph.GetNode(id)
@@ -76,13 +78,13 @@ func refsForOutgoing(graph *dependency.Graph, source *dependency.Node, ids []str
 			continue
 		}
 		optional := source != nil && source.OptionalDependencies[id]
-		refs = append(refs, componentRef{Component: node.Component, Stack: node.Stack, Optional: optional})
+		refs = append(refs, componentRef{Kind: outputKind(node, includeKind), Component: node.Component, Stack: node.Stack, Optional: optional})
 	}
 	sortComponentRefs(refs)
 	return refs
 }
 
-func refsForIncoming(graph *dependency.Graph, target *dependency.Node, ids []string) []componentRef {
+func refsForIncoming(graph *dependency.Graph, target *dependency.Node, ids []string, includeKind bool) []componentRef {
 	refs := make([]componentRef, 0, len(ids))
 	for _, id := range ids {
 		node, exists := graph.GetNode(id)
@@ -90,9 +92,9 @@ func refsForIncoming(graph *dependency.Graph, target *dependency.Node, ids []str
 			continue
 		}
 		refs = append(refs, componentRef{
-			Component: node.Component,
-			Stack:     node.Stack,
-			Optional:  node.OptionalDependencies[target.ID],
+			Kind: outputKind(node, includeKind), Component: node.Component,
+			Stack:    node.Stack,
+			Optional: node.OptionalDependencies[target.ID],
 		})
 	}
 	sortComponentRefs(refs)
@@ -104,6 +106,16 @@ func sortComponentRefs(refs []componentRef) {
 		if refs[i].Stack != refs[j].Stack {
 			return refs[i].Stack < refs[j].Stack
 		}
+		if refs[i].Component == refs[j].Component {
+			return refs[i].Kind < refs[j].Kind
+		}
 		return refs[i].Component < refs[j].Component
 	})
+}
+
+func outputKind(node *dependency.Node, include bool) string {
+	if include {
+		return node.Type
+	}
+	return ""
 }
