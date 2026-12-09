@@ -464,10 +464,12 @@ func TransformStackConfigToSpaceliftStacks(
 	return yamlsource.PublicMap(res), nil
 }
 
-// explicitSpaceliftLabels returns settings.spacelift.labels. A label that is an unevaluated YAML
-// function, as public results hold it (for example from stack.ProcessYAMLConfigFiles), is its
-// readable text "!tag argument", the same text the internal pipeline's labels become in the
-// public result. Any other value that is not a string is an error rather than a panic.
+// explicitSpaceliftLabels returns settings.spacelift.labels as readable text, before the labels are
+// deduplicated. A label that holds a YAML function, either as the pipeline's source transport or
+// as an unevaluated function from a public result (for example from stack.ProcessYAMLConfigFiles),
+// becomes its readable text "!tag argument", so it deduplicates with an authored '!tag argument'
+// label exactly as the public result would show them. Absent or null labels are no labels; any
+// other value that is not a list of strings is an error rather than a panic.
 func explicitSpaceliftLabels(spaceliftSettings map[string]any) ([]string, error) {
 	raw, ok := spaceliftSettings["labels"]
 	if !ok || raw == nil {
@@ -475,13 +477,17 @@ func explicitSpaceliftLabels(spaceliftSettings map[string]any) ([]string, error)
 	}
 	switch items := raw.(type) {
 	case []string:
-		return items, nil
+		labels := make([]string, 0, len(items))
+		for _, label := range items {
+			labels = append(labels, yamlsource.Readable(label))
+		}
+		return labels, nil
 	case []any:
 		labels := make([]string, 0, len(items))
 		for i, item := range items {
 			switch label := item.(type) {
 			case string:
-				labels = append(labels, label)
+				labels = append(labels, yamlsource.Readable(label))
 			case yamlsource.Unevaluated:
 				labels = append(labels, label.String())
 			default:

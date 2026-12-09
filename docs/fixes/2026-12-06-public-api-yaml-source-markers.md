@@ -151,10 +151,14 @@ Affected public entry points:
   filled (`yamlsource.HoldsTransport`).
 - The `Public` doc states that sharing is kept between references of the same type only.
 - `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` reads `settings.spacelift.labels` with checked
-  assertions. A label that is an `Unevaluated` value (as public stack output holds a tagged label) becomes its
-  readable text `!tag argument`, the same text the internal pipeline's labels become in the public result;
-  any other non-string label, or labels that are not a list, fail with `ErrSpaceliftInvalidLabels` instead
-  of panicking.
+  assertions, as readable text before the labels are deduplicated. A label that holds a function, as the
+  pipeline's transport or as an `Unevaluated` value (as public stack output holds a tagged label), becomes
+  `!tag argument` (through the new `yamlsource.Readable`), so it deduplicates with an authored
+  `'!tag argument'` label. Absent or `null` labels are no labels; any other non-string label, or labels that
+  are neither null nor a list, fail with `ErrSpaceliftInvalidLabels` instead of panicking.
+- Alias repair gives each repaired copy that refers to itself an anchor name unused in the document
+  (`saved-2`), so an alias to a retained anchor with the same name is not redirected, and turns a value
+  reached directly while it is being copied into an alias to its copy, so it cannot recurse without end.
 
 ## Validation
 
@@ -204,6 +208,9 @@ Affected public entry points:
   label handling; `TestStackFileName` moved with the helper to `pkg/config`.
 - `TestPublicTagsRepairsAliasesToRecursiveDroppedValues` overflowed the stack on the previous alias repair
   and passes now.
+- `TestPublicTagsGivesRepairedAnchorsUniqueNames`, the "an ancestor reached directly" case (a stack
+  overflow before) and `TestTransformStackConfigToSpaceliftStacksDeduplicatesLabelsAsTheyRead` fail on the
+  previous code and pass now.
 - `go test` passed for `pkg/utils`, `pkg/merge`, `pkg/describe`, `pkg/stack`, `pkg/spacelift`,
   `pkg/function/...`, `pkg/list/...`, `pkg/secrets/...` and `internal/exec`. golangci-lint was not run
   locally; CI is the first lint pass.

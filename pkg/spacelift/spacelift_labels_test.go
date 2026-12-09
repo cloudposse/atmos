@@ -97,3 +97,30 @@ func TestExplicitSpaceliftLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestTransformStackConfigToSpaceliftStacksDeduplicatesLabelsAsTheyRead(t *testing.T) {
+	// An authored '!env X' label and the same function, as the pipeline's transport or as an
+	// unevaluated value, read the same in the result, so they are one label.
+	transported := (yamlsource.Source{Tag: "!env", Argument: "X"}).Encode()
+	for name, labels := range map[string]any{
+		"transported":       []any{"!env X", transported},
+		"unevaluated":       []any{"!env X", yamlsource.Unevaluated{Tag: "!env", Arg: "X"}},
+		"typed transported": []string{"!env X", transported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := transformLabeled(labeledStacks(labels))
+			require.NoError(t, err)
+			stack, ok := result["dev-app"].(map[string]any)
+			require.True(t, ok)
+			got, ok := stack["labels"].([]string)
+			require.True(t, ok)
+			count := 0
+			for _, label := range got {
+				if label == "!env X" {
+					count++
+				}
+			}
+			assert.Equal(t, 1, count, "labels: %v", got)
+		})
+	}
+}

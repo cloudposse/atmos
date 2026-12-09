@@ -1,6 +1,10 @@
 package yamlsource
 
-import "gopkg.in/yaml.v3"
+import (
+	"strconv"
+
+	"gopkg.in/yaml.v3"
+)
 
 // PublicTags is the YAML-node counterpart of Public, for YAML documents that public Go
 // APIs return. Explicit YAML function tags are kept: the document reads as the Atmos CLI
@@ -17,7 +21,9 @@ func PublicTags(node *yaml.Node) bool {
 	t := &tagger{dropped: map[*yaml.Node]bool{}}
 	changed := t.visit(node)
 	if len(t.dropped) > 0 {
-		expandDroppedAliases(node, t.dropped)
+		repair := &aliasRepair{dropped: t.dropped, copying: map[*yaml.Node]*yaml.Node{}, anchors: map[string]bool{}}
+		collectAnchors(node, repair.anchors)
+		repair.expand(node)
 	}
 	return changed
 }
@@ -209,37 +215,41 @@ func markDropped(node *yaml.Node, dropped map[*yaml.Node]bool) {
 	}
 }
 
-// expandDroppedAliases replaces each alias whose anchor was in a dropped entry with a copy of
-// the value it referred to, so the document does not refer to an anchor it no longer defines.
-func expandDroppedAliases(node *yaml.Node, dropped map[*yaml.Node]bool) {
-	if node.Kind == yaml.AliasNode && node.Alias != nil && dropped[node.Alias] {
-		repair := aliasRepair{dropped: dropped, copying: map[*yaml.Node]*yaml.Node{}}
-		*node = *repair.copy(node.Alias)
-		return
-	}
-	for _, child := range node.Content {
-		expandDroppedAliases(child, dropped)
-	}
-}
-
-// aliasRepair deep-copies a dropped value. Copying holds the values being copied on the current
-// path, mapped to their copies, so a value that refers to itself (`&saved [*saved]`) becomes a
-// copy that refers to itself instead of being copied without end.
+// aliasRepair replaces each alias whose anchor was in a dropped entry with a copy of the value
+// it referred to, so the document does not refer to an anchor it no longer defines. Copying holds
+// the values being copied on the current path, mapped to their copies, so a value that refers to
+// itself (`&saved [*saved]`) becomes a copy that refers to itself instead of being copied without
+// end. Anchors holds every anchor name in the document, so such a copy gets a name of its own
+// and no alias to a retained anchor is redirected to it.
 type aliasRepair struct {
 	dropped map[*yaml.Node]bool
 	copying map[*yaml.Node]*yaml.Node
+	anchors map[string]bool
 }
 
-// copy returns node without its anchor, with the aliases into dropped values expanded. A copy
-// keeps the anchor only when it refers to itself; then each repaired alias gets its own copy,
-// whose anchor is defined before the alias that refers back to it.
+// expand repairs the aliases under node.
+func (r *aliasRepair) expand(node *yaml.Node) {
+	if node.Kind == yaml.AliasNode && node.Alias != nil && r.dropped[node.Alias] {
+		*node = *r.copy(node.Alias)
+		return
+	}
+	for _, child := range node.Content {
+		r.expand(child)
+	}
+}
+
+// copy returns node without its anchor, with the aliases into dropped values expanded. A value
+// already being copied on the current path, reached through an alias or directly, becomes an
+// alias to its copy, which then gets a unique anchor defined before that alias.
 func (r *aliasRepair) copy(node *yaml.Node) *yaml.Node {
 	if node.Kind == yaml.AliasNode && node.Alias != nil && r.dropped[node.Alias] {
-		if inProgress, ok := r.copying[node.Alias]; ok {
-			inProgress.Anchor = node.Alias.Anchor
-			return &yaml.Node{Kind: yaml.AliasNode, Value: inProgress.Anchor, Alias: inProgress}
-		}
 		return r.copy(node.Alias)
+	}
+	if inProgress, ok := r.copying[node]; ok {
+		if inProgress.Anchor == "" {
+			inProgress.Anchor = r.uniqueAnchor(node.Anchor)
+		}
+		return &yaml.Node{Kind: yaml.AliasNode, Value: inProgress.Anchor, Alias: inProgress}
 	}
 	out := *node
 	out.Anchor = ""
@@ -252,4 +262,27 @@ func (r *aliasRepair) copy(node *yaml.Node) *yaml.Node {
 		}
 	}
 	return &out
+}
+
+// uniqueAnchor returns name, or name with the first free numeric suffix, and records it.
+func (r *aliasRepair) uniqueAnchor(name string) string {
+	if name == "" {
+		name = "repaired"
+	}
+	candidate := name
+	for i := 2; r.anchors[candidate]; i++ {
+		candidate = name + "-" + strconv.Itoa(i)
+	}
+	r.anchors[candidate] = true
+	return candidate
+}
+
+// collectAnchors records the anchor of node and of every node under it.
+func collectAnchors(node *yaml.Node, anchors map[string]bool) {
+	if node.Anchor != "" {
+		anchors[node.Anchor] = true
+	}
+	for _, child := range node.Content {
+		collectAnchors(child, anchors)
+	}
 }

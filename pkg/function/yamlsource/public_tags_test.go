@@ -130,7 +130,11 @@ func TestPublicTagsRepairsAliasesToRecursiveDroppedValues(t *testing.T) {
 		},
 		"two aliases": {
 			document: "x: &saved [*saved]\nk-!env KEY: authored\ncopy: *saved\nagain: *saved\n",
-			want:     "k-!env KEY: authored\ncopy: &saved [*saved]\nagain: &saved [*saved]\n",
+			want:     "k-!env KEY: authored\ncopy: &saved [*saved]\nagain: &saved-2 [*saved-2]\n",
+		},
+		"an ancestor reached directly": {
+			document: "x: &outer [&inner [*outer, *inner]]\nk-!env KEY: authored\ncopy: *inner\n",
+			want:     "k-!env KEY: authored\ncopy: &inner [[*inner], *inner]\n",
 		},
 		"nested self-reference": {
 			document: "x: &saved {inner: [*saved]}\nk-!env KEY: authored\ncopy: *saved\n",
@@ -152,4 +156,26 @@ func TestPublicTagsRepairsAliasesToRecursiveDroppedValues(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal(out, &reparsed), "every alias refers to a defined anchor:\n%s", out)
 		})
 	}
+}
+
+func TestPublicTagsGivesRepairedAnchorsUniqueNames(t *testing.T) {
+	// "again" refers to the retained &saved; the repaired copy must not take that name, or the
+	// alias would resolve to the copy, which is defined later.
+	var document yaml.Node
+	input := "x: &outer {child: &saved [*saved]}\nk-!env KEY: authored\n" +
+		"base: &saved kept\ncopy: *outer\nagain: *saved\n"
+	require.NoError(t, yaml.Unmarshal([]byte(input), &document))
+	document.Content[0].Content[0].Value = "k-" + marker("!env", "KEY")
+	assert.True(t, PublicTags(&document))
+
+	out, err := yaml.Marshal(&document)
+	require.NoError(t, err)
+	want := "k-!env KEY: authored\nbase: &saved kept\ncopy: {child: &saved-2 [*saved-2]}\nagain: *saved\n"
+	assert.Equal(t, want, string(out))
+
+	var reparsed yaml.Node
+	require.NoError(t, yaml.Unmarshal(out, &reparsed))
+	again := reparsed.Content[0].Content[7]
+	require.Equal(t, yaml.AliasNode, again.Kind)
+	assert.Equal(t, "kept", again.Alias.Value, "the retained alias still refers to the retained anchor")
 }

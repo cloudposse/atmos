@@ -265,6 +265,15 @@ func (c *converter) container(rv reflect.Value) (reflect.Value, bool) {
 // another source's argument (such as an !env value interpolated into a !template), becomes
 // "!tag argument". Expression keeps nested sources for explicit evaluators; public output
 // must not. Text without sources is unchanged.
+// Readable returns value with each transported source, whole or inside other text, replaced by
+// its readable text "!tag argument", as Public writes a typed string. Text without a source is
+// returned unchanged.
+//
+//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
+func Readable(value string) string {
+	return readable(value)
+}
+
 func readable(value string) string {
 	if source, ok := Decode(value); ok {
 		return readableSource(source)
