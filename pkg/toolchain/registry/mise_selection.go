@@ -57,9 +57,7 @@ func selectPrioritizedCatalog(cfg *schema.AtmosConfiguration, short, version str
 		hasMise = hasMise || source.Type == miseType
 		id, provider, err := lookupCatalogSource(&source, short, version, qualified, offline)
 		if !qualified && errors.Is(err, errNoMiseBackend) {
-			if unsupported == nil {
-				unsupported = err
-			}
+			unsupported = cmp.Or(unsupported, err)
 			continue
 		}
 		if !errors.Is(err, ErrToolNotFound) {
@@ -69,18 +67,19 @@ func selectPrioritizedCatalog(cfg *schema.AtmosConfiguration, short, version str
 	if builtinID != "" {
 		return builtinID, nil, nil
 	}
-	if unsupported != nil {
-		return "", nil, unsupported
+	return catalogFallback(short, version, qualified, hasMise, unsupported)
+}
+
+func catalogFallback(short, version string, qualified, hasMise bool, unsupported error) (string, *schema.ToolchainRegistry, error) {
+	if !qualified {
+		return "", nil, cmp.Or(unsupported, ErrToolNotFound)
 	}
-	if qualified {
-		if !hasMise {
-			source := defaultMiseConfig()
-			id, err := newMiseRegistry(&source).resolve(short, version)
-			return id, &source, err
-		}
-		return "", nil, fmt.Errorf("unknown mise shorthand %q: %w", short, ErrToolNotFound)
+	if !hasMise {
+		source := defaultMiseConfig()
+		id, err := newMiseRegistry(&source).resolve(short, version)
+		return id, &source, err
 	}
-	return "", nil, ErrToolNotFound
+	return "", nil, fmt.Errorf("unknown mise shorthand %q: %w", short, ErrToolNotFound)
 }
 
 func prioritizedCatalogs(cfg *schema.AtmosConfiguration) []schema.ToolchainRegistry {

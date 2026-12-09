@@ -230,6 +230,7 @@ func (i *Installer) writeInstalledIdentity(name, version, id string) error {
 }
 
 func bindingFilename(version string) string {
+	// codeql[go/weak-sensitive-data-hashing] -- hashes the installed tool version for a filesystem-safe cache filename.
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(version)))
 }
 

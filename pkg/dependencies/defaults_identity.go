@@ -149,6 +149,10 @@ func (t *toolIdentity) installedKey(key, id, version string) (string, bool) {
 		t.installedSystems[key] = s
 		return version, s.Ready
 	}
+	return t.installedNativeKey(key, id, version)
+}
+
+func (t *toolIdentity) installedNativeKey(key, id, version string) (string, bool) {
 	if t.resolve == nil && version == latestVersion {
 		if pin := t.installer().InstalledLatestVersion(key); pin != nil {
 			id = pin.Owner + "/" + pin.Repo

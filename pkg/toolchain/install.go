@@ -482,12 +482,7 @@ func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, to
 	}
 	_, err := installer.FindBinaryPathContext(ctx, tool.owner, tool.repo, tool.version)
 	if err == nil && !opts.Reinstall {
-		if !installer.Frozen() {
-			if err := installer.RememberInstalledIdentity(tool.version); err != nil {
-				return resultFailed, err
-			}
-		}
-		if err := recordBatchToolVersion(tool, opts); err != nil {
+		if err := recordCachedBatchTool(installer, tool, opts); err != nil {
 			return resultFailed, err
 		}
 		return resultSkipped, nil
@@ -506,6 +501,15 @@ func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, to
 		return resultFailed, err
 	}
 	return resultInstalled, nil
+}
+
+func recordCachedBatchTool(installer *Installer, tool toolInfo, opts BatchInstallOptions) error {
+	if !installer.Frozen() {
+		if err := installer.RememberInstalledIdentity(tool.version); err != nil {
+			return err
+		}
+	}
+	return recordBatchToolVersion(tool, opts)
 }
 
 // recordBatchToolVersion declares explicit installs, including cache hits, while

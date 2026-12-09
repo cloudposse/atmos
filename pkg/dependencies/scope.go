@@ -1,6 +1,7 @@
 package dependencies
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -20,10 +21,7 @@ func (t *toolIdentity) declarationIdentity(tool, version string) (id string, sys
 	}
 	target := tool
 	if recipe != nil {
-		target = recipe.Managers["atmos"]
-		if target == "" {
-			target = recipe.Name
-		}
+		target = cmp.Or(recipe.Managers["atmos"], recipe.Name)
 	} else if version == toolchain.VersionSystem {
 		target, err = toolchain.ResolvePathIdentity(t.config, tool)
 		if err != nil {
@@ -121,13 +119,18 @@ func (t *toolIdentity) mergeScope(parent, child map[string]string) (map[string]s
 	if err != nil {
 		return nil, err
 	}
+	return mergeDeclarations(prior, next)
+}
+
+func mergeDeclarations(prior, next map[declarationID]declaration) (map[string]string, error) {
 	for id, d := range next {
 		for _, inherited := range []declarationID{id, {name: id.name, path: !id.path}} {
 			if p, ok := prior[inherited]; ok {
-				d.version, err = d.inheritVersion(p)
+				version, err := d.inheritVersion(p)
 				if err != nil {
 					return nil, err
 				}
+				d.version = version
 			}
 		}
 		next[id] = d

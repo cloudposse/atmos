@@ -96,6 +96,7 @@ func (i *Installer) pendingLockMarker(owner, repo, version string) string {
 			return path
 		}
 	}
+	// codeql[go/weak-sensitive-data-hashing] -- hashes the version and lockfile path for a bounded marker filename.
 	return filepath.Join(dir, fmt.Sprintf(".pending-lock-%x", sha256.Sum256([]byte(version+"\x00"+i.lockFilePath))))
 }
 
