@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,10 +50,10 @@ func TestSkipInitFlag(t *testing.T) {
 	// needs to re-initialize, which is what actually exercises the DEV-3847 regression this
 	// test guards: that --skip-init isn't silently honored when the flag wasn't passed.
 	markerPath := filepath.Join(sandbox.ComponentsPath, "terraform", "mock", ".terraform", "atmos-init.json")
-	require.NoError(t, os.Remove(markerPath))
 
 	// Test 1: Without --skip-init, terraform output should show "Initializing the backend..."
 	t.Run("without_skip_init_shows_initializing", func(t *testing.T) {
+		require.NoError(t, os.Remove(markerPath))
 		cmd := atmosRunner.Command("terraform", "output", "mycomponent", "-s", "prod")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
@@ -72,7 +73,9 @@ func TestSkipInitFlag(t *testing.T) {
 
 	// Test 2: With --skip-init, terraform output should NOT show "Initializing the backend..."
 	t.Run("with_skip_init_skips_initializing", func(t *testing.T) {
-		require.NoError(t, os.Remove(markerPath))
+		if err := os.Remove(markerPath); !errors.Is(err, os.ErrNotExist) {
+			require.NoError(t, err)
+		}
 		cmd := atmosRunner.Command("terraform", "output", "mycomponent", "-s", "prod", "--skip-init")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
