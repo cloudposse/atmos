@@ -81,32 +81,58 @@ type mappingPair struct {
 // dropCollidingKeys returns the mapping content without converted keys that duplicate an
 // authored key or an earlier converted key, and without tagged keys that repeat an earlier one.
 func dropCollidingKeys(pairs []mappingPair) []*yaml.Node {
-	authored := map[string]bool{}
-	for _, p := range pairs {
-		if !p.converted && p.key.Kind == yaml.ScalarNode && !isFunctionTag(p.key.Tag) {
-			authored[p.key.Value] = true
-		}
-	}
-	taken := map[string]bool{}
-	tagged := map[[2]string]bool{}
+	filter := newKeyFilter(pairs)
 	content := make([]*yaml.Node, 0, 2*len(pairs))
 	for _, p := range pairs {
-		if p.key.Kind == yaml.ScalarNode && isFunctionTag(p.key.Tag) {
-			key := [2]string{p.key.Tag, p.key.Value}
-			if tagged[key] {
-				continue
-			}
-			tagged[key] = true
+		if filter.keep(p) {
+			content = append(content, p.key, p.value)
 		}
-		if p.converted && p.key.Kind == yaml.ScalarNode {
-			if authored[p.key.Value] || taken[p.key.Value] {
-				continue
-			}
-			taken[p.key.Value] = true
-		}
-		content = append(content, p.key, p.value)
 	}
 	return content
+}
+
+// keyFilter decides, in document order, which entries of a mapping keep their key.
+type keyFilter struct {
+	// authored holds the plain string keys that were written as they are.
+	authored map[string]bool
+	// taken holds the converted keys already kept.
+	taken map[string]bool
+	// tagged holds the tag and argument of each function-tagged key already kept.
+	tagged map[[2]string]bool
+}
+
+func newKeyFilter(pairs []mappingPair) *keyFilter {
+	filter := &keyFilter{authored: map[string]bool{}, taken: map[string]bool{}, tagged: map[[2]string]bool{}}
+	for _, p := range pairs {
+		if !p.converted && p.key.Kind == yaml.ScalarNode && !isFunctionTag(p.key.Tag) {
+			filter.authored[p.key.Value] = true
+		}
+	}
+	return filter
+}
+
+// keep reports whether the entry keeps its key, and records the key when it does. Keys that
+// are not scalars, and authored keys, are always kept.
+func (f *keyFilter) keep(p mappingPair) bool {
+	if p.key.Kind != yaml.ScalarNode {
+		return true
+	}
+	if isFunctionTag(p.key.Tag) {
+		key := [2]string{p.key.Tag, p.key.Value}
+		if f.tagged[key] {
+			return false
+		}
+		f.tagged[key] = true
+		return true
+	}
+	if !p.converted {
+		return true
+	}
+	if f.authored[p.key.Value] || f.taken[p.key.Value] {
+		return false
+	}
+	f.taken[p.key.Value] = true
+	return true
 }
 
 // isFunctionTag reports whether tag is a local tag such as !env, not a core tag such as !!str.
