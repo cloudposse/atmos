@@ -2,6 +2,8 @@
 
 The Atmos operator reconciles components from an Atmos stack at a Git revision. Declare an `AtmosRepository` for the source, an `AtmosComponent` for each component you want to run, and an `AtmosStack` to report their combined readiness. Components can depend on other component kinds in the Atmos dependency graph. Argo CD or Flux can wait for the resulting status before releasing a workload.
 
+See how one controller schedules independent runs and how a Helm runner waits for Terraform in the [runner Pod diagram](../website/docs/intro/kubernetes.mdx#how-component-runs-scale).
+
 ## Component kinds
 
 | Stack component kind | Preview | Apply | Teardown |
