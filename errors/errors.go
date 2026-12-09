@@ -16,6 +16,7 @@ var (
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
+	ErrParseYAML                             = errors.New("failed to parse YAML")
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")

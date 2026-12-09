@@ -213,7 +213,8 @@ func markDropped(node *yaml.Node, dropped map[*yaml.Node]bool) {
 // the value it referred to, so the document does not refer to an anchor it no longer defines.
 func expandDroppedAliases(node *yaml.Node, dropped map[*yaml.Node]bool) {
 	if node.Kind == yaml.AliasNode && node.Alias != nil && dropped[node.Alias] {
-		*node = *copyWithoutAnchors(node.Alias, dropped)
+		repair := aliasRepair{dropped: dropped, copying: map[*yaml.Node]*yaml.Node{}}
+		*node = *repair.copy(node.Alias)
 		return
 	}
 	for _, child := range node.Content {
@@ -221,18 +222,33 @@ func expandDroppedAliases(node *yaml.Node, dropped map[*yaml.Node]bool) {
 	}
 }
 
-// copyWithoutAnchors deep-copies node without its anchors, expanding aliases into dropped nodes
-// in the copy too. A copy defines no anchor, so copies made for several aliases never clash.
-func copyWithoutAnchors(node *yaml.Node, dropped map[*yaml.Node]bool) *yaml.Node {
-	if node.Kind == yaml.AliasNode && node.Alias != nil && dropped[node.Alias] {
-		return copyWithoutAnchors(node.Alias, dropped)
+// aliasRepair deep-copies a dropped value. Copying holds the values being copied on the current
+// path, mapped to their copies, so a value that refers to itself (`&saved [*saved]`) becomes a
+// copy that refers to itself instead of being copied without end.
+type aliasRepair struct {
+	dropped map[*yaml.Node]bool
+	copying map[*yaml.Node]*yaml.Node
+}
+
+// copy returns node without its anchor, with the aliases into dropped values expanded. A copy
+// keeps the anchor only when it refers to itself; then each repaired alias gets its own copy,
+// whose anchor is defined before the alias that refers back to it.
+func (r *aliasRepair) copy(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias != nil && r.dropped[node.Alias] {
+		if inProgress, ok := r.copying[node.Alias]; ok {
+			inProgress.Anchor = node.Alias.Anchor
+			return &yaml.Node{Kind: yaml.AliasNode, Value: inProgress.Anchor, Alias: inProgress}
+		}
+		return r.copy(node.Alias)
 	}
 	out := *node
 	out.Anchor = ""
+	r.copying[node] = &out
+	defer delete(r.copying, node)
 	if len(node.Content) > 0 {
 		out.Content = make([]*yaml.Node, len(node.Content))
 		for i, child := range node.Content {
-			out.Content[i] = copyWithoutAnchors(child, dropped)
+			out.Content[i] = r.copy(child)
 		}
 	}
 	return &out

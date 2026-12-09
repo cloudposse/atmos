@@ -3,6 +3,7 @@
 package sourcetest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -145,7 +147,7 @@ func leaksPath(text, dir string) (bool, error) {
 	}
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &document); err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", errUtils.ErrParseYAML, err)
 	}
 	return scalarContains(&document, forms), nil
 }

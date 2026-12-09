@@ -116,3 +116,40 @@ func TestPublicTagsAvoidsKeysTheDecoderSeesAsDuplicates(t *testing.T) {
 	assert.False(t, PublicTags(&free))
 	assert.Equal(t, "!env", free.Content[0].Content[0].Tag)
 }
+
+func TestPublicTagsRepairsAliasesToRecursiveDroppedValues(t *testing.T) {
+	// The dropped value refers to itself, so the repaired copy must refer to itself too instead of
+	// being copied without end.
+	tests := map[string]struct {
+		document string
+		want     string
+	}{
+		"one alias": {
+			document: "x: &saved [*saved]\nk-!env KEY: authored\ncopy: *saved\n",
+			want:     "k-!env KEY: authored\ncopy: &saved [*saved]\n",
+		},
+		"two aliases": {
+			document: "x: &saved [*saved]\nk-!env KEY: authored\ncopy: *saved\nagain: *saved\n",
+			want:     "k-!env KEY: authored\ncopy: &saved [*saved]\nagain: &saved [*saved]\n",
+		},
+		"nested self-reference": {
+			document: "x: &saved {inner: [*saved]}\nk-!env KEY: authored\ncopy: *saved\n",
+			want:     "k-!env KEY: authored\ncopy: &saved {inner: [*saved]}\n",
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var document yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte(test.document), &document))
+			// The first key becomes "k-!env KEY", which the authored key keeps, so its entry is dropped.
+			document.Content[0].Content[0].Value = "k-" + marker("!env", "KEY")
+			assert.True(t, PublicTags(&document))
+
+			out, err := yaml.Marshal(&document)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, string(out))
+			var reparsed yaml.Node
+			require.NoError(t, yaml.Unmarshal(out, &reparsed), "every alias refers to a defined anchor:\n%s", out)
+		})
+	}
+}

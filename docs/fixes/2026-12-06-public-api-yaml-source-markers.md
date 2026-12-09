@@ -143,7 +143,8 @@ Affected public entry points:
 - `PublicTags`: the items of a tagged sequence are the function's argument, so a whole source among them
   becomes readable text, not a new tagged node. Mapping keys are compared by value, as the YAML decoder
   compares them whatever their tags: a tagged key whose value another key holds is written as its readable
-  text. An alias to an anchor inside a dropped entry is replaced by a copy of the value it referred to.
+  text. An alias to an anchor inside a dropped entry is replaced by a copy of the value it referred to; a
+  value that refers to itself (`&saved [*saved]`) is copied once, keeping its anchor so the copy refers to itself.
 - `utils.UnmarshalYAML` fails with `ErrPublicYAMLUnconvertibleFunction` when the transport is still
   reachable after `Public`, which happens only for a field `Public` cannot replace without changing the
   caller's value, such as a promoted field of an unexported embedded pointer that a custom `UnmarshalYAML`
@@ -201,6 +202,8 @@ Affected public entry points:
 - `TestTransformStackConfigToSpaceliftStacksAcceptsUnevaluatedLabels`,
   `TestTransformStackConfigToSpaceliftStacksRejectsInvalidLabels` and `TestExplicitSpaceliftLabels` cover the
   label handling; `TestStackFileName` moved with the helper to `pkg/config`.
+- `TestPublicTagsRepairsAliasesToRecursiveDroppedValues` overflowed the stack on the previous alias repair
+  and passes now.
 - `go test` passed for `pkg/utils`, `pkg/merge`, `pkg/describe`, `pkg/stack`, `pkg/spacelift`,
   `pkg/function/...`, `pkg/list/...`, `pkg/secrets/...` and `internal/exec`. golangci-lint was not run
   locally; CI is the first lint pass.
