@@ -1,5 +1,5 @@
 # From the repository root: go run . ./operator/tests/e2e.star
-load("cluster.star", "BUCKET", "aws", "check", "cluster_up", "kubectl", "resource", "run", "services_up", "until")
+load("cluster.star", "BUCKET", "aws", "check", "cluster_up", "fixture", "kubectl", "prepare_fixtures", "resource", "run", "services_up", "until")
 
 load("review.star", "commit", "dependent", "git", "operator", "output_message", "plan", "propose", "review_and_merge")
 MARKER = "/atmos/pr5/floci/operator/seed"
@@ -22,13 +22,11 @@ def install(image, work):
     operator(args + ["--upgrade"])
     operator(args + ["--diff"])
 
-def install_argo(root):
-    kubectl(["apply", "-f", root + "/operator/demo/rbac.yaml"])
-    kubectl(["create", "namespace", "argocd"])
-    kubectl(["-n", "argocd", "apply", "--server-side", "-f", "https://raw.githubusercontent.com/argoproj/argo-cd/v3.2.3/manifests/install.yaml"])
+def install_argo(root, work):
+    fixture(work, "runner-rbac", fs.read_file(root + "/operator/demo/rbac.yaml"))
+    fixture(work, "argocd")
     for obj in ["deployment/argocd-repo-server", "statefulset/argocd-application-controller"]:
         kubectl(["-n", "argocd", "rollout", "status", obj, "--timeout=4m"])
-    kubectl(["-n", "argocd", "patch", "cm", "argocd-cm", "--patch-file", root + "/operator/argocd/health.yaml"])
 
 def synced(revision, phase):
     state = resource("app", "atmos-example", "argocd").get("status", {}).get("operationState", {})
@@ -36,7 +34,7 @@ def synced(revision, phase):
 
 def sync_waves(root, repo, s):
     app = fs.read_file(root + "/operator/argocd/application.yaml.in").replace("DELIVERY_REPO", s["source"])
-    kubectl(["apply", "-f", "-"], stdin=app)
+    fixture(s["work"], "argo-application", app)
     revision = git(s, ["rev-parse", "HEAD"])
     until("Argo to deploy the reviewed merge", lambda: synced(revision, "Succeeded"))
     check(resource("cm", "dependent")["data"]["release"] == "first", "Argo did not release the dependent")
@@ -56,7 +54,7 @@ def sync_waves(root, repo, s):
     example = resource("atmoscomponent", "example")
     check(example["metadata"]["generation"] == generation and example["status"]["observedSyncRevision"] == revision, "Stale Argo readiness")
     check(example["status"]["runReason"] == "PlanMismatch" and resource("cm", "dependent")["data"]["release"] == "first", "Failed sync released the dependent")
-    kubectl(["-n", "argocd", "delete", "app", "atmos-example"])
+    fixture(s["work"], "argo-application", action="delete")
 
 def reconcile(reason, reviewed):
     operator(["reconcile", "example"])
@@ -128,9 +126,10 @@ def main():
     fs.mkdir(root + "/.context", parents=True)
     work = fs.mkdtemp(prefix="operator-e2e-", dir=root + "/.context")
     print("Operator acceptance diagnostics: " + work)
+    prepare_fixtures(root, work)
     cluster = cluster_up(root, work)
     install(cluster["image"], work)
-    install_argo(root)
+    install_argo(root, work)
     s = services_up(root, work, cluster)
     repo = propose(root, s, cluster["ip"])
     old_tree = review_and_merge(s, git(s, ["rev-parse", "HEAD"]))

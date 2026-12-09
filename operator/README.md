@@ -53,7 +53,7 @@ The CI identity needs create/get/delete on AtmosComponent previews, read access 
 
 ## Gate an Argo CD sync
 
-Install the [health customization](argocd/health.yaml) in argocd-cm and enable Kustomize revision annotations as in the [Application](argocd/application.yaml.in). Put the AtmosRepository in wave -2, AtmosComponents in wave -1, and dependent application resources in later waves. Runner identities, backend access, and output Secrets must already exist.
+The [Argo CD Kustomize overlay](argocd/kustomization.yaml) installs the pinned controllers and the Atmos health check together. For an existing Argo CD installation, add the [health customization](argocd/health.yaml) to its `argocd-cm`. Enable Kustomize revision annotations as in the [Application](argocd/application.yaml.in). Put the AtmosRepository in wave -2, AtmosComponents in wave -1, and dependent application resources in later waves. Runner identities, backend access, and output Secrets must already exist.
 
 Set `spec.approvePlan: reviewed`. Argo stamps its delivery SHA into `atmos.tools/sync-revision`. For a separate infrastructure repository, pin its full SHA in `spec.revision`. Health requires the current generation, delivery SHA and source SHA. A missing or mismatched review fails that sync and keeps later waves at their previous revision. Argo self-heal can stay enabled.
 
@@ -92,7 +92,7 @@ kubectl -n platform logs <pod-name> -c runner
 
 ## Run the K3s acceptance test
 
-From the repository root, run the Starlark scenario with Docker running and Go, Git, kubectl, curl, OpenSSL, gzip and the AWS CLI installed.
+From the repository root, run the Starlark scenario with Docker running and Go, Git, kubectl, curl, OpenSSL, gzip and the AWS CLI installed. The scenarios deploy their fixtures through the [acceptance-test Atmos stack](tests/bootstrap/stacks/test.yaml) using `atmos kubernetes apply`. They use kubectl for independent observations such as rollout status and Pod logs, and to simulate external changes such as a version label edited before an upgrade.
 
 ```sh
 go run . ./operator/tests/e2e.star

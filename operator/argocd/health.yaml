@@ -1,3 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
 data:
   resource.customizations.health.atmos.tools_AtmosComponent: |
     local hs = {status = "Progressing", message = "Waiting for this component generation and source revision"}

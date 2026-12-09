@@ -1,4 +1,4 @@
-load("cluster.star", "BUCKET", "aws", "check", "kubectl", "resource", "run", "until")
+load("cluster.star", "BUCKET", "aws", "check", "fixture", "resource", "run", "until")
 
 ROUTE = "repos/author/source"
 
@@ -56,7 +56,7 @@ def propose(root, s, ip, workflow=None):
     fs.mkdir(repo + "/resources")
     manifests = fs.read_file(repo + "/resources.yaml.in").replace("REPOSITORY_URL", s["source"])
     fs.write_file(repo + "/resources/infra.yaml", manifests)
-    kubectl(["create", "-f", "-"], stdin=manifests.split("\n---\n", 1)[0])
+    fixture(s["work"], "preview-repository", manifests.split("\n---\n", 1)[0])
     dependent(repo, "first")
     fs.write_file(repo + "/resources/kustomization.yaml", """apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

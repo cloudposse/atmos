@@ -19,6 +19,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 )
 
 // yamlDecodeBufferSize is the buffer size used by the YAML/JSON stream decoder.
@@ -211,7 +212,8 @@ func manifestFilesInDir(root string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			// Source provisioning writes its own JSON metadata alongside the manifests.
+			if entry.Name() == ".git" || entry.Name() == workdir.AtmosDir {
 				return filepath.SkipDir
 			}
 			return nil

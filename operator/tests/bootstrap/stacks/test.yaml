@@ -1,0 +1,19 @@
+vars:
+  stage: test
+
+components:
+  kubernetes:
+    argocd:
+      provider: kustomize
+      paths: ["."]
+    flux:
+      source:
+        uri: https://github.com/fluxcd/flux2/releases/download/v2.6.4/install.yaml
+      paths: ["."]
+    # The scenarios materialize these manifests in the disposable project.
+    runner-rbac: {}
+    irsa-check: {}
+    preview-repository: {}
+    gitea-planner: {}
+    flux-sync: {}
+    argo-application: {}

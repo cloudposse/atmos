@@ -11,6 +11,21 @@ def run(argv, **options):
 def kubectl(args, **options):
     return run(["kubectl"] + args, **options)
 
+def prepare_fixtures(root, work):
+    project = work + "/bootstrap"
+    run(["cp", "-R", root + "/operator/tests/bootstrap", project])
+    defer(fs.remove, project, recursive=True)
+    fs.mkdir(project + "/components/kubernetes", parents=True)
+    run(["cp", "-R", root + "/operator/argocd", project + "/components/kubernetes/argocd"])
+
+def fixture(work, name, manifests=None, action="apply"):
+    project = work + "/bootstrap"
+    if manifests != None:
+        directory = project + "/components/kubernetes/" + name
+        fs.mkdir(directory, parents=True)
+        fs.write_file(directory + "/manifest.yaml", manifests, mode=0o600)
+    return atmos.run(["kubernetes", action, name, "-s", "test"], working_directory=project, output="capture")
+
 def resource(kind, name, namespace="default"):
     return kubectl(["-n", namespace, "get", kind, name, "-o", "json"]).data
 
@@ -66,7 +81,7 @@ def aws(endpoint, args, **options):
     return run(["aws", "--endpoint-url", endpoint] + args,
                env={"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1"}, **options)
 
-def _setup_irsa(root, ip, endpoint, image):
+def _setup_irsa(root, work, ip, endpoint, image):
     aws(endpoint, ["s3api", "create-bucket", "--bucket", BUCKET])
     issuer = kubectl(["get", "--raw", "/.well-known/openid-configuration"]).data["issuer"]
     ca = kubectl(["config", "view", "--raw", "--minify", "-o", "json"]).data["clusters"][0]["cluster"]["certificate-authority-data"]
@@ -81,7 +96,7 @@ def _setup_irsa(root, ip, endpoint, image):
              "Action": "sts:AssumeRoleWithWebIdentity", "Condition": {"StringEquals": claims}}]}
     aws(endpoint, ["iam", "create-role", "--role-name", "operator-test", "--assume-role-policy-document", json.encode(trust)])
     pod = fs.read_file(root + "/operator/demo/irsa.yaml.in").replace("FLOCI_URL", "http://" + ip + ":4566").replace("OPERATOR_IMAGE", image)
-    kubectl(["apply", "-f", "-"], stdin=pod)
+    fixture(work, "irsa-check", pod)
 
 def cluster_up(root, work):
     name = work.split("/")[-1]
@@ -112,7 +127,7 @@ def services_up(root, work, cluster):
     url = "http://" + _port(name, "3000")
     until("Gitea", lambda: run(["curl", "-fsS", url + "/api/healthz"], check=False).exit_code == 0)
     until("Floci STS", lambda: aws(endpoint, ["sts", "get-caller-identity"], check=False).exit_code == 0)
-    _setup_irsa(root, ip, endpoint, cluster["image"])
+    _setup_irsa(root, work, ip, endpoint, cluster["image"])
     return git_users(work, name + "-git", url, ip, endpoint)
 
 def git_users(work, container, url, ip, endpoint):
@@ -173,7 +188,7 @@ stacks:
     image = "atmos-operator-e2e:" + stack
     _runner_image(root, work, k3s, image, floci_ip)
     endpoint = "http://" + host(floci, "4566")
-    kubectl(["apply", "-f", root + "/operator/demo/rbac.yaml"])
-    _setup_irsa(root, floci_ip, endpoint, image)
+    fixture(work, "runner-rbac", fs.read_file(root + "/operator/demo/rbac.yaml"))
+    _setup_irsa(root, work, floci_ip, endpoint, image)
     settings = git_users(work, gitea, "http://" + host(gitea, "3000"), ip(gitea), endpoint)
     return settings, image, floci_ip

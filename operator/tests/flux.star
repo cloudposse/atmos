@@ -1,5 +1,5 @@
 # Run from the repository root: go run . ./operator/tests/flux.star
-load("cluster.star", "aws", "check", "flux_emulators", "kubectl", "resource", "run", "until")
+load("cluster.star", "aws", "check", "fixture", "flux_emulators", "kubectl", "prepare_fixtures", "resource", "run", "until")
 load("review.star", "api", "commit", "git", "operator", "output_message", "propose", "review_and_merge")
 
 def start_planner(root, s, image):
@@ -8,15 +8,14 @@ def start_planner(root, s, image):
     api(s, repo, "PATCH", {"has_actions": True})
     registration = api(s, repo + "/actions/runners/registration-token", "POST").data["token"]
     secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "planner-registration"}, "stringData": {"token": registration}}
-    kubectl(["create", "-f", "-"], stdin=json.encode(secret))
     token = api(s, "users/author/tokens", "POST", {"name": "plan-comment", "scopes": ["write:issue", "read:repository"]}).data["sha1"]
     api(s, repo + "/actions/secrets/PLAN_COMMENT_TOKEN", "PUT", {"data": token})
     server = s["source"].split("/author/")[0]
     config = {"runner": {"envs": {"COMMENT_URL": server + "/api/v1/" + repo + "/issues"}}}
-    kubectl(["create", "cm", "planner-scripts", "--from-file=plan.star=" + root + "/operator/tests/gitea/plan.star",
-             "--from-literal=runner.yaml=" + json.encode(config)])
-    fixture = fs.read_file(root + "/operator/tests/gitea/planner.yaml.in").replace("OPERATOR_IMAGE", image).replace("GIT_URL", server)
-    kubectl(["apply", "-f", "-"], stdin=fixture)
+    scripts = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "planner-scripts"},
+               "data": {"plan.star": fs.read_file(root + "/operator/tests/gitea/plan.star"), "runner.yaml": json.encode(config)}}
+    planner = fs.read_file(root + "/operator/tests/gitea/planner.yaml.in").replace("OPERATOR_IMAGE", image).replace("GIT_URL", server)
+    fixture(s["work"], "gitea-planner", "\n---\n".join([json.encode(secret), json.encode(scripts), planner]))
     kubectl(["wait", "pod/gitea-planner", "--for=condition=Ready", "--timeout=2m"])
 
 def gitea_preview(s, sha, pr):
@@ -65,21 +64,22 @@ def reviewed_delivery(s):
     return json.decode(fs.read_file(s["work"] + "/kubernetes-preview-" + head + ".json"))
 
 def bootstrap(root, s):
-    kubectl(["apply", "--server-side", "-f", "https://github.com/fluxcd/flux2/releases/download/v2.6.4/install.yaml"])
+    fixture(s["work"], "flux")
     for name in ["source-controller", "kustomize-controller"]:
         kubectl(["-n", "flux-system", "rollout", "status", "deployment/" + name, "--timeout=4m"])
     url = s["source"].replace("/author/source.git", "/author/deliveries.git")
     source = {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "GitRepository",
               "metadata": {"name": "deliveries", "namespace": "flux-system"},
               "spec": {"interval": "10s", "url": url, "ref": {"branch": "main"}}}
-    kubectl(["apply", "-f", "-"], stdin=json.encode(source))
+    manifests = [json.encode(source)]
     # Include the additional Kubernetes component in the mixed stack's Flux gate.
     for raw in fs.read_file(root + "/operator/flux/kustomizations.yaml").split("\n---\n"):
         obj = yaml.decode(raw)
         if obj["metadata"]["name"] == "infrastructure":
             obj["spec"]["healthChecks"].append({"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent",
                                                 "name": "release-marker", "namespace": "default"})
-        kubectl(["apply", "-f", "-"], stdin=json.encode(obj))
+        manifests.append(json.encode(obj))
+    fixture(s["work"], "flux-sync", "\n---\n".join(manifests))
 
 def delivery_repo(s):
     api(s, "user/repos", "POST", {"name": "deliveries", "default_branch": "main", "private": False})
@@ -185,6 +185,7 @@ def main():
     fs.mkdir(root + "/.context", parents=True)
     work = fs.mkdtemp(prefix="operator-flux-", dir=root + "/.context")
     print("Flux acceptance evidence: " + work)
+    prepare_fixtures(root, work)
     s, image, ip = flux_emulators(root, work)
     operator(["install", "--image", image])
     repo = propose(root, s, ip, workflow=fs.read_file(root + "/operator/tests/gitea/plan.yaml"))
