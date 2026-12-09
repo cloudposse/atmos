@@ -13,29 +13,65 @@ import (
 )
 
 const (
-	deviceCodeInteractionKind = "device_code"
-	maxVerificationURILength  = 2048
+	deviceCodeInteractionKind  = "device_code"
+	browserWaitInteractionKind = "browser_wait"
+	maxVerificationURILength   = 2048
 )
 
 var publicDeviceCode = regexp.MustCompile(`^[A-Za-z0-9-]{4,32}$`)
 
-// interactionHandler permits a typed device prompt only on the host's UI channel.
+type interactionPresenter struct {
+	deviceCode  func(string, string)
+	browserWait func()
+}
+
+// defaultInteractionPresenter routes validated prompts to the host's UI channel.
+func defaultInteractionPresenter() interactionPresenter {
+	return interactionPresenter{deviceCode: presentDeviceCode, browserWait: presentBrowserWait}
+}
+
+// interactionHandler permits typed authentication prompts only on the host's UI channel.
 // Arbitrary titles, progress text, and complete/token-bearing URLs are never rendered.
-func interactionHandler(ctx context.Context, interactive bool, present func(string, string)) func(*pluginv1.Interaction) error {
+func interactionHandler(ctx context.Context, interactive bool, present interactionPresenter) func(*pluginv1.Interaction) error {
 	return func(event *pluginv1.Interaction) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !interactive || present == nil {
+		if !interactive {
+			return errUtils.ErrPluginInteractionRequired
+		}
+		if event.GetKind() == browserWaitInteractionKind {
+			return presentBrowserInteraction(event, present.browserWait)
+		}
+		if present.deviceCode == nil {
 			return errUtils.ErrPluginInteractionRequired
 		}
 		uri, code, err := parseDeviceCode(event)
 		if err != nil {
 			return err
 		}
-		present(uri, code)
+		present.deviceCode(uri, code)
 		return nil
 	}
+}
+
+// presentBrowserInteraction permits no plugin-supplied public fields.
+func presentBrowserInteraction(event *pluginv1.Interaction, present func()) error {
+	if len(event.GetFields()) != 0 {
+		return errUtils.ErrPluginProtocol
+	}
+	if present == nil {
+		return errUtils.ErrPluginInteractionRequired
+	}
+	present()
+	return nil
+}
+
+// presentBrowserWait shows fixed text while a plugin's helper owns the callback.
+func presentBrowserWait() {
+	defer perf.Track(nil, "auth.presentBrowserWait")()
+
+	ui.Write("Complete sign-in in your browser.\n")
 }
 
 // parseDeviceCode accepts only the device prompt fields that are safe to render

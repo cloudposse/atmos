@@ -1,0 +1,34 @@
+---
+slug: delegated-browser-sign-in-wait
+title: "Allow Time for Delegated Browser Sign-in"
+authors: [noeljackson]
+tags: [feature, enhancement]
+---
+
+Some authentication plugins delegate browser sign-in to a local session helper. The helper owns the callback, so opening the browser can leave Atmos counting the user's sign-in time against the plugin's routine operation timeout. A new [native authentication interaction](/cli/configuration/plugins#native-authentication-interactions) lets the plugin identify that wait without printing authorization URLs or extending routine operation deadlines.
+
+<!--truncate-->
+
+## The Problem
+
+Device-code prompts and callbacks managed by Atmos already pause the package timeout. A browser callback managed by a separate helper is invisible to Atmos unless the plugin reports that it is waiting for the user.
+
+## The Fix
+
+Plugins can send one fieldless `browser_wait` interaction after the host Browser API successfully opens the authorization URL. Atmos displays a fixed sign-in message on stderr and applies the existing [interaction timeout](/cli/configuration/plugins#pluginspackagesalias) until the plugin returns credentials. Cancellation and the invocation's hard deadline still apply. Noninteractive runs reject the prompt.
+
+## How to Use It
+
+Plugin authors emit this event through their authentication stream:
+
+```json
+{
+  "kind": "browser_wait"
+}
+```
+
+Keep the authorization URL on the Browser API and keep the helper's wait bound to the invocation context. Do not attach fields or credentials to this event. Plugins using Atmos' Browser `Listen` callback API already receive the wait allowance and need no change.
+
+## Get Involved
+
+See the [plugin configuration reference](/cli/configuration/plugins#native-authentication-interactions) for both supported authentication interactions and their timeout behavior.
