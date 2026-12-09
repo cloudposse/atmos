@@ -45,7 +45,8 @@ func WithProcessYamlFunctions(enabled bool) ProcessOption {
 
 // WithSkipYamlFunctions leaves the named YAML functions (for example "!terraform.output")
 // unevaluated while the others are evaluated. Skipped functions are returned as
-// yamlsource.Unevaluated values. It has no effect when YAML functions are disabled with
+// yamlsource.Unevaluated values (on an edition with explicit YAML tags; see
+// yamlsource.Unevaluated). It has no effect when YAML functions are disabled with
 // WithProcessYamlFunctions(false), which leaves every function unevaluated. Options
 // accumulate: each call adds to the functions to skip.
 //
@@ -102,7 +103,9 @@ type ComponentFromContextParams struct {
 //
 // PUBLIC API - DO NOT REMOVE. This function is the public API used by terraform-provider-utils
 // (data "utils_component_config"). Unevaluated YAML functions are returned as
-// yamlsource.Unevaluated values, never as Atmos's internal source transport.
+// yamlsource.Unevaluated values, never as Atmos's internal source transport. On an edition
+// before explicit YAML tags they stay the legacy "!tag argument" strings (see
+// yamlsource.Unevaluated).
 // It was originally in pkg/component/component_processor.go but was moved here because
 // internal/exec imports pkg/component (for the registry/provider types), creating an import
 // cycle if pkg/component imports internal/exec.

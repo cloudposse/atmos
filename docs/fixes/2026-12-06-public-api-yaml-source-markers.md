@@ -130,6 +130,25 @@ Affected public entry points:
   directory works.
 - `Public` spells only converted map keys for collision ordering, through reflection, so it never calls a
   key's `String` or other methods.
+- The `Unevaluated` guarantee applies to editions with explicit YAML tags. A project pinned to an earlier
+  edition keeps the legacy `"!tag argument"` string for an unevaluated function, since there it cannot be
+  told apart from an authored string; `Public` never converts such strings. The public API docs say so.
+- `pkg/function/execbatch`: batch `!exec` evaluation honors a skip entry spelled `!exec` as well as `exec`
+  (through `tag.IsSkipped`, as the per-value check does). `WithSkipYamlFunctions(ChildProcessYamlFunctions()...)`
+  passes `!exec`, so with `settings.functions.exec.max_concurrency` above 1 the command used to run.
+- `pkg/merge`: a non-nil `*Unevaluated` is also a leaf, copied so the result shares nothing with the input;
+  before, it was merged field by field into an earlier map.
+- `FindUnevaluated` walks maps whose keys are not all strings (YAML `1: a` decodes into `map[any]any`),
+  writing a non-string key as `[key]`, and searches a shared value without functions only once.
+- `PublicTags`: the items of a tagged sequence are the function's argument, so a whole source among them
+  becomes readable text, not a new tagged node. Mapping keys are compared by value, as the YAML decoder
+  compares them whatever their tags: a tagged key whose value another key holds is written as its readable
+  text. An alias to an anchor inside a dropped entry is replaced by a copy of the value it referred to.
+- `utils.UnmarshalYAML` fails with `ErrPublicYAMLUnconvertibleFunction` when the transport is still
+  reachable after `Public`, which happens only for a field `Public` cannot replace without changing the
+  caller's value, such as a promoted field of an unexported embedded pointer that a custom `UnmarshalYAML`
+  filled (`yamlsource.HoldsTransport`).
+- The `Public` doc states that sharing is kept between references of the same type only.
 
 ## Validation
 
@@ -165,6 +184,18 @@ Affected public entry points:
   text, and checks that the YAML document and the map both read `!env AWS_REGION-suffix`.
 - `TestMergeKeepsUnevaluatedFunctions` checks that an `Unevaluated` value merges exactly like a string
   in the same position, for every list merge option.
+- Review round 3 (each new test fails on the previous code and passes now):
+  `TestParallelExecDocument` skips with both `exec` and `!exec` at concurrency 1 and 3;
+  `TestMergeKeepsUnevaluatedPointers`; `TestFindUnevaluatedInMapsWithMixedKeys`,
+  `TestFindUnevaluatedSearchesSharedPlainValuesOnce` (2^30 paths to a plain leaf) and
+  `TestFindUnevaluatedDoesNotTreatACutCycleAsClean`; `TestPublicTagsKeepsWholeSourcesInsideTaggedSequencesAsText`,
+  `TestPublicTagsRepairsAliasesToDroppedEntries` and `TestPublicTagsAvoidsKeysTheDecoderSeesAsDuplicates`;
+  `TestUnmarshalYAMLRejectsFunctionsItCannotConvert` and `TestHoldsTransport`. `TestWriteProjectEncodesTheBasePath`
+  now really creates the project under the quoted directory (through `GOTMPDIR`), and
+  `TestLeaksPathChecksDecodedScalars` covers a Windows path escaped in a quoted scalar.
+- `go test` passed for `pkg/utils`, `pkg/merge`, `pkg/describe`, `pkg/stack`, `pkg/spacelift`,
+  `pkg/function/...`, `pkg/list/...`, `pkg/secrets/...` and `internal/exec`. golangci-lint was not run
+  locally; CI is the first lint pass.
 
 ## Follow-ups
 

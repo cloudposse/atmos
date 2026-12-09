@@ -3,6 +3,7 @@ package utils
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"hash/maphash"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	yaml "gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	pkgdata "github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
@@ -950,7 +952,8 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 // terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
 // function tag that is not resolved while decoding is returned as a yamlsource.Unevaluated
 // value (see yamlsource.Public), never as the pipeline's internal source transport, which
-// holds a per-process id and the manifest path. Atmos code that re-parses rendered
+// holds a per-process id and the manifest path. On an edition before explicit YAML tags it
+// stays the legacy "!tag argument" string (see yamlsource.Unevaluated). Atmos code that re-parses rendered
 // configuration uses UnmarshalYAMLWithSources to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
 	defer perf.Track(nil, "utils.UnmarshalYAML")()
@@ -962,7 +965,15 @@ func UnmarshalYAML[T any](input string) (T, error) {
 	// Convert through a pointer, so the target type decides the form: an unevaluated
 	// function held as any becomes yamlsource.Unevaluated, one held as a string stays text.
 	// Public returns a pointer of the same type.
-	return *yamlsource.Public(&value).(*T), nil
+	result := yamlsource.Public(&value).(*T)
+	// Public cannot convert a field it could only reach by changing the caller's value, such
+	// as a promoted field of an unexported embedded pointer that a custom UnmarshalYAML
+	// filled. Fail rather than return the internal transport.
+	if yamlsource.HoldsTransport(result) {
+		var zero T
+		return zero, fmt.Errorf("%w: decode the function into an exported field or a value of type any", errUtils.ErrPublicYAMLUnconvertibleFunction)
+	}
+	return *result, nil
 }
 
 // UnmarshalYAMLWithSources unmarshals YAML into a Go type, keeping each explicit YAML

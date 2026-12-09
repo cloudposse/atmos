@@ -1,0 +1,118 @@
+package yamlsource
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+)
+
+func TestPublicTagsKeepsWholeSourcesInsideTaggedSequencesAsText(t *testing.T) {
+	// An item of a tagged sequence is part of the function's argument: a source in it becomes
+	// readable text, never a new tagged node.
+	sequence := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!ci.labels", Style: yaml.FlowStyle, Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Value: marker("!env", "AWS_REGION")},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "plain"},
+	}}
+	assert.True(t, PublicTags(sequence))
+	assert.Equal(t, "!!str", sequence.Content[0].Tag)
+	assert.Equal(t, "!env AWS_REGION", sequence.Content[0].Value)
+
+	out, err := yaml.Marshal(sequence)
+	require.NoError(t, err)
+	var labels []string
+	require.NoError(t, yaml.Unmarshal(out, &labels), "the sequence must decode:\n%s", out)
+	assert.Equal(t, []string{"!env AWS_REGION", "plain"}, labels, "the item reads as text, as Public's argument does")
+
+	// A whole source outside a function's argument is still restored to its tagged node.
+	untagged := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Value: marker("!env", "AWS_REGION")},
+	}}
+	assert.True(t, PublicTags(untagged))
+	assert.Equal(t, "!env", untagged.Content[0].Tag)
+	assert.Equal(t, "AWS_REGION", untagged.Content[0].Value)
+}
+
+func TestPublicTagsRepairsAliasesToDroppedEntries(t *testing.T) {
+	// The converted key collides with the authored key and is dropped; its value defines the
+	// anchor that a later entry refers to.
+	saved := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "original", Anchor: "saved"}
+	nested := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Anchor: "outer", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "inner"}, saved,
+	}}
+	document := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Value: "k-" + marker("!env", "KEY")},
+		nested,
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "k-!env KEY"},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "authored"},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "copy"},
+		{Kind: yaml.AliasNode, Value: "saved", Alias: saved},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "whole"},
+		{Kind: yaml.AliasNode, Value: "outer", Alias: nested},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "again"},
+		{Kind: yaml.AliasNode, Value: "outer", Alias: nested},
+	}}
+	assert.True(t, PublicTags(document))
+
+	out, err := yaml.Marshal(document)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, yaml.Unmarshal(out, &decoded), "the document must not refer to a removed anchor:\n%s", out)
+	assert.Equal(t, map[string]any{
+		"k-!env KEY": "authored",
+		"copy":       "original",
+		"whole":      map[string]any{"inner": "original"},
+		"again":      map[string]any{"inner": "original"},
+	}, decoded)
+}
+
+func TestPublicTagsKeepsAliasesToKeptEntries(t *testing.T) {
+	// Nothing is dropped, so an alias stays an alias.
+	var document yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("base: &saved {a: 1}\ncopy: *saved\nv: x\n"), &document))
+	document.Content[0].Content[5].Value = marker("!env", "X")
+	assert.True(t, PublicTags(&document))
+	out, err := yaml.Marshal(&document)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "*saved")
+}
+
+func TestPublicTagsAvoidsKeysTheDecoderSeesAsDuplicates(t *testing.T) {
+	// The decoder compares scalar keys by value, whatever their tags.
+	tests := map[string]struct {
+		document string
+		want     map[string]any
+	}{
+		"two functions with the same argument": {
+			document: "? !env KEY\n: a\n? !template KEY\n: b\n",
+			want:     map[string]any{"KEY": "a", "!template KEY": "b"},
+		},
+		"a function and an authored key": {
+			document: "? !env KEY\n: a\nKEY: b\n",
+			want:     map[string]any{"!env KEY": "a", "KEY": "b"},
+		},
+		"the readable text is taken too": {
+			document: "? !env KEY\n: a\nKEY: b\n'!env KEY': c\n",
+			want:     map[string]any{"KEY": "b", "!env KEY": "c"},
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var document yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte(test.document), &document))
+			assert.True(t, PublicTags(&document), "the document changes")
+			out, err := yaml.Marshal(&document)
+			require.NoError(t, err)
+			var decoded map[string]any
+			require.NoError(t, yaml.Unmarshal(out, &decoded), "the document has no duplicate keys:\n%s", out)
+			assert.Equal(t, test.want, decoded)
+		})
+	}
+
+	// A tagged key whose value is free keeps its tag.
+	var free yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("? !env KEY\n: a\nother: b\n"), &free))
+	assert.False(t, PublicTags(&free))
+	assert.Equal(t, "!env", free.Content[0].Content[0].Tag)
+}

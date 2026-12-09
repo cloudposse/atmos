@@ -67,7 +67,8 @@ func ProcessYAMLConfigFiles(
 // processes and deep-merges all the imports, and returns the processing result.
 //
 // PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions in the result are returned as
-// yamlsource.Unevaluated values, never as Atmos's internal source transport.
+// yamlsource.Unevaluated values, never as Atmos's internal source transport (on an edition
+// before explicit YAML tags they stay "!tag argument" strings; see yamlsource.Unevaluated).
 func ProcessYAMLConfigFile(
 	atmosConfig *schema.AtmosConfiguration,
 	basePath string,

@@ -116,6 +116,7 @@ var (
 	ErrStackNamePatternPartMissing           = errors.New("stack name pattern references a context part that is not defined in the stack file")
 	ErrFailedMarshalConfigToYaml             = errors.New("failed to marshal config to YAML")
 	ErrPublicYAMLConversion                  = errors.New("failed to convert stack config YAML for the public API")
+	ErrPublicYAMLUnconvertibleFunction       = errors.New("a YAML function tag was decoded into a field the public decoder cannot convert")
 	ErrStacksDirectoryDoesNotExist           = errors.New("directory for Atmos stacks does not exist")
 	ErrMissingAtmosConfig                    = errors.New("atmos configuration not found or invalid")
 	ErrNotInGitRepository                    = errors.New("not inside a git repository")

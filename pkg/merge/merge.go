@@ -125,6 +125,15 @@ func deepCopyValue(v any) any {
 		// UnmarshalYAML) is an immutable value: keep it, so it still marshals as its tag.
 		return v
 
+	case *yamlsource.Unevaluated:
+		// A caller's pointer to one is the same leaf: copy the value behind it, so the result
+		// shares no state with the input and is never merged field by field into a map.
+		if val == nil {
+			return normalizeValueReflect(v)
+		}
+		leaf := *val
+		return &leaf
+
 	default:
 		// Rare case: complex types - use reflection-based normalization.
 		// This handles typed slices/maps that need conversion to []any/map[string]any.

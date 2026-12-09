@@ -24,9 +24,12 @@ import (
 //
 // Each pointer, map, and slice is converted once, so a value shared by several
 // paths is converted once and stays shared in the result, and a cycle in the input
-// becomes the same cycle in the copy. Trees of any depth are converted. Slices are
-// identified by address, type, and length: slices of different lengths that share a
-// backing array are copied separately, so their copies no longer share storage.
+// becomes the same cycle in the copy. Trees of any depth are converted. Pointers, maps,
+// and slices are identified by address and type, so sharing is kept only between
+// references of the same type: a map held both as map[string]any and as a named type such
+// as `type Vars map[string]any` is copied once per type, and writes through one copy do not
+// reach the other. Slices are also identified by length: slices of different lengths that
+// share a backing array are copied separately, so their copies no longer share storage.
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
 func Public(value any) any {

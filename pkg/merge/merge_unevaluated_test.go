@@ -50,6 +50,33 @@ func TestMergeKeepsUnevaluatedFunctions(t *testing.T) {
 	assert.Equal(t, "us-east-2", overridden["region"])
 }
 
+// A pointer to an Unevaluated value is the same leaf: it replaces a map, it is never merged
+// into one field by field, and the result does not share it with the input.
+func TestMergeKeepsUnevaluatedPointers(t *testing.T) {
+	function := &yamlsource.Unevaluated{Tag: "!env", Arg: "AWS_REGION"}
+	inputs := []map[string]any{
+		{"region": map[string]any{"Tag": "keep", "other": "x"}},
+		{"region": function},
+	}
+	for _, sliceDeepCopy := range []bool{false, true} {
+		merged, err := MergeWithOptions(nil, inputs, false, sliceDeepCopy)
+		require.NoError(t, err)
+		got, ok := merged["region"].(*yamlsource.Unevaluated)
+		require.True(t, ok, "the pointer must stay a leaf, got %#v", merged["region"])
+		assert.Equal(t, *function, *got)
+		got.Arg = "CHANGED"
+		assert.Equal(t, "AWS_REGION", function.Arg, "the result must not share the input's value")
+	}
+
+	// A single input takes the copy-only path.
+	single, err := MergeWithOptions(nil, []map[string]any{{"region": function}}, false, false)
+	require.NoError(t, err)
+	copied, ok := single["region"].(*yamlsource.Unevaluated)
+	require.True(t, ok)
+	assert.NotSame(t, function, copied)
+	assert.Equal(t, *function, *copied)
+}
+
 // replaceStrings returns value with each string that names a function replaced by the function.
 func replaceStrings(value any, functions map[string]yamlsource.Unevaluated) any {
 	switch v := value.(type) {

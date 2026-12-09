@@ -78,7 +78,57 @@ func TestFindUnevaluatedInNamedTypes(t *testing.T) {
 	plain := FindUnevaluated(map[string]any{"region": fn("!env", "AWS_REGION")})
 	assert.Equal(t, plain, FindUnevaluated(Vars{"region": fn("!env", "AWS_REGION")}))
 	assert.Equal(t, []Found{{Path: "[1]", Function: fn("!env", "X")}}, FindUnevaluated([2]any{"a", fn("!env", "X")}))
-	assert.Empty(t, FindUnevaluated(map[int]any{1: fn("!env", "X")}), "only string-keyed maps are public results")
+	assert.Equal(t, []Found{{Path: "[1]", Function: fn("!env", "X")}}, FindUnevaluated(map[int]any{1: fn("!env", "X")}))
+}
+
+func TestFindUnevaluatedInMapsWithMixedKeys(t *testing.T) {
+	// YAML `1: literal` next to `region: !env AWS_REGION` decodes into map[any]any.
+	mixed := map[any]any{
+		1:        "literal",
+		"region": fn("!env", "AWS_REGION"),
+		true:     fn("!env", "FLAG"),
+		"nested": map[any]any{2: fn("!env", "TWO")},
+	}
+	assert.Equal(t, []Found{
+		{Path: "nested[2]", Function: fn("!env", "TWO")},
+		{Path: "region", Function: fn("!env", "AWS_REGION")},
+		{Path: "[true]", Function: fn("!env", "FLAG")},
+	}, FindUnevaluated(mixed), "string keys join as names, other keys as [key], ordered by the key")
+}
+
+func TestFindUnevaluatedSearchesSharedPlainValuesOnce(t *testing.T) {
+	// Thirty levels whose two branches share the next level: 2^30 paths to a plain leaf. Without
+	// remembering clean values the search would not finish.
+	plain := map[string]any{"text": "plain"}
+	for range 30 {
+		plain = map[string]any{"left": plain, "right": []any{plain}}
+	}
+	assert.Empty(t, FindUnevaluated(plain))
+
+	// A shared value that holds a function is still reported under every path.
+	withFunction := map[string]any{"token": fn("!env", "TOKEN")}
+	for range 2 {
+		withFunction = map[string]any{"left": withFunction, "right": withFunction}
+	}
+	assert.Equal(t, []Found{
+		{Path: "left.left.token", Function: fn("!env", "TOKEN")},
+		{Path: "left.right.token", Function: fn("!env", "TOKEN")},
+		{Path: "right.left.token", Function: fn("!env", "TOKEN")},
+		{Path: "right.right.token", Function: fn("!env", "TOKEN")},
+	}, FindUnevaluated(withFunction))
+}
+
+func TestFindUnevaluatedDoesNotTreatACutCycleAsClean(t *testing.T) {
+	// The search of "back" under "first" stops at the cycle to first, so it finds nothing there;
+	// under "second" the same map leads to the function and must still be searched.
+	first := map[string]any{"f": fn("!env", "F")}
+	back := map[string]any{"up": first}
+	first["loop"] = back
+	root := map[string]any{"first": first, "second": back}
+	assert.Equal(t, []Found{
+		{Path: "first.f", Function: fn("!env", "F")},
+		{Path: "second.up.f", Function: fn("!env", "F")},
+	}, FindUnevaluated(root))
 }
 
 func TestFindUnevaluatedStopsAtCyclesAndReportsSharedValues(t *testing.T) {

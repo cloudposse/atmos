@@ -19,7 +19,8 @@ import (
 //
 // PUBLIC API - DO NOT REMOVE. Programs that embed Atmos call it (for example terraform-provider-utils,
 // data "utils_spacelift_stack_config"). Unevaluated YAML functions are returned as yamlsource.Unevaluated
-// values, never as Atmos's internal source transport: see yamlsource.Public.
+// values, never as Atmos's internal source transport: see yamlsource.Public. On an edition before
+// explicit YAML tags they stay "!tag argument" strings (see yamlsource.Unevaluated).
 func CreateSpaceliftStacks(
 	stacksBasePath string,
 	terraformComponentsBasePath string,

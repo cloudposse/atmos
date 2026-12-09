@@ -5,6 +5,7 @@ package sourcetest
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -122,15 +123,52 @@ func RequireNoProjectPath(t *testing.T, value any, project Project) {
 	RequireNoProjectPathText(t, serialize(t, value), project)
 }
 
-// RequireNoProjectPathText is RequireNoProjectPath for text that is already serialized, such as
-// the YAML documents the stack processor returns.
+// RequireNoProjectPathText is RequireNoProjectPath for YAML text that is already serialized, such
+// as the documents the stack processor returns. It checks the decoded scalars as well as the raw
+// text, because a quoted scalar can escape the path (a Windows `C:\\work` decodes to `C:\work`).
 func RequireNoProjectPathText(t *testing.T, text string, project Project) {
 	defer perf.Track(nil, "sourcetest.RequireNoProjectPathText")()
 
 	t.Helper()
 	require.NotEmpty(t, project.Dir, "the project must have a directory")
-	require.NotContains(t, text, project.Dir, "the value must not contain the project path")
-	require.NotContains(t, text, filepath.ToSlash(project.Dir), "the value must not contain the project path")
+	leaked, err := leaksPath(text, project.Dir)
+	require.NoError(t, err, "the value must be YAML")
+	require.False(t, leaked, "the value must not contain the project path %q", project.Dir)
+}
+
+// leaksPath reports whether the YAML text holds dir, natively or slash-normalized, either in the
+// text itself or in a decoded scalar.
+func leaksPath(text, dir string) (bool, error) {
+	forms := []string{dir, filepath.ToSlash(dir)}
+	if containsAny(text, forms) {
+		return true, nil
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &document); err != nil {
+		return false, err
+	}
+	return scalarContains(&document, forms), nil
+}
+
+func scalarContains(node *yaml.Node, forms []string) bool {
+	if node.Kind == yaml.ScalarNode && containsAny(node.Value, forms) {
+		return true
+	}
+	for _, child := range node.Content {
+		if scalarContains(child, forms) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAny(text string, forms []string) bool {
+	for _, form := range forms {
+		if strings.Contains(text, form) {
+			return true
+		}
+	}
+	return false
 }
 
 func serialize(t *testing.T, value any) string {

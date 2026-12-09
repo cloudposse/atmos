@@ -14,15 +14,34 @@ func PublicTags(node *yaml.Node) bool {
 	if node == nil {
 		return false
 	}
-	switch node.Kind {
-	case yaml.ScalarNode:
+	t := &tagger{dropped: map[*yaml.Node]bool{}}
+	changed := t.visit(node)
+	if len(t.dropped) > 0 {
+		expandDroppedAliases(node, t.dropped)
+	}
+	return changed
+}
+
+// tagger converts one document. Dropped holds every node of the mapping entries removed as
+// duplicates, so aliases to anchors inside them can be repaired.
+type tagger struct {
+	dropped map[*yaml.Node]bool
+}
+
+func (t *tagger) visit(node *yaml.Node) bool {
+	switch {
+	case node.Kind == yaml.ScalarNode:
 		return publicScalar(node)
-	case yaml.MappingNode:
-		return publicMapping(node)
+	case node.Kind == yaml.MappingNode:
+		return t.publicMapping(node)
+	case node.Kind == yaml.SequenceNode && isFunctionTag(node.Tag):
+		// The items are the function's argument, such as `!ci.labels [a, b]`: a source in them
+		// becomes readable text, as in the argument of a tagged scalar.
+		return publicArgument(node)
 	default:
 		changed := false
 		for _, child := range node.Content {
-			changed = PublicTags(child) || changed
+			changed = t.visit(child) || changed
 		}
 		return changed
 	}
@@ -35,12 +54,30 @@ func publicScalar(node *yaml.Node) bool {
 		restoreSource(node, Source{Tag: source.Tag, Argument: readable(source.Argument), Sequence: source.Sequence})
 		return true
 	}
+	return readableScalar(node)
+}
+
+// publicArgument makes every source inside a function's argument readable text, including a
+// scalar that is exactly one source.
+func publicArgument(node *yaml.Node) bool {
+	if node.Kind == yaml.ScalarNode {
+		return readableScalar(node)
+	}
+	changed := false
+	for _, child := range node.Content {
+		changed = publicArgument(child) || changed
+	}
+	return changed
+}
+
+// readableScalar replaces each source in the scalar's value with its readable text.
+func readableScalar(node *yaml.Node) bool {
 	text := readable(node.Value)
 	if text == node.Value {
 		return false
 	}
 	node.Value = text
-	if !tagged {
+	if !isFunctionTag(node.Tag) {
 		// The readable text is a string, even where it no longer looks like one.
 		node.Tag, node.Style = "!!str", 0
 	}
@@ -48,24 +85,38 @@ func publicScalar(node *yaml.Node) bool {
 }
 
 // publicMapping converts a mapping's keys and values. A key never duplicates another key,
-// which would make the document invalid. A key that becomes readable text follows Public's
-// map rule: an authored key that already reads "!tag argument" keeps its entry, and among
-// converted keys that collide the first in document order wins (the encoder writes map keys
-// sorted by their original spelling, as Public orders them). Tagged keys with the same tag
-// and argument, which the transport kept apart while their positions differed, keep the
-// first in document order.
-func publicMapping(node *yaml.Node) bool {
+// which would make the document invalid. The YAML decoder compares scalar keys by value,
+// whatever their tags, so the rules below compare values too:
+//   - An authored key keeps its entry.
+//   - A key that becomes readable text follows Public's map rule: among converted keys that
+//     collide, the first in document order wins (the encoder writes map keys sorted by their
+//     original spelling, as Public orders them).
+//   - Tagged keys with the same tag and argument, which the transport kept apart while their
+//     positions differed, keep the first in document order.
+//   - A tagged key whose value another key already holds, such as `!env KEY` next to
+//     `!template KEY` or `KEY`, is written as its readable text "!env KEY" instead, and is
+//     dropped only if that text is taken as well.
+func (t *tagger) publicMapping(node *yaml.Node) bool {
 	pairs := make([]mappingPair, 0, len(node.Content)/2)
 	changed := false
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
-		keyChanged := PublicTags(key)
-		valueChanged := PublicTags(value)
+		keyChanged := t.visit(key)
+		valueChanged := t.visit(value)
 		changed = changed || keyChanged || valueChanged
 		pairs = append(pairs, mappingPair{key: key, value: value, converted: keyChanged && !isFunctionTag(key.Tag)})
 	}
-	content := dropCollidingKeys(pairs)
-	if changed || len(content) != len(node.Content) {
+	filter := newKeyFilter(pairs)
+	content := make([]*yaml.Node, 0, len(node.Content))
+	for _, p := range pairs {
+		if filter.keep(p) {
+			content = append(content, p.key, p.value)
+			continue
+		}
+		markDropped(p.key, t.dropped)
+		markDropped(p.value, t.dropped)
+	}
+	if changed || filter.rewrote || len(content) != len(node.Content) {
 		node.Content = content
 		return true
 	}
@@ -78,31 +129,20 @@ type mappingPair struct {
 	converted  bool
 }
 
-// dropCollidingKeys returns the mapping content without converted keys that duplicate an
-// authored key or an earlier converted key, and without tagged keys that repeat an earlier one.
-func dropCollidingKeys(pairs []mappingPair) []*yaml.Node {
-	filter := newKeyFilter(pairs)
-	content := make([]*yaml.Node, 0, 2*len(pairs))
-	for _, p := range pairs {
-		if filter.keep(p) {
-			content = append(content, p.key, p.value)
-		}
-	}
-	return content
-}
-
 // keyFilter decides, in document order, which entries of a mapping keep their key.
 type keyFilter struct {
-	// authored holds the plain string keys that were written as they are.
+	// authored holds the values of the scalar keys that were written as they are.
 	authored map[string]bool
-	// taken holds the converted keys already kept.
-	taken map[string]bool
+	// kept holds the values of the other scalar keys already kept.
+	kept map[string]bool
 	// tagged holds the tag and argument of each function-tagged key already kept.
 	tagged map[[2]string]bool
+	// rewrote reports that a tagged key was written as its readable text.
+	rewrote bool
 }
 
 func newKeyFilter(pairs []mappingPair) *keyFilter {
-	filter := &keyFilter{authored: map[string]bool{}, taken: map[string]bool{}, tagged: map[[2]string]bool{}}
+	filter := &keyFilter{authored: map[string]bool{}, kept: map[string]bool{}, tagged: map[[2]string]bool{}}
 	for _, p := range pairs {
 		if !p.converted && p.key.Kind == yaml.ScalarNode && !isFunctionTag(p.key.Tag) {
 			filter.authored[p.key.Value] = true
@@ -118,24 +158,82 @@ func (f *keyFilter) keep(p mappingPair) bool {
 		return true
 	}
 	if isFunctionTag(p.key.Tag) {
-		key := [2]string{p.key.Tag, p.key.Value}
-		if f.tagged[key] {
-			return false
-		}
-		f.tagged[key] = true
-		return true
+		return f.keepTagged(p.key)
 	}
 	if !p.converted {
 		return true
 	}
-	if f.authored[p.key.Value] || f.taken[p.key.Value] {
+	return f.claim(p.key.Value)
+}
+
+// keepTagged keeps a function-tagged key under its tag when its value is free, and otherwise
+// as its readable text when that is free.
+func (f *keyFilter) keepTagged(key *yaml.Node) bool {
+	id := [2]string{key.Tag, key.Value}
+	if f.tagged[id] {
 		return false
 	}
-	f.taken[p.key.Value] = true
+	if f.claim(key.Value) {
+		f.tagged[id] = true
+		return true
+	}
+	text := (Source{Tag: key.Tag, Argument: key.Value}).Expression()
+	if !f.claim(text) {
+		return false
+	}
+	f.tagged[id] = true
+	key.Tag, key.Value, key.Style = "!!str", text, 0
+	f.rewrote = true
+	return true
+}
+
+// claim records value as a kept key unless an authored or kept key already holds it.
+func (f *keyFilter) claim(value string) bool {
+	if f.authored[value] || f.kept[value] {
+		return false
+	}
+	f.kept[value] = true
 	return true
 }
 
 // isFunctionTag reports whether tag is a local tag such as !env, not a core tag such as !!str.
 func isFunctionTag(tag string) bool {
 	return len(tag) > 1 && tag[0] == '!' && tag[1] != '!'
+}
+
+// markDropped records node and every node under it.
+func markDropped(node *yaml.Node, dropped map[*yaml.Node]bool) {
+	dropped[node] = true
+	for _, child := range node.Content {
+		markDropped(child, dropped)
+	}
+}
+
+// expandDroppedAliases replaces each alias whose anchor was in a dropped entry with a copy of
+// the value it referred to, so the document does not refer to an anchor it no longer defines.
+func expandDroppedAliases(node *yaml.Node, dropped map[*yaml.Node]bool) {
+	if node.Kind == yaml.AliasNode && node.Alias != nil && dropped[node.Alias] {
+		*node = *copyWithoutAnchors(node.Alias, dropped)
+		return
+	}
+	for _, child := range node.Content {
+		expandDroppedAliases(child, dropped)
+	}
+}
+
+// copyWithoutAnchors deep-copies node without its anchors, expanding aliases into dropped nodes
+// in the copy too. A copy defines no anchor, so copies made for several aliases never clash.
+func copyWithoutAnchors(node *yaml.Node, dropped map[*yaml.Node]bool) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias != nil && dropped[node.Alias] {
+		return copyWithoutAnchors(node.Alias, dropped)
+	}
+	out := *node
+	out.Anchor = ""
+	if len(node.Content) > 0 {
+		out.Content = make([]*yaml.Node, len(node.Content))
+		for i, child := range node.Content {
+			out.Content[i] = copyWithoutAnchors(child, dropped)
+		}
+	}
+	return &out
 }
