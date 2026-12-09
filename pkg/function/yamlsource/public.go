@@ -512,11 +512,19 @@ func keyOrder(rv reflect.Value) string {
 		}
 		return "{" + strings.Join(parts, " ") + "}"
 	case reflect.Pointer, reflect.Chan, reflect.Func, reflect.UnsafePointer:
-		return "0x" + strconv.FormatUint(uint64(rv.Pointer()), 16)
+		return "0x" + strconv.FormatUint(uint64(rv.Pointer()), addressBase)
 	default:
 		return scalarOrder(rv)
 	}
 }
+
+// Bases and bit sizes for spelling map keys with strconv.
+const (
+	addressBase    = 16
+	decimalBase    = 10
+	float64Bits    = 64
+	complex128Bits = 128
+)
 
 // scalarOrder spells a string, boolean or number key.
 func scalarOrder(rv reflect.Value) string {
@@ -526,13 +534,13 @@ func scalarOrder(rv reflect.Value) string {
 	case reflect.Bool:
 		return strconv.FormatBool(rv.Bool())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return strconv.FormatInt(rv.Int(), 10)
+		return strconv.FormatInt(rv.Int(), decimalBase)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return strconv.FormatUint(rv.Uint(), 10)
+		return strconv.FormatUint(rv.Uint(), decimalBase)
 	case reflect.Float32, reflect.Float64:
-		return strconv.FormatFloat(rv.Float(), 'g', -1, 64)
+		return strconv.FormatFloat(rv.Float(), 'g', -1, float64Bits)
 	case reflect.Complex64, reflect.Complex128:
-		return strconv.FormatComplex(rv.Complex(), 'g', -1, 128)
+		return strconv.FormatComplex(rv.Complex(), 'g', -1, complex128Bits)
 	default:
 		return rv.Type().String()
 	}
