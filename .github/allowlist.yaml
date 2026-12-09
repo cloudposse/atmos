@@ -36,6 +36,8 @@ go-checksums:
 sigstore:
   - rekor.sigstore.dev:443
   - tuf-repo-cdn.sigstore.dev:443
+terraform-registry:
+  - registry.terraform.io:443
 opentofu:
   - registry.opentofu.org:443
 helm:

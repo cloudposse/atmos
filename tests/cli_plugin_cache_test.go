@@ -25,7 +25,7 @@ const (
 	terraformCacheTrustTimeout = 1 * time.Minute
 	terraformCleanTimeout      = 1 * time.Minute
 	// TerraformInitRetryBudget bounds retries of a failed terraform init: it resolves provider
-	// versions against registry.opentofu.org, which occasionally has a transient DNS/TLS blip on
+	// versions against the provider registry, which occasionally has a transient DNS/TLS blip on
 	// CI runners (see docs/fixes/2026-09-08-terraform-plugin-cache-windows-registry-flake.md).
 	// Real failures (bad config, missing provider) fail identically on every attempt and still
 	// fail the test once the budget is spent; this only absorbs one-off network hiccups.
@@ -76,8 +76,8 @@ func TestTerraformPluginCache(t *testing.T) {
 	require.DirExists(t, pluginCacheDir, "Plugin cache directory should be created")
 
 	// Verify the null provider is in the cache.
-	// The structure is: registry.opentofu.org/hashicorp/null/<version>/<os>_<arch>/
-	nullProviderDir := filepath.Join(pluginCacheDir, "registry.opentofu.org", "hashicorp", "null")
+	// The cache is keyed by the provider source address.
+	nullProviderDir := filepath.Join(pluginCacheDir, pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, nullProviderDir, "Null provider should be cached")
 
 	// Count provider files in cache before second init.
@@ -158,9 +158,11 @@ func TestTerraformRegistryCache(t *testing.T) {
 	t.Log("Running terraform init with registry cache enabled...")
 	runTerraformInitWithEnv(t, "component-a", envVars)
 
-	providerDir := filepath.Join(registryCacheDir, "providers", "registry.opentofu.org", "hashicorp", "null")
+	providerDir := filepath.Join(registryCacheDir, "providers", pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, providerDir, "registry cache should contain null provider artifacts")
-	assert.Greater(t, countFilesInDir(t, providerDir), 0, "registry cache provider directory should contain files")
+	archives, err := filepath.Glob(filepath.Join(providerDir, "terraform-provider-null_*.zip"))
+	require.NoError(t, err)
+	require.NotEmpty(t, archives, "registry cache should contain the downloaded provider archive")
 }
 
 // TestTerraformPluginCacheClean verifies that `terraform clean --cache` works correctly.
@@ -316,7 +318,7 @@ func TestTerraformPluginCacheUserOverride(t *testing.T) {
 		"Atmos cache directory should NOT be used when user sets TF_PLUGIN_CACHE_DIR")
 
 	// Verify the user's cache directory was used.
-	nullProviderDir := filepath.Join(userCacheDir, "registry.opentofu.org", "hashicorp", "null")
+	nullProviderDir := filepath.Join(userCacheDir, pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, nullProviderDir, "User's cache directory should be used")
 
 	// Clean up terraform directories.
@@ -325,7 +327,7 @@ func TestTerraformPluginCacheUserOverride(t *testing.T) {
 
 // runTerraformInitWithEnv runs terraform init for a component with custom env vars.
 // Uses the "test" stack from the plugin-cache fixture. Retries within terraformInitRetryBudget to
-// absorb a transient registry.opentofu.org connectivity blip rather than failing the whole
+// absorb a transient provider registry connectivity blip rather than failing the whole
 // acceptance suite on a one-off network hiccup.
 func runTerraformInitWithEnv(t *testing.T, component string, envVars map[string]string) {
 	t.Helper()
@@ -452,10 +454,21 @@ func countFilesInDir(t *testing.T, dir string) int {
 	return count
 }
 
+func pluginCacheRegistry() string {
+	if TerraformTestCommand() == "terraform" {
+		return "registry.terraform.io"
+	}
+	return "registry.opentofu.org"
+}
+
 // Reset downloaded providers while retaining the reviewed version and hashes.
 func cleanupTerraformDirs(t *testing.T) {
 	t.Helper()
-	lock, err := os.ReadFile("providers.lock.hcl")
+	lockfile := "providers.lock.hcl"
+	if TerraformTestCommand() == "terraform" {
+		lockfile = "providers-terraform.lock.hcl"
+	}
+	lock, err := os.ReadFile(lockfile)
 	require.NoError(t, err)
 	componentsDir := "components/terraform"
 	for _, comp := range []string{"component-a", "component-b"} {

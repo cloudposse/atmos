@@ -433,6 +433,7 @@ jobs:
             go-checksums
             sigstore
             opentofu
+            terraform-registry
             helm
             telemetry
             macos-services
@@ -526,6 +527,24 @@ jobs:
           CGO_ENABLED: 0
         run: go test ./tests -run '^TestTerraformRegistryCache$' -count=1 -timeout 10m -v
 
+      - name: Verify Terraform registry cache trust with the locked HashiCorp CLI
+        if: matrix.flavor.target != 'linux' && !(matrix.flavor.target == 'windows' && github.event.pull_request.draft) && (inputs.terraform_compatibility || vars.ATMOS_TEST_TERRAFORM_COMPATIBILITY == 'true')
+        shell: bash
+        env:
+          ATMOS_TEST_TERRAFORM_COMPATIBILITY: "true"
+          ATMOS_TEST_TERRAFORM_REGISTRY_CACHE: "1"
+          ATMOS_TEST_SKIP_TOOL_PROVISION: "true"
+          ATMOS_TEST_SKIP_PRECONDITION_CHECKS: "true"
+          ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: "true"
+          CHECKPOINT_DISABLE: "1"
+          CGO_ENABLED: 0
+        run: |
+          atmos toolchain install --reinstall hashicorp/terraform@1.15.8
+          terraform_bin=$(atmos toolchain which hashicorp/terraform@1.15.8)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then terraform_bin=$(cygpath -u "$terraform_bin"); fi
+          PATH="$(dirname "$terraform_bin"):$PATH"
+          go test ./tests -run '^TestTerraformRegistryCache$' -count=1 -timeout 10m -v
+
   terraform-compatibility:
     name: HashiCorp Terraform compatibility
     if: inputs.terraform_compatibility || vars.ATMOS_TEST_TERRAFORM_COMPATIBILITY == 'true'
@@ -546,6 +565,7 @@ jobs:
             github-content
             github-releases
             hashicorp-releases
+            terraform-registry
             opentofu
             docker-mirror
             go-checksums

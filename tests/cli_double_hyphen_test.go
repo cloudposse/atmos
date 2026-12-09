@@ -2,6 +2,8 @@ package tests
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -115,6 +117,11 @@ func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 
 	setupTerraformCLISandbox(t, doubleHyphenWorkDir)
 
+	// Read argv from the engine itself so dropping a supported flag is observable.
+	engineLog := filepath.Join(t.TempDir(), "engine.log")
+	t.Setenv("TF_LOG", "INFO")
+	t.Setenv("TF_LOG_PATH", engineLog)
+
 	// This is the exact command pattern from issue #1967.
 	cmd := atmosRunner.Command(
 		"terraform", "plan", "mock",
@@ -138,6 +145,10 @@ func TestDoubleHyphenWithConsolidateWarnings(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, combinedOutput, "flag provided but not defined: -consolidate-warnings")
 	}
+
+	trace, readErr := os.ReadFile(engineLog)
+	require.NoError(t, readErr)
+	assert.Regexp(t, `CLI command args: \[\]string\{"plan".*"-consolidate-warnings=false"`, string(trace))
 
 	// Verify no stack corruption occurred.
 	assert.NotContains(t, combinedOutput, "olidate-warnings=false",

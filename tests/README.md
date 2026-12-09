@@ -31,7 +31,7 @@ Shared CLI integration tests use OpenTofu by default. Run the same plan, apply, 
 atmos test terraform-compatibility
 ```
 
-The command installs Terraform 1.15.8 against the frozen toolchain lock, selects it with `ATMOS_TEST_TERRAFORM_COMPATIBILITY=true`, and runs the focused tests. The plugin-cache fixture uses the same locked OpenTofu registry provider on both CLIs. Tests for implementation-specific behavior keep their explicit executable.
+The command installs Terraform 1.15.8 against the frozen toolchain lock, selects it with `ATMOS_TEST_TERRAFORM_COMPATIBILITY=true`, and runs the focused tests. The cache tests initialize the same provider version from each CLI’s default registry using a registry-specific checksum lockfile. Tests for implementation-specific behavior keep their explicit executable.
 
 In GitHub Actions, select **Run the BSL Terraform compatibility tests** when dispatching the Tests workflow for a single run. Set the repository variable `ATMOS_TEST_TERRAFORM_COMPATIBILITY` to `true` to include the separate compatibility job on regular runs alongside OpenTofu.
 

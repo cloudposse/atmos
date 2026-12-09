@@ -21,7 +21,7 @@ func stripANSI(s string) string {
 func TestTerraformGenerateVarfileCmd(t *testing.T) {
 	_ = NewTestKit(t)
 
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	stacksPath := "../tests/fixtures/scenarios/stack-templates"
 
@@ -48,7 +48,7 @@ func TestTerraformGenerateVarfileCmd(t *testing.T) {
 func TestTerraformGenerateVarfileCmdNoColor(t *testing.T) {
 	tk := NewTestKit(t)
 
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	stacksPath := "../tests/fixtures/scenarios/stack-templates"
 
