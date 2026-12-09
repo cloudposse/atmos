@@ -56,7 +56,8 @@ func TestCreateSpaceliftStacksReturnsUnevaluatedFunctions(t *testing.T) {
 			require.NoError(t, err)
 
 			sourcetest.RequireExpectedVars(t, onlyStackVars(t, stacks))
-			sourcetest.RequireNoTransport(t, stacks, project)
+			sourcetest.RequireNoTransport(t, stacks)
+			sourcetest.RequireNoProjectPath(t, stacks, project)
 		})
 	}
 }
@@ -85,5 +86,6 @@ func TestTransformStackConfigToSpaceliftStacksReturnsUnevaluatedFunctions(t *tes
 
 	vars := onlyStackVars(t, result)
 	assert.Equal(t, yamlsource.Unevaluated{Tag: "!env", Arg: "AWS_REGION"}, vars["region"])
-	sourcetest.RequireNoTransport(t, result, project)
+	sourcetest.RequireNoTransport(t, result)
+	sourcetest.RequireNoProjectPath(t, result, project)
 }

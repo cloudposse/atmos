@@ -49,6 +49,10 @@ func WithProcessYamlFunctions(enabled bool) ProcessOption {
 // WithProcessYamlFunctions(false), which leaves every function unevaluated. Options
 // accumulate: each call adds to the functions to skip.
 //
+// Only functions evaluated after the stack manifests are loaded can be skipped. Functions that
+// the manifest loader resolves while it reads a file (!include, !include.raw, !starlark,
+// !ci.labels, !literal and !append) always run, whatever this option names.
+//
 //nolint:lintroller // Trivial closure constructor - no perf tracking needed.
 func WithSkipYamlFunctions(functions ...string) ProcessOption {
 	return func(o *processOptions) {

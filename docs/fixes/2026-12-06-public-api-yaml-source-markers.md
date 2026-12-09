@@ -53,7 +53,10 @@ Affected public entry points:
   - `MarshalJSON` returns the string `"!tag argument"`: JSON has no tags. `String` returns the same text.
   - `FindUnevaluated` lists the `Unevaluated` values in a public result with their paths (such as
     `assume_role.role_arn` or `subnets[1]`), in path order, for callers that must reject configuration
-    that is not fully evaluated, such as a Terraform backend.
+    that is not fully evaluated, such as a Terraform backend. It walks string-keyed maps, slices and
+    arrays by kind, so named types such as `type Vars map[string]any` give the same result; it stops at a
+    map or slice that contains itself, while a value shared by two paths is reported under each; and it
+    quotes a key containing a path delimiter (`tags["a.b"]`), so it cannot be confused with a nested key.
 - `pkg/function/yamlsource/public.go` (new):
   - `Public` returns a value without the transport. A source held where any value can be stored (a map
     value or slice element of type `any`, or the root) becomes an `Unevaluated` value. A source that
@@ -87,7 +90,10 @@ Affected public entry points:
   unevaluated while the others are evaluated (it fills the existing internal `Skip` list), and
   `ChildProcessYamlFunctions()` returns the functions whose evaluation starts a child process
   (`!terraform.output` runs terraform, `!exec` runs a shell command). A Terraform provider plugin passes
-  them to `WithSkipYamlFunctions` instead of disabling every YAML function.
+  them to `WithSkipYamlFunctions` instead of disabling every YAML function. Only functions evaluated after
+  the manifests are loaded can be skipped; the ones the manifest loader resolves while reading a file
+  (`!include`, `!include.raw`, `!starlark`, `!ci.labels`, `!literal`, `!append`) always run, and the
+  option's documentation says so.
 - `pkg/spacelift`: `TransformStackConfigToSpaceliftStacks` converts its result with `PublicMap` on its
   single success return. `CreateSpaceliftStacks` now processes manifests with the internal
   `exec.ProcessYAMLConfigFiles`, so the transformation sees the same data as before, and returns the
@@ -105,8 +111,12 @@ Affected public entry points:
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` converts its result with `Public`, through a pointer to the
   target, so the target type decides the form (`any` holds `Unevaluated`, `string` holds text). The
   previous behavior is kept as `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`,
-  `pkg/config`, `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`,
-  `pkg/utils/yq_utils.go`, `pkg/yaml`) and the internal round-trip tests now use.
+  `pkg/config`, `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/yaml`)
+  and the internal round-trip tests now use.
+- `pkg/utils/yq_utils.go`: `EvaluateYqExpression` and `EvaluateYqExpressionWithType` decode their result
+  with the public `UnmarshalYAML`. Their input shows transported sources as text, so a function tag in a
+  result can only come from an `Unevaluated` input value, which now returns as one instead of in the
+  internal transport form.
 - `pkg/merge`: the deep copy keeps an `Unevaluated` value as an immutable leaf. Without it, merging
   public results (as `utils_deep_merge_yaml` does) turned the value into a map of its fields.
 - `pkg/secrets/scoped/stack.go` called the public `stack.ProcessYAMLConfigFile`; it now calls the internal
@@ -115,7 +125,11 @@ Affected public entry points:
 - New test helper package `pkg/function/yamlsource/sourcetest`: a minimal project whose manifest uses
   `!terraform.output`, `!env`, `!template`, the argument-less `!repo-root` and an authored quoted
   string, the values a public API must return for them, and assertions that no transport or encoded
-  metadata remains.
+  metadata remains (`RequireNoTransport`) and that values which never hold paths do not contain the
+  project path (`RequireNoProjectPath`). It writes `base_path` as an encoded YAML string, so any temporary
+  directory works.
+- `Public` spells only converted map keys for collision ordering, through reflection, so it never calls a
+  key's `String` or other methods.
 
 ## Validation
 

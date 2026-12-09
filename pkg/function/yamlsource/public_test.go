@@ -440,3 +440,57 @@ func TestPublicTagsAppliesTheMapKeyCollisionRule(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "!env KEY: first\nplain: kept\n", string(out))
 }
+
+// countingKey is a map key whose String method records each call.
+type countingKey struct {
+	Label any
+	calls *int
+}
+
+func (k countingKey) String() string {
+	*k.calls++
+	return "counted"
+}
+
+func TestPublicDoesNotCallMethodsOfMapKeys(t *testing.T) {
+	calls := 0
+	unchanged := countingKey{Label: "plain", calls: &calls}
+	converted := countingKey{Label: marker("!env", "KEY"), calls: &calls}
+	input := map[countingKey]any{unchanged: marker("!env", "VALUE"), converted: "value"}
+
+	out := Public(input).(map[countingKey]any)
+
+	assert.Zero(t, calls, "converting a map must not run methods of its keys")
+	assert.Equal(t, fn("!env", "VALUE"), out[unchanged], "the unchanged key's value is converted")
+	key := countingKey{Label: fn("!env", "KEY"), calls: &calls}
+	assert.Equal(t, "value", out[key], "the converted key holds the public value")
+	assert.Len(t, input, 2)
+	assert.Equal(t, marker("!env", "VALUE"), input[unchanged], "the input is not modified")
+}
+
+func TestKeyOrderSpellsKeysWithoutMethods(t *testing.T) {
+	calls := 0
+	value := 7
+	tests := map[string]struct {
+		key  any
+		want string
+	}{
+		"string":        {key: "b", want: "b"},
+		"bool":          {key: true, want: "true"},
+		"int":           {key: -3, want: "-3"},
+		"uint":          {key: uint8(4), want: "4"},
+		"float":         {key: 1.5, want: "1.5"},
+		"complex":       {key: complex(1, 2), want: "(1+2i)"},
+		"array":         {key: [2]int{1, 2}, want: "{1 2}"},
+		"struct":        {key: countingKey{Label: "x", calls: &calls}, want: "{x 0x"},
+		"nil interface": {key: [1]any{}, want: "{nil}"},
+		"pointer":       {key: &value, want: "0x"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := keyOrder(reflect.ValueOf(test.key))
+			assert.True(t, strings.HasPrefix(got, test.want), "keyOrder = %q, want prefix %q", got, test.want)
+		})
+	}
+	assert.Zero(t, calls)
+}

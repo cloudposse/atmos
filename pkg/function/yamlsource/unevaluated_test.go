@@ -65,3 +65,53 @@ func TestFindUnevaluated(t *testing.T) {
 	assert.Equal(t, []Found{{Path: "", Function: fn("!env", "X")}}, FindUnevaluated(fn("!env", "X")))
 	assert.Equal(t, []Found{{Path: "[0]", Function: fn("!env", "X")}}, FindUnevaluated([]any{fn("!env", "X")}))
 }
+
+func TestFindUnevaluatedInNamedTypes(t *testing.T) {
+	type Vars map[string]any
+	type List []any
+	vars := Vars{"region": fn("!env", "AWS_REGION"), "zones": List{"a", fn("!env", "ZONE")}}
+
+	assert.Equal(t, []Found{
+		{Path: "region", Function: fn("!env", "AWS_REGION")},
+		{Path: "zones[1]", Function: fn("!env", "ZONE")},
+	}, FindUnevaluated(vars), "a named map or slice gives the same result as map[string]any and []any")
+	plain := FindUnevaluated(map[string]any{"region": fn("!env", "AWS_REGION")})
+	assert.Equal(t, plain, FindUnevaluated(Vars{"region": fn("!env", "AWS_REGION")}))
+	assert.Equal(t, []Found{{Path: "[1]", Function: fn("!env", "X")}}, FindUnevaluated([2]any{"a", fn("!env", "X")}))
+	assert.Empty(t, FindUnevaluated(map[int]any{1: fn("!env", "X")}), "only string-keyed maps are public results")
+}
+
+func TestFindUnevaluatedStopsAtCyclesAndReportsSharedValues(t *testing.T) {
+	shared := map[string]any{"token": fn("!env", "TOKEN")}
+	root := map[string]any{"first": shared, "second": shared}
+	root["self"] = root
+	list := []any{fn("!env", "ITEM"), nil}
+	list[1] = list
+	root["list"] = list
+
+	assert.Equal(t, []Found{
+		{Path: "first.token", Function: fn("!env", "TOKEN")},
+		{Path: "list[0]", Function: fn("!env", "ITEM")},
+		{Path: "second.token", Function: fn("!env", "TOKEN")},
+	}, FindUnevaluated(root), "a cycle is not followed; a shared value is reported under each path")
+}
+
+func TestFindUnevaluatedQuotesKeysWithPathDelimiters(t *testing.T) {
+	found := FindUnevaluated(map[string]any{
+		"a.b": fn("!env", "LITERAL_DOT"),
+		"a":   map[string]any{"b": fn("!env", "NESTED")},
+		"tags": map[string]any{
+			"x[0]":     fn("!env", "BRACKETS"),
+			`say "hi"`: fn("!env", "QUOTE"),
+			"":         fn("!env", "EMPTY"),
+		},
+	})
+
+	assert.Equal(t, []Found{
+		{Path: "a.b", Function: fn("!env", "NESTED")},
+		{Path: `["a.b"]`, Function: fn("!env", "LITERAL_DOT")},
+		{Path: `tags[""]`, Function: fn("!env", "EMPTY")},
+		{Path: `tags["say \"hi\""]`, Function: fn("!env", "QUOTE")},
+		{Path: `tags["x[0]"]`, Function: fn("!env", "BRACKETS")},
+	}, found, "a literal key with a delimiter cannot be confused with a nested path")
+}

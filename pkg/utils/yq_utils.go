@@ -82,7 +82,9 @@ func EvaluateYqExpression(atmosConfig *schema.AtmosConfiguration, data any, yq s
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to marshal processed node: %w", err)
 	}
 
-	res, err := UnmarshalYAMLWithSources[any](string(resultBytes))
+	// Decode with the public decoder: the input shows transported sources as text, so a function
+	// tag in the result came from a yamlsource.Unevaluated value and returns as one.
+	res, err := UnmarshalYAML[any](string(resultBytes))
 	if err != nil {
 		if !strings.Contains(trimmedResult, "\n") {
 			return trimmedResult, nil
@@ -271,7 +273,7 @@ func EvaluateYqExpressionWithType[T any](atmosConfig *schema.AtmosConfiguration,
 		return nil, fmt.Errorf("EvaluateYqExpressionWithType: failed to evaluate YQ expression '%s': %w", yq, err)
 	}
 
-	res, err := UnmarshalYAMLWithSources[T](result)
+	res, err := UnmarshalYAML[T](result)
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpressionWithType: failed to convert YAML to Go type: %w", err)
 	}

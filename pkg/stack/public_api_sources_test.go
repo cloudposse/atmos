@@ -58,13 +58,15 @@ func TestProcessYAMLConfigFilesReturnsUnevaluatedFunctions(t *testing.T) {
 			require.True(t, ok)
 			sourcetest.RequireExpectedVars(t, appVars(t, config))
 		}
-		sourcetest.RequireNoTransport(t, stacks, project)
-		sourcetest.RequireNoTransport(t, rawConfigs, project)
+		sourcetest.RequireNoTransport(t, stacks)
+		sourcetest.RequireNoProjectPath(t, stacks, project)
+		sourcetest.RequireNoTransport(t, rawConfigs)
+		sourcetest.RequireNoProjectPath(t, rawConfigs, project)
 	})
 
 	t.Run("documents keep function tags", func(t *testing.T) {
 		require.Len(t, list, 1)
-		sourcetest.RequireNoTransportText(t, list[0], project)
+		sourcetest.RequireNoTransportText(t, list[0])
 		assert.Contains(t, list[0], `region: !env "AWS_REGION"`)
 		assert.Contains(t, list[0], `quoted: '!env QUOTED'`, "an authored string stays a string")
 		// The public decoder reads a document back into the same values the maps hold.
@@ -84,7 +86,8 @@ func TestProcessYAMLConfigFileReturnsUnevaluatedFunctions(t *testing.T) {
 	require.NotNil(t, result)
 
 	sourcetest.RequireExpectedVars(t, appVars(t, result.DeepMergedConfig))
-	sourcetest.RequireNoTransport(t, result, project)
+	sourcetest.RequireNoTransport(t, result)
+	sourcetest.RequireNoProjectPath(t, result, project)
 }
 
 func TestPublicYAMLDocuments(t *testing.T) {
@@ -173,7 +176,7 @@ func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *t
 	require.NoError(t, err)
 
 	require.Len(t, list, 1)
-	sourcetest.RequireNoTransportText(t, list[0], project)
+	sourcetest.RequireNoTransportText(t, list[0])
 	var document map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(list[0]), &document))
 	assert.Equal(t, "!env AWS_REGION-suffix", appVars(t, document)["name"])

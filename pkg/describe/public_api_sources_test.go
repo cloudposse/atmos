@@ -27,7 +27,8 @@ func TestProcessComponentInStackReturnsUnevaluatedFunctions(t *testing.T) {
 	vars, ok := component["vars"].(map[string]any)
 	require.True(t, ok)
 	sourcetest.RequireExpectedVars(t, vars)
-	sourcetest.RequireNoTransport(t, component, project)
+	sourcetest.RequireNoTransport(t, component)
+	sourcetest.RequireNoProjectPath(t, component["vars"], project)
 }
 
 func TestProcessComponentFromContextReturnsUnevaluatedFunctions(t *testing.T) {
@@ -46,7 +47,8 @@ func TestProcessComponentFromContextReturnsUnevaluatedFunctions(t *testing.T) {
 	vars, ok := component["vars"].(map[string]any)
 	require.True(t, ok)
 	sourcetest.RequireExpectedVars(t, vars)
-	sourcetest.RequireNoTransport(t, component, project)
+	sourcetest.RequireNoTransport(t, component)
+	sourcetest.RequireNoProjectPath(t, component["vars"], project)
 }
 
 func TestExecuteDescribeComponentReturnsUnevaluatedFunctions(t *testing.T) {
@@ -61,7 +63,8 @@ func TestExecuteDescribeComponentReturnsUnevaluatedFunctions(t *testing.T) {
 	vars, ok := component["vars"].(map[string]any)
 	require.True(t, ok)
 	sourcetest.RequireExpectedVars(t, vars)
-	sourcetest.RequireNoTransport(t, component, project)
+	sourcetest.RequireNoTransport(t, component)
+	sourcetest.RequireNoProjectPath(t, component["vars"], project)
 }
 
 func TestPublicResultConvertsSourcesAndKeepsErrors(t *testing.T) {
@@ -103,7 +106,8 @@ func TestProcessComponentInStackSkipsOnlyTheNamedFunctions(t *testing.T) {
 	assert.Equal(t, "us-east-2", vars["region"], "!env is evaluated")
 	assert.Equal(t, "app-name", vars["name"], "!template is evaluated")
 	assert.Equal(t, "!env QUOTED", vars["quoted"], "an authored string stays a string")
-	sourcetest.RequireNoTransport(t, component, project)
+	sourcetest.RequireNoTransport(t, component)
+	sourcetest.RequireNoProjectPath(t, component["vars"], project)
 }
 
 func TestWithSkipYamlFunctionsAccumulates(t *testing.T) {

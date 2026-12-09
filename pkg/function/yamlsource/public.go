@@ -1,9 +1,10 @@
 package yamlsource
 
 import (
-	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // Public returns value without the internal source transport, for results that leave
@@ -380,9 +381,10 @@ type mapEntry struct {
 
 // mapValue converts keys and values. A converted key never replaces another entry: an
 // authored key that already reads "!tag argument" keeps its value, and among converted keys
-// that collide the one whose original spelling (formatted with fmt.Sprint) sorts first wins.
-// The choice is deterministic whenever those formatted spellings differ, which they always
-// do for string keys; keys that format identically keep map iteration order.
+// that collide the one whose original spelling (see keyOrder) sorts first wins. The choice is
+// deterministic whenever those spellings differ, which they always do for string keys; keys
+// that spell identically keep map iteration order. Only converted keys are spelled, without
+// calling their methods, so converting a map never runs code reachable from an unchanged key.
 func (c *converter) mapValue(rv reflect.Value) (reflect.Value, bool) {
 	if rv.IsNil() {
 		return rv, false
@@ -403,7 +405,11 @@ func (c *converter) mapValue(rv reflect.Value) (reflect.Value, bool) {
 		key, keyChanged := c.key(iter.Key())
 		value, valueChanged := c.value(iter.Value())
 		changed = changed || keyChanged || valueChanged
-		entries = append(entries, mapEntry{key: key, value: value, keyChanged: keyChanged, order: fmt.Sprint(iter.Key().Interface())})
+		entry := mapEntry{key: key, value: value, keyChanged: keyChanged}
+		if keyChanged {
+			entry.order = keyOrder(iter.Key())
+		}
+		entries = append(entries, entry)
 	}
 	if changed {
 		writeEntries(copied, entries)
@@ -488,4 +494,60 @@ func (c *converter) convertFields(src, dst reflect.Value) bool {
 		}
 	}
 	return changed
+}
+
+// keyOrder spells a map key for ordering through reflection only, so no String, Error or
+// other method of the key runs. Pointers, channels and functions spell as their address.
+func keyOrder(rv reflect.Value) string {
+	switch rv.Kind() {
+	case reflect.Interface:
+		if rv.IsNil() {
+			return "nil"
+		}
+		return keyOrder(rv.Elem())
+	case reflect.Struct, reflect.Array:
+		parts := make([]string, 0, compositeLen(rv))
+		for i := range compositeLen(rv) {
+			parts = append(parts, keyOrder(compositeElem(rv, i)))
+		}
+		return "{" + strings.Join(parts, " ") + "}"
+	case reflect.Pointer, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return "0x" + strconv.FormatUint(uint64(rv.Pointer()), 16)
+	default:
+		return scalarOrder(rv)
+	}
+}
+
+// scalarOrder spells a string, boolean or number key.
+func scalarOrder(rv reflect.Value) string {
+	switch rv.Kind() {
+	case reflect.String:
+		return rv.String()
+	case reflect.Bool:
+		return strconv.FormatBool(rv.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(rv.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(rv.Uint(), 10)
+	case reflect.Float32, reflect.Float64:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, 64)
+	case reflect.Complex64, reflect.Complex128:
+		return strconv.FormatComplex(rv.Complex(), 'g', -1, 128)
+	default:
+		return rv.Type().String()
+	}
+}
+
+func compositeLen(rv reflect.Value) int {
+	if rv.Kind() == reflect.Struct {
+		return rv.NumField()
+	}
+	return rv.Len()
+}
+
+func compositeElem(rv reflect.Value, i int) reflect.Value {
+	if rv.Kind() == reflect.Struct {
+		return rv.Field(i)
+	}
+	return rv.Index(i)
 }

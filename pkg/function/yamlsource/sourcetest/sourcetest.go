@@ -75,8 +75,10 @@ func WriteProject(t *testing.T) Project {
 	variables := "variable \"vpc_id\" {}\nvariable \"region\" {}\nvariable \"name\" {}\nvariable \"root\" {}\nvariable \"quoted\" {}\nvariable \"stage\" {}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(app, "main.tf"), []byte(variables), filePermissions))
 	require.NoError(t, os.WriteFile(project.StackFile, []byte(StackManifest), filePermissions))
-	atmosYAML := "base_path: \"" + filepath.ToSlash(dir) + `"
-components:
+	// Encode the path as a YAML string, so any character in the temporary directory survives.
+	basePath, err := yaml.Marshal(map[string]string{"base_path": filepath.ToSlash(dir)})
+	require.NoError(t, err)
+	atmosYAML := string(basePath) + `components:
   terraform:
     base_path: components/terraform
 stacks:
@@ -90,26 +92,44 @@ logs:
 	return project
 }
 
-// RequireNoTransport fails when value, serialized to YAML, still contains the source
-// transport or the absolute path of the project, which the transport would leak.
-func RequireNoTransport(t *testing.T, value any, project Project) {
+// RequireNoTransport fails when value, serialized to YAML, still contains the internal source
+// transport or its encoded metadata. It does not look for the project path, which whole
+// documents such as describe output legitimately contain (atmos_cli_config.base_path); check the
+// parts that must not contain it with RequireNoProjectPath.
+func RequireNoTransport(t *testing.T, value any) {
 	defer perf.Track(nil, "sourcetest.RequireNoTransport")()
 
 	t.Helper()
-	out, err := yaml.Marshal(value)
-	require.NoError(t, err)
-	RequireNoTransportText(t, string(out), project)
+	RequireNoTransportText(t, serialize(t, value))
 }
 
 // RequireNoTransportText is RequireNoTransport for text that is already serialized.
-func RequireNoTransportText(t *testing.T, text string, project Project) {
+func RequireNoTransportText(t *testing.T, text string) {
 	defer perf.Track(nil, "sourcetest.RequireNoTransportText")()
 
 	t.Helper()
 	require.NotContains(t, text, "atmos-yaml-source", "public results must not contain the internal source transport")
-	if project.Dir != "" {
-		require.NotContains(t, text, "eyJ0YWciOi", "public results must not contain encoded source metadata")
-	}
+	require.NotContains(t, text, "eyJ0YWciOi", "public results must not contain encoded source metadata")
+}
+
+// RequireNoProjectPath fails when value, serialized to YAML, contains the absolute path of the
+// project, which a leaked source transport would carry. Use it on values that never hold paths,
+// such as the vars of the test component.
+func RequireNoProjectPath(t *testing.T, value any, project Project) {
+	defer perf.Track(nil, "sourcetest.RequireNoProjectPath")()
+
+	t.Helper()
+	require.NotEmpty(t, project.Dir, "the project must have a directory")
+	text := serialize(t, value)
+	require.NotContains(t, text, project.Dir, "the value must not contain the project path")
+	require.NotContains(t, text, filepath.ToSlash(project.Dir), "the value must not contain the project path")
+}
+
+func serialize(t *testing.T, value any) string {
+	t.Helper()
+	out, err := yaml.Marshal(value)
+	require.NoError(t, err)
+	return string(out)
 }
 
 // RequireExpectedVars checks the vars that hold unevaluated functions.
