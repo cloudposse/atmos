@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -114,7 +115,7 @@ func (l manifestLoader) loadPath(path string) ([]*unstructured.Unstructured, err
 	}
 
 	if !info.IsDir() {
-		return loadManifestFile(resolved)
+		return l.loadManifestFile(resolved)
 	}
 
 	if l.provider == ProviderKustomize && hasKustomizationFile(resolved) {
@@ -128,7 +129,7 @@ func (l manifestLoader) loadPath(path string) ([]*unstructured.Unstructured, err
 
 	objects := make([]*unstructured.Unstructured, 0)
 	for _, file := range files {
-		loaded, err := loadManifestFile(file)
+		loaded, err := l.loadManifestFile(file)
 		if err != nil {
 			return nil, err
 		}
@@ -153,12 +154,34 @@ func renderKustomize(path string) ([]*unstructured.Unstructured, error) {
 	return decodeObjects(data)
 }
 
-func loadManifestFile(path string) ([]*unstructured.Unstructured, error) {
+func (l manifestLoader) loadManifestFile(path string) ([]*unstructured.Unstructured, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read Kubernetes manifest %q: %w", path, err)
 	}
+	if l.isProvisioningRecord(path, data) {
+		return nil, nil
+	}
 	return decodeObjects(data)
+}
+
+// Only the component root contains provisioner-owned records. A component may
+// also ship Kubernetes manifests with these names, including under .atmos.
+func (l manifestLoader) isProvisioningRecord(path string, data []byte) bool {
+	if filepath.Dir(path) != filepath.Join(l.componentPath, workdir.AtmosDir) {
+		return false
+	}
+	switch filepath.Base(path) {
+	case source.ProvenanceFile, workdir.MetadataFile:
+		var header struct {
+			Component  string `json:"component"`
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+		}
+		return json.Unmarshal(data, &header) == nil && header.Component != "" && header.APIVersion == "" && header.Kind == ""
+	default:
+		return false
+	}
 }
 
 func decodeObjects(data []byte) ([]*unstructured.Unstructured, error) { return DecodeManifest(data) }
@@ -216,10 +239,6 @@ func manifestFilesInDir(root string) ([]string, error) {
 			if entry.Name() == ".git" {
 				return filepath.SkipDir
 			}
-			return nil
-		}
-		// Provisioning records provenance in shared component directories and metadata in workdirs.
-		if (entry.Name() == source.ProvenanceFile || entry.Name() == workdir.MetadataFile) && filepath.Base(filepath.Dir(path)) == workdir.AtmosDir {
 			return nil
 		}
 		if isManifestFile(path) {

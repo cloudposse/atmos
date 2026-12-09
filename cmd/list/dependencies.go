@@ -149,7 +149,7 @@ func executeListDependenciesCmd(cmd *cobra.Command, args []string, opts *Depende
 		return nil
 	}
 
-	if describeCtx.atmosConfig.List.Dependencies.IncludeKind && !dependenciesParser.IsFlagExplicitlySet(cmd, flagIncludeKind) {
+	if settings := describeCtx.atmosConfig.List.Dependencies; settings != nil && settings.IncludeKind && !dependenciesParser.IsFlagExplicitlySet(cmd, flagIncludeKind) {
 		opts.IncludeKind = true
 	}
 	leftDelim, rightDelim := describeCtx.delims()

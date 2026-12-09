@@ -22,6 +22,7 @@ const (
 	specField       = "spec"
 	reasonApplied   = "Applied"
 	reasonDestroyed = "Destroyed"
+	reasonSkipped   = "Skipped"
 	Component       = "AtmosComponent"
 	Repository      = "AtmosRepository"
 	Stack           = "AtmosStack"
@@ -81,8 +82,9 @@ type deployAttempt struct {
 }
 
 type status struct {
-	PendingDeploy     *deployAttempt  `json:"pendingDeploy,omitempty"`
-	RetainedTeardowns []deployAttempt `json:"retainedTeardowns,omitempty"`
+	CancelledDeployUID types.UID       `json:"cancelledDeployUID,omitempty"`
+	PendingDeploy      *deployAttempt  `json:"pendingDeploy,omitempty"`
+	RetainedTeardowns  []deployAttempt `json:"retainedTeardowns,omitempty"`
 
 	Conditions               []metav1.Condition `json:"conditions"`
 	ObservedRevision         string             `json:"observedRevision"`
@@ -158,6 +160,8 @@ func (s *status) report(ctx context.Context, c client.Client, o *unstructured.Un
 
 func readyMessage(s *status, reason string) string {
 	switch reason {
+	case reasonSkipped:
+		return "Atmos skipped this component."
 	case "PlanMismatch":
 		return fmt.Sprintf("No matching approval for %s. Review a fresh plan for this revision.", s.Plan)
 	case "RunnerFailed":

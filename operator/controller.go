@@ -30,14 +30,17 @@ import (
 var commitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
 const (
-	deployIdentityGate  = "atmos.tools/teardown-identity"
-	pollJitterFraction  = 0.2
-	generationBits      = 64
-	pollInterval        = 10 * time.Second
-	maxPollFailures     = 5
-	runNameDigestLength = 32
-	decimalBase         = 10
-	runnerDeadline      = 30 * time.Minute
+	destroyRetryDelay      = 30 * time.Second
+	cancelledPodAnnotation = "atmos.tools/deploy-cancelled"
+	cancelledPodValue      = "true"
+	deployIdentityGate     = "atmos.tools/teardown-identity"
+	pollJitterFraction     = 0.2
+	generationBits         = 64
+	pollInterval           = 10 * time.Second
+	maxPollFailures        = 5
+	runNameDigestLength    = 32
+	decimalBase            = 10
+	runnerDeadline         = 30 * time.Minute
 )
 
 type reconciler struct {
@@ -307,7 +310,7 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 	deleting := o.GetDeletionTimestamp() != nil
 	// A completed destroy retires one checkout. The next checkout may even
 	// share its revision and repository but address another stack or component.
-	if (!deleting || s.RunReason != reasonDestroyed) && !r.driftDue(deleting) && r.sameRun(deleting) && r.sameSource(url) {
+	if r.reuseFinishedRun(url, deleting) {
 		return s.report(ctx, r.Client, o, s.RunReason, spec.Revision)
 	}
 	// Keep the failed Pod available for logs until a new run is due.
@@ -344,10 +347,13 @@ func (a *deployAttempt) sameTarget(spec *componentSpec, repo string) bool {
 }
 
 func (s *status) retainPendingDeploy() {
-	if s.PendingDeploy != nil {
-		s.rememberUncertain(s.PendingDeploy)
-		s.PendingDeploy = nil
+	if s.PendingDeploy == nil {
+		return
 	}
+	if s.CancelledDeployUID == "" || s.PendingDeploy.PodUID != s.CancelledDeployUID {
+		s.rememberUncertain(s.PendingDeploy)
+	}
+	s.PendingDeploy = nil
 }
 
 // Preserve the known-good checkout as well: another successful run could
@@ -453,6 +459,21 @@ func (r *componentReconciliation) driftDue(deleting bool) bool {
 	spec, s := &r.spec, &r.status
 	drift := interval(spec.DriftInterval, 0)
 	return !deleting && !spec.PlanOnly && drift > 0 && s.FinishedAt != nil && time.Since(s.FinishedAt.Time) >= drift
+}
+
+func (r *componentReconciliation) reuseFinishedRun(url string, deleting bool) bool {
+	s := &r.status
+	if deleting && (s.RunReason == reasonDestroyed || s.destroyRetryDue()) {
+		return false
+	}
+	return !r.driftDue(deleting) && r.sameRun(deleting) && r.sameSource(url)
+}
+
+// Keep the failed Pod accessible for diagnosis during the retry delay. The
+// persisted finish time lets a restarted controller observe the same deadline.
+func (s *status) destroyRetryDue() bool {
+	return s.FinishedDestroy && s.RunReason == "RunnerFailed" &&
+		(s.FinishedAt == nil || time.Since(s.FinishedAt.Time) >= destroyRetryDelay)
 }
 
 func (r *componentReconciliation) sameRun(deleting bool) bool {

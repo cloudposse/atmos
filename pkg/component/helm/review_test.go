@@ -118,8 +118,8 @@ func TestReviewedHelmRejectsPreRenderCRDCreation(t *testing.T) {
 	}
 	require.Empty(t, kube.BuiltDocs)
 
-	spec.LifecycleFlags = map[string]any{"crds": "skip"}
-	_, _ = previewTestRelease(t, spec)
+	_, _, err := diffManifests(t.Context(), nil, nil, map[string]any{ReviewDigestFileFlag: filepath.Join(t.TempDir(), "digest"), "crds": "skip"}, spec)
+	require.NoError(t, err)
 }
 
 func TestReviewedHelmRejectsConcurrentBaselineChange(t *testing.T) {
@@ -137,4 +137,58 @@ func TestReviewedHelmRejectsConcurrentBaselineChange(t *testing.T) {
 	_, err = review.Run(bytes.NewBufferString("same desired resources"))
 	require.ErrorContains(t, err, "baseline changed")
 	require.False(t, review.permitsRecovery())
+}
+
+func TestReviewedHelmInstallProcessesConditionalCRDs(t *testing.T) {
+	actx, kube := recordingActionContext(t)
+	stubActionContext(t, actx)
+	spec := reviewTestChart(t)
+	parentChart := "apiVersion: v2\nname: parent\nversion: 0.1.0\ndependencies:\n- name: optional\n  version: 0.1.0\n  condition: optional.enabled\n"
+	require.NoError(t, os.WriteFile(filepath.Join(spec.Chart, "Chart.yaml"), []byte(parentChart), reviewFileMode))
+	child := filepath.Join(spec.Chart, "charts", "optional")
+	require.NoError(t, os.MkdirAll(filepath.Join(child, "crds"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "Chart.yaml"), []byte("apiVersion: v2\nname: optional\nversion: 0.1.0\n"), reviewFileMode))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "crds", "widget.yaml"), []byte(planTestCRD), reviewFileMode))
+
+	spec.Values["optional"] = map[string]any{"enabled": true}
+	for _, dry := range []bool{true, false} {
+		spec.review = newReleaseReview(spec, "")
+		_, err := applyRelease(t.Context(), spec, dry)
+		require.ErrorIs(t, err, errUtils.ErrHelmDiffFailed)
+		require.Empty(t, kube.BuiltDocs)
+	}
+	spec.Values["optional"] = map[string]any{"enabled": false}
+	digest, _ := previewTestRelease(t, spec)
+	spec.review = newReleaseReview(spec, digest)
+	_, err := applyRelease(t.Context(), spec, false)
+	require.NoError(t, err)
+	for _, doc := range kube.BuiltDocs {
+		require.NotContains(t, doc, "CustomResourceDefinition")
+	}
+}
+
+func TestReviewedHelmLifecycleOverridesAndFileErrors(t *testing.T) {
+	actx := memoryActionContext(t)
+	stubActionContext(t, actx)
+	spec := reviewTestChart(t)
+	_, _, err := diffManifests(t.Context(), nil, nil, map[string]any{"timeout": "10m"}, spec)
+	require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+	flags := map[string]any{"timeout": "10m", ReviewDigestFileFlag: filepath.Join(t.TempDir(), "missing", "digest")}
+	_, _, err = diffManifests(t.Context(), nil, nil, flags, spec)
+	require.ErrorIs(t, err, errUtils.ErrHelmDiffFailed)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	path := filepath.Join(t.TempDir(), "digest")
+	flags[ReviewDigestFileFlag] = path
+	_, _, err = diffManifests(t.Context(), nil, nil, flags, spec)
+	require.NoError(t, err)
+	digest, err := os.ReadFile(path)
+	require.NoError(t, err)
+	spec.LifecycleFlags = nil
+	spec.review = newReleaseReview(spec, string(digest))
+	_, err = applyRelease(t.Context(), spec, false)
+	require.ErrorContains(t, err, "differs from the reviewed digest")
+	spec.LifecycleFlags = map[string]any{"timeout": "10m"}
+	spec.review = newReleaseReview(spec, string(digest))
+	_, err = applyRelease(t.Context(), spec, false)
+	require.NoError(t, err)
 }

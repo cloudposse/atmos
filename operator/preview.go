@@ -65,6 +65,10 @@ func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []str
 	if err := c.writeSummary(ctx, &s, args); err != nil {
 		return err
 	}
+	if s.RunReason == reasonSkipped {
+		_, err = fmt.Fprintf(out, "Skipped disabled component %s in stack %s.\n", args[3], args[2])
+		return err
+	}
 	if s.RunReason != "PendingApproval" || !planID.MatchString(s.Plan) {
 		return fmt.Errorf("%w: %s ended with %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), s.RunReason)
 	}
@@ -116,7 +120,11 @@ func (c Cluster) writeSummary(ctx context.Context, s *status, args []string) err
 		return err
 	}
 	clean := regexp.MustCompile("\x1b\\[[0-9;]*[mK]").ReplaceAllString(string(logs), "")
-	_, err = fmt.Fprintf(f, "### Atmos branch plan\n\n    Revision: %s\n    Stack: %s\n    Component: %s\n    Plan: %s\n\n    %s\n", args[1], args[2], args[3], s.Plan, strings.ReplaceAll(clean, "\n", "\n    "))
+	plan := s.Plan
+	if s.RunReason == reasonSkipped {
+		plan = "Skipped (component disabled)"
+	}
+	_, err = fmt.Fprintf(f, "### Atmos branch plan\n\n    Revision: %s\n    Stack: %s\n    Component: %s\n    Plan: %s\n\n    %s\n", args[1], args[2], args[3], plan, strings.ReplaceAll(clean, "\n", "\n    "))
 	closeErr := f.Close()
 	if err != nil {
 		return err

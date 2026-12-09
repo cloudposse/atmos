@@ -80,9 +80,10 @@ func TestExecuteSingle_HappyPath(t *testing.T) {
 		return nil
 	}
 
+	result := filepath.Join(t.TempDir(), "outcome")
 	err := Execute(&component.ExecutionContext{
 		SubCommand: "delete",
-		Flags:      map[string]any{},
+		Flags:      map[string]any{OperationResultFileFlag: result},
 		ConfigAndStacksInfo: schema.ConfigAndStacksInfo{
 			ComponentFromArg: "apps/app",
 			Stack:            "dev",
@@ -90,6 +91,9 @@ func TestExecuteSingle_HappyPath(t *testing.T) {
 	}, OperationDelete)
 	require.NoError(t, err)
 	assert.Equal(t, "app", deleted)
+	outcome, err := os.ReadFile(result)
+	require.NoError(t, err)
+	require.Equal(t, OperationCompleted, string(outcome))
 }
 
 // TestExecuteSingle_AutoGenerateFilesErrorPropagates covers the newly added

@@ -2824,7 +2824,7 @@ type DependenciesListConfig struct {
 // This is a top-level configuration that separates settings for different list commands.
 type TopLevelListConfig struct {
 	// Dependencies configures the "atmos list dependencies" command output.
-	Dependencies DependenciesListConfig `yaml:"dependencies,omitempty" json:"dependencies,omitempty" mapstructure:"dependencies"`
+	Dependencies *DependenciesListConfig `yaml:"dependencies,omitempty" json:"dependencies,omitempty" mapstructure:"dependencies"`
 
 	// Components configures the "atmos list components" command output.
 	// Shows unique component definitions (deduplicated across stacks).

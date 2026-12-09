@@ -35,6 +35,8 @@ const (
 	helmValuesName = "values"
 )
 
+var singleReleaseFlags = []string{nativehelm.ReviewDigestFileFlag, nativehelm.RequireReviewDigestFlag, nativehelm.OperationResultFileFlag}
+
 var helmValueOverrideFlags = []string{
 	helmValuesName,
 	"set",
@@ -157,6 +159,9 @@ func newOperationCommand(name, short string) *cobra.Command {
 	specs, _, usage := argsBuilder.Build()
 	parser.SetPositionalArgs(specs, validateOperationArgs, usage)
 	parser.RegisterFlags(cmd)
+	if flag := cmd.Flags().Lookup(nativehelm.OperationResultFileFlag); flag != nil {
+		flag.Hidden = true
+	}
 	cmd.ValidArgsFunction = componentArgCompletion
 	if name == helmValuesName {
 		cmd.Example = "  atmos helm values monitoring -s plat-ue2-dev --set image.tag=2026.09.09"
@@ -215,7 +220,8 @@ func operationFlagOptions(name string) []flags.Option {
 			flags.WithStringArrayFlag("set-literal", "", nil, "Set literal STRING values on the command line (can specify multiple)."),
 		)
 	}
-	if name != "delete" && name != helmValuesName {
+	deleting := name == string(nativehelm.OperationDelete)
+	if !deleting && name != helmValuesName {
 		options = append(
 			options,
 			flags.WithBoolFlag("dependency-update", "", false, "Update missing chart dependencies before rendering or applying."),
@@ -224,11 +230,21 @@ func operationFlagOptions(name string) []flags.Option {
 		)
 	}
 
-	if name == "apply" || name == "deploy" {
+	directApply := name == "apply" || name == "deploy"
+	preview := name == "diff" || name == "plan"
+	if directApply || preview || deleting {
+		options = append(options, flags.WithStringFlag(nativehelm.OperationResultFileFlag, "", "", "Write the single-component execution outcome to this file."))
+	}
+	if directApply {
 		options = append(
 			options,
 			flags.WithStringFlag(nativehelm.RequireReviewDigestFlag, "", "", "Require this server-side review digest before modifying the Helm release."),
 			flags.WithStringFlag("target", "", "", "Provision target to deliver to (e.g. a git deployment repository). Defaults to provision.default, otherwise the cluster."),
+		)
+	}
+	if directApply || preview {
+		options = append(
+			options,
 			flags.WithStringFlag("on-failure", "", "", "Failure action for the selected operation: uninstall or keep for install; rollback or keep for upgrade."),
 			flags.WithBoolFlag("cleanup-on-failure", "", false, "Remove resources newly created during a failed upgrade."),
 			flags.WithStringFlag(flagWait, "", "", "Wait strategy: watcher, hookOnly, or legacy. A bare --wait selects watcher; deprecated true/false map to watcher/hookOnly."),
@@ -243,7 +259,7 @@ func operationFlagOptions(name string) []flags.Option {
 			flags.WithBoolFlag("force-conflicts", "", false, "Resolve server-side apply field-ownership conflicts by overwriting the contested fields and becoming their sole manager (opt-in)."),
 		)
 	}
-	if name == "delete" {
+	if deleting {
 		options = append(
 			options,
 			flags.WithStringFlag(flagWait, "", "", "Wait strategy: watcher, hookOnly, or legacy. A bare --wait selects watcher; deprecated true/false map to watcher/hookOnly."),
@@ -253,7 +269,7 @@ func operationFlagOptions(name string) []flags.Option {
 		)
 	}
 
-	if name == "diff" || name == "plan" {
+	if preview {
 		options = append(
 			options,
 			flags.WithStringFlag(nativehelm.ReviewDigestFileFlag, "", "", "Preview the real install or upgrade and write its SHA-256 review digest to a file."),
@@ -330,8 +346,10 @@ func componentArgCompletion(cmd *cobra.Command, args []string, _ string) ([]stri
 }
 
 func validateSelectionFlags(cmd *cobra.Command, args []string) error {
-	if cmd.Flags().Changed(nativehelm.ReviewDigestFileFlag) || cmd.Flags().Changed(nativehelm.RequireReviewDigestFlag) {
-		return fmt.Errorf("%w: Helm review flags require a single component", errUtils.ErrInvalidConfig)
+	for _, flag := range singleReleaseFlags {
+		if cmd.Flags().Changed(flag) {
+			return fmt.Errorf("%w: --%s requires a single Helm component", errUtils.ErrInvalidConfig, flag)
+		}
 	}
 	if len(args) != 0 {
 		return errUtils.ErrHelmComponentArgWithSelection
@@ -375,7 +393,7 @@ func getOperationFlags(cmd *cobra.Command) map[string]any {
 			result[name] = flag.Value.String()
 		}
 	}
-	for _, key := range []string{nativehelm.ReviewDigestFileFlag, nativehelm.RequireReviewDigestFlag} {
+	for _, key := range singleReleaseFlags {
 		if flag := cmd.Flag(key); flag != nil && flag.Changed {
 			result[key] = flag.Value.String()
 		}

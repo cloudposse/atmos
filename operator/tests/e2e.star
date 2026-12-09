@@ -92,6 +92,46 @@ def seed_ready(reason, revision):
     return (status.get("observedGeneration") == obj["metadata"]["generation"] and status.get("observedSyncRevision") == "" and
             status.get("observedRevision") == revision and any([c["type"] == "Ready" and c["reason"] == reason for c in status["conditions"]]))
 
+def disabled_helm_teardown(repo, s):
+    git(s, ["checkout", "-qb", "helm-teardown"])
+    name = "helm-teardown"
+    chart = repo + "/components/helm/" + name
+    fs.mkdir(chart + "/templates", parents=True)
+    fs.write_file(chart + "/Chart.yaml", "apiVersion: v2\nname: helm-teardown\nversion: 0.1.0\n")
+    fs.write_file(chart + "/templates/marker.yaml", "apiVersion: v1\nkind: Secret\nmetadata: {name: helm-teardown-marker}\n")
+    stack = repo + "/stacks/deploy/helm-teardown.yaml"
+    component = {"chart": ".", "namespace": "default", "create_namespace": False, "metadata": {"enabled": True}}
+    definition = {"vars": {"stage": name}, "components": {"helm": {name: component}}}
+    fs.write_file(stack, json.encode(definition))
+    config = yaml.decode(fs.read_file(repo + "/atmos.yaml"))
+    config["components"]["helm"] = {"base_path": "components/helm"}
+    fs.write_file(repo + "/atmos.yaml", json.encode(config), overwrite=True)
+    commit(s, "Deploy a Helm release")
+    applied = git(s, ["rev-parse", "HEAD"])
+
+    spec = {"repositoryRef": {"name": "demo"}, "component": name, "kind": "helm", "stack": name, "revision": applied,
+            "approvePlan": "auto", "destroyResourcesOnDeletion": True, "serviceAccountName": "demo-runner"}
+    obj = {"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent", "metadata": {"name": name}, "spec": spec}
+    fixture(s["work"], name, json.encode(obj))
+    until("the enabled Helm release to apply", lambda: resource("atmoscomponent", name).get("status", {}).get("runReason") == "Applied")
+    marker = ["get", "secret", "helm-teardown-marker", "--ignore-not-found", "-o", "name"]
+    check(kubectl(marker).stdout, "Helm did not create the release marker")
+
+    component["metadata"]["enabled"] = False
+    fs.write_file(stack, json.encode(definition), overwrite=True)
+    commit(s, "Disable the deployed Helm component")
+    spec["revision"] = git(s, ["rev-parse", "HEAD"])
+    fs.write_file(s["work"] + "/bootstrap/components/kubernetes/" + name + "/manifest.yaml", json.encode(obj), overwrite=True)
+    fixture(s["work"], name)
+    until("the disabled revision to report Skipped", lambda: resource("atmoscomponent", name)["status"].get("runReason") == "Skipped")
+    status = resource("atmoscomponent", name)["status"]
+    check(status["observedRevision"] == spec["revision"] and status["appliedSpec"]["revision"] == applied,
+          "The disabled revision replaced the deployed checkout")
+    check(kubectl(marker).stdout, "Disabling the component removed its deployed release")
+    operator(["delete", name])
+    check(not kubectl(marker).stdout, "Helm teardown left the deployed release behind")
+    git(s, ["checkout", "-q", "main"])
+
 def lifecycle(s):
     revision = git(s, ["rev-parse", "HEAD"])
     kubectl(["patch", "atmosrepository", "demo", "--type=merge", "-p", json.encode({"spec": {"ref": {"branch": "main"}, "interval": "5s"}})])
@@ -135,7 +175,8 @@ def main():
     old_tree = review_and_merge(s, git(s, ["rev-parse", "HEAD"]))
     sync_waves(root, repo, s)
     stored_plans(s, old_tree)
+    disabled_helm_teardown(repo, s)
     lifecycle(s)
-    print("Verified install, PR review, Argo sync waves, stored plans, IRSA, approval, destroy and uninstall.")
+    print("Verified install, PR review, Argo sync waves, stored plans, IRSA, approval, disabled Helm teardown, destroy and uninstall.")
 
 main()

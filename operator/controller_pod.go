@@ -68,7 +68,7 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 		return s.report(ctx, r.Client, o, "Running", sourceSHA(spec, o))
 	}
 	if s.FinishedRun == p.Name {
-		if spec.PlanOnly && !deleting && s.FinishedGeneration == o.GetGeneration() {
+		if spec.PlanOnly && !deleting && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[syncRevision] {
 			return nil
 		}
 		return client.IgnoreNotFound(r.Delete(ctx, p))
@@ -100,9 +100,7 @@ func (r *componentReconciliation) prepareDeploy(ctx context.Context, p *core.Pod
 		return r.cancelGatedPod(ctx, p)
 	}
 	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID {
-		base := p.DeepCopy()
-		p.Spec.SchedulingGates = slices.DeleteFunc(p.Spec.SchedulingGates, func(gate core.PodSchedulingGate) bool { return gate.Name == deployIdentityGate })
-		return r.Patch(ctx, p, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+		return r.releaseGatedPod(ctx, p)
 	}
 	checkout, _, err := podCheckout(p)
 	if err != nil {
@@ -118,26 +116,65 @@ func (r *componentReconciliation) prepareDeploy(ctx context.Context, p *core.Pod
 	return s.report(ctx, r.Client, o, "Running", checkout.Spec.Revision)
 }
 
+// Refresh the Component through the controller's direct API reader at the
+// release boundary. Status changes on other resources are not atomic with this patch.
+func (r *componentReconciliation) releaseGatedPod(ctx context.Context, p *core.Pod) error {
+	live := object(Component)
+	if err := r.Get(ctx, client.ObjectKeyFromObject(r.object), live); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(p, live) {
+		return nil
+	}
+	s, err := field[status](live, "status")
+	if err != nil {
+		return err
+	}
+	spec, err := field[componentSpec](live, specField)
+	if err != nil {
+		return err
+	}
+	r.object, r.status, r.spec = live, s, spec
+	if r.cancelBeforeDeploy(p) {
+		return r.cancelGatedPod(ctx, p)
+	}
+	if s.PendingDeploy == nil || s.PendingDeploy.PodUID != p.UID {
+		return nil
+	}
+	base := p.DeepCopy()
+	p.Spec.SchedulingGates = slices.DeleteFunc(p.Spec.SchedulingGates, func(gate core.PodSchedulingGate) bool { return gate.Name == deployIdentityGate })
+	return r.Patch(ctx, p, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+}
+
 func (r *componentReconciliation) cancelBeforeDeploy(p *core.Pod) bool {
 	o := r.object
-	return o.GetDeletionTimestamp() != nil || p.DeletionTimestamp != nil ||
+	return (r.status.CancelledDeployUID != "" && r.status.CancelledDeployUID == p.UID) || p.Annotations[cancelledPodAnnotation] == cancelledPodValue ||
+		o.GetDeletionTimestamp() != nil || p.DeletionTimestamp != nil ||
 		p.Annotations["atmos.tools/generation"] != strconv.FormatInt(o.GetGeneration(), decimalBase) ||
 		p.Annotations[syncRevision] != o.GetAnnotations()[syncRevision]
 }
 
 func (r *componentReconciliation) cancelGatedPod(ctx context.Context, p *core.Pod) error {
-	// The gate is still present. Delete this resource version so a concurrently
-	// released (or name-reused) Pod cannot be mistaken for an unstarted one.
-	err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion})
-	if err != nil {
-		return client.IgnoreNotFound(err)
+	// Fence this gated Pod at its observed resource version. An in-flight
+	// release patch now conflicts, and later readers must honor the marker.
+	if p.Annotations[cancelledPodAnnotation] != cancelledPodValue {
+		base := p.DeepCopy()
+		metav1.SetMetaDataAnnotation(&p.ObjectMeta, cancelledPodAnnotation, cancelledPodValue)
+		if err := r.Patch(ctx, p, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			return client.IgnoreNotFound(err)
+		}
 	}
 	s := &r.status
+	s.CancelledDeployUID = p.UID
 	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == p.UID {
 		s.PendingDeploy = nil
-		return s.report(ctx, r.Client, r.object, "Reconciling", sourceSHA(&r.spec, r.object))
 	}
-	return nil
+	// Commit proof that this UID was fenced before asking Kubernetes to
+	// remove it. A failed status write leaves the gated, marked Pod for retry.
+	if err := s.report(ctx, r.Client, r.object, "Reconciling", sourceSHA(&r.spec, r.object)); err != nil {
+		return err
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}))
 }
 
 func podResult(p *core.Pod) (runResult, string) {
@@ -150,7 +187,7 @@ func podResult(p *core.Pod) (runResult, string) {
 		}
 		if json.Unmarshal([]byte(term.Message), &result) == nil && term.ExitCode == 0 {
 			switch result.Reason {
-			case reasonApplied, reasonDestroyed, "PlanMismatch", "PendingApproval":
+			case reasonApplied, reasonDestroyed, reasonSkipped, "PlanMismatch", "PendingApproval":
 				return result, result.Reason
 			}
 		}

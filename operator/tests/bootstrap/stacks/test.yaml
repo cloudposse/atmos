@@ -12,6 +12,7 @@ components:
       paths: ["."]
     # The scenarios materialize these manifests in the disposable project.
     runner-rbac: {}
+    helm-teardown: {}
     irsa-check: {}
     preview-repository: {}
     gitea-planner: {}

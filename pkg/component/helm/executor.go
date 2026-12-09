@@ -41,6 +41,15 @@ const (
 	againstRelease   = "release"
 )
 
+// Single-component operation results used by the operator to distinguish a
+// successful Helm action from a disabled component.
+const (
+	OperationResultFileFlag = "operation-result-file"
+	OperationCompleted      = "completed"
+	OperationSkipped        = "skipped"
+	operationResultFileMode = 0o600
+)
+
 // Seams for testing.
 var (
 	initCliConfig                    = cfg.InitCliConfig
@@ -111,7 +120,7 @@ func executeSingle(
 	}
 	if !info.ComponentIsEnabled {
 		log.Info("Component is not enabled and skipped", "component", info.ComponentFromArg)
-		return nil
+		return writeOperationResult(ctx.Flags, OperationSkipped)
 	}
 
 	if err := (&ComponentProvider{}).ValidateComponent(info.ComponentSection); err != nil {
@@ -148,7 +157,21 @@ func executeSingle(
 	}
 	defer restoreEnvironment()
 
-	return runWithPreparedHooks(ctx, atmosConfig, info, operation, componentPath, hookSet)
+	if err := runWithPreparedHooks(ctx, atmosConfig, info, operation, componentPath, hookSet); err != nil {
+		return err
+	}
+	return writeOperationResult(ctx.Flags, OperationCompleted)
+}
+
+func writeOperationResult(flags map[string]any, outcome string) error {
+	path, ok := flags[OperationResultFileFlag].(string)
+	if !ok {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(outcome), operationResultFileMode); err != nil {
+		return fmt.Errorf("%w: write operation result: %w", errUtils.ErrHelmReleaseOperation, err)
+	}
+	return nil
 }
 
 // setupExecutionEnvironment composes component, toolchain, auth, and endpoint-guard

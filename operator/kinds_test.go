@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
 	// Register the same native handlers imported by the Atmos executable.
 	_ "github.com/cloudposse/atmos/cmd/aws/cloudformation"
 	_ "github.com/cloudposse/atmos/cmd/helm"
@@ -27,6 +29,9 @@ import (
 type nativeTestCommands struct {
 	kind, manifest, diff, provision string
 	mutations                       [][]string
+	disabled                        map[string]bool
+	describeDisabled                bool
+	listCalls                       int
 }
 
 func (c *nativeTestCommands) run(_ context.Context, stdout io.Writer, _ []string, name string, args ...string) error {
@@ -34,11 +39,31 @@ func (c *nativeTestCommands) run(_ context.Context, stdout io.Writer, _ []string
 		return fmt.Errorf("%w: unexpected executable %s", errUtils.ErrInvalidConfig, name)
 	}
 	if args[0] == "describe" {
-		_, err := fmt.Fprintf(stdout, `{"dev":{"components":{%q:{"app":{"provision":%s}}}}}`, c.kind, c.provision)
+		_, err := fmt.Fprintf(stdout, `{"dev":{"components":{%q:{"app":{"metadata":{"enabled":%t},"provision":%s}}}}}`, c.kind, !c.describeDisabled, c.provision)
+		return err
+	}
+	if args[0] == "list" {
+		c.listCalls++
+		_, err := fmt.Fprintf(stdout, `[{"component":"app","kind":%q,"stack":"dev"}]`, c.kind)
 		return err
 	}
 	kindWords := strings.Split(c.kind, "/")
-	switch verb := args[len(kindWords)]; verb {
+	verb := args[len(kindWords)]
+	if c.kind == "helm" {
+		index := slices.Index(args, "--"+nativehelm.OperationResultFileFlag)
+		if index < 0 || index != len(args)-2 {
+			return fmt.Errorf("%w: missing Helm result path", errUtils.ErrInvalidConfig)
+		}
+		outcome := nativehelm.OperationCompleted
+		if c.disabled[verb] {
+			outcome = nativehelm.OperationSkipped
+		}
+		if err := os.WriteFile(args[index+1], []byte(outcome), privateFileMode); err != nil || c.disabled[verb] {
+			return err
+		}
+		args = args[:index]
+	}
+	switch verb {
 	case "plan", "diff":
 		if c.kind == "helm" {
 			if err := os.WriteFile(args[len(args)-1], []byte(sha256Hex([]byte(c.manifest))), privateFileMode); err != nil {
@@ -164,6 +189,55 @@ func TestNativeAutoOnlyKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeDisabledHelm(t *testing.T) {
+	r, cmd := newNativeTestRunner(t, "helm")
+	r.spec.ApprovePlan = "auto"
+	require.NoError(t, r.runNative(t.Context(), false))
+	require.Equal(t, reasonApplied, nativeTestResult(t, r).Reason)
+	require.Equal(t, [][]string{{"helm", "deploy", "--stack=dev", "app"}}, cmd.mutations)
+	cmd.mutations = nil
+	cmd.disabled = map[string]bool{"plan": true, "deploy": true, "destroy": true}
+
+	require.NoError(t, r.runNative(t.Context(), false))
+	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	r.spec.PlanOnly = true
+	require.NoError(t, r.runNative(t.Context(), false))
+	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	r.spec.PlanOnly = false
+	require.ErrorIs(t, r.runNative(t.Context(), true), errUtils.ErrNodeSkipped)
+	require.Empty(t, cmd.mutations)
+
+	// The executor can resolve a different enabled state between plan and apply.
+	cmd.disabled["plan"] = false
+	r.spec.ApprovePlan = ""
+	require.NoError(t, r.runNative(t.Context(), false))
+	r.spec.ApprovePlan = nativeTestResult(t, r).Plan
+	require.NoError(t, r.runNative(t.Context(), false))
+	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.Empty(t, cmd.mutations)
+}
+
+func TestNativeHelmRequiresOperationResult(t *testing.T) {
+	r, _ := newNativeTestRunner(t, "helm")
+	err := r.helmOperation(func(string) error { return nil })
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, errUtils.ErrHelmReleaseOperation)
+	require.ErrorIs(t, r.helmOperation(func(path string) error {
+		return os.WriteFile(path, []byte("unknown"), privateFileMode)
+	}), errUtils.ErrHelmReleaseOperation)
+}
+
+func TestDisabledHelmSkipsBeforeGraphResolution(t *testing.T) {
+	r, cmd := newNativeTestRunner(t, "helm")
+	r.spec.ApprovePlan = "auto"
+	cmd.describeDisabled = true
+	require.NoError(t, r.reconcileKind(t.Context(), false))
+	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.ErrorIs(t, r.reconcileKind(t.Context(), true), errUtils.ErrNodeSkipped)
+	require.Zero(t, cmd.listCalls)
+	require.Empty(t, cmd.mutations)
 }
 
 func TestNativeRejectsExternalDeliveryTargets(t *testing.T) {

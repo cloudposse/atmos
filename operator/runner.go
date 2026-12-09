@@ -149,11 +149,6 @@ func Run(ctx context.Context, c client.Client, namespace string) error {
 }
 
 func (r *runner) reconcileKind(ctx context.Context, destroying bool) error {
-	if !destroying && !r.spec.PlanOnly {
-		if err := r.awaitDependencies(ctx); err != nil {
-			return err
-		}
-	}
 	if r.spec.Kind != "terraform" {
 		return r.runNative(ctx, destroying)
 	}
@@ -162,6 +157,9 @@ func (r *runner) reconcileKind(ctx context.Context, destroying bool) error {
 			return err
 		}
 		return r.record(runResult{Reason: "Destroyed"})
+	}
+	if err := r.awaitDependencies(ctx); err != nil {
+		return err
 	}
 	return r.planAndDeploy(ctx, filepath.Join(filepath.Dir(r.workdir), "review.tfplan"))
 }
@@ -186,7 +184,7 @@ func (r *runner) execPreview(ctx context.Context, stdout, stderr io.Writer, args
 func runPreviewCommand(cmd *exec.Cmd, diagnostics io.Writer) error {
 	logfile, err := os.CreateTemp("", "atmos-preview-log-*")
 	if err != nil {
-		return err
+		return errors.Join(errUtils.ErrOperatorPreviewFailed, err)
 	}
 	defer os.Remove(logfile.Name())
 	defer logfile.Close()
@@ -195,7 +193,10 @@ func runPreviewCommand(cmd *exec.Cmd, diagnostics io.Writer) error {
 	runErr := cmd.Run()
 	// The child opens its own append handle. Our reader is still at offset zero.
 	_, copyErr := io.Copy(diagnostics, logfile)
-	return errors.Join(runErr, copyErr)
+	if runErr != nil || copyErr != nil {
+		return errors.Join(errUtils.ErrOperatorPreviewFailed, runErr, copyErr)
+	}
+	return nil
 }
 
 func (r *runner) checkout(ctx context.Context) error {
@@ -226,6 +227,9 @@ func (r *runner) terraform(ctx context.Context, stdout io.Writer, action string,
 }
 
 func (r *runner) awaitDependencies(ctx context.Context) error {
+	if r.spec.PlanOnly {
+		return nil
+	}
 	var graph bytes.Buffer
 	if err := r.command(ctx, &graph, nil, "atmos", "list", "dependencies", r.spec.Component, "-s", r.spec.Stack, "--direction", "forward", "--format", "json", "--include-kind"); err != nil {
 		return err

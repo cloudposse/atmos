@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/startup"
@@ -60,4 +61,22 @@ func TestHelmfileReviewDiagnostics(t *testing.T) {
 	reviewed := preview("Secret changed (redacted)", "true")
 	require.Equal(t, reviewed, preview("Secret changed (redacted)", "false"))
 	require.NotEqual(t, reviewed, preview("Secret deleted (redacted)", "true"))
+}
+
+func TestPreviewCommandErrors(t *testing.T) {
+	missing := exec.CommandContext(t.Context(), filepath.Join(t.TempDir(), "missing"))
+	err := runPreviewCommand(missing, io.Discard)
+	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestHelmfileReviewDiagnostics$")
+	cmd.Env = append(os.Environ(), "ATMOS_TEST_PREVIEW_ACTION=test")
+	reader, writer := io.Pipe()
+	require.NoError(t, reader.Close())
+	defer writer.Close()
+	err = runPreviewCommand(cmd, writer)
+	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
 }

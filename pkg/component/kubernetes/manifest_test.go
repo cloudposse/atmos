@@ -107,13 +107,6 @@ func TestManifestFilesInDirFiltersAndSortsManifestFiles(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "ignored.yaml"), []byte("ignored"), 0o644))
-	require.NoError(t, os.Mkdir(filepath.Join(dir, ".atmos"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".atmos", "source.json"), []byte(`{"component":"flux"}`), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".atmos", "metadata.json"), []byte(`{"component":"flux"}`), 0o644))
-	inside := filepath.Join(dir, ".atmos", "valid.yaml")
-	source := filepath.Join(dir, "source.json")
-	require.NoError(t, os.WriteFile(inside, []byte("kind: ConfigMap"), 0o644))
-	require.NoError(t, os.WriteFile(source, []byte(`{"kind":"Service"}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.yml"), []byte("b"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("a"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "c.json"), []byte("{}"), 0o644))
@@ -123,16 +116,39 @@ func TestManifestFilesInDirFiltersAndSortsManifestFiles(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []string{
-		inside,
 		filepath.Join(dir, "a.yaml"),
 		filepath.Join(dir, "b.yml"),
 		filepath.Join(dir, "c.json"),
-		source,
 	}, files)
+}
 
-	files, err = manifestFilesInDir(filepath.Join(dir, ".atmos"))
+func TestManifestLoaderProvisioningRecords(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, ".atmos")
+	nested := filepath.Join(dir, "nested", ".atmos")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, os.MkdirAll(nested, 0o755))
+	for _, name := range []string{"source.json", "metadata.json"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(`{"component":"flux"}`), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(nested, name), []byte(`{"apiVersion":"v1","kind":"Service"}`), 0o644))
+	}
+	for _, path := range []string{filepath.Join(root, "service.yaml"), filepath.Join(dir, "source.json")} {
+		require.NoError(t, os.WriteFile(path, []byte(`{"apiVersion":"v1","kind":"Service"}`), 0o644))
+	}
+	loader := manifestLoader{componentPath: dir}
+	objects, err := loader.Load(map[string]any{})
 	require.NoError(t, err)
-	require.Equal(t, []string{inside}, files)
+	require.Len(t, objects, 4)
+	for _, obj := range objects {
+		require.Equal(t, "Service", obj.GetKind())
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "metadata.json"), []byte(`{"apiVersion":"v1","kind":"ConfigMap"}`), 0o644))
+	objects, err = loader.Load(map[string]any{"paths": []string{".atmos"}})
+	require.NoError(t, err)
+	require.Len(t, objects, 2)
+	require.Equal(t, "ConfigMap", objects[0].GetKind())
+	require.Equal(t, "Service", objects[1].GetKind())
 }
 
 func TestManifestLoaderErrors(t *testing.T) {
@@ -149,7 +165,7 @@ metadata:
 	_, err = (manifestLoader{componentPath: dir}).Load(map[string]any{"paths": []any{"does-not-exist.yaml"}})
 	require.ErrorContains(t, err, "failed to stat Kubernetes path")
 
-	_, err = loadManifestFile(filepath.Join(dir, "missing-kind.yaml"))
+	_, err = (manifestLoader{}).loadManifestFile(filepath.Join(dir, "missing-kind.yaml"))
 	require.ErrorContains(t, err, "manifest is missing apiVersion or kind")
 
 	_, err = decodeObjects([]byte("apiVersion: v1\nkind: ["))
@@ -183,7 +199,7 @@ func TestLoadManifestValueRejectsUnsupportedType(t *testing.T) {
 }
 
 func TestLoadManifestFileReturnsReadError(t *testing.T) {
-	_, err := loadManifestFile(filepath.Join(t.TempDir(), "does-not-exist.yaml"))
+	_, err := (manifestLoader{}).loadManifestFile(filepath.Join(t.TempDir(), "does-not-exist.yaml"))
 	require.ErrorContains(t, err, "failed to read Kubernetes manifest")
 }
 

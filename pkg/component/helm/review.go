@@ -41,6 +41,7 @@ func validReviewDigest(value string) bool {
 // it creates a namespace, writes release history, or executes a hook.
 type releaseReview struct {
 	releases                   *storage.Storage
+	installChart               *chartv2.Chart
 	spec                       *chartSpec
 	expected, digest, baseline string
 	previousVersion            int
@@ -92,8 +93,15 @@ func (r *releaseReview) setBaseline(history []helmrelease.Releaser) error {
 
 func (r *releaseReview) guardInstall(client *action.Install, loaded helmchart.Charter) error {
 	chart, ok := loaded.(*chartv2.Chart)
-	if !ok || (!client.SkipCRDs && len(chart.CRDObjects()) > 0) {
-		return fmt.Errorf("%w: reviewed install cannot create chart CRDs before Helm renders; manage CRDs separately and set release.install.crds to skip", errUtils.ErrHelmDiffFailed)
+	if !ok {
+		return fmt.Errorf("%w: unsupported Helm chart type %T", errUtils.ErrHelmDiffFailed, loaded)
+	}
+	if !client.SkipCRDs {
+		// Helm processes dependency conditions and tags before its pre-render
+		// CRD writes. Suppress those writes and inspect that same chart in Run
+		// once Helm has removed disabled dependencies.
+		client.SkipCRDs = true
+		r.installChart = chart
 	}
 	client.PostRenderer = r
 	return nil
@@ -101,6 +109,9 @@ func (r *releaseReview) guardInstall(client *action.Install, loaded helmchart.Ch
 
 func (r *releaseReview) Run(rendered *bytes.Buffer) (*bytes.Buffer, error) {
 	defer perf.Track(nil, "helm.releaseReview.Run")()
+	if r.installChart != nil && len(r.installChart.CRDObjects()) > 0 {
+		return nil, fmt.Errorf("%w: reviewed install cannot create chart CRDs before Helm renders; manage CRDs separately and set release.install.crds to skip", errUtils.ErrHelmDiffFailed)
+	}
 	if err := r.confirmBaseline(); err != nil {
 		return nil, err
 	}
@@ -136,6 +147,9 @@ func diffManifests(ctx context.Context, config *schema.AtmosConfiguration, info 
 ) (string, string, error) {
 	path, reviewed := flags[ReviewDigestFileFlag].(string)
 	if !reviewed {
+		if hasExplicitLifecycleFlags(flags) {
+			return "", "", fmt.Errorf("%w: Helm lifecycle overrides on a preview require --%s", errUtils.ErrInvalidConfig, ReviewDigestFileFlag)
+		}
 		baseline, renderSpec, err := prepareDiff(ctx, config, info, flags, spec)
 		if err != nil {
 			return "", "", err
@@ -146,6 +160,7 @@ func diffManifests(ctx context.Context, config *schema.AtmosConfiguration, info 
 	if against := flagString(flags, flagAgainst); path == "" || flagString(flags, flagFromManifest) != "" || (against != "" && against != againstRelease) {
 		return "", "", fmt.Errorf("%w: --%s requires an output file and the live release baseline", errUtils.ErrInvalidConfig, ReviewDigestFileFlag)
 	}
+	spec.LifecycleFlags = flags
 	spec.review = newReleaseReview(spec, "")
 	result, err := applyHelmRelease(ctx, spec, true)
 	if err != nil {
@@ -155,7 +170,7 @@ func diffManifests(ctx context.Context, config *schema.AtmosConfiguration, info 
 		return "", "", fmt.Errorf("%w: Helm did not render the release", errUtils.ErrHelmDiffFailed)
 	}
 	if err := os.WriteFile(path, []byte(spec.review.digest), reviewFileMode); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: write review digest %q: %w", errUtils.ErrHelmDiffFailed, path, err)
 	}
 	return spec.review.baseline, result.Manifest, nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,16 +71,28 @@ func (r *runner) runNative(ctx context.Context, destroying bool) error {
 	if err := validateNative(&r.spec); err != nil {
 		return err
 	}
-	ops := nativeLifecycles[r.spec.Kind]
+	err := r.runNativeLifecycle(ctx, destroying)
+	if !destroying && errors.Is(err, errUtils.ErrNodeSkipped) {
+		fmt.Fprintf(os.Stdout, "Skipped disabled %s component %s in stack %s.\n", r.spec.Kind, r.spec.Component, r.spec.Stack)
+		return r.record(runResult{Reason: reasonSkipped})
+	}
+	return err
+}
+
+func (r *runner) runNativeLifecycle(ctx context.Context, destroying bool) error {
 	if err := r.checkNativeTarget(ctx); err != nil {
 		return err
 	}
 	if destroying {
-		if err := r.eventCommand(ctx, os.Stdout, lifecycle.Destroy); err != nil {
+		if err := r.eventCommand(ctx, os.Stdout, nil, lifecycle.Destroy); err != nil {
 			return err
 		}
 		return r.record(runResult{Reason: "Destroyed"})
 	}
+	if err := r.awaitDependencies(ctx); err != nil {
+		return err
+	}
+	ops := nativeLifecycles[r.spec.Kind]
 	if ops.render == "" || (r.spec.Kind == cfg.HelmComponentType && r.spec.ApprovePlan == "auto" && !r.spec.PlanOnly) {
 		return r.applyNative(ctx, nativePreview{})
 	}
@@ -112,26 +125,60 @@ func (r *runner) applyNative(ctx context.Context, plan nativePreview) error {
 	if plan.helmDigest != "" {
 		guard = []string{"--" + nativehelm.RequireReviewDigestFlag, plan.helmDigest}
 	}
-	if err := r.eventCommand(ctx, os.Stdout, lifecycle.Deploy, guard...); err != nil {
+	if err := r.eventCommand(ctx, os.Stdout, nil, lifecycle.Deploy, guard...); err != nil {
 		return err
 	}
 	return r.record(runResult{Reason: reasonApplied, Plan: plan.id})
 }
 
-func (r *runner) eventCommand(ctx context.Context, out io.Writer, event lifecycle.Event, extra ...string) error {
+func (r *runner) eventCommand(ctx context.Context, stdout, stderr io.Writer, event lifecycle.Event, extra ...string) error {
 	args, err := r.eventArgs(event)
 	if err != nil {
 		return err
 	}
-	return r.command(ctx, out, nil, cfg.AtmosCommand, append(args, extra...)...)
+	args = append(args, extra...)
+	run := func(argv []string) error {
+		if event == lifecycle.PlanEvent {
+			return r.previewCommand(ctx, stdout, stderr, argv...)
+		}
+		return r.command(ctx, stdout, nil, cfg.AtmosCommand, argv...)
+	}
+	if r.spec.Kind == cfg.HelmComponentType {
+		return r.helmOperation(func(path string) error {
+			return run(append(args, "--"+nativehelm.OperationResultFileFlag, path))
+		})
+	}
+	return run(args)
 }
 
-func (r *runner) planCommand(ctx context.Context, stdout, stderr io.Writer, extra ...string) error {
-	args, err := r.eventArgs(lifecycle.PlanEvent)
+// Only the executing Helm command knows whether the fully resolved component
+// was enabled. Require its outcome before recording an apply or confirming teardown.
+func (r *runner) helmOperation(run func(string) error) error {
+	dir, err := os.MkdirTemp("", "atmos-helm-operation-")
 	if err != nil {
+		return fmt.Errorf("%w: create operation result directory: %w", errUtils.ErrHelmReleaseOperation, err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "result")
+	if err := run(path); err != nil {
 		return err
 	}
-	return r.previewCommand(ctx, stdout, stderr, append(args, extra...)...)
+	result, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%w: read operation result: %w", errUtils.ErrHelmReleaseOperation, err)
+	}
+	switch string(result) {
+	case nativehelm.OperationCompleted:
+		return nil
+	case nativehelm.OperationSkipped:
+		return r.helmDisabled()
+	default:
+		return fmt.Errorf("%w: unrecognized Helm operation result", errUtils.ErrHelmReleaseOperation)
+	}
+}
+
+func (r *runner) helmDisabled() error {
+	return fmt.Errorf("%w: Helm component %s in stack %s is disabled", errUtils.ErrNodeSkipped, r.spec.Component, r.spec.Stack)
 }
 
 func (r *runner) eventArgs(event lifecycle.Event) ([]string, error) {
@@ -178,12 +225,15 @@ func (r *runner) checkNativeTarget(ctx context.Context) error {
 	}
 	var buf bytes.Buffer
 	err := r.command(ctx, &buf, nil, cfg.AtmosCommand, "describe", "stacks", "-s", r.spec.Stack,
-		"--components", r.spec.Component, "--component-types", r.spec.Kind, "--sections", "component,provision", "--format", "json")
+		"--components", r.spec.Component, "--component-types", r.spec.Kind, "--sections", "component,metadata,provision", "--format", "json")
 	if err != nil {
 		return err
 	}
 	var stacks map[string]struct {
-		Components map[string]map[string]struct{ Provision map[string]any }
+		Components map[string]map[string]struct {
+			Metadata  map[string]any
+			Provision map[string]any
+		}
 	}
 	if err := json.Unmarshal(buf.Bytes(), &stacks); err != nil {
 		return err
@@ -192,7 +242,16 @@ func (r *runner) checkNativeTarget(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("%w: missing %s component %s in stack %s", errUtils.ErrInvalidConfig, r.spec.Kind, r.spec.Component, r.spec.Stack)
 	}
-	selected, err := target.SelectTargetWithDefault(entry.Provision, "", defaultName, directKind)
+	// The dependency graph excludes disabled components. Honor literal or
+	// resolved false here; Helm also reports the outcome of its own resolution.
+	if enabled, ok := entry.Metadata["enabled"].(bool); r.spec.Kind == cfg.HelmComponentType && ok && !enabled {
+		return r.helmDisabled()
+	}
+	return requireDirectTarget(entry.Provision, defaultName, directKind)
+}
+
+func requireDirectTarget(provision map[string]any, defaultName, directKind string) error {
+	selected, err := target.SelectTargetWithDefault(provision, "", defaultName, directKind)
 	if err != nil {
 		return err
 	}
@@ -229,7 +288,7 @@ func (r *runner) nativePlan(ctx context.Context, render string) (nativePreview, 
 	} else {
 		desired, err = r.nativeManifestDigest(ctx, render)
 		if err == nil {
-			err = r.planCommand(ctx, stdout, stderr)
+			err = r.eventCommand(ctx, stdout, stderr, lifecycle.PlanEvent)
 		}
 	}
 	if err != nil {
@@ -251,7 +310,7 @@ func (r *runner) helmPreview(ctx context.Context, stdout, stderr io.Writer) (str
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "digest")
-	if err := r.planCommand(ctx, stdout, stderr, "--"+nativehelm.ReviewDigestFileFlag, path); err != nil {
+	if err := r.eventCommand(ctx, stdout, stderr, lifecycle.PlanEvent, "--"+nativehelm.ReviewDigestFileFlag, path); err != nil {
 		return "", err
 	}
 	digest, err := os.ReadFile(path)

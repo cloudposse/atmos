@@ -1,0 +1,194 @@
+package operator
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+func reservedDeploy(t *testing.T) (*componentReconciliation, *core.Pod) {
+	t.Helper()
+	r := newTeardownRun(t, &componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true})
+	require.NoError(t, r.schedule(t.Context(), teardownRepository))
+	refreshTeardownRun(t, r)
+	require.NoError(t, r.observePod(t.Context(), teardownPod(t, r)))
+	refreshTeardownRun(t, r)
+	p := teardownPod(t, r)
+	require.Equal(t, p.UID, r.status.PendingDeploy.PodUID)
+	require.NotEmpty(t, p.Spec.SchedulingGates)
+	return r, p
+}
+
+func TestGatedCancellationSurvivesFailedStatusAndLostDeleteResponse(t *testing.T) {
+	ctx := t.Context()
+	r, p := reservedDeploy(t)
+	require.NoError(t, r.Delete(ctx, r.object))
+	refreshTeardownRun(t, r)
+	real := r.Client.(client.WithWatch)
+	r.Client = interceptor.NewClient(real, interceptor.Funcs{
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return context.DeadlineExceeded
+		},
+	})
+	require.ErrorIs(t, r.component(ctx), context.DeadlineExceeded)
+	r.Client = real
+	refreshTeardownRun(t, r)
+	got := teardownPod(t, r)
+	require.NotEmpty(t, got.Spec.SchedulingGates)
+	require.Equal(t, "true", got.Annotations[cancelledPodAnnotation])
+	require.NotNil(t, r.status.PendingDeploy)
+	// A release that was already in flight must conflict with the Pod fence.
+	stale := p.DeepCopy()
+	stale.Spec.SchedulingGates = nil
+	require.True(t, apierrors.IsConflict(r.Patch(ctx, stale, client.MergeFromWithOptions(p, client.MergeFromWithOptimisticLock{}))))
+	r.Client = interceptor.NewClient(real, interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			require.NoError(t, c.Delete(ctx, obj, opts...))
+			return context.DeadlineExceeded
+		},
+	})
+	require.ErrorIs(t, r.component(ctx), context.DeadlineExceeded)
+	r.Client = real
+	refreshTeardownRun(t, r)
+	require.Equal(t, p.UID, r.status.CancelledDeployUID)
+	require.Nil(t, r.status.PendingDeploy)
+	require.NoError(t, r.component(ctx))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+	var pods core.PodList
+	require.NoError(t, r.List(ctx, &pods))
+	require.Empty(t, pods.Items)
+}
+
+func TestWithdrawalAfterReconcileReadCancelsReservedPod(t *testing.T) {
+	ctx := t.Context()
+	r, p := reservedDeploy(t)
+	// r still holds the snapshot from the first read in Reconcile. Commit
+	// the new generation after that read and before it attempts the release.
+	live := r.object.DeepCopy()
+	live.Object[specField] = map[string]any{"approvePlan": ""}
+	live.SetGeneration(live.GetGeneration() + 1)
+	require.NoError(t, r.Update(ctx, live))
+	require.NoError(t, r.observePod(ctx, p))
+	refreshTeardownRun(t, r)
+	require.Equal(t, p.UID, r.status.CancelledDeployUID)
+	require.Nil(t, r.status.PendingDeploy)
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(p), &core.Pod{})))
+}
+
+func TestPlanOnlyPodRetainedForCurrentSyncOnly(t *testing.T) {
+	ctx := t.Context()
+	r := newTeardownRun(t, &componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), PlanOnly: true})
+	r.object.SetAnnotations(map[string]string{syncRevision: "a"})
+	require.NoError(t, r.Update(ctx, r.object))
+	require.NoError(t, r.schedule(ctx, teardownRepository))
+	refreshTeardownRun(t, r)
+	p := teardownPod(t, r)
+	p.Status.Phase = core.PodSucceeded
+	r.status.FinishedRun, r.status.FinishedGeneration, r.status.FinishedSync = p.Name, r.object.GetGeneration(), "a"
+	require.NoError(t, r.observePod(ctx, p))
+	require.Equal(t, p.UID, teardownPod(t, r).UID)
+	r.object.SetAnnotations(map[string]string{syncRevision: "b"})
+	require.NoError(t, r.Update(ctx, r.object))
+	require.NoError(t, r.observePod(ctx, p))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(p), &core.Pod{})))
+	require.NoError(t, r.schedule(ctx, teardownRepository))
+	next := teardownPod(t, r)
+	require.NotEqual(t, p.Name, next.Name)
+	require.Equal(t, "b", next.Annotations[syncRevision])
+}
+
+func observeDestroyResult(t *testing.T, r *componentReconciliation, p *core.Pod, failed bool) {
+	t.Helper()
+	term := &core.ContainerStateTerminated{Message: `{"reason":"Destroyed"}`}
+	p.Status.Phase = core.PodSucceeded
+	if failed {
+		p.Status.Phase = core.PodFailed
+		term.ExitCode = 1
+		term.Message = ""
+	}
+	p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: term}}}
+	require.NoError(t, r.Status().Update(t.Context(), p))
+	refreshTeardownRun(t, r)
+	require.NoError(t, r.observePod(t.Context(), p))
+	refreshTeardownRun(t, r)
+}
+
+func TestFailedSecondDestroyRetriesWithoutComponentChange(t *testing.T) {
+	ctx := t.Context()
+	first := componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Stack: "prod", Component: "first", Destroy: true}
+	second := first
+	second.Component = "second"
+	r := newTeardownRun(t, &second)
+	r.status.AppliedSpec = &first
+	r.status.AppliedRepository = teardownRepository
+	r.status.retainTeardown(&deployAttempt{Repository: teardownRepository, Spec: second})
+	require.NoError(t, r.status.report(ctx, r.Client, r.object, reasonApplied, first.Revision))
+	require.NoError(t, r.Delete(ctx, r.object))
+	refreshTeardownRun(t, r)
+	generation := r.object.GetGeneration()
+	r.kind = Component
+	reconcileDeletion := func() {
+		t.Helper()
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(r.object)})
+		require.NoError(t, err)
+	}
+	reconcileDeletion()
+	firstPod := teardownPod(t, r)
+	observeDestroyResult(t, r, firstPod, false)
+	reconcileDeletion() // remove completed first Pod
+	reconcileDeletion() // schedule second checkout
+	failed := teardownPod(t, r)
+	observeDestroyResult(t, r, failed, true)
+	reconcileDeletion()
+	require.Equal(t, failed.UID, teardownPod(t, r).UID)
+	require.Contains(t, r.object.GetFinalizers(), finalizer)
+	require.Len(t, r.status.RetainedTeardowns, 1)
+	// Restore the persisted state a restarted controller would see once the
+	// delay has elapsed. No change to Component generation or sync revision.
+	finished := metav1.NewTime(time.Now().Add(-destroyRetryDelay))
+	r.status.FinishedAt = &finished
+	require.NoError(t, r.status.report(ctx, r.Client, r.object, "RunnerFailed", second.Revision))
+	refreshTeardownRun(t, r)
+	reconcileDeletion() // remove failed Pod
+	reconcileDeletion() // schedule retry
+	retry := teardownPod(t, r)
+	require.NotEqual(t, failed.UID, retry.UID)
+	got, destroy, err := podCheckout(retry)
+	require.NoError(t, err)
+	require.True(t, destroy)
+	require.Equal(t, second, got.Spec)
+	require.Equal(t, generation, r.object.GetGeneration())
+	require.Empty(t, r.object.GetAnnotations()[syncRevision])
+	observeDestroyResult(t, r, retry, false)
+	require.Empty(t, r.status.RetainedTeardowns)
+	reconcileDeletion() // remove completed retry Pod
+	reconcileDeletion() // release finalizer
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+}
+
+func TestSkippedPodRecordsNoDeployment(t *testing.T) {
+	ctx := t.Context()
+	r, p := reservedDeploy(t)
+	require.NoError(t, r.observePod(ctx, p))
+	p = teardownPod(t, r)
+	require.Empty(t, p.Spec.SchedulingGates)
+	p.Status.Phase = core.PodSucceeded
+	p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: `{"reason":"Skipped"}`}}}}
+	require.NoError(t, r.observePod(ctx, p))
+	refreshTeardownRun(t, r)
+	require.Equal(t, reasonSkipped, r.status.RunReason)
+	require.Equal(t, metav1.ConditionFalse, r.status.Conditions[0].Status)
+	require.Nil(t, r.status.PendingDeploy)
+	require.Nil(t, r.status.AppliedSpec)
+	require.Empty(t, r.status.LastAppliedRevision)
+	require.Empty(t, r.status.RetainedTeardowns)
+}

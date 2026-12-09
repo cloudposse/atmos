@@ -249,18 +249,30 @@ func TestExecuteSingleSkipsDisabledComponent(t *testing.T) {
 		return nil, nil
 	}
 
+	result := filepath.Join(t.TempDir(), "outcome")
 	err := Execute(&component.ExecutionContext{
 		SubCommand: "apply",
+		Flags:      map[string]any{OperationResultFileFlag: result},
 		ConfigAndStacksInfo: schema.ConfigAndStacksInfo{
 			ComponentFromArg: "app",
 			Stack:            "dev",
 		},
 	}, OperationApply)
 	require.NoError(t, err)
+	outcome, err := os.ReadFile(result)
+	require.NoError(t, err)
+	require.Equal(t, OperationSkipped, string(outcome))
 	require.Equal(t, []processingFlags{
 		{checkStack: true, processTemplates: false, processYamlFunctions: false},
 		{checkStack: true, processTemplates: true, processYamlFunctions: true},
 	}, calls)
+}
+
+func TestWriteOperationResultFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "result")
+	err := writeOperationResult(map[string]any{OperationResultFileFlag: path}, OperationSkipped)
+	require.ErrorIs(t, err, errUtils.ErrHelmReleaseOperation)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestExecutorHelpers(t *testing.T) {
