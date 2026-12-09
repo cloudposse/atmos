@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -219,7 +217,7 @@ func ExecuteDescribeDependents(
 
 	// Convert the provided component `vars` section to the `Context` structure.
 	var providedComponentVars schema.Context
-	if err := mapstructure.Decode(providedComponentVarsSection, &providedComponentVars); err != nil {
+	if err := decodeDependencyContext(providedComponentVarsSection, &providedComponentVars); err != nil {
 		return nil, err
 	}
 

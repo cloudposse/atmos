@@ -213,24 +213,57 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, overrid
 
 // A masked !secret has no underlying value available for type conversion.
 func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimiters) func(any, bool) (any, error) {
-	mayMask := containsInputString(source, func(text string) bool {
-		if expr, tagged := yamlsource.Decode(text); tagged {
-			return expr.Tag == "!secret"
-		}
-		return strings.HasPrefix(text, "!secret ")
-	})
 	return func(value any, secretsMaskOnly bool) (any, error) {
-		if secretsMaskOnly && mayMask {
-			mask := iolib.GetContext().Masker().Replacement()
-			if containsInputString(value, func(s string) bool { return s == mask }) {
-				return value, nil
-			}
-		}
 		if deferredInput(value, delims) {
 			return value, nil
 		}
-		return bound.convert(value)
+		converted, err := bound.convert(value)
+		if err != nil && secretsMaskOnly {
+			// A null stands in for the unknown secret during validation only.
+			// Preserve the mask if the remaining value satisfies the constraint.
+			probe := nullMaskedSecrets(source, value, iolib.GetContext().Masker().Replacement())
+			if _, probeErr := bound.convert(probe); probeErr == nil {
+				return value, nil
+			}
+		}
+		return converted, err
 	}
+}
+
+func nullMaskedSecrets(source, value any, mask string) any {
+	switch src := source.(type) {
+	case string:
+		if isMaskedSecretInput(src, value, mask) {
+			return nil
+		}
+	case map[string]any:
+		if obj, ok := value.(map[string]any); ok {
+			probe := make(map[string]any, len(obj))
+			for key, v := range obj {
+				probe[key] = nullMaskedSecrets(src[key], v, mask)
+			}
+			return probe
+		}
+	case []any:
+		if list, ok := value.([]any); ok && len(src) == len(list) {
+			probe := make([]any, len(list))
+			for i, v := range list {
+				probe[i] = nullMaskedSecrets(src[i], v, mask)
+			}
+			return probe
+		}
+	}
+	return value
+}
+
+func isMaskedSecretInput(source string, value any, mask string) bool {
+	if value != mask {
+		return false
+	}
+	if expr, tagged := yamlsource.Decode(source); tagged {
+		return expr.Tag == "!secret"
+	}
+	return strings.HasPrefix(source, "!secret ")
 }
 
 // Deferred expressions remain in the structural map until template and YAML evaluation.

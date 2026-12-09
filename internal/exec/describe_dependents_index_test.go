@@ -9,6 +9,7 @@ import (
 
 	comp "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -704,4 +705,34 @@ func TestFindDependentsByScan_ReportsInvalidVarsContext(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, `component "app"`)
 	require.ErrorContains(t, err, `stack "dev"`)
+}
+
+func TestDependencyIndexOutputBoundAttributes(t *testing.T) {
+	t.Parallel()
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode()
+	vars := map[string]any{"attributes": ref, "stage": "dev"}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": map[string]any{
+		"vpc": map[string]any{"vars": map[string]any{"attributes": ref}},
+		"app": map[string]any{
+			"vars":         vars,
+			"dependencies": map[string]any{"components": []any{map[string]any{"component": "vpc"}}},
+		},
+	}}}}
+	index, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	require.Len(t, index["vpc"], 1)
+	entry := index["vpc"][0]
+	require.Equal(t, ref, entry.StackComponentVarsSection["attributes"])
+	require.Equal(t, schema.Context{Stage: "dev"}, entry.StackComponentVars)
+	for _, idx := range []dependencyIndex{index, nil} {
+		dependents, err := ExecuteDescribeDependents(&schema.AtmosConfiguration{}, &DescribeDependentsArgs{
+			Stack: "dev", Component: "vpc", Stacks: stacks, DepIndex: idx,
+		})
+		require.NoError(t, err)
+		require.Len(t, dependents, 1)
+		require.Equal(t, "app", dependents[0].Component)
+	}
+	vars["attributes"] = "invalid"
+	_, err = buildDependencyIndexWithError(stacks)
+	require.ErrorContains(t, err, "attributes")
 }

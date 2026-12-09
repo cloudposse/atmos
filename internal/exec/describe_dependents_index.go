@@ -2,9 +2,11 @@ package exec
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -91,7 +93,7 @@ func indexComponentDependencies(
 	}
 
 	var stackComponentVars schema.Context
-	if err := mapstructure.Decode(stackComponentVarsSection, &stackComponentVars); err != nil {
+	if err := decodeDependencyContext(stackComponentVarsSection, &stackComponentVars); err != nil {
 		return fmt.Errorf(
 			"decode vars for component %q in stack %q: %w",
 			stackComponentName,
@@ -136,4 +138,16 @@ func isAbstractOrDisabled(componentMap map[string]any, componentName string) boo
 		return true
 	}
 	return !isComponentEnabled(metadataSection, componentName)
+}
+
+// An adapter output binding stays symbolic during revision comparison. Keep
+// it in the raw vars and omit it from the concrete context used for matching.
+func decodeDependencyContext(vars map[string]any, ctx *schema.Context) error {
+	if text, ok := vars["attributes"].(string); ok {
+		if source, tagged := yamlsource.Decode(text); tagged && source.ComponentOutput {
+			vars = maps.Clone(vars)
+			delete(vars, "attributes")
+		}
+	}
+	return mapstructure.Decode(vars, ctx)
 }

@@ -234,3 +234,33 @@ func TestBoundSecretConversionDistinguishesRealValues(t *testing.T) {
 	_, err = env(mask, true)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a real environment value matching the mask must still be converted")
 }
+
+func TestPartiallyMaskedObjectConversion(t *testing.T) {
+	mask := iolib.GetContext().Masker().Replacement()
+	bound := stackInputType{
+		encodedType: `["object",{"token":"string","enabled":"bool","region":"string"},["region"]]`,
+		constraint:  `object({token=string,enabled=bool,region=optional(string,"us-east-1")})`,
+	}
+	convert := bound.afterEvaluation(map[string]any{"token": "!secret TOKEN", "enabled": "false"}, delimiters.Default())
+	input := map[string]any{"token": mask, "enabled": "false"}
+	got, err := convert(input, true)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"token": mask, "enabled": false, "region": "us-east-1"}, got)
+	input["enabled"] = "invalid"
+	_, err = convert(input, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+}
+
+func TestMaskedBooleanListValidatesOtherElements(t *testing.T) {
+	mask := iolib.GetContext().Masker().Replacement()
+	bound := stackInputType{encodedType: `["list","bool"]`}
+	secret := yamlsource.Source{Tag: "!secret", Argument: "FLAG"}.Encode()
+	convert := bound.afterEvaluation([]any{secret, "false"}, delimiters.Default())
+	input := []any{mask, "false"}
+	got, err := convert(input, true)
+	require.NoError(t, err)
+	require.Equal(t, []any{mask, "false"}, got)
+	input[1] = mask
+	_, err = convert(input, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+}
