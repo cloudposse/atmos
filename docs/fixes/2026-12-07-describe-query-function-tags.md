@@ -45,6 +45,14 @@ Now the query output shows the tag, the same as the output without a query. Issu
   `locals`, `workflows` and `config`.
 - A top-level scalar query result (`--query .vars.tagged`) is printed as bare text, as before:
   `rawScalarOutput` shows a source as its `!tag argument` expression.
+- Moving the `yaml.Marshal` call into `decodeYqNode` put it inside this diff. CodeQL uses its output as
+  the source of nine `go/allocation-size-overflow` alerts that were already open on `main`, so the PR
+  check reported them as new and the code-scanning ruleset blocked the merge. The eight flagged
+  allocations (`cmd/secret/keygen_scope.go`, `cmd/terraform/migrate/migrate.go`,
+  `internal/exec/deferred_contexts.go`, `internal/exec/helmfile_preview.go`,
+  `pkg/artifact/produce/identity.go`, `pkg/artifact/service/publish.go`, `pkg/auth/hooks.go`,
+  `pkg/git/resolve.go`) now size their capacity hint from one length instead of a sum, the pattern
+  already used elsewhere for this rule. The map or slice grows as before; no behavior change.
 
 ## Validation
 
@@ -63,6 +71,8 @@ Now the query output shows the tag, the same as the output without a query. Issu
   (`tagged: '!env DESCRIBE_QUERY_TAG'`).
 - Manual check with a build of this branch and the v1.235.1 binary on a scratch project: the query
   output now matches the output without a query; JSON, scalar and evaluated output are unchanged.
+- Tests for the packages with the resized allocations pass (`cmd/secret`, `cmd/terraform/migrate`,
+  `pkg/artifact/...`, `pkg/git`, `pkg/auth`, and the deferred-context and preview tests in `internal/exec`).
 
 ## Follow-ups
 
