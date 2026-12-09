@@ -12,6 +12,7 @@ type hiddenHolder struct {
 }
 
 func TestHoldsTransport(t *testing.T) {
+	t.Parallel()
 	source := marker("!env", "X")
 	cyclic := map[string]any{"plain": "text"}
 	cyclic["self"] = cyclic

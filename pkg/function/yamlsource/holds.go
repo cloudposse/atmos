@@ -32,6 +32,14 @@ func (s *transportScan) holds(rv reflect.Value) bool {
 		return !rv.IsNil() && s.holds(rv.Elem())
 	case reflect.Pointer:
 		return s.first(rv) && s.holds(rv.Elem())
+	default:
+		return s.holdsInContainer(rv)
+	}
+}
+
+// holdsInContainer searches the entries of a map, slice, array, or struct.
+func (s *transportScan) holdsInContainer(rv reflect.Value) bool {
+	switch rv.Kind() {
 	case reflect.Map:
 		return s.first(rv) && s.holdsInMap(rv)
 	case reflect.Slice:

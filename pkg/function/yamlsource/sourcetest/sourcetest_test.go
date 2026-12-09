@@ -45,7 +45,7 @@ func TestLeaksPathChecksDecodedScalars(t *testing.T) {
 		"escaped in a quoted scalar": {text: "path: \"C:\\\\work\\\\project\\\\stacks\"\n", want: true},
 		"escaped in a quoted key":    {text: "\"C:\\\\work\\\\project\": x\n", want: true},
 		"no project path":            {text: "path: !env \"AWS_REGION\"\n", want: false},
-		"another directory, escaped": {text: "path: \"C:\\\\other\"\n", want: false},
+		"another directory, escaped": {text: "path: \"C:\\\\Users\"\n", want: false},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
