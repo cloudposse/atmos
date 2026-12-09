@@ -210,15 +210,16 @@ func assertClean(t *testing.T, directory string) {
 func TestPlanGatePolicyOutputs(t *testing.T) {
 	const expression = "input.resource_changes.exists(r, 'delete' in r.change.actions)"
 	for _, tc := range []struct {
-		name, secondValue              string
-		secondMatches, deny, failWrite bool
-		wantErr                        error
-		wantWrites                     int
+		name, secondValue                             string
+		secondMatches, deny, failWrite, missingWriter bool
+		wantErr                                       error
+		wantWrites                                    int
 	}{
 		{name: "replacement", secondMatches: true, secondValue: "prod-destroy", wantWrites: 1},
 		{name: "unmatched rule", secondMatches: false, secondValue: "other", wantWrites: 1},
 		{name: "conflict", secondMatches: true, secondValue: "other", wantErr: errUtils.ErrPolicyInvalid},
 		{name: "denied", deny: true, wantErr: errUtils.ErrPolicyDenied},
+		{name: "missing output writer", missingWriter: true, wantErr: errUtils.ErrPolicyPlan},
 		{name: "output failure", failWrite: true, wantWrites: 1, wantErr: errUtils.ErrPolicyPlan},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +249,9 @@ func TestPlanGatePolicyOutputs(t *testing.T) {
 				}
 				return nil
 			}
+			if tc.missingWriter {
+				invocation.WriteOutput = nil
+			}
 			expectShow(t, runner, validPlan)
 			_, err := guard.Execute(t.Context(), &invocation, func(args []string) process.Result {
 				require.NoError(t, os.WriteFile(args[2], []byte("saved"), 0o600))
@@ -267,4 +271,31 @@ func TestPlanGatePolicyOutputs(t *testing.T) {
 			require.Equal(t, tc.wantWrites, writes)
 		})
 	}
+}
+
+func TestPlanGateCanceledAfterEvaluation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	guard, runner := newTestGuard(t, "true")
+	guard.Rules[0].Effects = policy.Effects{Outputs: map[string]string{"environment": "prod-destroy"}}
+	guard.ResolveApprovals = func(_ context.Context, _ *policy.Request, decision policy.Decision) (policy.Decision, error) {
+		cancel()
+		return decision, nil
+	}
+	expectShow(t, runner, validPlan)
+	dir := t.TempDir()
+	invocation := Invocation{
+		Dir: dir, Args: []string{"plan", "-out", "reviewed.plan"},
+		WriteOutput: func(string, string) error {
+			t.Fatal("canceled plan published a policy output")
+			return nil
+		},
+	}
+	_, err := guard.Execute(ctx, &invocation, func(args []string) process.Result {
+		require.NoError(t, os.WriteFile(args[2], []byte("saved"), 0o600))
+		return process.Result{Started: true}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoFileExists(t, filepath.Join(dir, "reviewed.plan"))
+	assertClean(t, dir)
 }

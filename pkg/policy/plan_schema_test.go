@@ -131,6 +131,7 @@ func TestSetOutputsManifest(t *testing.T) {
 		{"terraform.plan", "set_outputs", "{components_total: route}", false},
 		{"terraform.plan", "set_outputs", "{resources_to_replace: route}", false},
 		{"terraform.plan", "set_outputs", "{}", false},
+		{"terraform.plan", "set_outputs", "[prod-destroy]", false},
 		{"terraform.plan", "set_outputs", "{environment: true}", false},
 		{"terraform.plan", "set_outputs", "{'invalid=name': value}", false},
 		{"operation", "set_outputs", "{environment: prod-destroy}", false},

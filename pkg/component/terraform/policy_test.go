@@ -255,8 +255,23 @@ func TestTerraformPolicyPublishesGitHubOutput(t *testing.T) {
 	})
 	executor := testExecutor(t)
 	executor.services.ExecuteShellCommand = shell.mock.Execute
-	require.NoError(t, executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + path}, execCtx.componentPath, false, guard))
-	data, err := os.ReadFile(output)
-	require.NoError(t, err)
-	require.Equal(t, "environment=prod-destroy\n", string(data))
+	t.Run("enabled", func(t *testing.T) {
+		require.NoError(t, executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + path}, execCtx.componentPath, false, guard))
+		data, err := os.ReadFile(output)
+		require.NoError(t, err)
+		require.Equal(t, "environment=prod-destroy\n", string(data))
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		t.Setenv("ATMOS_CI_OUTPUT", "")
+		config.CI.Output.Enabled = new(false)
+		outputPath := filepath.Join(directory, "disabled-output")
+		t.Setenv("GITHUB_OUTPUT", outputPath)
+		planPath := filepath.Join(execCtx.componentPath, "disabled.plan")
+		err := executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + planPath}, execCtx.componentPath, false, guard)
+		require.ErrorIs(t, err, errUtils.ErrPolicyPlan)
+		require.ErrorContains(t, err, `enable CI outputs to publish policy output "environment"`)
+		require.NoFileExists(t, outputPath)
+		require.NoFileExists(t, planPath)
+	})
 }
