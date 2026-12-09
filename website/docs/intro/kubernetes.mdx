@@ -65,6 +65,8 @@ Declare an `AtmosRepository` for the Git source and an `AtmosComponent` for each
 
 Platform teams can restrict a stack to a runner namespace before the controller creates a Pod. [Operator admission policies](/policies/admission#restrict-an-operator-run-to-a-namespace)
 
+Follow the [reviewed Terraform example](/examples/kubernetes-operator) to run the operator against a Git repository and an S3 planfile store.
+
 ### How component runs scale
 
 One controller Pod watches the namespace and creates a separate runner Pod for each component run. Each runner checks out the requested Git revision and executes Atmos with the component's service account. Kubernetes can schedule independent runners on different nodes.

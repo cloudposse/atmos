@@ -1,0 +1,15 @@
+commands:
+  - name: casts generate examples kubernetes-operator reviewed-apply
+    description: Record a reviewed Terraform deployment on disposable K3s with Gitea and S3
+    steps:
+      - name: record
+        type: script
+        source: scripts/casts/kubernetes-operator-lab.star
+  - name: casts validate examples kubernetes-operator reviewed-apply
+    description: Check the published operator cast without starting the emulators
+    steps:
+      - name: validate
+        type: script
+        env:
+          CAST_VALIDATE: 'true'
+        source: scripts/casts/kubernetes-operator.star

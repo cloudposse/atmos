@@ -1,0 +1,45 @@
+# Run from demo/casts with the checkout's Atmos on PATH.
+load("../../../../operator/tests/cluster.star", "flux_emulators", "prepare_fixtures", "run", "until")
+load("../../../../operator/tests/review.star", "ROUTE", "api", "branch_indexed", "commit", "git")
+
+def prepare_lab():
+    root = fs.resolve("../..")
+    work = fs.mkdtemp(prefix="operator-cast-", dir=root + "/.context")
+    prepare_fixtures(root, work)
+    s, image, _ = flux_emulators(root, work)
+    project = work + "/source"
+    run(["cp", "-R", root + "/examples/kubernetes-operator", project])
+    path = project + "/components/kubernetes/source/repository.yaml"
+    fs.write_file(path, fs.read_file(path).replace("https://example.org/platform/operator-demo.git", s["source"]), overwrite=True)
+    api(s, "user/repos", "POST", {"name": "source", "private": False, "default_branch": "main"})
+    api(s, ROUTE + "/collaborators/reviewer", "PUT", {"permission": "write"})
+    git(s, ["init", "-qb", "main"])
+    git(s, ["remote", "add", "origin", s["url"] + "/author/source.git"])
+    path = project + "/stacks/demo.yaml"
+    desired = fs.read_file(path)
+    fs.write_file(path, desired.replace("Hello from the reviewed stack", "Initial message"), overwrite=True)
+    commit(s, "Add the operator example")
+    git(s, ["checkout", "-qb", "feature"])
+    fs.write_file(path, desired, overwrite=True)
+    commit(s, "Change the Terraform message")
+    head = git(s, ["rev-parse", "HEAD"])
+    until("the pull request branch", lambda: branch_indexed(s, head))
+    pr = api(s, ROUTE + "/pulls", "POST", {"head": "feature", "base": "main", "title": "Change the Terraform message"}).data
+    def command(args):
+        return atmos.run(args, working_directory=project, output="capture")
+    command(["kubernetes", "apply", "namespace", "-s", "demo"])
+    command(["operator", "install", "-n", "operator-demo", "--image", image])
+    for component in ["access", "source"]:
+        command(["kubernetes", "apply", component, "-s", "demo"])
+    # The sandbox is local. Keep credentials and kubeconfig outside the recording.
+    recording_env = {
+        "KUBECONFIG": work + "/kubeconfig",
+        "PR_HEAD_SHA": head, "PR_API": s["url"] + "/api/v1/" + ROUTE + "/pulls/" + str(pr["number"]),
+        "COMMENTS_API": s["url"] + "/api/v1/" + ROUTE + "/issues/" + str(pr["number"]) + "/comments",
+        "AUTHOR_NETRC": work + "/author.netrc", "REVIEWER_NETRC": work + "/reviewer.netrc",
+        "GITHUB_STEP_SUMMARY": work + "/preview.md", "AWS_ENDPOINT_URL_S3": s["endpoint"],
+        "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
+    }
+    atmos.run(["./scripts/casts/kubernetes-operator.star"], env=recording_env, output="stream")
+
+prepare_lab()

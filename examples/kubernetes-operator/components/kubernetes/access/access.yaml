@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: operator-demo
+  name: demo-runner
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: operator-demo
+  name: demo-outputs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: operator-demo
+  name: demo-state
+rules:
+  - apiGroups: [atmos.tools]
+    resources: [atmoscomponents]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, update, patch, delete]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: operator-demo
+  name: demo-state
+subjects:
+  - kind: ServiceAccount
+    namespace: operator-demo
+    name: demo-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: demo-state

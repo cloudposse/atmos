@@ -4,6 +4,8 @@ The Atmos operator reconciles components from an Atmos stack at a Git revision. 
 
 See how one controller schedules independent runs and how a Helm runner waits for Terraform in the [runner Pod diagram](../website/docs/intro/kubernetes.mdx#how-component-runs-scale).
 
+Try the [reviewed Terraform example](../examples/kubernetes-operator) to preview a PR, retain its plan in S3 and read the applied output from Kubernetes.
+
 ## Component kinds
 
 | Stack component kind | Preview | Apply | Teardown |

@@ -91,6 +91,21 @@ Atmos with `casts setup landing` and copy only `demo/landing/fixtures/`; they do
 not provision the example fixtures used by the broader `casts setup`. See
 [the landing demo guide](../landing/README.md).
 
+## Kubernetes operator and stored plans
+
+From a source checkout, build Atmos and put it on `PATH` so the recorded commands and controller use the same revision. Start Docker and install Go, Git, kubectl, the AWS CLI, curl, jq, and OpenSSL. From the repository root:
+
+```sh
+mkdir -p .context/bin
+go build -o .context/bin/atmos .
+export PATH="$PWD/.context/bin:$PATH"
+cd demo/casts
+atmos casts generate examples kubernetes-operator reviewed-apply
+atmos casts validate examples kubernetes-operator reviewed-apply
+```
+
+Generation starts disposable K3s, Gitea, and Floci emulators, publishes the example in Gitea, and records the branch plan, S3 artifacts, PR review, merge, and applied Kubernetes output. Validation checks the saved cast offline. This recording is opt-in because it builds a controller image and starts containers.
+
 ## Backstage service catalog
 
 Start `examples/backstage` with `atmos portal up`, then run from this directory:

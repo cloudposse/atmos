@@ -3,10 +3,18 @@ slug: atmos-kubernetes-operator
 title: "Reconcile Atmos Stacks and Components in Kubernetes"
 authors: [osterman]
 tags: [feature]
+cast: "/casts/examples/kubernetes-operator/reviewed-apply.cast"
+castTitle: "Preview a pull request and apply its reviewed Terraform change"
 ---
 A workload can roll out before a change to the Atmos stack it depends on has finished. The [Atmos Kubernetes operator](https://github.com/cloudposse/atmos/tree/main/operator) lets Argo CD and Flux check the revision each component has applied before releasing dependent workloads.
 
 <!--truncate-->
+
+import CastEmbed from '@site/src/components/CastEmbed'
+
+<CastEmbed src="/casts/examples/kubernetes-operator/reviewed-apply.cast" title="Preview a pull request and apply its reviewed Terraform change" chrome controls scrubber />
+
+In the [runnable operator example](/examples/kubernetes-operator), a planner Pod stores a Terraform plan in S3. After PR approval and merge, a runner Pod verifies the plan and writes the stack's message to a Kubernetes Secret.
 
 ## The Problem
 

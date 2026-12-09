@@ -1,0 +1,12 @@
+vars:
+  stage: demo
+components:
+  terraform:
+    message:
+      vars:
+        message: Hello from the reviewed stack
+  kubernetes:
+    namespace: {}
+    access: {}
+    source: {}
+    delivery: {}

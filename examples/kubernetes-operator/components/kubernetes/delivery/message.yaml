@@ -1,0 +1,23 @@
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosStack
+metadata:
+  name: demo
+  namespace: operator-demo
+spec:
+  repositoryRef: {name: source}
+  stack: demo
+---
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosComponent
+metadata:
+  name: message
+  namespace: operator-demo
+spec:
+  repositoryRef: {name: source}
+  stack: demo
+  component: message
+  kind: terraform
+  approvePlan: reviewed
+  serviceAccountName: demo-runner
+  writeOutputsToSecret: {name: demo-outputs}
+  destroyResourcesOnDeletion: true
