@@ -1,5 +1,5 @@
 ---
-title: MCP for AI Coding Assistants
+title: Distribute MCP configuration to coding assistants
 tags: [AI]
 related_docs:
   - label: "MCP commands"
@@ -8,56 +8,35 @@ related_docs:
     url: /cli/configuration/mcp
 ---
 
-# MCP for AI coding assistants
+# Distribute MCP configuration to coding assistants
 
-Share the [MCP server definitions](https://atmos.tools/cli/configuration/mcp) in `atmos.yaml` with your coding assistant.
-The public AWS documentation servers work without AWS credentials. For
-account-specific servers, configure the SSO start URL, permission set, and
-account ID in `atmos.yaml`, then run `atmos auth login`.
+Give developers using Claude Code, Cursor, Gemini CLI, or Codex the same set of
+MCP servers. Maintain the server definitions in [atmos.yaml](atmos.yaml) and
+generate the configuration for each developer's client.
 
 ```shell
 atmos init examples/mcp-for-ai-coding-assistants
 cd mcp-for-ai-coding-assistants
-atmos mcp list
 ```
 
-Choose the instructions for your client and launch it from the example directory.
+Choose the export for your client. Each command writes a complete file.
+If the destination already contains settings, export to a temporary file with
+the same extension and merge the server entries you want to keep.
 
-## Claude Code
+| Client | Export |
+| --- | --- |
+| Claude Code | `atmos mcp export` writes `.mcp.json` in the project root. |
+| Cursor | `atmos mcp export --output .cursor/mcp.json` |
+| Gemini CLI | `atmos mcp export --output .gemini/settings.json` |
+| Codex CLI | `atmos mcp export --output codex-mcp.toml`, then copy the generated `mcp_servers` tables into `~/.codex/config.toml`. |
 
-Claude Code reads MCP servers from a `.mcp.json` file in the project root. Atmos generates
-this file natively:
-
-```bash
-# Generates .mcp.json in the current directory.
-atmos mcp export
-claude
-```
-
-## OpenAI Codex CLI
-
-Codex CLI reads MCP servers from `~/.codex/config.toml`:
-
-```toml
-# ~/.codex/config.toml
-
-[mcp_servers.aws-pricing]
-command = "atmos"
-args = ["auth", "exec", "-i", "readonly", "--",
-        "uvx", "awslabs.aws-pricing-mcp-server@latest"]
-```
-
-## Google Gemini CLI
-
-Gemini CLI reads MCP servers from `.gemini/settings.json` (project) or
-`~/.gemini/settings.json` (user):
-
-```bash
-# Per-project
-atmos mcp export --output .gemini/settings.json
-```
+Launch the client from the project directory with `atmos` and `uvx` on its
+`PATH`. The public documentation servers work without AWS credentials.
+For account-specific servers, set the SSO start URL, permission set, and account
+ID in `atmos.yaml`, then run `atmos auth login`. When the team changes a server
+definition, regenerate the client configuration from the updated checkout.
 
 ## Guides
 
-- [Inspect an exported MCP server](docs/exported-configuration.md)
+- [Inspect an exported server and set up the pinned toolchain](docs/exported-configuration.md)
 - [Choose tools for an assistant session](docs/choose-tools.md)

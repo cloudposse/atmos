@@ -1,21 +1,8 @@
-# Atmos MCP Integrations Example
-#
-# This configuration demonstrates how to connect Atmos to external MCP servers
-# from the AWS MCP ecosystem. Each server exposes domain-specific tools that
-# become available in `atmos ai chat`, `atmos ai ask`, and `atmos ai exec`.
-#
-# Prerequisites:
-#   - Python 3.10+ (required by all AWS MCP servers)
-#   - `uv` package manager is auto-installed by Atmos toolchain (see toolchain section below)
-#   - AWS credentials (for servers that need them):
-#       Option A: `aws configure` or `export AWS_PROFILE=...`
-#       Option B: Atmos Auth with `identity` on each server (see auth section below)
-#
-# Quick start:
-#   atmos mcp list          # See configured servers
-#   atmos mcp test aws-docs # Test connectivity (no credentials needed)
-#   atmos mcp tools aws-api # List available tools
-#   atmos ai ask "Search AWS docs for S3 lifecycle rules"
+# Share this AWS MCP server catalog with the team's coding assistants.
+# From this directory, run `atmos mcp export` to generate .mcp.json.
+# Clients need uvx to launch the servers. Account-specific servers also use
+# the Atmos Auth identity configured below. To try one directly from Atmos,
+# run `atmos mcp tools aws-docs`.
 
 base_path: "."
 

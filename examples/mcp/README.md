@@ -1,5 +1,5 @@
 ---
-title: MCP Server Integrations
+title: Distribute MCP server configuration
 tags: [AI]
 related_docs:
   - label: "MCP commands"
@@ -8,39 +8,26 @@ related_docs:
     url: /cli/configuration/mcp
 ---
 
-# MCP server integrations
+# Distribute MCP server configuration
 
-Use Atmos to discover and call tools from AWS MCP servers. Start with the
-public documentation server. It requires Python 3.10+ and internet access.
-The Atmos toolchain supplies `uvx`.
+Keep your team's MCP server commands, environment variables, and AWS identity
+names in version control. Each developer can use Atmos to turn the same
+[`mcp.servers` definitions](atmos.yaml) into a configuration their client can read.
 
 ```shell
 atmos init examples/mcp
 cd mcp
-atmos mcp list
-atmos mcp test aws-docs
-atmos mcp tools aws-docs
+atmos mcp export
 ```
 
-To ask a question using those tools, configure an
-[AI provider](https://atmos.tools/cli/configuration/ai/providers), then run:
-
-```shell
-atmos ai ask --mcp aws-docs "How do I configure S3 bucket lifecycle rules?"
-```
-
-To query your AWS account, edit the SSO start URL, permission set, and
-account ID for the `readonly` identity in `atmos.yaml`. Sign in and try
-the billing server:
-
-```shell
-atmos auth login
-atmos ai ask --mcp aws-billing "What did we spend on EC2 last month?"
-```
+Open the generated `.mcp.json` and compare two entries. Claude Code can launch
+`aws-docs` directly with `uvx`. For `aws-billing`, it launches
+`atmos auth exec -i readonly -- uvx …` so Atmos supplies AWS credentials
+when the server starts. You can generate and inspect both entries before signing in.
 
 ## Guides
 
-- [Choose an AWS MCP server](docs/server-routing.md)
-- [Export the servers to an editor](docs/export-to-an-editor.md)
-- [Read documentation and billing results](docs/documentation-and-billing.md)
-- [Read security and IAM results](docs/security-and-iam.md)
+- [Share definitions across projects and export them for an editor](docs/export-to-an-editor.md)
+- [Browse the AWS servers and optionally call one from Atmos](docs/server-routing.md)
+- [See sample documentation and billing responses](docs/documentation-and-billing.md)
+- [See sample security and IAM responses](docs/security-and-iam.md)
