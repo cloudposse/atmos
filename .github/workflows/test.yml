@@ -1321,7 +1321,7 @@ jobs:
           printf 'mode: set\n' > plugins-coverage.out
           for module in plugins/*/go.mod; do
             directory="$(dirname "$module")"
-            go -C "$directory" test -coverprofile=coverage.out ./...
+            go -C "$directory" test -coverpkg=./... -coverprofile=coverage.out ./...
             tail -n +2 "$directory/coverage.out" >> plugins-coverage.out
           done
 

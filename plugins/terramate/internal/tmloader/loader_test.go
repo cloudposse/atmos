@@ -166,3 +166,56 @@ func TestConditionalDuplicateObjectKey(t *testing.T) {
 		})
 	}
 }
+
+func TestInventoryWithBundleDefinitions(t *testing.T) {
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"catalog/types.tm": `define "schema" "service" {
+  type = object
+  attribute "name" { type = string }
+}
+define "component" {
+  metadata {
+    name = "web"
+    class = "component"
+    version = "1.0.0"
+  }
+  input "region" { type = string }
+}
+define "bundle" {
+  metadata {
+    name = "application"
+    class = "bundle"
+    version = "1.0.0"
+  }
+  input "region" {
+    type = string
+    default = "west"
+  }
+  export "deployment_region" { value = input.region }
+  lets { prefix = "app" }
+}`,
+		"live/bundle.tm": `bundle "web" {
+  source = "/catalog"
+  inputs { region = "west" }
+}`,
+		"live/stack.tm": `stack { name = "production" }`,
+	})
+	stacks, err := LoadStacks(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stacks) != 1 || stacks[0].Name != "production" || stacks[0].Dir.String() != "/live" {
+		t.Fatalf("unexpected inventory: %+v", stacks)
+	}
+
+	// Invalid definitions in the catalog must invalidate the inventory even
+	// though the catalog itself has no stack.
+	writeProject(t, root, map[string]string{
+		"catalog/invalid.tm": `define "bundle" "input" "size" { unsupported = 1 }`,
+	})
+	_, err = LoadStacks(t.Context(), root)
+	if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), "invalid.tm") {
+		t.Fatalf("wanted a diagnostic identifying the invalid definition, got %v", err)
+	}
+}

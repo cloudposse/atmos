@@ -12,6 +12,8 @@ Upstream’s configuration loader and filesystem scanner import Terragrunt v0.82
 - `stack.go` carries stack metadata, validation, and project-relative watch paths from upstream `config/stack.go`. The local path check also rejects escapes into a sibling directory whose name shares the root’s prefix.
 - `upstream/` contains the Go parser, expression evaluator, standard functions, and their supporting packages with local import paths. Local parser fixes cover nested import ancestry, project path boundaries, inherited experiments, null list elements, and grouped object expressions. The filesystem scanner handles Terramate files without importing Terragrunt. The cloud package contains only the region definitions used to validate configuration.
 
+The fork also carries upstream regression tests for HCL expression evaluation and formatting, error diagnostics, and tag validation. The plugin coverage job instruments the entire module so inventory tests exercise these packages in the same report.
+
 When updating, compare against the pinned source above, preserve file headers, and review parser, traversal, and stack validation changes together. Run `go test ./...` from `plugins/terramate` and check both `go list -m all` and `go list -deps .` for the Terragrunt module. If upstream releases an independently usable inventory loader, reassess the local copy.
 
 ## License and source

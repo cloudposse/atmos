@@ -8,9 +8,11 @@ require (
 	github.com/cloudposse/atmos/sdk v0.0.0
 	github.com/fatih/color v1.18.0
 	github.com/gobwas/glob v0.2.3
+	github.com/google/go-cmp v0.7.0
 	github.com/hashicorp/go-version v1.9.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/rs/zerolog v1.28.0
+	github.com/stretchr/testify v1.12.1
 	github.com/terramate-io/hcl/v2 v2.0.0-rc6
 	github.com/terramate-io/opentofulib v1.0.1
 	github.com/zclconf/go-cty v1.18.1
@@ -63,7 +65,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-test/deep v1.1.2 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
-	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.23 // indirect
