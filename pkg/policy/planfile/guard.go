@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -34,10 +36,12 @@ type Guard struct {
 // Invocation is the prepared Terraform process, not a command to re-enter Atmos.
 // Args must contain an explicit -out for plan or a final saved-plan argument for apply.
 type Invocation struct {
-	Command string
-	Args    []string
-	Dir     string
-	Env     []string
+	// WriteOutput publishes a static assignment selected by an admitted plan.
+	WriteOutput func(string, string) error
+	Command     string
+	Args        []string
+	Dir         string
+	Env         []string
 }
 
 // Execute runs one governed plan/apply. The callback preserves the existing
@@ -132,7 +136,35 @@ func (g *Guard) evaluate(ctx context.Context, invocation *Invocation, path strin
 	if err != nil || before != after {
 		return fmt.Errorf("%w: saved artifact changed during evaluation", errUtils.ErrPolicyPlan)
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if invocation.Args[0] == "plan" {
+		return writeOutputs(decision, invocation.WriteOutput)
+	}
+	return nil
+}
+
+// Resolve all assignments before writing so conflicting routes fail the plan.
+func writeOutputs(decision policy.Decision, write func(string, string) error) error {
+	outputs := make(map[string]string)
+	for i := range decision.Findings {
+		for key, value := range decision.Findings[i].Effects.Outputs {
+			if previous, exists := outputs[key]; exists && previous != value {
+				return fmt.Errorf("%w: conflicting policy assignments for output %q", errUtils.ErrPolicyInvalid, key)
+			}
+			outputs[key] = value
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(outputs)) {
+		if write == nil {
+			return fmt.Errorf("%w: no policy output writer", errUtils.ErrPolicyPlan)
+		}
+		if err := write(key, outputs[key]); err != nil {
+			return fmt.Errorf("%w: write policy output %q: %w", errUtils.ErrPolicyPlan, key, err)
+		}
+	}
+	return nil
 }
 
 func blockingRules(decision policy.Decision) string {

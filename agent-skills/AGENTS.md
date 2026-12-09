@@ -130,7 +130,7 @@ When a task involves Atmos, activate the matching skill for detailed guidance.
 | Store backends (SSM, Azure Key Vault, GCP Secret Manager, Redis, Artifactory), hooks, data sharing | `atmos-stores` | `agent-skills/skills/atmos-stores/SKILL.md` |
 | Secrets: `secrets.vars`, `!secret`, backends, secret init/set/get/import/push/pull/shell/exec/validate | `atmos-secrets` | `agent-skills/skills/atmos-secrets/SKILL.md` |
 | Hooks: lifecycle events, hook kinds, `kind: step`/`kind: steps`, `when:` conditions, scoping, `--skip-hooks`, toolchain-aware checks and uploads | `atmos-hooks` | `agent-skills/skills/atmos-hooks/SKILL.md` |
-| Experimental CEL policy authoring/tests, saved-plan guardrails, policy-required hooks, provider-native inputs and capability boundaries | `atmos-policy` | `agent-skills/skills/atmos-policy/SKILL.md` |
+| Experimental CEL policy authoring/tests, saved-plan guardrails, plan-based CI outputs, policy-required hooks, provider-native inputs and capability boundaries | `atmos-policy` | `agent-skills/skills/atmos-policy/SKILL.md` |
 | Native plugins (experimental): `plugins.packages`, `atmos plugin install/update/list/run`, release lock, registries and discovery, create/build/test/pack/publish/sign, local builds via a profile with `path`, `on: plugin` policy | `atmos-plugins` | `agent-skills/skills/atmos-plugins/SKILL.md` |
 | JSON Schema for stack manifests and atmos.yaml, IDE auto-completion, validate stacks/schema/config, SchemaStore | `atmos-schemas` | `agent-skills/skills/atmos-schemas/SKILL.md` |
 | Atmos CI: Native CI, GitHub Actions containers, collapsible log groups, Atlantis, affected/all matrices, OIDC profiles, cache, Pro dispatch | `atmos-ci` | `agent-skills/skills/atmos-ci/SKILL.md` |

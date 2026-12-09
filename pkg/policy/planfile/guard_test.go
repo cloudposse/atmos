@@ -206,3 +206,65 @@ func assertClean(t *testing.T, directory string) {
 	require.NoError(t, err)
 	require.Empty(t, files)
 }
+
+func TestPlanGatePolicyOutputs(t *testing.T) {
+	const expression = "input.resource_changes.exists(r, 'delete' in r.change.actions)"
+	for _, tc := range []struct {
+		name, secondValue              string
+		secondMatches, deny, failWrite bool
+		wantErr                        error
+		wantWrites                     int
+	}{
+		{name: "replacement", secondMatches: true, secondValue: "prod-destroy", wantWrites: 1},
+		{name: "unmatched rule", secondMatches: false, secondValue: "other", wantWrites: 1},
+		{name: "conflict", secondMatches: true, secondValue: "other", wantErr: errUtils.ErrPolicyInvalid},
+		{name: "denied", deny: true, wantErr: errUtils.ErrPolicyDenied},
+		{name: "output failure", failWrite: true, wantWrites: 1, wantErr: errUtils.ErrPolicyPlan},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			guard, runner := newTestGuard(t, expression)
+			first := &guard.Rules[0]
+			first.Effects = policy.Effects{Outputs: map[string]string{"environment": "prod-destroy"}}
+			second := *first
+			second.ID = "second"
+			second.Effects = policy.Effects{Outputs: map[string]string{"environment": tc.secondValue}}
+			if !tc.secondMatches {
+				second.Expression = "false"
+			}
+			if tc.deny {
+				second.Expression = "true"
+				second.Effects = policy.Effects{Deny: true}
+			}
+			guard.Rules = append(guard.Rules, second)
+			writes := 0
+			invocation := Invocation{Dir: directory, Args: []string{"plan", "-out", "reviewed.plan"}}
+			invocation.WriteOutput = func(k, v string) error {
+				require.Equal(t, "environment", k)
+				require.Equal(t, "prod-destroy", v)
+				writes++
+				if tc.failWrite {
+					return io.ErrClosedPipe
+				}
+				return nil
+			}
+			expectShow(t, runner, validPlan)
+			_, err := guard.Execute(t.Context(), &invocation, func(args []string) process.Result {
+				require.NoError(t, os.WriteFile(args[2], []byte("saved"), 0o600))
+				return process.Result{Started: true, ExitCode: 2}
+			})
+			require.ErrorIs(t, err, tc.wantErr)
+			require.Equal(t, tc.wantWrites, writes)
+			dest := filepath.Join(directory, "reviewed.plan")
+			if err != nil {
+				require.NoFileExists(t, dest)
+				return
+			}
+			expectShow(t, runner, validPlan)
+			invocation.Args = []string{"apply", dest}
+			_, err = guard.Execute(t.Context(), &invocation, func([]string) process.Result { return process.Result{Started: true} })
+			require.NoError(t, err)
+			require.Equal(t, tc.wantWrites, writes)
+		})
+	}
+}

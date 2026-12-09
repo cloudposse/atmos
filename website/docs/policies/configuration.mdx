@@ -121,6 +121,7 @@ spec:
   <a href="/policies/validation-engines">OPA, JSON Schema, and file checks</a>.</dd>
   <dt><code>action</code></dt>
   <dd>Required string. <code>deny</code> blocks the operation when selected.
+  <code>set_outputs</code> publishes the entries in <code>outputs</code> for a matching Terraform plan.
   <code>retry</code> retries a matching component error event using the budget in <code>with</code>.
   <code>hooks</code> selects hook requirements and is valid only with <code>on: operation</code>.
   <code>require_approval</code> selects <a href="/policies/approvals">GitHub review requirements</a>.</dd>
@@ -208,6 +209,45 @@ Selector fields combine with AND. An empty selector matches every available inst
 apply at the documented plan and lifecycle gates; they do not introduce new command interception
 points. Removing a label can change applicability, so protect metadata and inherited defaults with
 the same review controls as policy definitions.
+
+## Route an apply using a plan policy
+
+This policy selects the protected GitHub environment `prod-destroy` for a managed resource deletion or replacement. Either replacement order includes a delete. For a copyable version scoped to the production stack, see [Route destructive production plans](/policies/library/terraform-route-destructive-plan).
+
+```yaml
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: deployment-routing
+spec:
+  policies:
+    destructive:
+      on: terraform.plan
+      rule: >-
+        has(input.resource_changes) && input.resource_changes.exists(r,
+          r.mode == 'managed' && 'delete' in r.change.actions)
+      action: set_outputs
+      outputs:
+        environment: prod-destroy
+```
+
+Use static string values and lowercase output names such as `environment` or `deployment_tier`. A rule that does not match leaves its outputs unset. Matching rules can assign the same value to a key. Conflicting values fail the plan. Atmos publishes through the CI output reporter after the saved plan passes policy checks. Enable CI outputs in the plan job.
+
+In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. This excerpt uses `prod` as the normal environment. Configure required reviewers on the existing `prod-destroy` environment.
+
+```yaml
+jobs:
+  plan:
+    # Existing plan job and steps
+    outputs:
+      environment: ${{ steps.plan_component.outputs.environment || 'prod' }}
+  apply:
+    needs: plan
+    environment: ${{ needs.plan.outputs.environment }}
+    # Existing steps to retrieve and apply this component's approved plan
+```
+
+For separate PR and push workflows, carry the route with the corresponding saved plan across runs. For a component matrix, keep each route paired with its own plan.
 
 ## Enforcement
 
