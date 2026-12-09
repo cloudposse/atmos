@@ -334,7 +334,11 @@ func TestLockMiseLatestRebindsArtifact(t *testing.T) {
 	upstream, err := NewAquaRegistry().GetLatestVersion("newer", "tool")
 	require.NoError(t, err)
 	require.Equal(t, "3.0.0", upstream)
-	mux.HandleFunc("/older-asset", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "verified artifact") })
+	assetPath := "/older-asset"
+	if runtime.GOOS == "windows" {
+		assetPath += ".exe"
+	}
+	mux.HandleFunc(assetPath, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "verified artifact") })
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.toml"), []byte(`backends=[{full="aqua:older/tool",max_version="2.0.0"},"aqua:newer/tool"]`), 0o600))
 	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root, VersionsFile: filepath.Join(root, ".tool-versions"), Registries: []schema.ToolchainRegistry{{Name: "catalog", Type: "mise", Source: root}}}}
 	prev := GetAtmosConfig()
@@ -348,7 +352,7 @@ func TestLockMiseLatestRebindsArtifact(t *testing.T) {
 	require.Contains(t, f.Tools, "older/tool")
 	entry := f.Tools["older/tool"].Versions["1.9.0"].Platforms[runtime.GOOS+"_"+runtime.GOARCH]
 	require.NotEmpty(t, entry.Checksum)
-	require.Equal(t, server.URL+"/older-asset", entry.URL)
+	require.Equal(t, server.URL+assetPath, entry.URL)
 	pinned := lockOneTool(toolInfo{name: "mise:tool", owner: "newer", repo: "tool", version: "1.9.0"})
 	require.Equal(t, lockResultLocked, pinned.result)
 	require.Equal(t, "older/tool@1.9.0 locked", pinned.message)
