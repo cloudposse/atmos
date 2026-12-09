@@ -52,6 +52,25 @@ After merge, the runner checks the fresh plan against the receipt and runs `atmo
 
 For AWS runners, set the repository's Atmos identity to kind `aws/irsa`. It reads the projected token from `AWS_WEB_IDENTITY_TOKEN_FILE` and the role ARN from `AWS_ROLE_ARN`. You can override these with `principal.token_file` and `principal.assume_role`. Set `principal.audience` to require a specific projected token audience. STS session name and duration use `principal.session_name` and `principal.duration`. The identity exchanges the token directly with STS and fails when the projected token is missing.
 
+## Atmos Pro workspace and runner logs
+
+Set the workspace ID in the source repository's `atmos.yaml` for Atmos commands running in a supported Pro environment:
+
+```yaml
+settings:
+  pro:
+    workspace_id: "your-workspace-id"
+```
+
+GitHub Actions authenticates to that workspace through GitHub OIDC. Kubernetes runner Pods use their Kubernetes service account. The operator currently keeps runner output in Pod logs and copies preview output into the branch planner's job summary. Streaming Pod logs to Atmos Pro requires service support for Kubernetes identities and log ingestion.
+
+To inspect a completed run while its Pod is retained, read `status.finishedRun` and use it as the Pod name:
+
+```shell
+kubectl -n platform get atmoscomponent example -o jsonpath='{.status.finishedRun}'
+kubectl -n platform logs <pod-name> -c runner
+```
+
 ## Run the K3s acceptance test
 
 From the repository root, run the Starlark scenario with Docker running and Go, Git, kubectl, curl, OpenSSL, gzip and the AWS CLI installed.

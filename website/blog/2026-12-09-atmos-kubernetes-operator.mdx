@@ -1,0 +1,21 @@
+---
+slug: atmos-kubernetes-operator
+title: "Gate Kubernetes Deployments on a Reviewed Terraform Plan"
+authors: [osterman]
+tags: [feature]
+---
+When a Kubernetes workload depends on Terraform-managed infrastructure, the Atmos operator lets Argo CD or Flux wait until the infrastructure is ready for the revision being deployed.
+
+<!--truncate-->
+
+With reviewed approval enabled, the branch planner runs Terraform against the pull request's exact commit and records the plan for review. After merge, the operator plans again. If the result matches the reviewed plan, the operator deploys it and reports the applied revision on the `AtmosComponent`. If it differs, the operator reports `PlanMismatch` and holds the apply. Argo CD sync waves and Flux health checks can use that status to keep the previous workload running.
+
+To preview the installation in an existing namespace, run:
+
+```shell
+atmos operator install --namespace platform --diff
+```
+
+The preview exits with code `1` when it finds changes. Run `atmos operator install --namespace platform` to install. Repeating the command reports the installed version. Use `--upgrade` to update it.
+
+The [operator guide](https://github.com/cloudposse/atmos/tree/main/operator) includes the branch planner, Argo CD and Flux health configurations, and two Starlark scenarios that exercise the full delivery path on K3s. For Helm, Kustomize, or direct manifest delivery, see [Kubernetes operations with Atmos](/kubernetes).
