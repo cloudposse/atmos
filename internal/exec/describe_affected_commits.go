@@ -2,6 +2,9 @@ package exec
 
 import (
 	"github.com/go-git/go-git/v5/plumbing"
+
+	"github.com/cloudposse/atmos/pkg/proexec"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // describeAffectedExtensionVersion is the version of the `describe affected`
@@ -31,4 +34,15 @@ func affectedCommitsFrom(headOverride string, headHead, baseHead *plumbing.Refer
 	}
 
 	return commits
+}
+
+// describeAffectedData builds the structured data of the `describe affected`
+// execution record (extension version 2): the commits that the run compared,
+// and the affected stacks.
+func describeAffectedData(commits affectedCommits, affected []schema.Affected) map[string]any {
+	data := proexec.VersionedData(describeAffectedExtensionVersion, "stacks", affected)
+	data["head_sha"] = commits.HeadSHA
+	data["base_sha"] = commits.BaseSHA
+
+	return data
 }
