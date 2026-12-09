@@ -489,7 +489,7 @@ func resolveBaseFromCI(describe *DescribeAffectedCmdArgs) {
 // since the affected list is already computed for every invocation
 // (FR-006b, research.md Decision 22).
 func (d *describeAffectedExec) Execute(a *DescribeAffectedCmdArgs) error {
-	affected, err := d.executeInner(a)
+	affected, commits, err := d.executeInner(a)
 
 	// describe affected has no numeric "exit code" the way a shell command
 	// does; 0/1 mirrors the success/failure convention used elsewhere in this
@@ -507,7 +507,7 @@ func (d *describeAffectedExec) Execute(a *DescribeAffectedCmdArgs) error {
 		Command:  "describe affected",
 		Flags:    flags,
 		ExitCode: exitCode,
-		Data:     proexec.VersionedData(1, "stacks", affected),
+		Data:     describeAffectedData(commits, affected),
 	}
 	if syncErr := proexec.CaptureSync(a.CLIConfig, in); syncErr != nil {
 		log.Debug("Exec-metadata sync capture returned an error.", "error", syncErr)
@@ -599,7 +599,7 @@ func toAffectedResolution(affected []schema.Affected, headHead, baseHead *plumbi
 // attach it to the execution record's structured Data (FR-006b, research.md
 // Decision 22) — the same slice already used for rendering/upload below, no
 // second computation.
-func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schema.Affected, error) {
+func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schema.Affected, affectedCommits, error) {
 	defer perf.Track(nil, "exec.Execute")()
 
 	// Built once and reused across every describe-stacks call this command makes (HEAD,
@@ -609,9 +609,10 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 
 	resolution, err := d.resolveAffectedStacks(a, errOptions)
 	if err != nil {
-		return nil, err
+		return nil, affectedCommits{}, err
 	}
 	affected := resolution.Affected
+	commits := affectedCommitsFrom(a.HeadSHAOverride, resolution.HeadHead, resolution.BaseHead)
 
 	// Add dependent components and stacks for each affected component, then apply the
 	// `--tags` / `--labels` selectors to them and, with `--flatten`, lift them into the top-level list.
@@ -629,7 +630,7 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 			Flatten:              a.Flatten,
 		}, dependentsResolvers{plain: d.addDependentsToAffected, withFilter: d.addDependentsToAffectedWithFilter})
 		if err != nil {
-			return nil, err
+			return nil, affectedCommits{}, err
 		}
 	}
 
@@ -640,11 +641,11 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 	}
 
 	if err := d.view(a, resolution.RepoURL, resolution.HeadHead, resolution.BaseHead, affected); err != nil {
-		return nil, err
+		return nil, affectedCommits{}, err
 	}
 
 	PrintErrorModeSummary(a.ErrorMode, collector)
-	return affected, nil
+	return affected, commits, nil
 }
 
 // AffectedDependentsOptions configures FinalizeAffectedDependents.
@@ -923,4 +924,15 @@ func convertAffectedToMatrix(affected []schema.Affected) []matrix.Entry {
 		})
 	}
 	return entries
+}
+
+// describeAffectedData builds the structured data of the `describe affected`
+// execution record (extension version 2): the commits that the run compared,
+// and the affected stacks.
+func describeAffectedData(commits affectedCommits, affected []schema.Affected) map[string]any {
+	data := proexec.VersionedData(describeAffectedExtensionVersion, "stacks", affected)
+	data["head_sha"] = commits.HeadSHA
+	data["base_sha"] = commits.BaseSHA
+
+	return data
 }
