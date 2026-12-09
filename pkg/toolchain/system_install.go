@@ -95,6 +95,10 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 		p.invalid = err
 		return nil
 	}
+	return p.addTool(spec, name, version, explicit)
+}
+
+func (p *packagePlan) addTool(spec, name, version string, explicit bool) error {
 	pathTool, err := ResolvePathRequest(p.cfg, name, version)
 	if err != nil {
 		return err
@@ -157,11 +161,8 @@ func (p *packagePlan) execute(ctx context.Context, args []string) error {
 		ui.Infof("Skipped %s@%s (provided by PATH)", name, VersionSystem)
 	}
 	p.skipped += len(p.pathTools)
-	// Validate every manager batch before any job is allowed to mutate state.
-	for manager, items := range p.groups {
-		if _, err := systemBatch(p.cfg, manager, items); err != nil {
-			return err
-		}
+	if err := p.validateBatches(); err != nil {
+		return err
 	}
 	if p.options.Action == "preview" {
 		return p.preview()
@@ -173,6 +174,16 @@ func (p *packagePlan) execute(ctx context.Context, args []string) error {
 		return nil
 	}
 	return p.record(args)
+}
+
+// validateBatches checks every manager batch before any job may change state.
+func (p *packagePlan) validateBatches() error {
+	for manager, items := range p.groups {
+		if _, err := systemBatch(p.cfg, manager, items); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *packagePlan) resolve(ctx context.Context) error {

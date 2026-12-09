@@ -64,13 +64,7 @@ func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]d
 		if err != nil {
 			return nil, err
 		}
-		if _, _, canonical := splitOwnerRepo(id); compare && !canonical && deps[name] != toolchain.VersionSystem {
-			selector := name
-			if system {
-				selector = id
-			}
-			id = t.installedDeclarationID(selector, deps[name], id)
-		}
+		id = t.scopeIdentity(id, name, deps[name], system, compare)
 		d := declaration{name, deps[name], system}
 		if prior, ok := result[id]; ok {
 			version, err := compatibleVersion(prior.version, d.version)
@@ -85,6 +79,16 @@ func (t *toolIdentity) scope(deps map[string]string, compare bool) (map[string]d
 		result[id] = d
 	}
 	return result, nil
+}
+
+func (t *toolIdentity) scopeIdentity(id, name, version string, system, compare bool) string {
+	if _, _, canonical := splitOwnerRepo(id); !compare || canonical || version == toolchain.VersionSystem {
+		return id
+	}
+	if system {
+		name = id
+	}
+	return t.installedDeclarationID(name, version, id)
 }
 
 func (t *toolIdentity) mergeScope(parent, child map[string]string) (map[string]string, error) {

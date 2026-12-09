@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -79,10 +80,7 @@ func (s *SystemSelection) display(format string) error {
 }
 
 func (s *SystemSelection) versionList(all bool, limit int) (ToolVersionList, error) {
-	source := s.Manager
-	if source == "" {
-		source = s.CandidateManager
-	}
+	source := cmp.Or(s.Manager, s.CandidateManager)
 	list := ToolVersionList{Tool: s.Name, DefaultVersion: s.Request, Source: source, Backend: s.Backend}
 	if !all || source == managerPath {
 		list.Versions = []ToolVersionListEntry{{Version: s.Request, Default: true, Installed: s.Ready}}

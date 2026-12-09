@@ -124,22 +124,26 @@ func systemExecPath(cfg *schema.AtmosConfiguration, selection *SystemSelection, 
 	return path, dir, err
 }
 
+func externalExecPath(selection *SystemSelection) (string, string, error) {
+	binary, err := selection.PathExecutable()
+	if err != nil {
+		return "", "", err
+	}
+	searchPath, _ := os.LookupEnv("PATH")
+	dir, err := ExternalBinaryDir(selection.Package, binary, searchPath)
+	return binary, dir, err
+}
+
 func resolveExecPath(installer ToolRunner, toolSpec, tool, version string) (string, string, error) {
 	cfg := GetAtmosConfig()
-	if external, err := ResolvePathRequest(cfg, tool, version); err != nil || external != nil {
-		if err != nil {
-			return "", "", err
-		}
-		binary, err := external.PathExecutable()
-		if err != nil {
-			return "", "", err
-		}
-		searchPath, _ := os.LookupEnv("PATH")
-		dir, err := ExternalBinaryDir(external.Package, binary, searchPath)
-		return binary, dir, err
+	external, err := ResolvePathRequest(cfg, tool, version)
+	if err != nil {
+		return "", "", err
+	}
+	if external != nil {
+		return externalExecPath(external)
 	}
 	var selection *SystemSelection
-	var err error
 	if cfg != nil && cfg.Toolchain.EffectiveInstall() == schema.ToolchainInstallNever {
 		selection, err = ResolveInstalledSystem(context.Background(), cfg, tool, version)
 	} else {

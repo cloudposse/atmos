@@ -140,20 +140,11 @@ func resolveLockTargets(toolVersions *ToolVersions, toolNames []string) ([]toolI
 		key := name
 		versions := toolVersions.Tools[key]
 		if !all {
-			if v, err := pathManifestVersion(GetAtmosConfig(), toolVersions, name); err != nil {
+			id, version, err := explicitLockVersion(toolVersions, name, installer.GetResolver())
+			if err != nil {
 				return nil, err
-			} else if v == VersionSystem {
-				if _, err := externalCommandName(GetAtmosConfig(), name); err != nil {
-					return nil, err
-				}
-				ui.Infof("Skipped %s (provided by PATH)", name)
-				continue
 			}
-			id, v, found := LookupToolVersion(name, toolVersions, installer.GetResolver())
-			if !found {
-				return nil, fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
-			}
-			key, versions = id, []string{v}
+			key, versions = id, []string{version}
 		}
 		for _, v := range versions {
 			target, err := lockTarget(installer, key, v, all)
@@ -178,6 +169,18 @@ func resolveLockTargets(toolVersions *ToolVersions, toolNames []string) ([]toolI
 		})
 	}
 	return targets, nil
+}
+
+func explicitLockVersion(manifest *ToolVersions, name string, resolver ToolResolver) (string, string, error) {
+	version, err := pathManifestVersion(GetAtmosConfig(), manifest, name)
+	if err != nil || version == VersionSystem {
+		return name, version, err
+	}
+	key, version, found := LookupToolVersion(name, manifest, resolver)
+	if !found {
+		return "", "", fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
+	}
+	return key, version, nil
 }
 
 // System packages have no artifact lock. When permitted, lock their exact
