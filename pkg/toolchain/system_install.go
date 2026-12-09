@@ -45,6 +45,7 @@ func RunPackageRequests(ctx context.Context, args []string, o PackageOptions) (b
 		cfg: cfg, options: o,
 		requests: map[string]string{}, identities: map[string]string{}, namesByIdentity: map[string]string{},
 		groups: map[string][]SystemSelection{}, nativeJobByRequest: map[string]string{},
+		readyNativeRequests: map[string]bool{},
 	}
 	for _, spec := range specs {
 		if err := p.addSpec(spec, len(args) > 0); err != nil {
@@ -86,6 +87,7 @@ type packagePlan struct {
 	groups                                map[string][]SystemSelection
 	native                                []string
 	nativeJobByRequest                    map[string]string
+	readyNativeRequests                   map[string]bool
 	completedNative                       map[string]string
 	pathTools                             []string
 	skipped                               int
@@ -212,6 +214,9 @@ func (p *packagePlan) collect(s *SystemSelection) error {
 	case p.options.Action == packageStatus:
 		return s.writePackageStatus()
 	case s.Ready && (!p.options.Reinstall || s.Manager != managerAtmos):
+		if s.Manager == managerAtmos {
+			p.readyNativeRequests[s.Name] = true
+		}
 		p.skipped++
 		ui.Infof("Skipped %s (already installed)", s.Name)
 	case s.Manager == managerAtmos:
@@ -293,7 +298,7 @@ func (p *packagePlan) record(args []string, partial bool) error {
 			job = p.nativeJobByRequest[key]
 		}
 		pin, completed := p.completedNative[job]
-		if partial && !completed {
+		if partial && !completed && !p.readyNativeRequests[key] {
 			continue
 		}
 		if system {

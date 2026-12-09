@@ -332,7 +332,7 @@ func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
 	inst := NewInstallerForConfig(cfg)
 	_, err := inst.Install("demo", "cached", "1")
 	require.NoError(t, err)
-	handled, err := RunPackageRequests(t.Context(), []string{"localcmd@system", "demo/fresh@2", "demo/cached@1", "system:demo/failed@1", "demo/fresh@1", "system:demo/fresh"}, PackageOptions{Action: "install", AsDefault: true, MaxConcurrency: 3})
+	handled, err := RunPackageRequests(t.Context(), []string{"localcmd@system", "demo/fresh@2", "demo/cached@1", "system:demo/cached@1", "system:demo/failed@1", "demo/fresh@1", "system:demo/fresh"}, PackageOptions{Action: "install", AsDefault: true, MaxConcurrency: 3})
 	require.True(t, handled)
 	require.ErrorContains(t, err, "demo/failed")
 	manifest, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
@@ -343,6 +343,7 @@ func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
 	_, err = inst.FindBinaryPath("demo", "fresh", "2")
 	require.NoError(t, err)
 	require.Equal(t, []string{"1"}, manifest.Tools["demo/cached"])
+	require.Equal(t, []string{"1"}, manifest.Tools["system:demo/cached"])
 	require.Equal(t, []string{"present"}, manifest.Tools["system:demo/fresh"])
 	require.NotContains(t, manifest.Tools, "system:demo/failed")
 	require.NotContains(t, manifest.Tools, "demo/failed")
@@ -374,9 +375,14 @@ func TestInstalledCatalogBindingsSurviveClean(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, tarball.Close())
 			require.NoError(t, compress.Close())
-			var calls atomic.Int32
+			var offline atomic.Bool
+			var offlineRequests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				if offline.Load() {
+					offlineRequests.Add(1)
+					http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
+					return
+				}
 				switch r.URL.Path {
 				case "/archive":
 					_, _ = w.Write(archive.Bytes())
@@ -411,8 +417,7 @@ func TestInstalledCatalogBindingsSurviveClean(t *testing.T) {
 				// Simulate older installations for which only the disposable catalogs exist.
 				require.NoError(t, os.RemoveAll(filepath.Join(cfg.Toolchain.InstallPath, "installed-bindings")))
 			}
-			server.Close()
-			before := calls.Load()
+			offline.Store(true)
 			require.NoError(t, RunClean(cfg.Toolchain.InstallPath, cache, filepath.Join(root, "temp"), CleanOptions{CacheOnly: true, Force: true, MiseCacheDir: mise}))
 			entries, err := filepath.Glob(filepath.Join(mise, "*.tar.gz"))
 			require.NoError(t, err)
@@ -444,7 +449,7 @@ func TestInstalledCatalogBindingsSurviveClean(t *testing.T) {
 			cfg.Toolchain.Registries[0].Source += "-changed"
 			_, _, err = fresh.ResolveInstalledIdentity("mise:team/dev", "2.0")
 			require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
-			require.Equal(t, before, calls.Load())
+			require.Zero(t, offlineRequests.Load())
 		})
 	}
 }
