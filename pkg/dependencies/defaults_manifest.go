@@ -132,14 +132,19 @@ func (ids *toolIdentity) hostIdentities(manifest, explicit map[string]string) ma
 	}
 	hosts := make(map[string]string, len(versions))
 	for name, version := range versions {
-		hosts[name] = name
-		if _, _, canonical := splitOwnerRepo(name); !canonical && len(nativeNames) > 0 {
-			if id, err := ids.nativeIdentity(name, version, ids.localOnly); err == nil {
-				hosts[name] = id
-			}
-		}
+		hosts[name] = ids.hostIdentity(name, version, len(nativeNames) > 0)
 	}
 	return hosts
+}
+
+func (ids *toolIdentity) hostIdentity(name, version string, compareNative bool) string {
+	if _, _, canonical := splitOwnerRepo(name); canonical || !compareNative {
+		return name
+	}
+	if id, err := ids.nativeIdentity(name, version, ids.localOnly); err == nil {
+		return id
+	}
+	return name
 }
 
 func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hosts map[string]string, overridden map[string]bool) (string, bool) {
