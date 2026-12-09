@@ -33,8 +33,9 @@ func WithProcessTemplates(enabled bool) ProcessOption {
 
 // WithProcessYamlFunctions controls whether YAML functions (!terraform.output, !terraform.state,
 // !template, !store, etc.) are resolved during processing.
-// When false, YAML function tags are preserved as raw strings.
-// Defaults to true when not specified.
+// When false, the functions are left unevaluated: they are returned as yamlsource.Unevaluated
+// values on an edition with explicit YAML tags, and as the legacy "!tag argument" strings on an
+// earlier edition (see yamlsource.Unevaluated). Defaults to true when not specified.
 //
 //nolint:lintroller // Trivial closure constructor - no perf tracking needed.
 func WithProcessYamlFunctions(enabled bool) ProcessOption {

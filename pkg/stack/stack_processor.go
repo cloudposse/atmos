@@ -13,7 +13,8 @@ import (
 // terraform-provider-utils, data "utils_stack_config_yaml" and "utils_spacelift_stack_config").
 // An unevaluated YAML function is never returned as Atmos's internal source transport: the maps
 // hold yamlsource.Unevaluated values (see yamlsource.Public), and the YAML documents hold the
-// tagged nodes the Atmos CLI prints, such as `!env "AWS_REGION"`.
+// tagged nodes the Atmos CLI prints, such as `!env "AWS_REGION"`. On an edition before explicit
+// YAML tags both hold the legacy "!tag argument" strings instead (see yamlsource.Unevaluated).
 func ProcessYAMLConfigFiles(
 	atmosConfig *schema.AtmosConfiguration,
 	stacksBasePath string,
