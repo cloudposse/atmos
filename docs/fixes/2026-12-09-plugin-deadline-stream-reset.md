@@ -28,14 +28,19 @@ failure seen in CI (an acceptance shard on PR #3844).
 - `pkg/plugin/runtime/native/lifecycle.go`: `deadlineExceeded` also counts a `Canceled` status as a timeout
   when the call had a deadline, the deadline has passed, and the caller has not cancelled the call. A
   cancellation before the deadline, a caller cancellation, and calls without a deadline are unchanged.
+  The context's `Err()` is read once, so the host's timer firing between two reads cannot turn a
+  timeout into a cancellation (CodeRabbit review).
 - `pkg/plugin/runtime/native/deadline_race_test.go` (new): table test of the classification, including the
-  negative cases.
+  negative cases and the timer firing during classification. The call context is a mockgen-generated
+  `context.Context` mock (`mock_context_test.go`).
 
 ## Validation
 
 - `TestDeadlineExceededRecognizesTheServerDeadlineReset` failed before the change (only the
-  stream-reset case) and passes after it.
-- `go test ./pkg/plugin/...` passed, including `TestRPCFailuresAndDeadlineAreSafe`.
+  stream-reset case) and passes after it. Its "host deadline fires during classification" case fails
+  against the earlier double `Err()` read and passes with the single read.
+- `go test ./pkg/plugin/...` passed, including `TestRPCFailuresAndDeadlineAreSafe`; after the review
+  fix, `go test -race ./pkg/plugin/runtime/native/` passed.
 - The original race could not be reproduced locally (240 stressed runs passed before the fix), so the
   regression test reproduces the exact state instead: a passed deadline, a nil context error and the
   stream-reset status.

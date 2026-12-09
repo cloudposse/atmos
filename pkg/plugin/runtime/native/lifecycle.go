@@ -202,8 +202,12 @@ func (h *Handle) budgetTimeoutError(work *budget) error {
 // propagated deadline passes, which the client reports as Canceled. That status counts as a
 // timeout only once the deadline has passed and the caller has not cancelled the call, so a
 // cancellation before the deadline is still reported as one.
+//
+// Err is read once: the host's deadline timer can fire at any moment, and a second read could
+// report DeadlineExceeded after the first saw nil, which must still count as a timeout.
 func deadlineExceeded(callCtx context.Context, err error) bool {
-	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+	ctxErr := callCtx.Err()
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		return true
 	}
 	deadline, hasDeadline := callCtx.Deadline()
@@ -214,7 +218,7 @@ func deadlineExceeded(callCtx context.Context, err error) bool {
 	case codes.DeadlineExceeded:
 		return true
 	case codes.Canceled:
-		return callCtx.Err() == nil && !time.Now().Before(deadline)
+		return ctxErr == nil && !time.Now().Before(deadline)
 	default:
 		return false
 	}
