@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -53,19 +54,34 @@ func (c *OIDCCredentials) GetExpiration() (*time.Time, error) {
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthOidcDecodeFailed, err)
 	}
-	// A JWT NumericDate may be written as an integer or a floating-point number (4102444800 or
-	// 4102444800.0); both mean the same second, and fractional seconds are dropped.
-	var claims struct {
-		Exp float64 `json:"exp"`
-	}
+	// Read claims by exact name, so a differently cased claim such as "EXP" cannot replace "exp".
+	var claims map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return nil, errors.Join(errUtils.ErrAuthOidcUnmarshalFailed, err)
 	}
-	if claims.Exp < 1 || claims.Exp >= math.MaxInt64 {
+	return expirationClaim(claims["exp"])
+}
+
+// expirationClaim reads an exp claim. A JWT NumericDate may be written as an integer or a
+// floating-point number (4102444800 or 4102444800.0); both mean the same second, and fractional
+// seconds are dropped. An absent, null or zero exp means no derivable expiration. An exp that does
+// not fit a Unix time is an error, so IsExpired fails closed; a negative one is in the past.
+func expirationClaim(raw json.RawMessage) (*time.Time, error) {
+	if raw == nil {
 		return nil, nil
 	}
+	var seconds float64
+	if err := json.Unmarshal(raw, &seconds); err != nil {
+		return nil, errors.Join(errUtils.ErrAuthOidcUnmarshalFailed, err)
+	}
+	if seconds == 0 {
+		return nil, nil
+	}
+	if seconds <= math.MinInt64 || seconds >= math.MaxInt64 {
+		return nil, fmt.Errorf("%w: exp claim is out of range", errUtils.ErrAuthOidcUnmarshalFailed)
+	}
 	// Convert to local timezone for display to user.
-	t := time.Unix(int64(claims.Exp), 0).Local()
+	t := time.Unix(int64(seconds), 0).Local()
 	return &t, nil
 }
 

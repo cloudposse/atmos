@@ -81,7 +81,7 @@ func TestWorkloadJWTAcceptsAFloatingPointExpiry(t *testing.T) {
 	expiresAt := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
 	// A JWT NumericDate may be a floating-point number; json.Marshal would print an integer.
 	payload := fmt.Sprintf(`{"iss":%q,"sub":%q,"aud":%q,"exp":%d.0}`, workloadIssuerValue, workloadSubjectValue, workloadAudienceSTS, expiresAt.Unix())
-	token := "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + workloadSignature
+	token := "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + workloadSignature // gitleaks:allow -- Fake unsigned JWT for a unit test.
 	credentials := &types.OIDCCredentials{Token: token, Audience: workloadAudienceSTS}
 
 	encoded, err := New().Encode(credentials, []string{"workload-jwt/v1"})
@@ -94,6 +94,26 @@ func TestWorkloadJWTAcceptsAFloatingPointExpiry(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, expiration)
 	assert.Equal(t, expiresAt, expiration.UTC(), "the decoded credential keeps the accepted lifetime")
+	assert.False(t, decoded.IsExpired())
+}
+
+func TestWorkloadJWTDecodedCredentialIgnoresDifferentlyCasedExpiry(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+	// A later "EXP" must not replace "exp" in the codec or in the decoded credential.
+	payload := fmt.Sprintf(`{"iss":%q,"sub":%q,"aud":%q,"exp":%d,"EXP":1}`, workloadIssuerValue, workloadSubjectValue, workloadAudienceSTS, expiresAt.Unix())
+	credentials := &types.OIDCCredentials{Token: "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + workloadSignature, Audience: workloadAudienceSTS} // gitleaks:allow -- Fake unsigned JWT for a unit test.
+
+	encoded, err := New().Encode(credentials, []string{"workload-jwt/v1"})
+	require.NoError(t, err)
+	assert.Equal(t, expiresAt, encoded.GetExpiresAt().AsTime())
+
+	decoded, err := New().Decode(encoded, []string{"workload-jwt/v1"})
+	require.NoError(t, err)
+	expiration, err := decoded.GetExpiration()
+	require.NoError(t, err)
+	require.NotNil(t, expiration)
+	assert.Equal(t, expiresAt, expiration.UTC())
 	assert.False(t, decoded.IsExpired())
 }
 

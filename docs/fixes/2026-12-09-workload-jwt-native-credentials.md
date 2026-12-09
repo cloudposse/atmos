@@ -32,8 +32,9 @@ Design and contract details: `docs/prd/plugins/workload-jwt-credential-contract.
     `expires_at` equals `exp`, and that the token is not expired; it returns `types.OIDCCredentials`, so plugin
     providers that produce `workload-jwt/v1` also feed built-in identities.
   - Every rejection wraps `ErrPluginProtocol` with a fixed reason that never contains the token or claims.
-- `pkg/auth/types/github_oidc_credentials.go`: `GetExpiration` reads a floating-point `exp` too, so a decoded
-  credential keeps the lifetime the codec accepted.
+- `pkg/auth/types/github_oidc_credentials.go`: `GetExpiration` reads `exp` by its exact name and accepts a
+  floating-point value, so a decoded credential keeps the lifetime the codec accepted. An absent or zero `exp`
+  still means no expiration; an out-of-range one is an error, so `IsExpired` fails closed.
 - `pkg/plugin/credential/registry.go`: registers the decoder and the `*types.OIDCCredentials` encoder. `Encode`
   still requires the identity to accept the contract exactly, so identities that accept only `oidc/v1` never
   receive the token.
