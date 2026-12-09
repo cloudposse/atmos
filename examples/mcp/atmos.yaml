@@ -1,8 +1,8 @@
-# Share this AWS MCP server catalog with the team's coding assistants.
-# From this directory, run `atmos mcp export` to generate .mcp.json.
-# Clients need uvx to launch the servers. Account-specific servers also use
-# the Atmos Auth identity configured below. To try one directly from Atmos,
-# run `atmos mcp tools aws-docs`.
+# Run AWS MCP servers locally, export their configuration to IDEs and agent
+# harnesses, or call their tools from Atmos AI. For example:
+#   atmos mcp test aws-docs
+#   atmos mcp export
+#   atmos ai ask --mcp aws-docs "How do S3 lifecycle rules work?"
 
 base_path: "."
 

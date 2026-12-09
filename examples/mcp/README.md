@@ -1,5 +1,5 @@
 ---
-title: Distribute MCP server configuration
+title: Run, share, and use MCP servers with Atmos
 tags: [AI]
 related_docs:
   - label: "MCP commands"
@@ -8,15 +8,33 @@ related_docs:
     url: /cli/configuration/mcp
 ---
 
-# Distribute MCP server configuration
+# Run, share, and use MCP servers with Atmos
 
-Keep your team's MCP server commands, environment variables, and AWS identity
-names in version control. Each developer can use Atmos to turn the same
-[`mcp.servers` definitions](atmos.yaml) into a configuration their client can read.
+Define your team's MCP servers once under [`mcp.servers` in atmos.yaml](atmos.yaml).
+Those definitions tell MCP clients how to launch servers locally, can be exported
+for other IDEs and agent harnesses, and are available to the Atmos AI harness.
 
 ```shell
 atmos init examples/mcp
 cd mcp
+```
+
+## Run a server locally
+
+The `aws-docs` entry tells the client to launch the AWS documentation server
+with `uvx` and communicate over standard input and output. With `uvx` on your
+`PATH`, start the server and check the connection:
+
+```shell
+atmos mcp test aws-docs
+```
+
+To expose Atmos's own tools as a local MCP server, see the
+[coding assistants example](../mcp-for-ai-coding-assistants/README.md#host-atmos-tools-locally).
+
+## Distribute the catalog to other clients
+
+```shell
 atmos mcp export
 ```
 
@@ -25,9 +43,18 @@ Open the generated `.mcp.json` and compare two entries. Claude Code can launch
 `atmos auth exec -i readonly -- uvx …` so Atmos supplies AWS credentials
 when the server starts. You can generate and inspect both entries before signing in.
 
+## Use MCP tools from Atmos AI
+
+Set `ANTHROPIC_API_KEY` for the AI provider configured in this example. Ask a
+question with an explicit server, or omit `--mcp` to let Atmos select one:
+
+```shell
+atmos ai ask --mcp aws-docs "How do I configure S3 bucket lifecycle rules?"
+```
+
 ## Guides
 
 - [Share definitions across projects and export them for an editor](docs/export-to-an-editor.md)
-- [Browse the AWS servers and optionally call one from Atmos](docs/server-routing.md)
+- [Choose an AWS MCP server for an Atmos AI session](docs/server-routing.md)
 - [See sample documentation and billing responses](docs/documentation-and-billing.md)
 - [See sample security and IAM responses](docs/security-and-iam.md)

@@ -1,5 +1,5 @@
 ---
-title: Distribute MCP configuration to coding assistants
+title: Share local MCP servers with coding assistants
 tags: [AI]
 related_docs:
   - label: "MCP commands"
@@ -8,7 +8,7 @@ related_docs:
     url: /cli/configuration/mcp
 ---
 
-# Distribute MCP configuration to coding assistants
+# Share local MCP servers with coding assistants
 
 Give developers using Claude Code, Cursor, Gemini CLI, or Codex the same set of
 MCP servers. Maintain the server definitions in [atmos.yaml](atmos.yaml) and
@@ -18,6 +18,22 @@ generate the configuration for each developer's client.
 atmos init examples/mcp-for-ai-coding-assistants
 cd mcp-for-ai-coding-assistants
 ```
+
+## Host Atmos tools locally
+
+The `atmos` entry in this catalog lets a client launch `atmos mcp start` as a
+local subprocess. It exposes tools for inspecting stacks and components over
+standard input and output. Test that handshake from the project directory:
+
+```shell
+atmos mcp test atmos
+```
+
+Other entries launch their own server processes. For example, `aws-docs` runs
+the AWS documentation server with `uvx`. To call it from the Atmos AI harness,
+see the [Atmos AI example](../mcp/README.md#use-mcp-tools-from-atmos-ai).
+
+## Distribute the catalog to your client
 
 Choose the export for your client. Each command writes a complete file.
 If the destination already contains settings, export to a temporary file with
