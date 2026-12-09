@@ -119,8 +119,16 @@ func RequireNoProjectPath(t *testing.T, value any, project Project) {
 	defer perf.Track(nil, "sourcetest.RequireNoProjectPath")()
 
 	t.Helper()
+	RequireNoProjectPathText(t, serialize(t, value), project)
+}
+
+// RequireNoProjectPathText is RequireNoProjectPath for text that is already serialized, such as
+// the YAML documents the stack processor returns.
+func RequireNoProjectPathText(t *testing.T, text string, project Project) {
+	defer perf.Track(nil, "sourcetest.RequireNoProjectPathText")()
+
+	t.Helper()
 	require.NotEmpty(t, project.Dir, "the project must have a directory")
-	text := serialize(t, value)
 	require.NotContains(t, text, project.Dir, "the value must not contain the project path")
 	require.NotContains(t, text, filepath.ToSlash(project.Dir), "the value must not contain the project path")
 }

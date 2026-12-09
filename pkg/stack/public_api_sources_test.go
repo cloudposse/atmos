@@ -67,6 +67,7 @@ func TestProcessYAMLConfigFilesReturnsUnevaluatedFunctions(t *testing.T) {
 	t.Run("documents keep function tags", func(t *testing.T) {
 		require.Len(t, list, 1)
 		sourcetest.RequireNoTransportText(t, list[0])
+		sourcetest.RequireNoProjectPathText(t, list[0], project)
 		assert.Contains(t, list[0], `region: !env "AWS_REGION"`)
 		assert.Contains(t, list[0], `quoted: '!env QUOTED'`, "an authored string stays a string")
 		// The public decoder reads a document back into the same values the maps hold.
@@ -177,6 +178,7 @@ func TestProcessYAMLConfigFilesConvertsSourcesInterpolatedByImportTemplates(t *t
 
 	require.Len(t, list, 1)
 	sourcetest.RequireNoTransportText(t, list[0])
+	sourcetest.RequireNoProjectPathText(t, list[0], project)
 	var document map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(list[0]), &document))
 	assert.Equal(t, "!env AWS_REGION-suffix", appVars(t, document)["name"])
