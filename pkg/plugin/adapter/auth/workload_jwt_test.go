@@ -23,17 +23,16 @@ import (
 )
 
 const (
-	// workloadBrokerFixtureName is the identity the fixture plugin treats as a workload broker,
-	// such as an OpenBao JWT-auth identity.
+	// The identity the fixture plugin treats as a workload broker, such as an OpenBao JWT-auth identity.
 	workloadBrokerFixtureName = "workload-broker"
 	workloadFixtureAudience   = "openbao"
 	workloadFixtureSubject    = "repo:acme/infra:ref:refs/heads/main"
-	// workloadFixtureExpiry is the token's exp claim: 2100-01-01T00:00:00Z.
+	// The token's exp claim: 2100-01-01T00:00:00Z.
 	workloadFixtureExpiry = 4102444800
 )
 
 // workloadFixtureToken is a workload identity JWT both the test and the fixture plugin process know.
-var workloadFixtureToken = "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(
+var workloadFixtureToken = "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte( // gitleaks:allow -- Fake unsigned JWT for a unit test.
 	`{"iss":"https://token.actions.githubusercontent.com","sub":"`+workloadFixtureSubject+`","aud":"`+workloadFixtureAudience+`","exp":4102444800}`,
 )) + ".c2lnbmF0dXJl"
 

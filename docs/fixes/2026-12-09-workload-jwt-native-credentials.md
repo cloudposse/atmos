@@ -24,12 +24,16 @@ Design and contract details: `docs/prd/plugins/workload-jwt-credential-contract.
 
 - `pkg/auth/types/credential_contract.go`: new `WorkloadJWTContract = "workload-jwt/v1"`.
 - `pkg/plugin/credential/workload_jwt.go` (new): codec for `workload-jwt/v1`.
-  - Encoding reads `iss`, `sub`, `aud` and `exp` from the token, requires the requested audience to be one of
-    the token's `aud` values, sets `expires_at` to `exp`, and marks `token` sensitive.
+  - Encoding checks that the token is three base64url parts with a JSON object header and claims set,
+    reads `iss`, `sub`, `aud` and `exp` by exact claim name (`exp` may be an integer or a float), requires
+    the requested audience to be one of the token's `aud` values, sets `expires_at` to `exp`, and marks
+    `token` sensitive.
   - Decoding validates the closed field set, that `issuer`/`subject`/`audience` match the token, that
     `expires_at` equals `exp`, and that the token is not expired; it returns `types.OIDCCredentials`, so plugin
     providers that produce `workload-jwt/v1` also feed built-in identities.
   - Every rejection wraps `ErrPluginProtocol` with a fixed reason that never contains the token or claims.
+- `pkg/auth/types/github_oidc_credentials.go`: `GetExpiration` reads a floating-point `exp` too, so a decoded
+  credential keeps the lifetime the codec accepted.
 - `pkg/plugin/credential/registry.go`: registers the decoder and the `*types.OIDCCredentials` encoder. `Encode`
   still requires the identity to accept the contract exactly, so identities that accept only `oidc/v1` never
   receive the token.

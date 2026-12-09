@@ -129,11 +129,13 @@ func TestGitHubOIDCChainsAreValidatedAgainstTheWorkloadContract(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("aws/assume-role consumes the workload token", func(t *testing.T) {
+		t.Parallel()
 		m := &manager{chain: []string{"github-oidc", "deploy"}, providers: map[string]types.Provider{"github-oidc": githubOIDC}, identities: map[string]types.Identity{"deploy": assumeRole}}
 		require.NoError(t, m.validateChainCredentialContracts())
 	})
 
 	t.Run("a native identity that accepts only oidc/v1 fails before login", func(t *testing.T) {
+		t.Parallel()
 		controller := gomock.NewController(t)
 		broker := &contractIdentity{types.NewMockIdentity(controller), types.NewMockCredentialContractProvider(controller)}
 		broker.MockCredentialContractProvider.EXPECT().CredentialContract().Return(types.CredentialContract{Accepts: []string{"oidc/v1"}, Produces: []string{"aws/v1"}})
@@ -144,6 +146,7 @@ func TestGitHubOIDCChainsAreValidatedAgainstTheWorkloadContract(t *testing.T) {
 	})
 
 	t.Run("a native identity that accepts workload-jwt/v1 is allowed", func(t *testing.T) {
+		t.Parallel()
 		controller := gomock.NewController(t)
 		broker := &contractIdentity{types.NewMockIdentity(controller), types.NewMockCredentialContractProvider(controller)}
 		broker.MockCredentialContractProvider.EXPECT().CredentialContract().Return(types.CredentialContract{Accepts: []string{types.WorkloadJWTContract}, Produces: []string{"environment/v1"}})

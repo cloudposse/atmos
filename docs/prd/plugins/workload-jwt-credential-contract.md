@@ -39,7 +39,7 @@ Name: `workload-jwt/v1`. The envelope uses the common `{type, expires_at, data, 
 
 | `data` field | Requirement |
 |---|---|
-| `token` | Required. A compact JWS: exactly three non-empty dot-separated parts. Always sensitive. |
+| `token` | Required. A compact JWS: exactly three non-empty base64url parts, whose header and payload are JSON objects. Always sensitive. |
 | `audience` | Required. The audience the token was requested for. Must be one of the token's `aud` values (`aud` may be a string or a list of strings). |
 | `issuer` | Required. Equal to the token's `iss` claim. |
 | `subject` | Required. Equal to the token's `sub` claim. |
@@ -49,6 +49,9 @@ Rules:
 - No other `data` fields are allowed, so the contract cannot grow silently; a new field needs `v2`.
 - The token must carry `iss`, `sub`, `aud` and a positive numeric `exp`. A token without `exp` is rejected:
   a credential without a lifetime cannot be cached or bounded.
+- Claims are read by their exact names: a differently cased claim such as `EXP` neither replaces nor
+  satisfies a registered one. `exp` may be an integer or a floating-point NumericDate (`4102444800` or
+  `4102444800.0`); fractional seconds are dropped.
 - `expires_at` equals the token's `exp` (second precision). The envelope cannot extend the token's life,
   and cannot shorten it either, because the token itself stays valid until `exp`.
 - An expired token or envelope is rejected.

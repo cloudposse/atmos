@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -52,17 +53,19 @@ func (c *OIDCCredentials) GetExpiration() (*time.Time, error) {
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthOidcDecodeFailed, err)
 	}
+	// A JWT NumericDate may be written as an integer or a floating-point number (4102444800 or
+	// 4102444800.0); both mean the same second, and fractional seconds are dropped.
 	var claims struct {
-		Exp int64 `json:"exp"`
+		Exp float64 `json:"exp"`
 	}
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return nil, errors.Join(errUtils.ErrAuthOidcUnmarshalFailed, err)
 	}
-	if claims.Exp == 0 {
+	if claims.Exp < 1 || claims.Exp >= math.MaxInt64 {
 		return nil, nil
 	}
 	// Convert to local timezone for display to user.
-	t := time.Unix(claims.Exp, 0).Local()
+	t := time.Unix(int64(claims.Exp), 0).Local()
 	return &t, nil
 }
 

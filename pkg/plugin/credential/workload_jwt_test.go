@@ -3,6 +3,7 @@ package credential
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ const (
 	workloadIssuerValue  = "https://token.actions.githubusercontent.com"
 	workloadSubjectValue = "repo:acme/infra:ref:refs/heads/main"
 	workloadAudienceSTS  = "sts.amazonaws.com"
-	// workloadSignature stands in for a signature, which the contract does not verify.
+	// The signature placeholder; the contract does not verify signatures.
 	workloadSignature = "c2lnbmF0dXJl"
 )
 
@@ -75,6 +76,27 @@ func TestWorkloadOIDCCredentialsEncodeAsWorkloadJWT(t *testing.T) {
 	assert.Equal(t, workloadAudienceSTS, decoded.(*types.OIDCCredentials).Audience)
 }
 
+func TestWorkloadJWTAcceptsAFloatingPointExpiry(t *testing.T) {
+	t.Parallel()
+	expiresAt := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+	// A JWT NumericDate may be a floating-point number; json.Marshal would print an integer.
+	payload := fmt.Sprintf(`{"iss":%q,"sub":%q,"aud":%q,"exp":%d.0}`, workloadIssuerValue, workloadSubjectValue, workloadAudienceSTS, expiresAt.Unix())
+	token := "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + workloadSignature
+	credentials := &types.OIDCCredentials{Token: token, Audience: workloadAudienceSTS}
+
+	encoded, err := New().Encode(credentials, []string{"workload-jwt/v1"})
+	require.NoError(t, err)
+	assert.Equal(t, expiresAt, encoded.GetExpiresAt().AsTime())
+
+	decoded, err := New().Decode(encoded, []string{"workload-jwt/v1"})
+	require.NoError(t, err)
+	expiration, err := decoded.GetExpiration()
+	require.NoError(t, err)
+	require.NotNil(t, expiration)
+	assert.Equal(t, expiresAt, expiration.UTC(), "the decoded credential keeps the accepted lifetime")
+	assert.False(t, decoded.IsExpired())
+}
+
 func TestWorkloadJWTAcceptsAnAudienceList(t *testing.T) {
 	t.Parallel()
 	claims := validClaims(time.Now().Add(time.Hour))
@@ -91,6 +113,19 @@ func TestWorkloadJWTRejectsInvalidTokens(t *testing.T) {
 		claims := validClaims(future)
 		claims[key] = value
 		return claims
+	}
+	// withClaims sets several claims, for claim names that differ only in case.
+	withClaims := func(set map[string]any) map[string]any {
+		claims := validClaims(future)
+		for key, value := range set {
+			claims[key] = value
+		}
+		return claims
+	}
+	payload := func(t *testing.T) string {
+		t.Helper()
+		parts := strings.Split(workloadTokenWith(t, validClaims(future)), ".")
+		return parts[1]
 	}
 	tests := map[string]struct {
 		token    func(t *testing.T) string
@@ -119,6 +154,27 @@ func TestWorkloadJWTRejectsInvalidTokens(t *testing.T) {
 		"payload is not base64url": {token: func(*testing.T) string { return "eyJhbGciOiJSUzI1NiJ9.***." + workloadSignature }},
 		"payload is not JSON": {token: func(*testing.T) string {
 			return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte("not json")) + "." + workloadSignature
+		}},
+		"header is not base64url": {token: func(t *testing.T) string { return "***." + payload(t) + "." + workloadSignature }},
+		"header is not a JSON object": {token: func(t *testing.T) string {
+			return base64.RawURLEncoding.EncodeToString([]byte(`["RS256"]`)) + "." + payload(t) + "." + workloadSignature
+		}},
+		"signature is not base64url": {token: func(t *testing.T) string { return "eyJhbGciOiJSUzI1NiJ9." + payload(t) + ".***" }},
+		"payload is a JSON array": {token: func(*testing.T) string {
+			return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(`[1]`)) + "." + workloadSignature
+		}},
+		// Claim names are case-sensitive: a differently cased claim neither extends nor satisfies a registered one.
+		"upper-case EXP cannot extend an expired exp": {token: func(t *testing.T) string {
+			return workloadTokenWith(t, withClaims(map[string]any{"exp": time.Now().Add(-time.Minute).Unix(), "EXP": future.Unix()}))
+		}},
+		"upper-case EXP is not an exp claim": {token: func(t *testing.T) string {
+			return workloadTokenWith(t, withClaims(map[string]any{"exp": nil, "EXP": future.Unix()}))
+		}},
+		"upper-case ISS is not an iss claim": {token: func(t *testing.T) string {
+			return workloadTokenWith(t, withClaims(map[string]any{"iss": nil, "ISS": workloadIssuerValue}))
+		}},
+		"upper-case AUD is not an aud claim": {token: func(t *testing.T) string {
+			return workloadTokenWith(t, withClaims(map[string]any{"aud": nil, "AUD": workloadAudienceSTS}))
 		}},
 	}
 	for name, test := range tests {

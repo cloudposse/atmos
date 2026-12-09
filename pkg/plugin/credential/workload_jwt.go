@@ -134,40 +134,81 @@ func workloadData(envelope *pluginv1.Credentials) (map[string]string, error) {
 }
 
 // parseWorkloadClaims reads the claims of a compact JWT. The token must have three non-empty
-// parts and carry iss, sub, aud and exp claims, and must not have expired.
+// base64url parts, a JSON object header and claims set, and iss, sub, aud and exp claims, and
+// must not have expired. The signature is not verified; the consuming broker does that.
 func parseWorkloadClaims(token string) (*workloadClaims, error) {
+	claims, err := decodeJWTClaims(token)
+	if err != nil {
+		return nil, err
+	}
+	issuer, issuerOK := stringClaim(claims, "iss")
+	subject, subjectOK := stringClaim(claims, "sub")
+	if !issuerOK || !subjectOK {
+		return nil, rejectWorkload("token has no iss or sub claim")
+	}
+	expiresAt, err := expiryClaim(claims["exp"])
+	if err != nil {
+		return nil, err
+	}
+	audiences, err := parseAudiences(claims["aud"])
+	if err != nil {
+		return nil, err
+	}
+	return &workloadClaims{issuer: issuer, subject: subject, audiences: audiences, expiresAt: expiresAt}, nil
+}
+
+// decodeJWTClaims checks the syntax of a compact JWT and returns its claims by exact name, so a
+// differently cased claim such as "EXP" can neither replace nor stand in for a registered one.
+func decodeJWTClaims(token string) (map[string]json.RawMessage, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || slices.Contains(parts, "") {
 		return nil, rejectWorkload("token is not a compact JWT")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var header map[string]json.RawMessage
+	if err := decodeJWTSegment(parts[0], &header); err != nil || header == nil {
+		return nil, rejectWorkload("token header is not a base64url JSON object")
+	}
+	var claims map[string]json.RawMessage
+	if err := decodeJWTSegment(parts[1], &claims); err != nil || claims == nil {
+		return nil, rejectWorkload("token payload is not a base64url JSON claims set")
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(parts[2]); err != nil {
+		return nil, rejectWorkload("token signature is not base64url")
+	}
+	return claims, nil
+}
+
+// decodeJWTSegment decodes one base64url JWT segment as JSON into target.
+func decodeJWTSegment(segment string, target any) error {
+	raw, err := base64.RawURLEncoding.DecodeString(segment)
 	if err != nil {
-		return nil, rejectWorkload("token payload is not base64url")
+		return err
 	}
-	var claims struct {
-		Issuer   string          `json:"iss"`
-		Subject  string          `json:"sub"`
-		Audience json.RawMessage `json:"aud"`
-		Expiry   *float64        `json:"exp"`
+	return json.Unmarshal(raw, target)
+}
+
+// stringClaim returns a non-empty string claim.
+func stringClaim(claims map[string]json.RawMessage, name string) (string, bool) {
+	var value string
+	if err := json.Unmarshal(claims[name], &value); err != nil || value == "" {
+		return "", false
 	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil, rejectWorkload("token payload is not a JSON claims set")
+	return value, true
+}
+
+// expiryClaim reads an exp claim. JWT NumericDate values may be written as integers or as
+// floating-point numbers (4102444800 or 4102444800.0); fractional seconds are dropped. The token
+// must not have expired.
+func expiryClaim(raw json.RawMessage) (time.Time, error) {
+	var seconds float64
+	if err := json.Unmarshal(raw, &seconds); err != nil || seconds < 1 || seconds >= math.MaxInt64 {
+		return time.Time{}, rejectWorkload("token has no valid exp claim")
 	}
-	if claims.Issuer == "" || claims.Subject == "" {
-		return nil, rejectWorkload("token has no iss or sub claim")
-	}
-	if claims.Expiry == nil || *claims.Expiry <= 0 || *claims.Expiry > math.MaxInt64 {
-		return nil, rejectWorkload("token has no valid exp claim")
-	}
-	expiresAt := time.Unix(int64(*claims.Expiry), 0).UTC()
+	expiresAt := time.Unix(int64(seconds), 0).UTC()
 	if !time.Now().Before(expiresAt) {
-		return nil, rejectWorkload("token has expired")
+		return time.Time{}, rejectWorkload("token has expired")
 	}
-	audiences, err := parseAudiences(claims.Audience)
-	if err != nil {
-		return nil, err
-	}
-	return &workloadClaims{issuer: claims.Issuer, subject: claims.Subject, audiences: audiences, expiresAt: expiresAt}, nil
+	return expiresAt, nil
 }
 
 // parseAudiences reads an aud claim, which is either one string or a list of strings.
