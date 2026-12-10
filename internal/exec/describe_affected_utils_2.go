@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/hashicorp/terraform-config-inspect/tfconfig"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -18,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
+	"github.com/cloudposse/atmos/pkg/terraform/inspect"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -396,7 +397,10 @@ func areTerraformComponentModulesChanged(
 		return false, err
 	}
 
-	terraformConfiguration, diags := tfconfig.LoadModule(componentPathAbs)
+	// OpenTofu 1.9+ provider iteration is a terraform-config-inspect static-parser limitation, not a
+	// configuration error, so inspect.LoadModule sets those diagnostics aside. The parser records it and
+	// keeps loading, so the module calls it returns are complete and still drive affected detection below.
+	terraformConfiguration, diags, _ := inspect.LoadModule(componentPathAbs)
 	if diags.HasErrors() {
 		diagErr := diags.Err()
 
@@ -660,8 +664,9 @@ type dependentsOptions struct {
 	RecordMetadata bool
 
 	// stacks and depIdx are resolved once by addDependentsToAffectedWithFilter and shared by every step.
-	stacks map[string]any
-	depIdx dependencyIndex
+	stacks           map[string]any
+	depIdx           dependencyIndex
+	directDependents map[ComponentStack][]schema.Dependent
 }
 
 // addDependentsToAffectedWithFilter is addDependentsToAffected plus the `--tags` / `--labels` selectors.
@@ -705,6 +710,7 @@ func addDependentsToAffectedWithFilter(
 		return err
 	}
 
+	opts.directDependents = make(map[ComponentStack][]schema.Dependent)
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
 
@@ -764,7 +770,8 @@ func addDependentsToAffectedItem(
 	}
 	a.Dependents = deps
 
-	return addDependentsToDependents(atmosConfig, &deps, opts)
+	ancestors := map[string]bool{affectedKey(a.Component, a.Stack, a.ComponentType): true}
+	return addDependentsToDependents(atmosConfig, &deps, opts, ancestors)
 }
 
 // describeDependentsFor returns the direct dependents of a component from the pre-computed stacks and index.
@@ -774,7 +781,11 @@ func describeDependentsFor(
 	stack string,
 	opts *dependentsOptions,
 ) ([]schema.Dependent, error) {
-	return ExecuteDescribeDependents(
+	key := ComponentStack{Component: component, Stack: stack}
+	if deps, ok := opts.directDependents[key]; ok {
+		return slices.Clone(deps), nil
+	}
+	deps, err := ExecuteDescribeDependents(
 		atmosConfig,
 		&DescribeDependentsArgs{
 			Component:            component,
@@ -788,6 +799,12 @@ func describeDependentsFor(
 			DepIndex:             opts.depIdx,
 		},
 	)
+	if err != nil {
+		return nil, err
+	}
+	// Each path expands its own tree. Only the direct edges are reusable.
+	opts.directDependents[key] = slices.Clone(deps)
+	return deps, nil
 }
 
 // addDependentsToDependents recursively adds dependent components and stacks to each dependent component.
@@ -796,9 +813,15 @@ func addDependentsToDependents(
 	atmosConfig *schema.AtmosConfiguration,
 	dependents *[]schema.Dependent,
 	opts *dependentsOptions,
+	ancestors map[string]bool,
 ) error {
 	for i := 0; i < len(*dependents); i++ {
 		d := &(*dependents)[i]
+		// Possible matches on unresolved context can lead back to an ancestor.
+		key := affectedKey(d.Component, d.Stack, d.ComponentType)
+		if ancestors[key] {
+			continue
+		}
 
 		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
 		if err != nil {
@@ -815,7 +838,10 @@ func addDependentsToDependents(
 		}
 		d.Dependents = deps
 
-		if err := addDependentsToDependents(atmosConfig, &deps, opts); err != nil {
+		ancestors[key] = true
+		err = addDependentsToDependents(atmosConfig, &deps, opts, ancestors)
+		delete(ancestors, key)
+		if err != nil {
 			return err
 		}
 	}

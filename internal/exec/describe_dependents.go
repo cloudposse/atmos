@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -219,7 +217,7 @@ func ExecuteDescribeDependents(
 
 	// Convert the provided component `vars` section to the `Context` structure.
 	var providedComponentVars schema.Context
-	if err := mapstructure.Decode(providedComponentVarsSection, &providedComponentVars); err != nil {
+	if err := decodeDependencyContext(providedComponentVarsSection, &providedComponentVars); err != nil {
 		return nil, err
 	}
 
@@ -404,10 +402,11 @@ func matchLegacyContextFields(dependsOn *schema.ComponentDependency, provided, s
 // matchContextField checks a single context field for dependency matching.
 // If depValue is set, it must match providedValue. If depValue is empty, providedValue must match stackValue.
 func matchContextField(depValue, providedValue, stackValue string) bool {
-	if depValue != "" {
-		return providedValue == depValue
+	if depValue == "" {
+		depValue = stackValue
 	}
-	return providedValue == stackValue
+	// Revision comparisons can rule out a legacy edge only when both values are known.
+	return providedValue == depValue || isUnresolvedComponentOutput(providedValue) || isUnresolvedComponentOutput(depValue)
 }
 
 // hasDependencyEntries reports whether a `dependencies` section declares any

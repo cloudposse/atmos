@@ -242,8 +242,10 @@ func handleAzureDownloadError(err error, tfStateFilePath, containerName string) 
 			)
 			return nil
 		case statusCodeForbiddenAzure:
+			// A 403 is on the access-failure allow-list (see ErrTerraformStateInaccessible).
 			return fmt.Errorf(
-				"%w: blob '%s' in container '%s': %v",
+				"%w: %w: blob '%s' in container '%s': %v",
+				errUtils.ErrTerraformStateInaccessible,
 				errUtils.ErrAzurePermissionDenied,
 				tfStateFilePath,
 				containerName,

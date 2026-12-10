@@ -626,13 +626,14 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 			p.evaluationSections(&info),
 		)
 		if err != nil {
-			return err
+			return p.explainRepositoryWideYAMLFunctionFailure(err, componentName, stackName)
 		}
 		info.ComponentSection = componentSection
 
 		componentSection, err = p.resolveDeferredForComponent(&info, secs.settings, stackFileName, typeName, componentName, componentSection, skip)
 		if err != nil {
-			return err
+			// A `!terraform.state` merged across manifests resolves here, after the main pass.
+			return p.explainRepositoryWideYAMLFunctionFailure(err, componentName, stackName)
 		}
 		if err := finishValues(); err != nil {
 			return err

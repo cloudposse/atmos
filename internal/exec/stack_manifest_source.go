@@ -23,6 +23,29 @@ type stackManifestInput struct {
 	computed bool
 }
 
+// manifestKeys checks file identity before workers write caches or provenance.
+func manifestKeys(inputs []stackManifestInput, stacksBasePath string) ([]string, error) {
+	keys := make([]string, len(inputs))
+	owners := make(map[string]string, len(inputs))
+	for i, input := range inputs {
+		base := stacksBasePath
+		if base == "" {
+			base = filepath.Dir(input.path)
+		}
+		relative := u.TrimBasePathFromPath(base+"/", input.path)
+		key := trimStackSuffix(relative, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
+		if input.multiple {
+			key += "#" + input.document.Name
+		}
+		if previous, found := owners[key]; found && previous != input.path {
+			return nil, fmt.Errorf("%w: %q and %q share stack manifest key %q", errUtils.ErrInvalidStackManifest, previous, input.path, key)
+		}
+		owners[key] = input.path
+		keys[i] = key
+	}
+	return keys, nil
+}
+
 func readManifestSource(path string, uncached bool, options *StackLoadOptions) (string, error) {
 	if options != nil && options.Reader != nil {
 		return readStackSource(options.Reader, path)

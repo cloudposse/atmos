@@ -423,3 +423,84 @@ func TestAffectedPolicyInventoryUsesARevisionSession(t *testing.T) {
 	_, err = affectedPolicyConfig(config, headRoot, baseRoot)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
+	t.Parallel()
+	// The comparison inventory retains the adapter's stage binding instead of reading state.
+	stage := yamlsource.Source{Tag: "!terraform.state", Argument: "env .stage", ComponentOutput: true}.Encode()
+	component := func(stage string, dep map[string]any) map[string]any {
+		return map[string]any{
+			"vars":     map[string]any{"stage": stage, "tenant": "acme"},
+			"settings": map[string]any{"depends_on": []any{dep}},
+		}
+	}
+	components := map[string]any{
+		"vpc":          component(stage, map[string]any{"component": "implicit", "stage": "dev"}),
+		"explicit":     component("prod", map[string]any{"component": "vpc", "stage": "dev"}),
+		"implicit":     component("dev", map[string]any{"component": "vpc"}),
+		"other-tenant": component("dev", map[string]any{"component": "vpc", "tenant": "other"}),
+		"other-stack":  component("dev", map[string]any{"component": "vpc", "stack": "other"}),
+	}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+	idx, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	a := schema.Affected{Stack: "dev", Component: "vpc", ComponentType: "terraform"}
+	err = addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, &dependentsOptions{stacks: stacks, depIdx: idx, directDependents: make(map[ComponentStack][]schema.Dependent)})
+	require.NoError(t, err)
+	names := make([]string, 0, len(a.Dependents))
+	for _, dep := range a.Dependents {
+		names = append(names, dep.Component)
+		if dep.Component == "implicit" {
+			require.Len(t, dep.Dependents, 1)
+			require.Equal(t, "vpc", dep.Dependents[0].Component)
+			require.Empty(t, dep.Dependents[0].Dependents)
+		}
+	}
+	require.ElementsMatch(t, []string{"explicit", "implicit"}, names)
+}
+
+func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
+	t.Parallel()
+	component := func(dependencies ...string) map[string]any {
+		deps := make([]any, 0, len(dependencies))
+		for _, name := range dependencies {
+			deps = append(deps, map[string]any{"component": name})
+		}
+		return map[string]any{"vars": map[string]any{}, "settings": map[string]any{"depends_on": deps}}
+	}
+	components := map[string]any{
+		"root": component(), "left": component("root", "shared"), "right": component("root"),
+		"shared": component("left", "right"), "leaf": component("shared"),
+	}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+	index, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	opts := &dependentsOptions{stacks: stacks, depIdx: index, directDependents: make(map[ComponentStack][]schema.Dependent)}
+	a := schema.Affected{Stack: "dev", Component: "root", ComponentType: "terraform"}
+	config := &schema.AtmosConfiguration{}
+	require.NoError(t, addDependentsToAffectedItem(config, &a, opts))
+	require.Len(t, opts.directDependents, len(components))
+	require.Len(t, a.Dependents, 2)
+	for _, branch := range a.Dependents {
+		require.Len(t, branch.Dependents, 1)
+		shared := branch.Dependents[0]
+		require.Equal(t, "shared", shared.Component)
+		require.Len(t, shared.Dependents, 2)
+		for _, child := range shared.Dependents {
+			if branch.Component == "right" && child.Component == "left" {
+				require.Len(t, child.Dependents, 1)
+				require.Equal(t, "shared", child.Dependents[0].Component)
+			} else {
+				require.Empty(t, child.Dependents)
+			}
+		}
+	}
+	// A second lookup must use the unexpanded edges saved for this inventory.
+	delete(index, "shared")
+	direct, err := describeDependentsFor(config, "shared", "dev", opts)
+	require.NoError(t, err)
+	require.Len(t, direct, 2)
+	for _, dep := range direct {
+		require.Empty(t, dep.Dependents)
+	}
+}

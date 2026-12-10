@@ -234,3 +234,101 @@ func TestBoundSecretConversionDistinguishesRealValues(t *testing.T) {
 	_, err = env(mask, true)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a real environment value matching the mask must still be converted")
 }
+
+func TestPartiallyMaskedObjectConversion(t *testing.T) {
+	mask := iolib.GetContext().Masker().Replacement()
+	bound := stackInputType{
+		encodedType: `["object",{"token":"string","enabled":"bool","region":"string"},["region"]]`,
+		constraint:  `object({token=string,enabled=bool,region=optional(string,"us-east-1")})`,
+	}
+	convert := bound.afterEvaluation(map[string]any{"token": "!secret TOKEN", "enabled": "false"}, delimiters.Default())
+	input := map[string]any{"token": mask, "enabled": "false"}
+	got, err := convert(input, true)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"token": mask, "enabled": false, "region": "us-east-1"}, got)
+	input["enabled"] = "invalid"
+	_, err = convert(input, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+}
+
+func TestMaskedBooleanListValidatesOtherElements(t *testing.T) {
+	mask := iolib.GetContext().Masker().Replacement()
+	bound := stackInputType{encodedType: `["list","bool"]`}
+	secret := yamlsource.Source{Tag: "!secret", Argument: "FLAG"}.Encode()
+	for _, source := range [][]any{{secret, "false"}, {"!unset", secret, "false"}} {
+		convert := bound.afterEvaluation(source, delimiters.Default())
+		input := []any{mask, "false"}
+		got, err := convert(input, true)
+		require.NoError(t, err)
+		require.Equal(t, []any{mask, "false"}, got)
+		input[1] = mask
+		_, err = convert(input, true)
+		require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	}
+}
+
+func TestDescribeStacksMasksListBindingAfterUnset(t *testing.T) {
+	for _, edition := range []string{"2026-10-19", "2026-10-20"} {
+		t.Run(edition, func(t *testing.T) {
+			config := bindingTestConfig(t, `name: prod
+vars:
+  flags:
+    - !unset
+    - !secret FEATURE_FLAG
+    - "false"
+components:
+  terraform:
+    app:
+      secrets:
+        vars:
+          FEATURE_FLAG: {store: missing-store}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flags, type: '["list","bool"]'}
+`)
+			config.Edition = edition
+			stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+			require.NoError(t, err)
+			app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			require.Equal(t, []any{iolib.GetContext().Masker().Replacement(), "false"}, app["vars"].(map[string]any)["enabled"])
+		})
+	}
+}
+
+func TestPartialObjectBindingConvertsOnlyInheritedFields(t *testing.T) {
+	t.Setenv("ATMOS_OBJECT_FLAG", "false")
+	config := bindingTestConfig(t, `name: prod
+vars:
+  payload:
+    nested:
+      enabled: !env ATMOS_OBJECT_FLAG
+      replacement: true
+    region: us-east-1
+components:
+  terraform:
+    app:
+      vars:
+        config:
+          nested:
+            replacement: component-authored
+          region: us-west-2
+          extra: "007"
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config:
+              name: payload
+              type: '["object",{"nested":["object",{"enabled":"bool","replacement":"bool"}],"region":"string"}]'
+`)
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	want := map[string]any{"nested": map[string]any{"enabled": false, "replacement": "component-authored"}, "region": "us-west-2", "extra": "007"}
+	require.Equal(t, want, info.ComponentVarsSection["config"])
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, want, app["vars"].(map[string]any)["config"])
+}
