@@ -30,7 +30,7 @@ func deviceInteraction() *pluginv1.Interaction {
 func TestDeviceInteractionOnlyPresentsValidatedFields(t *testing.T) {
 	t.Parallel()
 	var output strings.Builder
-	handler := interactionHandler(t.Context(), true, func(uri, code string) { fmt.Fprintf(&output, "%s %s", uri, code) })
+	handler := interactionHandler(t.Context(), true, interactionPresenter{deviceCode: func(uri, code string) { fmt.Fprintf(&output, "%s %s", uri, code) }})
 	require.NoError(t, handler(deviceInteraction()))
 	assert.Equal(t, "https://issuer.example/device ABCD-EFGH", output.String())
 	assert.NotContains(t, output.String(), "synthetic-private")
@@ -64,7 +64,7 @@ func TestDeviceInteractionRejectsUnsafeOrUnknownData(t *testing.T) {
 	} {
 		prompt := deviceInteraction()
 		change(prompt)
-		handler := interactionHandler(t.Context(), true, func(string, string) { t.Error("invalid prompt reached UI") })
+		handler := interactionHandler(t.Context(), true, interactionPresenter{deviceCode: func(string, string) { t.Error("invalid prompt reached UI") }})
 		err := handler(prompt)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "synthetic-private")
@@ -76,9 +76,9 @@ func TestDeviceInteractionRequiresAnActiveInteractiveInvocation(t *testing.T) {
 	never := func(string, string) { t.Error("unavailable invocation reached UI") }
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, interactionHandler(ctx, true, never)(deviceInteraction()), context.Canceled)
-	require.ErrorIs(t, interactionHandler(t.Context(), false, never)(deviceInteraction()), errUtils.ErrPluginInteractionRequired)
-	require.ErrorIs(t, interactionHandler(t.Context(), true, nil)(deviceInteraction()), errUtils.ErrPluginInteractionRequired)
+	require.ErrorIs(t, interactionHandler(ctx, true, interactionPresenter{deviceCode: never})(deviceInteraction()), context.Canceled)
+	require.ErrorIs(t, interactionHandler(t.Context(), false, interactionPresenter{deviceCode: never})(deviceInteraction()), errUtils.ErrPluginInteractionRequired)
+	require.ErrorIs(t, interactionHandler(t.Context(), true, interactionPresenter{})(deviceInteraction()), errUtils.ErrPluginInteractionRequired)
 }
 
 func TestCredentialStreamPresentsDeviceCodeBeforeReturningCredentials(t *testing.T) {
@@ -93,7 +93,7 @@ func TestCredentialStreamPresentsDeviceCodeBeforeReturningCredentials(t *testing
 		stream.EXPECT().Recv().Return(nil, io.EOF),
 	)
 	presented := false
-	actual, err := receiveCredentials(stream, interactionHandler(t.Context(), true, func(string, string) { presented = true }), nil)
+	actual, err := receiveCredentials(stream, interactionHandler(t.Context(), true, interactionPresenter{deviceCode: func(string, string) { presented = true }}), nil)
 	require.NoError(t, err)
 	assert.True(t, presented)
 	assert.Equal(t, credentials, actual)
@@ -132,7 +132,7 @@ func TestCredentialStreamPresentsDeviceCodeOnStderrBeforeResult(t *testing.T) {
 		}),
 		stream.EXPECT().Recv().Return(nil, io.EOF),
 	)
-	actual, err := receiveCredentials(stream, interactionHandler(t.Context(), true, presentDeviceCode), nil)
+	actual, err := receiveCredentials(stream, interactionHandler(t.Context(), true, defaultInteractionPresenter()), nil)
 	require.NoError(t, err)
 	require.Equal(t, credentials, actual)
 	require.Empty(t, stdout.String())
@@ -144,7 +144,7 @@ func TestCredentialStreamRejectsUnrenderableOrRepeatedInteractions(t *testing.T)
 		stream := NewMockcredentialStream(gomock.NewController(t))
 		prompt := &pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Interaction{Interaction: deviceInteraction()}}
 		stream.EXPECT().Recv().Return(prompt, nil).Times(map[bool]int{false: 1, true: 2}[interactive])
-		actual, err := receiveCredentials(stream, interactionHandler(t.Context(), interactive, func(string, string) {}), nil)
+		actual, err := receiveCredentials(stream, interactionHandler(t.Context(), interactive, interactionPresenter{deviceCode: func(string, string) {}}), nil)
 		require.ErrorIs(t, err, errUtils.ErrPluginInteractionRequired)
 		assert.Nil(t, actual)
 	}

@@ -34,6 +34,9 @@ type providerFixture struct {
 }
 
 func (*providerFixture) Authenticate(request *pluginv1.ProviderRequest, stream grpc.ServerStreamingServer[pluginv1.AuthenticateEvent]) error {
+	if fixture, ok := browserWaitFixtures[request.Name]; ok {
+		return sendBrowserWait(stream, request.Invocation, fixture)
+	}
 	if request.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), request.Invocation)
 	}
@@ -74,6 +77,9 @@ type identityFixture struct {
 
 func (*identityFixture) Authenticate(request *pluginv1.IdentityAuthenticateRequest, stream grpc.ServerStreamingServer[pluginv1.AuthenticateEvent]) error {
 	identity := request.Identity
+	if fixture, ok := browserWaitFixtures[identity.Name]; ok {
+		return sendBrowserWait(stream, identity.Invocation, fixture)
+	}
 	if identity.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), identity.Invocation)
 	}
