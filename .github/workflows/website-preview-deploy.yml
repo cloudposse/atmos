@@ -14,7 +14,8 @@ on:
 # below also refuses to deploy in that case.
 concurrency:
   group: ${{ github.workflow }}-pr-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.id }}
-  cancel-in-progress: false
+  # Cleanup shares this group. Retain queued reopen deployments.
+  queue: max
 
 env:
   AWS_REGION: us-east-2
@@ -32,12 +33,39 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.pull_requests[0].number > 0 &&
+      !github.event.workflow_run.pull_requests[1]
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      current: ${{ steps.pr.outputs.result }}
+    steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: github-api
+      - name: Verify the build still belongs to an open preview
+        id: pr
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: run.pull_requests[0].number,
+            });
+            return pr.state === 'open' && pr.head.sha === run.head_sha &&
+              pr.base.repo.id === context.payload.repository.id &&
+              pr.head.repo?.id === run.head_repository.id && pr.head.ref === run.head_branch &&
+              !pr.labels.some(label => label.name === 'website-no-deploy');
+
   website-deploy-preview:
-    # Do not deploy the website to the preview environment if the workflow run failed, if
-    # there is no associated PR (manual dispatch of the build, or a fork PR: an empty PR
-    # number would deploy to s3://.../pr-/ and check out an empty ref), or if the PR has
-    # the label 'website-no-deploy'.
-    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0].number > 0 && !contains(github.event.workflow_run.pull_requests.*.labels.*.name, 'website-no-deploy') }}
+    needs: verify
+    if: needs.verify.outputs.current == 'true'
     runs-on: ubuntu-24.04
     environment:
       name: release

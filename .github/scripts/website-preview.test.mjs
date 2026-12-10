@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import yaml from '../actions/harden-runner/runtime/yaml.cjs';
+import { cleanup, resolveClosed } from './website-preview.cjs';
+
+function workflow(name) {
+  const file = new URL(`../workflows/website-preview-${name}.yml`, import.meta.url);
+  return yaml.parse(readFileSync(file, 'utf8'));
+}
+
+test('deploy and cleanup retain pending operations in the same PR queue', () => {
+  const deploy = workflow('deploy');
+  const destroy = workflow('destroy').jobs['website-destroy-preview'];
+  assert.equal(deploy.concurrency.queue, 'max');
+  assert.equal(destroy.concurrency.queue, 'max');
+  assert.equal(destroy.concurrency.group, deploy.name + '-pr-${{ needs.resolve.outputs.number }}');
+  assert.equal(deploy.concurrency.group,
+    '${{ github.workflow }}-pr-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.id }}');
+  const hardening = destroy.steps.find(step => step.name === 'Harden Runner');
+  assert.ok(hardening.with.policies.split(/\s+/).includes('github-actions'));
+});
+
+process.env.S3_BUCKET_NAME = 'local-fixture';
+
+const base = { id: 292427680, owner: { login: 'cloudposse' }, default_branch: 'main' };
+const bot = { login: 'github-actions[bot]' };
+const merged = { number: 3860, state: 'closed', base: { repo: base }, labels: [],
+  head: { ref: 'osterman/fix-pr-size-labeler-trigger',
+    sha: '88a6a6466cda442d85c4e11a7b5fd7c152dea4be', repo: base } };
+const reopened = { ...merged, number: 3854, state: 'open', head: { repo: base,
+  ref: 'osterman/feat-deleted-component-policy', sha: '30870971f7c503c483fc5e5e561df7455c2e2484' } };
+
+function setup(source = merged) {
+  const pr = structuredClone(source);
+  const run = { repository: base, head_repository: pr.head.repo, head_branch: pr.head.ref,
+    head_sha: pr.head.sha, event: 'pull_request', conclusion: 'success', pull_requests: [] };
+  const context = { eventName: 'workflow_run', repo: { owner: 'cloudposse', repo: 'atmos' },
+    payload: { repository: base, workflow_run: run } };
+  const deployment = { id: 42, creator: bot, environment: 'preview', ref: pr.head.ref, sha: pr.head.sha };
+  const status = { state: 'success', creator: bot, environment: 'preview',
+    environment_url: `https://pr-${pr.number}.atmos-docs.ue2.dev.plat.cloudposse.org` };
+  const writes = [];
+  const repos = {
+    async listDeployments(request) {
+      assert.equal(request.ref, source.head.ref);
+      assert.equal(request.environment, 'preview');
+      return { data: [deployment] };
+    },
+    async listDeploymentStatuses(request) {
+      assert.equal(request.deployment_id, deployment.id);
+      return { data: [status] };
+    },
+    async createDeploymentStatus(request) { writes.push(request); },
+  };
+  const github = { rest: { repos, pulls: { list() { throw Error('use pagination'); }, async get(request) {
+    assert.equal(request.pull_number, source.number);
+    return { data: pr };
+  } } }, async paginate(method, request) {
+    assert.equal(method, github.rest.pulls.list);
+    assert.equal(request.state, 'all');
+    assert.equal(request.head, 'cloudposse:' + source.head.ref);
+    return [pr];
+  } };
+  const args = { github, context, core: { warning() {} },
+    exec: { async exec(command, argv) { writes.push([command, argv]); } } };
+  return { args, pr, run, deployment, status, writes,
+    clean: () => cleanup(args, source.number, source.head.sha, 42) };
+}
+
+test('recorded merged #3860: empty association resolves, but the absent preview cannot be deleted', async () => {
+  const f = setup();
+  f.args.github.rest.repos.listDeployments = async () => ({ data: [] });
+  assert.equal((await resolveClosed(f.args)).number, 3860);
+  await f.clean();
+  assert.deepEqual(f.writes, []);
+});
+
+test('synthetic owned deployment: remove only the verified closed PR prefix and inactivate its deployment', async () => {
+  const f = setup();
+  await f.clean();
+  assert.deepEqual(f.writes[0], ['aws', ['s3', 'rm', 's3://local-fixture/pr-3860/', '--recursive', '--only-show-errors']]);
+  assert.deepEqual(f.writes[1], { owner: 'cloudposse', repo: 'atmos', deployment_id: 42,
+    state: 'inactive', auto_inactive: false, environment: 'preview', environment_url: f.status.environment_url });
+  assert.equal(f.writes.length, 2);
+});
+
+test('unmerged closure with one associated PR uses its live identity directly', async () => {
+  const f = setup({ ...reopened, state: 'closed', merged_at: null });
+  f.run.pull_requests = [{ number: 3854 }];
+  f.args.github.paginate = async () => assert.fail('unexpected fallback lookup');
+  await f.clean();
+  assert.equal(f.writes[0][1][2], 's3://local-fixture/pr-3854/');
+  assert.equal(f.writes[1].deployment_id, 42);
+});
+
+test('reopened #3854: a delayed close signal leaves its preview alone', async () => {
+  const f = setup(reopened);
+  f.run.pull_requests = [{ number: 3854 }];
+  assert.equal(await resolveClosed(f.args), undefined);
+  await f.clean();
+  assert.deepEqual(f.writes, []);
+});
+
+const unsafe = {
+  'PR reopened during deployment lookup': f => {
+    const list = f.args.github.rest.repos.listDeploymentStatuses;
+    f.args.github.rest.repos.listDeploymentStatuses = async request => {
+      f.pr.state = 'open';
+      return list(request);
+    };
+  },
+  'ambiguous associated PRs': f => { f.run.pull_requests = [{ number: 3860 }, { number: 123 }]; },
+  'open sibling shares the same source head': f => { f.args.github.paginate = async () => [f.pr, { ...f.pr, state: 'open', number: 888 }]; },
+  'no association': f => { f.args.github.paginate = async () => []; },
+  'missing source repository': f => { f.run.head_repository = null; },
+  'reused branch with another head': f => { f.pr.head.sha = reopened.head.sha; },
+  'wrong head repository': f => { f.run.head_repository = { id: 55 }; },
+  'preview disabled': f => { f.pr.labels = [{ name: 'website-no-deploy' }]; },
+  'deployment replaced after verification': f => { f.deployment.id = 53; },
+  'latest preview is a different SHA': f => { f.deployment.sha = reopened.head.sha; },
+  'deployment for another branch': f => { f.deployment.ref = 'other'; },
+  'deployment has no trusted creator': f => { f.deployment.creator = null; },
+  'status belongs to another PR': f => { f.status.environment_url = 'https://pr-3854.atmos-docs.ue2.dev.plat.cloudposse.org'; },
+  'status still in progress': f => { f.status.state = 'in_progress'; },
+  'manual dispatch on PR branch': f => {
+    f.args.context.eventName = 'workflow_dispatch';
+    f.args.context.ref = 'refs/heads/other';
+    f.args.context.payload = { repository: base, inputs: { pr_number: 3860, head_sha: merged.head.sha } };
+  },
+};
+for (const [name, change] of Object.entries(unsafe)) {
+  test(name, async () => {
+    const f = setup();
+    change(f);
+    await f.clean();
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('operator-supplied exact head on default branch still requires live ownership', async () => {
+  const f = setup();
+  f.args.context.eventName = 'workflow_dispatch';
+  f.args.context.ref = 'refs/heads/main';
+  f.args.context.payload = { repository: base, inputs: { pr_number: 3860, head_sha: merged.head.sha } };
+  assert.equal((await resolveClosed(f.args)).number, 3860);
+  f.args.context.payload.inputs.head_sha = reopened.head.sha;
+  await f.clean();
+  assert.deepEqual(f.writes, []);
+});
+
+test('failed deletion is retryable and never publishes inactive', async () => {
+  const f = setup();
+  f.args.exec.exec = async () => { throw Error('fixture storage failure'); };
+  await assert.rejects(f.clean, /storage failure/);
+  assert.deepEqual(f.writes, []);
+});
