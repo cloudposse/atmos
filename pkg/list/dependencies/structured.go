@@ -9,6 +9,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/list/format"
 	"github.com/cloudposse/atmos/pkg/perf"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // componentRef identifies a component in a stack in structured output.
@@ -54,7 +55,7 @@ func renderStructured(graph *dependency.Graph, tops []*dependency.Node, opts Opt
 	case string(format.FormatJSON):
 		return u.ConvertToJSON(entries)
 	case string(format.FormatYAML):
-		return u.ConvertToDisplayYAML(entries)
+		return atmosyaml.ConvertToYAMLWithFunctionExpressions(entries)
 	default:
 		return "", fmt.Errorf("%w: %q", errUtils.ErrInvalidFormat, opts.Format)
 	}

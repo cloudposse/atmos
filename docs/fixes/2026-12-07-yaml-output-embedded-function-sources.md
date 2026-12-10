@@ -27,13 +27,18 @@ output shows `prefix-!env X`, the same text that JSON output already showed.
 - New `yamlsource.ShowEmbedded(node)`: after `RestoreTags`, it rewrites each source left in a
   scalar's text as its `!tag argument` expression, including sources nested in an argument. When
   it rewrites a value, it removes folded style, which the long transport text caused.
-- New `utils.ConvertToDisplayYAML`: `ConvertToYAML` for output, which also runs `ShowEmbedded`.
-  `ConvertToYAML` is unchanged.
-- Output paths use `ConvertToDisplayYAML`:
+- New `yaml.ConvertToYAMLWithFunctionExpressions` in the YAML package (`pkg/yaml`): YAML that
+  leaves Atmos, with every unevaluated function written as Atmos YAML (a whole value as its tag, a
+  function inside larger text as its `!tag argument` expression). It is not a display concern: the
+  expression is the correct content, while the transport is internal. Per review, no new function
+  is added to `pkg/utils`, which `pkg/yaml` imports: `utils.YAMLOptions` gains only an
+  `EmbeddedFunctionExpressions` option, which makes `ConvertToYAML` run `ShowEmbedded`. Without it,
+  `ConvertToYAML` is unchanged, since internal passes parse its result again and need the transport.
+- Output paths write function expressions:
   - `PrintAsYAML`, `PrintAsYAMLSimple`, `GetHighlightedYAML`, `PrintAsYAMLToFileDescriptor`,
-    `WriteToFileAsYAML`, `WriteToFileAsYAMLWithConfig` (describe output to the terminal, the
+    `WriteToFileAsYAML`, `WriteToFileAsYAMLWithConfig`, through the option (describe output to the terminal, the
     pager and `--file`; Helmfile, Ansible and Terraform varfiles that Atmos writes as YAML).
-  - The provenance renderer (`pkg/provenance`), which produces the default terminal output of
+  - Through `ConvertToYAMLWithFunctionExpressions`: the provenance renderer (`pkg/provenance`), which produces the default terminal output of
     `describe component`.
   - The YAML formats of `list` and `list dependencies`, and the merged values that the `atmos stack`
     commands read for display.
@@ -43,8 +48,10 @@ output shows `prefix-!env X`, the same text that JSON output already showed.
 - `pkg/function/yamlsource/show_embedded_test.go`: embedded sources, sources nested in a tag
   argument, lists, folded style removed only when a value changes, whole tags and quoted strings
   unchanged.
-- `pkg/utils/yaml_display_test.go`: `ConvertToDisplayYAML` output; `ConvertToYAML` still keeps the
-  embedded transport and the tag for internal passes; highlighted, simple, file and log output.
+- `pkg/yaml/function_expressions_test.go`: `ConvertToYAMLWithFunctionExpressions` output (also when
+  the caller asks to preserve sources); `ConvertToYAML` still keeps the embedded transport and the tag
+  for internal passes; highlighted, file and log output. Both output tests fail without
+  `ShowEmbedded`.
 - `internal/exec/describe_embedded_sources_test.go`: `describe component` with and without
   provenance writes `embedded: prefix-!env DESCRIBE_EMBEDDED_TAG` and no transport; the test fails
   without `ShowEmbedded`. With functions evaluated, the output is `embedded: prefix-evaluated`, so

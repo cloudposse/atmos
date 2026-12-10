@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -197,7 +198,7 @@ func prepareYAMLForProvenance(yamlData any, ctx *m.MergeContext, atmosConfig *sc
 	}
 
 	// Convert to YAML with configured indent
-	yamlBytes, err := u.ConvertToDisplayYAML(wrappedData, u.YAMLOptions{Indent: indent})
+	yamlBytes, err := atmosyaml.ConvertToYAMLWithFunctionExpressions(wrappedData, u.YAMLOptions{Indent: indent})
 	if err != nil {
 		return "", err
 	}
