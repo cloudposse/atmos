@@ -58,10 +58,6 @@ func Serve(ctx context.Context, opts Options) error {
 		d.peer = opts.peer
 	}
 	defer d.shutdown()
-	d.reload()
-	if opts.Ready != nil {
-		opts.Ready()
-	}
 	d.watch(ctx)
 	return nil
 }
@@ -75,14 +71,19 @@ func (d *daemon) watch(ctx context.Context) {
 	ticker := time.NewTicker(d.opts.PollInterval)
 	defer ticker.Stop()
 
+	// Sample before loading so a change during reload is seen by the next poll.
 	last := fingerprintFile(d.opts.Paths.AgentConfigFile())
+	d.reload()
+	if d.opts.Ready != nil {
+		d.opts.Ready()
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-hup:
-			d.reload()
 			last = fingerprintFile(d.opts.Paths.AgentConfigFile())
+			d.reload()
 		case <-ticker.C:
 			if now := fingerprintFile(d.opts.Paths.AgentConfigFile()); now != last {
 				last = now
