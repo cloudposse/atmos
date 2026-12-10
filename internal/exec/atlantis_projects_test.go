@@ -219,12 +219,55 @@ func TestAtlantisPathErrors(t *testing.T) {
 	_, err := paths.watchPaths("components/app", "blocked/stack", nil)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 	_, err = paths.watchPaths("components/app", "blocked/nested/stack", nil)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	// Windows may report a missing path and discover the blocking file on ascent.
+	if _, cause := os.Stat(filepath.Join(paths.stacksDir, "blocked", "nested")); cause != nil && !errors.Is(cause, os.ErrNotExist) {
+		var pathErr *os.PathError
+		require.ErrorAs(t, err, &pathErr)
+		assert.Equal(t, cause, pathErr)
+	}
+	const invalidName = "invalid\x00name"
+	_, err = paths.watchPaths("components/app", invalidName, nil)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Equal(t, filepath.Join(paths.stacksDir, invalidName+".yaml"), pathErr.Path)
 	watches, err := paths.watchPaths("components/app", "missing/nested/stack", nil)
 	require.NoError(t, err)
 	assert.Contains(t, watches, "stacks/missing/nested/stack.yaml")
 	_, err = paths.watchPaths("components/app", "../../../external", nil)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+}
+
+func TestAtlantisFragmentDirectoryRetarget(t *testing.T) {
+	paths := atlantisTestPaths(t)
+	paths.commandDir = filepath.Join(paths.repository, "deploy")
+	require.NoError(t, os.Mkdir(paths.commandDir, 0o755))
+	for _, target := range []string{"first", "second"} {
+		require.NoError(t, os.Mkdir(filepath.Join(paths.repository, target), 0o755))
+	}
+	for _, link := range []struct{ dir, name, prefix string }{
+		{paths.repository, "atmos.d", "../"}, {paths.commandDir, ".atmos.d", ""},
+	} {
+		t.Run(link.name, func(t *testing.T) {
+			path := filepath.Join(link.dir, link.name)
+			if err := os.Symlink(filepath.Join(paths.repository, "first"), path); err != nil {
+				t.Skipf("creating a directory symlink requires symlink support: %v", err)
+			}
+			before, err := paths.watchPaths("components/app", "dev", nil)
+			require.NoError(t, err)
+			require.Contains(t, before, link.prefix+link.name)
+			require.Contains(t, before, "../first/**/*")
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.Symlink(filepath.Join(paths.repository, "second"), path))
+			after, err := paths.watchPaths("components/app", "dev", nil)
+			require.NoError(t, err)
+			require.Contains(t, after, link.prefix+link.name)
+			require.Contains(t, after, "../second/**/*")
+			require.NotContains(t, after, "../first/**/*")
+			require.NoError(t, os.Remove(path))
+		})
+	}
 }
 
 func TestAtlantisInvalidNaming(t *testing.T) {

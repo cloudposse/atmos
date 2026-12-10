@@ -78,18 +78,60 @@ func (p *atlantisPaths) watchPaths(componentDir, file string, imports []string) 
 		atlantisFile = filepath.Join(p.repository, "atlantis.yaml")
 	}
 	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), filepath.Join(p.commandDir, "atmos.yaml"), atlantisFile}
-	for _, dir := range []string{p.commandDir, p.repository} {
-		for _, fragments := range []string{cfg.AtmosDefaultImportsDirName, cfg.DotAtmosDefaultImportsDirName} {
-			paths = append(paths, filepath.Join(dir, fragments, "**", "*"))
-		}
-	}
 	patterns, err := p.relativeWatches(paths)
 	if err != nil {
 		return nil, err
 	}
 	patterns = append(patterns, manifests...)
+	for _, dir := range slices.Compact([]string{p.commandDir, p.repository}) {
+		fragments, err := p.watchFragmentDirs(dir)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, fragments...)
+	}
 	slices.Sort(patterns)
 	return slices.Compact(patterns), nil
+}
+
+func (p *atlantisPaths) watchFragmentDirs(dir string) ([]string, error) {
+	var globs, links []string
+	for _, name := range []string{cfg.AtmosDefaultImportsDirName, cfg.DotAtmosDefaultImportsDirName} {
+		path := filepath.Join(dir, name)
+		globs = append(globs, filepath.Join(path, "**", "*"))
+		_, link, err := p.inspectWatchPath(path)
+		if err != nil {
+			return nil, err
+		}
+		if link != "" {
+			links = append(links, link)
+		}
+	}
+	targets, err := p.relativeWatches(globs)
+	if err != nil {
+		return nil, err
+	}
+	return append(targets, links...), nil
+}
+
+// inspectWatchPath reports existence and, for a symlink, the entry tracked by Git.
+func (p *atlantisPaths) inspectWatchPath(path string) (exists bool, link string, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", fmt.Errorf("%w: %w", errUtils.ErrAtlantisRepositoryConfig, err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return true, "", nil
+	}
+	// Resolve checkout aliases in the parent only, preserving the link name.
+	dirs, err := p.relativeWatches([]string{filepath.Dir(path)})
+	if err != nil {
+		return false, "", err
+	}
+	return true, filepath.ToSlash(filepath.Join(dirs[0], filepath.Base(path))), nil
 }
 
 func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string, error) {
@@ -104,24 +146,18 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 		found := false
 		for _, ext := range []string{".yaml", ".yml"} {
 			candidate := base + ext
-			info, err := os.Lstat(candidate)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
+			exists, link, err := p.inspectWatchPath(candidate)
 			if err != nil {
 				return nil, err
+			}
+			if !exists {
+				continue
 			}
 			paths = append(paths, candidate)
 			found = true
-			if info.Mode()&os.ModeSymlink == 0 {
-				continue
+			if link != "" {
+				linkWatches = append(linkWatches, link)
 			}
-			// Git tracks the link itself. Resolve checkout aliases in its parent only.
-			dirs, err := p.relativeWatches([]string{filepath.Dir(candidate)})
-			if err != nil {
-				return nil, err
-			}
-			linkWatches = append(linkWatches, filepath.ToSlash(filepath.Join(dirs[0], filepath.Base(candidate))))
 		}
 		if !found {
 			paths = append(paths, base+".yaml")
@@ -147,7 +183,7 @@ func validateAtlantisManifestDir(dir string) error {
 		}
 		parent := filepath.Dir(dir)
 		if !errors.Is(err, os.ErrNotExist) || parent == dir {
-			return err
+			return fmt.Errorf("%w: %w", errUtils.ErrAtlantisRepositoryConfig, err)
 		}
 		dir = parent
 	}
