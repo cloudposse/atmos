@@ -33,3 +33,5 @@ spec:
     commands:
       operator:
         description: Manage Atmos components on Kubernetes
+        # client-go reads these settings during initialization and exec credential lookup.
+        process_environment: [HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, PATH, PATHEXT, SystemRoot, KUBERNETES_SERVICE_HOST, KUBERNETES_SERVICE_PORT]

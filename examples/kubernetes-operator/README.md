@@ -21,7 +21,7 @@ Use a disposable Kubernetes cluster, the Atmos CLI, and an existing S3 planfile 
 
 1. Copy this example to the **root** of a Git repository with a `main` branch. Use a repository the cluster can clone. The example assumes anonymous read access. For a private HTTPS repository, set `AtmosRepository.spec.secretRef.name` to a `kubernetes.io/basic-auth` Secret in the same namespace. Give each runner service account permission to get that Secret. The controller also needs that permission when polling a branch.
 2. Set `spec.url` in `components/kubernetes/source/repository.yaml` to your repository's clone URL. Set the S3 bucket and region under `components.terraform.planfiles.stores.reviews` in `atmos.yaml`. Commit these files to `main`.
-3. From the repository root, run the following with your kubeconfig pointing at the disposable cluster. The plugin selects its matching controller and runner image.
+3. From the repository root, run the following with the disposable cluster selected in your default kubeconfig. For a separate kubeconfig, pass its path with the operator’s `--kubeconfig` flag. The plugin selects its matching controller and runner image.
 
 ```shell
 atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
@@ -39,8 +39,7 @@ On a feature branch, edit `vars.message` for the Terraform component in `stacks/
 
 ```shell
 PR_HEAD_SHA=$(git rev-parse HEAD)
-export GITHUB_STEP_SUMMARY="$PWD/preview.md"
-atmos operator branch-plan -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message
+atmos operator branch-plan --summary-file preview.md -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message
 ```
 
 The command prints a plan ID and writes the human-readable preview to `preview.md`. Attach the preview to the PR for the reviewer. The planner also writes a receipt to Kubernetes and uploads the saved Terraform plan under `demo/message/` in the configured bucket. For GitHub Actions, copy the workflow template from `operator/github/branch-plan.yaml.in` in your Atmos checkout and configure it for the demo repository, stack, and runner service account. Require the plan check and approval of the latest commit in your branch rules.

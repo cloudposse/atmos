@@ -8,7 +8,8 @@ A plugin can add a top-level command tree alongside any other extensions. The [O
 
 - Static metadata supplies names, help, usage, and discoverable subcommands without starting a plugin.
 - Native commands use the [`Commands.Run`](../platform/protocol.md#commands) server-streaming RPC through go-plugin. The same plugin binary may implement commands and other services. Starlark entrypoints are a proposed follow-on.
-- Preserve argument boundaries and `--` without shell interpolation. Stdout and stderr arrive as events. The native process starts in the package directory; command bootstrap currently leaves `Invocation.working_directory` unset. Exactly one terminal exit event followed by EOF determines the Atmos exit code, and cancellation follows the RPC context. The current wire contract has no stdin stream or TTY attachment.
+- Preserve argument boundaries and `--` without shell interpolation. Stdout and stderr arrive as events. The native process starts in the package directory; `Invocation.working_directory` identifies the directory where the caller ran Atmos. Exactly one terminal exit event followed by EOF determines the Atmos exit code, and cancellation follows the RPC context. The current wire contract has no stdin stream or TTY attachment.
+- A project grants named environment variables with `plugins.packages.<alias>.command_environment`. Present values travel in `Invocation.environment`. A command export may request a subset of these names in its manifest’s `process_environment` list for libraries that need settings at startup. Both declarations must name a variable for the plugin process to receive it.
 - Commands enter the existing command registry. They cannot replace built-in commands or YAML custom commands. Today no registrant is prevented from doing so; the plugin adapter enforces this for plugins, and the collision policy in [Decision 8](../platform/decisions.md) applies.
 - A conflicting shortcut is unavailable and diagnosed; explicit invocation through `atmos plugin run <package-alias> -- <arguments>` remains available. Packages with several command trees additionally select `--command <export-name>`.
 - Multiple capabilities share a package version and implementation code. Current command bootstrap grants `api.HTTP`, but not an auth provider's private credential namespace. Credential access for commands requires a separately scoped API contract; it is not implied by sharing a binary.
@@ -38,7 +39,7 @@ No `atmos-<name>` executable discovery exists. The closest precedent is the top-
 **Adapter:** CLI command registration reads static manifest metadata and dispatches through `pkg/plugin/bootstrap.Run`, which starts the native runtime and invokes `Commands.Run`. `pkg/plugin/runtime/native` validates stream chunks and terminal exit status before returning. Output goes to caller-provided writers; callers provide masked writers for terminal output. The process does not inherit an interactive command terminal. Starlark command bindings and their API services remain proposed.
 
 **Injection points:**
-- `cmd/root.go`: insert plugin command adapters between `RegisterAll` and `processCustomCommands`.
+- `cmd/root.go`: register installed command adapters after built-ins, custom commands and configured aliases.
 - Collision recording: when a plugin shortcut conflicts with a built-in or YAML command, record the collision and leave the shortcut unavailable.
 - `atmos plugin run <alias> -- ...`: always dispatches, regardless of collisions.
 - Help rendering: reads manifest metadata without starting the plugin.

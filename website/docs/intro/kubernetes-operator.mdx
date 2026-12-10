@@ -19,6 +19,19 @@ atmos operator install -n platform --context management
 
 The diff exits with code `0` when the installation matches, `1` when it would change, and `2` when the comparison fails. A plain install reports the installed version when the operator is already present. To upgrade, update the plugin version, preview the diff, then run the install command with `--upgrade`. The plugin selects a versioned image containing the controller and its compatible Atmos runner. Use `--image` for a private mirror or development build.
 
+The CLI reads the current context from your default kubeconfig. Use `--kubeconfig` for a different file. Relative paths start in the directory where you invoke Atmos. To use a `KUBECONFIG` path list or let `branch-plan` append to the GitHub Actions job summary, grant the corresponding variables in the installed package declaration.
+
+```yaml
+plugins:
+  packages:
+    operator:
+      source: oci://ghcr.io/cloudposse/atmos/plugins/operator
+      version: "0.1.0"
+      command_environment: [KUBECONFIG, GITHUB_STEP_SUMMARY]
+```
+
+For kubeconfigs with an exec credential helper, grant `PATH` for executable lookup and any variables the helper needs, such as `AWS_PROFILE`. Use `branch-plan --summary-file preview.md` to choose the review output file directly.
+
 ## Choose what the cluster runs
 
 Register the Git source with an `AtmosRepository`. Create an `AtmosComponent` in the same namespace for each component the cluster should manage. Its spec names the repository, Atmos stack, component, kind, and runner service account. The runner reads imports, overrides, and dependencies from that Git revision. Add an `AtmosStack` to report the components' combined readiness.

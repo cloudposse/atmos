@@ -81,6 +81,9 @@ def _operator_package(root, work, directory, arch):
     fs.write_file(consumer + "/atmos.yaml", json.encode(configuration))
     atmos.run(["plugin", "install", "oci://registry.example.invalid/atmos/operator", "--as", "operator",
                "--version", manifest["metadata"]["version"], "--from-layout", layout], working_directory=consumer, output="capture")
+    installed = yaml.decode(fs.read_file(consumer + "/atmos.yaml"))
+    installed["plugins"]["packages"]["operator"]["command_environment"] = ["KUBECONFIG", "GITHUB_STEP_SUMMARY"]
+    fs.write_file(consumer + "/atmos.yaml", json.encode(installed), overwrite=True)
     atmos.run(["plugin", "install", "--frozen"], working_directory=consumer, output="capture")
     os.setenv("ATMOS_OPERATOR_TEST_PROJECT", consumer)
 
@@ -96,7 +99,18 @@ def _runner_image(root, work, cluster, image, ip):
             env={"GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
     # Exercise the production image with a test-only S3 endpoint and credentials.
     dockerfile = fs.read_file(root + "/operator/Dockerfile")
+    # Terraform verifies the provider download once. Every ephemeral runner then
+    # resolves the same provider locally, including during drift checks and retries.
+    run(["cp", root + "/tests/fixtures/scenarios/terraform-floci-dag/components/terraform/seed/main.tf", directory + "/seed.tf"])
+    fs.write_file(directory + "/terraform.rc", """provider_installation {
+  filesystem_mirror { path = "/opt/atmos/providers" }
+}
+""")
     fs.write_file(directory + "/Dockerfile", dockerfile + """
+COPY seed.tf /opt/atmos/seed/main.tf
+RUN terraform -chdir=/opt/atmos/seed providers mirror /opt/atmos/providers
+COPY terraform.rc /opt/atmos/terraform.rc
+ENV TF_CLI_CONFIG_FILE=/opt/atmos/terraform.rc
 COPY operator-layout /opt/atmos/operator-layout
 ARG FLOCI_ENDPOINT
 ENV AWS_ENDPOINT_URL_S3=$FLOCI_ENDPOINT AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_REGION=us-east-1

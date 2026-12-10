@@ -5,7 +5,10 @@ load("review.star", "commit", "dependent", "git", "operator", "output_message", 
 MARKER = "/atmos/pr5/floci/operator/seed"
 
 def install(image, work):
-    args = ["install", "--image", image]
+    # Resolve kubeconfig paths in the calling project, which is separate from the plugin cache.
+    broken = operator(["--kubeconfig", "missing-config", "install", "--diff"], check=False)
+    check(broken.exit_code == 2 and "missing-config" in broken.stderr, "Failed kubeconfig lookup must exit 2")
+    args = ["--kubeconfig", "../kubeconfig", "install", "--image", image]
     preview = operator(args + ["--diff"], check=False)
     fs.write_file(work + "/new-install.diff", preview.stdout)
     check(preview.exit_code == 1 and preview.stdout, "Expected a diff for a new install")

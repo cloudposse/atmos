@@ -21,7 +21,7 @@ func (*commands) Run(request *pluginv1.CommandRequest, stream grpc.ServerStreami
 	if request.GetName() != "operator" {
 		return status.Error(codes.NotFound, "unknown operator command")
 	}
-	command := operatorCommand(request.GetInvocation().GetWorkingDirectory())
+	command := operatorCommand(request.GetInvocation().GetWorkingDirectory(), request.GetInvocation().GetEnvironment())
 	command.SilenceUsage = true
 	command.SilenceErrors = true
 	args := request.GetArguments()

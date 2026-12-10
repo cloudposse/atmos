@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -61,5 +64,22 @@ func TestInstalledCommandContract(t *testing.T) {
 				t.Fatalf("unexpected output %q", output.String())
 			}
 		})
+	}
+}
+
+func TestCallerKubeconfigAndSummaryPaths(t *testing.T) {
+	dir := t.TempDir()
+	absolute := filepath.Join(dir, "other")
+	rules := loadingRules(dir, "override", "base"+string(os.PathListSeparator)+absolute+string(os.PathListSeparator)+"base")
+	if rules.ExplicitPath != filepath.Join(dir, "override") || !slices.Equal(rules.Precedence, []string{filepath.Join(dir, "base"), absolute}) {
+		t.Fatalf("kubeconfig selection: explicit %q precedence %v", rules.ExplicitPath, rules.Precedence)
+	}
+	group := operatorCommand(dir, map[string]string{"GITHUB_STEP_SUMMARY": "plan.md"})
+	preview, _, err := group.Find([]string{"branch-plan"})
+	if err != nil || callerPath(dir, preview.Flags().Lookup("summary-file").DefValue) != filepath.Join(dir, "plan.md") {
+		t.Fatalf("branch-plan summary flag: %v", err)
+	}
+	if group.PersistentFlags().Lookup("summary-file") != nil {
+		t.Fatal("only branch-plan writes a summary")
 	}
 }

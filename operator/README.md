@@ -44,7 +44,7 @@ A plain install reports the installed operator version if the Deployment exists.
 
 The plugin selects the controller image for its release. Each runner uses that same image, which bundles the Atmos executable built at the controller revision. Use `--image` to select a compatible image from a private registry.
 
-The CLI uses the Kubernetes API with your kubeconfig and context. The installer creates three shared CRDs and a controller-runtime Deployment with namespaced RBAC. The controller watches the resources and their runner Pods. Each runner uses the component's service account, checks out an immutable commit and executes Atmos against the repository configuration. For Terraform components, use a shared, locking Terraform backend so a subsequent Pod can read state.
+The CLI uses your default kubeconfig. Use `--kubeconfig` for a different file and `--context` to select a context. Relative paths resolve from the directory where you run Atmos. To use a `KUBECONFIG` path list or variables needed by an exec credential helper, grant those names in the operator package’s `command_environment` list. The installer creates three shared CRDs and a controller-runtime Deployment with namespaced RBAC. The controller watches the resources and their runner Pods. Each runner uses the component's service account, checks out an immutable commit and executes Atmos against the repository configuration. For Terraform components, use a shared, locking Terraform backend so a subsequent Pod can read state.
 
 For private HTTPS sources, set `AtmosRepository.spec.secretRef.name` to a namespace-local `kubernetes.io/basic-auth` Secret. Grant each runner service account `get` on that named Secret. Grant the controller the same permission if it polls a branch. Use a read-only Git token as the password.
 
@@ -62,7 +62,7 @@ Register an AtmosRepository in the tenant namespace. Install this Atmos CLI and 
 atmos operator branch-plan -n platform --service-account atmos-planner platform "$PR_HEAD_SHA" prod networking
 ```
 
-The CLI creates a temporary plan-only component. It returns the plan ID on stdout, writes the human-readable preview output to the GitHub job summary when available, and stores an immutable digest in a ConfigMap. The workflow posts the plan to the PR. Large plans link to the job summary.
+The CLI creates a temporary plan-only component. It returns the plan ID on stdout, writes the human-readable preview to the file selected with `--summary-file` or a granted `GITHUB_STEP_SUMMARY`, and stores an immutable digest in a ConfigMap. The workflow posts the plan to the PR. Large plans link to the job summary.
 
 Use `--kind kubernetes`, `--kind helm`, or `--kind helmfile` to preview those components. The default kind is `terraform`.
 

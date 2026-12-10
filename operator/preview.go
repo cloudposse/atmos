@@ -101,9 +101,6 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 
 func (c Cluster) writeSummary(ctx context.Context, s *status, args []string, file string) error {
 	if file == "" {
-		file = podEnv.GetString("GITHUB_STEP_SUMMARY")
-	}
-	if file == "" {
 		return nil
 	}
 	k, err := kubernetes.NewForConfig(c.Config)

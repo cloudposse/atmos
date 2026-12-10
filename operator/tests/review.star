@@ -3,10 +3,7 @@ load("cluster.star", "BUCKET", "aws", "check", "fixture", "resource", "run", "un
 ROUTE = "repos/author/source"
 
 def operator(args, **options):
-    summary = options.get("env", {}).get("GITHUB_STEP_SUMMARY")
-    if summary:
-        args = args + ["--summary-file", summary]
-    return atmos.run(["plugin", "run", "operator", "--", "--kubeconfig", os.getenv("KUBECONFIG")] + args,
+    return atmos.run(["operator"] + args,
                      working_directory=os.getenv("ATMOS_OPERATOR_TEST_PROJECT"), output="capture", **options)
 
 def api(s, path, method="GET", body=None, user="author", check=True):

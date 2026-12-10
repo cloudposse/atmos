@@ -1,8 +1,13 @@
 package main
 
 import (
+	"maps"
+	"os/user"
 	"path/filepath"
+	"slices"
 	"time"
+
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
@@ -17,7 +22,7 @@ type (
 	operatorCommandFactory func(string, string, cobra.PositionalArgs, operatorAction) *cobra.Command
 )
 
-func operatorCommand(directory string) *cobra.Command {
+func operatorCommand(directory string, environment map[string]string) *cobra.Command {
 	var namespace, kubeconfig, kubeContext, image string
 	var previewOptions operator.PreviewOptions
 	var diff, upgrade bool
@@ -27,7 +32,7 @@ func operatorCommand(directory string) *cobra.Command {
 	group.PersistentFlags().StringVar(&kubeContext, "context", "", "Kubeconfig context")
 	add := func(use, short string, args cobra.PositionalArgs, run operatorAction) *cobra.Command {
 		cmd := &cobra.Command{Use: use, Short: short, Args: args, RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := operatorCluster(namespace, callerPath(directory, kubeconfig), kubeContext)
+			c, err := operatorCluster(directory, namespace, kubeconfig, kubeContext, environment)
 			if err != nil {
 				if cmd.Name() == "install" && diff {
 					return errUtils.WithExitCode(err, 2)
@@ -64,7 +69,7 @@ func operatorCommand(directory string) *cobra.Command {
 		previewOptions.SummaryFile = callerPath(directory, previewOptions.SummaryFile)
 		return c.PreviewComponent(cmd.Context(), cmd.OutOrStdout(), args, previewOptions)
 	})
-	preview.Flags().StringVar(&previewOptions.SummaryFile, "summary-file", "", "Write the Markdown plan to this file (defaults to GITHUB_STEP_SUMMARY)")
+	preview.Flags().StringVar(&previewOptions.SummaryFile, "summary-file", environment["GITHUB_STEP_SUMMARY"], "Write the Markdown plan to this file (defaults to GITHUB_STEP_SUMMARY)")
 	preview.Flags().StringVar(&previewOptions.Kind, "kind", "terraform", "Atmos component kind to preview")
 	preview.Flags().StringVar(&previewOptions.ServiceAccount, "service-account", "atmos-planner", "Planner service account")
 	return group
@@ -101,9 +106,30 @@ func addOperatorActions(add operatorCommandFactory) {
 	}
 }
 
-func operatorCluster(namespace, kubeconfig, kubeContext string) (operator.Cluster, error) {
+func loadingRules(directory, kubeconfig, pathList string) *clientcmd.ClientConfigLoadingRules {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
-	rules.ExplicitPath = kubeconfig
+	rules.ExplicitPath = callerPath(directory, kubeconfig)
+	if pathList != "" {
+		rules.Precedence = nil
+		rules.WarnIfAllMissing = true
+		for _, path := range filepath.SplitList(pathList) {
+			resolved := callerPath(directory, path)
+			if resolved != "" && !slices.Contains(rules.Precedence, resolved) {
+				rules.Precedence = append(rules.Precedence, resolved)
+			}
+		}
+	} else if !filepath.IsAbs(clientcmd.RecommendedHomeFile) {
+		// Native plugins start without HOME unless explicitly granted. Preserve the
+		// conventional kubeconfig for the account running Atmos.
+		if account, err := user.Current(); err == nil && filepath.IsAbs(account.HomeDir) {
+			rules.Precedence = []string{filepath.Join(account.HomeDir, clientcmd.RecommendedHomeDir, clientcmd.RecommendedFileName)}
+		}
+	}
+	return rules
+}
+
+func operatorCluster(directory, namespace, kubeconfig, kubeContext string, environment map[string]string) (operator.Cluster, error) {
+	rules := loadingRules(directory, kubeconfig, environment["KUBECONFIG"])
 	cfg := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: kubeContext})
 	rc, err := cfg.ClientConfig()
 	if err != nil {
@@ -114,6 +140,16 @@ func operatorCluster(namespace, kubeconfig, kubeContext string) (operator.Cluste
 		if err != nil {
 			return operator.Cluster{}, err
 		}
+	}
+	if rc.ExecProvider != nil {
+		// Kubeconfig-specified env overrides the caller, as in client-go.
+		var granted []clientcmdapi.ExecEnvVar
+		for _, name := range slices.Sorted(maps.Keys(environment)) {
+			if name != "GITHUB_STEP_SUMMARY" {
+				granted = append(granted, clientcmdapi.ExecEnvVar{Name: name, Value: environment[name]})
+			}
+		}
+		rc.ExecProvider.Env = append(granted, rc.ExecProvider.Env...)
 	}
 	c, err := client.New(rc, client.Options{})
 	return operator.Cluster{Client: c, Config: rc, Namespace: namespace}, err
