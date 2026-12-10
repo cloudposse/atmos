@@ -29,9 +29,9 @@ Single Go module at the repository root: `cmd/`, `internal/exec/`, `pkg/`, `webs
 
 **Purpose**: The helpers that every later test uses. They add no behavior.
 
-- [ ] T001 Record the baseline: run `go build ./... && go test ./pkg/proexec/... ./pkg/pro/... ./pkg/component/...` and note any failure that exists before this work (PR2)
-- [ ] T002 [P] Add a cross-platform fake-command helper that uses the test binary and an env gate, in `pkg/proexec/proexectest/fakecmd.go`, with a test in `pkg/proexec/proexectest/fakecmd_test.go` (PR2)
-- [ ] T003 [P] Add a recording stub of the Atmos Pro exec endpoint (`httptest`) in `pkg/proexec/proexectest/stub.go`, with a test in `pkg/proexec/proexectest/stub_test.go` (PR2)
+- [X] T001 Record the baseline: run `go build ./... && go test ./pkg/proexec/... ./pkg/pro/... ./pkg/component/...` and note any failure that exists before this work (PR2)
+- [ ] T002 [P] Add a cross-platform fake-command helper that uses the test binary and an env gate, in `pkg/proexec/proexectest/fakecmd.go`, with a test in `pkg/proexec/proexectest/fakecmd_test.go` (PR2) *(Moved to PR3, the first PR that runs a fake command.)*
+- [ ] T003 [P] Add a recording stub of the Atmos Pro exec endpoint (`httptest`) in `pkg/proexec/proexectest/stub.go`, with a test in `pkg/proexec/proexectest/stub_test.go` (PR2) *(Moved to PR3, the first PR that asserts a recorded request.)*
 
 ---
 
@@ -41,15 +41,15 @@ Single Go module at the repository root: `cmd/`, `internal/exec/`, `pkg/`, `webs
 
 **Exception**: US2 (PR1) does not depend on this phase and can start now.
 
-- [ ] T004 [P] Write failing JSON tests for `ComponentExecEntry`, `State` and `Operation` in `pkg/pro/dtos/exec_entry_test.go` (PR2)
-- [ ] T005 Create `ComponentExecEntry`, `State` and `Operation` in `pkg/pro/dtos/exec_entry.go`. Fields follow `data-model.md`. The package must not import `internal/exec` (PR2)
-- [ ] T006 [P] Write failing table tests for entry building in `pkg/proexec/entry_test.go`. Cover exit code to state, unknown code with and without `default`, error to `failed`, and the destroy rule in FR-004a (PR2)
-- [ ] T007 Implement entry building in `pkg/proexec/entry.go` (PR2)
-- [ ] T008 [P] Write failing tests for `ExitCodeMapping` and `Result` in `pkg/component/operations_test.go` (PR2)
-- [ ] T009 Add `Result`, `ExitCodeMapping` and `OperationSpec` types in `pkg/component/operations.go` (PR2)
-- [ ] T010 Move the Terraform entry shape (`TerraformExecData`, `execNodeResult`) from `cmd/terraform/utils.go` to the shared entry. Keep every existing field and key name. Terraform stays at extension version 1 (PR2)
-- [ ] T011 Add `operation`, `exit_code` and `state` to Terraform entries in `cmd/terraform/utils.go`. Keep `cmd/terraform/utils_exec_metadata_test.go` passing (PR2)
-- [ ] T012 Carry `deleted` and `deletion_type` from `describe affected` into the entry (FR-007) in `internal/exec/describe_affected.go` and `cmd/terraform/utils.go`, with a test in `cmd/terraform/utils_exec_metadata_test.go` (PR2)
+- [X] T004 [P] Write failing JSON tests for `ComponentExecEntry`, `State` and `Operation` in `pkg/pro/dtos/exec_entry_test.go` (PR2)
+- [X] T005 Create `ComponentExecEntry`, `State` and `Operation` in `pkg/pro/dtos/exec_entry.go`. Fields follow `data-model.md`. The package must not import `internal/exec` (PR2)
+- [X] T006 [P] Write failing table tests for entry building in `pkg/proexec/entry_test.go`. Cover exit code to state, unknown code with and without `default`, error to `failed`, and the destroy rule in FR-004a (PR2)
+- [X] T007 Implement entry building in `pkg/proexec/entry.go` (PR2)
+- [X] T008 [P] Write failing tests for `ExitCodeMapping` and `Result` in `pkg/component/operations_test.go` (PR2)
+- [X] T009 Add `Result`, `ExitCodeMapping` and `OperationSpec` types in `pkg/component/operations.go` (PR2) *(Result and ExitCodeMapping only. `OperationSpec` moves to PR6, where the first caller needs it.)*
+- [X] T010 Move the Terraform entry shape (`TerraformExecData`, `execNodeResult`) from `cmd/terraform/utils.go` to the shared entry. Keep every existing field and key name. Terraform stays at extension version 1 (PR2)
+- [X] T011 Add `operation`, `exit_code` and `state` to Terraform entries in `cmd/terraform/utils.go`. Keep `cmd/terraform/utils_exec_metadata_test.go` passing (PR2)
+- [X] T012 Carry `deleted` and `deletion_type` from `describe affected` into the entry (FR-007) in `internal/exec/describe_affected.go` and `cmd/terraform/utils.go`, with a test in `cmd/terraform/utils_exec_metadata_test.go` (PR2) *(Test only: `deleted` and `deletion_type` already reach the record through the `stacks` list. Terraform destroy wiring is T023 in PR3.)*
 
 **Checkpoint (PR2)**: Terraform entries have `operation`, `state` and `deleted`. All existing Terraform tests pass. Open stacked PR 2 (`pull-request` skill, under 150 files).
 
