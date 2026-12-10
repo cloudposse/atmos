@@ -58,11 +58,10 @@ runs:
           echo "::endgroup::"
         }
 
-        if brew tap | grep -qx 'aws/tap'; then
-          brew untap aws/tap
-        fi
-
-        run_with_timeout 420 brew install colima docker
+        prefix="$RUNNER_TEMP/colima-tools"
+        run_with_timeout 420 bash "$GITHUB_ACTION_PATH/install-intel-tools.sh" "$prefix"
+        export PATH="$prefix/bin:$PATH"
+        echo "$prefix/bin" >> "$GITHUB_PATH"
 
         # Colima/Lima occasionally leaves the VM half-started on macOS runners
         # (SSH/DHCP timeout while the previous VM is still exiting). Start from a clean
