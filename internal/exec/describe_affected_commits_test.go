@@ -3,7 +3,6 @@ package exec
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -133,30 +131,23 @@ func TestAffectedCommitsOnResolveError(t *testing.T) {
 	headRef := plumbing.NewHashReference("refs/heads/feature", plumbing.NewHash("1111111111111111111111111111111111111111"))
 	localHead := func() (*plumbing.Reference, error) { return headRef, nil }
 	failingHead := func() (*plumbing.Reference, error) { return nil, errors.New("no repo") }
-	refNotFound := fmt.Errorf("worktree: %w", errUtils.ErrGitRefNotFound)
+	unreadable := func() (*plumbing.Reference, error) {
+		t.Fatal("the local head must not be read when a PR head is known")
+		return nil, nil
+	}
 
-	t.Run("missing base reports the local head with an empty base", func(t *testing.T) {
-		got := affectedCommitsOnResolveError("", refNotFound, localHead)
+	t.Run("no PR head reports the local head with an empty base", func(t *testing.T) {
+		got := affectedCommitsOnResolveError("", localHead)
 		assert.Equal(t, affectedCommits{HeadSHA: headRef.Hash().String()}, got)
 	})
 
-	t.Run("PR head override wins over the local head", func(t *testing.T) {
-		got := affectedCommitsOnResolveError("prhead", refNotFound, failingHead)
+	t.Run("PR head override wins and the local head is not read", func(t *testing.T) {
+		got := affectedCommitsOnResolveError("prhead", unreadable)
 		assert.Equal(t, affectedCommits{HeadSHA: "prhead"}, got)
 	})
 
 	t.Run("unreadable local head leaves the head empty", func(t *testing.T) {
-		got := affectedCommitsOnResolveError("", refNotFound, failingHead)
-		assert.Equal(t, affectedCommits{}, got)
-	})
-
-	t.Run("unrelated errors keep the PR head and leave the base empty", func(t *testing.T) {
-		got := affectedCommitsOnResolveError("prhead", errors.New("clone failed"), localHead)
-		assert.Equal(t, affectedCommits{HeadSHA: "prhead"}, got)
-	})
-
-	t.Run("unrelated errors without a PR head do not read the local head", func(t *testing.T) {
-		got := affectedCommitsOnResolveError("", errors.New("clone failed"), localHead)
+		got := affectedCommitsOnResolveError("", failingHead)
 		assert.Equal(t, affectedCommits{}, got)
 	})
 }

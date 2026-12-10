@@ -1,11 +1,8 @@
 package exec
 
 import (
-	"errors"
-
 	"github.com/go-git/go-git/v5/plumbing"
 
-	errUtils "github.com/cloudposse/atmos/errors"
 	g "github.com/cloudposse/atmos/pkg/git"
 	"github.com/cloudposse/atmos/pkg/proexec"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -41,13 +38,12 @@ func affectedCommitsFrom(headOverride string, headHead, baseHead *plumbing.Refer
 }
 
 // affectedCommitsOnResolveError builds the commits for the execution record when the affected stacks
-// could not be resolved. The base is unknown, so it stays empty. The pull request head from the CI event
-// (headOverride) is known whatever the error, so every error keeps it. A comparison base that is still
-// unavailable after the fetch fallback (errUtils.ErrGitRefNotFound) also leaves the checked-out commit
-// readable, so without a pull request head the local HEAD is used. The caller still returns the error.
-func affectedCommitsOnResolveError(headOverride string, resolveErr error, localHead func() (*plumbing.Reference, error)) affectedCommits {
+// could not be resolved. The base is unknown, so it stays empty. The head is known whatever the error:
+// the pull request head from the CI event (headOverride) wins, and without one the checked-out commit
+// is used. The caller still returns the error.
+func affectedCommitsOnResolveError(headOverride string, localHead func() (*plumbing.Reference, error)) affectedCommits {
 	var headHead *plumbing.Reference
-	if headOverride == "" && errors.Is(resolveErr, errUtils.ErrGitRefNotFound) {
+	if headOverride == "" {
 		// A failure to read the local HEAD leaves the head empty, as for any other missing reference.
 		headHead, _ = localHead()
 	}

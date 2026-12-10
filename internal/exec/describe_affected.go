@@ -178,9 +178,9 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 
 	resolution, err := d.resolveAffectedStacks(a, &errOptions)
 	if err != nil {
-		// The command still fails, but a base that is unavailable after the fetch fallback leaves the
-		// head known, so the execution record can carry it with an empty base_sha.
-		return nil, affectedCommitsOnResolveError(a.HeadSHAOverride, err, localRepoHead), err
+		// The command still fails, but the head is known, so the execution record can carry it with an
+		// empty base_sha.
+		return nil, affectedCommitsOnResolveError(a.HeadSHAOverride, localRepoHead), err
 	}
 	affected := resolution.Affected
 	commits := affectedCommitsFrom(a.HeadSHAOverride, resolution.HeadHead, resolution.BaseHead)
