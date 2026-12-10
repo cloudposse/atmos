@@ -234,3 +234,39 @@ func TestBoundSecretConversionDistinguishesRealValues(t *testing.T) {
 	_, err = env(mask, true)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a real environment value matching the mask must still be converted")
 }
+
+func TestPartialObjectBindingConvertsOnlyInheritedFields(t *testing.T) {
+	t.Setenv("ATMOS_OBJECT_FLAG", "false")
+	config := bindingTestConfig(t, `name: prod
+vars:
+  payload:
+    nested:
+      enabled: !env ATMOS_OBJECT_FLAG
+      replacement: true
+    region: us-east-1
+components:
+  terraform:
+    app:
+      vars:
+        config:
+          nested:
+            replacement: component-authored
+          region: us-west-2
+          extra: "007"
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config:
+              name: payload
+              type: '["object",{"nested":["object",{"enabled":"bool","replacement":"bool"}],"region":"string"}]'
+`)
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	want := map[string]any{"nested": map[string]any{"enabled": false, "replacement": "component-authored"}, "region": "us-west-2", "extra": "007"}
+	require.Equal(t, want, info.ComponentVarsSection["config"])
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, want, app["vars"].(map[string]any)["config"])
+}

@@ -643,6 +643,10 @@ func processYAMLConfigFilesWithOptions(
 			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
+	keys, err := manifestKeys(inputs, stacksBasePath)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	count := len(inputs)
 	listResult := make([]string, count)
 	mapResult := make(map[string]any, count)
@@ -668,11 +672,7 @@ func processYAMLConfigFilesWithOptions(
 				stackBasePath = filepath.Dir(p)
 			}
 
-			stackFileName := u.TrimBasePathFromPath(stackBasePath+"/", p)
-			stackFileName = trimStackSuffix(stackFileName, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
-			if input.multiple {
-				stackFileName += "#" + input.document.Name
-			}
+			stackFileName := keys[i]
 
 			// Each goroutine gets its own merge context to avoid data races.
 			// For single-file operations (like describe component), use the
