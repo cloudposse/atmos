@@ -59,7 +59,11 @@ Affected public entry points:
     quotes a key containing a path delimiter (`tags["a.b"]`), so it cannot be confused with a nested key.
     It does not walk structs or pointers, so it misses an `Unevaluated` value held in a struct field,
     including an `any` field of a struct that `UnmarshalYAML` filled. Callers with such results must
-    check those fields themselves; it is a complete check only for maps, slices and arrays.
+    check those fields themselves. It also finds only functions that kept their `Unevaluated` type: a
+    function decoded into a typed `string` slot, such as `!env AWS_REGION` in
+    `UnmarshalYAML[map[string]string]`, becomes the text `"!env AWS_REGION"` and is not reported. An
+    empty result therefore means "fully evaluated" only for maps, slices and arrays whose function
+    values can hold `any`.
 - `pkg/function/yamlsource/public.go` (new):
   - `Public` returns a value without the transport. A source held where any value can be stored (a map
     value or slice element of type `any`, or the root) becomes an `Unevaluated` value. A source that
