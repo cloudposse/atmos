@@ -233,6 +233,11 @@ func TestRegistry(t *testing.T) {
 
 	const custom = "registry-test-kind"
 	Register(custom, func(dir string) (Store, error) { return NewFileStore(dir), nil })
+	t.Cleanup(func() {
+		registryMu.Lock()
+		defer registryMu.Unlock()
+		delete(registry, custom)
+	})
 	got, err := New(custom, t.TempDir())
 	require.NoError(t, err)
 	assert.NotNil(t, got)
