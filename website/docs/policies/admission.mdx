@@ -158,7 +158,9 @@ invocation whose session targets another account or permission set, as well as
 run `atmos auth login --identity <identity>` to obtain a new session.
 
 The `auth.exec` event applies only to `auth exec`. It carries identifiers from the prepared
-profile and excludes credentials and subprocess arguments. The `command` and `auth` policies
+profile and excludes credentials and subprocess arguments. The AWS target is absent if the
+session was replaced outside Atmos or the profile config can redirect credential selection.
+The `command` and `auth` policies
 still apply at their original gates. To add an exception to a blanket command denial, move
 the `auth exec` portion of that denial to this event and keep the other command restrictions
 in the early gate. Apply any caller condition to both rules if the restriction covers only

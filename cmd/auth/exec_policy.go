@@ -48,7 +48,7 @@ func collectAuthExecPolicyInput(config *schema.AuthConfig, whoami *authTypes.Who
 	if profile != whoami.Identity || overridesAWSProfile(env, profile) {
 		return input, nil
 	}
-	target := awsCloud.ReadPermissionSetTarget(env["AWS_SHARED_CREDENTIALS_FILE"], profile)
+	target := awsCloud.ReadPermissionSetTarget(env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"], profile)
 	if target == nil || !matchesPermissionSetTarget(&identity, target) {
 		return input, nil
 	}
