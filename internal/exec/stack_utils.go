@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -299,8 +300,20 @@ func IsComponentAbstract(metadataSection map[string]any) bool {
 	return false
 }
 
-// needsUnresolvedAttributes reports whether the name requires attributes that
-// are still a symbolic component output in a comparison inventory.
-func needsUnresolvedAttributes(pattern string, vars map[string]any) bool {
-	return strings.Contains(pattern, "{attributes}") && isUnresolvedComponentOutput(vars["attributes"])
+// Keep a symbolic attributes binding in the naming context so a pattern
+// that consumes it carries the reference through token substitution.
+func integrationNameContext(vars map[string]any) schema.Context {
+	ctx := cfg.GetContextFromVars(vars)
+	if attributes := vars["attributes"]; isUnresolvedComponentOutput(attributes) {
+		ctx.Attributes = []any{attributes}
+	}
+	return ctx
+}
+
+// A name can be published only when all the tokens it consumed were resolved.
+func resolvedIntegrationName(name string) string {
+	if yamlsource.Contains(name) || yamlsource.Transformed(name) {
+		return ""
+	}
+	return name
 }

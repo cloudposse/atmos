@@ -35,12 +35,12 @@ func BuildAtlantisProjectNameFromComponentConfig(
 		}
 
 		// If Atlantis project template is defined and has a name, replace tokens in the name and add the Atlantis project to the output
-		if atlantisProjectTemplate.Name != "" && !needsUnresolvedAttributes(atlantisProjectTemplate.Name, configAndStacksInfo.ComponentVarsSection) {
-			context := cfg.GetContextFromVars(configAndStacksInfo.ComponentVarsSection)
+		if atlantisProjectTemplate.Name != "" {
+			context := integrationNameContext(configAndStacksInfo.ComponentVarsSection)
 			context.Component = strings.Replace(configAndStacksInfo.ComponentFromArg, "/", "-", -1)
 			atlantisProjectName = cfg.ReplaceContextTokens(&context, atlantisProjectTemplate.Name)
 		}
 	}
 
-	return atlantisProjectName, nil
+	return resolvedIntegrationName(atlantisProjectName), nil
 }

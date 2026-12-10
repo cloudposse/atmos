@@ -768,3 +768,29 @@ func TestDependentNamesWithOutputBoundAttributes(t *testing.T) {
 		require.Equal(t, tc.wantAtlantis, d.AtlantisProject)
 	}
 }
+
+func TestDependentNamesWithOutputBoundContextTokens(t *testing.T) {
+	t.Parallel()
+	config := &schema.AtmosConfiguration{}
+	config.Stacks.NamePattern = "{tenant}"
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "env .identity", ComponentOutput: true}.Encode()
+	for _, field := range []string{"namespace", "tenant", "environment", "stage", "region", "attributes"} {
+		vars := map[string]any{"tenant": "acme", field: ref}
+		for _, tc := range []struct{ pattern, want string }{
+			{"{component}-{" + field + "}", ""},
+			{"{component}", "app"},
+		} {
+			entry := dependencyIndexEntry{
+				StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
+				StackComponentVarsSection: vars,
+				SettingsSection: map[string]any{
+					"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": tc.pattern},
+					"atlantis":  map[string]any{"project_template": map[string]any{"name": tc.pattern}},
+				},
+			}
+			d := buildDependentEntry(config, &DescribeDependentsArgs{}, &entry)
+			require.Equal(t, tc.want, d.AtlantisProject, field)
+			require.Equal(t, tc.want, d.SpaceliftStack, field)
+		}
+	}
+}
