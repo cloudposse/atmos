@@ -47,6 +47,7 @@ func (s *scopedStore) GetKey(key string) (any, error) {
 
 func (s *scopedStore) Set(stack, component, key string, value any) error {
 	_, err := WithStoreAuth(s.config, s.info, s.name, func() (any, error) {
+		defer store.NotifyWrite(s.backend)
 		return nil, s.backend.Set(stack, component, key, value)
 	})
 	return err

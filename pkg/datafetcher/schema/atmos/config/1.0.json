@@ -100,7 +100,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Enable token caching"
+          "description": "Enable token caching (default: true when omitted)"
         },
         "cache_system_prompt": {
           "anyOf": [
@@ -1855,6 +1855,36 @@
       },
       "type": "object",
       "description": "ArtifactRepositoryDefaults holds defaults applied to artifacts newly published to a repository."
+    },
+    "ArtifactStepMetadata": {
+      "properties": {
+        "labels": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Labels are the exact key/value labels attached to the published artifact version."
+        }
+      },
+      "type": "object",
+      "description": "ArtifactStepMetadata is the `metadata:` block of an artifact publish step. Only labels are\naccepted: they are the explicit user metadata that participates in the publication's intent."
     },
     "ArtifactTrustedIdentity": {
       "properties": {
@@ -3617,6 +3647,30 @@
             }
           ],
           "description": "Container maps a container operation name (`image`) to a template file name under base_path."
+        },
+        "artifacts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Artifacts maps an artifact operation name (`summary` for the whole report frame, or an action\nsuch as `publish`, `pull`, `copy`, `delete`, `sign`, `verify`, `inspect`, `show`, `list`, or\n`search` for one operation's section) to a template file name under base_path. A configured\nfile that does not exist is an error; the built-in template is used only when the key is unset."
         }
       },
       "type": "object",
@@ -4615,6 +4669,58 @@
       "type": "object",
       "description": "CommandFlag defines a flag for a custom command."
     },
+    "ComponentConfiguration": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComponentDiscoveryConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ComponentConfiguration enables one separately installed configuration provider.\nThe section name is the provider name unless provider overrides it."
+    },
     "ComponentDependency": {
       "properties": {
         "component": {
@@ -4689,6 +4795,77 @@
       },
       "type": "object",
       "description": "ComponentDependency represents a single dependency entry. It supports two\nsurfaces simultaneously:\n\n  - The canonical (recommended) shape uses `name` for the component instance\n    name and an optional `kind` for cross-type dependencies (helmfile, packer,\n    plugin). Path-based dependencies should be declared using the sibling\n    keys `dependencies.files` / `dependencies.folders` rather than entries\n    here.\n\n  - The legacy shape uses `component` (instead of `name`) and supports\n    `kind: file` / `kind: folder` with `path:` to declare path-based\n    dependencies inline. This shape continues to parse for backward\n    compatibility with stack configurations from Atmos \u003c v1.211.0.\n\nUse the helpers IsFileDependency / IsFolderDependency / IsComponentDependency\nto discriminate; do not branch on `Kind` directly."
+    },
+    "ComponentDiscoveryConfig": {
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
+        "included_paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "excluded_paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "description": "ComponentDiscoveryConfig bounds automatic discovery. Both switches default off."
     },
     "Components": {
       "properties": {
@@ -5719,6 +5896,20 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "hooks": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Hooks declares lifecycle hooks (before.docs.generate / after.docs.generate) for this doc type.\nThe map is decoded into hook definitions by pkg/hooks, which schema cannot import."
         }
       },
       "type": "object"
@@ -9266,6 +9457,17 @@
             }
           ],
           "description": "Timeout bounds every call into the plugin as a Go duration such as 5m; empty means no deadline."
+        },
+        "interaction_timeout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "InteractionTimeout bounds how long an interactive call may wait for the user to finish a\nsign-in, such as a device-code prompt or browser callback, as a Go duration such as 30m.\nThat wait does not count against timeout; the call's hard deadline is timeout plus this\nlimit. Empty means 15m. It requires timeout, applies only to interactive calls, and is at\nmost 24h."
         }
       },
       "type": "object",
@@ -10459,7 +10661,7 @@
               "type": "null"
             }
           ],
-          "description": "Name is the Azure Container Registry name (required for azure/acr).\nThe login server is Name + \".azurecr.io\"."
+          "description": "Name is the Azure Container Registry name (required for azure/acr).\nThe login server is Name + \".azurecr.io\" in the public cloud, \".azurecr.us\" in\nUS Government and \".azurecr.cn\" in China, following the cloud_environment of\nthe identity's provider."
         },
         "tenant_id": {
           "anyOf": [
@@ -12312,10 +12514,10 @@
               "type": "object"
             },
             {
-              "type": "null"
+              "type": "string"
             },
             {
-              "$ref": "#/$defs/yamlFunction"
+              "type": "null"
             }
           ],
           "description": "Query-string parameters (supports templates)."
@@ -12692,6 +12894,186 @@
             }
           ],
           "description": "Mtime controls the modification-time metadata stamped into each archive entry\n(not the source files on disk, not the archive file's own OS-level mtime):\nfilesystem (default, same as omitting the field) | epoch (one shared timestamp\nfor the whole archive) | git (per-entry timestamps). epoch/git also normalize\npermission bits. See docs/prd/archive-step.md."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Configured artifact repository alias."
+        },
+        "artifact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact name (publish; list restricts to one name)."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact version (publish)."
+        },
+        "artifact_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact kind (publish); defaults to files."
+        },
+        "force": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Replace conflicting state (publish, pull, copy)."
+        },
+        "dry_run": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Validate and plan a publication without writing. Distinct from DryRun, which executors set."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactStepMetadata"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Publish metadata (labels)."
+        },
+        "labels": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "List and search label selectors: a key=value string, a list of them, or a mapping."
+        },
+        "readme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "README path, relative to the publish source directory."
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CHANGELOG path, relative to the publish source directory."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact reference: name:version or name@sha256:\u003cdigest\u003e."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy source repository alias."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy destination repository alias."
+        },
+        "document": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document to show: readme or changelog."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Bypass cached discovery snapshots (list, search)."
         },
         "tools": {
           "anyOf": [
@@ -13876,6 +14258,20 @@
             }
           ],
           "description": "Flags holds fleet-wide default values for terraform CLI execution flags\n(e.g. -lock-timeout, -parallelism). Overridable per stack via the\nroot-level `terraform: flags:` block, and per component via a\ncomponent's own `flags:` block. An explicit CLI-typed compat flag\n(e.g. `-lock-timeout=5m` typed on the command line) always wins."
+        }
+      },
+      "additionalProperties": {
+        "if": {
+          "not": {
+            "properties": {
+              "enabled": false,
+              "provider": false
+            }
+          },
+          "type": "object"
+        },
+        "then": {
+          "$ref": "#/$defs/ComponentConfiguration"
         }
       },
       "type": "object"
@@ -17811,10 +18207,13 @@
               "type": "object"
             },
             {
-              "type": "null"
+              "type": "string"
             },
             {
               "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "null"
             }
           ],
           "description": "Query-string parameters (supports templates)."
@@ -18241,6 +18640,186 @@
             }
           ],
           "description": "Mtime controls the modification-time metadata stamped into each archive entry\n(not the source files on disk, not the archive file's own OS-level mtime):\nfilesystem (default, same as omitting the field) | epoch (one shared timestamp\nfor the whole archive) | git (per-entry timestamps). epoch/git also normalize\npermission bits. See docs/prd/archive-step.md."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Configured artifact repository alias."
+        },
+        "artifact_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact name (publish; list restricts to one name)."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact version (publish)."
+        },
+        "artifact_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact kind (publish); defaults to files."
+        },
+        "force": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Replace conflicting state (publish, pull, copy)."
+        },
+        "dry_run": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Validate and plan a publication without writing. Distinct from DryRun, which executors set."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactStepMetadata"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Publish metadata (labels)."
+        },
+        "labels": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array"
+            },
+            {
+              "type": "object"
+            }
+          ],
+          "description": "List and search label selectors: a key=value string, a list of them, or a mapping."
+        },
+        "readme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "README path, relative to the publish source directory."
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CHANGELOG path, relative to the publish source directory."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Artifact reference: name:version or name@sha256:\u003cdigest\u003e."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy source repository alias."
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Copy destination repository alias."
+        },
+        "document": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document to show: readme or changelog."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Bypass cached discovery snapshots (list, search)."
         },
         "files": {
           "anyOf": [

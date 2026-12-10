@@ -42,6 +42,9 @@
     "packer": {
       "$ref": "#/definitions/packer"
     },
+    "ansible": {
+      "$ref": "#/definitions/ansible"
+    },
     "vars": {
       "$ref": "#/definitions/vars"
     },
@@ -71,6 +74,9 @@
     },
     "secrets": {
       "$ref": "#/definitions/component_secrets"
+    },
+    "auth": {
+      "$ref": "#/definitions/component_auth"
     },
     "overrides": {
       "$ref": "#/definitions/overrides"
@@ -420,7 +426,7 @@
     },
     "components": {
       "title": "components",
-      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, packer) and custom component types defined in custom commands.",
+      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, aws/cloudformation, packer, ansible, container, emulator) and custom component types defined in custom commands.",
       "oneOf": [
         {
           "type": "string",
@@ -448,6 +454,9 @@
             "packer": {
               "$ref": "#/definitions/packer_components"
             },
+            "ansible": {
+              "$ref": "#/definitions/ansible_components"
+            },
             "container": {
               "$ref": "#/definitions/container_components"
             },
@@ -473,6 +482,9 @@
           "properties": {
             "vars": {
               "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
@@ -688,6 +700,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -869,6 +884,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "driver": {
               "type": "string",
               "description": "Built-in emulator driver, e.g. `floci/aws`, `k3s`, `openbao`, `registry`, `gitea`."
@@ -956,6 +974,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "composition": {
               "type": "string",
               "description": "Name of the composition this component is a member of (must be declared under the top-level `compositions` section)."
@@ -1202,6 +1223,9 @@
           "properties": {
             "vars": {
               "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "env": {
               "$ref": "#/definitions/env"
@@ -1460,6 +1484,17 @@
             },
             "create_namespace": {
               "type": "boolean"
+            },
+            "kube_version": {
+              "type": "string",
+              "description": "Kubernetes version reported as .Capabilities.KubeVersion when the chart is rendered client-side (helm template --kube-version)"
+            },
+            "api_versions": {
+              "type": "array",
+              "description": "Extra Kubernetes API versions reported through .Capabilities.APIVersions when the chart is rendered client-side (helm template --api-versions)",
+              "items": {
+                "type": "string"
+              }
             },
             "name": {
               "type": "string"
@@ -1773,6 +1808,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -1824,6 +1862,116 @@
     "packer_component_manifest": {
       "title": "packer_component_manifest",
       "description": "packer component manifest",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "metadata": {
+              "$ref": "#/definitions/metadata"
+            },
+            "component": {
+              "$ref": "#/definitions/component"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "locals": {
+              "$ref": "#/definitions/locals"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible": {
+      "title": "ansible",
+      "description": "Ansible section. Defaults merged into every Ansible component in the stack.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible_components": {
+      "title": "ansible_components",
+      "description": "Ansible components section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[/a-zA-Z0-9-_{}. ]+$": {
+              "$ref": "#/definitions/ansible_component_manifest"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ansible_component_manifest": {
+      "title": "ansible_component_manifest",
+      "description": "Ansible component manifest. The playbook and inventory are configured under `settings.ansible`.",
       "oneOf": [
         {
           "type": "string",
@@ -2698,6 +2846,10 @@
               "type": "string",
               "description": "Terraform/OpenTofu/Helmfile component"
             },
+            "working_directory": {
+              "type": "string",
+              "description": "Explicit source working directory. Relative paths are resolved from the Atmos base path when overriding an enabled workdir."
+            },
             "description": {
               "type": "string",
               "description": "Human-readable component description"
@@ -2717,6 +2869,10 @@
                   }
                 }
               ]
+            },
+            "source_subdir": {
+              "type": "string",
+              "description": "Module subdirectory within the copied source root. Sibling modules remain available in the workdir."
             },
             "terraform_workspace": {
               "type": "string",
@@ -3381,7 +3537,9 @@
     },
     "depends_on": {
       "title": "depends_on",
-      "description": "Depends_on section",
+      "description": "Depends_on section. Deprecated: use `dependencies.components` instead, which uses a simpler list syntax with append merge behavior. Still supported for backward compatibility.",
+      "deprecated": true,
+      "x-atmos-replacement": "dependencies.components",
       "oneOf": [
         {
           "type": "string",
@@ -3441,26 +3599,37 @@
         {
           "type": "object",
           "properties": {
+            "stack": {
+              "type": "string",
+              "description": "Atmos stack where the `component` is provisioned (e.g. `tenant1-ue2-prod`). Supports Go templates."
+            },
             "namespace": {
-              "type": "string"
+              "type": "string",
+              "description": "The `namespace` where the `component` is provisioned."
             },
             "tenant": {
-              "type": "string"
+              "type": "string",
+              "description": "The `tenant` where the `component` is provisioned."
             },
             "environment": {
-              "type": "string"
+              "type": "string",
+              "description": "The `environment` where the `component` is provisioned."
             },
             "stage": {
-              "type": "string"
+              "type": "string",
+              "description": "The `stage` where the `component` is provisioned."
             },
             "component": {
-              "type": "string"
+              "type": "string",
+              "description": "An Atmos component that the current component depends on."
             },
             "file": {
-              "type": "string"
+              "type": "string",
+              "description": "A file on the local filesystem that the current component depends on."
             },
             "folder": {
-              "type": "string"
+              "type": "string",
+              "description": "A folder on the local filesystem that the current component depends on."
             }
           },
           "oneOf": [
@@ -4333,11 +4502,18 @@
           "description": "Request headers for the http step type (supports templates)."
         },
         "query": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Query-string parameters for the http step type (supports templates)."
+          "description": "A mapping of query-string parameters for the http step type, or a string of search text for the artifact step type (action: search). Supports templates.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "string"
+            }
+          ]
         },
         "body": {
           "type": "string",
@@ -4418,7 +4594,7 @@
         },
         "action": {
           "type": "string",
-          "description": "Step-type-specific verb: build, push, run, or inspect for type: container; create, extract, update, or replace for type: archive; write for type: store."
+          "description": "Step-type-specific verb: build, push, run, or inspect for type: container; create, extract, update, or replace for type: archive; write for type: store; publish, pull, copy, inspect, list, search, delete, sign, verify, or show for type: artifact."
         },
         "with": {
           "type": "object",
@@ -4449,13 +4625,99 @@
           "type": "boolean",
           "description": "Run the emulator without persistence for this step (emulator step type)."
         },
+        "repository": {
+          "type": "string",
+          "description": "Configured artifact repository alias (artifact step type). Supports templates. List and search accept a comma-separated list and default to every configured repository."
+        },
+        "artifact_name": {
+          "type": "string",
+          "description": "Artifact name (artifact step type): the name to publish, or the one name to list. The step's own `name` is unrelated."
+        },
+        "version": {
+          "type": "string",
+          "description": "Artifact version to publish (artifact step type)."
+        },
+        "artifact_kind": {
+          "type": "string",
+          "description": "Artifact kind to publish (artifact step type); defaults to files."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Replace conflicting state for the artifact step type (publish, pull, copy). Force never bypasses verification."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Validate and plan an artifact publication without writing anything (artifact step type)."
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Exact key/value labels attached to the published artifact version."
+            }
+          },
+          "description": "Artifact publish metadata (artifact step type)."
+        },
+        "labels": {
+          "description": "Label selectors for artifact list and search: a comma-separated key=value string, a list of them, or a mapping. Every selector must match.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "readme": {
+          "type": "string",
+          "description": "README path for artifact publish, relative to the source directory (artifact step type)."
+        },
+        "changelog": {
+          "type": "string",
+          "description": "CHANGELOG path for artifact publish, relative to the source directory (artifact step type)."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Artifact reference, name:version or name@sha256:<digest> (artifact step type). There is no implicit latest."
+        },
+        "from": {
+          "type": "string",
+          "description": "Source repository alias for artifact copy (artifact step type)."
+        },
+        "to": {
+          "type": "string",
+          "description": "Destination repository alias for artifact copy (artifact step type)."
+        },
+        "document": {
+          "type": "string",
+          "description": "Package document to read for artifact show: readme or changelog (artifact step type). Supports templates."
+        },
+        "refresh": {
+          "type": "boolean",
+          "description": "Bypass cached discovery snapshots for artifact list and search (artifact step type)."
+        },
         "format": {
           "type": "string",
           "description": "Archive format for the archive step type: zip, tar, tgz, tar.bz2, or tar.xz; inferred from destination/source extension when omitted."
         },
         "destination": {
           "type": "string",
-          "description": "Archive output/extraction path, or publish destination relative to the target root."
+          "description": "Archive output/extraction path, publish destination relative to the target root, or the output directory of artifact pull."
         },
         "subpath": {
           "type": "string",
@@ -5098,7 +5360,7 @@
     },
     "component_auth": {
       "title": "component_auth",
-      "description": "Component-level authentication configuration. Allows overriding or extending global auth providers and identities for specific components.",
+      "description": "Authentication configuration. Overrides or extends the global auth providers and identities from atmos.yaml. In a component it applies to that component. At the stack level it is merged into every component of the built-in types (terraform, helmfile, packer, ansible, kubernetes, helm, aws/cloudformation), and in a component-type section into every component of that type. Container and emulator components do not receive stack-level `auth`; they use their own `auth` and any `auth` inherited from a base component through `metadata.inherits`. The most specific `default: true` identity wins.",
       "oneOf": [
         {
           "type": "string",

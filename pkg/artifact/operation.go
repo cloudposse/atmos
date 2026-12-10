@@ -78,6 +78,9 @@ type Diagnostic struct {
 // outputs and structured CLI output; optional values are omitted rather than filled with
 // misleading empty strings.
 type OperationResult struct {
+	// PullReadme holds verified package Markdown requested for display after a pull.
+	PullReadme string `json:"-" yaml:"-"`
+
 	// OperationID is the logical operation identifier.
 	OperationID string `json:"operation_id"`
 
@@ -116,6 +119,9 @@ type OperationResult struct {
 
 	// Size is the transferred or described payload size in bytes.
 	Size int64 `json:"size,omitempty"`
+
+	// SizeMeasured distinguishes a measured empty payload from an unavailable size.
+	SizeMeasured bool `json:"-"`
 
 	// Duration is the wall-clock duration of the operation.
 	Duration time.Duration `json:"duration_ns,omitempty"`

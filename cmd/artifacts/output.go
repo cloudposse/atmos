@@ -3,6 +3,8 @@ package artifacts
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -10,60 +12,16 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/artifact"
+	"github.com/cloudposse/atmos/pkg/artifact/invoke"
 	"github.com/cloudposse/atmos/pkg/data"
+	"github.com/cloudposse/atmos/pkg/terminal"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
 
-// result is the structured result of one operation. The operation fields flatten into the top level
-// with their named-output spelling (ref, location, resolved_digest, record_digest, content_digest,
-// representation_digest, size, outcome), exactly like a step result, and the command-specific parts
-// follow. JSON and YAML share these names; the display format never changes semantics.
-type result struct {
-	artifact.OperationResult
-
-	// Error is set when the operation failed. The envelope is still emitted, and the exit code is nonzero.
-	Error string `json:"error,omitempty"`
-
-	// Record is the sealed Record of a publication (set for dry runs and publications).
-	Record *artifact.Record `json:"record,omitempty"`
-
-	// Inspection is the metadata view of an inspected artifact.
-	Inspection *artifact.Inspection `json:"inspection,omitempty"`
-
-	// Verification is the authenticated verification result; absent means unchecked.
-	Verification *artifact.VerificationResult `json:"verification,omitempty"`
-
-	// Subject is the signed or verified subject.
-	Subject *artifact.SignatureSubject `json:"subject,omitempty"`
-
-	// Evidence lists the evidence stored by sign.
-	Evidence []artifact.SignatureEvidence `json:"evidence,omitempty"`
-
-	// Document is the descriptor of a shown document.
-	Document *artifact.Document `json:"document,omitempty"`
-
-	// Content is the document text of show.
-	Content *string `json:"content,omitempty"`
-}
-
-// failed fills the failure markers of an envelope. The service leaves the outcome empty on failure
-// so a failure is never mistaken for success; the envelope reports it explicitly.
-func (r *result) failed(err error, action artifact.Action, repository, requested string) {
-	if err == nil {
-		return
-	}
-	r.Error = err.Error()
-	r.Outcome = artifact.OutcomeFailed
-	if r.Action == "" {
-		r.Action = action
-	}
-	if r.Repository == "" {
-		r.Repository = repository
-	}
-	if r.Requested == "" {
-		r.Requested = requested
-	}
-}
+// result is the structured result of one operation. The type is shared with the artifact step and
+// hooks (see pkg/artifact/invoke), so every entry point reports identical field names.
+type result = invoke.Result
 
 // joinValues renders a format list for flag help and errors.
 func joinValues(values []string) string {
@@ -109,9 +67,21 @@ type keyValue struct {
 	value string
 }
 
-// writeText writes aligned `key: value` lines to the data channel, skipping empty values so a
-// missing optional value is omitted, never filled with a misleading empty string.
+// writeText renders terminal details as a table and keeps redirected text in key: value format.
 func writeText(pairs []keyValue) error {
+	if terminal.New().IsTTY(terminal.Stdout) {
+		rows := make([][]string, 0, len(pairs))
+		for _, pair := range pairs {
+			if pair.value != "" {
+				rows = append(rows, []string{detailLabel(pair.key), pair.value})
+			}
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return data.Writeln("\n" + theme.CreateDetailTable(rows))
+	}
+
 	width := 0
 	for _, pair := range pairs {
 		if pair.value != "" && len(pair.key) > width {
@@ -128,23 +98,50 @@ func writeText(pairs []keyValue) error {
 	return data.Write(builder.String())
 }
 
-// operationPairs are the named outputs shared by every operation, in a stable order.
+// detailLabel converts internal field names into labels for the terminal table.
+func detailLabel(key string) string {
+	switch key {
+	case invoke.OutputRef:
+		return "Reference"
+	case invoke.OutputSize:
+		return "Size (bytes)"
+	case "readme":
+		return "README"
+	case "changelog":
+		return "CHANGELOG"
+	default:
+		label := strings.ReplaceAll(key, "_", " ")
+		return strings.ToUpper(label[:1]) + label[1:]
+	}
+}
+
+// operationPairs are the named outputs shared by every operation, in a stable order, followed by
+// the lock scope. Human-readable locations inside the working directory use relative paths.
 func operationPairs(op *artifact.OperationResult) []keyValue {
-	size := ""
-	if op.Size > 0 {
-		size = fmt.Sprintf("%d", op.Size)
+	named := invoke.OutputPairs(op)
+	pairs := make([]keyValue, 0, len(named)+1)
+	for _, pair := range named {
+		if pair.Name == invoke.OutputLocation {
+			pair.Value = displayLocation(pair.Value)
+		}
+		pairs = append(pairs, keyValue{pair.Name, pair.Value})
 	}
-	return []keyValue{
-		{"outcome", string(op.Outcome)},
-		{"ref", op.Ref},
-		{"location", op.Location},
-		{"resolved_digest", string(op.ResolvedDigest)},
-		{"record_digest", string(op.RecordDigest)},
-		{"content_digest", string(op.ContentDigest)},
-		{"representation_digest", string(op.RepresentationDigest)},
-		{"size", size},
-		{"lock_scope", string(op.LockScope)},
+	return append(pairs, keyValue{"lock_scope", string(op.LockScope)})
+}
+
+func displayLocation(location string) string {
+	if !filepath.IsAbs(location) {
+		return location
 	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return location
+	}
+	rel, err := filepath.Rel(cwd, location)
+	if err != nil || !filepath.IsLocal(rel) {
+		return location
+	}
+	return rel
 }
 
 // reportDiagnostics sends the non-fatal messages of an operation to the UI channel (stderr).

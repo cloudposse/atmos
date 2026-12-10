@@ -7,14 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/viper"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/asciicast"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/viperguard"
 )
 
 var (
@@ -287,7 +286,7 @@ func (r castChildStepRunner) runSessionBlock(block *schema.WorkflowStep) error {
 	if err := applySessionPromptEnv(block, env); err != nil {
 		return err
 	}
-	return asciicast.RunSession(ctx, &asciicast.SessionOptions{
+	return runCastSession(ctx, &asciicast.SessionOptions{
 		Recorder:    rec,
 		Shell:       block.Shell,
 		ShellInit:   castSessionShellInit(block),
@@ -332,7 +331,7 @@ func inheritCastSessionBlockDefaults(parent, block *schema.WorkflowStep) {
 // anything else is an rc file path whose existence the session checks when it
 // starts.
 func castSessionShellInit(step *schema.WorkflowStep) string {
-	return firstNonEmpty(strings.TrimSpace(step.ShellInit), strings.TrimSpace(viper.GetString("cast.session.shell_init")))
+	return firstNonEmpty(strings.TrimSpace(step.ShellInit), strings.TrimSpace(viperguard.GetString("cast.session.shell_init")))
 }
 
 func applyCastStepEnv(castStep *schema.WorkflowStep, vars *Variables) error {
@@ -376,6 +375,9 @@ func prepareCastChildStep(castStep, child *schema.WorkflowStep, index int) {
 	}
 }
 
+// runCastSession is a seam for test harnesses that synchronize shell readiness.
+var runCastSession = asciicast.RunSession
+
 func runCastSessionMode(ctx context.Context, rec *asciicast.Recorder, castStep *schema.WorkflowStep, vars *Variables, workflow *schema.WorkflowDefinition) error {
 	writeRate, err := parseDurationDefault(castStep.WriteRate, 40*time.Millisecond)
 	if err != nil {
@@ -392,7 +394,7 @@ func runCastSessionMode(ctx context.Context, rec *asciicast.Recorder, castStep *
 	if err := applySessionPromptEnv(castStep, env); err != nil {
 		return err
 	}
-	return asciicast.RunSession(ctx, &asciicast.SessionOptions{
+	return runCastSession(ctx, &asciicast.SessionOptions{
 		Recorder:    rec,
 		Shell:       castStep.Shell,
 		ShellInit:   castSessionShellInit(castStep),
