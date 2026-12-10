@@ -86,7 +86,7 @@ func (Build) Binary(target, version string) error {
 	// previous shell script's `git rev-parse HEAD 2>/dev/null || true`.
 	commit, _ := sh.Output("git", "-C", root, "rev-parse", "HEAD")
 	// Match GoReleaser's CommitDate stamp, preserving reproducibility on rebuilds.
-	buildDate, _ := sh.Output("git", "-C", root, "show", "-s", "--format=%cI", "HEAD")
+	buildDate, _ := sh.Output("git", "-C", root, "show", "--no-show-signature", "-s", "--format=%cI", "HEAD")
 
 	if err := runGoModDownload(root, baseEnv); err != nil {
 		return err

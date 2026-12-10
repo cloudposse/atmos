@@ -5,6 +5,7 @@ package build
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -340,6 +341,36 @@ func TestRunIn(t *testing.T) {
 }
 
 func TestBuildBinary(t *testing.T) {
+	t.Run("ignores signature display when stamping build date", func(t *testing.T) {
+		if _, err := exec.LookPath("ssh-keygen"); err != nil {
+			t.Skip("ssh-keygen is required for a signed Git fixture")
+		}
+		root := testutil.InitGitRepoFixture(t)
+		key := filepath.Join(t.TempDir(), "signing_key")
+		output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		publicKey, err := os.ReadFile(key + ".pub")
+		require.NoError(t, err)
+		allowed := filepath.Join(t.TempDir(), "allowed_signers")
+		require.NoError(t, os.WriteFile(allowed, append([]byte("test@example.com "), publicKey...), 0o600))
+		testutil.RunGit(t, root, "config", "gpg.format", "ssh")
+		testutil.RunGit(t, root, "config", "user.signingkey", key)
+		testutil.RunGit(t, root, "config", "gpg.ssh.allowedSignersFile", allowed)
+		testutil.RunGit(t, root, "commit", "--allow-empty", "-S", "-qm", "signed")
+		testutil.RunGit(t, root, "config", "log.showSignature", "true")
+		shown, err := testutil.ExecGitOutput(root, "show", "-s", "--format=%cI", "HEAD")
+		require.NoError(t, err)
+		assert.Contains(t, shown, "signature")
+		date, err := testutil.ExecGitOutput(root, "show", "--no-show-signature", "-s", "--format=%cI", "HEAD")
+		require.NoError(t, err)
+		_, err = time.Parse(time.RFC3339, date)
+		require.NoError(t, err)
+		argsFile := testutil.SetUpFakePathBinary(t, "go")
+		t.Chdir(root)
+		require.NoError(t, Build{}.Binary("linux", "test"))
+		args := testutil.ReadFakeBinArgs(t, argsFile)
+		assert.Contains(t, args[len(args)-1], ".BuildDate="+date+"'")
+	})
 	t.Run("propagates repo-root resolution failure", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 		err := Build{}.Binary("default", "test")
