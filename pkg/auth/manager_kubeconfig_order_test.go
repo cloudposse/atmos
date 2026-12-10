@@ -115,3 +115,67 @@ func TestFindIntegrationsForIdentity_Sorted(t *testing.T) {
 		assert.Equal(t, []string{"alpha-eks", "zulu-eks"}, m.findIntegrationsForIdentity("dev", false))
 	}
 }
+
+// The component auth path decodes the auth section from its map form, which cannot carry the
+// edition pin. The hook restores the pin from the project configuration, so a project pinned
+// before the transition keeps the inherited KUBECONFIG first.
+func TestComponentAuthConfigFromStack_KeepsEditionPin(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	inherited := filepath.Join("home", "user", ".kube", "config")
+
+	tests := []struct {
+		pin            string
+		inheritedFirst bool
+	}{
+		{pin: "2026-12-07", inheritedFirst: true},
+		{pin: "2026-12-08", inheritedFirst: false},
+		{pin: "", inheritedFirst: false},
+	}
+	for _, tt := range tests {
+		t.Run("pin="+tt.pin, func(t *testing.T) {
+			source, alpha, zulu := kubeconfigOrderManager(t, tt.pin)
+
+			// The same map round trip the stack processor applies to the merged auth config.
+			section, err := AuthConfigToMap(source.config)
+			require.NoError(t, err)
+			require.NotContains(t, section, "edition")
+			require.NotContains(t, section, "Edition")
+
+			// Prerequisite: a plain decode loses the pin, which is the loss the hook repairs.
+			stackInfo := &schema.ConfigAndStacksInfo{ComponentAuthSection: section}
+			plain, err := decodeAuthConfigFromStack(stackInfo)
+			require.NoError(t, err)
+			require.Empty(t, plain.Edition)
+
+			authConfig, err := componentAuthConfigFromStack(&schema.AtmosConfiguration{Edition: tt.pin}, stackInfo)
+			require.NoError(t, err)
+			assert.Equal(t, tt.pin, authConfig.Edition)
+
+			m := &manager{config: &authConfig}
+			env, err := m.composeIntegrationEnvironment("dev", map[string]string{"KUBECONFIG": inherited})
+			require.NoError(t, err)
+			want := alpha + sep + zulu + sep + inherited
+			if tt.inheritedFirst {
+				want = inherited + sep + alpha + sep + zulu
+			}
+			assert.Equal(t, want, env["KUBECONFIG"])
+		})
+	}
+}
+
+// An undecodable section is still reported, and a nil argument leaves the config untouched.
+func TestRestoreComponentAuthMetadata(t *testing.T) {
+	_, err := componentAuthConfigFromStack(
+		&schema.AtmosConfiguration{Edition: "2026-12-07"},
+		&schema.ConfigAndStacksInfo{ComponentAuthSection: map[string]any{"identities": "bad"}},
+	)
+	require.Error(t, err)
+
+	authConfig := schema.AuthConfig{Edition: "2026-11"}
+	RestoreComponentAuthMetadata(&authConfig, nil)
+	assert.Equal(t, "2026-11", authConfig.Edition)
+	RestoreComponentAuthMetadata(nil, &schema.AtmosConfiguration{Edition: "2026-12-07"})
+
+	RestoreComponentAuthMetadata(&authConfig, &schema.AtmosConfiguration{Edition: "2026-12-07"})
+	assert.Equal(t, "2026-12-07", authConfig.Edition)
+}

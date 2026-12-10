@@ -101,7 +101,7 @@ and [`atmos stack destroy`](/cli/commands/stack/stack-destroy).
 atmos terraform apply worker -s prod --dry-run
 ```
 
-When a component command runs with `--dry-run`, hooks do not execute. In hooks of kind `step` and `steps`, the `container`, `publish`, `script` and `artifact` step types run in their own dry-run mode, which prints what the step would do without doing it: a container build prints its build command. Every other step type, such as `shell`, is listed by name and type, and its command is not previewed. The read-only freshness check still runs, so a step that would be skipped is reported as skipped. Every other hook kind is listed as a hook that would run, and is not executed.
+When a component command runs with `--dry-run`, hooks do not execute. In hooks of kind `step` and `steps`, the `container`, `publish`, `script` and `artifact` step types run in their own dry-run mode, which prints what the step would do without doing it: a container build prints its build command. Every other step type, such as `shell`, is listed by name and type, and its command is not previewed. A step that declares `artifacts.images` and an `identity` authenticates with that identity before the freshness check, even under `--dry-run`. The freshness check then reads the registry, and a step skipped because its images already exist is reported as skipped. A step skipped only because its `inputs` are unchanged is skipped without a message at the default log level. Every other hook kind is listed as a hook that would run, and is not executed.
 
 ## Event validation and editions
 

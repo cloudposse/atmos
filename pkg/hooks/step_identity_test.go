@@ -531,3 +531,19 @@ func TestRunHookStepImagesIdentityFailureFailsStep(t *testing.T) {
 	assert.Empty(t, prober.images, "the registry is not probed when the identity cannot be applied")
 	assert.Equal(t, map[string]string{"BEFORE": "1"}, vars.Env)
 }
+
+// The auth section's map form cannot carry the edition pin, so the hook step restores it from
+// the project configuration before it builds an auth manager.
+func TestComponentAuthConfig_RestoresEditionPin(t *testing.T) {
+	ctx := newIdentityExecContext(authSection(map[string]bool{"dev": true}), "")
+
+	got, err := componentAuthConfig(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, got.Edition, "no project configuration means no pin")
+
+	ctx.AtmosConfig = &schema.AtmosConfiguration{Edition: "2026-12-07"}
+	got, err = componentAuthConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-07", got.Edition)
+	assert.Contains(t, got.Identities, "dev")
+}

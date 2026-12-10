@@ -190,9 +190,12 @@ such a hook. Hooks of kind `step`/`steps` that omit `on_failure` fail the operat
 events and warn on `after.*` events (editions on or after 2026-12-08; earlier editions warn); an
 explicit `on_failure` always wins. Under `--dry-run`, hooks do not execute. In `step`/`steps` hooks,
 only `container`, `publish`, `script` and `artifact` steps have a dry-run mode of their own (a
-container build prints its build command, and the freshness check still reports skips). Every other
-step type, such as `shell`, is listed by name and type without a preview of its command. Every other
-hook kind is listed as a hook that would run.
+container build prints its build command). Every other step type, such as `shell`, is listed by name
+and type without a preview of its command. Every other hook kind is listed as a hook that would run.
+The freshness check still runs under `--dry-run`: a step with `artifacts.images` and an `identity`
+authenticates with that identity first, and a step skipped because its images already exist is
+reported as skipped. A step skipped only for unchanged `inputs` is skipped without a message at the
+default log level.
 
 Use `kind: step`/`kind: steps` when you need a registered step type (`container`, `emulator`,
 `require`, `atmos`, `shell`, and other types workflows support) inside a hook; use the older named

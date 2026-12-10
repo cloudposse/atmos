@@ -133,6 +133,17 @@ func AuthConfigToMap(authConfig *schema.AuthConfig) (map[string]any, error) {
 	return result, nil
 }
 
+// RestoreComponentAuthMetadata restores the runtime metadata that an auth config loses when it
+// is decoded from a component's auth section. The edition pin has no serialized field, so a
+// decoded config carries an empty pin, which reads as an unpinned project, until the project's
+// edition is copied back. Call it after every such decode and before creating an auth manager.
+func RestoreComponentAuthMetadata(authConfig *schema.AuthConfig, atmosConfig *schema.AtmosConfiguration) {
+	if authConfig == nil || atmosConfig == nil {
+		return
+	}
+	authConfig.Edition = atmosConfig.Edition
+}
+
 // MergeComponentAuthConfig merges component-level auth config with global auth config.
 // Returns the merged AuthConfig with component overrides applied.
 //

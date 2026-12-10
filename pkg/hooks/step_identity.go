@@ -164,6 +164,8 @@ func componentAuthConfig(ctx *ExecContext) (*schema.AuthConfig, error) {
 	if err := mapstructure.Decode(ctx.Info.ComponentAuthSection, &authConfig); err != nil {
 		return nil, fmt.Errorf("%w: failed to decode component auth config for hook %q: %w", errUtils.ErrInvalidAuthConfig, ctx.HookName, err)
 	}
+	// The edition pin is lost in the map form of the auth section.
+	auth.RestoreComponentAuthMetadata(&authConfig, ctx.AtmosConfig)
 	return &authConfig, nil
 }
 

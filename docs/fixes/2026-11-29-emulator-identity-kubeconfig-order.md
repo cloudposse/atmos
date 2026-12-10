@@ -78,3 +78,28 @@ Review found three problems with the change above.
   unpinned project, an invalid pin, and the sorted order.
 - `go test ./pkg/auth/... ./pkg/edition/... ./pkg/config/...`: see the commit for results. Not
   validated against a real EKS, AKS or GKE cluster.
+
+## Later change: edition pin on the component auth path
+
+**Date:** 2026-12-10
+
+Review found that the edition gate did not reach the component auth path.
+
+- **Symptom.** A project pinned to an edition before 2026-12-08 still got the integrations' paths
+  ahead of an inherited `KUBECONFIG` for component commands and for hook steps that run as an
+  identity.
+- **Cause.** These paths decode the component's `auth` section from its map form. The pin in
+  `AuthConfig.Edition` has no serialized field, so the decoded config had an empty pin, which reads
+  as an unpinned project.
+- **Fix.** `RestoreComponentAuthMetadata` copies the project's `edition` into the decoded config. The
+  Terraform pre-hook, the hook step identity and the git hook call it before they create an auth
+  manager.
+- **Tests.** One test sends an auth config through the same map round trip and through the pre-hook
+  decode, and checks both orders. One test checks the hook step decode.
+- **Documentation.** The journal entry now states the shared-file limit. The EKS tutorial states that
+  the output of `atmos auth env` holds the integrations' paths only, while `auth exec` and
+  `auth shell` keep the inherited paths. The hooks page and the hooks skill state that a dry run
+  authenticates a step identity before the freshness check, and that only a skip for existing images
+  is reported.
+- `go test ./pkg/auth/... ./pkg/hooks/... ./pkg/edition/...`: see the commit for results. Not
+  validated against a real EKS, AKS or GKE cluster.
