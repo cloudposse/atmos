@@ -57,8 +57,8 @@ atmos toolchain install
 
 1. **Read the current pin.** Run `cat .opentofu-version` if the file exists. Otherwise, run
   `tofuenv version-name` to find the active version.
-2. **Add the version to `.tool-versions`.** Append `opentofu <version>`. Create the file if it
-  does not exist.
+2. **Set the project pin.** Put `opentofu <version>` in the project’s `.tool-versions`, replacing
+  any existing version list for that tool. Create the file if needed.
 3. **Add the `toolchain:` block to `atmos.yaml`** if the repository does not already have one.
   Set `components.terraform.command: tofu`. This makes `atmos terraform` invoke OpenTofu instead
   of Terraform (see Before/After above).
@@ -76,7 +76,7 @@ atmos toolchain install
 |---|---|
 | `tofuenv install 1.10.3` | `atmos toolchain install opentofu@1.10.3` |
 | `tofuenv use 1.10.3` (switches the global default in `~/.tofuenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" opentofu 1.10.3` (writes the home-level default) |
-| `tofuenv pin` (writes `.opentofu-version` in the current directory) | `atmos toolchain add opentofu@1.10.3` (adds/updates the project `.tool-versions` entry) |
+| `tofuenv pin` (writes `.opentofu-version` in the current directory) | `atmos toolchain add opentofu@1.10.3 --default` (replaces the project version list for this tool) |
 | `tofuenv version-name` | `atmos toolchain get opentofu` |
 | `tofuenv list` (installed versions) | `atmos toolchain list` |
 | `tofuenv list-remote` (available versions) | `atmos toolchain get opentofu --all` |
@@ -135,13 +135,10 @@ resolves the version per invocation, regardless of shell state.
 
 ## Functional Gaps
 
-- **Partial or range-based version selectors have no equivalent today.** tofuenv supports
-  selectors similar to tfenv's selectors (`latest:^1.9`, `latest:1.10.*`) through
-  `tofuenv install` arguments. Atmos toolchain version specs support exact versions, `latest`,
-  `pr:<n>`, `sha:<hex>`, and `ref:<branch/tag>`. SemVer range constraints (`~> 1.9.0`,
-  `>= 1.8.0, < 2.0.0`) are documented as **planned, not yet implemented**. If the user relies on
-  a floating constraint, pin an exact version for now. Tell the user that range support is
-  planned.
+- **Version selectors.** Use an exact release in the project’s `.tool-versions`. That file and
+  the toolchain CLI do not resolve SemVer ranges. For a managed component, declare a range in
+  `dependencies.tools` to resolve a matching version during execution. `atmos version track`
+  also accepts SemVer ranges.
 
 ## Cross-Links
 

@@ -45,6 +45,14 @@ For complete Terraform/OpenTofu documentation, see:
 		// component, so the global error call is suppressed to avoid double-firing.
 		defer func() {
 			if runErr != nil && !wasMultiComponentExecution {
+				// Detailed exit 2 is a successful plan. Cobra still skips PostRunE,
+				// so dispatch once here and honor failures from required after-hooks.
+				if terraformHookOutcome(h.AfterTerraformPlan, runErr).Status == h.RunSuccess {
+					if hookErr := runHooksWithResult(h.AfterTerraformPlan, cmd, args, capturedPlanOutput, runErr); hookErr != nil {
+						runErr = hookErr
+					}
+					return
+				}
 				runHooksOnErrorWithOutput(h.AfterTerraformPlan, cmd, args, runErr, capturedPlanOutput)
 			}
 		}()
@@ -75,24 +83,12 @@ For complete Terraform/OpenTofu documentation, see:
 		// CI mode is active when:
 		// 1. --ci flag or ATMOS_CI/CI env var is set, OR
 		// 2. A CI platform is auto-detected (e.g., GITHUB_ACTIONS=true).
-		ciMode, _ := cmd.Flags().GetBool("ci")
-		if !ciMode {
-			ciMode = v.GetBool("ci")
-		}
-		if !ciMode {
-			ciMode = ci.IsCI()
-		}
+		ciMode := ci.ModeEnabled(cmd)
 
-		// component/stack for the exec-metadata Data payload (research.md
-		// Decision 21) — the multi-component --affected/--all path never
-		// reaches captureExecMetadataSync's single-component parser closure
-		// (gated out by its existing info.NodeHooks == nil check), so an
-		// empty component here (no positional arg) is expected, not an error.
-		var execComponent string
-		if len(args) > 0 {
-			execComponent = args[0]
-		}
-		shellOpts, stdoutBuf, stderrBuf := terraformCaptureShellOpts(execComponent, v.GetString("stack"))
+		// The exec-metadata parser receives the resolved component name when it
+		// runs (a path-style argument is only resolved later), so only the stack is
+		// passed here.
+		shellOpts, stdoutBuf, stderrBuf := terraformCaptureShellOpts(v.GetString("stack"))
 
 		err = terraformRunWithOptions(terraformCmd, cmd, args, opts, shellOpts...)
 
@@ -162,4 +158,8 @@ func init() {
 
 	// Attach to parent terraform command.
 	terraformCmd.AddCommand(planCmd)
+	internal.RegisterCommandMetadata(
+		planCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/plan"),
+	)
 }

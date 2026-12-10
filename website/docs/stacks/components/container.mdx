@@ -77,6 +77,44 @@ components:
 
 Inheritance (`metadata.inherits`), catalogs, mixins, and deep-merge work exactly like other component kinds — define an abstract base component with shared `run`/`build` defaults and inherit it.
 
+## Port Bindings
+
+Use `run.ports` to publish container ports. `host` accepts a port number or a
+quoted `IP:port` string. `container` is the container port, and `protocol`
+defaults to `tcp`.
+
+```yaml
+components:
+  container:
+    portal:
+      image: my-portal:local
+      run:
+        ports:
+          - host: "127.0.0.1:3000"
+            container: 3000
+```
+
+A numeric `host: 3000` preserves the container runtime's default interface
+binding. Use `host: "127.0.0.1:3000"` for IPv4 loopback or
+`host: "0.0.0.0:3000"` for all IPv4 interfaces. IPv6 requires brackets, for
+example `host: "[::1]:3000"` for loopback or `host: "[::]:3000"` for all IPv6
+interfaces. The address must be an IP literal, not a hostname or interface name.
+
+Loopback binding narrows where the runtime listens, but it is not a firewall.
+Docker Engine versions before 28.0.0 may expose localhost-published ports to
+hosts on the same network segment. See
+[Docker's port publishing documentation](https://docs.docker.com/engine/network/port-publishing/)
+for details.
+
+Omitting `host` or setting it to `0` requests an automatically assigned host
+port. To request one on a specific address, use `host: "127.0.0.1:0"` or
+`host: "[::1]:0"`. Host ports must be between 0 and 65535; quoted port numbers
+such as `host: "3000"` are also accepted. The same syntax works in container
+workflow steps, workflow sandboxes, background container services, and emulators.
+
+Changes to port bindings require removing and recreating the container with
+`atmos container down` followed by `atmos container up`.
+
 ## Component-Type Defaults
 
 Define defaults for all container components:
@@ -144,9 +182,55 @@ atmos container exec api -s dev -- sh # run a command inside the container
 atmos container down api -s dev       # stop + rm
 ```
 
+`atmos container exec` allocates a TTY only when stdin is a terminal. It also
+works in scripts and pipelines, preserving piped stdin without requesting a TTY.
+
+## Additional Runtime Arguments
+
+`run.run_args` forwards additional arguments to Docker or Podman for both
+`atmos container up` and `atmos container run`, for example `run_args: [--init]`.
+An explicit `--network` or `--net` argument takes precedence over Atmos's automatic
+shared stack network.
+
+Changes to runtime arguments require removing and recreating
+the container with `atmos container down` followed by `atmos container up`.
+
 Each instance is named and labeled from its canonical address `<stack>/container/<component>` (e.g., `atmos-dev-container-api`), so lifecycle commands discover it by label — there are no local state files.
 
 Containers in the same stack automatically join a shared network and can resolve each other by a `<stack>-<component>` DNS alias, with no configuration required — see [Networking](/components/container#networking).
+
+## CI Reporting
+
+When [CI](/cli/configuration/ci) is enabled, `atmos container build` and `atmos container push` write a summary for each image to the job summary: the tag, digest, image ID, runtime settings, environment variables, labels, and layers. The job summary always keeps the full report, and every pushed reference gets its own section.
+
+### Pull request comments
+
+The same summary can also be posted as a pull request comment. Atmos posts a comment only when all of these are true:
+
+- `ci.enabled` and `ci.summary.enabled` are on, and Atmos runs under a detected CI provider, so the summary reached the provider.
+- `ci.comments.enabled` is `true`. Comments are off by default because they write to the pull request.
+- A pull request number is known. When none is known, for example on a push to a branch, the comment is posted as a commit comment on the run's commit instead.
+- The job token can write comments. On GitHub Actions, grant `pull-requests: write`, and `contents: write` for commit comments.
+
+Atmos keeps one comment per image, not one per tag. The comment key is `container:image:<registry/repository>` with the tag and digest removed, so `ghcr.io/acme/api:sha-1a2b3c` and `ghcr.io/acme/api:latest` update the same comment. A build or push replaces the body in place, and a push of several tags lists every reference pushed in that run. Images with different repositories, for example one pushed to two registries, get separate comments.
+
+GitHub rejects comment bodies over 65,536 characters. Atmos truncates the comment body at 65,000 characters and ends it with a note that points to the job summary, which keeps the full report. A comment that cannot be posted logs a warning that names the image and never fails the build or push.
+
+When comments are off, Atmos does not post a comment and does not print a preview of one to the log. Outside CI, the summary is rendered locally as before.
+
+To change the Markdown, point `ci.templates.container.image` at a template file under `ci.templates.base_path`:
+
+<File title="atmos.yaml">
+```yaml
+ci:
+  templates:
+    base_path: ".atmos/ci/templates"
+    container:
+      image: "image.md"
+```
+</File>
+
+See [CI templates](/cli/configuration/ci/templates) for the template syntax and the data available to the image template.
 
 ## Related
 

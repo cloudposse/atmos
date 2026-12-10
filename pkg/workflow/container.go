@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/container"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/process"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
@@ -156,7 +156,11 @@ func buildContainerConfig(params *ContainerStepParams, cfg *schema.WorkflowConta
 	containerCfg.WorkspaceFolder = defaultString(cfg.Workspace, "/workspace")
 	containerCfg.WorkspaceReadOnly = cfg.WorkspaceReadOnly
 	containerCfg.Mounts = convertWorkflowMounts(cfg.Mounts)
-	containerCfg.Ports = convertWorkflowPorts(cfg.Ports)
+	ports, err := convertWorkflowPorts(cfg.Ports)
+	if err != nil {
+		return container.SandboxConfig{}, err
+	}
+	containerCfg.Ports = ports
 	containerCfg.Env = envMapToSlice(cfg.Env)
 	containerCfg.RuntimeEnv = params.RuntimeEnv
 	containerCfg.User = cfg.User
@@ -175,6 +179,9 @@ func (s *ContainerSession) ExecShell(ctx context.Context, params *ContainerStepP
 		return errUtils.ErrNilParam
 	}
 	step := params.Step
+	if err := rejectEmbeddedScriptInContainer(step); err != nil {
+		return err
+	}
 	containerWorkDir, err := mapHostWorkDirToContainer(params.HostWorkDir, s.hostWorkspace, defaultString(s.config.Workspace, "/workspace"))
 	if err != nil {
 		return err
@@ -204,7 +211,7 @@ func (s *ContainerSession) ExecShell(ctx context.Context, params *ContainerStepP
 		})
 	}
 
-	writer := stepPkg.NewOutputModeWriter(stepPkg.GetOutputMode(step, params.WorkflowDef), step.Name, stepPkg.GetViewportConfig(step, params.WorkflowDef))
+	writer := stepPkg.NewCommandOutputWriter(step, params.WorkflowDef)
 	_, _, err = writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
 		return s.backend.Exec(ctx, cmd, &container.ExecOptions{
 			User:         s.config.User,
@@ -230,6 +237,9 @@ func RunStepContainerOverride(ctx context.Context, params *ContainerStepParams) 
 	}
 	workflowDef := params.WorkflowDef
 	step := params.Step
+	if err := rejectEmbeddedScriptInContainer(step); err != nil {
+		return err
+	}
 	cfg := mergeWorkflowContainer(workflowDef.Container, step.Container)
 	if !cfg.IsEnabled() {
 		return nil
@@ -241,7 +251,10 @@ func RunStepContainerOverride(ctx context.Context, params *ContainerStepParams) 
 	if err != nil {
 		return err
 	}
-	ephemeral := buildEphemeralStepConfig(params, cfg, absHostWorkspace)
+	ephemeral, err := buildEphemeralStepConfig(params, cfg, absHostWorkspace)
+	if err != nil {
+		return err
+	}
 	if params.DryRun {
 		ui.Writeln(container.BuildEphemeralPreview(runtimePreviewName(cfg.Provider), ephemeral))
 		return nil
@@ -273,7 +286,11 @@ func resolveStepHostWorkspace(params *ContainerStepParams) (string, error) {
 }
 
 // buildEphemeralStepConfig assembles the one-shot container config for a step override.
-func buildEphemeralStepConfig(params *ContainerStepParams, cfg *schema.WorkflowContainer, absHostWorkspace string) *container.EphemeralConfig {
+func buildEphemeralStepConfig(params *ContainerStepParams, cfg *schema.WorkflowContainer, absHostWorkspace string) (*container.EphemeralConfig, error) {
+	ports, err := convertWorkflowPorts(cfg.Ports)
+	if err != nil {
+		return nil, err
+	}
 	step := params.Step
 	shell := defaultString(cfg.Shell, workflowContainerDefaultShell)
 	cmd, stdin := containerStepCommand(step, shell, params.Command)
@@ -285,7 +302,7 @@ func buildEphemeralStepConfig(params *ContainerStepParams, cfg *schema.WorkflowC
 		WorkspaceFolder:   defaultString(cfg.Workspace, "/workspace"),
 		WorkspaceReadOnly: cfg.WorkspaceReadOnly,
 		Mounts:            convertWorkflowMounts(cfg.Mounts),
-		Ports:             convertWorkflowPorts(cfg.Ports),
+		Ports:             ports,
 		Env:               mergeEnvSlices(envMapToSlice(cfg.Env), params.StepEnv),
 		User:              cfg.User,
 		RunArgs:           cfg.RunArgs,
@@ -299,7 +316,7 @@ func buildEphemeralStepConfig(params *ContainerStepParams, cfg *schema.WorkflowC
 			container.SandboxLabelWorkflow:     params.Workflow,
 			container.SandboxLabelWorkflowPath: params.WorkflowPath,
 		},
-	}
+	}, nil
 }
 
 func containerStepCommand(step *schema.WorkflowStep, shell, command string) ([]string, io.Reader) {
@@ -317,7 +334,7 @@ func writeEphemeralResult(params *ContainerStepParams, result *container.Ephemer
 	}
 	writeCapture(params.StdoutCapture, result.Stdout)
 	writeCapture(params.StderrCapture, result.Stderr)
-	writer := stepPkg.NewOutputModeWriter(stepPkg.GetOutputMode(step, params.WorkflowDef), step.Name, stepPkg.GetViewportConfig(step, params.WorkflowDef))
+	writer := stepPkg.NewCommandOutputWriter(step, params.WorkflowDef)
 	_, _, _ = writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
 		if result.Stdout != "" {
 			_, _ = stdout.Write([]byte(result.Stdout))
@@ -438,7 +455,7 @@ func convertWorkflowMounts(mounts []schema.ContainerMount) []container.Mount {
 		}
 		result = append(result, container.Mount{
 			Type:     mountType,
-			Source:   expandHome(mount.Source),
+			Source:   filesystem.ExpandHome(mount.Source),
 			Target:   mount.Target,
 			ReadOnly: mount.ReadOnly,
 		})
@@ -446,20 +463,8 @@ func convertWorkflowMounts(mounts []schema.ContainerMount) []container.Mount {
 	return result
 }
 
-func convertWorkflowPorts(ports []schema.ContainerPort) []container.PortBinding {
-	result := make([]container.PortBinding, 0, len(ports))
-	for _, port := range ports {
-		protocol := port.Protocol
-		if protocol == "" {
-			protocol = "tcp"
-		}
-		result = append(result, container.PortBinding{
-			HostPort:      port.Host,
-			ContainerPort: port.Container,
-			Protocol:      protocol,
-		})
-	}
-	return result
+func convertWorkflowPorts(ports []schema.ContainerPort) ([]container.PortBinding, error) {
+	return container.PortBindingsFromSchema(ports)
 }
 
 func envMapToSlice(env map[string]string) []string {
@@ -511,23 +516,6 @@ func mergeEnvSlices(base, overlay []string) []string {
 		result = append(result, key+"="+values[key])
 	}
 	return result
-}
-
-func expandHome(path string) string {
-	if path == "" || path[0] != '~' {
-		return path
-	}
-	home, err := homedir.Dir()
-	if err != nil {
-		return path
-	}
-	if path == "~" {
-		return home
-	}
-	if strings.HasPrefix(path, "~/") {
-		return filepath.Join(home, path[2:])
-	}
-	return path
 }
 
 func defaultString(value, fallback string) string {

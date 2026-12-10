@@ -8,10 +8,12 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	"github.com/cloudposse/atmos/pkg/component/configuration"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -66,6 +68,10 @@ func getRunnableDescribeStacksCmd(
 
 		atmosConfig, err := g.initCliConfig(info, true)
 		if err != nil {
+			return err
+		}
+
+		if err := configuration.Attach(cmd.Context(), &atmosConfig, "stacks"); err != nil {
 			return err
 		}
 
@@ -223,4 +229,8 @@ func init() {
 	}
 
 	describeCmd.AddCommand(describeStacksCmd)
+	internal.RegisterCommandMetadata(
+		describeStacksCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/describe/stacks"),
+	)
 }

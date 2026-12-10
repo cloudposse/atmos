@@ -323,7 +323,16 @@ module.exports = function docReleaseDataPlugin(context, options) {
       const files = findDocFiles(docsDir);
 
       for (const filePath of files) {
-        const release = determineRelease(filePath, repoState);
+        const frontmatter = extractFrontmatter(filePath);
+        // Draft pages have no production route and must not appear in /unreleased.
+        if (frontmatter.draft === true) {
+          continue;
+        }
+        // Generated reference pages inherit release history from their tracked source.
+        const releaseSource = frontmatter.release_source
+          ? path.resolve(context.siteDir, frontmatter.release_source)
+          : filePath;
+        const release = determineRelease(releaseSource, repoState);
         const urlPath = getDocUrlPath(filePath, docsDir);
 
         // Store both with and without trailing slash for lookup flexibility.
@@ -334,8 +343,6 @@ module.exports = function docReleaseDataPlugin(context, options) {
 
         // For unreleased docs, extract metadata for the index page.
         if (release === 'unreleased') {
-          const frontmatter = extractFrontmatter(filePath);
-
           // Determine the correct URL path.
           // Docusaurus URL routing rules:
           // 1. slug (explicit) takes highest priority

@@ -2,12 +2,15 @@ package auth
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/merge"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -183,6 +186,14 @@ func MergeComponentAuthConfig(
 		return nil, fmt.Errorf("%w: auth config map to struct: %w", errUtils.ErrDecode, err)
 	}
 
+	// RealmSource is runtime metadata with no serialized field, so it is lost in the map round
+	// trip. Restore it so credential stores can tell an explicit realm from the auto-derived one.
+	// A realm the component itself sets is explicit.
+	finalAuthConfig.RealmSource = workingGlobalAuth.RealmSource
+	if v, ok := normalizedComponentAuth["realm"].(string); ok && v != "" {
+		finalAuthConfig.RealmSource = realm.SourceConfig
+	}
+
 	// Rebuild IdentityCaseMap to include both global and component identities.
 	// IdentityCaseMap is runtime metadata that gets lost during map conversion
 	// because it has mapstructure:"-" tag. We need to rebuild it from the merged result
@@ -229,19 +240,86 @@ func normalizeComponentIdentityDefaultMarkers(
 		return normalized, nil
 	}
 
+	// Visit spellings in sorted order: several entries can canonicalize to the same global identity (identity names
+	// are case-insensitive), and they are combined rather than left to map iteration order.
+	identityNames := make([]string, 0, len(identities))
+	for identityName := range identities {
+		identityNames = append(identityNames, identityName)
+	}
+	sort.Strings(identityNames)
+
 	normalizedIdentities := make(map[string]any, len(identities))
-	for identityName, rawIdentity := range identities {
-		marker, err := resolveComponentIdentityMarker(globalAuth, identityName, rawIdentity)
+	for _, identityName := range identityNames {
+		marker, err := resolveComponentIdentityMarker(globalAuth, identityName, identities[identityName])
 		if err != nil {
 			return nil, err
 		}
-		if marker.keep {
-			normalizedIdentities[marker.canonicalName] = marker.value
+		if !marker.keep {
+			continue
 		}
+		if existing, collides := normalizedIdentities[marker.canonicalName]; collides {
+			normalizedIdentities[marker.canonicalName] = combineCanonicalIdentityEntries(existing, marker.value)
+			continue
+		}
+		normalizedIdentities[marker.canonicalName] = marker.value
 	}
 
 	normalized["identities"] = normalizedIdentities
 	return normalized, nil
+}
+
+// combineCanonicalIdentityEntries combines two component identity entries that canonicalize to the same global
+// identity, given in sorted spelling order. Map entries are merged recursively (see mergeIdentityFields), so nested
+// maps such as `credentials` or `principal` keep the keys set under each spelling. When either entry carries a
+// `default` marker the identity is the default if any of them marks it `default: true`, so a selected default is never
+// lost to a conflicting `default: false` spelling. When either entry is not a map (for example an `!include` string),
+// the first entry is kept. Neither input is mutated.
+func combineCanonicalIdentityEntries(first, second any) any {
+	firstEntry, firstIsMap := first.(map[string]any)
+	secondEntry, secondIsMap := second.(map[string]any)
+	if !firstIsMap || !secondIsMap {
+		return first
+	}
+
+	combined := mergeIdentityFields(firstEntry, secondEntry)
+
+	_, firstHasDefault := firstEntry[authLayerDefaultKey]
+	_, secondHasDefault := secondEntry[authLayerDefaultKey]
+	if firstHasDefault || secondHasDefault {
+		combined[authLayerDefaultKey] = firstEntry[authLayerDefaultKey] == true || secondEntry[authLayerDefaultKey] == true
+	}
+	return combined
+}
+
+// mergeIdentityFields returns a new map with the fields of second merged over those of first. When both values for a
+// key are maps they are merged recursively; otherwise the value from second wins (scalars and lists are last-wins).
+// Nested maps are copied, so neither input is mutated and the result shares no maps with them.
+func mergeIdentityFields(first, second map[string]any) map[string]any {
+	// Size from first only: the map grows for keys that exist only in second, and summing the two lengths in the
+	// allocation size could overflow.
+	merged := make(map[string]any, len(first))
+	for key, value := range first {
+		merged[key] = copyIdentityFieldValue(value)
+	}
+	for key, value := range second {
+		firstMap, firstIsMap := merged[key].(map[string]any)
+		secondMap, secondIsMap := value.(map[string]any)
+		if firstIsMap && secondIsMap {
+			merged[key] = mergeIdentityFields(firstMap, secondMap)
+			continue
+		}
+		merged[key] = copyIdentityFieldValue(value)
+	}
+	return merged
+}
+
+// copyIdentityFieldValue returns a copy of value when it is a map (recursively), and value itself otherwise.
+func copyIdentityFieldValue(value any) any {
+	nested, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	return mergeIdentityFields(nested, nil)
 }
 
 // componentIdentityMarker is the classification of a single component
@@ -276,9 +354,16 @@ func resolveComponentIdentityMarker(
 	defaultValue, hasDefault := identity["default"]
 	isDefault, isBooleanDefault := defaultValue.(bool)
 
-	// Entries are markers only when they contain exactly one boolean `default` field.
+	// Entries are markers only when they contain exactly one boolean `default` field. Any other entry is kept as-is,
+	// but an entry that names a global identity under a different spelling (identity names are case-insensitive) is
+	// written back under the global spelling, so a partial override merges into that identity instead of creating a
+	// second, differently-cased identity without its kind and credentials.
 	if !isIdentityMap || len(identity) != 1 || !hasDefault || !isBooleanDefault {
-		return componentIdentityMarker{canonicalName: identityName, value: rawIdentity, keep: true}, nil
+		canonicalName := identityName
+		if resolved, ok := resolveGlobalIdentityKey(globalAuth, identityName); ok {
+			canonicalName = resolved
+		}
+		return componentIdentityMarker{canonicalName: canonicalName, value: rawIdentity, keep: true}, nil
 	}
 
 	if resolved, ok := resolveGlobalIdentityKey(globalAuth, identityName); ok {
@@ -391,4 +476,65 @@ func clearExistingIdentityDefaults(authConfig *schema.AuthConfig) {
 			authConfig.Identities[name] = identity
 		}
 	}
+}
+
+// Raw auth-layer keys shared by the default-identity helpers.
+const (
+	authLayerIdentitiesKey = "identities"
+	authLayerDefaultKey    = "default"
+)
+
+// ClearSupersededAuthDefaults applies "more specific wins" to `default: true`
+// identity markers across raw auth layers ordered from least to most specific
+// (for example stack-level, base component, component, overrides). When a layer
+// marks an identity as default, every less specific layer's `default: true`
+// markers are replaced with `default: false`, so a single default survives the
+// deep merge instead of both silently surviving and leaving the choice ambiguous.
+//
+// Layers are never mutated: layers that need changes are returned as copies, and
+// the others are returned as-is. A layer's own markers are never cleared by itself.
+func ClearSupersededAuthDefaults(layers []map[string]any) []map[string]any {
+	defer perf.Track(nil, "auth.ClearSupersededAuthDefaults")()
+
+	result := make([]map[string]any, len(layers))
+	copy(result, layers)
+	// Walk from the most specific layer down, remembering whether a more specific layer declares a default.
+	superseded := false
+	for i := len(layers) - 1; i >= 0; i-- {
+		if superseded {
+			result[i] = withoutDefaultMarkers(layers[i])
+		}
+		if componentAuthHasDefault(layers[i]) {
+			superseded = true
+		}
+	}
+	return result
+}
+
+// withoutDefaultMarkers returns a copy of an auth layer whose `default: true` identity markers are false.
+func withoutDefaultMarkers(layer map[string]any) map[string]any {
+	identities, ok := layer[authLayerIdentitiesKey].(map[string]any)
+	if !ok || !componentAuthHasDefault(layer) {
+		return layer
+	}
+	clearedIdentities := make(map[string]any, len(identities))
+	for name, raw := range identities {
+		clearedIdentities[name] = raw
+		entry, isMap := raw.(map[string]any)
+		if !isMap || entry[authLayerDefaultKey] != true {
+			continue
+		}
+		cleared := make(map[string]any, len(entry))
+		for key, value := range entry {
+			cleared[key] = value
+		}
+		cleared[authLayerDefaultKey] = false
+		clearedIdentities[name] = cleared
+	}
+	cleared := make(map[string]any, len(layer))
+	for key, value := range layer {
+		cleared[key] = value
+	}
+	cleared[authLayerIdentitiesKey] = clearedIdentities
+	return cleared
 }

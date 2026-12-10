@@ -13,6 +13,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -302,6 +303,22 @@ func TestDeepEqualMaps(t *testing.T) {
 		var b map[string]any // nil
 		assert.False(t, deepEqualMaps(a, b))
 	})
+}
+
+func TestDeepEqualValuesEmbeddedSources(t *testing.T) {
+	t.Parallel()
+
+	here := yamlsource.Source{Tag: "!env", Argument: "STAGE", File: "/checkout-a/stack.yaml"}.Encode()
+	there := yamlsource.Source{Tag: "!env", Argument: "STAGE", File: "/checkout-b/stack.yaml"}.Encode()
+	other := yamlsource.Source{Tag: "!env", Argument: "OTHER", File: "/checkout-a/stack.yaml"}.Encode()
+
+	assert.True(t, deepEqualValues("x-"+here, "x-"+there), "checkout paths in metadata are ignored")
+	assert.False(t, deepEqualValues("x-"+here, "x-"+other), "a different argument is a change")
+	assert.False(t, deepEqualValues("x-"+here, "x-!env STAGE"), "a function differs from literal text spelling it")
+
+	template := func(argument string) string { return yamlsource.Source{Tag: "!template", Argument: argument}.Encode() }
+	assert.True(t, deepEqualValues(template("a-"+here), template("a-"+there)), "a whole value ignores nested metadata")
+	assert.False(t, deepEqualValues(template("a-"+here), template("a-"+other)), "a whole value compares nested arguments")
 }
 
 func TestDeepEqualValues(t *testing.T) {
@@ -622,6 +639,100 @@ module "remote_module" {
 		require.NoError(t, err)
 
 		assert.Equal(t, patterns1, patterns2)
+	})
+
+	t.Run("OpenTofu provider iteration still yields module patterns", func(t *testing.T) {
+		t.Parallel()
+		// "Invalid provider reference" from OpenTofu 1.9+ provider iteration is a known
+		// terraform-config-inspect limitation. Loading must not fail, and the local module must
+		// still produce a pattern so changes to it are detected.
+		iterPath := filepath.Join(tempDir, "components", "terraform", "tofu-provider-iteration")
+		require.NoError(t, os.MkdirAll(filepath.Join(iterPath, "modules", "subnets"), 0o755))
+		mainTf := `
+provider "aws" {
+  alias    = "by_account"
+  for_each = toset(["dev", "prod"])
+  profile  = each.value
+}
+
+data "aws_caller_identity" "each" {
+  for_each = toset(["dev", "prod"])
+  provider = aws.by_account[each.value]
+}
+
+module "subnets" {
+  source = "./modules/subnets"
+}
+`
+		require.NoError(t, os.WriteFile(filepath.Join(iterPath, "main.tf"), []byte(mainTf), 0o644))
+
+		freshCache := newComponentPathPatternCache()
+		patterns, err := freshCache.getTerraformModulePatterns("tofu-provider-iteration", atmosConfig)
+		require.NoError(t, err)
+		require.Len(t, patterns, 1)
+		assert.Contains(t, filepath.ToSlash(patterns[0]), "tofu-provider-iteration/modules/subnets")
+		assert.Contains(t, patterns[0], "/**")
+	})
+
+	t.Run("invalid provider reference that is not provider iteration still fails", func(t *testing.T) {
+		t.Parallel()
+		badPath := filepath.Join(tempDir, "components", "terraform", "conditional-provider")
+		require.NoError(t, os.MkdirAll(badPath, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(badPath, "main.tf"), []byte(`
+data "aws_caller_identity" "bad" {
+  provider = var.use_dev ? aws.dev : aws.prod
+}
+`), 0o644))
+
+		freshCache := newComponentPathPatternCache()
+		_, err := freshCache.getTerraformModulePatterns("conditional-provider", atmosConfig)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrFailedToLoadTerraformComponent)
+	})
+
+	t.Run("provider iteration with the index split across lines still yields module patterns", func(t *testing.T) {
+		t.Parallel()
+		// Terraform-config-inspect reports only the line where the provider expression starts, so the
+		// index has to be read across the following lines.
+		splitPath := filepath.Join(tempDir, "components", "terraform", "split-provider-iteration")
+		require.NoError(t, os.MkdirAll(filepath.Join(splitPath, "modules", "subnets"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(splitPath, "main.tf"), []byte(`
+data "aws_caller_identity" "each" {
+  for_each = toset(["dev", "prod"])
+  provider = aws.by_account[
+    each.value
+  ]
+}
+
+module "subnets" {
+  source = "./modules/subnets"
+}
+`), 0o644))
+
+		freshCache := newComponentPathPatternCache()
+		patterns, err := freshCache.getTerraformModulePatterns("split-provider-iteration", atmosConfig)
+		require.NoError(t, err)
+		require.Len(t, patterns, 1)
+		assert.Contains(t, filepath.ToSlash(patterns[0]), "split-provider-iteration/modules/subnets")
+	})
+
+	t.Run("conditional after an indexed provider alias still fails", func(t *testing.T) {
+		t.Parallel()
+		// The expression starts with an indexed provider alias, but the whole value is a conditional, which
+		// OpenTofu rejects. Only the complete expression may count as provider iteration.
+		badPath := filepath.Join(tempDir, "components", "terraform", "trailing-conditional-provider")
+		require.NoError(t, os.MkdirAll(badPath, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(badPath, "main.tf"), []byte(`
+data "aws_caller_identity" "bad" {
+  for_each = toset(["dev", "prod"])
+  provider = aws.by_account[each.value] ? aws.dev : aws.prod
+}
+`), 0o644))
+
+		freshCache := newComponentPathPatternCache()
+		_, err := freshCache.getTerraformModulePatterns("trailing-conditional-provider", atmosConfig)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrFailedToLoadTerraformComponent)
 	})
 
 	t.Run("non-existent component returns empty", func(t *testing.T) {
@@ -1748,6 +1859,7 @@ func TestIsComponentDependentFolderOrFileChangedIndexed(t *testing.T) {
 	})
 }
 
+// TestProcessHelmfileComponentsIndexed verifies indexed processing of helmfile components when detecting affected components.
 func TestProcessHelmfileComponentsIndexed(t *testing.T) {
 	t.Parallel()
 
@@ -1824,9 +1936,9 @@ func TestProcessHelmfileComponentsIndexed(t *testing.T) {
 			atmosConfig,
 			filesIndex,
 			patternCache,
-			false, // includeSpaceliftAdminStacks
-			false, // includeSettings
-			false, // excludeLocked
+			false,                                // includeSpaceliftAdminStacks
+			false,                                // includeSettings
+			AffectedFilter{ExcludeLocked: false}, // excludeLocked
 		)
 
 		require.NoError(t, err)
@@ -1892,7 +2004,7 @@ func TestProcessHelmfileComponentsIndexed(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -1951,7 +2063,7 @@ func TestProcessHelmfileComponentsIndexed(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -1961,6 +2073,7 @@ func TestProcessHelmfileComponentsIndexed(t *testing.T) {
 	})
 }
 
+// TestProcessPackerComponentsIndexed verifies indexed processing of packer components when detecting affected components.
 func TestProcessPackerComponentsIndexed(t *testing.T) {
 	t.Parallel()
 
@@ -2037,7 +2150,7 @@ func TestProcessPackerComponentsIndexed(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2097,7 +2210,7 @@ func TestProcessPackerComponentsIndexed(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2142,7 +2255,7 @@ func TestProcessPackerComponentsIndexed(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2173,6 +2286,9 @@ func TestIsComponentFolderChangedCoverage(t *testing.T) {
 			},
 			Packer: schema.Packer{
 				BasePath: "components/packer",
+			},
+			Helm: schema.Helm{
+				BasePath: "components/helm",
 			},
 		},
 	}
@@ -2227,6 +2343,22 @@ func TestIsComponentFolderChangedCoverage(t *testing.T) {
 		changedFiles := []string{packerFile}
 
 		changed, err := isComponentFolderChanged("image", cfg.PackerComponentType, atmosConfig, changedFiles)
+		require.NoError(t, err)
+		assert.True(t, changed)
+	})
+
+	t.Run("helm component changed", func(t *testing.T) {
+		t.Parallel()
+		helmPath := filepath.Join(tempDir, "components/helm/nginx-ingress")
+		err := os.MkdirAll(helmPath, 0o755)
+		require.NoError(t, err)
+		helmFile := filepath.Join(helmPath, "values.yaml")
+		err = os.WriteFile(helmFile, []byte("replicas: 3"), 0o644)
+		require.NoError(t, err)
+
+		changedFiles := []string{helmFile}
+
+		changed, err := isComponentFolderChanged("nginx-ingress", cfg.HelmComponentType, atmosConfig, changedFiles)
 		require.NoError(t, err)
 		assert.True(t, changed)
 	})
@@ -2296,6 +2428,66 @@ module "subnets" {
 		changed, err := areTerraformComponentModulesChanged("vpc", atmosConfig, changedFiles)
 		require.NoError(t, err)
 		assert.True(t, changed)
+	})
+
+	t.Run("OpenTofu provider iteration does not block module change detection", func(t *testing.T) {
+		t.Parallel()
+		// OpenTofu 1.9+ provider iteration (`provider = aws.by_account[each.value]`) makes
+		// terraform-config-inspect report "Invalid provider reference". That is a static-parser
+		// limitation, not a configuration error, so the local module must still be detected.
+		componentPath := filepath.Join(tempDir, "components/terraform/tofu-provider-iteration")
+		modulePath := filepath.Join(componentPath, "modules/subnets")
+		err := os.MkdirAll(modulePath, 0o755)
+		require.NoError(t, err)
+
+		mainTf := `
+provider "aws" {
+  alias    = "by_account"
+  for_each = toset(["dev", "prod"])
+  profile  = each.value
+}
+
+data "aws_caller_identity" "each" {
+  for_each = toset(["dev", "prod"])
+  provider = aws.by_account[each.value]
+}
+
+module "subnets" {
+  source = "./modules/subnets"
+}
+`
+		err = os.WriteFile(filepath.Join(componentPath, "main.tf"), []byte(mainTf), 0o644)
+		require.NoError(t, err)
+		err = os.WriteFile(filepath.Join(modulePath, "main.tf"), []byte("# module"), 0o644)
+		require.NoError(t, err)
+
+		changed, err := areTerraformComponentModulesChanged("tofu-provider-iteration", atmosConfig,
+			[]string{filepath.Join(modulePath, "main.tf")})
+		require.NoError(t, err)
+		assert.True(t, changed, "a change in the local module must still mark the component as changed")
+
+		changed, err = areTerraformComponentModulesChanged("tofu-provider-iteration", atmosConfig,
+			[]string{filepath.Join(tempDir, "some/other/file.txt")})
+		require.NoError(t, err)
+		assert.False(t, changed, "an unrelated change must not mark the component as changed")
+	})
+
+	t.Run("invalid provider reference that is not provider iteration still fails", func(t *testing.T) {
+		t.Parallel()
+		// Terraform-config-inspect emits "Invalid provider reference" for a conditional provider expression
+		// too. OpenTofu rejects that as well, so it must not be tolerated as provider iteration.
+		componentPath := filepath.Join(tempDir, "components/terraform/conditional-provider")
+		require.NoError(t, os.MkdirAll(componentPath, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(componentPath, "main.tf"), []byte(`
+data "aws_caller_identity" "bad" {
+  provider = var.use_dev ? aws.dev : aws.prod
+}
+`), 0o644))
+
+		_, err := areTerraformComponentModulesChanged("conditional-provider", atmosConfig,
+			[]string{filepath.Join(tempDir, "some/other/file.txt")})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrFailedToLoadTerraformComponent)
 	})
 
 	t.Run("component with unchanged module", func(t *testing.T) {
@@ -2633,6 +2825,7 @@ module "storage" {
 	})
 }
 
+// TestProcessStackAffected_EdgeCases verifies that invalid or missing stack and components sections yield no affected components.
 func TestProcessStackAffected_EdgeCases(t *testing.T) {
 	t.Parallel()
 
@@ -2665,7 +2858,7 @@ func TestProcessStackAffected_EdgeCases(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2689,7 +2882,7 @@ func TestProcessStackAffected_EdgeCases(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2713,7 +2906,7 @@ func TestProcessStackAffected_EdgeCases(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
@@ -2745,10 +2938,22 @@ func TestProcessStackAffected_EdgeCases(t *testing.T) {
 			patternCache,
 			false,
 			false,
-			false,
+			AffectedFilter{ExcludeLocked: false},
 		)
 
 		require.NoError(t, err)
 		assert.Empty(t, affected)
 	})
+}
+
+func TestDeepEqualFunctionSourceIdentity(t *testing.T) {
+	t.Parallel()
+
+	original := yamlsource.Source{Tag: "!env", Argument: "REGION", File: "base/stack.yaml", Line: 3}
+	moved := original
+	moved.File, moved.Line, moved.Column = "head/stack.yaml", 12, 8
+	assert.True(t, deepEqualValues(original.Encode(), moved.Encode()), "moving a tag does not change its value")
+	assert.False(t, deepEqualValues(original.Encode(), original.Expression()), "a tag and literal text have different behavior")
+	moved.Argument = "OTHER_REGION"
+	assert.False(t, deepEqualValues(original.Encode(), moved.Encode()))
 }

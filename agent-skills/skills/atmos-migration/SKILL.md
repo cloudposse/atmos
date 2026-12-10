@@ -1,6 +1,6 @@
 ---
 name: atmos-migration
-description: "Migrate to Atmos from native Terraform, Terraform Workspaces, Terramate, Terragrunt, Make, Just, or Task; migrate tool versions from asdf, aqua, tfenv, tofuenv, tenv, mise, or a Homebrew Brewfile; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
+description: "Migrate to Atmos from native Terraform, Terraform Workspaces, Fogg, Terramate, Terragrunt, Make, Just, or Task; migrate Rain or raw CloudFormation stacks to the aws/cloudformation component; migrate tool versions from mise, Aqua CLI, asdf, tfenv, tofuenv, tenv, or a Homebrew Brewfile; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -9,6 +9,7 @@ references:
   - references/from-native-terraform.md
   - references/from-terraform-workspaces.md
   - references/remote-state-bridge.md
+  - references/from-fogg.md
   - references/from-terramate.md
   - references/from-makefile.md
   - references/from-justfile.md
@@ -31,6 +32,7 @@ references:
   - references/from-okta-cli.md
   - references/to-native-ci.md
   - references/to-native-ci-scanners.md
+  - references/from-rain.md
 ---
 
 # Migrating to Atmos
@@ -49,17 +51,24 @@ and let Atmos call the existing task runner while individual tasks are migrated.
 For Terraform repositories, Atmos can adopt the existing file layout. Start with the smallest
 change that gives value and add structure as needed.
 
+For Fogg, read [from-fogg.md](references/from-fogg.md) before applying generic Terraform advice:
+keep generated files for adoption, then take ownership of configuration generation and checks
+so future changes no longer require Fogg.
+
 For full tutorials for end users, see:
 
 - [Migrating from Native Terraform](https://atmos.tools/migration/native-terraform)
 - [Migrating from Terraform Workspaces](https://atmos.tools/migration/terraform-workspaces)
 - [Migrating from Terragrunt](https://atmos.tools/migration/terragrunt) -- see
   [from-terragrunt.md](references/from-terragrunt.md) for agent recipes
+- [Migrating from Fogg](https://atmos.tools/migration/fogg) -- see
+  [from-fogg.md](references/from-fogg.md) for adoption and behavioral parity
 - Migrating from Terramate -- see [from-terramate.md](references/from-terramate.md)
   (no atmos.tools tutorial yet)
 - [Migrating from Makefiles](https://atmos.tools/migration/makefile)
 - [Migrating from Justfiles](https://atmos.tools/migration/justfile)
 - [Migrating from Taskfile.yml](https://atmos.tools/migration/taskfile)
+- [Migrating from Rain / Raw CloudFormation](https://atmos.tools/migration/rain)
 
 ## Terraform or OpenTofu
 
@@ -108,10 +117,11 @@ Find the user's source pattern before you propose any change. Each pattern point
 reference file:
 
 | User has... | Use reference |
-|---|---|
+| --- | --- |
 | One TF root module, env config via `.tfvars` or env vars | [from-native-terraform.md](references/from-native-terraform.md) |
 | Multiple TF root modules in scattered dirs | [from-native-terraform.md](references/from-native-terraform.md) |
 | `terraform.workspace`-driven environments with shared state backend | [from-terraform-workspaces.md](references/from-terraform-workspaces.md) |
+| `fogg.yml`, Fogg-generated Terraform and Make/CI tasks | [from-fogg.md](references/from-fogg.md) |
 | `.tm.hcl` files, `stack.tm.hcl`, `generate_hcl` blocks (Terramate project) | [from-terramate.md](references/from-terramate.md) |
 | Need to read outputs from un-migrated TF (legacy or another repo) | [remote-state-bridge.md](references/remote-state-bridge.md) |
 | User has a Makefile driving builds/tests/deploys | [from-makefile.md](references/from-makefile.md) |
@@ -121,17 +131,14 @@ reference file:
 | Terragrunt (`terragrunt.hcl` or `terragrunt.stack.hcl`) | [from-terragrunt.md](references/from-terragrunt.md) |
 | mise config (`mise.toml`, `.mise.toml`, `.mise/config.toml`, `.tool-versions`) for tool versions | [from-mise.md](references/from-mise.md) |
 | `aqua.yaml` (Aqua CLI) for tool versions | [from-aqua.md](references/from-aqua.md) |
-| asdf (`.tool-versions`, asdf plugins) for tool versions | [from-asdf.md](references/from-asdf.md) |
-| tfenv (`.terraform-version`) for Terraform versions | [from-tfenv.md](references/from-tfenv.md) |
-| tofuenv (`.opentofu-version`) for OpenTofu versions | [from-tofuenv.md](references/from-tofuenv.md) |
-| tenv (version files for Terraform, OpenTofu, Terragrunt, Terramate, Atmos) | [from-tenv.md](references/from-tenv.md) |
-| Homebrew Brewfile (CLI tools only) | [from-homebrew-brewfile.md](references/from-homebrew-brewfile.md) |
+| asdf plugins | [Guide](references/from-asdf.md) |
+| tfenv (.terraform-version) | [Guide](references/from-tfenv.md) |
+| tofuenv (.opentofu-version) | [Guide](references/from-tofuenv.md) |
+| tenv | [Guide](references/from-tenv.md) |
+| Homebrew Brewfile | [Guide](references/from-homebrew-brewfile.md) |
 | CI on GitHub Actions (setup-terraform, configure-aws-credentials, dflook, tfcmt) | [to-native-ci.md](references/to-native-ci.md) |
 | Scanner actions (TFLint, Checkov, Trivy, KICS, Infracost, tfsec) | [to-native-ci-scanners.md](references/to-native-ci-scanners.md) |
-
-Each tool-version reference has a command-mapping table and a Shell Integration section. The Atmos
-toolchain does not add itself to `PATH` by default, unlike shim-based tools. If the user expects a
-plain `terraform` command to keep working, point them to `atmos toolchain env` in their shell profile.
+| User is migrating off Rain / raw CloudFormation | [from-rain.md](references/from-rain.md) |
 
 The remote-state-bridge pattern makes progressive migration possible. It lets a team migrate one
 component at a time. Without it, the team must migrate everything at once. Use this pattern when
@@ -169,7 +176,7 @@ their auth setup, both, or neither in a given session. Don't conflate the two. I
 credential tooling the user has today and route to the matching reference:
 
 | User has... | Use reference |
-|---|---|
+| --- | --- |
 | `~/.aws/config`/`~/.aws/credentials` profiles | [from-aws-config.md](references/from-aws-config.md) |
 | `gcloud` CLI config, ADC, or service-account keys | [from-gcp-config.md](references/from-gcp-config.md) |
 | `az` CLI config, service principals, or Managed Identity | [from-azure-config.md](references/from-azure-config.md) |
@@ -227,7 +234,7 @@ layout, especially for a new repository or a multi-tool project. You can keep an
 when the user wants less disruption.
 
 | `base_path` | Use when |
-|---|---|
+| --- | --- |
 | `base_path: "."` | TF root modules live at the repo root; user wants zero file moves |
 | `base_path: "terraform"` | TF-only repo with code already in `terraform/`; preserve dir name |
 | `base_path: "."` + `components.terraform.base_path: "components/terraform"` | Multi-toolchain or new repo; canonical Atmos layout |
@@ -241,7 +248,7 @@ This is a common mistake: an agent chooses a Gomplate datasource when a YAML fun
 and clearer. Use the option in the right column:
 
 | Goal | Reach for (NOT this) | Use instead |
-|---|---|---|
+| --- | --- | --- |
 | Include a file's contents | `gomplate.datasources` with file URL | `!include path/to/file` |
 | Read an environment variable | `gomplate getenv "FOO"` | `!env FOO` |
 | Run a shell command | Template + `gomplate exec` | `!exec "command"` |
@@ -280,6 +287,7 @@ to the correct skill:
 - **Build abstract components, inheritance, or catalog patterns.** Use
   [atmos-components](../atmos-components/SKILL.md).
 - **Use deep merging, imports, or overrides.** Use [atmos-stacks](../atmos-stacks/SKILL.md).
+- **Configure tool dependencies.** Use [atmos-toolchain](../atmos-toolchain/SKILL.md).
 - **Vendor third-party components.** Use [atmos-vendoring](../atmos-vendoring/SKILL.md).
 - **Migrate an AWS/GCP/Azure CLI, Leapp, Granted, saml2aws, or okta-aws-cli setup.** Start with
   the matching reference in [Migrating Authentication](#migrating-authentication) above. For
@@ -302,6 +310,7 @@ Push back if a user or another agent proposes one of these methods during migrat
 - **"You must rewrite all `.tfvars` files as YAML before you run Atmos."** This is false. Native
   stack YAML is the best final format for inheritance and composition. But `!include` lets the
   user keep existing `.tfvars` files during a step-by-step migration.
+- Keep casks in Homebrew and check Aqua registry compatibility before porting packages.
 - **"Delete your workspace state and start over."** This is false. Connect the existing state
   with `metadata.terraform_workspace` and the remote-state-bridge pattern.
 - **"Add a Gomplate datasource for everything."** This is false. Use a YAML function first.
@@ -311,10 +320,6 @@ Push back if a user or another agent proposes one of these methods during migrat
   automation from `atmos.yaml`. Keep infrastructure adoption separate from task-runner adoption.
 - **"Delete the existing task file before adopting Atmos."** Atmos can call the existing runner.
   Migrate task bodies incrementally and preserve the source tool's ordering and freshness semantics.
-- **"Copy `aqua.yaml` packages into Atmos verbatim."** This is false. Atmos supports only part of
-  the Aqua registry schema. Check the Functional Gaps table in [from-aqua.md](references/from-aqua.md).
-- **"Replace the whole Brewfile with the Atmos toolchain."** This is false. Casks, `mas` entries,
-  and source-built formulae are out of scope. See [from-homebrew-brewfile.md](references/from-homebrew-brewfile.md).
 - **"Wrap atmos commands in a Makefile, Justfile, or Taskfile forever."** This is false. A
   wrapper is a good bridge while the user builds trust in Atmos, not the final state -- change
   each leaf target to a custom command (see Principle 7 and "Common Problems in Task-Runner

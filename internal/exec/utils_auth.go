@@ -102,6 +102,23 @@ func createAndAuthenticateAuthManagerWithDeps(
 ) (auth.AuthManager, error) {
 	defer perf.Track(atmosConfig, "exec.createAndAuthenticateAuthManager")()
 
+	// Deny before login: policy admission must not depend on valid credentials.
+	if err := AdmitComponent(atmosConfig, info, nil); err != nil {
+		return nil, err
+	}
+
+	// Auth explicitly disabled (--identity=false / ATMOS_IDENTITY=false): no identity is
+	// authenticated, so skip resolving the component auth section. Resolving it would reject a
+	// component default identity that is absent from the global auth config, failing a run
+	// that never uses that identity. AuthDisabled is recorded on info so YAML functions such as
+	// !terraform.state, evaluated later in the run, skip the target component's auth too.
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		log.Debug("Authentication disabled, skipping component auth config resolution",
+			"stack", info.Stack, "component", info.ComponentFromArg)
+		info.AuthDisabled = true
+		return nil, nil
+	}
+
 	// Get merged auth config (global + component-specific if available).
 	mergedAuthConfig, err := getMergedAuthConfigWithFetcher(atmosConfig, info, configFetcher)
 	if err != nil {
@@ -189,6 +206,10 @@ func getMergedAuthConfigWithFetcher(
 // to reuse the identity without re-prompting for credentials.
 // The chain is ordered from base to final identity, so we take the last element.
 func storeAutoDetectedIdentity(authManager auth.AuthManager, info *schema.ConfigAndStacksInfo) {
+	if info.RequestedIdentity == nil {
+		requested := info.Identity
+		info.RequestedIdentity = &requested
+	}
 	if authManager == nil || (info.Identity != "" && info.Identity != cfg.IdentityFlagSelectValue) {
 		return
 	}
@@ -296,7 +317,8 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 	if err == nil {
 		return defaultIdentity, nil
 	}
-	if requested == cfg.IdentityFlagSelectValue {
+	// Conflicting defaults are never ignorable: continuing without an identity would use the SDK default chain.
+	if requested == cfg.IdentityFlagSelectValue || errors.Is(err, errUtils.ErrMultipleDefaultIdentities) {
 		return "", fmt.Errorf("%w: resolve default identity: %w", errUtils.ErrAuthenticationFailed, err)
 	}
 	return requested, nil

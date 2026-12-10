@@ -4,6 +4,8 @@ sidebar_label: init
 sidebar_class_name: command
 id: init
 ---
+
+import TryExample from '@site/src/components/TryExample';
 import Intro from '@site/src/components/Intro'
 import CastPlayer from '@site/src/components/CastPlayer'
 import Terminal from '@site/src/components/Terminal'
@@ -306,7 +308,7 @@ Atmos will:
 
         Supported values:
         - `stream` *(default)* — print log lines as they arrive, interleaved across components
-        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes
+        - `grouped` — buffer each component's output and print it as a contiguous block after the component finishes, prefixing every stdout and stderr line with `[stack/component]`. Saved per-component log files remain unprefixed.
 
         **Environment variable:** `ATMOS_TERRAFORM_INIT_LOG_ORDER`
 
@@ -552,6 +554,18 @@ Enable detailed logging:
 export TF_LOG=DEBUG
 atmos terraform init vpc -s dev
 ```
+
+## Try it out
+
+<TryExample example="quick-start-simple">
+
+Requires Terraform and network access for provider downloads and the public weather API. The example writes a local weather cache file; no cloud credentials are needed. Apply and destroy prompt for confirmation.
+
+```shell
+atmos terraform init station -s dev
+```
+
+</TryExample>
 
 ## Related Commands
 

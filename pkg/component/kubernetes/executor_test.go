@@ -947,6 +947,33 @@ func TestValidateAndResolveComponentRequiresInputSource(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
 }
 
+// A dry run never downloads source, so a cold source component has no directory yet and must not be
+// rejected as missing input; a component without a source still is.
+func TestValidateAndResolveComponentDryRunAcceptsColdSource(t *testing.T) {
+	original := provisionAndResolveComponentPath
+	t.Cleanup(func() { provisionAndResolveComponentPath = original })
+	missingPath := filepath.Join(t.TempDir(), "missing")
+	provisionAndResolveComponentPath = func(context.Context, *schema.AtmosConfiguration, *schema.ConfigAndStacksInfo, string, string) (string, bool, error) {
+		return missingPath, false, nil
+	}
+	atmosConfig := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	atmosConfig.Components.Kubernetes.BasePath = filepath.Join("components", "kubernetes")
+
+	newInfo := func(dryRun bool, section map[string]any) *schema.ConfigAndStacksInfo {
+		return &schema.ConfigAndStacksInfo{DryRun: dryRun, FinalComponent: "api", ComponentFromArg: "api", ComponentSection: section}
+	}
+	cold := map[string]any{"provider": ProviderKubectl, "source": map[string]any{"uri": "github.com/acme/manifests"}}
+
+	_, err := validateAndResolveComponent(atmosConfig, newInfo(true, cold))
+	require.NoError(t, err)
+
+	_, err = validateAndResolveComponent(atmosConfig, newInfo(false, cold))
+	require.ErrorIs(t, err, errUtils.ErrInvalidComponent, "a real run must still require the provisioned directory")
+
+	_, err = validateAndResolveComponent(atmosConfig, newInfo(true, map[string]any{"provider": ProviderKubectl}))
+	require.ErrorIs(t, err, errUtils.ErrInvalidComponent, "a dry run must still reject a missing local component")
+}
+
 func TestMaybeAutoGenerateFilesGeneratesConfiguredFiles(t *testing.T) {
 	atmosConfig := &schema.AtmosConfiguration{}
 	atmosConfig.Components.Kubernetes.AutoGenerateFiles = true
@@ -992,13 +1019,13 @@ func TestRunApplyAndDiffPrintResultsOnSuccess(t *testing.T) {
 	}
 
 	applyOut := captureKubernetesStderr(t, func() {
-		_, err := runApply([]*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
+		_, err := runApply(context.Background(), []*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
 		require.NoError(t, err)
 	})
 	assert.Contains(t, ansi.Strip(applyOut), "applied v1/ConfigMap default/settings")
 
 	diffOut := captureKubernetesStderr(t, func() {
-		_, err := runDiff([]*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
+		_, err := runDiff(context.Background(), []*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
 		require.NoError(t, err)
 	})
 	assert.Contains(t, ansi.Strip(diffOut), "v1/ConfigMap default/settings")
@@ -1111,22 +1138,22 @@ func TestRunOperationsUseSDKClientFactory(t *testing.T) {
 	newKubernetesSDKClient = func() (*sdkClient, error) {
 		return nil, errors.New("client failed")
 	}
-	_, err := runApply(nil)
+	_, err := runApply(context.Background(), nil)
 	require.ErrorContains(t, err, "client failed")
-	_, err = runDelete(nil)
+	_, err = runDelete(context.Background(), nil)
 	require.ErrorContains(t, err, "client failed")
-	_, err = runDiff(nil)
+	_, err = runDiff(context.Background(), nil)
 	require.ErrorContains(t, err, "client failed")
 
 	object := kubernetesObject("v1", "ConfigMap", "settings", "default")
 	newKubernetesSDKClient = func() (*sdkClient, error) {
 		return newFakeSDKClient(object.DeepCopy()), nil
 	}
-	_, err = runDelete([]*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
+	_, err = runDelete(context.Background(), []*unstructured.Unstructured{kubernetesObject("v1", "ConfigMap", "settings", "")})
 	require.NoError(t, err)
-	_, err = runApply([]*unstructured.Unstructured{object})
+	_, err = runApply(context.Background(), []*unstructured.Unstructured{object})
 	require.ErrorContains(t, err, "failed to apply")
-	_, err = runDiff([]*unstructured.Unstructured{object})
+	_, err = runDiff(context.Background(), []*unstructured.Unstructured{object})
 	require.ErrorContains(t, err, "server dry-run apply")
 }
 

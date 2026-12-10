@@ -1,6 +1,8 @@
 package exec
 
 import (
+	"cmp"
+	"slices"
 	"sync"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -29,7 +31,7 @@ func findAffectedParallel(
 	includeSpaceliftAdminStacks bool,
 	includeSettings bool,
 	stackToFilter string,
-	excludeLocked bool,
+	filter AffectedFilter,
 	gitRepoRoot string,
 ) ([]schema.Affected, error) {
 	defer perf.Track(atmosConfig, "exec.findAffectedParallel")()
@@ -69,7 +71,7 @@ func findAffectedParallel(
 				patternCache,
 				includeSpaceliftAdminStacks,
 				includeSettings,
-				excludeLocked,
+				filter,
 			)
 
 			results <- stackAffectedResult{
@@ -100,13 +102,47 @@ func findAffectedParallel(
 		currentStacks,
 		atmosConfig,
 		stackToFilter,
+		filter,
 	)
 	if err != nil {
 		return nil, err
 	}
 	allAffected = append(allAffected, deletedAffected...)
 
+	// Stacks finish in any order and component maps iterate in any order, so the same
+	// comparison would otherwise print its results in a different order on every run.
+	sortAffected(allAffected)
+
 	return allAffected, nil
+}
+
+// sortAffected makes the order of results independent of goroutine scheduling and map
+// iteration: results are grouped by stack, component types within a stack follow the
+// processing order (deleted components included), and components of one type are ordered
+// by name.
+func sortAffected(affected []schema.Affected) {
+	slices.SortStableFunc(affected, func(a, b schema.Affected) int {
+		return cmp.Or(
+			cmp.Compare(a.Stack, b.Stack),
+			cmp.Compare(affectedTypeRank(a.ComponentType), affectedTypeRank(b.ComponentType)),
+			cmp.Compare(a.ComponentType, b.ComponentType),
+			cmp.Compare(a.Component, b.Component),
+			cmp.Compare(a.Affected, b.Affected),
+		)
+	})
+}
+
+// affectedTypeOrder lists component types in the order processStackAffected processes them.
+var affectedTypeOrder = slices.Concat([]string{cfg.TerraformComponentType}, simpleAffectedComponentTypes,
+	[]string{cfg.KubernetesComponentType, cfg.HelmComponentType, cfg.CloudFormationComponentType})
+
+// affectedTypeRank orders component types by affectedTypeOrder. An unknown type sorts after the
+// known ones.
+func affectedTypeRank(componentType string) int {
+	if index := slices.Index(affectedTypeOrder, componentType); index >= 0 {
+		return index
+	}
+	return len(affectedTypeOrder)
 }
 
 // processStackAffected processes a single stack to find affected components.
@@ -123,7 +159,7 @@ func processStackAffected(
 	patternCache *componentPathPatternCache,
 	includeSpaceliftAdminStacks bool,
 	includeSettings bool,
-	excludeLocked bool,
+	filter AffectedFilter,
 ) ([]schema.Affected, error) {
 	var affected []schema.Affected
 
@@ -149,7 +185,7 @@ func processStackAffected(
 			patternCache,
 			includeSpaceliftAdminStacks,
 			includeSettings,
-			excludeLocked,
+			filter,
 		)
 		if err != nil {
 			return nil, err
@@ -176,7 +212,7 @@ func processStackAffected(
 			patternCache,
 			includeSpaceliftAdminStacks,
 			includeSettings,
-			excludeLocked,
+			filter,
 		)
 		if err != nil {
 			return nil, err
@@ -196,7 +232,7 @@ func processStackAffected(
 			patternCache,
 			includeSpaceliftAdminStacks,
 			includeSettings,
-			excludeLocked,
+			filter,
 		)
 		if err != nil {
 			return nil, err
@@ -216,12 +252,32 @@ func processStackAffected(
 			patternCache,
 			includeSpaceliftAdminStacks,
 			includeSettings,
-			excludeLocked,
+			filter,
 		)
 		if err != nil {
 			return nil, err
 		}
 		affected = append(affected, helmAffected...)
+	}
+
+	// Process aws/cloudformation components.
+	if cloudFormationSection, ok := componentsSection[cfg.CloudFormationComponentType].(map[string]any); ok {
+		cloudFormationAffected, err := processCloudFormationComponentsIndexed(
+			stackName,
+			cloudFormationSection,
+			remoteStacks,
+			currentStacks,
+			atmosConfig,
+			filesIndex,
+			patternCache,
+			includeSpaceliftAdminStacks,
+			includeSettings,
+			filter,
+		)
+		if err != nil {
+			return nil, err
+		}
+		affected = append(affected, cloudFormationAffected...)
 	}
 
 	return affected, nil

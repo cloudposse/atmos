@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -13,6 +14,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -27,6 +29,10 @@ var describeAffectedErrorModeParser *flags.StandardParser
 // cmd/describe_affected_process_flags.go.
 var describeAffectedProcessFlagsParser *flags.StandardParser
 
+// describeAffectedSelectorFlagsParser is the minimal StandardParser wired to the
+// --tags and --labels component selectors (ATMOS_TAGS / ATMOS_LABELS).
+var describeAffectedSelectorFlagsParser *flags.StandardParser
+
 // describeAffectedCmd produces a list of the affected Atmos components and stacks given two Git commits.
 var describeAffectedCmd = &cobra.Command{
 	Use:                "affected",
@@ -37,6 +43,7 @@ var describeAffectedCmd = &cobra.Command{
 	RunE:               getRunnableDescribeAffectedCmd(checkAtmosConfig, exec.ParseDescribeAffectedCliArgs, exec.NewDescribeAffectedExec),
 }
 
+// init registers the describe affected flags and flag parsers, then attaches the command to describe.
 func init() {
 	describeAffectedCmd.DisableFlagParsing = false
 
@@ -45,9 +52,12 @@ func init() {
 	describeAffectedCmd.PersistentFlags().String("ref", "", "Git reference with which to compare the current branch")
 	describeAffectedCmd.PersistentFlags().String("sha", "", "Git commit SHA with which to compare the current branch")
 
-	// Deprecate --ref and --sha in favor of --base.
-	_ = describeAffectedCmd.PersistentFlags().MarkDeprecated("ref", "use --base instead")
-	_ = describeAffectedCmd.PersistentFlags().MarkDeprecated("sha", "use --base instead")
+	// Deprecate --ref and --sha in favor of --base. They are hidden from help like deprecated
+	// flags, and warnDeprecatedDescribeAffectedFlags reports their use on stderr instead of
+	// Cobra's MarkDeprecated, which would print the notice to stdout.
+	for _, name := range describeAffectedDeprecatedFlags {
+		_ = describeAffectedCmd.PersistentFlags().MarkHidden(name)
+	}
 	describeAffectedCmd.PersistentFlags().String("file", "", "Write the result to the file")
 	describeAffectedCmd.PersistentFlags().String("output-file", "", "Write output to file in key=value format (for $GITHUB_OUTPUT)")
 	describeAffectedCmd.PersistentFlags().String("format", "json", "The output format: json, yaml, or matrix (for GitHub Actions matrix strategy)")
@@ -82,7 +92,17 @@ func init() {
 		errUtils.CheckErrorPrintAndExit(err, "", "")
 	}
 
+	describeAffectedSelectorFlagsParser = newDescribeAffectedSelectorFlagsParser()
+	describeAffectedSelectorFlagsParser.RegisterPersistentFlags(describeAffectedCmd)
+	if err := describeAffectedSelectorFlagsParser.BindToViper(viper.GetViper()); err != nil {
+		errUtils.CheckErrorPrintAndExit(err, "", "")
+	}
+
 	describeCmd.AddCommand(describeAffectedCmd)
+	internal.RegisterCommandMetadata(
+		describeAffectedCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/describe/affected"),
+	)
 }
 
 // getRunnableDescribeAffectedCmd returns a command to run `atmos describe affected`.
@@ -95,6 +115,8 @@ func getRunnableDescribeAffectedCmd(
 		// Check Atmos configuration
 		checkAtmosConfig()
 
+		warnDeprecatedDescribeAffectedFlags(cmd)
+
 		// Resolve ATMOS_DESCRIBE_ERROR_MODE (via Viper) onto the --error-mode Cobra flag
 		// before parseDescribeAffectedCliArgs reads it, so the legacy cmd.Flags()-based
 		// parsing in internal/exec picks it up.
@@ -106,6 +128,11 @@ func getRunnableDescribeAffectedCmd(
 		// the --process-templates / --process-functions Cobra flags before parseDescribeAffectedCliArgs
 		// reads them, so the legacy cmd.Flags()-based parsing picks up env-sourced values.
 		if err := resolveDescribeAffectedProcessFlags(cmd, viper.GetViper()); err != nil {
+			return err
+		}
+
+		// Resolve ATMOS_TAGS / ATMOS_LABELS the same way, onto the --tags / --labels Cobra flags.
+		if err := resolveDescribeAffectedSelectorFlags(cmd, viper.GetViper(), describeAffectedSelectorFlagsParser); err != nil {
 			return err
 		}
 
@@ -156,5 +183,19 @@ func getRunnableDescribeAffectedCmd(
 
 		err = newDescribeAffectedExec(props.CLIConfig).Execute(&props)
 		return err
+	}
+}
+
+// describeAffectedDeprecatedFlags are the flags superseded by --base.
+var describeAffectedDeprecatedFlags = []string{"ref", "sha"}
+
+// warnDeprecatedDescribeAffectedFlags reports each deprecated flag the user passed on the UI
+// channel (stderr). Cobra's MarkDeprecated prints through the command's output writer, which
+// Atmos routes to stdout, so the notice corrupted pipeable --format json/yaml output.
+func warnDeprecatedDescribeAffectedFlags(cmd *cobra.Command) {
+	for _, name := range describeAffectedDeprecatedFlags {
+		if cmd.Flags().Changed(name) {
+			ui.Warningf("Flag --%s has been deprecated, use --base instead", name)
+		}
 	}
 }

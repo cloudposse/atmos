@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -14,111 +15,17 @@ import (
 
 // BuildTerraformWorkspace builds Terraform workspace.
 func BuildTerraformWorkspace(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo schema.ConfigAndStacksInfo) (string, error) {
-	defer perf.Track(atmosConfig, "exec.BuildTerraformWorkspace")()
-
-	// Return 'default' workspace if workspaces are disabled
-	// Terraform always operates in the `default` workspace when multiple workspaces are unsupported or disabled,
-	// preventing switching or creating additional workspaces.
-	if !isWorkspacesEnabled(atmosConfig, &configAndStacksInfo) {
-		return cfg.TerraformDefaultWorkspace, nil
-	}
-
-	var contextPrefix string
-	var err error
-	var tmpl string
-
-	// Stack name precedence: name (from manifest) > name_template > name_pattern > filename.
-	switch {
-	case configAndStacksInfo.StackManifestName != "":
-		contextPrefix = configAndStacksInfo.StackManifestName
-	case atmosConfig.Stacks.NameTemplate != "":
-		tmpl, err = ProcessTmpl(atmosConfig, "terraform-workspace-stacks-name-template", atmosConfig.Stacks.NameTemplate, configAndStacksInfo.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
-		if err != nil {
-			return "", err
-		}
-		contextPrefix = tmpl
-	case atmosConfig.Stacks.NamePattern != "":
-		contextPrefix, err = cfg.GetContextPrefix(configAndStacksInfo.Stack, configAndStacksInfo.Context, atmosConfig.Stacks.NamePattern, configAndStacksInfo.Stack)
-		if err != nil {
-			// Fall back to filename when pattern validation fails.
-			contextPrefix = strings.ReplaceAll(configAndStacksInfo.Stack, "/", "-")
-		}
-	default:
-		contextPrefix = strings.Replace(configAndStacksInfo.Stack, "/", "-", -1)
-	}
-
-	var workspace string
-	componentMetadata := configAndStacksInfo.ComponentMetadataSection
-
-	// Terraform workspace can be overridden per component using `metadata.terraform_workspace_pattern` or `metadata.terraform_workspace_template` or `metadata.terraform_workspace`
-	if terraformWorkspaceTemplate, terraformWorkspaceTemplateExist := componentMetadata["terraform_workspace_template"].(string); terraformWorkspaceTemplateExist {
-		tmpl, err = ProcessTmpl(atmosConfig, "terraform-workspace-template", terraformWorkspaceTemplate, configAndStacksInfo.ComponentSection, false)
-		if err != nil {
-			return "", err
-		}
-		workspace = tmpl
-	} else if terraformWorkspacePattern, terraformWorkspacePatternExist := componentMetadata["terraform_workspace_pattern"].(string); terraformWorkspacePatternExist {
-		workspace = cfg.ReplaceContextTokens(configAndStacksInfo.Context, terraformWorkspacePattern)
-	} else if terraformWorkspace, terraformWorkspaceExist := componentMetadata["terraform_workspace"].(string); terraformWorkspaceExist {
-		workspace = terraformWorkspace
-	} else if configAndStacksInfo.Context.BaseComponent == "" {
-		workspace = contextPrefix
-	} else {
-		workspace = fmt.Sprintf("%s-%s", contextPrefix, configAndStacksInfo.Context.Component)
-	}
-
-	return strings.Replace(workspace, "/", "-", -1), nil
+	return NamingResolver().BuildTerraformWorkspace(atmosConfig, &configAndStacksInfo)
 }
 
 // ProcessComponentMetadata processes component metadata and returns a base component (if any) and whether
 // the component is real or abstract and whether the component is disabled or not and whether the component is locked.
 func ProcessComponentMetadata(
-	component string,
+	componentName string,
 	componentSection map[string]any,
 ) (map[string]any, string, bool, bool, bool) {
-	defer perf.Track(nil, "exec.ProcessComponentMetadata")()
-
-	baseComponentName := ""
-	componentIsAbstract := false
-	componentIsEnabled := true
-	componentIsLocked := false
-	var componentMetadata map[string]any
-
-	// Find base component in the `component` attribute
-	if base, ok := componentSection[cfg.ComponentSectionName].(string); ok {
-		baseComponentName = base
-	}
-
-	if componentMetadataSection, componentMetadataSectionExists := componentSection["metadata"]; componentMetadataSectionExists {
-		componentMetadata = componentMetadataSection.(map[string]any)
-		if componentMetadataType, componentMetadataTypeAttributeExists := componentMetadata["type"].(string); componentMetadataTypeAttributeExists {
-			if componentMetadataType == "abstract" {
-				componentIsAbstract = true
-			}
-		}
-		if enabledValue, exists := componentMetadata["enabled"]; exists {
-			if enabled, ok := enabledValue.(bool); ok && !enabled {
-				componentIsEnabled = false
-			}
-		}
-		if lockedValue, exists := componentMetadata["locked"]; exists {
-			if locked, ok := lockedValue.(bool); ok && locked {
-				componentIsLocked = true
-			}
-		}
-		// Find base component in the `metadata.component` attribute
-		// `metadata.component` overrides `component`
-		if componentMetadataComponent, componentMetadataComponentExists := componentMetadata[cfg.ComponentSectionName].(string); componentMetadataComponentExists {
-			baseComponentName = componentMetadataComponent
-		}
-	}
-
-	// If `component` or `metadata.component` is the same as the atmos component, the atmos component does not have a base component
-	if component == baseComponentName {
-		baseComponentName = ""
-	}
-
-	return componentMetadata, baseComponentName, componentIsAbstract, componentIsEnabled, componentIsLocked
+	result := component.ProcessMetadata(componentName, componentSection)
+	return result.Fields, result.BaseComponent, result.Abstract, result.Enabled, result.Locked
 }
 
 // BuildDependentStackNameFromDependsOnLegacy builds the dependent stack name from "settings.spacelift.depends_on" config.
@@ -177,6 +84,138 @@ func BuildDependentStackNameFromDependsOn(
 		dependsOnStackName,
 		dependsOnComponentName,
 		dependsOnStackName,
+	)
+}
+
+// BuildDependentStackNamesFromDependenciesComponents builds the Spacelift stack names that a component
+// depends on from its `dependencies.components` config, which supersedes the deprecated `settings.depends_on`.
+//
+// The returned bool reports whether `dependencies.components` declares at least one Terraform component
+// dependency. Callers use it to give `dependencies.components` precedence over `settings.depends_on`, the same
+// rule `atmos describe dependents` applies, so both views of the dependency graph agree.
+//
+// Each entry's `stack` is a logical stack name (the same value Spacelift naming derives as the context prefix),
+// and may be a Go template, which is rendered with the component's own sections (`.vars`, `.settings`, `.env`,
+// `.metadata`) when templates are enabled. An omitted `stack` means the declaring component's own stack.
+// Entries that are not Terraform dependencies (other kinds, files, folders) have no Spacelift stack and are skipped.
+// A target must be a component that generates a Spacelift stack (see BuildSpaceliftGeneratedStackIndex), and its
+// dependency name is that stack's actual name. A target that does not resolve is an error unless the entry sets
+// `required: false`, in which case it is skipped.
+func BuildDependentStackNamesFromDependenciesComponents(
+	atmosConfig *schema.AtmosConfiguration,
+	componentMap map[string]any,
+	currentComponentName string,
+	currentStackName string,
+	generatedStacks map[SpaceliftStackKey]string,
+) ([]string, bool, error) {
+	defer perf.Track(atmosConfig, "exec.BuildDependentStackNamesFromDependenciesComponents")()
+
+	deps, err := parseTerraformDependenciesComponents(atmosConfig, componentMap)
+	if err != nil || len(deps) == 0 {
+		return nil, false, err
+	}
+
+	templateData := map[string]any{
+		cfg.VarsSectionName:     componentMap[cfg.VarsSectionName],
+		cfg.SettingsSectionName: componentMap[cfg.SettingsSectionName],
+		cfg.EnvSectionName:      componentMap[cfg.EnvSectionName],
+		cfg.MetadataSectionName: componentMap[cfg.MetadataSectionName],
+		"atmos_component":       currentComponentName,
+		"atmos_stack":           currentStackName,
+	}
+
+	names := make([]string, 0, len(deps))
+	for i := range deps {
+		dep := &deps[i]
+
+		dependsOnStackName, err := resolveDependenciesComponentsStack(atmosConfig, dep, currentComponentName, currentStackName, templateData)
+		if err != nil {
+			return nil, false, err
+		}
+
+		// Use the name of the Spacelift stack the target is generated with, which honors `stack_name` and
+		// `stack_name_pattern` overrides. Targets that generate no Spacelift stack (abstract, disabled, or without
+		// `workspace_enabled`) are not in the index.
+		name, found := generatedStacks[NewSpaceliftStackKey(dependsOnStackName, dep.Component)]
+		switch {
+		case found:
+			names = append(names, name)
+		case dep.IsRequired():
+			return nil, false, fmt.Errorf(
+				"%w: the component '%s' in the stack '%s' specifies a 'dependencies.components' dependency "+
+					"on the component '%s' in the stack '%s', but '%s' is not a Spacelift-enabled component in the '%s' stack, or the component and stack names are not correct",
+				errUtils.ErrInvalidDependenciesComponents,
+				currentComponentName,
+				currentStackName,
+				dep.Component,
+				dependsOnStackName,
+				dep.Component,
+				dependsOnStackName,
+			)
+		}
+	}
+
+	return names, true, nil
+}
+
+// parseTerraformDependenciesComponents returns the Terraform component entries of a component's
+// `dependencies.components`. Other kinds, files and folders are not Spacelift stacks, so they are dropped.
+func parseTerraformDependenciesComponents(atmosConfig *schema.AtmosConfiguration, componentMap map[string]any) ([]schema.ComponentDependency, error) {
+	dependenciesValue, exists := componentMap[cfg.DependenciesSectionName]
+	if !exists {
+		return nil, nil
+	}
+	depsSection, ok := dependenciesValue.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s must be a map", errUtils.ErrInvalidDependenciesSection, cfg.DependenciesSectionName)
+	}
+	if _, hasComponents := depsSection["components"]; !hasComponents {
+		return nil, nil
+	}
+
+	leftDelim := ""
+	if delimiters := atmosConfig.Templates.Settings.Delimiters; len(delimiters) == 2 {
+		leftDelim = delimiters[0]
+	}
+
+	// An unrendered `required` template can't be evaluated here, so it keeps the conservative default (required).
+	deps, err := schema.ParseComponentDependencies(schema.DeferUnresolvedRequired(depsSection, leftDelim), cfg.TerraformComponentType, "")
+	if err != nil {
+		return nil, err
+	}
+
+	// ParseComponentDependencies only applies the default kind to its dedup key, so an omitted kind stays empty here.
+	var terraformDeps []schema.ComponentDependency
+	for i := range deps {
+		if deps[i].Kind == "" || deps[i].Kind == cfg.TerraformComponentType {
+			terraformDeps = append(terraformDeps, deps[i])
+		}
+	}
+	return terraformDeps, nil
+}
+
+// resolveDependenciesComponentsStack returns the logical stack a `dependencies.components` entry points at: the
+// declaring component's own stack when `stack` is omitted, otherwise `stack` with its Go template rendered.
+func resolveDependenciesComponentsStack(
+	atmosConfig *schema.AtmosConfiguration,
+	dep *schema.ComponentDependency,
+	currentComponentName string,
+	currentStackName string,
+	templateData map[string]any,
+) (string, error) {
+	if dep.Stack == "" {
+		return currentStackName, nil
+	}
+	if !atmosConfig.Templates.Settings.Enabled {
+		return dep.Stack, nil
+	}
+
+	return ProcessTmpl(
+		atmosConfig,
+		fmt.Sprintf("%s-dependencies-components-stack", currentComponentName),
+		dep.Stack,
+		templateData,
+		atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
 	)
 }
 

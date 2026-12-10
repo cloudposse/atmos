@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/inspect"
 )
 
 // componentPathPatternCache caches computed path patterns to avoid repeated string concatenation.
@@ -72,6 +73,8 @@ func (c *componentPathPatternCache) getComponentPathPattern(
 		// match changed files against. Return an empty pattern; isComponentFolderChangedIndexed
 		// treats it as "never changed by a file edit".
 		return "", nil
+	case cfg.CloudFormationComponentType:
+		componentPath = filepath.Join(atmosConfig.BasePath, atmosConfig.Components.CloudFormation.BasePath, component)
 	default:
 		// Unknown component type - return pattern without caching.
 		return "", fmt.Errorf("%w: %s", errUtils.ErrUnsupportedComponentType, componentType)
@@ -114,7 +117,10 @@ func (c *componentPathPatternCache) getTerraformModulePatterns(
 	}
 
 	// Load Terraform configuration (expensive operation).
-	terraformConfiguration, diags := tfconfig.LoadModule(componentPathAbs)
+	// OpenTofu 1.9+ provider iteration is a terraform-config-inspect static-parser limitation, not a
+	// configuration error, so inspect.LoadModule sets those diagnostics aside. The parser records it and
+	// keeps loading, so the module calls it returns are complete and still drive affected detection below.
+	terraformConfiguration, diags, _ := inspect.LoadModule(componentPathAbs)
 	if diags.HasErrors() {
 		if shouldCacheEmptyPatterns(diags.Err()) {
 			c.cacheEmptyPatterns(component)

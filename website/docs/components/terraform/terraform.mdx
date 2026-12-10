@@ -5,6 +5,9 @@ sidebar_label: Terraform/OpenTofu
 description: Configure Terraform and OpenTofu components in Atmos stacks.
 id: terraform
 slug: /components/terraform
+sidebar_group: component-library
+component_type: terraform
+component_implementation: Terraform root modules
 ---
 import DocCardList from '@theme/DocCardList'
 import KeyPoints from '@site/src/components/KeyPoints'
@@ -34,6 +37,8 @@ In Atmos, a **Terraform component** is a [Terraform root module](https://develop
   (a.k.a. stack config files)
 
 :::
+
+If your project uses `terragrunt.hcl`, the experimental Terragrunt plugin can discover those units as Terraform components. See [Using Terragrunt with Terraform Components](/components/terraform/terragrunt) for setup and a first plan.
 
 ## Provisioning Components
 

@@ -46,7 +46,7 @@ func TestExtractConfig(t *testing.T) {
 			},
 			expectedConfig: &base.Config{
 				Enabled:   false,
-				Model:     "claude-sonnet-4-5-20250929",
+				Model:     "claude-sonnet-5",
 				APIKey:    "",
 				MaxTokens: 4096,
 			},
@@ -460,7 +460,7 @@ func TestExtractCacheConfig(t *testing.T) {
 						"anthropic": {
 							Model: "claude-sonnet-4-5-20250929",
 							Cache: &schema.AICacheSettings{
-								Enabled: false,
+								Enabled: boolPtr(false),
 							},
 						},
 					},
@@ -481,7 +481,7 @@ func TestExtractCacheConfig(t *testing.T) {
 						"anthropic": {
 							Model: "claude-sonnet-4-5-20250929",
 							Cache: &schema.AICacheSettings{
-								Enabled:                  true,
+								Enabled:                  boolPtr(true),
 								CacheSystemPrompt:        true,
 								CacheProjectInstructions: false, // Only cache system prompt.
 							},
@@ -536,7 +536,7 @@ func TestExtractCacheConfig(t *testing.T) {
 						"anthropic": {
 							Model: "claude-sonnet-4-5-20250929",
 							Cache: &schema.AICacheSettings{
-								Enabled:                  true,
+								Enabled:                  boolPtr(true),
 								CacheSystemPrompt:        false,
 								CacheProjectInstructions: false,
 							},
@@ -695,7 +695,7 @@ func TestCacheConfiguration_CostSavings(t *testing.T) {
 func TestDefaultConstants(t *testing.T) {
 	assert.Equal(t, "anthropic", ProviderName)
 	assert.Equal(t, 4096, DefaultMaxTokens)
-	assert.Equal(t, "claude-sonnet-4-5-20250929", DefaultModel)
+	assert.Equal(t, "claude-sonnet-5", DefaultModel)
 	assert.Equal(t, "ANTHROPIC_API_KEY", DefaultAPIKeyEnvVar)
 }
 
@@ -903,7 +903,7 @@ func TestExtractCacheConfig_OnlySystemPrompt(t *testing.T) {
 			Providers: map[string]*schema.AIProviderConfig{
 				"anthropic": {
 					Cache: &schema.AICacheSettings{
-						Enabled:                  true,
+						Enabled:                  boolPtr(true),
 						CacheSystemPrompt:        true,
 						CacheProjectInstructions: false,
 					},
@@ -926,7 +926,7 @@ func TestExtractCacheConfig_OnlyProjectInstructions(t *testing.T) {
 			Providers: map[string]*schema.AIProviderConfig{
 				"anthropic": {
 					Cache: &schema.AICacheSettings{
-						Enabled:                  true,
+						Enabled:                  boolPtr(true),
 						CacheSystemPrompt:        false,
 						CacheProjectInstructions: true,
 					},
@@ -1423,6 +1423,8 @@ func TestParseAnthropicResponse_NoUsage(t *testing.T) {
 	assert.Nil(t, result.Usage)
 }
 
+// TestParseAnthropicResponse_WithCacheTokens checks that cache reads and writes are counted in InputTokens,
+// because the Anthropic API reports them outside input_tokens.
 func TestParseAnthropicResponse_WithCacheTokens(t *testing.T) {
 	response := &anthropic.Message{
 		StopReason: "end_turn",
@@ -1439,9 +1441,27 @@ func TestParseAnthropicResponse_WithCacheTokens(t *testing.T) {
 	require.NotNil(t, result.Usage)
 	assert.Equal(t, int64(30), result.Usage.CacheReadTokens)
 	assert.Equal(t, int64(20), result.Usage.CacheCreationTokens)
-	assert.Equal(t, int64(100), result.Usage.InputTokens)
+	assert.Equal(t, int64(150), result.Usage.InputTokens)
 	assert.Equal(t, int64(50), result.Usage.OutputTokens)
-	assert.Equal(t, int64(150), result.Usage.TotalTokens)
+	assert.Equal(t, int64(200), result.Usage.TotalTokens)
+}
+
+// TestParseAnthropicResponse_OnlyCacheReadTokens checks that usage is kept when the whole prompt was read
+// from the cache and input_tokens is 0.
+func TestParseAnthropicResponse_OnlyCacheReadTokens(t *testing.T) {
+	response := &anthropic.Message{
+		StopReason: "end_turn",
+		Usage: anthropic.Usage{
+			CacheReadInputTokens: 2048,
+		},
+	}
+
+	result, err := parseAnthropicResponse(response)
+	require.NoError(t, err)
+	require.NotNil(t, result.Usage)
+	assert.Equal(t, int64(2048), result.Usage.InputTokens)
+	assert.Equal(t, int64(2048), result.Usage.TotalTokens)
+	assert.Equal(t, int64(2048), result.Usage.CacheReadTokens)
 }
 
 func TestParseAnthropicResponse_EmptyContent(t *testing.T) {
@@ -1648,10 +1668,10 @@ func TestSimpleClient_ConfigVariations(t *testing.T) {
 		expectedMaxToken int
 	}{
 		{
-			name:             "Default sonnet 4",
+			name:             "Default sonnet 5",
 			model:            DefaultModel,
 			maxTokens:        DefaultMaxTokens,
-			expectedModel:    "claude-sonnet-4-5-20250929",
+			expectedModel:    "claude-sonnet-5",
 			expectedMaxToken: 4096,
 		},
 		{
@@ -1812,6 +1832,7 @@ func TestUsageCalculations(t *testing.T) {
 		outputTokens   int64
 		cacheRead      int64
 		cacheCreate    int64
+		expectedInput  int64
 		expectedTotal  int64
 		expectUsageNil bool
 	}{
@@ -1821,6 +1842,7 @@ func TestUsageCalculations(t *testing.T) {
 			outputTokens:   50,
 			cacheRead:      0,
 			cacheCreate:    0,
+			expectedInput:  100,
 			expectedTotal:  150,
 			expectUsageNil: false,
 		},
@@ -1830,6 +1852,7 @@ func TestUsageCalculations(t *testing.T) {
 			outputTokens:   0,
 			cacheRead:      0,
 			cacheCreate:    0,
+			expectedInput:  0,
 			expectedTotal:  0,
 			expectUsageNil: true,
 		},
@@ -1839,7 +1862,8 @@ func TestUsageCalculations(t *testing.T) {
 			outputTokens:   200,
 			cacheRead:      300,
 			cacheCreate:    100,
-			expectedTotal:  700,
+			expectedInput:  900, // Cache reads and writes are part of the prompt.
+			expectedTotal:  1100,
 			expectUsageNil: false,
 		},
 		{
@@ -1848,6 +1872,7 @@ func TestUsageCalculations(t *testing.T) {
 			outputTokens:   0,
 			cacheRead:      0,
 			cacheCreate:    0,
+			expectedInput:  1000,
 			expectedTotal:  1000,
 			expectUsageNil: false,
 		},
@@ -1857,6 +1882,7 @@ func TestUsageCalculations(t *testing.T) {
 			outputTokens:   500,
 			cacheRead:      0,
 			cacheCreate:    0,
+			expectedInput:  0,
 			expectedTotal:  500,
 			expectUsageNil: false,
 		},
@@ -1882,7 +1908,7 @@ func TestUsageCalculations(t *testing.T) {
 			} else {
 				require.NotNil(t, result.Usage)
 				assert.Equal(t, tt.expectedTotal, result.Usage.TotalTokens)
-				assert.Equal(t, tt.inputTokens, result.Usage.InputTokens)
+				assert.Equal(t, tt.expectedInput, result.Usage.InputTokens)
 				assert.Equal(t, tt.outputTokens, result.Usage.OutputTokens)
 				assert.Equal(t, tt.cacheRead, result.Usage.CacheReadTokens)
 				assert.Equal(t, tt.cacheCreate, result.Usage.CacheCreationTokens)
@@ -1997,7 +2023,7 @@ func TestCacheConfig_BothFalseDefaultsToTrue(t *testing.T) {
 			Providers: map[string]*schema.AIProviderConfig{
 				"anthropic": {
 					Cache: &schema.AICacheSettings{
-						Enabled:                  true,
+						Enabled:                  boolPtr(true),
 						CacheSystemPrompt:        false,
 						CacheProjectInstructions: false,
 					},
@@ -2192,6 +2218,46 @@ func TestSimpleClient_CacheConfigCombinations(t *testing.T) {
 			} else {
 				assert.Empty(t, memoryBlock.CacheControl.Type)
 			}
+		})
+	}
+}
+
+// boolPtr returns a pointer to b.
+func boolPtr(b bool) *bool { return &b }
+
+// TestExtractCacheConfig_OmittedEnabled checks a cache block without `enabled` keeps caching on.
+func TestExtractCacheConfig_OmittedEnabled(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings *schema.AICacheSettings
+		want     cacheConfig
+	}{
+		{
+			name:     "empty block caches both",
+			settings: &schema.AICacheSettings{},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
+		},
+		{
+			name:     "system prompt only",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: true},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+		},
+		{
+			name:     "explicit false with block selection stays disabled",
+			settings: &schema.AICacheSettings{Enabled: boolPtr(false), CacheSystemPrompt: true},
+			want:     cacheConfig{enabled: false},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{}
+			atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{"anthropic": {Cache: tt.settings}}
+
+			got := extractCacheConfig(atmosConfig)
+
+			require.NotNil(t, got)
+			assert.Equal(t, tt.want, *got)
 		})
 	}
 }

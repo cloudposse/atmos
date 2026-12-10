@@ -35,8 +35,10 @@ type Flags struct {
 	ConfigPath []string // Config directory paths.
 
 	// Logging configuration.
+	Explain   bool // Explain policy decisions on stderr.
 	LogsLevel string
 	LogsFile  string
+	LogsColor bool
 	NoColor   bool
 
 	// Terminal and I/O configuration.
@@ -74,7 +76,10 @@ type Flags struct {
 
 	// System configuration.
 	RedirectStderr string
+	Links          string // How long URLs are delivered: auto, osc8, clipboard, or raw (--links).
 	Version        bool
+	Docs           string // Open documentation, or render it with "md" or "markdown".
+	Example        bool   // Discover and initialize related examples.
 
 	// AI integration.
 	AI    bool     // Enable AI-powered analysis of command output (--ai).
@@ -101,6 +106,7 @@ func NewFlags() Flags {
 	return Flags{
 		LogsLevel:    "Warning",
 		LogsFile:     "/dev/stderr",
+		LogsColor:    true,
 		NoColor:      false,
 		ForceColor:   false,
 		ForceTTY:     false,

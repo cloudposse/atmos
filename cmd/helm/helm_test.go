@@ -35,6 +35,31 @@ func TestCommandProviderMetadata(t *testing.T) {
 	assert.ElementsMatch(t, []string{"template", "diff", "plan", "values", "apply", "deploy", "delete", "plugin", "repo"}, subcommands)
 }
 
+// helmCmd must not re-register the global flag set as its own local
+// persistent flags — see the identical fix/rationale on CloudFormationCmd
+// (cmd/aws/cloudformation/cloudformation_test.go's
+// TestCloudFormationCmd_DoesNotDuplicateGlobalFlags). Both command families
+// previously used flags.WithCommonFlags(), which pulls in the entire
+// flags.GlobalFlagsRegistry() (already registered persistently on RootCmd
+// and inherited by every subcommand) as a second, separately-viper-bound
+// local copy.
+func TestHelmCmd_DoesNotDuplicateGlobalFlags(t *testing.T) {
+	globalOnlyFlags := []string{
+		"base-path", "chdir", "config", "config-path", "cast", "ai",
+		"force-color", "force-tty", "heatmap", "heatmap-mode", "logs-file",
+		"logs-level", "mask", "no-color", "pager", "profile", "profiler-host",
+		"profiler-port", "redirect-stderr", "settings-list-merge-strategy",
+		"skill", "edition", "identity",
+	}
+	for _, name := range globalOnlyFlags {
+		assert.Nil(t, helmCmd.PersistentFlags().Lookup(name),
+			"%q must not be locally registered on helmCmd — it is already a global RootCmd persistent flag", name)
+	}
+
+	assert.NotNil(t, helmCmd.PersistentFlags().Lookup("stack"), "expected --stack to remain a local persistent flag")
+	assert.NotNil(t, helmCmd.PersistentFlags().Lookup("dry-run"), "expected --dry-run to remain a local persistent flag")
+}
+
 func TestNewOperationCommandRegistersExpectedFlags(t *testing.T) {
 	templateCmd := newOperationCommand("template", "Render")
 	for _, name := range []string{"namespace", "all", "affected", "include-dependents", "repo-path", "base", "ref", "sha", "ssh-key", "ssh-key-password", "clone-target-ref", "output", "output-dir", "split", "tags", "labels", "dependency-update", "values", "set", "set-string", "set-file", "set-json", "set-literal"} {
@@ -540,4 +565,38 @@ func TestBuildConfigAndStacksInfoWithNoTagsOrLabels(t *testing.T) {
 
 	assert.Empty(t, info.Tags)
 	assert.Empty(t, info.Labels)
+}
+
+func TestCapabilityFlagsRegisteredOnRenderingOperations(t *testing.T) {
+	for _, name := range []string{"template", "diff", "plan", "apply", "deploy"} {
+		opCmd := newOperationCommand(name, name)
+		assert.NotNil(t, opCmd.Flag("kube-version"), "expected --kube-version on %q", name)
+		assert.NotNil(t, opCmd.Flag("api-versions"), "expected --api-versions on %q", name)
+	}
+	for _, name := range []string{"delete", "values"} {
+		opCmd := newOperationCommand(name, name)
+		assert.Nil(t, opCmd.Flag("kube-version"), "%q does not render a chart", name)
+		assert.Nil(t, opCmd.Flag("api-versions"), "%q does not render a chart", name)
+	}
+}
+
+func TestGetOperationFlagsMapsCapabilityFlags(t *testing.T) {
+	cmd := newOperationCommand("template", "Template")
+	require.NoError(t, cmd.Flags().Set("kube-version", "1.37.0"))
+	require.NoError(t, cmd.Flags().Set("api-versions", "monitoring.coreos.com/v1,monitoring.coreos.com/v1/ServiceMonitor"))
+	require.NoError(t, cmd.Flags().Set("api-versions", "autoscaling.k8s.io/v1"))
+
+	actual := getOperationFlags(cmd)
+	assert.Equal(t, "1.37.0", actual[cfg.HelmKubeVersionSectionName])
+	assert.Equal(t, []string{
+		"monitoring.coreos.com/v1",
+		"monitoring.coreos.com/v1/ServiceMonitor",
+		"autoscaling.k8s.io/v1",
+	}, actual[cfg.HelmAPIVersionsSectionName])
+
+	// Unset flags must not leak into the resolved map, or they would clobber the
+	// component's own kube_version / api_versions.
+	defaults := getOperationFlags(newOperationCommand("template", "Template"))
+	assert.NotContains(t, defaults, cfg.HelmKubeVersionSectionName)
+	assert.NotContains(t, defaults, cfg.HelmAPIVersionsSectionName)
 }

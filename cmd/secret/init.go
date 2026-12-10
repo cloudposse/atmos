@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -83,6 +84,10 @@ func init() {
 		flags.WithStringFlag("mode", "", "warn", "Input handling mode: warn or strict for undeclared keys"),
 	)
 	initParser.RegisterFlags(initCmd)
+	internal.RegisterCommandMetadata(
+		initCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/secret/init"),
+	)
 }
 
 func runSecretInit(cmd *cobra.Command, args []string) error {
@@ -237,7 +242,7 @@ func initEntries(facet secretScope, entries []scopeEntry, opts initOptions, prog
 	targets := make([]initTarget, 0, len(entries))
 	for index, entry := range entries {
 		progress.Update(fmt.Sprintf("Preparing secret backend for %s/%s (%d/%d)", entry.Stack, entry.Component, index+1, len(entries)))
-		scope := secretScope{Stack: entry.Stack, Component: entry.Component, Identity: facet.Identity}
+		scope := secretScope{Stack: entry.Stack, Component: entry.Component, Identity: facet.Identity, CommandPath: facet.CommandPath}
 		svc, loadErr := loadServiceFn(scope)
 		if loadErr != nil {
 			progress.Error(initPreparationFailed)

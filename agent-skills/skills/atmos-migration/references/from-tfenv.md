@@ -52,8 +52,8 @@ atmos toolchain install
 
 1. **Read the current pin.** Run `cat .terraform-version` if the file exists. Otherwise, run
   `tfenv version-name` for the current active version.
-2. **Add it to `.tool-versions`.** Append `terraform <version>`. Create the file if it does not
-  exist.
+2. **Set the project pin.** Put `terraform <version>` in the project’s `.tool-versions`, replacing
+  any existing version list for that tool. Create the file if needed.
 3. **Add the `toolchain:` block** to `atmos.yaml` if the repository does not already have one. See
   Before/After above.
 4. **Verify** the setup. Run `atmos toolchain install`. Then run `atmos toolchain which terraform`.
@@ -70,7 +70,7 @@ atmos toolchain install
 |---|---|
 | `tfenv install 1.9.8` | `atmos toolchain install terraform@1.9.8` |
 | `tfenv use 1.9.8` (switches the global default in `~/.tfenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" terraform 1.9.8` (writes the home-level default) |
-| `tfenv pin` (writes `.terraform-version` in the current directory) | `atmos toolchain add terraform@1.9.8` (adds/updates the project `.tool-versions` entry) |
+| `tfenv pin` (writes `.terraform-version` in the current directory) | `atmos toolchain add terraform@1.9.8 --default` (replaces the project version list for this tool) |
 | `tfenv version-name` | `atmos toolchain get terraform` |
 | `tfenv list` (installed versions) | `atmos toolchain list` |
 | `tfenv list-remote` (available versions) | `atmos toolchain get terraform --all` |
@@ -129,13 +129,10 @@ resolves the version per invocation, regardless of shell state.
 
 ## Functional Gaps
 
-- **The Atmos toolchain has no equivalent for partial or range-based version selectors yet.**
-  tfenv supports selectors like `latest:^1.5` or `latest:1.9.*` through `tfenv install` arguments.
-  These selectors use a partial constraint and select the latest matching release. Atmos toolchain
-  version specs support exact versions, `latest`, `pr:<n>`, `sha:<hex>`, and `ref:<branch/tag>`.
-  SemVer range constraints, such as `~> 1.9.0` or `>= 1.8.0, < 2.0.0`, are documented as
-  **planned, not yet implemented**. If the user relies on a floating constraint, pin an exact
-  version for now. Note that range support is coming.
+- **Version selectors.** Use an exact release in the project’s `.tool-versions`. That file and
+  the toolchain CLI do not resolve SemVer ranges. For a managed component, declare a range in
+  `dependencies.tools` to resolve a matching version during execution. `atmos version track`
+  also accepts SemVer ranges.
 
 ## Cross-Links
 

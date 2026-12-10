@@ -175,11 +175,10 @@ version for each invocation, regardless of shell state.
 
 ## Functional Gaps
 
-- **Atmos toolchain has no equivalent for partial or range-based version selectors yet.** Like
-  tfenv and tofuenv, tenv supports these selectors (for example, `latest:^1.9`, `latest-stable`)
-  for `tenv <tool> install`. Atmos toolchain version specs support exact versions, `latest`,
-  `pr:<n>`, `sha:<hex>`, and `ref:<branch/tag>`. SemVer range constraints are documented as
-  **planned, not yet implemented**. Pin exact versions for now.
+- **Version selectors.** Use an exact release in the project’s `.tool-versions`. That file and
+  the toolchain CLI do not resolve SemVer ranges. For a managed component, declare a range in
+  `dependencies.tools` to resolve a matching version during execution. `atmos version track`
+  also accepts SemVer ranges.
 - **Atmos does not natively orchestrate Terragrunt or Terramate** the way it orchestrates
   Terraform and OpenTofu. Atmos toolchain can still install and pin the `terragrunt` and
   `terramate` binaries through `.tool-versions` or `dependencies.tools`. Running Terragrunt or

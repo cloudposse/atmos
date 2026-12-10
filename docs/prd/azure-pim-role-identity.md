@@ -78,14 +78,14 @@ auth:
       principal:
         role_definition_id: "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
         scope: "/subscriptions/00000000-0000-0000-0000-000000000000"
-        duration: "8h"               # Go-style; converted to ISO-8601. Azure rejects values over the role's policy max (Atmos does not pre-cap; see §5)
+        duration: "8h"               # Go-style; converted to ISO-8601. Clamped to the role's policy max pre-flight (see §5)
         justification: "planned change window"   # optional default; see care points
 ```
 
 Principal fields: `role_definition_id` (required, full role definition id - the API needs the id, not a
 name), `scope` (required - subscription, resource group, or resource ARM id), `duration` (optional Go-style
-duration converted to the `scheduleInfo` ISO-8601 the API requires; Atmos sends it as-is without pre-capping,
-and Azure rejects a value over the role's PIM activation-policy maximum - see the §5 deferred follow-up),
+duration converted to the `scheduleInfo` ISO-8601 the API requires; clamped to the role's PIM activation-policy
+maximum pre-flight via `roleManagementPolicyAssignments` - see §5),
 `justification` (optional default, overridden per-invocation by the `--justification` global flag or
 `ATMOS_AUTH_JUSTIFICATION`). `via.identity` chains from the identity whose token holds the
 eligibility; `via.provider` is allowed but less common.
@@ -145,8 +145,8 @@ the AKS exec plugin, or an MCP server.
 ### Implementation shape
 
 New `pkg/auth/identities/azure/pim_role.go` following `pkg/auth/identities/azure/subscription.go`; the constant
-`IdentityKindAzurePIMRole = "azure/pim-role"` in `pkg/auth/types/constants.go`; a `case "azure/pim-role"` in
-`pkg/auth/factory/factory.go`. The PIM calls hit the `Microsoft.Authorization` REST surface
+`IdentityKindAzurePIMRole = "azure/pim-role"` in `pkg/auth/types/constants.go`; an `"azure/pim-role": identityConstructor(azureIdentities.NewPIMRoleIdentity)` entry in
+`builtinIdentities()` in `pkg/auth/registry/builtins.go`. The PIM calls hit the `Microsoft.Authorization` REST surface
 (`roleEligibilityScheduleInstances`, `roleAssignmentScheduleRequests`, `roleAssignmentScheduleInstances`) with
 the management token from the parent credentials. The enumerate / request / poll calls are behind injection
 seams per the repo's dependency-injection convention so tests can mock ARM.
@@ -192,7 +192,7 @@ Unified Authentication initiative.
 
 - **Identity kind constant** `IdentityKindAzurePIMRole = "azure/pim-role"` in
   `pkg/auth/types/constants.go` (alongside a new `IdentityKindAzureSubscription`), registered in
-  `pkg/auth/factory/factory.go`.
+  `builtinIdentities()` in `pkg/auth/registry/builtins.go`.
 - **Identity** `pkg/auth/identities/azure/pim_role.go` implements the full `Identity` interface.
   `Authenticate` runs the PRD flow (resolve object id -> short-circuit if active -> require
   eligibility -> resume-or-create request -> poll to `Provisioned`) and returns the parent
@@ -250,16 +250,14 @@ Unified Authentication initiative.
 ### Tests and coverage
 
 `pkg/auth/identities/azure/pim_role_test.go`, `pim_client_test.go`,
-`pkg/auth/cloud/azure/token_oid_test.go`, a `ResourceManagerEndpoint` test, a factory case, and the
+`pkg/auth/cloud/azure/token_oid_test.go`, a `ResourceManagerEndpoint` test, a registry entry, and the
 `--justification` flag/env binding test in `pkg/flags/global_builder_test.go`.
 Package `pkg/auth/identities/azure` coverage is 88.3% (pkg/auth 89.1%). All ARM interaction is mocked; a live
 end-to-end activation against a real eligible role remains a manual verification step.
 
 ### Deferred (non-goals or follow-ups)
 
-- Capping `duration` at the role's PIM activation-policy maximum pre-flight (would require the
-  `roleManagementPolicyAssignments` API) - tracked in
-  [#3238](https://github.com/cloudposse/atmos/issues/3238). Today an over-long duration is rejected
-  by ARM server-side; the create-failure path surfaces ARM's message plus an actionable hint to
-  lower `duration`, so the gap is only the pre-flight clamp.
+- Capping `duration` at the role's PIM activation-policy maximum pre-flight is implemented
+  ([#3238](https://github.com/cloudposse/atmos/issues/3238)) by querying `roleManagementPolicyAssignments`
+  for the scope and clamping the effective duration before submitting the request.
 - Entra directory roles, PIM for Groups, and configuring approvers remain out of scope (Section 3).

@@ -15,6 +15,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	azureCloud "github.com/cloudposse/atmos/pkg/auth/cloud/azure"
 	authTypes "github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/duration"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -300,14 +301,15 @@ func (i *pimRoleIdentity) activate(ctx context.Context, client PIMClient, princi
 	return i.waitForActivation(ctx, client, requestName, status)
 }
 
-// submitActivation resolves the justification and files a fresh self-activation request.
+// submitActivation resolves the justification, caps duration at the policy maximum,
+// and files a fresh self-activation request.
 func (i *pimRoleIdentity) submitActivation(ctx context.Context, client PIMClient, principalID, eligibilityID string) (string, string, error) {
 	justification, err := i.resolveJustification()
 	if err != nil {
 		return "", "", err
 	}
+	isoDuration := i.resolveEffectiveDuration(ctx, client)
 	requestName := i.newRequestName()
-	isoDuration := i.isoDuration()
 	result, err := client.CreateActivationRequest(ctx, &ActivationRequest{
 		RequestName:           requestName,
 		PrincipalID:           principalID,
@@ -318,8 +320,7 @@ func (i *pimRoleIdentity) submitActivation(ctx context.Context, client PIMClient
 	})
 	if err != nil {
 		// ARM enforces the role's PIM activation-policy maximum server-side and rejects a
-		// too-long window. Atmos does not yet pre-flight that cap (tracked as a follow-up),
-		// so surface an actionable hint alongside ARM's own message.
+		// too-long window. If ARM rejects the request, surface an actionable hint alongside ARM's own message.
 		b := errUtils.Build(errUtils.ErrAzurePIMActivationFailed).
 			WithCause(err).
 			WithExplanationf("Could not file the PIM activation request for identity '%s'", i.name).
@@ -416,18 +417,56 @@ func (i *pimRoleIdentity) resolveJustification() (string, error) {
 		Err()
 }
 
+// resolveEffectiveDuration converts the configured Go-style duration to ISO-8601,
+// clamping to the role's PIM policy maximum if one is configured and the requested
+// duration exceeds it. Returns "" when duration is unset or unparseable.
+func (i *pimRoleIdentity) resolveEffectiveDuration(ctx context.Context, client PIMClient) string {
+	if i.duration == "" {
+		return ""
+	}
+	d, err := duration.ParseDuration(i.duration)
+	if err != nil {
+		i.warn(fmt.Sprintf("Invalid duration %q for PIM activation on identity %q; using the role's policy default.", i.duration, i.name))
+		return ""
+	}
+	if d <= 0 {
+		return ""
+	}
+
+	policyMax, found, err := client.PolicyMaxDuration(ctx, i.roleDefinitionID)
+	if err != nil {
+		log.Debug("Could not read PIM policy maximum; sending configured duration",
+			azureCloud.LogFieldIdentity, i.name, "error", err)
+		return duration.FormatISO8601(d)
+	}
+	if found && policyMax > 0 && d > policyMax {
+		clampedISO := duration.FormatISO8601(policyMax)
+		i.warn(fmt.Sprintf("Configured duration %s for PIM activation on identity %q exceeds the role's policy maximum of %s; capping activation to %s.", i.duration, i.name, policyMax, clampedISO))
+		log.Debug(
+			"Clamping PIM activation duration to policy maximum",
+			azureCloud.LogFieldIdentity, i.name,
+			"configured", i.duration,
+			"policy_max", policyMax.String(),
+			"effective", clampedISO,
+		)
+		return clampedISO
+	}
+
+	return duration.FormatISO8601(d)
+}
+
 // isoDuration converts the configured Go-style duration to the ISO-8601 form ARM expects,
 // or returns "" (policy default) when unset or unparseable.
 func (i *pimRoleIdentity) isoDuration() string {
 	if i.duration == "" {
 		return ""
 	}
-	d, err := time.ParseDuration(i.duration)
+	d, err := duration.ParseDuration(i.duration)
 	if err != nil {
 		i.warn(fmt.Sprintf("Invalid duration %q for PIM activation on identity %q; using the role's policy default.", i.duration, i.name))
 		return ""
 	}
-	return goDurationToISO8601(d)
+	return duration.FormatISO8601(d)
 }
 
 // Environment returns environment variables for this identity (subscription from scope).
@@ -467,16 +506,16 @@ func (i *pimRoleIdentity) PostAuthenticate(ctx context.Context, params *authType
 		return fmt.Errorf("%w: PostAuthenticate requires credentials", errUtils.ErrInvalidAuthConfig)
 	}
 
-	if err := azureCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, "", i.realm); err != nil {
+	// Every post-authenticate step must agree on one subscription: the one from
+	// principal.scope (what Environment() exports), falling back to the parent's.
+	creds := i.scopedCredentials(params.Credentials)
+
+	if err := azureCloud.SetupFiles(params.ProviderName, params.IdentityName, creds, "", i.realm); err != nil {
 		return fmt.Errorf("failed to setup Azure files: %w", err)
 	}
 
-	subscriptionID := subscriptionIDFromScope(i.scope)
-	if azureCreds, ok := params.Credentials.(*authTypes.AzureCredentials); ok {
-		if subscriptionID == "" {
-			subscriptionID = azureCreds.SubscriptionID
-		}
-		if err := azureCloud.UpdateAzureCLIFiles(params.Credentials, azureCreds.TenantID, subscriptionID, azureCreds.CloudEnvironment, i.realm); err != nil {
+	if azureCreds, ok := creds.(*authTypes.AzureCredentials); ok {
+		if err := azureCloud.UpdateAzureCLIFiles(creds, azureCreds.TenantID, azureCreds.SubscriptionID, azureCreds.CloudEnvironment, i.realm); err != nil {
 			log.Debug("Failed to update Azure CLI files", "error", err)
 		}
 	}
@@ -486,7 +525,7 @@ func (i *pimRoleIdentity) PostAuthenticate(ctx context.Context, params *authType
 		StackInfo:    params.StackInfo,
 		ProviderName: params.ProviderName,
 		IdentityName: params.IdentityName,
-		Credentials:  params.Credentials,
+		Credentials:  creds,
 		BasePath:     "",
 		Realm:        i.realm,
 	}); err != nil {
@@ -497,6 +536,24 @@ func (i *pimRoleIdentity) PostAuthenticate(ctx context.Context, params *authType
 		return fmt.Errorf("failed to set Azure environment variables: %w", err)
 	}
 	return nil
+}
+
+// scopedCredentials returns the pass-through credentials with the subscription taken
+// from principal.scope. The parent credentials are shared with the parent identity, so
+// they are copied (wholesale, so newly added fields are never dropped) rather than
+// mutated. Non-Azure credentials and non-subscription scopes are returned unchanged.
+func (i *pimRoleIdentity) scopedCredentials(creds authTypes.ICredentials) authTypes.ICredentials {
+	azureCreds, ok := creds.(*authTypes.AzureCredentials)
+	if !ok || azureCreds == nil {
+		return creds
+	}
+	sub := subscriptionIDFromScope(i.scope)
+	if sub == "" || sub == azureCreds.SubscriptionID {
+		return creds
+	}
+	credsCopy := *azureCreds
+	credsCopy.SubscriptionID = sub
+	return &credsCopy
 }
 
 // Logout is a no-op: this identity mints no credentials of its own.
@@ -530,9 +587,12 @@ func subscriptionIDFromScope(scope string) string {
 	return ""
 }
 
-// defaultIsTTY reports whether stdin is an interactive terminal.
+// defaultIsTTY reports whether the justification prompt can be used: the prompt text is written
+// to stderr and the answer is read from stdin, so both must be terminals. A captured stderr
+// (for example a parent process wrapping this one) would otherwise hide the prompt and hang.
 func defaultIsTTY() bool {
-	return isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd())
+	return (isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd())) &&
+		(isatty.IsTerminal(os.Stderr.Fd()) || isatty.IsCygwinTerminal(os.Stderr.Fd()))
 }
 
 // defaultJustificationPrompt reads a one-line justification from stdin.

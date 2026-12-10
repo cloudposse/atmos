@@ -30,6 +30,19 @@ The `imports` section defines additional vendoring manifests that are merged int
 The imported file extensions are optional. Imports that do not include file extensions will default to the `.yaml` extension.
 :::
 
+### Relative paths in imported manifests
+
+A relative local [`source`](/vendor/config/sources) declared in an imported manifest is resolved against that imported manifest's own
+directory, so a manifest stays self-contained no matter which manifest imports it.
+
+Relative [`targets`](/vendor/config/sources) behave differently on purpose: they describe where artifacts land in your project, so every
+source resolves them against the same root — the Atmos `base_path` when [`vendor.base_path`](/cli/configuration/vendor) is configured,
+otherwise the directory of the top-level manifest. Splitting a manifest into imports therefore never changes where components are vendored to.
+
+Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-04` resolve relative local sources in imported manifests,
+and relative targets, against the directory of the top-level manifest file. When [`vendor.base_path`](/cli/configuration/vendor) names a
+directory of manifests, that anchor is the directory's parent, not the directory itself.
+
 ## Glob Pattern Support
 
 Import paths support [POSIX-style glob patterns](https://en.wikipedia.org/wiki/Glob_(programming)) for matching multiple files:
@@ -102,7 +115,8 @@ spec:
 
   sources:
     - component: "vpc"
-      source: "oci://public.ecr.aws/cloudposse/components/terraform/stable/aws/vpc:{{.Version}}"
+      # Example image reference: replace with the OCI image containing the files you need.
+      source: "oci://registry.example.com/team/vpc:{{.Version}}"
       version: "latest"
       targets:
         - "components/terraform/infra/vpc3"
@@ -128,7 +142,8 @@ spec:
 
   sources:
     - component: "my-vpc1"
-      source: "oci://public.ecr.aws/cloudposse/components/terraform/stable/aws/vpc:{{.Version}}"
+      # Example image reference: replace with the OCI image containing the files you need.
+      source: "oci://registry.example.com/team/vpc:{{.Version}}"
       version: "1.0.2"
       targets:
         - "components/terraform/infra/my-vpc1"
@@ -165,6 +180,8 @@ are defined:
 - Etc.
 - Then all the sources from all the imported manifests are processed and the artifacts are downloaded into the paths defined by the `targets`
 
+After selecting an OCI image containing the files you need, pull progress can look like the following illustrative output:
+
 <Terminal>
 ```shell
 > atmos vendor pull
@@ -173,9 +190,9 @@ Processing vendor config file 'vendor.yaml'
 Pulling sources for the component 'my-vpc6' from 'github.com/cloudposse-terraform-components/aws-vpc.git?ref=1.315.0' into 'components/terraform/infra/my-vpc6'
 Pulling sources for the component 'my-vpc5' from 'github.com/cloudposse-terraform-components/aws-vpc.git?ref=1.317.0' into 'components/terraform/infra/my-vpc5'
 Pulling sources for the component 'my-vpc4' from 'github.com/cloudposse-terraform-components/aws-vpc.git?ref=1.319.0' into 'components/terraform/infra/my-vpc4'
-Pulling sources for the component 'my-vpc1' from 'public.ecr.aws/cloudposse/components/terraform/stable/aws/vpc:1.0.2' into 'components/terraform/infra/my-vpc1'
+Pulling sources for the component 'my-vpc1' from 'registry.example.com/team/vpc:1.0.2' into 'components/terraform/infra/my-vpc1'
 Pulling sources for the component 'my-vpc2' from 'github.com/cloudposse-terraform-components/aws-vpc.git?ref=1.320.0' into 'components/terraform/infra/my-vpc2'
-Pulling sources for the component 'vpc' from 'public.ecr.aws/cloudposse/components/terraform/stable/aws/vpc:latest' into 'components/terraform/infra/vpc3'
+Pulling sources for the component 'vpc' from 'registry.example.com/team/vpc:latest' into 'components/terraform/infra/vpc3'
 Pulling sources for the component 'vpc-flow-logs-bucket' from 'github.com/cloudposse-terraform-components/aws-vpc-flow-logs-bucket.git?ref=1.323.0' into 'components/terraform/infra/vpc-flow-logs-bucket/1.323.0'
 ```
 </Terminal>

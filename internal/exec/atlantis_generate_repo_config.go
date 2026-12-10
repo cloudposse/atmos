@@ -401,17 +401,20 @@ func ExecuteAtlantisGenerateRepoConfig(
 
 				switch {
 				case stackNameTemplate != "":
-					stackSlug, err = ProcessTmpl(atmosConfig, "atlantis-stack-name-template", stackNameTemplate, configAndStacksInfo.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+					stackSlug, err = processStackNameTemplate(atmosConfig, stackConfigFileName, stackNameTemplate, configAndStacksInfo.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
 					if err != nil {
 						return err
 					}
 				case stackNamePattern != "":
-					stackSlug, err = cfg.GetContextPrefix(stackConfigFileName, context, stackNamePattern, stackConfigFileName)
+					stackSlug, err = cfg.GetContextPrefix(stackConfigFileName, &context, stackNamePattern, stackConfigFileName)
 					if err != nil {
 						return err
 					}
 				default:
 					return errUtils.ErrMissingStackNameTemplateAndPattern
+				}
+				if err = ensureLiteralStackIdentity(stackConfigFileName, stackSlug, configAndStacksInfo.ComponentSection); err != nil {
+					return err
 				}
 
 				// Check if the 'stacks' filter is provided
@@ -427,7 +430,7 @@ func ExecuteAtlantisGenerateRepoConfig(
 					var whenModified []string
 
 					for _, item := range projectTemplate.Autoplan.WhenModified {
-						processedItem := cfg.ReplaceContextTokens(context, item)
+						processedItem := cfg.ReplaceContextTokens(&context, item)
 						whenModified = append(whenModified, processedItem)
 					}
 
@@ -436,12 +439,12 @@ func ExecuteAtlantisGenerateRepoConfig(
 						WhenModified: whenModified,
 					}
 
-					atlantisProjectName := cfg.ReplaceContextTokens(context, projectTemplate.Name)
+					atlantisProjectName := cfg.ReplaceContextTokens(&context, projectTemplate.Name)
 
 					atlantisProject := schema.AtlantisProjectConfig{
 						Name:                      atlantisProjectName,
-						Workspace:                 cfg.ReplaceContextTokens(context, projectTemplate.Workspace),
-						Dir:                       cfg.ReplaceContextTokens(context, projectTemplate.Dir),
+						Workspace:                 cfg.ReplaceContextTokens(&context, projectTemplate.Workspace),
+						Dir:                       cfg.ReplaceContextTokens(&context, projectTemplate.Dir),
 						TerraformVersion:          projectTemplate.TerraformVersion,
 						DeleteSourceBranchOnMerge: projectTemplate.DeleteSourceBranchOnMerge,
 						Autoplan:                  atlantisProjectAutoplanConfig,

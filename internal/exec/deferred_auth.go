@@ -5,6 +5,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/deferred"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -22,9 +23,11 @@ func deferredTargetAuth(ac *schema.AtmosConfiguration, component, stack string, 
 // deferredTargetAuthAndCache binds values to the target's full configuration, not
 // just its identity name. No cache is returned when authentication fails.
 func deferredTargetAuthAndCache(ac *schema.AtmosConfiguration, component, stack string, parents ...auth.AuthManager) (auth.AuthManager, *deferred.ValueCache, error) {
-	section, err := ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
-		AtmosConfig: ac, Component: component, Stack: stack,
-		ProcessTemplates: false, ProcessYamlFunctions: false,
+	section, err := stackdeferred.TargetSection(ac, component, stack, func() (map[string]any, error) {
+		return ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
+			AtmosConfig: ac, Component: component, Stack: stack,
+			ProcessTemplates: false, ProcessYamlFunctions: false,
+		})
 	})
 	if err != nil {
 		return nil, nil, err
@@ -44,7 +47,8 @@ func deferredTargetAuthAndCache(ac *schema.AtmosConfiguration, component, stack 
 	}
 	cache := stackdeferred.CacheFor(ac, info)
 	if info.AuthDisabled {
-		return &authContextWrapper{stackInfo: info}, cache, nil
+		manager := cache.LoadOrStore("auth.disabled", &terraformcomponent.AuthContextWrapper{StackInfo: info})
+		return manager.(*terraformcomponent.AuthContextWrapper), cache, nil
 	}
 	manager, _ := info.AuthManager.(auth.AuthManager)
 	return manager, cache, nil
@@ -52,12 +56,12 @@ func deferredTargetAuthAndCache(ac *schema.AtmosConfiguration, component, stack 
 
 func inheritDeferredAuth(section map[string]any, parents []auth.AuthManager) map[string]any {
 	targetAuth, _ := section[cfg.AuthSectionName].(map[string]any)
-	if hasDefaultIdentity(targetAuth) || len(parents) == 0 || parents[0] == nil {
+	if terraformcomponent.HasDefaultIdentity(targetAuth) || len(parents) == 0 || parents[0] == nil {
 		return section
 	}
 	if parent := parents[0].GetStackInfo(); parent != nil {
 		parentAuth, _ := parent.ComponentSection[cfg.AuthSectionName].(map[string]any)
-		if hasDefaultIdentity(parentAuth) {
+		if terraformcomponent.HasDefaultIdentity(parentAuth) {
 			section = maps.Clone(section)
 			section[cfg.AuthSectionName] = parentAuth
 		}
