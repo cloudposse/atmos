@@ -25,6 +25,9 @@ func TestComputedStackDispatch(t *testing.T) {
 		{`atmos.run(["--no-color","stack","deploy","--stack=prod"])`, []string{"--no-color", "stack", "deploy", "--stack=prod"}},
 		{`atmos.run(["--no-color","false","stack","plan","--stack=prod"])`, []string{"--no-color", "false", "stack", "plan", "--stack=prod"}},
 		{`atmos.run(["--no-color=false","stack","plan","--stack=prod"])`, []string{"--no-color=false", "stack", "plan", "--stack=prod"}},
+		{`atmos.run(["-C/tmp/project","stack","plan","--stack=prod"])`, []string{"-C/tmp/project", "stack", "plan", "--stack=prod"}},
+		{`atmos.run(["-C","/tmp/project","stack","plan","--stack=prod"])`, []string{"-C", "/tmp/project", "stack", "plan", "--stack=prod"}},
+		{`atmos.run(["-C=/tmp/project","stack","plan","--stack=prod"])`, []string{"-C=/tmp/project", "stack", "plan", "--stack=prod"}},
 		{`atmos.stack("--no-color","plan",flags={"stack":"prod"})`, []string{"stack", "--no-color", "plan", "--stack=prod"}},
 		{`atmos.describe("component","app",flags={"stack":"prod"})`, []string{"describe", "component", "app", "--stack=prod"}},
 	} {
@@ -65,6 +68,7 @@ func TestComputedStackExecutionBoundary(t *testing.T) {
 		{"p.plan()", false, "run callback"},
 		{`atmos.run(["--no-color","stack","plan"])`, false, "run callback"},
 		{`atmos.run(["--no-color","maybe","stack","plan"])`, false, "could not resolve"},
+		{`atmos.run(["-X/tmp/project","stack","plan"])`, false, "could not resolve"},
 		{`atmos.describe("affected")`, false, "revision-backed"},
 		{"def run(args, flags):\n    p.deploy()\ncli.command(run=run)", true, ""},
 		{"def run(args, flags):\n    p.plan(flags={\"-s\":\"other\"})\ncli.command(run=run)", false, "omit the stack flag"},

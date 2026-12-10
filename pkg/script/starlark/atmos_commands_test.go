@@ -110,6 +110,7 @@ func TestAtmosCommandValidationAndFailure(t *testing.T) {
 
 func testAtmosCatalog() *flags.CommandCatalog {
 	root := &cobra.Command{Use: "atmos"}
+	root.PersistentFlags().StringP("chdir", "C", "", "")
 	root.PersistentFlags().Bool("no-color", false, "")
 	for _, name := range strings.Fields("about ai ansible atlantis auth aws azure cast ci completion composition config container describe devcontainer docs emulator env gcp git helmfile help init kubernetes list lsp mcp packer pro profile sbom scaffold secret stack store support theme validate vendor version workflow terraform helm toolchain") {
 		cmd := &cobra.Command{Use: name}

@@ -138,6 +138,10 @@ func (entry *commandEntry) resolve(args []string) *commandEntry {
 			break
 		}
 		if strings.HasPrefix(arg, flagPrefix) {
+			// A required shorthand value can share its token, as in -C/tmp/project.
+			if len(arg) > 2 && entry.takesValue[arg[:2]] {
+				continue
+			}
 			name, _, hasValue := strings.Cut(arg, flagAssignmentSeparator)
 			takesValue, known := entry.takesValue[name]
 			if !known {
