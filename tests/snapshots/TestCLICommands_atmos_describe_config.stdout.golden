@@ -299,7 +299,9 @@
       "ci": {
         "enabled": true
       },
-      "minor_threshold": 10
+      "minor_threshold": 10,
+      "enabled": true,
+      "frequency": "daily"
     },
     "constraint": {},
     "defaults": {

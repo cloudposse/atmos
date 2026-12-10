@@ -941,6 +941,7 @@ func bindEnv(v *viper.Viper, key ...string) {
 // edition get pre-change values re-applied by applyEditionDefaults.
 func setDefaultConfiguration(v *viper.Viper) {
 	v.SetDefault("version.check.enabled", true)
+	v.SetDefault("version.check.frequency", "daily")
 	v.SetDefault("version.check.ci.enabled", true)
 	v.SetDefault("version.check.minor_threshold", 10)
 	v.SetDefault("init.repository", schema.DefaultInitRepository)
