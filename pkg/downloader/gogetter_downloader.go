@@ -125,9 +125,10 @@ func brokeredAuthRetry(ctx context.Context, config *schema.AtmosConfiguration, s
 	}
 	// A named Git identity supplies its own environment. HTTP fetches still need ambient
 	// brokers because the per-fetch identity environment only reaches Git subprocesses.
-	if !FetchUsesIdentity(ctx) || !isGitSource(src) {
-		broker.EnsureCredentials(ctx, config)
+	if FetchUsesIdentity(ctx) && isGitSource(src) {
+		return false
 	}
+	broker.EnsureCredentials(ctx, config)
 	return broker.HasBrokeredCredentials()
 }
 

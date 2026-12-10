@@ -2668,8 +2668,8 @@ type StackImport struct {
 	// Examples: "0s" (always re-fetch), "5m", "1h", "7d", or keywords like "daily".
 	TTL string `yaml:"ttl,omitempty" json:"ttl,omitempty" mapstructure:"ttl"`
 	// Identity names the Atmos Auth identity used to fetch this remote import. It overrides
-	// `imports.identity` and is overridden by the global `--identity` flag. Ignored for
-	// local imports.
+	// `imports.identity`. Ignored for local imports. Command-level `--identity` does not
+	// override the identity of a remote import.
 	Identity string `yaml:"identity,omitempty" json:"identity,omitempty" mapstructure:"identity"`
 }
 
@@ -2740,7 +2740,8 @@ type AtmosVendorSource struct {
 	Retry         *RetryConfig       `yaml:"retry,omitempty" json:"retry,omitempty" mapstructure:"retry"`
 	Constraints   *VendorConstraints `yaml:"constraints,omitempty" json:"constraints,omitempty" mapstructure:"constraints"`
 	// Identity names the Atmos Auth identity used to fetch this source. It overrides
-	// `vendor.identity` and is overridden by the global `--identity` flag.
+	// `vendor.identity`. The `--identity` flag overrides both for `atmos vendor pull` only,
+	// not for component commands.
 	Identity string `yaml:"identity,omitempty" json:"identity,omitempty" mapstructure:"identity"`
 	// BasePath is the directory of the vendor manifest that declared this source. Atmos sets it
 	// while reading manifests so that a relative local `source` stays anchored to the file that

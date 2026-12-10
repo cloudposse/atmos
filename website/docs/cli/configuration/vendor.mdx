@@ -176,7 +176,7 @@ vendor:
 
     The identity is chosen in this order: the `--identity` flag of [`atmos vendor pull`](/cli/commands/vendor/pull), then `identity` on the source in [`vendor.yaml`](/vendor/config/sources#attributes) or `component.yaml`, then `vendor.identity`. With none of these, fetching works as before.
 
-    The default applies to every remote go-getter source, including HTTPS and S3 sources, but only Git sources use the identity's environment. `atmos vendor update` and `atmos vendor diff` do not use it when listing versions.
+    The default applies to Git and HTTP(S) sources, but only Git sources use the identity's environment. S3 and OCI sources retain their existing authentication and do not resolve `vendor.identity`. `atmos vendor update` and `atmos vendor diff` do not use it when listing versions.
 
     **Default:** none
   </dd>
