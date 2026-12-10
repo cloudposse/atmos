@@ -93,36 +93,56 @@ func (r PatternRenderer) renderPatterns(field string, patterns []string) ([]stri
 		if !delims.Contains(pattern) {
 			continue
 		}
-		if r.UnresolvedReads != nil {
-			if keys := r.UnresolvedReads(pattern); len(keys) > 0 {
-				return nil, r.unresolvedEnvError(field, pattern, keys)
-			}
-		}
-		value := pattern
-		if r.Render != nil {
-			var err error
-			if value, err = r.Render(pattern); err != nil {
-				var unresolved *UnresolvedReadsError
-				if errors.As(err, &unresolved) {
-					return nil, r.unresolvedEnvError(field, pattern, unresolved.Keys)
-				}
-				return nil, r.patternError(field, pattern, err).
-					WithHintf("Fix the template in `%s`, or check that every value it references is set for this step.", field).
-					Err()
-			}
-		}
-		if keys := UnresolvedEnvKeys(value); len(keys) > 0 {
-			return nil, r.unresolvedEnvError(field, pattern, keys)
-		}
-		if delims.Contains(value) {
-			return nil, r.patternError(field, pattern, nil).
-				WithExplanationf("The pattern still contains the template opening `%s` after rendering, so it would be matched as literal text.", delims.Left).
-				WithHintf("Check that the template in `%s` uses the configured step delimiters `%s` and `%s`.", field, delims.Left, delims.Right).
-				Err()
+		value, err := r.renderPattern(field, pattern, delims)
+		if err != nil {
+			return nil, err
 		}
 		rendered[i] = value
 	}
 	return rendered, nil
+}
+
+// renderPattern renders one templated pattern. It fails when the template reads unresolved env
+// values, does not render, or still contains template text afterwards.
+func (r PatternRenderer) renderPattern(field, pattern string, delims delimiters.Delimiters) (string, error) {
+	if r.UnresolvedReads != nil {
+		if keys := r.UnresolvedReads(pattern); len(keys) > 0 {
+			return "", r.unresolvedEnvError(field, pattern, keys)
+		}
+	}
+	value, err := r.renderValue(field, pattern)
+	if err != nil {
+		return "", err
+	}
+	if keys := UnresolvedEnvKeys(value); len(keys) > 0 {
+		return "", r.unresolvedEnvError(field, pattern, keys)
+	}
+	if delims.Contains(value) {
+		return "", r.patternError(field, pattern, nil).
+			WithExplanationf("The pattern still contains the template opening `%s` after rendering, so it would be matched as literal text.", delims.Left).
+			WithHintf("Check that the template in `%s` uses the configured step delimiters `%s` and `%s`.", field, delims.Left, delims.Right).
+			Err()
+	}
+	return value, nil
+}
+
+// renderValue runs the host renderer, mapping a pass that read unresolved env values to the
+// unresolved-env error and any other failure to a template error.
+func (r PatternRenderer) renderValue(field, pattern string) (string, error) {
+	if r.Render == nil {
+		return pattern, nil
+	}
+	value, err := r.Render(pattern)
+	if err == nil {
+		return value, nil
+	}
+	var unresolved *UnresolvedReadsError
+	if errors.As(err, &unresolved) {
+		return "", r.unresolvedEnvError(field, pattern, unresolved.Keys)
+	}
+	return "", r.patternError(field, pattern, err).
+		WithHintf("Fix the template in `%s`, or check that every value it references is set for this step.", field).
+		Err()
 }
 
 func (r PatternRenderer) patternError(field, pattern string, cause error) *errUtils.ErrorBuilder {
