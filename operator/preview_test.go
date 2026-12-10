@@ -10,6 +10,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 func TestDisabledBranchPlanFinishesWithoutReceipt(t *testing.T) {
@@ -18,10 +20,10 @@ func TestDisabledBranchPlanFinishesWithoutReceipt(t *testing.T) {
 	c := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			creates++
-			require.Equal(t, Component, obj.GetObjectKind().GroupVersionKind().Kind)
+			require.Equal(t, api.Component, obj.GetObjectKind().GroupVersionKind().Kind)
 			preview := obj.(*unstructured.Unstructured)
 			preview.SetGeneration(1)
-			preview.Object["status"] = map[string]any{"finishedRun": "runner", "finishedGeneration": int64(1), "runReason": reasonSkipped}
+			preview.Object["status"] = map[string]any{"finishedRun": "runner", "finishedGeneration": int64(1), "runReason": api.ReasonSkipped}
 			return c.Create(ctx, obj, opts...)
 		},
 	}).Build()

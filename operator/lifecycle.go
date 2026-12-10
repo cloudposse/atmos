@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	cluster "github.com/cloudposse/atmos/pkg/kube/manifest"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -75,7 +76,7 @@ func (c Cluster) Uninstall(ctx context.Context) error {
 
 func (c Cluster) List(ctx context.Context, out io.Writer, args []string) error {
 	defer perf.Track(nil, "operator.Cluster.List")()
-	list := objects(Component)
+	list := api.Objects(api.Component)
 	if len(args) == 1 {
 		o, err := c.resolveComponent(ctx, args[0])
 		if err != nil {
@@ -89,7 +90,7 @@ func (c Cluster) List(ctx context.Context, out io.Writer, args []string) error {
 	fmt.Fprintln(w, "NAME\tSTATUS\tREVISION\tPLAN")
 	for i := range list.Items {
 		o := &list.Items[i]
-		s, err := field[status](o, "status")
+		s, err := api.Field[api.Status](o, "status")
 		if err != nil {
 			return err
 		}
@@ -108,7 +109,7 @@ func (c Cluster) Change(ctx context.Context, name string, spec map[string]any) e
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": o.GetResourceVersion()}, specField: spec})
+	raw, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": o.GetResourceVersion()}, api.SpecField: spec})
 	if err != nil {
 		return err
 	}
@@ -138,18 +139,18 @@ func (c Cluster) Delete(ctx context.Context, name string) error {
 func (c Cluster) resolveComponent(ctx context.Context, name string) (*unstructured.Unstructured, error) {
 	stack, component, qualified := strings.Cut(name, "/")
 	if !qualified {
-		o := object(Component)
+		o := api.Object(api.Component)
 		err := c.Client.Get(ctx, c.key(name), o)
 		return o, err
 	}
-	list := objects(Component)
+	list := api.Objects(api.Component)
 	if err := c.Client.List(ctx, list, client.InNamespace(c.Namespace)); err != nil {
 		return nil, err
 	}
 	var match *unstructured.Unstructured
 	for i := range list.Items {
 		o := &list.Items[i]
-		spec, err := field[componentSpec](o, specField)
+		spec, err := api.Field[api.ComponentSpec](o, api.SpecField)
 		if err != nil {
 			return nil, err
 		}
@@ -174,20 +175,20 @@ func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 		return err
 	}
 	if plan == "" {
-		st, err := field[status](o, "status")
+		st, err := api.Field[api.Status](o, "status")
 		if err != nil {
 			return err
 		}
-		if st.RunReason != "PendingApproval" || st.FinishedGeneration != o.GetGeneration() || st.FinishedSync != o.GetAnnotations()[syncRevision] {
+		if st.RunReason != "PendingApproval" || st.FinishedGeneration != o.GetGeneration() || st.FinishedSync != o.GetAnnotations()[api.SyncRevision] {
 			return fmt.Errorf("%w: %s", errUtils.ErrOperatorPendingPlan, name)
 		}
 		plan = st.Plan
 	}
-	if !planID.MatchString(plan) {
+	if !api.ValidPlanID(plan) {
 		return errUtils.ErrOperatorPlanID
 	}
 	base := o.DeepCopy()
-	if err := unstructured.SetNestedField(o.Object, plan, specField, "approvePlan"); err != nil {
+	if err := unstructured.SetNestedField(o.Object, plan, api.SpecField, "approvePlan"); err != nil {
 		return err
 	}
 	return c.Client.Patch(ctx, o, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -195,12 +196,12 @@ func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 
 func (c Cluster) SuspendStack(ctx context.Context, name string, suspend bool) error {
 	defer perf.Track(nil, "operator.Cluster.SuspendStack")()
-	o := object(Stack)
+	o := api.Object(api.Stack)
 	if err := c.Client.Get(ctx, c.key(name), o); err != nil {
 		return err
 	}
 	base := o.DeepCopy()
-	if err := unstructured.SetNestedField(o.Object, suspend, specField, "suspend"); err != nil {
+	if err := unstructured.SetNestedField(o.Object, suspend, api.SpecField, "suspend"); err != nil {
 		return err
 	}
 	return c.Client.Patch(ctx, o, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -208,7 +209,7 @@ func (c Cluster) SuspendStack(ctx context.Context, name string, suspend bool) er
 
 func (c Cluster) reportInstalled(ctx context.Context, out io.Writer) (bool, error) {
 	var deployment apps.Deployment
-	err := c.Client.Get(ctx, c.key(OperatorName), &deployment)
+	err := c.Client.Get(ctx, c.key(api.OperatorName), &deployment)
 	if err == nil {
 		version := deployment.Labels["app.kubernetes.io/version"]
 		if version == "" {
@@ -247,7 +248,7 @@ func (c Cluster) diffInstallation(ctx context.Context, out io.Writer, objs []*un
 func (c Cluster) waitInstalled(ctx context.Context, out io.Writer) error {
 	var deployment apps.Deployment
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
-		if err := c.Client.Get(ctx, c.key(OperatorName), &deployment); err != nil {
+		if err := c.Client.Get(ctx, c.key(api.OperatorName), &deployment); err != nil {
 			return false, err
 		}
 		s := deployment.Status

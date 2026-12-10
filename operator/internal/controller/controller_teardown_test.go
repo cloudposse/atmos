@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -12,13 +12,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 const teardownRepository = "https://example.com/infra.git"
 
-func newTeardownRun(t *testing.T, spec *componentSpec) *componentReconciliation {
+func newTeardownRun(t *testing.T, spec *api.ComponentSpec) *componentReconciliation {
 	t.Helper()
-	o := object(Component)
+	o := api.Object(api.Component)
 	o.SetNamespace("tenant")
 	o.SetName("component")
 	o.SetUID("component-uid")
@@ -38,10 +40,10 @@ func newTeardownRun(t *testing.T, spec *componentSpec) *componentReconciliation 
 
 func refreshTeardownRun(t *testing.T, r *componentReconciliation) {
 	t.Helper()
-	o := object(Component)
+	o := api.Object(api.Component)
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(r.object), o))
 	r.object = o
-	s, err := field[status](o, "status")
+	s, err := api.Field[status](o, "status")
 	require.NoError(t, err)
 	r.status = s
 }
@@ -56,7 +58,7 @@ func teardownPod(t *testing.T, r *componentReconciliation) *core.Pod {
 
 func TestLostRunnerUsesDurableTeardownCheckout(t *testing.T) {
 	ctx := t.Context()
-	spec := componentSpec{Kind: "terraform", Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40), ApprovePlan: "reviewed", Destroy: true}
+	spec := api.ComponentSpec{Kind: "terraform", Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40), ApprovePlan: "reviewed", Destroy: true}
 	r := newTeardownRun(t, &spec)
 	require.NoError(t, r.schedule(ctx, teardownRepository))
 	p := teardownPod(t, r)
@@ -102,7 +104,7 @@ func TestLostRunnerUsesDurableTeardownCheckout(t *testing.T) {
 
 func TestUnstartedPodCancelledOnDeletion(t *testing.T) {
 	ctx := t.Context()
-	r := newTeardownRun(t, &componentSpec{Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true})
+	r := newTeardownRun(t, &api.ComponentSpec{Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true})
 	require.NoError(t, r.schedule(ctx, teardownRepository))
 	refreshTeardownRun(t, r)
 	require.NoError(t, r.observePod(ctx, teardownPod(t, r)))
@@ -115,11 +117,11 @@ func TestUnstartedPodCancelledOnDeletion(t *testing.T) {
 	require.Nil(t, r.status.PendingDeploy)
 	require.Nil(t, r.status.AppliedSpec)
 	require.NoError(t, r.component(ctx))
-	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), api.Object(api.Component))))
 }
 
 func TestIneligibleRunsDoNotReserveTeardown(t *testing.T) {
-	for _, spec := range []componentSpec{{Destroy: true}, {Destroy: true, PlanOnly: true, ApprovePlan: "auto"}} {
+	for _, spec := range []api.ComponentSpec{{Destroy: true}, {Destroy: true, PlanOnly: true, ApprovePlan: "auto"}} {
 		r := newTeardownRun(t, &spec)
 		require.NoError(t, r.schedule(t.Context(), teardownRepository))
 		require.Empty(t, teardownPod(t, r).Spec.SchedulingGates)
@@ -130,17 +132,17 @@ func TestIneligibleRunsDoNotReserveTeardown(t *testing.T) {
 
 func TestReplacementMismatchRetainsLostRun(t *testing.T) {
 	ctx := t.Context()
-	spec := componentSpec{Revision: strings.Repeat("b", 40), ApprovePlan: "reviewed", Destroy: true}
+	spec := api.ComponentSpec{Revision: strings.Repeat("b", 40), ApprovePlan: "reviewed", Destroy: true}
 	r := newTeardownRun(t, &spec)
 	require.NoError(t, r.schedule(ctx, teardownRepository))
 	refreshTeardownRun(t, r)
 	p := teardownPod(t, r)
-	old := &deployAttempt{Repository: teardownRepository, Spec: componentSpec{Revision: strings.Repeat("a", 40)}, PodUID: "vanished"}
+	old := &api.DeployAttempt{Repository: teardownRepository, Spec: api.ComponentSpec{Revision: strings.Repeat("a", 40)}, PodUID: "vanished"}
 	r.status.PendingDeploy = old
 	require.NoError(t, r.observePod(ctx, p))
 	refreshTeardownRun(t, r)
 	require.Nil(t, r.status.AppliedSpec)
-	require.Equal(t, []deployAttempt{*old}, r.status.RetainedTeardowns)
+	require.Equal(t, []api.DeployAttempt{*old}, r.status.RetainedTeardowns)
 	require.Equal(t, p.UID, r.status.PendingDeploy.PodUID)
 	require.NoError(t, r.observePod(ctx, teardownPod(t, r)))
 	p = teardownPod(t, r)
@@ -150,11 +152,11 @@ func TestReplacementMismatchRetainsLostRun(t *testing.T) {
 	refreshTeardownRun(t, r)
 	require.Nil(t, r.status.PendingDeploy)
 	require.Nil(t, r.status.AppliedSpec)
-	require.Equal(t, []deployAttempt{*old}, r.status.RetainedTeardowns)
+	require.Equal(t, []api.DeployAttempt{*old}, r.status.RetainedTeardowns)
 }
 
 func TestFirstMismatchClearsTeardownReservation(t *testing.T) {
-	spec := componentSpec{Revision: strings.Repeat("a", 40), ApprovePlan: "reviewed"}
+	spec := api.ComponentSpec{Revision: strings.Repeat("a", 40), ApprovePlan: "reviewed"}
 	r := newTeardownRun(t, &spec)
 	require.NoError(t, r.schedule(t.Context(), teardownRepository))
 	p := teardownPod(t, r)
@@ -169,7 +171,7 @@ func TestFirstMismatchClearsTeardownReservation(t *testing.T) {
 }
 
 func TestDeleteRetiresKnownAndMissingPodCheckouts(t *testing.T) {
-	first := componentSpec{Kind: "terraform", Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true}
+	first := api.ComponentSpec{Kind: "terraform", Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true}
 	for _, test := range []struct {
 		name                string
 		component, revision string
@@ -196,7 +198,7 @@ func TestDeleteRetiresKnownAndMissingPodCheckouts(t *testing.T) {
 			require.NoError(t, r.Delete(ctx, pod))
 			require.NoError(t, r.Delete(ctx, r.object))
 
-			for i, want := range []*componentSpec{&first, &second} {
+			for i, want := range []*api.ComponentSpec{&first, &second} {
 				refreshTeardownRun(t, r)
 				require.Contains(t, r.object.GetFinalizers(), finalizer)
 				require.NoError(t, r.component(ctx))
@@ -221,15 +223,15 @@ func TestDeleteRetiresKnownAndMissingPodCheckouts(t *testing.T) {
 
 			refreshTeardownRun(t, r)
 			require.NoError(t, r.component(ctx))
-			require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+			require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), api.Object(api.Component))))
 		})
 	}
 }
 
 func TestUncertainTeardownRequiresSuccessfulMatchingDestroy(t *testing.T) {
-	first := componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Stack: "prod", Component: "app"}
+	first := api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Stack: "prod", Component: "app"}
 	s := status{AppliedSpec: &first, AppliedRepository: teardownRepository}
-	lost := deployAttempt{PodUID: "first-lost", Spec: first, Repository: "https://example.com/other.git"}
+	lost := api.DeployAttempt{PodUID: "first-lost", Spec: first, Repository: "https://example.com/other.git"}
 	s.PendingDeploy = &lost
 	s.retainPendingDeploy()
 	again := lost
@@ -247,11 +249,11 @@ func TestUncertainTeardownRequiresSuccessfulMatchingDestroy(t *testing.T) {
 }
 
 func TestLaterSuccessPreservesBothAmbiguousMigrationCheckouts(t *testing.T) {
-	first := componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40)}
+	first := api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40)}
 	s := status{AppliedSpec: &first, AppliedRepository: teardownRepository}
-	lost := deployAttempt{Repository: teardownRepository, Spec: componentSpec{Kind: "terraform", Revision: strings.Repeat("b", 40)}, PodUID: "lost"}
+	lost := api.DeployAttempt{Repository: teardownRepository, Spec: api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("b", 40)}, PodUID: "lost"}
 	s.PendingDeploy = &lost
-	current := deployAttempt{Repository: teardownRepository, Spec: componentSpec{Kind: "terraform", Revision: strings.Repeat("c", 40)}, PodUID: "finished"}
+	current := api.DeployAttempt{Repository: teardownRepository, Spec: api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("c", 40)}, PodUID: "finished"}
 	s.recordDeployment(&current, false, &runResult{Reason: reasonApplied}, reasonApplied)
 	require.Equal(t, current.Spec, *s.AppliedSpec)
 	require.Len(t, s.RetainedTeardowns, 2)
@@ -260,7 +262,7 @@ func TestLaterSuccessPreservesBothAmbiguousMigrationCheckouts(t *testing.T) {
 }
 
 func TestLegacyDestroyStatusFinalizesWithoutRepeating(t *testing.T) {
-	spec := componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Destroy: true}
+	spec := api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Destroy: true}
 	r := newTeardownRun(t, &spec)
 	ctx := t.Context()
 	r.status.AppliedSpec = &spec
@@ -273,7 +275,7 @@ func TestLegacyDestroyStatusFinalizesWithoutRepeating(t *testing.T) {
 	require.NoError(t, r.Delete(ctx, r.object))
 	refreshTeardownRun(t, r)
 	require.NoError(t, r.component(ctx))
-	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), api.Object(api.Component))))
 	var pods core.PodList
 	require.NoError(t, r.List(ctx, &pods))
 	require.Empty(t, pods.Items)

@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"bytes"
@@ -18,39 +18,20 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 const (
 	terminationLog         = "/dev/termination-log"
-	receiptLabelLength     = 32
 	maxSummaryBytes        = 3000
 	privateFileMode        = 0o600
 	privateDirMode         = 0o700
 	terraformArgsSeparator = "--"
 )
 
-type planChange struct {
-	Address string   `json:"address"`
-	Actions []string `json:"actions"`
-}
-
-type planSummary struct {
-	Resources []planChange `json:"resources"`
-	Total     int          `json:"total"`
-}
-
-func receiptName(plan string) string {
-	digest := strings.TrimPrefix(plan, "plan-")
-	return "atmos-review-" + digest[:receiptLabelLength] + "." + digest[receiptLabelLength:]
-}
-
-func validReceipt(cm *core.ConfigMap, plan string) bool {
-	return cm.Immutable != nil && *cm.Immutable && cm.Data["plan"] == plan
-}
-
-func fingerprint(raw []byte, url, tree string, s *componentSpec) (string, *planSummary, error) {
+func fingerprint(raw []byte, url, tree string, s *api.ComponentSpec) (string, *api.PlanSummary, error) {
 	// UseNumber preserves arbitrary-precision Terraform values while Marshal sorts map keys.
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -74,7 +55,7 @@ func fingerprint(raw []byte, url, tree string, s *componentSpec) (string, *planS
 	if err := json.Unmarshal(raw, &view); err != nil {
 		return "", nil, err
 	}
-	summary := &planSummary{Resources: []planChange{}}
+	summary := &api.PlanSummary{Resources: []api.PlanChange{}}
 	used := 0
 	for _, r := range view.Resources {
 		actions := r.Change.Actions
@@ -82,7 +63,7 @@ func fingerprint(raw []byte, url, tree string, s *componentSpec) (string, *planS
 			continue
 		}
 		summary.Total++
-		change := planChange{r.Address, actions}
+		change := api.PlanChange{Address: r.Address, Actions: actions}
 		encoded, err := json.Marshal(change)
 		if err != nil {
 			return "", nil, err
@@ -117,7 +98,7 @@ type runner struct {
 	terminationPath           string
 	client                    client.Client
 	namespace                 string
-	spec                      componentSpec
+	spec                      api.ComponentSpec
 	repository, workdir, tree string
 }
 
@@ -241,7 +222,7 @@ func (r *runner) awaitDependencies(ctx context.Context) error {
 	return r.waitDependencies(ctx, deps)
 }
 
-func (r *runner) readPlan(ctx context.Context, path string) (string, *planSummary, error) {
+func (r *runner) readPlan(ctx context.Context, path string) (string, *api.PlanSummary, error) {
 	var show bytes.Buffer
 	if err := r.terraform(ctx, &show, "show", terraformArgsSeparator, "-json", path); err != nil {
 		return "", nil, err
@@ -284,7 +265,7 @@ func (r *runner) planAndDeploy(ctx context.Context, path string) error {
 	return r.deploy(ctx, path, plan, changes)
 }
 
-func (r *runner) deploy(ctx context.Context, path, plan string, changes *planSummary) error {
+func (r *runner) deploy(ctx context.Context, path, plan string, changes *api.PlanSummary) error {
 	if err := r.record(runResult{DeployStarted: true}); err != nil {
 		return err
 	}
@@ -327,11 +308,11 @@ func (r *runner) approved(ctx context.Context, plan string) (bool, error) {
 
 func (r *runner) hasReviewReceipt(ctx context.Context, plan string) (bool, error) {
 	var cm core.ConfigMap
-	err := r.client.Get(ctx, client.ObjectKey{Namespace: r.namespace, Name: receiptName(plan)}, &cm)
+	err := r.client.Get(ctx, client.ObjectKey{Namespace: r.namespace, Name: api.ReceiptName(plan)}, &cm)
 	if err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return validReceipt(&cm, plan), nil
+	return api.ValidReceipt(&cm, plan), nil
 }
 
 func (r *runner) writeOutputs(ctx context.Context, name string) error {

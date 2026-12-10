@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -13,11 +13,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 func reservedDeploy(t *testing.T) (*componentReconciliation, *core.Pod) {
 	t.Helper()
-	r := newTeardownRun(t, &componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true})
+	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), ApprovePlan: "auto", Destroy: true})
 	require.NoError(t, r.schedule(t.Context(), teardownRepository))
 	refreshTeardownRun(t, r)
 	require.NoError(t, r.observePod(t.Context(), teardownPod(t, r)))
@@ -62,7 +64,7 @@ func TestGatedCancellationSurvivesFailedStatusAndLostDeleteResponse(t *testing.T
 	require.Equal(t, p.UID, r.status.CancelledDeployUID)
 	require.Nil(t, r.status.PendingDeploy)
 	require.NoError(t, r.component(ctx))
-	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), api.Object(api.Component))))
 	var pods core.PodList
 	require.NoError(t, r.List(ctx, &pods))
 	require.Empty(t, pods.Items)
@@ -74,7 +76,7 @@ func TestWithdrawalAfterReconcileReadCancelsReservedPod(t *testing.T) {
 	// r still holds the snapshot from the first read in Reconcile. Commit
 	// the new generation after that read and before it attempts the release.
 	live := r.object.DeepCopy()
-	live.Object[specField] = map[string]any{"approvePlan": ""}
+	live.Object[api.SpecField] = map[string]any{"approvePlan": ""}
 	live.SetGeneration(live.GetGeneration() + 1)
 	require.NoError(t, r.Update(ctx, live))
 	require.NoError(t, r.observePod(ctx, p))
@@ -86,8 +88,8 @@ func TestWithdrawalAfterReconcileReadCancelsReservedPod(t *testing.T) {
 
 func TestPlanOnlyPodRetainedForCurrentSyncOnly(t *testing.T) {
 	ctx := t.Context()
-	r := newTeardownRun(t, &componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), PlanOnly: true})
-	r.object.SetAnnotations(map[string]string{syncRevision: "a"})
+	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), PlanOnly: true})
+	r.object.SetAnnotations(map[string]string{api.SyncRevision: "a"})
 	require.NoError(t, r.Update(ctx, r.object))
 	require.NoError(t, r.schedule(ctx, teardownRepository))
 	refreshTeardownRun(t, r)
@@ -96,14 +98,14 @@ func TestPlanOnlyPodRetainedForCurrentSyncOnly(t *testing.T) {
 	r.status.FinishedRun, r.status.FinishedGeneration, r.status.FinishedSync = p.Name, r.object.GetGeneration(), "a"
 	require.NoError(t, r.observePod(ctx, p))
 	require.Equal(t, p.UID, teardownPod(t, r).UID)
-	r.object.SetAnnotations(map[string]string{syncRevision: "b"})
+	r.object.SetAnnotations(map[string]string{api.SyncRevision: "b"})
 	require.NoError(t, r.Update(ctx, r.object))
 	require.NoError(t, r.observePod(ctx, p))
 	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(p), &core.Pod{})))
 	require.NoError(t, r.schedule(ctx, teardownRepository))
 	next := teardownPod(t, r)
 	require.NotEqual(t, p.Name, next.Name)
-	require.Equal(t, "b", next.Annotations[syncRevision])
+	require.Equal(t, "b", next.Annotations[api.SyncRevision])
 }
 
 func observeDestroyResult(t *testing.T, r *componentReconciliation, p *core.Pod, failed bool) {
@@ -124,18 +126,18 @@ func observeDestroyResult(t *testing.T, r *componentReconciliation, p *core.Pod,
 
 func TestFailedSecondDestroyRetriesWithoutComponentChange(t *testing.T) {
 	ctx := t.Context()
-	first := componentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Stack: "prod", Component: "first", Destroy: true}
+	first := api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), Stack: "prod", Component: "first", Destroy: true}
 	second := first
 	second.Component = "second"
 	r := newTeardownRun(t, &second)
 	r.status.AppliedSpec = &first
 	r.status.AppliedRepository = teardownRepository
-	r.status.retainTeardown(&deployAttempt{Repository: teardownRepository, Spec: second})
+	r.status.retainTeardown(&api.DeployAttempt{Repository: teardownRepository, Spec: second})
 	require.NoError(t, r.status.report(ctx, r.Client, r.object, reasonApplied, first.Revision))
 	require.NoError(t, r.Delete(ctx, r.object))
 	refreshTeardownRun(t, r)
 	generation := r.object.GetGeneration()
-	r.kind = Component
+	r.kind = api.Component
 	reconcileDeletion := func() {
 		t.Helper()
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(r.object)})
@@ -167,12 +169,12 @@ func TestFailedSecondDestroyRetriesWithoutComponentChange(t *testing.T) {
 	require.True(t, destroy)
 	require.Equal(t, second, got.Spec)
 	require.Equal(t, generation, r.object.GetGeneration())
-	require.Empty(t, r.object.GetAnnotations()[syncRevision])
+	require.Empty(t, r.object.GetAnnotations()[api.SyncRevision])
 	observeDestroyResult(t, r, retry, false)
 	require.Empty(t, r.status.RetainedTeardowns)
 	reconcileDeletion() // remove completed retry Pod
 	reconcileDeletion() // release finalizer
-	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), object(Component))))
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(r.object), api.Object(api.Component))))
 }
 
 func TestSkippedPodRecordsNoDeployment(t *testing.T) {
@@ -185,7 +187,7 @@ func TestSkippedPodRecordsNoDeployment(t *testing.T) {
 	p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: `{"reason":"Skipped"}`}}}}
 	require.NoError(t, r.observePod(ctx, p))
 	refreshTeardownRun(t, r)
-	require.Equal(t, reasonSkipped, r.status.RunReason)
+	require.Equal(t, api.ReasonSkipped, r.status.RunReason)
 	require.Equal(t, metav1.ConditionFalse, r.status.Conditions[0].Status)
 	require.Nil(t, r.status.PendingDeploy)
 	require.Nil(t, r.status.AppliedSpec)

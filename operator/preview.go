@@ -21,10 +21,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
-var planID = regexp.MustCompile("^plan-[a-f0-9]{64}$")
+const summaryFileMode = 0o600
 
 type PreviewOptions struct {
 	SummaryFile    string
@@ -39,11 +40,11 @@ func (c Cluster) Preview(ctx context.Context, out io.Writer, args []string, acco
 
 func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []string, opts PreviewOptions) (err error) {
 	defer perf.Track(nil, "operator.Cluster.PreviewComponent")()
-	preview := object(Component)
+	preview := api.Object(api.Component)
 	preview.SetNamespace(c.Namespace)
 	preview.SetGenerateName("branch-plan-")
 	preview.SetLabels(map[string]string{"atmos.tools/preview": "true"})
-	preview.Object[specField] = map[string]any{
+	preview.Object[api.SpecField] = map[string]any{
 		"repositoryRef": map[string]any{"name": args[0]},
 		"revision":      args[1], "stack": args[2], "component": args[3],
 		"kind": opts.Kind, "serviceAccountName": opts.ServiceAccount, "planOnly": true,
@@ -66,11 +67,11 @@ func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []str
 	if err := c.writeSummary(ctx, &s, args, opts.SummaryFile); err != nil {
 		return err
 	}
-	if s.RunReason == reasonSkipped {
+	if s.RunReason == api.ReasonSkipped {
 		_, err = fmt.Fprintf(out, "Skipped disabled component %s in stack %s.\n", args[3], args[2])
 		return err
 	}
-	if s.RunReason != "PendingApproval" || !planID.MatchString(s.Plan) {
+	if s.RunReason != "PendingApproval" || !api.ValidPlanID(s.Plan) {
 		return fmt.Errorf("%w: %s ended with %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), s.RunReason)
 	}
 	if err := c.storeReceipt(ctx, s.Plan); err != nil {
@@ -80,17 +81,17 @@ func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []str
 	return err
 }
 
-func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstructured) (status, error) {
-	var s status
+func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstructured) (api.Status, error) {
+	var s api.Status
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 31*time.Minute, true, func(ctx context.Context) (bool, error) {
 		if err := c.Client.Get(ctx, client.ObjectKeyFromObject(preview), preview); err != nil {
 			return false, err
 		}
-		v, err := field[status](preview, "status")
+		v, err := api.Field[api.Status](preview, "status")
 		s = v
 		if cond := meta.FindStatusCondition(s.Conditions, "Ready"); cond != nil && cond.ObservedGeneration == preview.GetGeneration() {
 			switch cond.Reason {
-			case "RepositoryMissing", "SourceStale", "ReconcileFailed", "StackSuspended", reasonPolicyDenied, reasonPolicyEvaluationFailed:
+			case "RepositoryMissing", "SourceStale", "ReconcileFailed", "StackSuspended", api.ReasonPolicyDenied, api.ReasonPolicyEvaluationFailed:
 				return false, fmt.Errorf("%w: %s: %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), cond.Message)
 			}
 		}
@@ -99,7 +100,7 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 	return s, err
 }
 
-func (c Cluster) writeSummary(ctx context.Context, s *status, args []string, file string) error {
+func (c Cluster) writeSummary(ctx context.Context, s *api.Status, args []string, file string) error {
 	if file == "" {
 		return nil
 	}
@@ -116,13 +117,13 @@ func (c Cluster) writeSummary(ctx context.Context, s *status, args []string, fil
 		return err
 	}
 	defer root.Close()
-	f, err := root.OpenFile(filepath.Base(file), os.O_APPEND|os.O_CREATE|os.O_WRONLY, privateFileMode)
+	f, err := root.OpenFile(filepath.Base(file), os.O_APPEND|os.O_CREATE|os.O_WRONLY, summaryFileMode)
 	if err != nil {
 		return err
 	}
 	clean := regexp.MustCompile("\x1b\\[[0-9;]*[mK]").ReplaceAllString(string(logs), "")
 	plan := s.Plan
-	if s.RunReason == reasonSkipped {
+	if s.RunReason == api.ReasonSkipped {
 		plan = "Skipped (component disabled)"
 	}
 	_, err = fmt.Fprintf(f, "### Atmos branch plan\n\n    Revision: %s\n    Stack: %s\n    Component: %s\n    Plan: %s\n\n    %s\n", args[1], args[2], args[3], plan, strings.ReplaceAll(clean, "\n", "\n    "))
@@ -136,7 +137,7 @@ func (c Cluster) writeSummary(ctx context.Context, s *status, args []string, fil
 func (c Cluster) storeReceipt(ctx context.Context, plan string) error {
 	cm := &core.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: receiptName(plan), Namespace: c.Namespace,
+			Name: api.ReceiptName(plan), Namespace: c.Namespace,
 			Labels: map[string]string{"atmos.tools/review": "true"},
 		},
 		Immutable: ptr.To(true), Data: map[string]string{"plan": plan},
@@ -145,7 +146,7 @@ func (c Cluster) storeReceipt(ctx context.Context, plan string) error {
 		if err = c.Client.Get(ctx, client.ObjectKeyFromObject(cm), cm); err != nil {
 			return err
 		}
-		if !validReceipt(cm, plan) {
+		if !api.ValidReceipt(cm, plan) {
 			return fmt.Errorf("%w: %s", errUtils.ErrOperatorReviewConflict, cm.Name)
 		}
 	} else if err != nil {

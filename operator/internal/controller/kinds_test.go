@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
 	// Register the same native handlers imported by the Atmos executable.
 	_ "github.com/cloudposse/atmos/cmd/aws/cloudformation"
@@ -89,7 +90,7 @@ func newNativeTestRunner(t *testing.T, kind string) (*runner, *nativeTestCommand
 	commands := &nativeTestCommands{kind: kind, manifest: "desired", diff: "diff", provision: "{}"}
 	r := &runner{
 		terminationPath: filepath.Join(t.TempDir(), "result"), client: fake.NewClientBuilder().Build(),
-		namespace: "tenant", spec: componentSpec{Kind: kind, Component: "app", Stack: "dev"}, repository: "repo", tree: "tree", command: commands.run,
+		namespace: "tenant", spec: api.ComponentSpec{Kind: kind, Component: "app", Stack: "dev"}, repository: "repo", tree: "tree", command: commands.run,
 		previewCommand: func(ctx context.Context, out, _ io.Writer, args ...string) error {
 			return commands.run(ctx, out, nil, "atmos", args...)
 		},
@@ -114,7 +115,7 @@ func TestNativeReviewedDelivery(t *testing.T) {
 			require.NoError(t, r.runNative(t.Context(), false))
 			preview := nativeTestResult(t, r)
 			require.Equal(t, "PendingApproval", preview.Reason)
-			require.Regexp(t, planID, preview.Plan)
+			require.Regexp(t, "^plan-[a-f0-9]{64}$", preview.Plan)
 			require.Empty(t, cmd.mutations)
 
 			r.spec.PlanOnly = false
@@ -122,7 +123,7 @@ func TestNativeReviewedDelivery(t *testing.T) {
 			r.spec.PlanfileStore = "terraform-only"
 			require.NoError(t, r.runNative(t.Context(), false))
 			require.Equal(t, "PlanMismatch", nativeTestResult(t, r).Reason)
-			receipt := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: r.namespace, Name: receiptName(preview.Plan)}, Immutable: ptr.To(true), Data: map[string]string{"plan": preview.Plan}}
+			receipt := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: r.namespace, Name: api.ReceiptName(preview.Plan)}, Immutable: ptr.To(true), Data: map[string]string{"plan": preview.Plan}}
 			require.NoError(t, r.client.Create(t.Context(), receipt))
 
 			// A redacted Secret may have the same textual diff but a new value.
@@ -201,10 +202,10 @@ func TestNativeDisabledHelm(t *testing.T) {
 	cmd.disabled = map[string]bool{"plan": true, "deploy": true, "destroy": true}
 
 	require.NoError(t, r.runNative(t.Context(), false))
-	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.Equal(t, runResult{Reason: api.ReasonSkipped}, nativeTestResult(t, r))
 	r.spec.PlanOnly = true
 	require.NoError(t, r.runNative(t.Context(), false))
-	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.Equal(t, runResult{Reason: api.ReasonSkipped}, nativeTestResult(t, r))
 	r.spec.PlanOnly = false
 	require.ErrorIs(t, r.runNative(t.Context(), true), errUtils.ErrNodeSkipped)
 	require.Empty(t, cmd.mutations)
@@ -215,7 +216,7 @@ func TestNativeDisabledHelm(t *testing.T) {
 	require.NoError(t, r.runNative(t.Context(), false))
 	r.spec.ApprovePlan = nativeTestResult(t, r).Plan
 	require.NoError(t, r.runNative(t.Context(), false))
-	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.Equal(t, runResult{Reason: api.ReasonSkipped}, nativeTestResult(t, r))
 	require.Empty(t, cmd.mutations)
 }
 
@@ -234,7 +235,7 @@ func TestDisabledHelmSkipsBeforeGraphResolution(t *testing.T) {
 	r.spec.ApprovePlan = "auto"
 	cmd.describeDisabled = true
 	require.NoError(t, r.reconcileKind(t.Context(), false))
-	require.Equal(t, runResult{Reason: reasonSkipped}, nativeTestResult(t, r))
+	require.Equal(t, runResult{Reason: api.ReasonSkipped}, nativeTestResult(t, r))
 	require.ErrorIs(t, r.reconcileKind(t.Context(), true), errUtils.ErrNodeSkipped)
 	require.Zero(t, cmd.listCalls)
 	require.Empty(t, cmd.mutations)
@@ -268,10 +269,10 @@ func TestNativeExplicitPlanAndFailedDeploy(t *testing.T) {
 }
 
 func TestNativeRejectsInvalidInputs(t *testing.T) {
-	for _, spec := range []componentSpec{
+	for _, spec := range []api.ComponentSpec{
 		{Kind: "other", Stack: "dev", Component: "app"},
 		{Kind: "helm", Stack: "dev", Component: "--all"},
-		{Kind: "kubernetes", Stack: "dev", Component: "app", Outputs: &reference{Name: "secret"}},
+		{Kind: "kubernetes", Stack: "dev", Component: "app", Outputs: &api.Reference{Name: "secret"}},
 	} {
 		require.Error(t, validateNative(&spec))
 	}

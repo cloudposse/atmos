@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Pod, error) {
@@ -23,8 +24,8 @@ func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Po
 	if err != nil {
 		return nil, err
 	}
-	runID := fmt.Sprintf("%s/%d/%s/%s/%t/%s", o.GetUID(), o.GetGeneration(), o.GetAnnotations()[syncRevision], spec.Revision, deleting, s.FinishedRun)
-	owner := metav1.NewControllerRef(o, group.WithKind(Component))
+	runID := fmt.Sprintf("%s/%d/%s/%s/%t/%s", o.GetUID(), o.GetGeneration(), o.GetAnnotations()[api.SyncRevision], spec.Revision, deleting, s.FinishedRun)
+	owner := metav1.NewControllerRef(o, api.GroupVersion.WithKind(api.Component))
 	owner.BlockOwnerDeletion = ptr.To(false)
 	pod := &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -34,7 +35,7 @@ func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Po
 			Labels:          map[string]string{ownerLabel: string(o.GetUID())},
 			Annotations: map[string]string{
 				"atmos.tools/generation": strconv.FormatInt(o.GetGeneration(), decimalBase),
-				syncRevision:             o.GetAnnotations()[syncRevision],
+				api.SyncRevision:         o.GetAnnotations()[api.SyncRevision],
 			},
 		},
 		Spec: core.PodSpec{
@@ -47,7 +48,7 @@ func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Po
 					{Name: "COMPONENT", Value: string(encoded)},
 					{Name: "REPOSITORY", Value: url},
 					{Name: "DESTROY", Value: strconv.FormatBool(deleting)},
-					{Name: "SYNC_REVISION", Value: o.GetAnnotations()[syncRevision]},
+					{Name: "SYNC_REVISION", Value: o.GetAnnotations()[api.SyncRevision]},
 				},
 			}},
 		},
@@ -68,7 +69,7 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 		return s.report(ctx, r.Client, o, "Running", sourceSHA(spec, o))
 	}
 	if s.FinishedRun == p.Name {
-		if spec.PlanOnly && !deleting && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[syncRevision] {
+		if spec.PlanOnly && !deleting && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[api.SyncRevision] {
 			return nil
 		}
 		return client.IgnoreNotFound(r.Delete(ctx, p))
@@ -81,7 +82,7 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 }
 
 func (s *status) finishedReason(o *unstructured.Unstructured, reason string) string {
-	if s.FinishedGeneration != o.GetGeneration() || s.FinishedSync != o.GetAnnotations()[syncRevision] {
+	if s.FinishedGeneration != o.GetGeneration() || s.FinishedSync != o.GetAnnotations()[api.SyncRevision] {
 		return "Reconciling"
 	}
 	if reason == reasonDestroyed {
@@ -119,18 +120,18 @@ func (r *componentReconciliation) prepareDeploy(ctx context.Context, p *core.Pod
 // Refresh the Component through the controller's direct API reader at the
 // release boundary. Status changes on other resources are not atomic with this patch.
 func (r *componentReconciliation) releaseGatedPod(ctx context.Context, p *core.Pod) error {
-	live := object(Component)
+	live := api.Object(api.Component)
 	if err := r.Get(ctx, client.ObjectKeyFromObject(r.object), live); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if !metav1.IsControlledBy(p, live) {
 		return nil
 	}
-	s, err := field[status](live, "status")
+	s, err := api.Field[status](live, "status")
 	if err != nil {
 		return err
 	}
-	spec, err := field[componentSpec](live, specField)
+	spec, err := api.Field[api.ComponentSpec](live, api.SpecField)
 	if err != nil {
 		return err
 	}
@@ -151,7 +152,7 @@ func (r *componentReconciliation) cancelBeforeDeploy(p *core.Pod) bool {
 	return (r.status.CancelledDeployUID != "" && r.status.CancelledDeployUID == p.UID) || p.Annotations[cancelledPodAnnotation] == cancelledPodValue ||
 		o.GetDeletionTimestamp() != nil || p.DeletionTimestamp != nil ||
 		p.Annotations["atmos.tools/generation"] != strconv.FormatInt(o.GetGeneration(), decimalBase) ||
-		p.Annotations[syncRevision] != o.GetAnnotations()[syncRevision]
+		p.Annotations[api.SyncRevision] != o.GetAnnotations()[api.SyncRevision]
 }
 
 func (r *componentReconciliation) cancelGatedPod(ctx context.Context, p *core.Pod) error {
@@ -187,7 +188,7 @@ func podResult(p *core.Pod) (runResult, string) {
 		}
 		if json.Unmarshal([]byte(term.Message), &result) == nil && term.ExitCode == 0 {
 			switch result.Reason {
-			case reasonApplied, reasonDestroyed, reasonSkipped, "PlanMismatch", "PendingApproval":
+			case reasonApplied, reasonDestroyed, api.ReasonSkipped, "PlanMismatch", "PendingApproval":
 				return result, result.Reason
 			}
 		}
@@ -214,14 +215,14 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	s.FinishedRevision = executed.Revision
 	s.FinishedPlanfileStore = executed.PlanfileStore
 	s.FinishedRepositorySecret = executed.RepositorySecret
-	s.FinishedSync = p.Annotations[syncRevision]
+	s.FinishedSync = p.Annotations[api.SyncRevision]
 	s.recordDeployment(checkout, destroy, result, reason)
 	s.recordPlan(&executed, result, reason)
 	return nil
 }
 
-func podCheckout(p *core.Pod) (*deployAttempt, bool, error) {
-	checkout := &deployAttempt{PodUID: p.UID}
+func podCheckout(p *core.Pod) (*api.DeployAttempt, bool, error) {
+	checkout := &api.DeployAttempt{PodUID: p.UID}
 	destroy := false
 	var env []core.EnvVar
 	for i := range p.Spec.Containers {

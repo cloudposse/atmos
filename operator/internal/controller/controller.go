@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -67,9 +68,9 @@ func Serve(ctx context.Context, config *rest.Config, namespace, image string) er
 	if err != nil {
 		return err
 	}
-	for _, kind := range []string{Component, Repository, Stack} {
-		b := ctrl.NewControllerManagedBy(manager).Named(strings.ToLower(kind)).For(object(kind))
-		if kind == Component {
+	for _, kind := range []string{api.Component, api.Repository, api.Stack} {
+		b := ctrl.NewControllerManagedBy(manager).Named(strings.ToLower(kind)).For(api.Object(kind))
+		if kind == api.Component {
 			b = b.Owns(&core.Pod{})
 		}
 		if err := b.Complete(&reconciler{direct, kind, image}); err != nil {
@@ -81,22 +82,22 @@ func Serve(ctx context.Context, config *rest.Config, namespace, image string) er
 
 func (r *reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl.Result, error) {
 	defer perf.Track(nil, "operator.reconciler.Reconcile")()
-	o := object(r.kind)
+	o := api.Object(r.kind)
 	if err := r.Get(ctx, req.NamespacedName, o); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	s, err := field[status](o, "status")
+	s, err := api.Field[status](o, "status")
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	delay := pollInterval
 	switch r.kind {
-	case Repository:
+	case api.Repository:
 		delay, err = r.repository(ctx, o, &s)
-	case Stack:
+	case api.Stack:
 		err = r.stack(ctx, o, &s)
-	case Component:
-		spec, e := field[componentSpec](o, specField)
+	case api.Component:
+		spec, e := api.Field[api.ComponentSpec](o, api.SpecField)
 		if e != nil {
 			return ctrl.Result{}, e
 		}
@@ -117,16 +118,16 @@ type sourceRef struct {
 }
 
 type repoSpec struct {
-	PlanfileStore      string     `json:"planfileStore,omitempty"`
-	SecretRef          *reference `json:"secretRef,omitempty"`
-	URL                string     `json:"url"`
-	Interval           string     `json:"interval,omitempty"`
-	StalenessThreshold string     `json:"stalenessThreshold,omitempty"`
-	Ref                sourceRef  `json:"ref,omitempty"`
+	PlanfileStore      string         `json:"planfileStore,omitempty"`
+	SecretRef          *api.Reference `json:"secretRef,omitempty"`
+	URL                string         `json:"url"`
+	Interval           string         `json:"interval,omitempty"`
+	StalenessThreshold string         `json:"stalenessThreshold,omitempty"`
+	Ref                sourceRef      `json:"ref,omitempty"`
 }
 
 func (r *reconciler) repository(ctx context.Context, o *unstructured.Unstructured, s *status) (time.Duration, error) {
-	spec, err := field[repoSpec](o, specField)
+	spec, err := api.Field[repoSpec](o, api.SpecField)
 	if err != nil {
 		return 0, err
 	}
@@ -170,18 +171,18 @@ func (r *reconciler) repository(ctx context.Context, o *unstructured.Unstructure
 }
 
 func (r *reconciler) stack(ctx context.Context, o *unstructured.Unstructured, s *status) error {
-	stack, err := field[componentSpec](o, specField)
+	stack, err := api.Field[api.ComponentSpec](o, api.SpecField)
 	if err != nil {
 		return err
 	}
-	list := objects(Component)
+	list := api.Objects(api.Component)
 	if err := r.List(ctx, list, client.InNamespace(o.GetNamespace())); err != nil {
 		return err
 	}
 	s.Components, s.Ready = 0, 0
 	for i := range list.Items {
 		child := &list.Items[i]
-		spec, err := field[componentSpec](child, specField)
+		spec, err := api.Field[api.ComponentSpec](child, api.SpecField)
 		if err != nil {
 			return err
 		}
@@ -189,11 +190,11 @@ func (r *reconciler) stack(ctx context.Context, o *unstructured.Unstructured, s 
 			continue
 		}
 		s.Components++
-		cs, err := field[status](child, "status")
+		cs, err := api.Field[status](child, "status")
 		if err != nil {
 			return err
 		}
-		if componentReady(child, &cs, o.GetAnnotations()[syncRevision]) {
+		if componentReady(child, &cs, o.GetAnnotations()[api.SyncRevision]) {
 			s.Ready++
 		}
 	}
@@ -201,13 +202,13 @@ func (r *reconciler) stack(ctx context.Context, o *unstructured.Unstructured, s 
 	return s.report(ctx, r.Client, o, s.stackReason(stack.Suspend), "")
 }
 
-func (r *reconciler) stackSuspended(ctx context.Context, namespace string, spec *componentSpec) (bool, error) {
-	stacks := objects(Stack)
+func (r *reconciler) stackSuspended(ctx context.Context, namespace string, spec *api.ComponentSpec) (bool, error) {
+	stacks := api.Objects(api.Stack)
 	if err := r.List(ctx, stacks, client.InNamespace(namespace)); err != nil {
 		return false, err
 	}
 	for i := range stacks.Items {
-		st, err := field[componentSpec](&stacks.Items[i], specField)
+		st, err := api.Field[api.ComponentSpec](&stacks.Items[i], api.SpecField)
 		if err != nil {
 			return false, err
 		}
@@ -221,7 +222,7 @@ func (r *reconciler) stackSuspended(ctx context.Context, namespace string, spec 
 type componentReconciliation struct {
 	*reconciler
 	object    *unstructured.Unstructured
-	spec      componentSpec
+	spec      api.ComponentSpec
 	status    status
 	failedPod *core.Pod
 }
@@ -277,7 +278,7 @@ func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
 	if paused {
 		return s.report(ctx, r.Client, o, "StackSuspended", desired)
 	}
-	repo := object(Repository)
+	repo := api.Object(api.Repository)
 	err = r.Get(ctx, client.ObjectKey{Namespace: o.GetNamespace(), Name: spec.RepositoryRef.Name}, repo)
 	if apierrors.IsNotFound(err) {
 		return s.report(ctx, r.Client, o, "RepositoryMissing", desired)
@@ -285,7 +286,7 @@ func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rs, err := field[repoSpec](repo, specField)
+	rs, err := api.Field[repoSpec](repo, api.SpecField)
 	if err != nil {
 		return err
 	}
@@ -343,7 +344,7 @@ func (r *reconciler) setFinalizer(ctx context.Context, o *unstructured.Unstructu
 // sameTarget compares fields that can select different infrastructure during
 // teardown. In particular the repository revision can change the state backend,
 // and the runner service account can change the cloud account.
-func (a *deployAttempt) sameTarget(spec *componentSpec, repo string) bool {
+func sameTarget(a *api.DeployAttempt, spec *api.ComponentSpec, repo string) bool {
 	return spec != nil && a.Repository == repo && a.Spec.Revision == spec.Revision &&
 		a.Spec.Kind == spec.Kind && a.Spec.Stack == spec.Stack && a.Spec.Component == spec.Component &&
 		a.Spec.ServiceAccountName == spec.ServiceAccountName && a.Spec.RepositorySecret == spec.RepositorySecret
@@ -361,25 +362,25 @@ func (s *status) retainPendingDeploy() {
 
 // Preserve the known-good checkout as well: another successful run could
 // replace appliedSpec before the ambiguous migration is torn down.
-func (s *status) rememberUncertain(attempt *deployAttempt) {
+func (s *status) rememberUncertain(attempt *api.DeployAttempt) {
 	if s.AppliedSpec != nil {
-		s.retainTeardown(&deployAttempt{Repository: s.AppliedRepository, Spec: *s.AppliedSpec})
+		s.retainTeardown(&api.DeployAttempt{Repository: s.AppliedRepository, Spec: *s.AppliedSpec})
 	}
 	s.retainTeardown(attempt)
 }
 
-func (s *status) retainTeardown(attempt *deployAttempt) {
+func (s *status) retainTeardown(attempt *api.DeployAttempt) {
 	for i := range s.RetainedTeardowns {
-		if attempt.sameTarget(&s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
+		if sameTarget(attempt, &s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
 			return
 		}
 	}
 	s.RetainedTeardowns = append(s.RetainedTeardowns, *attempt)
 }
 
-func (s *status) forgetTeardown(checkout *deployAttempt) {
+func (s *status) forgetTeardown(checkout *api.DeployAttempt) {
 	for i := range s.RetainedTeardowns {
-		if checkout.sameTarget(&s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
+		if sameTarget(checkout, &s.RetainedTeardowns[i].Spec, s.RetainedTeardowns[i].Repository) {
 			s.RetainedTeardowns = slices.Delete(s.RetainedTeardowns, i, i+1)
 			return
 		}
@@ -392,7 +393,7 @@ func (s *status) legacyTeardownComplete() bool {
 		s.FinishedRepository == s.AppliedRepository
 }
 
-func (s *status) nextTeardown() (*componentSpec, string) {
+func (s *status) nextTeardown() (*api.ComponentSpec, string) {
 	if s.AppliedSpec != nil {
 		return s.AppliedSpec, s.AppliedRepository
 	}
@@ -402,7 +403,7 @@ func (s *status) nextTeardown() (*componentSpec, string) {
 	return nil, ""
 }
 
-func (s *status) recordDeployment(checkout *deployAttempt, destroy bool, result *runResult, reason string) {
+func (s *status) recordDeployment(checkout *api.DeployAttempt, destroy bool, result *runResult, reason string) {
 	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == checkout.PodUID {
 		// A matching terminal result supersedes the Pod reservation. A
 		// failure without a result cannot rule out a partial deploy.
@@ -415,7 +416,7 @@ func (s *status) recordDeployment(checkout *deployAttempt, destroy bool, result 
 	switch {
 	case destroy && reason == reasonDestroyed:
 		s.forgetTeardown(checkout)
-		if checkout.sameTarget(s.AppliedSpec, s.AppliedRepository) {
+		if sameTarget(checkout, s.AppliedSpec, s.AppliedRepository) {
 			s.AppliedSpec = nil
 			s.AppliedRepository = ""
 		}
@@ -431,7 +432,7 @@ func componentReady(child *unstructured.Unstructured, cs *status, sync string) b
 	ready := meta.FindStatusCondition(cs.Conditions, "Ready")
 	return ready != nil && ready.Reason == reasonApplied && ready.Status == metav1.ConditionTrue &&
 		ready.ObservedGeneration == child.GetGeneration() && child.GetDeletionTimestamp() == nil &&
-		cs.ObservedSync == child.GetAnnotations()[syncRevision] && cs.ObservedSync == sync
+		cs.ObservedSync == child.GetAnnotations()[api.SyncRevision] && cs.ObservedSync == sync
 }
 
 func (s *status) stackReason(suspended bool) string {
@@ -446,7 +447,7 @@ func (s *status) stackReason(suspended bool) string {
 
 func repositoryRevision(desired string, repo *unstructured.Unstructured, rs *repoSpec) (string, error) {
 	if desired == "" {
-		source, e := field[status](repo, "status")
+		source, e := api.Field[status](repo, "status")
 		if e != nil {
 			return "", e
 		}
@@ -481,7 +482,7 @@ func (s *status) destroyRetryDue() bool {
 
 func (r *componentReconciliation) sameRun(deleting bool) bool {
 	o, s := r.object, &r.status
-	return s.FinishedRun != "" && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[syncRevision] && s.FinishedDestroy == deleting
+	return s.FinishedRun != "" && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[api.SyncRevision] && s.FinishedDestroy == deleting
 }
 
 func (r *componentReconciliation) sameSource(url string) bool {
@@ -490,7 +491,7 @@ func (r *componentReconciliation) sameSource(url string) bool {
 		s.FinishedPlanfileStore == spec.PlanfileStore && s.FinishedRepositorySecret == spec.RepositorySecret
 }
 
-func (s *status) recordPlan(executed *componentSpec, result *runResult, reason string) {
+func (s *status) recordPlan(executed *api.ComponentSpec, result *runResult, reason string) {
 	s.RunReason = reason
 	if result.Plan != "" {
 		s.LastPlannedRevision = executed.Revision

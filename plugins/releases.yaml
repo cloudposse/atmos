@@ -27,6 +27,7 @@ packages:
       - .github/workflows/plugin-packages.yaml
       - .github/workflows/operator.yaml
       - operator/*.go
+      - operator/internal/**
       - operator/cmd/**
       - operator/config/**
       - operator/Dockerfile

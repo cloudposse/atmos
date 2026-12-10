@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 type dependencyRef struct {
@@ -23,7 +24,7 @@ type dependencyRef struct {
 }
 
 // The Atmos graph builder resolves imports, legacy declarations and cross-stack references.
-func directDependencies(raw []byte, s *componentSpec) ([]dependencyRef, error) {
+func directDependencies(raw []byte, s *api.ComponentSpec) ([]dependencyRef, error) {
 	var entries []struct {
 		dependencyRef
 		DependsOn []dependencyRef `json:"depends_on"`
@@ -46,7 +47,7 @@ func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) err
 	}
 	waiting := ""
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
-		list := objects(Component)
+		list := api.Objects(api.Component)
 		if err := r.client.List(ctx, list, client.InNamespace(r.namespace)); err != nil {
 			return false, err
 		}
@@ -65,7 +66,7 @@ func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) err
 	return nil
 }
 
-func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync string, dep dependencyRef) (bool, error) {
+func dependencyReady(items []unstructured.Unstructured, s *api.ComponentSpec, sync string, dep dependencyRef) (bool, error) {
 	producer, err := dependencyProducer(items, s, dep)
 	if err != nil {
 		return false, err
@@ -73,7 +74,7 @@ func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync s
 	if producer == nil {
 		return dep.Optional, nil
 	}
-	st, err := field[status](producer, "status")
+	st, err := api.Field[status](producer, "status")
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +87,7 @@ func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync s
 		return false, nil
 	}
 	switch cond.Reason {
-	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed", reasonPolicyDenied, reasonPolicyEvaluationFailed:
+	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed", api.ReasonPolicyDenied, api.ReasonPolicyEvaluationFailed:
 		return false, fmt.Errorf("%w: %s/%s: %s", errUtils.ErrOperatorFailedDependency, dep.Stack, dep.Component, cond.Reason)
 	case reasonApplied:
 		return cond.Status == metav1.ConditionTrue, nil
@@ -95,11 +96,11 @@ func dependencyReady(items []unstructured.Unstructured, s *componentSpec, sync s
 	}
 }
 
-func dependencyProducer(items []unstructured.Unstructured, s *componentSpec, dep dependencyRef) (*unstructured.Unstructured, error) {
+func dependencyProducer(items []unstructured.Unstructured, s *api.ComponentSpec, dep dependencyRef) (*unstructured.Unstructured, error) {
 	var producer *unstructured.Unstructured
 	for i := range items {
 		o := &items[i]
-		peer, err := field[componentSpec](o, specField)
+		peer, err := api.Field[api.ComponentSpec](o, api.SpecField)
 		if err != nil {
 			return nil, err
 		}
@@ -115,9 +116,9 @@ func dependencyProducer(items []unstructured.Unstructured, s *componentSpec, dep
 }
 
 func producerCurrent(producer *unstructured.Unstructured, st *status, revision, sync string) bool {
-	return producer.GetDeletionTimestamp() == nil && st.ObservedGeneration == producer.GetGeneration() && st.ObservedRevision == revision && st.ObservedSync == sync && producer.GetAnnotations()[syncRevision] == sync
+	return producer.GetDeletionTimestamp() == nil && st.ObservedGeneration == producer.GetGeneration() && st.ObservedRevision == revision && st.ObservedSync == sync && producer.GetAnnotations()[api.SyncRevision] == sync
 }
 
-func (d dependencyRef) matches(peer *componentSpec) bool {
+func (d dependencyRef) matches(peer *api.ComponentSpec) bool {
 	return d.Component == peer.Component && d.Stack == peer.Stack && d.Kind == peer.Kind
 }

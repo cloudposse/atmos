@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"context"
@@ -18,10 +18,12 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 func TestReviewedPlanIdentity(t *testing.T) {
-	spec := componentSpec{Stack: "prod", Component: "network"}
+	spec := api.ComponentSpec{Stack: "prod", Component: "network"}
 	id := func(input, tree string) string {
 		t.Helper()
 		plan, _, err := fingerprint([]byte(input), "https://example.org/infra.git", tree, &spec)
@@ -30,26 +32,26 @@ func TestReviewedPlanIdentity(t *testing.T) {
 	}
 	const original = `{"timestamp":"before","state":9007199254740992}`
 	plan := id(original, "tree")
-	require.Regexp(t, planID, plan)
+	require.Regexp(t, "^plan-[a-f0-9]{64}$", plan)
 	require.Equal(t, plan, id(`{"state":9007199254740992,"timestamp":"after"}`, "tree"))
 	require.NotEqual(t, plan, id(`{"state":9007199254740993}`, "tree"))
 	require.NotEqual(t, plan, id(original, "new tree"))
 
 	receipt := core.ConfigMap{Immutable: ptr.To(true), Data: map[string]string{"plan": plan}}
-	require.True(t, validReceipt(&receipt, plan))
-	require.False(t, validReceipt(&receipt, id(original, "different")))
+	require.True(t, api.ValidReceipt(&receipt, plan))
+	require.False(t, api.ValidReceipt(&receipt, id(original, "different")))
 	receipt.Immutable = ptr.To(false)
-	require.False(t, validReceipt(&receipt, plan))
+	require.False(t, api.ValidReceipt(&receipt, plan))
 }
 
 func TestDependencyRequiresCurrentProducer(t *testing.T) {
-	s := componentSpec{Kind: "kubernetes", RepositoryRef: reference{Name: "source"}, Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40)}
+	s := api.ComponentSpec{Kind: "kubernetes", RepositoryRef: api.Reference{Name: "source"}, Stack: "prod", Component: "app", Revision: strings.Repeat("a", 40)}
 	deps, err := directDependencies([]byte(`[{"kind":"helm","component":"app","stack":"prod","depends_on":[]},{"kind":"kubernetes","component":"app","stack":"prod","depends_on":[{"kind":"terraform","component":"network","stack":"shared"}]}]`), &s)
 	require.NoError(t, err)
 	require.Len(t, deps, 1)
-	o := object(Component)
+	o := api.Object(api.Component)
 	o.SetGeneration(3)
-	o.SetAnnotations(map[string]string{syncRevision: "delivery"})
+	o.SetAnnotations(map[string]string{api.SyncRevision: "delivery"})
 	o.Object["spec"] = map[string]any{"kind": "terraform", "component": "network", "stack": "shared", "repositoryRef": map[string]any{"name": "source"}}
 	state := map[string]any{"observedGeneration": int64(3), "observedRevision": s.Revision, "observedSyncRevision": "delivery", "conditions": []any{
 		map[string]any{"type": "Reconciling", "status": "False"},
@@ -57,7 +59,7 @@ func TestDependencyRequiresCurrentProducer(t *testing.T) {
 	}}
 	o.Object["status"] = state
 	otherKind := o.DeepCopy()
-	otherKind.Object[specField].(map[string]any)["kind"] = "helm"
+	otherKind.Object[api.SpecField].(map[string]any)["kind"] = "helm"
 	items := []unstructured.Unstructured{*otherKind, *o}
 	ready, err := dependencyReady(items, &s, "delivery", deps[0])
 	require.NoError(t, err)
@@ -128,25 +130,25 @@ func TestRepositoryAuthIsScopedToHTTPS(t *testing.T) {
 
 func TestCompletedRunnerCannotMarkNewDeliveryReady(t *testing.T) {
 	ctx := t.Context()
-	o := object(Component)
+	o := api.Object(api.Component)
 	o.SetName("app")
 	o.SetNamespace("tenant")
 	o.SetGeneration(4)
-	o.SetAnnotations(map[string]string{syncRevision: "new-delivery"})
+	o.SetAnnotations(map[string]string{api.SyncRevision: "new-delivery"})
 	c := fake.NewClientBuilder().WithStatusSubresource(o).WithObjects(o).Build()
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(o), o))
-	spec := componentSpec{Revision: strings.Repeat("a", 40), Component: "app", Stack: "prod"}
+	spec := api.ComponentSpec{Revision: strings.Repeat("a", 40), Component: "app", Stack: "prod"}
 	raw, err := json.Marshal(spec)
 	require.NoError(t, err)
 	pod := &core.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "previous-run", Annotations: map[string]string{"atmos.tools/generation": "4", syncRevision: "previous-delivery"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "previous-run", Annotations: map[string]string{"atmos.tools/generation": "4", api.SyncRevision: "previous-delivery"}},
 		Spec:       core.PodSpec{Containers: []core.Container{{Name: "runner", Env: []core.EnvVar{{Name: "COMPONENT", Value: string(raw)}}}}},
 		Status:     core.PodStatus{Phase: core.PodSucceeded, ContainerStatuses: []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: `{"reason":"Applied"}`}}}}},
 	}
 	r := reconciler{Client: c}
 	require.NoError(t, (&componentReconciliation{reconciler: &r, object: o, spec: spec}).observePod(ctx, pod))
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(o), o))
-	st, err := field[status](o, "status")
+	st, err := api.Field[status](o, "status")
 	require.NoError(t, err)
 	require.Equal(t, "previous-delivery", st.FinishedSync)
 	require.Equal(t, "new-delivery", st.ObservedSync)
@@ -158,13 +160,13 @@ func TestCompletedRunnerCannotMarkNewDeliveryReady(t *testing.T) {
 
 func TestReviewedArtifactMustMatchReceipt(t *testing.T) {
 	dir := t.TempDir()
-	spec := componentSpec{Stack: "prod", Component: "app", ApprovePlan: "reviewed", PlanfileStore: "reviews"}
+	spec := api.ComponentSpec{Stack: "prod", Component: "app", ApprovePlan: "reviewed", PlanfileStore: "reviews"}
 	const fresh = `{"output_changes":{"message":{"after":"reviewed"}}}`
 	const url = "https://example.org/infra.git"
 	const tree = "tree"
 	plan, _, err := fingerprint([]byte(fresh), url, tree, &spec)
 	require.NoError(t, err)
-	receipt := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: receiptName(plan)}, Immutable: ptr.To(true), Data: map[string]string{"plan": plan}}
+	receipt := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: api.ReceiptName(plan)}, Immutable: ptr.To(true), Data: map[string]string{"plan": plan}}
 	r := runner{client: fake.NewClientBuilder().WithObjects(receipt).Build(), namespace: "tenant", workdir: dir, spec: spec, repository: url, tree: tree}
 	stored := fresh
 	r.command = func(_ context.Context, out io.Writer, env []string, name string, args ...string) error {
@@ -197,7 +199,7 @@ func TestReviewedArtifactMustMatchReceipt(t *testing.T) {
 }
 
 func TestExplicitApprovalDeploysExactLocalPlan(t *testing.T) {
-	spec := componentSpec{Stack: "prod", Component: "app", PlanfileStore: "reviews"}
+	spec := api.ComponentSpec{Stack: "prod", Component: "app", PlanfileStore: "reviews"}
 	const rawPlan = `{"resource_changes":[]}`
 	const repo = "https://example.org/infra.git"
 	const tree = "tree"

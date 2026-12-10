@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	nativehelm "github.com/cloudposse/atmos/pkg/component/helm/operation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependency"
@@ -40,7 +41,7 @@ var nativeLifecycles = map[string]nativeLifecycle{
 	cfg.EmulatorComponentType:       {fallbackDeploy: "up", fallbackDestroy: "down"},
 }
 
-func validateNative(spec *componentSpec) error {
+func validateNative(spec *api.ComponentSpec) error {
 	ops, ok := nativeLifecycles[spec.Kind]
 	switch {
 	case !ok:
@@ -60,7 +61,7 @@ func validateNative(spec *componentSpec) error {
 
 func (ops nativeLifecycle) supportsDestroy() bool { return ops.registered || ops.fallbackDestroy != "" }
 
-func (ops nativeLifecycle) supportsApproval(spec *componentSpec) bool {
+func (ops nativeLifecycle) supportsApproval(spec *api.ComponentSpec) bool {
 	return ops.render != "" || (!spec.PlanOnly && spec.ApprovePlan == "auto")
 }
 
@@ -74,7 +75,7 @@ func (r *runner) runNative(ctx context.Context, destroying bool) error {
 	err := r.runNativeLifecycle(ctx, destroying)
 	if !destroying && errors.Is(err, errUtils.ErrNodeSkipped) {
 		fmt.Fprintf(os.Stdout, "Skipped disabled %s component %s in stack %s.\n", r.spec.Kind, r.spec.Component, r.spec.Stack)
-		return r.record(runResult{Reason: reasonSkipped})
+		return r.record(runResult{Reason: api.ReasonSkipped})
 	}
 	return err
 }
@@ -317,7 +318,7 @@ func (r *runner) helmPreview(ctx context.Context, stdout, stderr io.Writer) (str
 	if err != nil {
 		return "", err
 	}
-	if !planID.MatchString("plan-" + string(digest)) {
+	if !api.ValidPlanID("plan-" + string(digest)) {
 		return "", fmt.Errorf("%w: invalid Helm render digest", errUtils.ErrOperatorPlanID)
 	}
 	return string(digest), nil

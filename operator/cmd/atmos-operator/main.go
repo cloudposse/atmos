@@ -19,7 +19,7 @@ import (
 	_ "github.com/cloudposse/atmos/cmd/helm"
 	_ "github.com/cloudposse/atmos/cmd/helmfile"
 	_ "github.com/cloudposse/atmos/cmd/kubernetes"
-	"github.com/cloudposse/atmos/operator"
+	"github.com/cloudposse/atmos/operator/internal/controller"
 )
 
 var errUsage = errors.New("usage: atmos-operator {serve|run}")
@@ -45,7 +45,7 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "serve" {
 		env := viper.New()
 		env.AutomaticEnv()
-		return operator.Serve(ctx, cfg, env.GetString("POD_NAMESPACE"), env.GetString("ATMOS_OPERATOR_IMAGE"))
+		return controller.Serve(ctx, cfg, env.GetString("POD_NAMESPACE"), env.GetString("ATMOS_OPERATOR_IMAGE"))
 	}
 	c, err := client.New(cfg, client.Options{})
 	if err != nil {
@@ -55,5 +55,5 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return operator.Run(ctx, c, strings.TrimSpace(string(ns)))
+	return controller.Run(ctx, c, strings.TrimSpace(string(ns)))
 }

@@ -8,14 +8,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
 func TestDeleteQualifiedComponentWaitsForResolvedObject(t *testing.T) {
-	obj := object(Component)
+	obj := api.Object(api.Component)
 	obj.SetName("platform-app")
 	obj.SetNamespace("tenant")
 	obj.SetUID("original")
-	obj.Object[specField] = map[string]any{"stack": "prod", "component": "app"}
+	obj.Object[api.SpecField] = map[string]any{"stack": "prod", "component": "app"}
 	var observed []client.ObjectKey
 	c := fake.NewClientBuilder().WithObjects(obj).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {

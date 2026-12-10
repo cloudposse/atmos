@@ -1,4 +1,4 @@
-package operator
+package controller
 
 import (
 	"cmp"
@@ -8,14 +8,13 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/cloudposse/atmos/operator/internal/api"
 	"github.com/cloudposse/atmos/pkg/policy"
 	"github.com/cloudposse/atmos/pkg/policy/admission"
 )
 
 const (
-	maxConditionMessageBytes     = 32768 // Kubernetes Condition.Message limit.
-	reasonPolicyDenied           = "PolicyDenied"
-	reasonPolicyEvaluationFailed = "PolicyEvaluationFailed"
+	maxConditionMessageBytes = 32768 // Kubernetes Condition.Message limit.
 )
 
 // runPolicyCondition checks the controller's policy bundle before creating a runner.
@@ -47,9 +46,9 @@ func (r *componentReconciliation) runPolicyCondition(ctx context.Context, deleti
 		if len(message) > maxConditionMessageBytes {
 			message = strings.ToValidUTF8(message[:maxConditionMessageBytes], "")
 		}
-		return &metav1.Condition{Status: metav1.ConditionFalse, Reason: reasonPolicyDenied, Message: message}
+		return &metav1.Condition{Status: metav1.ConditionFalse, Reason: api.ReasonPolicyDenied, Message: message}
 	}
-	return &metav1.Condition{Status: metav1.ConditionFalse, Reason: reasonPolicyEvaluationFailed, Message: "The controller could not evaluate its operator.run policies."}
+	return &metav1.Condition{Status: metav1.ConditionFalse, Reason: api.ReasonPolicyEvaluationFailed, Message: "The controller could not evaluate its operator.run policies."}
 }
 
 // The CRD accepts an empty value, auto, reviewed, or an explicit plan ID.

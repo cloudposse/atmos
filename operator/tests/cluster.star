@@ -74,6 +74,12 @@ def _operator_package(root, work, directory, arch):
     fs.write_file(source + "/plugin.yaml", json.encode(manifest))
     layout = directory + "/operator-layout"
     atmos.run(["plugin", "build", source, "--all-platforms"], output="capture")
+    # Verify linked modules in each executable before installing the OCI package.
+    for target in manifest["spec"]["platforms"].values():
+        info = run(["go", "version", "-m", source + "/" + target["executable"]]).stdout
+        check("\tdep\tk8s.io/client-go\t" in info, "Missing Kubernetes client build information")
+        for module in ["github.com/bearsh/hid", "github.com/xi2/xz"]:
+            check("\tdep\t" + module + "\t" not in info, "Operator plugin unexpectedly links " + module)
     atmos.run(["plugin", "pack", source, "--output", layout], output="capture")
     # A disposable offline source exercises OCI installation without claiming an official publisher signature.
     configuration = {"base_path": ".", "plugins": {"cache_dir": consumer + "/cache", "packages": {},

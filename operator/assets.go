@@ -1,3 +1,4 @@
+// Package operator provides the Kubernetes client used to manage Atmos components and their controller.
 package operator
 
 import (
@@ -7,10 +8,16 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/operator/internal/api"
 	cluster "github.com/cloudposse/atmos/pkg/kube/manifest"
 )
 
 const (
+	Component    = api.Component
+	Repository   = api.Repository
+	Stack        = api.Stack
+	OperatorName = api.OperatorName
+
 	Version = "0.1.0"
 	Image   = "ghcr.io/cloudposse/atmos-operator:" + Version
 )
@@ -65,7 +72,7 @@ func configureObject(o *unstructured.Unstructured, image, namespace string) erro
 }
 
 func configureDeployment(o *unstructured.Unstructured, image string) error {
-	containers, _, err := unstructured.NestedSlice(o.Object, specField, "template", specField, "containers")
+	containers, _, err := unstructured.NestedSlice(o.Object, api.SpecField, "template", api.SpecField, "containers")
 	if err != nil || len(containers) != 1 {
 		return errUtils.ErrOperatorEmbeddedDeployment
 	}
@@ -77,5 +84,5 @@ func configureDeployment(o *unstructured.Unstructured, image string) error {
 			env["value"] = image
 		}
 	}
-	return unstructured.SetNestedSlice(o.Object, containers, specField, "template", specField, "containers")
+	return unstructured.SetNestedSlice(o.Object, containers, api.SpecField, "template", api.SpecField, "containers")
 }
