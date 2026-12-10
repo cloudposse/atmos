@@ -68,3 +68,49 @@ func TestScopeLocalPlanWorkspaceUsesEffectiveDataDir(t *testing.T) {
 		})
 	}
 }
+
+func TestStandalonePlanUsesNativeBackendCache(t *testing.T) {
+	t.Setenv("TF_WORKSPACE", "")
+	t.Setenv("TF_DATA_DIR", "")
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {\n backend \"local\" {}\n}\n"), 0o600))
+	data := filepath.Join(root, ".terraform")
+	require.NoError(t, os.Mkdir(data, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "terraform.tfstate"), []byte(`{"backend":{"type":"local","config":{"path":null,"workspace_dir":null}}}`), 0o600))
+
+	for _, tc := range []struct {
+		name            string
+		policy          schema.TerraformInitReconfigure
+		generateBackend bool
+		wantReconfigure bool
+	}{
+		{name: "first named plan"},
+		{name: "explicit always", policy: schema.TerraformInitReconfigureAlways, wantReconfigure: true},
+		{name: "Atmos-generated backend", generateBackend: true, wantReconfigure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := &schema.AtmosConfiguration{}
+			config.Components.Terraform.InitRunReconfigure = true
+			config.Components.Terraform.Init.Reconfigure = tc.policy
+			config.Components.Terraform.AutoGenerateBackendFile = tc.generateBackend
+			config.Stacks.IncludedPaths = []string{"*.yaml"}
+			info := &schema.ConfigAndStacksInfo{
+				SubCommand: "plan", TerraformWorkspace: "default",
+				ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "default"},
+			}
+			require.NoError(t, scopeLocalPlanWorkspace(config, info, root))
+			in := newAutoInitInputs(config, info, root, "")
+			decision := decideAutoInit(config, info, in, false)
+			require.True(t, decision.RunInit)
+			require.Equal(t, tc.wantReconfigure, decision.Reconfigure)
+			recovery, err := classifyInitRecovery(config, info, "Backend configuration changed")
+			if tc.wantReconfigure {
+				require.NoError(t, err)
+				require.True(t, recovery.WithReconfigure)
+			} else {
+				require.Error(t, err)
+				require.False(t, recovery.Run)
+			}
+		})
+	}
+}

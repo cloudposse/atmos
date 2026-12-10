@@ -2,6 +2,7 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/terraform/autoinit"
 )
@@ -57,16 +59,36 @@ func ResolveLocalState(directory string, openTofu bool) (LocalState, error) {
 type LocalStateOptions struct {
 	DataDir        string
 	UseCachedPaths bool
+	// RejectBackendChange makes a plan fail before workspace setup if the root
+	// and the initialized cache disagree about local versus remote state.
+	RejectBackendChange bool
 }
 
 // ResolveLocalStateWithOptions resolves the initialized backend in the effective Terraform data directory.
 func ResolveLocalStateWithOptions(directory string, openTofu bool, options LocalStateOptions) (LocalState, error) {
 	defer perf.Track(nil, "backend.ResolveLocalStateWithOptions")()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return LocalState{}, err
+	if options.DataDir == "" {
+		options.DataDir = autoinit.DataDir(directory, nil)
 	}
 	settings := defaultLocalSettings()
+	declaredErr := readDeclaredLocalSettings(directory, openTofu, settings)
+	if err := applyInitializedBackend(settings, options, declaredErr); err != nil {
+		return LocalState{}, err
+	}
+	resolve := func(path string) string {
+		if filepath.IsAbs(path) {
+			return filepath.Clean(path)
+		}
+		return filepath.Join(directory, path)
+	}
+	return LocalState{DefaultPath: resolve(settings["path"]), Workspaces: resolve(settings["workspace_dir"])}, nil
+}
+
+func readDeclaredLocalSettings(directory string, openTofu bool, settings map[string]string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
 	parser := hclparse.NewParser()
 	for _, name := range engineConfigFiles(entries, openTofu) {
 		path := filepath.Join(directory, name)
@@ -78,25 +100,13 @@ func ResolveLocalStateWithOptions(directory string, openTofu bool, options Local
 			file, diags = parser.ParseHCLFile(path)
 		}
 		if diags.HasErrors() {
-			return LocalState{}, diags
+			return diags
 		}
 		if err := localSettings(file, settings); err != nil {
-			return LocalState{}, fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	if options.DataDir == "" {
-		options.DataDir = autoinit.DataDir(directory, nil)
-	}
-	if err := checkCachedLocalSettings(settings, options); err != nil {
-		return LocalState{}, err
-	}
-	resolve := func(path string) string {
-		if filepath.IsAbs(path) {
-			return filepath.Clean(path)
-		}
-		return filepath.Join(directory, path)
-	}
-	return LocalState{DefaultPath: resolve(settings["path"]), Workspaces: resolve(settings["workspace_dir"])}, nil
+	return nil
 }
 
 func localSettings(file *hcl.File, settings map[string]string) error {
@@ -121,30 +131,52 @@ func localSettings(file *hcl.File, settings map[string]string) error {
 	return nil
 }
 
-func checkCachedLocalSettings(settings map[string]string, options LocalStateOptions) error {
-	data, err := os.ReadFile(filepath.Join(options.DataDir, "terraform.tfstate"))
+type cachedBackend struct {
+	Type   string
+	Config map[string]json.RawMessage
+}
+
+func readCachedBackend(dataDir string) (cachedBackend, error) {
+	var cache struct{ Backend cachedBackend }
+	data, err := os.ReadFile(filepath.Join(dataDir, "terraform.tfstate"))
 	if os.IsNotExist(err) {
-		return nil
+		return cache.Backend, nil
 	}
+	if err != nil {
+		return cache.Backend, err
+	}
+	err = json.Unmarshal(data, &cache)
+	return cache.Backend, err
+}
+
+func applyInitializedBackend(settings map[string]string, options LocalStateOptions, declaredErr error) error {
+	if declaredErr != nil && (!options.RejectBackendChange || !errors.Is(declaredErr, ErrNonLocalBackend)) {
+		return declaredErr
+	}
+	cached, err := readCachedBackend(options.DataDir)
 	if err != nil {
 		return err
 	}
-	var cache struct {
-		Backend struct {
-			Type   string
-			Config map[string]json.RawMessage
+	if declaredErr != nil {
+		if cached.Type == config.BackendTypeLocal {
+			return fmt.Errorf("%w: backend configuration changed; %s contains an initialized local backend", errUtils.ErrInvalidStackConfig, options.DataDir)
 		}
+		return declaredErr
 	}
-	if err := json.Unmarshal(data, &cache); err != nil {
-		return err
+	return cached.applyLocalSettings(settings, options)
+}
+
+func (cached cachedBackend) applyLocalSettings(settings map[string]string, options LocalStateOptions) error {
+	if cached.Type != "" && cached.Type != config.BackendTypeLocal {
+		if options.RejectBackendChange {
+			return fmt.Errorf("%w: backend configuration changed; root uses local state but initialized backend is %s", errUtils.ErrInvalidStackConfig, cached.Type)
+		}
+		return fmt.Errorf("%w: initialized backend is %s", ErrNonLocalBackend, cached.Type)
 	}
-	if cache.Backend.Type != "" && cache.Backend.Type != "local" {
-		return fmt.Errorf("%w: initialized backend is %s", ErrNonLocalBackend, cache.Backend.Type)
-	}
-	if cache.Backend.Type == "local" && cache.Backend.Config == nil {
+	if cached.Type == config.BackendTypeLocal && cached.Config == nil {
 		return fmt.Errorf("%w: initialized local backend is missing its configuration in %s", errUtils.ErrInvalidStackConfig, options.DataDir)
 	}
-	return applyCachedPaths(cache.Backend.Config, settings, cache.Backend.Type == "local", options.UseCachedPaths)
+	return applyCachedPaths(cached.Config, settings, cached.Type == config.BackendTypeLocal, options.UseCachedPaths)
 }
 
 func applyCachedPaths(config map[string]json.RawMessage, settings map[string]string, initialized, useCached bool) error {
@@ -174,7 +206,7 @@ func applyCachedPaths(config map[string]json.RawMessage, settings map[string]str
 }
 
 func readLocalBlock(block *hcl.Block, settings map[string]string) error {
-	if block.Type == "cloud" || block.Labels[0] != "local" {
+	if block.Type == "cloud" || block.Labels[0] != config.BackendTypeLocal {
 		return fmt.Errorf("%w; use a path-based plan for this root", ErrNonLocalBackend)
 	}
 	attrs, diags := block.Body.JustAttributes()

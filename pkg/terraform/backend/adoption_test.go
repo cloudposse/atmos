@@ -65,3 +65,21 @@ func TestResolveLocalStateFromSelectedInitCache(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestLocalBackendTypeChange(t *testing.T) {
+	root := t.TempDir()
+	dataDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {\n backend \"http\" {}\n}\n"), 0o600))
+	options := LocalStateOptions{DataDir: dataDir, UseCachedPaths: true, RejectBackendChange: true}
+	_, err := ResolveLocalStateWithOptions(root, false, options)
+	require.ErrorIs(t, err, ErrNonLocalBackend)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(`{"backend":{"type":"local","config":{}}}`), 0o600))
+	_, err = ResolveLocalStateWithOptions(root, false, options)
+	require.ErrorContains(t, err, "backend configuration changed")
+	require.NotErrorIs(t, err, ErrNonLocalBackend)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {\n backend \"local\" {}\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(`{"backend":{"type":"http","config":{}}}`), 0o600))
+	_, err = ResolveLocalStateWithOptions(root, false, options)
+	require.ErrorContains(t, err, "initialized backend is http")
+	require.NotErrorIs(t, err, ErrNonLocalBackend)
+}
