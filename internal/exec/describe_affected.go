@@ -176,9 +176,11 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 	// combined count instead of one per call site.
 	errOptions, collector := ErrorOptionsFromMode(a.ErrorMode)
 
-	resolution, err := d.resolveAffectedStacks(a, errOptions)
+	resolution, err := d.resolveAffectedStacks(a, &errOptions)
 	if err != nil {
-		return nil, affectedCommits{}, err
+		// The command still fails, but a base that is unavailable after the fetch fallback leaves the
+		// head known, so the execution record can carry it with an empty base_sha.
+		return nil, affectedCommitsOnResolveError(a.HeadSHAOverride, err, localRepoHead), err
 	}
 	affected := resolution.Affected
 	commits := affectedCommitsFrom(a.HeadSHAOverride, resolution.HeadHead, resolution.BaseHead)
@@ -199,7 +201,7 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 			Flatten:              a.Flatten,
 		}, dependentsResolvers{plain: d.addDependentsToAffected, withFilter: d.addDependentsToAffectedWithFilter})
 		if err != nil {
-			return nil, affectedCommits{}, err
+			return nil, commits, err
 		}
 	}
 
@@ -210,7 +212,7 @@ func (d *describeAffectedExec) executeInner(a *DescribeAffectedCmdArgs) ([]schem
 	}
 
 	if err := d.view(a, resolution.RepoURL, resolution.HeadHead, resolution.BaseHead, affected); err != nil {
-		return nil, affectedCommits{}, err
+		return nil, commits, err
 	}
 
 	PrintErrorModeSummary(a.ErrorMode, collector)
