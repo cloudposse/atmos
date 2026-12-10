@@ -166,3 +166,19 @@ func renderCustomCommandFreshness(stepVars *stepPkg.Variables, params *customCom
 	env := customCommandFreshnessEnv(stepVars, params)
 	return stepVars.FreshnessEnvRenderer(params.stepName, env).Apply(params.declared)
 }
+
+// customCommandStepRenderVars returns the variables a custom command step's fields (command,
+// output, stack) render with: stepVars with the step's resolved env applied, so a field reads the
+// same {{ .env.* }} values as the step's process and its freshness patterns. The env is applied to
+// a copy, so a step-only key does not leak into later steps' templates; stepVars is returned
+// unchanged when the step has no env.
+func customCommandStepRenderVars(stepVars *stepPkg.Variables, stepEnv map[string]string) *stepPkg.Variables {
+	if len(stepEnv) == 0 {
+		return stepVars
+	}
+	renderVars := stepVars.Clone()
+	for key, value := range stepEnv {
+		renderVars.SetEnv(key, value)
+	}
+	return renderVars
+}

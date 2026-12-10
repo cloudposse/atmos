@@ -187,10 +187,10 @@ func (v *Variables) FreshnessEnv(req *FreshnessEnvRequest) FreshnessEnvResult {
 func (v *Variables) FreshnessEnvRenderer(stepName string, env FreshnessEnvResult) freshness.PatternRenderer {
 	defer perf.Track(nil, "step.Variables.FreshnessEnvRenderer")()
 
-	renderer := v.FreshnessPatternRenderer(stepName, env.Env)
 	if env.Unresolved == nil {
 		env.Unresolved = map[string]error{}
 	}
+	renderer := v.passChecked(&env).FreshnessPatternRenderer(stepName, env.Env)
 	renderer.Unresolved = env.Unresolved
 	renderer.UnresolvedReads = func(pattern string) []string {
 		return v.readsUnresolved(&env, pattern)
@@ -213,20 +213,46 @@ func (v *Variables) applyFreshnessEnvValue(result, reads *FreshnessEnvResult, sc
 		result.Env[value.Key] = value.Value
 	default:
 		if keys := v.readsUnresolved(reads, value.Value); len(keys) > 0 {
-			causes := make([]error, 0, len(keys))
-			for _, key := range keys {
-				causes = append(causes, reads.Unresolved[key])
-			}
-			result.markUnresolved(value.Key, fmt.Errorf("%s %q reads %s: %w", layerName, value.Key, strings.Join(keys, ", "), errors.Join(causes...)))
+			result.markUnresolved(value.Key, readsUnresolvedCause(reads, layerName, value.Key, keys))
 			return
 		}
-		rendered, err := v.ResolveWith(value.Value, scope)
-		if err != nil {
+		rendered, err := v.passChecked(reads).ResolveWith(value.Value, scope)
+		var unresolved *freshness.UnresolvedReadsError
+		switch {
+		case errors.As(err, &unresolved):
+			result.markUnresolved(value.Key, readsUnresolvedCause(reads, layerName, value.Key, unresolved.Keys))
+		case err != nil:
 			result.markUnresolved(value.Key, fmt.Errorf("%s %q: %w", layerName, value.Key, err))
-			return
+		default:
+			result.Env[value.Key] = rendered
 		}
-		result.Env[value.Key] = rendered
 	}
+}
+
+// readsUnresolvedCause explains why a value that reads unresolved keys is unresolved itself.
+func readsUnresolvedCause(reads *FreshnessEnvResult, layerName, key string, keys []string) error {
+	causes := make([]error, 0, len(keys))
+	for _, read := range keys {
+		causes = append(causes, reads.Unresolved[read])
+	}
+	return fmt.Errorf("%s %q reads %s: %w", layerName, key, strings.Join(keys, ", "), errors.Join(causes...))
+}
+
+// passChecked returns a copy of v that checks the input of every template pass for unresolved env
+// reads before rendering it. Rendering repeats while the output still holds template text, so a
+// value that renders to a template reading REGION is only read by a later pass. Checking the
+// original text alone would let that pass choose a branch from REGION's placeholder. The copy
+// shares v's state and renders each pass the way v does.
+func (v *Variables) passChecked(result *FreshnessEnvResult) *Variables {
+	checked := *v
+	checked.templateRenderer = func(name, input string, data any) (string, error) {
+		if keys := v.readsUnresolved(result, input); len(keys) > 0 {
+			return "", &freshness.UnresolvedReadsError{Keys: keys}
+		}
+		tree, _ := data.(map[string]any)
+		return v.renderTemplatePass(name, input, tree)
+	}
+	return &checked
 }
 
 // markUnresolved stores the unresolved placeholder for key and records why. The reason is kept

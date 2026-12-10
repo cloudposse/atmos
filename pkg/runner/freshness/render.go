@@ -102,6 +102,10 @@ func (r PatternRenderer) renderPatterns(field string, patterns []string) ([]stri
 		if r.Render != nil {
 			var err error
 			if value, err = r.Render(pattern); err != nil {
+				var unresolved *UnresolvedReadsError
+				if errors.As(err, &unresolved) {
+					return nil, r.unresolvedEnvError(field, pattern, unresolved.Keys)
+				}
 				return nil, r.patternError(field, pattern, err).
 					WithHintf("Fix the template in `%s`, or check that every value it references is set for this step.", field).
 					Err()
@@ -131,6 +135,21 @@ func (r PatternRenderer) patternError(field, pattern string, cause error) *errUt
 		return builder.WithCause(fmt.Errorf("%s: %w", where, cause))
 	}
 	return builder.WithCausef("%s: the rendered pattern still contains template text", where)
+}
+
+// UnresolvedReadsError reports that a template render pass read unresolved env keys. A host that
+// renders in several passes returns it from the pass that reads them, so a read that only an
+// earlier pass's output contains is caught before it steers a branch from a placeholder.
+type UnresolvedReadsError struct {
+	// Keys lists the unresolved keys the pass read, sorted.
+	Keys []string
+}
+
+// Error names the unresolved keys.
+func (e *UnresolvedReadsError) Error() string {
+	defer perf.Track(nil, "freshness.UnresolvedReadsError.Error")()
+
+	return fmt.Sprintf("template reads unresolved env %s", strings.Join(e.Keys, ", "))
 }
 
 // unresolvedEnvError reports a pattern that read env values the host could not resolve before the
@@ -350,12 +369,16 @@ func (w *envReadWalker) escape(kind envOperand) {
 // index follows `index <base> "a" "b" ...` through static string keys.
 func (w *envReadWalker) index(args []parse.Node, dotIsRoot bool) envOperand {
 	kind := w.operand(args[0], dotIsRoot)
-	for _, arg := range args[1:] {
+	for i, arg := range args[1:] {
 		str, ok := arg.(*parse.StringNode)
 		switch {
 		case !ok:
+			// A computed key makes the result unknown, but the remaining keys still run and
+			// may read env values themselves, so every one of them is inspected.
 			w.escape(kind)
-			w.escape(w.operand(arg, dotIsRoot))
+			for _, rest := range args[1+i:] {
+				w.escape(w.operand(rest, dotIsRoot))
+			}
 			return operandOther
 		case kind == operandRoot && isEnvRoot(str.Text):
 			kind = operandEnv

@@ -267,6 +267,7 @@ func TestEnvReads(t *testing.T) {
 		{"no env", "{{ .Arguments.target }}/{{ .flags.x }}", nil, false},
 		{"range element dot is not root", "{{ range .flags.list }}{{ .env }}{{ end }}", nil, false},
 		{"computed key", "{{ index .env .flags.key }}", nil, true},
+		{"keys after a computed key", `{{ index (list (dict "us-east-1" true)) 0 .env.REGION }}`, []string{"REGION"}, false},
 		{"range env", "{{ range $k, $v := .env }}{{ $v }}{{ end }}", nil, true},
 		{"with env", "{{ with .env }}{{ .REGION }}{{ end }}", nil, true},
 		{"env variable", "{{ $e := .env }}{{ $e.REGION }}", nil, true},

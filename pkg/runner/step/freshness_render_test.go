@@ -287,6 +287,55 @@ func TestFreshnessEnv_ValueWithConditionOnUnresolvedValueIsUnresolved(t *testing
 	assert.Contains(t, err.Error(), `"BUILD_DIR"`)
 }
 
+// selectByRegion is an env value whose text is itself a template, so only a later render pass
+// reads REGION.
+const selectByRegion = `{{ if eq .env.REGION "us-east-1" }}east{{ else }}west{{ end }}`
+
+func TestFreshnessEnv_LaterPassReadsUnresolvedValue(t *testing.T) {
+	// Custom commands render in three passes, so an env value that holds template text is
+	// rendered again by a later pass.
+	multiPass := func() *Variables {
+		vars := NewVariables()
+		vars.SetTemplatePasses(3)
+		return vars
+	}
+	request := func(region FreshnessEnvValue, step ...FreshnessEnvValue) *FreshnessEnvRequest {
+		return &FreshnessEnvRequest{
+			Base: map[string]string{"SELECT": selectByRegion},
+			Layers: []FreshnessEnvLayer{
+				{Name: "command env", Sequential: true, Values: []FreshnessEnvValue{region}},
+				{Name: "step env", Values: step},
+			},
+			Declared: sourcesOf("{{ .env.SELECT }}/**", "{{ .env.DIR }}/*.txt"),
+		}
+	}
+
+	t.Run("pattern fails instead of choosing a branch from the placeholder", func(t *testing.T) {
+		_, err := renderFreshness(multiPass(), request(FreshnessEnvValue{Key: "REGION", Deferred: true}))
+		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+		assert.Contains(t, err.Error(), `"REGION"`)
+		assert.NotContains(t, err.Error(), "west/**")
+	})
+
+	t.Run("env value that a later pass makes read the placeholder is unresolved", func(t *testing.T) {
+		vars := multiPass()
+		req := request(FreshnessEnvValue{Key: "REGION", Deferred: true}, FreshnessEnvValue{Key: "DIR", Value: "{{ .env.SELECT }}"})
+		result := vars.FreshnessEnv(req)
+		assert.Equal(t, freshness.UnresolvedEnvValue("DIR"), result.Env["DIR"])
+		require.Error(t, result.Unresolved["DIR"])
+		assert.Contains(t, result.Unresolved["DIR"].Error(), "REGION")
+	})
+
+	t.Run("resolved value still renders through every pass", func(t *testing.T) {
+		got, err := renderFreshness(multiPass(), request(
+			FreshnessEnvValue{Key: "REGION", Value: "us-east-1"},
+			FreshnessEnvValue{Key: "DIR", Value: "{{ .env.SELECT }}"},
+		))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"east/**", "east/*.txt"}, got.Inputs.Sources)
+	})
+}
+
 func TestFreshnessEnv_OpaqueLayer(t *testing.T) {
 	layers := func(step ...FreshnessEnvValue) []FreshnessEnvLayer {
 		return []FreshnessEnvLayer{

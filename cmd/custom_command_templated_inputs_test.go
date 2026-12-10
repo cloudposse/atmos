@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -529,4 +531,61 @@ func TestCustomCommandFreshnessEnv_StepEnvSeesBinaryOnCommandPath(t *testing.T) 
 	rendered, err := renderCustomCommandFreshness(newFreshnessStepVars(t), params)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"new/**"}, rendered.Inputs.Sources, "execution puts the atmos binary directory back on PATH before step env renders")
+}
+
+// TestCustomCommandIntegration_CommandRendersWithStepEnv verifies that a step's command renders
+// {{ .env.* }} with the step's own env, as its process and freshness patterns do: process
+// TARGET=<old path>, step TARGET=<new path>, so the command writes the new file.
+func TestCustomCommandIntegration_CommandRendersWithStepEnv(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode")
+	}
+
+	_ = NewTestKit(t)
+	atmosConfig := loadAuthMockAtmosConfig(t)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	oldPath := filepath.Join(tmpDir, "old.txt")
+	newPath := filepath.Join(tmpDir, "new.txt")
+	encode := func(path string) string { return base64.RawURLEncoding.EncodeToString([]byte(path)) }
+	t.Setenv("ATMOS_TEST_TARGET", encode(oldPath))
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	command := fmt.Sprintf("%s -test.run=TestCustomCommandIntegrationAppendHelper -- {{ .env.ATMOS_TEST_TARGET }} %s",
+		quoteExecutablePath(exe), encode("ran"))
+	atmosConfig.Commands = []schema.Command{{
+		Name:             "ti-step-env-command",
+		WorkingDirectory: tmpDir,
+		Steps: schema.Tasks{{
+			Type:    "shell",
+			Command: command,
+			Env:     map[string]string{"ATMOS_TEST_TARGET": encode(newPath)},
+		}},
+	}}
+	require.NoError(t, processCustomCommands(atmosConfig, atmosConfig.Commands, RootCmd))
+	target := findTemplatedInputsCommand(t, "ti-step-env-command")
+
+	target.Run(target, nil)
+	content, err := os.ReadFile(newPath)
+	require.NoError(t, err, "the command must render with the step env value")
+	assert.Equal(t, "ran\n", string(content))
+	assert.NoFileExists(t, oldPath, "the process value must not reach the command when the step overrides it")
+}
+
+// TestCustomCommandStepRenderVars_StepEnvDoesNotLeak verifies that the step env is applied to a
+// copy: the copy sees it, and the shared variables later steps render with do not.
+func TestCustomCommandStepRenderVars_StepEnvDoesNotLeak(t *testing.T) {
+	shared := newFreshnessStepVars(t)
+	shared.SetEnv("BUILD_DIR", "old")
+
+	render := customCommandStepRenderVars(shared, map[string]string{"BUILD_DIR": "new", "STEP_ONLY": "x"})
+	got, err := render.Resolve("{{ .env.BUILD_DIR }}:{{ .env.STEP_ONLY }}")
+	require.NoError(t, err)
+	assert.Equal(t, "new:x", got)
+
+	after, err := shared.Resolve("{{ .env.BUILD_DIR }}:{{ index .env \"STEP_ONLY\" }}")
+	require.NoError(t, err)
+	assert.Equal(t, "old:", after, "the step env must not reach the shared variables")
+	assert.Same(t, shared, customCommandStepRenderVars(shared, nil), "a step without env renders with the shared variables")
 }

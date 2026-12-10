@@ -1408,9 +1408,11 @@ func executeCustomCommand(
 		}
 
 		stepEnv := customCommandStepEnv(&atmosConfig, &step)
+		var resolvedStepEnv map[string]string
 		if len(stepEnv) > 0 {
 			// Env values written with !literal are kept exactly as written.
-			resolvedStepEnv, resolveErr := stepVars.ResolveStepEnvMap(&schema.WorkflowStep{LiteralFields: step.LiteralFields}, stepEnv)
+			var resolveErr error
+			resolvedStepEnv, resolveErr = stepVars.ResolveStepEnvMap(&schema.WorkflowStep{LiteralFields: step.LiteralFields}, stepEnv)
 			if resolveErr != nil {
 				exitOrRecordDependencyErr(cmd, resolveErr, "", "")
 				return
@@ -1437,13 +1439,18 @@ func executeCustomCommand(
 			}
 		}
 
+		// The step's fields render with the environment the step runs with, step env included, as
+		// its freshness patterns do. The step env is applied to a copy so it does not leak into the
+		// templates of later steps.
+		renderVars := customCommandStepRenderVars(stepVars, resolvedStepEnv)
+
 		// Process Go templates in the command's steps.
 		// Steps support Go templates and have access to {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 		// A command written with !literal is used exactly as written and never rendered.
 		renderStep := &schema.WorkflowStep{Name: step.Name, Command: step.Command, LiteralFields: step.LiteralFields}
-		commandToRun, err := stepVars.ResolveStepField(renderStep, "command", step.Command)
+		commandToRun, err := renderVars.ResolveStepField(renderStep, "command", step.Command)
 		if err != nil {
-			exitOrRecordDependencyErr(cmd, stepVars.TemplateFieldError(renderStep, "command", err), "", "")
+			exitOrRecordDependencyErr(cmd, renderVars.TemplateFieldError(renderStep, "command", err), "", "")
 			return
 		}
 
@@ -1453,7 +1460,7 @@ func executeCustomCommand(
 		// delimiter is rendered.
 		if strings.TrimSpace(step.Output) != "" {
 			outputStep := step.ToWorkflowStep()
-			if outputErr := stepPkg.ApplyStepOutputMode(&outputStep, stepVars); outputErr != nil {
+			if outputErr := stepPkg.ApplyStepOutputMode(&outputStep, renderVars); outputErr != nil {
 				exitOrRecordDependencyErr(cmd, outputErr, "", "")
 				return
 			}
@@ -1655,7 +1662,7 @@ func executeCustomCommand(
 				})
 			case "atmos":
 				// Execute atmos command.
-				args, argsErr := customCommandAtmosArgs(commandToRun, &step, stepVars)
+				args, argsErr := customCommandAtmosArgs(commandToRun, &step, renderVars)
 				if argsErr != nil {
 					return argsErr
 				}
