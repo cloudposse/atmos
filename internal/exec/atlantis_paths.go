@@ -96,6 +96,9 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 	var paths, linkWatches []string
 	for _, name := range append(slices.Clone(imports), file) {
 		base := filepath.Join(p.stacksDir, filepath.FromSlash(name))
+		if err := validateAtlantisManifestDir(filepath.Dir(base)); err != nil {
+			return nil, err
+		}
 		// The loader strips extensions from manifests and imports. Both candidates
 		// can exist even when only one is selected in stacks.included_paths.
 		found := false
@@ -108,16 +111,17 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 			if err != nil {
 				return nil, err
 			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				// Git tracks the link itself. Resolve checkout aliases in its parent only.
-				dirs, err := p.relativeWatches([]string{filepath.Dir(candidate)})
-				if err != nil {
-					return nil, err
-				}
-				linkWatches = append(linkWatches, filepath.ToSlash(filepath.Join(dirs[0], filepath.Base(candidate))))
-			}
 			paths = append(paths, candidate)
 			found = true
+			if info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			// Git tracks the link itself. Resolve checkout aliases in its parent only.
+			dirs, err := p.relativeWatches([]string{filepath.Dir(candidate)})
+			if err != nil {
+				return nil, err
+			}
+			linkWatches = append(linkWatches, filepath.ToSlash(filepath.Join(dirs[0], filepath.Base(candidate))))
 		}
 		if !found {
 			paths = append(paths, base+".yaml")
@@ -128,6 +132,25 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 		return nil, err
 	}
 	return append(targets, linkWatches...), nil
+}
+
+// On Windows, looking up a child of a regular file can report "not found".
+// A missing manifest may be watched, but its existing parent must be a directory.
+func validateAtlantisManifestDir(dir string) error {
+	for {
+		info, err := os.Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("%w: manifest parent %q is not a directory", errUtils.ErrAtlantisRepositoryConfig, dir)
+			}
+			return nil
+		}
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || parent == dir {
+			return err
+		}
+		dir = parent
+	}
 }
 
 func (p *atlantisPaths) relativeWatches(paths []string) ([]string, error) {

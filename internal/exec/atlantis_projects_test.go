@@ -217,7 +217,12 @@ func TestAtlantisPathErrors(t *testing.T) {
 	require.NoError(t, os.MkdirAll(paths.stacksDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(paths.stacksDir, "blocked"), []byte(""), 0o600))
 	_, err := paths.watchPaths("components/app", "blocked/stack", nil)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	_, err = paths.watchPaths("components/app", "blocked/nested/stack", nil)
 	require.Error(t, err)
+	watches, err := paths.watchPaths("components/app", "missing/nested/stack", nil)
+	require.NoError(t, err)
+	assert.Contains(t, watches, "stacks/missing/nested/stack.yaml")
 	_, err = paths.watchPaths("components/app", "../../../external", nil)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
