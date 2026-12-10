@@ -21,8 +21,11 @@ With `stacks` as the stack base path, migrate the stack in this order.
 
 1. Compare the YAML printed by the second command with the original manifest.
 2. Check `stacks.included_paths`. If it selects only YAML, keep the existing patterns and add `deploy/**/*.atmos.hcl` so discovery picks up the converted stack.
-3. While both files exist, update imports of `deploy/prod` or `deploy/prod.yaml` to `deploy/prod.atmos.hcl`. Extensionless imports prefer YAML, even when `stacks.excluded_paths` excludes that file from discovery.
-4. Check glob imports that matched the original file. For example, if `deploy/*.yaml` matched `base.yaml` and `prod.yaml` in that order, replace the glob with `import: [deploy/base.yaml, deploy/prod.atmos.hcl]`. Preserve the order and any options on the imports so overrides still apply as before.
+3. While both files exist, update imports that load the original `prod.yaml` to use `deploy/prod.atmos.hcl`. An extensionless import of `deploy/prod` still prefers YAML, even when `stacks.excluded_paths` excludes it from discovery. An explicit import of `deploy/prod.yaml` selects `prod.yaml.tmpl` if that sibling exists. Keep that import if the template is the intended source.
+4. Check glob imports that matched the original file. For example, if `deploy/*.yaml` matched `base.yaml` and `prod.yaml` in that order, use `import: [deploy/base, deploy/prod.atmos.hcl]`. Here `deploy/base` selects `base.yaml` even if `base.yaml.tmpl` exists. Keep the match order and import options. Add future matching files to the list by hand.
+
+   Compare the importing stack before and after migration, especially any `when:` conditions that use tags or labels. Matches within a single glob share the same starting metadata. In an explicit list, later entries can see metadata from earlier entries.
+
 5. Move the original YAML outside the stacks base path or remove it. Resume normal stack operations once discovery selects only the HCL manifest for `prod`.
 
 Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
