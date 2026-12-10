@@ -182,7 +182,17 @@ func (a *DescribeAffectedCmdArgs) findAffectedFilter() AffectedFilter {
 func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *DescribeAffectedCmdArgs) {
 	defer perf.Track(nil, "exec.SetDescribeAffectedFlagValueInCliArgs")()
 
-	flagsKeyValue := map[string]any{
+	// By default, process templates and YAML functions
+	describe.ProcessTemplates = true
+	describe.ProcessYamlFunctions = true
+
+	readChangedDescribeAffectedFlags(flags, describe)
+	finalizeDescribeAffectedArgs(flags, describe)
+}
+
+// describeAffectedFlagTargets maps each typed flag name to the field it populates.
+func describeAffectedFlagTargets(describe *DescribeAffectedCmdArgs) map[string]any {
+	return map[string]any{
 		"base":                           &describe.Base,
 		"ref":                            &describe.Ref,
 		"sha":                            &describe.SHA,
@@ -209,10 +219,11 @@ func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *Descr
 		"flatten":                        &describe.Flatten,
 		"error-mode":                     &describe.ErrorMode,
 	}
+}
 
-	// By default, process templates and YAML functions
-	describe.ProcessTemplates = true
-	describe.ProcessYamlFunctions = true
+// readChangedDescribeAffectedFlags copies every explicitly-set flag into its field on describe.
+func readChangedDescribeAffectedFlags(flags *pflag.FlagSet, describe *DescribeAffectedCmdArgs) {
+	flagsKeyValue := describeAffectedFlagTargets(describe)
 
 	var err error
 	for k := range flagsKeyValue {
@@ -227,7 +238,7 @@ func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *Descr
 		case *[]string:
 			*v, err = flags.GetStringSlice(k)
 		default:
-			er := fmt.Errorf("unsupported type %T for flag %s", v, k)
+			er := fmt.Errorf("%w: unsupported type %T for flag %s", errUtils.ErrInvalidFlag, v, k)
 			errUtils.CheckErrorPrintAndExit(er, "", "")
 		}
 		errUtils.CheckErrorPrintAndExit(err, "", "")
@@ -240,7 +251,11 @@ func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *Descr
 		describe.IncludeDependents, err = includeDependentsFlagValue(flags)
 		errUtils.CheckErrorPrintAndExit(err, "", "")
 	}
+}
 
+// finalizeDescribeAffectedArgs derives the dependent values: the base ref/SHA, the CI-detected
+// base or head, the upload defaults, and the env-var provenance of the selector flags.
+func finalizeDescribeAffectedArgs(flags *pflag.FlagSet, describe *DescribeAffectedCmdArgs) {
 	// Resolve --base flag: auto-detect ref vs SHA and populate the appropriate field.
 	if describe.Base != "" {
 		if ci.IsCommitSHA(describe.Base) {
@@ -250,10 +265,15 @@ func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *Descr
 		}
 	}
 
-	// Auto-detect base from CI environment when ci.enabled is true and no explicit base provided.
-	if describe.Ref == "" && describe.SHA == "" && describe.CLIConfig != nil && describe.CLIConfig.CI.Enabled {
-		resolveBaseFromCI(describe)
+	// The PR head SHA is resolved from the CI event whether or not `ci.enabled` is set, so upload
+	// correlation works for every invocation. `ci.enabled` still controls the Git setup and the base
+	// selection: with it off, or with an explicit --base/--ref/--sha, only the head SHA is taken and the
+	// caller's comparison base is left unchanged.
+	ciEnabled := describe.CLIConfig != nil && describe.CLIConfig.CI.Enabled
+	if ciEnabled {
+		trustCIWorkspace()
 	}
+	resolveBaseFromCI(describe, !ciEnabled || describe.Ref != "" || describe.SHA != "")
 
 	// When uploading, always include dependents and settings for all affected components.
 	if describe.Upload {
@@ -295,31 +315,32 @@ func includeDependentsFlagValue(flags *pflag.FlagSet) (bool, error) {
 	return depth != 0, nil
 }
 
-// resolveBaseFromCI attempts to auto-detect the base commit from the CI provider.
-//
-// This function is only invoked when `ci.enabled: true` in atmos.yaml and no
-// explicit base flag was provided (see the call site above). Because the user
-// has opted into CI auto-detect, it is appropriate to mutate the runner's git
-// config (via `EnsureGitSafeDirectory`) so that downstream git commands —
-// `merge-base`, the targeted `git fetch` for shallow clones, and the
-// checkout-classified merged-PR lookups (merge-commit parents, payload-anchor
-// fetches) — do not fail with "dubious ownership in repository" inside GitHub
-// Actions container jobs. The helper is a no-op outside GitHub Actions, so it
+// trustCIWorkspace trusts the GitHub Actions workspace before any git operation the CI provider is
+// about to run. Because the user has opted into CI auto-detect (`ci.enabled: true`), it is appropriate
+// to mutate the runner's git config (via `EnsureGitSafeDirectory`) so that downstream git commands —
+// `merge-base`, the targeted `git fetch` for shallow clones, and the checkout-classified merged-PR
+// lookups (merge-commit parents, payload-anchor fetches) — do not fail with "dubious ownership in
+// repository" inside GitHub Actions container jobs. The helper is a no-op outside GitHub Actions, so it
 // does nothing when running locally.
-func resolveBaseFromCI(describe *DescribeAffectedCmdArgs) {
+func trustCIWorkspace() {
+	if err := atmosgit.EnsureGitSafeDirectory(); err != nil {
+		// Non-fatal: subsequent git commands will surface a clearer error
+		// if this actually matters. We log so the cause is visible.
+		log.Warn("Failed to configure git safe.directory for GitHub Actions workspace", "error", err)
+	}
+}
+
+// resolveBaseFromCI resolves the comparison base and the PR head commit from the CI provider.
+//
+// When baseExplicit is true the comparison base is not taken from CI — either the caller already chose
+// it or `ci.enabled` is off — so only the PR head SHA is recorded (HeadSHAOverride); Ref, SHA, event
+// type and target branch are left untouched.
+func resolveBaseFromCI(describe *DescribeAffectedCmdArgs, baseExplicit bool) {
 	defer perf.Track(nil, "exec.resolveBaseFromCI")()
 
 	p := ci.Detect()
 	if p == nil {
 		return
-	}
-
-	// Trust the GitHub Actions workspace before any git operation the
-	// provider is about to run. Gated by `ci.enabled` via the call site.
-	if err := atmosgit.EnsureGitSafeDirectory(); err != nil {
-		// Non-fatal: subsequent git commands will surface a clearer error
-		// if this actually matters. We log so the cause is visible.
-		log.Warn("Failed to configure git safe.directory for GitHub Actions workspace", "error", err)
 	}
 
 	resolution, err := p.ResolveBase()
@@ -328,6 +349,11 @@ func resolveBaseFromCI(describe *DescribeAffectedCmdArgs) {
 		return
 	}
 	if resolution == nil {
+		return
+	}
+
+	if baseExplicit {
+		describe.HeadSHAOverride = resolution.HeadSHA
 		return
 	}
 
