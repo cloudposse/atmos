@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -660,8 +661,9 @@ type dependentsOptions struct {
 	RecordMetadata bool
 
 	// stacks and depIdx are resolved once by addDependentsToAffectedWithFilter and shared by every step.
-	stacks map[string]any
-	depIdx dependencyIndex
+	stacks           map[string]any
+	depIdx           dependencyIndex
+	directDependents map[ComponentStack][]schema.Dependent
 }
 
 // addDependentsToAffectedWithFilter is addDependentsToAffected plus the `--tags` / `--labels` selectors.
@@ -705,6 +707,7 @@ func addDependentsToAffectedWithFilter(
 		return err
 	}
 
+	opts.directDependents = make(map[ComponentStack][]schema.Dependent)
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
 
@@ -775,7 +778,11 @@ func describeDependentsFor(
 	stack string,
 	opts *dependentsOptions,
 ) ([]schema.Dependent, error) {
-	return ExecuteDescribeDependents(
+	key := ComponentStack{Component: component, Stack: stack}
+	if deps, ok := opts.directDependents[key]; ok {
+		return slices.Clone(deps), nil
+	}
+	deps, err := ExecuteDescribeDependents(
 		atmosConfig,
 		&DescribeDependentsArgs{
 			Component:            component,
@@ -789,6 +796,12 @@ func describeDependentsFor(
 			DepIndex:             opts.depIdx,
 		},
 	)
+	if err != nil {
+		return nil, err
+	}
+	// Each path expands its own tree. Only the direct edges are reusable.
+	opts.directDependents[key] = slices.Clone(deps)
+	return deps, nil
 }
 
 // addDependentsToDependents recursively adds dependent components and stacks to each dependent component.

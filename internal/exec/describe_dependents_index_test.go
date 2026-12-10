@@ -741,24 +741,30 @@ func TestDependentNamesWithOutputBoundAttributes(t *testing.T) {
 	t.Parallel()
 	config := &schema.AtmosConfiguration{}
 	config.Stacks.NamePattern = "{stage}"
-	entry := dependencyIndexEntry{
-		StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
-		StackComponentVarsSection: map[string]any{"stage": "dev"},
-		SettingsSection: map[string]any{
-			"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": "{component}-{attributes}"},
-			"atlantis":  map[string]any{"project_template": map[string]any{"name": "{component}-{attributes}"}},
-		},
-	}
+	const withAttrs = "{component}-{attributes}"
+	const componentOnly = "{component}"
+	unresolved := yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode()
 	for _, tc := range []struct {
-		attributes any
-		want       string
+		attributes                        any
+		spaceliftPattern, atlantisPattern string
+		wantSpacelift, wantAtlantis       string
 	}{
-		{yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode(), ""},
-		{[]any{"blue", "green"}, "app-blue-green"},
+		{unresolved, withAttrs, withAttrs, "", ""},
+		{unresolved, componentOnly, componentOnly, "app", "app"},
+		{unresolved, withAttrs, componentOnly, "", "app"},
+		{unresolved, componentOnly, withAttrs, "app", ""},
+		{[]any{"blue", "green"}, withAttrs, withAttrs, "app-blue-green", "app-blue-green"},
 	} {
-		entry.StackComponentVarsSection["attributes"] = tc.attributes
+		entry := dependencyIndexEntry{
+			StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
+			StackComponentVarsSection: map[string]any{"stage": "dev", "attributes": tc.attributes},
+			SettingsSection: map[string]any{
+				"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": tc.spaceliftPattern},
+				"atlantis":  map[string]any{"project_template": map[string]any{"name": tc.atlantisPattern}},
+			},
+		}
 		d := buildDependentEntry(config, &DescribeDependentsArgs{}, &entry)
-		require.Equal(t, tc.want, d.SpaceliftStack)
-		require.Equal(t, tc.want, d.AtlantisProject)
+		require.Equal(t, tc.wantSpacelift, d.SpaceliftStack)
+		require.Equal(t, tc.wantAtlantis, d.AtlantisProject)
 	}
 }

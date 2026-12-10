@@ -298,3 +298,9 @@ func IsComponentAbstract(metadataSection map[string]any) bool {
 	}
 	return false
 }
+
+// needsUnresolvedAttributes reports whether the name requires attributes that
+// are still a symbolic component output in a comparison inventory.
+func needsUnresolvedAttributes(pattern string, vars map[string]any) bool {
+	return strings.Contains(pattern, "{attributes}") && isUnresolvedComponentOutput(vars["attributes"])
+}

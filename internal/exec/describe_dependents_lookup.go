@@ -260,7 +260,7 @@ func buildDependentEntry(atmosConfig *schema.AtmosConfiguration, args *DescribeD
 		Stage:         e.StackComponentVars.Stage,
 	}
 
-	if e.StackComponentType == "terraform" && !isUnresolvedComponentOutput(e.StackComponentVarsSection["attributes"]) {
+	if e.StackComponentType == "terraform" {
 		configAndStacksInfo := schema.ConfigAndStacksInfo{
 			ComponentFromArg:         e.StackComponentName,
 			Stack:                    e.StackName,
