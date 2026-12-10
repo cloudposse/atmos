@@ -19,6 +19,7 @@ restrictions to component instances using literal tags and labels.
 | `command` | Before a runnable CLI command's argument validator and pre-run hooks | `command`: command path string; `command_path`: array of command names, excluding `atmos`; `path`: deprecated alias of `command_path`; `destroy`: boolean, see [Destroy detection](#destroy-detection) | No |
 | `component.command` | During shared stack resolution, before component template/function evaluation and tool execution | `command`: the subcommand, such as `apply` or `shell`; `command_path`: array of command names, excluding `atmos`, such as `["terraform", "apply"]` or `["secret", "shell"]`; `component_type`, `component`, `stack`, `dry_run`, `destroy` (see [Destroy detection](#destroy-detection)), `capabilities`, `agents` | Yes; literal inherited metadata |
 | `auth` | Before auth-manager authentication and credential cache access | `identity`, `provider`, `identities` (the complete resolved identity chain) | No |
+| `auth.exec` | After preparing the credentials for `auth exec`, before launching the subprocess | `command_path`, `identity` (the resolved identity, when available), `aws.account_id` and `aws.permission_set` (when the prepared AWS IAM Identity Center session supplies both) | No |
 
 These gates do not require `--affected`. Function arguments and CLI argument/flag values are not
 exposed: they can contain secrets. The one exception is `destroy`, a boolean Atmos derives from the arguments.
@@ -121,6 +122,47 @@ any non-Terraform command with a `-destroy` argument, leaves `destroy` `false`; 
 `destroy` cannot see a decision made earlier: `atmos terraform apply <planfile>` is not recognized as a destroy
 when the saved plan came from `plan -destroy`. Govern the plan itself with
 [Terraform plan policies](/policies/terraform-plan).
+
+## Restrict `auth exec` to an AWS account and permission set
+
+Put this manifest in the governing `policy.d/` directory. Replace the example account ID and
+permission set with the approved values. The same rule applies whether `--identity`, `ATMOS_IDENTITY`,
+or the configured default selects the identity.
+
+```yaml title="policy.d/restricted-auth-exec.yaml"
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: restricted-auth-exec
+spec:
+  policies:
+    block-shell-and-env:
+      on: command
+      action: deny
+      rule: input.command in ['auth shell', 'auth env']
+    require-approved-session:
+      on: auth.exec
+      action: deny
+      reason: Auth exec requires the Operator permission set in AWS account 111122223333.
+      rule: >-
+        !(input.command_path == ['auth', 'exec'] &&
+          has(input.aws) &&
+          input.aws.account_id == '111122223333' &&
+          input.aws.permission_set == 'Operator')
+```
+
+Run `atmos policy check` to validate the manifest. Test the approved identity with
+`atmos auth exec --identity <identity> -- aws sts get-caller-identity`. The rule denies an
+invocation whose session targets another account or permission set, as well as
+`atmos auth exec --identity=false`. If a cached session predates the target metadata,
+run `atmos auth login --identity <identity>` to obtain a new session.
+
+The `auth.exec` event applies only to `auth exec`. It carries identifiers from the prepared
+profile and excludes credentials and subprocess arguments. The `command` and `auth` policies
+still apply at their original gates. To add an exception to a blanket command denial, move
+the `auth exec` portion of that denial to this event and keep the other command restrictions
+in the early gate. Apply any caller condition to both rules if the restriction covers only
+certain callers. This policy governs the credentials Atmos supplies to the subprocess.
 
 ## Attach to instances
 

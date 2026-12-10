@@ -271,6 +271,8 @@ func (m *AWSFileManager) WriteCredentials(providerName, identityName string, cre
 				"access_key_prefix", maskAccessKey(creds.AccessKeyID))
 		}
 
+		writePermissionSetTarget(section, creds)
+
 		// Save file with proper permissions.
 		if err := cfg.SaveTo(credentialsPath); err != nil {
 			errUtils.CheckErrorAndPrint(ErrWriteCredentialsFile, identityName, "failed to write credentials file")

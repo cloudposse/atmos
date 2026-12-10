@@ -114,6 +114,9 @@ func (i *permissionSetIdentity) Authenticate(ctx context.Context, baseCreds type
 		return nil, err
 	}
 
+	creds.PermissionSetTarget = &types.AWSPermissionSetTarget{
+		AccountID: accountID, PermissionSet: permissionSetName, AccountName: accountName,
+	}
 	log.Debug("Permission set authentication successful.", "identity", i.name)
 
 	// Note: Caching handled at manager level.

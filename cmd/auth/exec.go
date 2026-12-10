@@ -17,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/shell"
 	"github.com/cloudposse/atmos/pkg/telemetry"
@@ -28,6 +29,7 @@ type authExecContext struct {
 	authManager         auth.AuthManager
 	identity            string
 	revokeOnExitDefault *bool
+	policyInput         policy.AuthExecInput
 }
 
 // execParser handles flags for the exec command.
@@ -111,6 +113,10 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) error {
 	// set revoke_on_exit: false to keep credentials for a separate step.
 	defer revokeEphemeralAuthExec(execCtx)
 
+	if err := checkAuthExecPolicy(cmd, &execCtx.policyInput); err != nil {
+		return err
+	}
+
 	// Execute the command with authentication environment.
 	return shell.RunCommand(commandArgs, execCtx.envList)
 }
@@ -182,11 +188,11 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 		return nil, maybeOfferProfileFallbackOnAuthConfigError(ctx, authManager, err)
 	}
 
-	_, err = authManager.GetCachedCredentials(ctx, identityName)
+	whoami, err := authManager.GetCachedCredentials(ctx, identityName)
 	if err != nil {
 		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
 		// No valid cached credentials - perform full authentication.
-		_, err = authManager.Authenticate(ctx, identityName)
+		whoami, err = authManager.Authenticate(ctx, identityName)
 		if err != nil {
 			// Check for user cancellation - return clean error without wrapping.
 			if errors.Is(err, errUtils.ErrUserAborted) {
@@ -206,7 +212,12 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPrepareShellEnvironment, err)
 	}
 
+	input, err := collectAuthExecPolicyInput(&atmosConfig.Auth, whoami, envList)
+	if err != nil {
+		return nil, err
+	}
 	return &authExecContext{
+		policyInput:         input,
 		envList:             envList,
 		authManager:         authManager,
 		identity:            identityName,

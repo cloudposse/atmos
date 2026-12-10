@@ -63,6 +63,8 @@ func InputSchema(kind InputKind) (*jsonschema.Schema, error) {
 		value = ComponentCommandInput{}
 	case Auth:
 		value = AuthInput{}
+	case AuthExec:
+		value = AuthExecInput{}
 	case Operation:
 		value = OperationInput{}
 	case Function:
