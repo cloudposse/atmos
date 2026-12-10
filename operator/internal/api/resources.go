@@ -91,6 +91,7 @@ type Status struct {
 	FinishedRepository       string             `json:"finishedRepository,omitempty"`
 	FinishedGeneration       int64              `json:"finishedGeneration,omitempty"`
 	FinishedDestroy          bool               `json:"finishedDestroy,omitempty"`
+	DependencyWaitFailed     bool               `json:"dependencyWaitFailed,omitempty"`
 	FinishedAt               *metav1.Time       `json:"finishedAt,omitempty"`
 	RunReason                string             `json:"runReason,omitempty"`
 	AppliedSpec              *ComponentSpec     `json:"appliedSpec,omitempty"`

@@ -31,7 +31,7 @@ import (
 var commitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 
 const (
-	destroyRetryDelay      = 30 * time.Second
+	failedRunRetryDelay    = 30 * time.Second
 	cancelledPodAnnotation = "atmos.tools/deploy-cancelled"
 	cancelledPodValue      = "true"
 	deployIdentityGate     = "atmos.tools/teardown-identity"
@@ -407,7 +407,7 @@ func (s *status) recordDeployment(checkout *api.DeployAttempt, destroy bool, res
 	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == checkout.PodUID {
 		// A matching terminal result supersedes the Pod reservation. A
 		// failure without a result cannot rule out a partial deploy.
-		if reason == "RunnerFailed" {
+		if reason == "RunnerFailed" && !result.failedBeforeDeploy() {
 			s.rememberUncertain(checkout)
 		}
 		s.PendingDeploy = nil
@@ -467,17 +467,14 @@ func (r *componentReconciliation) driftDue(deleting bool) bool {
 
 func (r *componentReconciliation) reuseFinishedRun(url string, deleting bool) bool {
 	s := &r.status
-	if deleting && (s.RunReason == reasonDestroyed || s.destroyRetryDue()) {
+	if !r.sameRun(deleting) || !r.sameSource(url) || (deleting && s.RunReason == reasonDestroyed) {
 		return false
 	}
-	return !r.driftDue(deleting) && r.sameRun(deleting) && r.sameSource(url)
-}
-
-// Keep the failed Pod accessible for diagnosis during the retry delay. The
-// persisted finish time lets a restarted controller observe the same deadline.
-func (s *status) destroyRetryDue() bool {
-	return s.FinishedDestroy && s.RunReason == "RunnerFailed" &&
-		(s.FinishedAt == nil || time.Since(s.FinishedAt.Time) >= destroyRetryDelay)
+	// Keep the failed Pod for diagnosis until the persisted backoff expires.
+	if s.RunReason == "RunnerFailed" && (deleting || s.DependencyWaitFailed) {
+		return s.FinishedAt != nil && time.Since(s.FinishedAt.Time) < failedRunRetryDelay
+	}
+	return !r.driftDue(deleting)
 }
 
 func (r *componentReconciliation) sameRun(deleting bool) bool {

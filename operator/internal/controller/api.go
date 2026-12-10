@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	reasonApplied   = "Applied"
-	reasonDestroyed = "Destroyed"
-	finalizer       = "atmos.tools/destroy"
-	ownerLabel      = "atmos.tools/component-uid"
+	reasonCheckoutFailed       = "CheckoutFailed"
+	reasonDependencyWaitFailed = "DependencyWaitFailed"
+	reasonApplied              = "Applied"
+	reasonDestroyed            = "Destroyed"
+	finalizer                  = "atmos.tools/destroy"
+	ownerLabel                 = "atmos.tools/component-uid"
 )
 
 // status implements controller-side transitions on the shared wire representation.
@@ -32,6 +34,11 @@ type runResult struct {
 	Plan          string           `json:"plan,omitempty"`
 	DeployStarted bool             `json:"deployStarted,omitempty"`
 	Changes       *api.PlanSummary `json:"changes,omitempty"`
+}
+
+// Only a terminal result from before deploy can release the matching reservation.
+func (r *runResult) failedBeforeDeploy() bool {
+	return !r.DeployStarted && (r.Reason == reasonCheckoutFailed || r.Reason == reasonDependencyWaitFailed)
 }
 
 func (s *status) report(ctx context.Context, c client.Client, o *unstructured.Unstructured, reason, revision string) error {
@@ -75,6 +82,9 @@ func readyMessage(s *status, reason string) string {
 	case "PlanMismatch":
 		return fmt.Sprintf("No matching approval for %s. Review a fresh plan for this revision.", s.Plan)
 	case "RunnerFailed":
+		if s.DependencyWaitFailed {
+			return fmt.Sprintf("Runner Pod %s failed while waiting for dependencies. The controller will retry.", s.FinishedRun)
+		}
 		return fmt.Sprintf("Runner Pod %s failed. Inspect its logs before retrying.", s.FinishedRun)
 	case "PendingApproval":
 		return fmt.Sprintf("Waiting for approval of %s.", s.Plan)

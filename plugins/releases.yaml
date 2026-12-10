@@ -31,10 +31,14 @@ packages:
       - operator/cmd/**
       - operator/config/**
       - operator/Dockerfile
-      - pkg/kube/manifest/**
-      - pkg/component/helm/operation/**
-      - pkg/plugin/build/**
-      - pkg/plugin/oci/**
+      # Both the controller and the Atmos executable in the runner image build
+      # from the root module. Include Go sources and their embedded assets.
+      - "*.go"
+      - agent-skills/**
+      - cmd/**
+      - errors/**
+      - internal/**
+      - pkg/**
       - sdk/**
       - proto/**
       - go.mod

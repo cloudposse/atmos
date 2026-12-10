@@ -7,7 +7,11 @@ def prepare_lab():
     work = fs.mkdtemp(prefix="operator-cast-", dir=root + "/.context")
     prepare_fixtures(root, work)
     s, image, _ = flux_emulators(root, work)
-    project = work + "/source"
+    # Mirror the checkout layout so the recorder fingerprints the same relative
+    # project and output paths during generation and offline validation.
+    fs.mkdir(work + "/examples")
+    project = work + "/examples/kubernetes-operator"
+    s["checkout"] = project
     run(["cp", "-R", root + "/examples/kubernetes-operator", project])
     path = project + "/components/kubernetes/source/repository.yaml"
     fs.write_file(path, fs.read_file(path).replace("https://example.org/platform/operator-demo.git", s["source"]), overwrite=True)
@@ -39,7 +43,7 @@ def prepare_lab():
         command(["kubernetes", "apply", component, "-s", "demo"])
     # The sandbox is local. Keep credentials and kubeconfig outside the recording.
     recording_env = {
-        "ATMOS_THEME": "MaterialDesignColors", "ATMOS_OPERATOR_CAST_PROJECT": project,
+        "ATMOS_THEME": "MaterialDesignColors",
         "KUBECONFIG": work + "/kubeconfig",
         "PR_HEAD_SHA": head, "PR_API": s["url"] + "/api/v1/" + ROUTE + "/pulls/" + str(pr["number"]),
         "COMMENTS_API": s["url"] + "/api/v1/" + ROUTE + "/issues/" + str(pr["number"]) + "/comments",
@@ -47,6 +51,11 @@ def prepare_lab():
         "GITHUB_STEP_SUMMARY": work + "/preview.md", "AWS_ENDPOINT_URL_S3": s["endpoint"],
         "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
     }
-    atmos.run(["./scripts/casts/kubernetes-operator.star"], env=recording_env, output="stream")
+    fs.mkdir(work + "/demo")
+    run(["cp", "-R", root + "/demo/casts", work + "/demo/casts"])
+    cast_path = "/website/static/casts/examples/kubernetes-operator/reviewed-apply.cast"
+    fs.mkdir(work + "/website/static/casts/examples/kubernetes-operator", parents=True)
+    atmos.run(["./scripts/casts/kubernetes-operator.star"], working_directory=work + "/demo/casts", env=recording_env, output="stream")
+    run(["cp", work + cast_path, root + cast_path])
 
 prepare_lab()

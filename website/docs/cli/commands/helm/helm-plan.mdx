@@ -41,8 +41,8 @@ changed components.
 Set the release policy in the stack to use it for every deployment. For a one-time override, pass the same flags to the reviewed preview and the guarded deployment. These commands use a ten-minute timeout for both operations.
 
 ```shell
-atmos helm plan monitoring -s plat-ue2-dev --review-digest-file=review.sha256 --timeout=10m
-atmos helm deploy monitoring -s plat-ue2-dev --require-review-digest="$(cat review.sha256)" --timeout=10m
+atmos helm plan monitoring -s plat-ue2-dev --review-digest-file=review.sha256 --timeout=10m &&
+  atmos helm deploy monitoring -s plat-ue2-dev --require-review-digest="$(cat review.sha256)" --timeout=10m
 ```
 
 ## Flags

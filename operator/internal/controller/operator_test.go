@@ -92,6 +92,17 @@ func TestDependencyRequiresCurrentProducer(t *testing.T) {
 	require.False(t, ready)
 }
 
+func TestDependencyWaitRecordsRetryBeforeDeploy(t *testing.T) {
+	r, _ := newNativeTestRunner(t, "kubernetes")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := r.waitDependencies(ctx, []dependencyRef{{Kind: "terraform", Stack: "prod", Component: "network"}})
+	require.ErrorIs(t, err, context.Canceled)
+	result := nativeTestResult(t, r)
+	require.Equal(t, reasonDependencyWaitFailed, result.Reason)
+	require.False(t, result.DeployStarted)
+}
+
 func TestSelectRemoteRef(t *testing.T) {
 	branch := strings.Repeat("a", 40)
 	tag := strings.Repeat("b", 40)

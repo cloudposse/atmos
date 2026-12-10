@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -61,7 +62,8 @@ func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) err
 		return true, nil
 	})
 	if err != nil {
-		return fmt.Errorf("waiting for Atmos dependencies (%s): %w", waiting, err)
+		return errors.Join(fmt.Errorf("waiting for Atmos dependencies (%s): %w", waiting, err),
+			r.record(runResult{Reason: reasonDependencyWaitFailed}))
 	}
 	return nil
 }

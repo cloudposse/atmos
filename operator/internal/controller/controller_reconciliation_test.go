@@ -156,7 +156,7 @@ func TestFailedSecondDestroyRetriesWithoutComponentChange(t *testing.T) {
 	require.Len(t, r.status.RetainedTeardowns, 1)
 	// Restore the persisted state a restarted controller would see once the
 	// delay has elapsed. No change to Component generation or sync revision.
-	finished := metav1.NewTime(time.Now().Add(-destroyRetryDelay))
+	finished := metav1.NewTime(time.Now().Add(-failedRunRetryDelay))
 	r.status.FinishedAt = &finished
 	require.NoError(t, r.status.report(ctx, r.Client, r.object, "RunnerFailed", second.Revision))
 	refreshTeardownRun(t, r)
@@ -193,4 +193,45 @@ func TestSkippedPodRecordsNoDeployment(t *testing.T) {
 	require.Nil(t, r.status.AppliedSpec)
 	require.Empty(t, r.status.LastAppliedRevision)
 	require.Empty(t, r.status.RetainedTeardowns)
+}
+
+func TestFailedRunnerReservationAndRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		retry   bool
+		retain  bool
+	}{
+		{"dependency wait", `{"reason":"DependencyWaitFailed"}`, true, false},
+		{"checkout", `{"reason":"CheckoutFailed"}`, false, false},
+		{"lost diagnostic", "", false, true},
+		{"incomplete diagnostic", `{"reason":"CheckoutFailed","deployStarted":"invalid"}`, false, true},
+		{"deployment started", `{"deployStarted":true}`, false, true},
+		{"conflicting diagnostic", `{"reason":"DependencyWaitFailed","deployStarted":true}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, p := reservedDeploy(t)
+			require.NoError(t, r.observePod(t.Context(), p))
+			p = teardownPod(t, r)
+			previous := r.spec
+			previous.Revision = strings.Repeat("b", 40)
+			r.status.AppliedSpec = &previous
+			r.status.AppliedRepository = teardownRepository
+			p.Status.Phase = core.PodFailed
+			p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "runner", State: core.ContainerState{
+				Terminated: &core.ContainerStateTerminated{ExitCode: 1, Message: tc.message},
+			}}}
+			require.NoError(t, r.observePod(t.Context(), p))
+			refreshTeardownRun(t, r)
+			require.Nil(t, r.status.PendingDeploy)
+			require.Equal(t, &previous, r.status.AppliedSpec)
+			require.Equal(t, tc.retain, len(r.status.RetainedTeardowns) != 0)
+			require.Equal(t, "RunnerFailed", r.status.RunReason)
+			require.True(t, r.reuseFinishedRun(teardownRepository, false))
+
+			finished := metav1.NewTime(time.Now().Add(-failedRunRetryDelay))
+			r.status.FinishedAt = &finished
+			require.Equal(t, !tc.retry, r.reuseFinishedRun(teardownRepository, false))
+		})
+	}
 }

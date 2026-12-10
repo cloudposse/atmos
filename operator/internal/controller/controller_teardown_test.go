@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -26,6 +27,9 @@ func newTeardownRun(t *testing.T, spec *api.ComponentSpec) *componentReconciliat
 	o.SetUID("component-uid")
 	o.SetGeneration(1)
 	o.SetFinalizers([]string{finalizer})
+	fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(spec)
+	require.NoError(t, err)
+	o.Object[api.SpecField] = fields
 	c := fake.NewClientBuilder().WithObjects(o).WithStatusSubresource(o).WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			// Assign the Pod UID normally supplied by the API server.

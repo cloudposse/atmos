@@ -186,7 +186,10 @@ func podResult(p *core.Pod) (runResult, string) {
 		if cs.Name != "runner" || term == nil {
 			continue
 		}
-		if json.Unmarshal([]byte(term.Message), &result) == nil && term.ExitCode == 0 {
+		if err := json.Unmarshal([]byte(term.Message), &result); err != nil {
+			return runResult{}, "RunnerFailed"
+		}
+		if term.ExitCode == 0 {
 			switch result.Reason {
 			case reasonApplied, reasonDestroyed, api.ReasonSkipped, "PlanMismatch", "PendingApproval":
 				return result, result.Reason
@@ -204,6 +207,7 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	executed := checkout.Spec
 	s.FinishedRepository = checkout.Repository
 	s.FinishedDestroy = destroy
+	s.DependencyWaitFailed = !destroy && reason == "RunnerFailed" && result.Reason == reasonDependencyWaitFailed && !result.DeployStarted
 	generation, err := strconv.ParseInt(p.Annotations["atmos.tools/generation"], decimalBase, generationBits)
 	if err != nil {
 		return err

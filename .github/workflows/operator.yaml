@@ -24,17 +24,25 @@ jobs:
           add-to-path: 'true'
       - id: release
         env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           base=${BASE:-HEAD}
           if [[ $base =~ ^0+$ ]]; then base=HEAD^; fi
-          if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]] && git diff --quiet "$base"...HEAD -- operator plugins/operator pkg/kube/manifest .github/workflows/operator.yaml; then
-            exit 0
+          if [[ $GITHUB_EVENT_NAME == pull_request && $PR_BASE_REF != "$DEFAULT_BRANCH" ]]; then
+            base=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
           fi
           release=$(atmos plugin release plan --inventory plugins/releases.yaml --base "$base" --format json |
             jq -e '.packages.include[] | select(.name == "operator")')
+          source=$(jq -er '.source' <<<"$release")
+          # The planner above requires a plugin version change for shared build
+          # inputs. Also exercise operator fixtures when only their tests change.
+          if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]] && git diff --quiet "$base"...HEAD -- plugins/operator operator; then
+            exit 0
+          fi
           {
-            echo "source=$(jq -r '.source' <<<"$release")"
+            echo "source=$source"
             echo "version=$(jq -r '.version' <<<"$release")"
             echo "changed=true"
           } >> "$GITHUB_OUTPUT"

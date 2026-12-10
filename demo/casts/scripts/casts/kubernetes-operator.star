@@ -18,7 +18,7 @@ def operator_cast_policy(text):
 
 def main():
     config = demo_config("examples/kubernetes-operator/reviewed-apply", fixture="kubernetes-operator")
-    config["working_directory"] = os.getenv("ATMOS_OPERATOR_CAST_PROJECT") or "../../examples/kubernetes-operator"
+    config["working_directory"] = "../../examples/kubernetes-operator"
     config["defaults"]["cast"]["height"] = 20
     # These steps capture pipes. Terminal players need CRLF to return to column one.
     config["replacements"].update({"\r\n": "\r\n", "\n": "\r\n"})

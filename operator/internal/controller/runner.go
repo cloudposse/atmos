@@ -124,7 +124,7 @@ func Run(ctx context.Context, c client.Client, namespace string) error {
 		return err
 	}
 	if err := r.checkout(ctx); err != nil {
-		return err
+		return errors.Join(err, r.record(runResult{Reason: reasonCheckoutFailed}))
 	}
 	return r.reconcileKind(ctx, podEnv.GetString("DESTROY") == "true")
 }
