@@ -33,6 +33,7 @@ def prepare_lab():
         command(["kubernetes", "apply", component, "-s", "demo"])
     # The sandbox is local. Keep credentials and kubeconfig outside the recording.
     recording_env = {
+        "ATMOS_THEME": "MaterialDesignColors",
         "KUBECONFIG": work + "/kubeconfig",
         "PR_HEAD_SHA": head, "PR_API": s["url"] + "/api/v1/" + ROUTE + "/pulls/" + str(pr["number"]),
         "COMMENTS_API": s["url"] + "/api/v1/" + ROUTE + "/issues/" + str(pr["number"]) + "/comments",

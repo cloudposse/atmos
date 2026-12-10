@@ -1,4 +1,4 @@
-load("../../casts.star", "demo_config", "finish")
+load("../../casts.star", "demo_config", "demo_policy", "finish")
 
 def approve_and_merge(c):
     c.run("""jq -Rs '{body: .}' "$GITHUB_STEP_SUMMARY" | curl -fsS --netrc-file "$AUTHOR_NETRC" -H 'Content-Type: application/json' --data-binary @- "$COMMENTS_API" >/dev/null""")
@@ -11,9 +11,18 @@ revision=$(curl -fsS "$PR_API" | jq -er .merge_commit_sha)
 kubectl -n operator-demo get atmoscomponent message -o json |
     jq -e --arg plan "$plan" --arg revision "$revision" '.status.plan == $plan and .status.lastAppliedRevision == $revision'""")
 
+def operator_cast_policy(text):
+    demo_policy(text)
+    if "\n" in text.replace("\r\n", ""):
+        fail("operator cast contains a line feed without a carriage return")
+
 def main():
     config = demo_config("examples/kubernetes-operator/reviewed-apply", fixture="kubernetes-operator")
     config["working_directory"] = "../../examples/kubernetes-operator"
+    config["defaults"]["cast"]["height"] = 20
+    # These steps capture pipes. Terminal players need CRLF to return to column one.
+    config["replacements"].update({"\r\n": "\r\n", "\n": "\r\n"})
+    config["policy"] = operator_cast_policy
     rec = cast.recorder(title="Apply a reviewed Terraform plan with the Atmos operator", **config)
     rec.comment("Preview the pull request in K3s and upload its Terraform plan to S3")
     rec.run('atmos operator branch-plan -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message',
