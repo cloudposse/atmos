@@ -129,9 +129,9 @@ reference file:
 | User has a Taskfile.yml (go-task) | [from-taskfile.md](references/from-taskfile.md) |
 | `cloudposse/github-action-atmos-component-updater` | [from-component-updater.md](references/from-component-updater.md) |
 | Terragrunt (`terragrunt.hcl` or `terragrunt.stack.hcl`) | [from-terragrunt.md](references/from-terragrunt.md) |
-| mise config (`mise.toml`, `.mise.toml`, `.mise/config.toml`, `.tool-versions`) for tool versions | [from-mise.md](references/from-mise.md) |
+| mise config or mise-managed `.tool-versions` | [from-mise.md](references/from-mise.md) |
 | `aqua.yaml` (Aqua CLI) for tool versions | [from-aqua.md](references/from-aqua.md) |
-| asdf plugins | [Guide](references/from-asdf.md) |
+| asdf plugins or asdf-managed `.tool-versions` | [Guide](references/from-asdf.md) |
 | tfenv (.terraform-version) | [Guide](references/from-tfenv.md) |
 | tofuenv (.opentofu-version) | [Guide](references/from-tofuenv.md) |
 | tenv | [Guide](references/from-tenv.md) |
@@ -140,9 +140,9 @@ reference file:
 | Scanner actions (TFLint, Checkov, Trivy, KICS, Infracost, tfsec) | [to-native-ci-scanners.md](references/to-native-ci-scanners.md) |
 | User is migrating off Rain / raw CloudFormation | [from-rain.md](references/from-rain.md) |
 
-The remote-state-bridge pattern makes progressive migration possible. It lets a team migrate one
-component at a time. Without it, the team must migrate everything at once. Use this pattern when
-the user has existing Terraform state that a new Atmos component must read.
+If only `.tool-versions` is present, ask which manager owns it.
+
+Use the remote-state bridge to migrate one component at a time when it needs outputs from an unmigrated dependency.
 
 ### Common Problems in Task-Runner Migration
 
@@ -310,7 +310,7 @@ Push back if a user or another agent proposes one of these methods during migrat
 - **"You must rewrite all `.tfvars` files as YAML before you run Atmos."** This is false. Native
   stack YAML is the best final format for inheritance and composition. But `!include` lets the
   user keep existing `.tfvars` files during a step-by-step migration.
-- Keep casks in Homebrew and check Aqua registry compatibility before porting packages.
+- **"Port the whole Brewfile blindly."** Keep casks in Homebrew and check each CLI against the Aqua registry.
 - **"Delete your workspace state and start over."** This is false. Connect the existing state
   with `metadata.terraform_workspace` and the remote-state-bridge pattern.
 - **"Add a Gomplate datasource for everything."** This is false. Use a YAML function first.

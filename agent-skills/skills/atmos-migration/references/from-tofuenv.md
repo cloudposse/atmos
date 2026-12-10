@@ -75,12 +75,16 @@ atmos toolchain install
 | tofuenv command | Atmos toolchain equivalent |
 |---|---|
 | `tofuenv install 1.10.3` | `atmos toolchain install opentofu@1.10.3` |
-| `tofuenv use 1.10.3` (switches the global default in `~/.tofuenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" opentofu 1.10.3` (writes the home-level default) |
+| `tofuenv use 1.10.3` (switches the global default in `~/.tofuenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" opentofu 1.10.3` (writes only the named file) |
 | `tofuenv pin` (writes `.opentofu-version` in the current directory) | `atmos toolchain add opentofu@1.10.3 --default` (replaces the project version list for this tool) |
 | `tofuenv version-name` | `atmos toolchain get opentofu` |
 | `tofuenv list` (installed versions) | `atmos toolchain list` |
-| `tofuenv list-remote` (available versions) | `atmos toolchain get opentofu --all` |
+| `tofuenv list-remote` (available versions) | `atmos toolchain get opentofu --all --limit 0` |
 | `tofuenv uninstall 1.10.3` | `atmos toolchain uninstall opentofu@1.10.3` |
+
+Atmos reads the configured project versions file. To use the home file, select it explicitly
+with `--tool-versions "$HOME/.tool-versions"` on the toolchain command. Projects do not inherit
+its pins automatically.
 
 ## Shell Integration
 
@@ -125,13 +129,14 @@ Run `atmos` commands, including the shell integration commands above, from the d
 contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
 (short form `-C /path/to/project`) to the command.
 
-**Important: this is a static snapshot, not tofuenv's dynamic per-directory resolution.**
-tofuenv's shim re-reads `.opentofu-version` on every command. Changing directory into a different
-project automatically switches versions. `atmos toolchain env` sets the resolved paths for the
-*current* directory into `PATH` one time, at eval time. It does not update automatically when you
-change directory. Re-run the `eval` line after you switch projects. Or, when you work across
-multiple projects, use `atmos terraform ...` instead of bare `tofu`. `atmos terraform ...` always
-resolves the version per invocation, regardless of shell state.
+**Switching projects.** Shell activation prepends installed tools to the current `PATH`.
+If the new project has a missing or undeclared tool, the old executable can still be found.
+Start a fresh terminal without the previous project's tool paths, or restore your pre-activation
+`PATH`. In the new project, run `atmos toolchain install`, activate using the command for your
+shell above, and verify `command -v tofu` (PowerShell: `Get-Command tofu`).
+
+For OpenTofu components configured with `components.terraform.command: tofu`, `atmos terraform`
+resolves the tool for each invocation.
 
 ## Functional Gaps
 

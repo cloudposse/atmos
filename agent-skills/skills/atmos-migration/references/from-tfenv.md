@@ -69,12 +69,16 @@ atmos toolchain install
 | tfenv command | Atmos toolchain equivalent |
 |---|---|
 | `tfenv install 1.9.8` | `atmos toolchain install terraform@1.9.8` |
-| `tfenv use 1.9.8` (switches the global default in `~/.tfenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" terraform 1.9.8` (writes the home-level default) |
+| `tfenv use 1.9.8` (switches the global default in `~/.tfenv/version`) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" terraform 1.9.8` (writes only the named file) |
 | `tfenv pin` (writes `.terraform-version` in the current directory) | `atmos toolchain add terraform@1.9.8 --default` (replaces the project version list for this tool) |
 | `tfenv version-name` | `atmos toolchain get terraform` |
 | `tfenv list` (installed versions) | `atmos toolchain list` |
-| `tfenv list-remote` (available versions) | `atmos toolchain get terraform --all` |
+| `tfenv list-remote` (available versions) | `atmos toolchain get terraform --all --limit 0` |
 | `tfenv uninstall 1.9.8` | `atmos toolchain uninstall terraform@1.9.8` |
+
+Atmos reads the configured project versions file. To use the home file, select it explicitly
+with `--tool-versions "$HOME/.tool-versions"` on the toolchain command. Projects do not inherit
+its pins automatically.
 
 ## Shell Integration
 
@@ -119,13 +123,13 @@ Run `atmos` commands, including the shell integration commands above, from the d
 contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
 (short form `-C /path/to/project`) to the command.
 
-**Important: this is a static snapshot, not tfenv's dynamic per-directory resolution.** tfenv's
-shim re-reads `.terraform-version` on every command. So when you `cd` into a different project,
-tfenv switches versions automatically. `atmos toolchain env` sets `PATH` once, at eval time, using
-the resolved paths of the *current* directory. It does not update automatically when you `cd`.
-Re-run the `eval` line after you switch projects. Or use `atmos terraform ...` instead of bare
-`terraform` when you work across multiple projects. The `atmos terraform ...` command always
-resolves the version per invocation, regardless of shell state.
+**Switching projects.** Shell activation prepends installed tools to the current `PATH`.
+If the new project has a missing or undeclared tool, the old executable can still be found.
+Start a fresh terminal without the previous project's tool paths, or restore your pre-activation
+`PATH`. In the new project, run `atmos toolchain install`, activate using the command for your
+shell above, and verify `command -v terraform` (PowerShell: `Get-Command terraform`).
+
+For Terraform components, `atmos terraform` resolves the tool for each invocation.
 
 ## Functional Gaps
 

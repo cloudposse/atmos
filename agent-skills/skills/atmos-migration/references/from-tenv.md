@@ -14,22 +14,19 @@ tenv replaces tfenv and tofuenv. It is one binary that manages version pinning f
 Terraform, OpenTofu, Terragrunt, Terramate, and Atmos itself. Each tool uses its own version
 file, or a `tenv <tool> use` command.
 
-Note: tenv can pin a version of the Atmos CLI. This is a separate, unrelated feature from the
-Atmos toolchain described in this guide. Treat tenv's `atmos` entry like any other tool it
-manages: migrate its pin to a `.tool-versions` line the same way you migrate the others.
-
-The Atmos toolchain treats each tool as an independent tool declaration. To migrate, apply the
-same one-line-per-tool process to each tool that tenv currently manages.
+The four infrastructure tools use `.tool-versions`. Atmos selects its own CLI version from
+`version.use` in `atmos.yaml`. Start with an [independent Atmos installation](https://atmos.tools/install)
+so the project pin can take effect when you invoke `atmos` without tenv.
 
 ## Version Files and Tool Names
 
-| tenv-managed file      | Tool         | `.tool-versions` line     |
+| tenv-managed file      | Tool         | Atmos project pin     |
 |-------------------------|--------------|----------------------------|
 | `.terraform-version`    | Terraform    | `terraform <version>`      |
 | `.opentofu-version`     | OpenTofu     | `opentofu <version>`       |
 | `.terragrunt-version`   | Terragrunt   | `terragrunt <version>`     |
 | `.terramate-version`    | Terramate    | `terramate <version>`      |
-| `.atmos-version`        | Atmos        | `atmos <version>`          |
+| `.atmos-version`        | Atmos        | `version.use` in `atmos.yaml`          |
 
 Convert only the files that exist in the repo. Most projects use 1 or 2 of these files. Few
 projects use all 5.
@@ -42,12 +39,10 @@ projects use all 5.
 1.9.8
 # .terragrunt-version
 0.67.0
+# .atmos-version
+1.234.0
 ```
 You can also set versions with commands: `tenv terraform use 1.9.8` or `tenv terragrunt use 0.67.0`.
-
-Terramate and Atmos follow the same pattern: a `.terramate-version` file converts to a
-`terramate <version>` line, and an `.atmos-version` file converts to an `atmos <version>` line.
-They are omitted from this example only to keep it short.
 
 **After:**
 ```text
@@ -57,6 +52,8 @@ terragrunt 0.67.0
 ```
 ```yaml
 # atmos.yaml
+version:
+  use: "1.234.0"
 toolchain:
   aliases:
     terraform: hashicorp/terraform
@@ -77,7 +74,9 @@ atmos toolchain install
 1. **Identify which version files exist** in the repo. See the mapping table above. If a file is
   missing but a version is pinned another way, run `tenv <tool> detect` to find the current
   resolved version.
-2. **Add one `.tool-versions` line for each tool.** Use the mapping table.
+2. **Copy each infra tool pin into `.tool-versions`.** If tenv also pins Atmos, copy its resolved
+  release into `version.use` in `atmos.yaml`. If that release lacks the toolchain commands,
+  agree on and test a compatible Atmos upgrade before removing tenv.
 3. **Add the `toolchain:` block** to `atmos.yaml` if the repo does not already have one. See
   Before/After above. If OpenTofu is the primary binary for `atmos terraform` commands, add
   `components.terraform.command: tofu` too.
@@ -87,7 +86,10 @@ atmos toolchain install
   version is part of that unit's contract. Use this instead of a repo-wide default. See the
   "Default Rule" in [atmos-toolchain](../../atmos-toolchain/SKILL.md).
 6. **Remove the version files and uninstall tenv last.** Do this only after the team verifies
-  that `atmos` commands resolve every tool correctly without tenv.
+  the independent install works. In a fresh shell with tenv removed from `PATH`, check
+  `command -v atmos` (PowerShell: `Get-Command atmos`), then run `atmos describe config --query .version.use` in the project
+  to check the pin. Run `atmos toolchain install` with the standalone CLI and verify the installed
+  tools before deleting their pins.
 
 ## Command Mapping
 
@@ -99,13 +101,13 @@ atmos toolchain install
 | `tenv tofu use 1.10.3` | `atmos toolchain set opentofu 1.10.3` |
 | `tenv terragrunt install 0.67.0` | `atmos toolchain install terragrunt@0.67.0` |
 | `tenv terramate install 1.9.0` | `atmos toolchain install terramate@1.9.0` |
-| `tenv atmos install 1.199.0` | `atmos toolchain install atmos@1.199.0` |
+| `tenv atmos install 1.234.0` | `atmos version install 1.234.0` (preinstall the CLI release selected by `version.use`) |
 | `tenv terraform list` (installed) | `atmos toolchain list` |
-| `tenv terraform list --remote` (available) | `atmos toolchain get terraform --all` |
+| `tenv terraform list --remote` (available) | `atmos toolchain get terraform --all --limit 0` |
 | `tenv terraform detect` | `atmos toolchain get terraform` |
 | `tenv terraform uninstall 1.9.8` | `atmos toolchain uninstall terraform@1.9.8` |
 
-For the last 4 rows, replace `terraform` with `opentofu`, `terragrunt`, `terramate`, or `atmos` as
+For the last 4 rows, replace `terraform` with `opentofu`, `terragrunt`, or `terramate` as
 needed (use `opentofu`, not `tofu`, as the Atmos toolchain tool identifier).
 
 ## Shell Integration
@@ -162,16 +164,15 @@ Run `atmos` commands, including the shell integration commands above, from the d
 contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
 (short form `-C /path/to/project`) to the command.
 
-**Important: `atmos toolchain env` creates a static snapshot. It does not repeat tenv's
-per-directory resolution.** tenv's shims read their version files again on every command. Because
-of this, changing directories (`cd`) into a different project automatically switches versions for
-every tool tenv manages.
+**Switching projects.** Shell activation prepends installed tools to the current `PATH`.
+If the new project has a missing or undeclared tool, the old executable can still be found.
+Start a fresh terminal without the previous project's tool paths, or restore your pre-activation
+`PATH`. In the new project, run `atmos toolchain install`, activate using the command for your
+shell above, and verify each executable with `command -v` (PowerShell: `Get-Command`).
 
-`atmos toolchain env` writes the current directory's resolved paths into `PATH` one time, at eval
-time. It does not update automatically when you change directories. Re-run the `eval` line after
-you switch projects. Alternatively, when you work across multiple projects, use
-`atmos terraform ...` instead of bare tool commands. `atmos terraform ...` always resolves the
-version for each invocation, regardless of shell state.
+For Terraform and OpenTofu components, `atmos terraform` resolves the tool for each invocation.
+Run Terragrunt and Terramate through a workflow or custom command with the tool declared in
+`dependencies.tools`.
 
 ## Functional Gaps
 
