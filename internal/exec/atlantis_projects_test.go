@@ -47,7 +47,7 @@ func TestAtlantisDefaultProjects(t *testing.T) {
 	assert.Equal(t, "deploy", p.Dir)
 	assert.Equal(t, "default", p.Workspace)
 	assert.Equal(t, []string{"approved"}, p.ApplyRequirements)
-	assert.ElementsMatch(t, []string{"../components/terraform/shared/app/**/*", "../stacks/orgs/dev.yaml", "../stacks/common.yml", "atmos.yaml", "../atlantis.yaml"}, p.Autoplan.WhenModified)
+	assert.ElementsMatch(t, []string{"../components/terraform/shared/app/**/*", "../stacks/orgs/dev.yaml", "../stacks/common.yml", "atmos.yaml", "../atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*", "../atmos.d/**/*", "../.atmos.d/**/*"}, p.Autoplan.WhenModified)
 	assert.Equal(t, atlantisWorkflow("web/app", "Dev & QA"), out.Workflows[p.Workflow])
 	assert.Contains(t, out.Workflows[p.Workflow].(map[string]any)["plan"].(map[string]any)["steps"].([]any)[0].(map[string]any)["run"], "'Dev & QA'")
 	assert.Equal(t, "orgs-prod-hello", out.Projects[1].Name)
@@ -243,7 +243,7 @@ func TestAtlantisIdenticalDeploymentAcrossFiles(t *testing.T) {
 	out, err := generateAtlantisProjects(&schema.AtmosConfiguration{}, paths, &atlantisGenerationOptions{}, stacks)
 	require.NoError(t, err)
 	require.Len(t, out.Projects, 1)
-	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "atmos.yaml", "atlantis.yaml", "stacks/primary.yaml", "stacks/extra.yaml", "stacks/shared.yaml", "stacks/a.yaml", "stacks/b.yaml"}, out.Projects[0].Autoplan.WhenModified)
+	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "atmos.yaml", "atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*", "stacks/primary.yaml", "stacks/extra.yaml", "stacks/shared.yaml", "stacks/a.yaml", "stacks/b.yaml"}, out.Projects[0].Autoplan.WhenModified)
 }
 
 func TestAtlantisPathsBeforeGitInit(t *testing.T) {

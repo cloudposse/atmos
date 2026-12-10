@@ -73,7 +73,7 @@ func TestCLIAtlantisDemo(t *testing.T) {
 		require.Equal(t, []string{"approved"}, project.ApplyRequirements)
 		require.True(t, project.Autoplan.Enabled)
 		require.ElementsMatch(t, []string{
-			"components/terraform/hello/**/*", "stacks/deploy/" + stack + ".yaml", "atmos.yaml", "atlantis.yaml",
+			"components/terraform/hello/**/*", "stacks/deploy/" + stack + ".yaml", "atmos.yaml", "atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*",
 		}, project.Autoplan.WhenModified)
 		workflow, ok := config.Workflows[project.Workflow]
 		require.True(t, ok)

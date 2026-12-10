@@ -29,13 +29,13 @@ func TestAtlantisTemplateVersion(t *testing.T) {
 	}
 }
 
-func TestAtlantisSelectedByFileAndAffectedPair(t *testing.T) {
-	stacks := map[string]any{"orgs/a": atlantisStack("dev", map[string]any{"app": map[string]any{}}), "orgs/b": atlantisStack("qa", map[string]any{"app": map[string]any{}})}
-	opts := &atlantisGenerationOptions{affectedProjects: map[[2]string]bool{{"orgs/a", "app"}: true}}
+func TestAtlantisAffectedLogicalNameCollidesWithFilename(t *testing.T) {
+	stacks := map[string]any{"qa": atlantisStack("dev", map[string]any{"app": map[string]any{}}), "orgs/b": atlantisStack("qa", map[string]any{"app": map[string]any{}})}
+	opts := &atlantisGenerationOptions{affectedProjects: map[[2]string]bool{{"qa", "app"}: true}}
 	output, err := generateAtlantisProjects(&schema.AtmosConfiguration{}, atlantisTestPaths(t), opts, stacks)
 	require.NoError(t, err)
 	require.Len(t, output.Projects, 1)
-	assert.Equal(t, "dev-app", output.Projects[0].Name)
+	assert.Equal(t, "qa-app", output.Projects[0].Name)
 }
 
 func TestAtlantisParallelDeploymentWorkdirs(t *testing.T) {

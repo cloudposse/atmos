@@ -211,7 +211,7 @@ func (g *atlantisGenerator) selected(info *schema.ConfigAndStacksInfo) (bool, er
 	if len(g.opts.stacks) > 0 && !slices.Contains(g.opts.stacks, file) && !slices.Contains(g.opts.stacks, logical) {
 		return false, nil
 	}
-	if g.opts.affectedProjects != nil && !g.opts.affectedProjects[[2]string{logical, name}] && !g.opts.affectedProjects[[2]string{file, name}] {
+	if g.opts.affectedProjects != nil && !g.opts.affectedProjects[[2]string{logical, name}] {
 		return false, nil
 	}
 	if g.opts.selectors.hasSelectors() {

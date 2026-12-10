@@ -33,6 +33,13 @@ func TestAtlantisPathsThroughRepositoryAlias(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"../components/app/**/*", "stacks/dev.yaml"}, watches)
 
+	paths.stacksDir = filepath.Join(alias, "project")
+	require.NoError(t, os.WriteFile(filepath.Join(paths.stacksDir, "common.yaml"), nil, 0o600))
+	require.NoError(t, os.Symlink("common.yaml", filepath.Join(paths.stacksDir, "dev.yaml")))
+	watches, err = paths.watchManifests("dev", nil)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"dev.yaml", "common.yaml"}, watches)
+
 	outside := filepath.Join(parent, "outside")
 	require.NoError(t, os.Mkdir(outside, 0o755))
 	require.NoError(t, os.Symlink(outside, filepath.Join(repo, "external")))
