@@ -108,6 +108,16 @@ their declared `options`; `false` remains a valid answer for a required boolean.
 earlier field answers through `answers`; use CEL (`&&`, `||`, `!`) for compound logic because the
 map-style `{all, any, not}` form is not accepted by scaffold manifests.
 
+## Stack-compatible scaffolds
+
+A scaffold used by [`stack create`](/cli/commands/stack/stack-create) declares
+`spec.stack.manifest`, the rendered manifest path relative to the generation root.
+Use `{{ .Config.stack_file }}` in both that declaration and the corresponding
+file's `target` to respect the caller's `--file` selection. The stack command uses
+the same template catalog and renderer, then validates the stack and all output
+paths before running hooks or creating files. General scaffolding and project
+initialization remain available for the same recipe.
+
 ## Computed Fields
 
 A `type: computed` field is never prompted for and can't be set with `--set` — its `value:` is
@@ -572,7 +582,8 @@ stores, Git, and CI integrations.
 
   <dt>`--base-ref`</dt>
   <dd>
-    Override the recorded merge base (used with `--update`; defaults to `HEAD`). Only applies to
+    Override the recorded merge base (used with `--update`; uses the initial-generation commit
+    when recorded, otherwise `HEAD`). Only applies to
     `--update-strategy=tracked` — `rendered`'s base comes from the target's own recorded
     `.atmos/scaffold.yaml`, not `--base-ref`. Combining `--base-ref` with
     `--update-strategy=rendered` is rejected; drop `--base-ref` when using `rendered`.
@@ -601,7 +612,7 @@ stores, Git, and CI integrations.
   </dd>
 
   <dt>`--merge-strategy` (default `manual`)</dt>
-  <dd>Choose `manual`, `ours`, or `theirs` for merge conflicts.</dd>
+  <dd>Choose `manual`, `ours`, or `theirs` for merge conflicts. Unresolved manual conflicts return a nonzero exit code.</dd>
 
   <dt>`--max-changes` (default `50`)</dt>
   <dd>

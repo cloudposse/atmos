@@ -1,12 +1,17 @@
 package ci
 
 import (
+	"os"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/viperguard"
 )
 
 func TestReportingGates(t *testing.T) {
@@ -99,4 +104,75 @@ func TestFeatureGates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkerModeOverridesAutomaticCIWithoutDiscardingMetadata(t *testing.T) {
+	for _, env := range []string{"ATMOS_CI", "CI", "GITHUB_ACTIONS"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "true")
+			t.Setenv(WorkerModeEnv, "false")
+			assert.False(t, ResolveMode(true))
+			assert.False(t, ModeEnabled(nil))
+			assert.Equal(t, "true", os.Getenv(env))
+			cmd := &cobra.Command{Use: "test"}
+			cmd.Flags().Bool("ci", false, "")
+			require.NoError(t, cmd.Flags().Set("ci", "true"))
+			assert.True(t, ModeEnabled(cmd), "explicit child flag wins")
+			t.Setenv(WorkerModeEnv, "true")
+			require.NoError(t, cmd.Flags().Set("ci", "false"))
+			assert.False(t, ModeEnabled(cmd))
+			assert.True(t, ResolveMode(false))
+		})
+	}
+}
+
+func TestWorkerModeDisablesProviderGroupingAndReporter(t *testing.T) {
+	p := registerGrouping(t)
+	config := &schema.AtmosConfiguration{CI: schema.CIConfig{Enabled: true}}
+	t.Setenv(WorkerModeEnv, "false")
+	ran := false
+	require.NoError(t, Group(config, DimensionPhase, "hidden", func() error { ran = true; return nil }))
+	assert.True(t, ran)
+	assert.Empty(t, p.started)
+	reporter := NewReporter(config).(*reporter)
+	assert.Nil(t, reporter.detected)
+	assert.False(t, reporter.forced)
+	// Provider detection remains available independently of the output mode.
+	assert.NotNil(t, Detect())
+}
+
+// CI reporters can resolve mode while another goroutine renders themed output.
+func TestModeEnabledConcurrentThemeBinding(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	t.Cleanup(SwapRegistryForTest())
+	t.Setenv(WorkerModeEnv, "")
+	t.Setenv("ATMOS_CI_MODE_RACE_TEST", "false")
+	t.Setenv("ATMOS_THEME", "dark")
+	require.NoError(t, viperguard.BindEnv(modeFlag, "ATMOS_CI_MODE_RACE_TEST"))
+
+	const iterations = 200
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() {
+		defer workers.Done()
+		<-start
+		for range iterations {
+			assert.NoError(t, viperguard.BindEnv("settings.terminal.theme", "ATMOS_THEME", "THEME"))
+		}
+	}()
+	go func() {
+		defer workers.Done()
+		<-start
+		for range iterations {
+			assert.False(t, ModeEnabled(nil))
+		}
+	}()
+	close(start)
+	workers.Wait()
+
+	require.Equal(t, "dark", viperguard.GetString("settings.terminal.theme"))
+	t.Setenv("ATMOS_CI_MODE_RACE_TEST", "true")
+	require.True(t, ModeEnabled(nil), "guarded reads must still honor configured CI mode")
 }

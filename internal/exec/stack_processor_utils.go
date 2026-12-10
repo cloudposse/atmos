@@ -14,13 +14,15 @@ import (
 	"sync"
 
 	cockroachErrors "github.com/cockroachdb/errors"
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/pkg/errors"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -28,6 +30,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
+	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
 )
@@ -153,6 +156,12 @@ func extractLocalsFromRawYAML(atmosConfig *schema.AtmosConfiguration, yamlConten
 	// pair. Deep-copy on retrieval to keep the cache value immutable across
 	// concurrent callers.
 	cacheKey := localsCacheKey(filePath, yamlContent)
+	if atmosConfig != nil {
+		cacheKey += "\x00edition=" + atmosConfig.Edition
+	}
+	if atmosConfig != nil && atmosConfig.PreserveStackLiterals {
+		cacheKey += "\x00stack-literals"
+	}
 	if raw, found := localsExtractionCache.Load(cacheKey); found {
 		if cached, ok := raw.(*extractLocalsResult); ok {
 			return cloneExtractLocalsResult(cached), nil
@@ -356,7 +365,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, manifestLoadFile: filePath})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, manifestLoadFile: filePath, yamlSource: true})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -609,6 +618,23 @@ func ProcessYAMLConfigFiles(
 ) {
 	defer perf.Track(atmosConfig, "exec.ProcessYAMLConfigFiles")()
 
+	return processYAMLConfigFilesWithOptions(atmosConfig, stacksBasePath, terraformComponentsBasePath,
+		helmfileComponentsBasePath, packerComponentsBasePath, ansibleComponentsBasePath, filePaths,
+		processStackDeps, processComponentDeps, ignoreMissingFiles, nil)
+}
+
+// processYAMLConfigFilesWithOptions shares the ordinary merge pipeline while propagating loader restrictions to every import.
+//
+//nolint:revive,gocognit,cyclop,funlen // Shared existing concurrent merge pipeline preserves its arguments, return shape, and processing order.
+func processYAMLConfigFilesWithOptions(
+	atmosConfig *schema.AtmosConfiguration,
+	stacksBasePath, terraformComponentsBasePath, helmfileComponentsBasePath, packerComponentsBasePath, ansibleComponentsBasePath string,
+	filePaths []string,
+	processStackDeps, processComponentDeps, ignoreMissingFiles bool,
+	loadOptions *StackLoadOptions,
+) ([]string, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
+	defer perf.Track(atmosConfig, "exec.processYAMLConfigFilesWithOptions")()
+
 	count := len(filePaths)
 	listResult := make([]string, count)
 	mapResult := make(map[string]any, count)
@@ -619,6 +645,9 @@ func ProcessYAMLConfigFiles(
 	results := make(chan stackProcessResult, count)
 	var wg sync.WaitGroup
 	wg.Add(count)
+	// Workers must finish before callers can change shared state, including on error.
+	// The results buffer holds every worker's result even if collection stops early.
+	defer wg.Wait()
 
 	for i, filePath := range filePaths {
 		go func(i int, p string) {
@@ -645,14 +674,18 @@ func ProcessYAMLConfigFiles(
 				mergeContext.EnableProvenance()
 			}
 
-			processingResult, mergeContext, err := ProcessYAMLConfigFileWithContext(
+			processingResult, mergeContext, err := processYAMLConfigFileWithContextInternal(
 				atmosConfig,
 				stackBasePath,
 				p,
+				stackBasePath,
+				schema.StackImportNestedImportsLocal,
 				map[string]map[string]any{},
 				nil,
+				nil,
+				stackimports.MetadataScope{Config: atmosConfig},
 				ignoreMissingFiles,
-				false,
+				loadOptions != nil && loadOptions.SkipTemplates,
 				atmosConfig != nil && atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
 				false,
 				map[string]any{},
@@ -661,6 +694,7 @@ func ProcessYAMLConfigFiles(
 				map[string]any{},
 				"",
 				mergeContext,
+				loadOptions,
 			)
 			if err != nil {
 				results <- stackProcessResult{index: i, err: err}
@@ -706,6 +740,12 @@ func ProcessYAMLConfigFiles(
 				return
 			}
 
+			if loadOptions != nil && loadOptions.StaticOnly {
+				// Retain merged globals so an empty stack can still resolve its logical name.
+				for _, section := range []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName} {
+					finalConfig[section] = processingResult.DeepMergedConfig[section]
+				}
+			}
 			finalConfig["imports"] = uniqueImports
 
 			yamlConfig, err := u.ConvertToYAML(finalConfig)
@@ -833,6 +873,8 @@ type StackLoadOptions struct {
 	// SkipTemplates keeps Go templates unevaluated in the manifest and in everything it imports,
 	// whatever each import declares.
 	SkipTemplates bool
+	// StaticOnly rejects remote imports rather than downloading or authenticating to resolve them.
+	StaticOnly bool
 }
 
 // ProcessYAMLConfigFileWithOptions is ProcessYAMLConfigFile for callers that only need to choose where
@@ -855,6 +897,7 @@ func ProcessYAMLConfigFileWithOptions(
 		map[string]map[string]any{},
 		nil,
 		nil,
+		stackimports.MetadataScope{Config: atmosConfig},
 		options.IgnoreMissingFiles,
 		options.SkipTemplates,
 		atmosConfig != nil && atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
@@ -903,6 +946,7 @@ func ProcessYAMLConfigFileWithContext(
 		// Top-level call: no accumulated import-path context yet. It is built up
 		// from earlier imports as the manifest's import list is processed.
 		nil,
+		stackimports.MetadataScope{Config: atmosConfig},
 		ignoreMissingFiles,
 		skipTemplatesProcessingInImports,
 		ignoreMissingTemplateValues,
@@ -919,6 +963,10 @@ func ProcessYAMLConfigFileWithContext(
 
 // importFileResult holds the result of processing a single import file in parallel.
 type importFileResult struct {
+	unitFragments                []map[string]any
+	yamlOnlyConfig               map[string]any
+	importedUnitSources          map[string]string
+	importMetadata               schema.StackImportMetadata
 	index                        int
 	importFile                   string
 	yamlConfig                   map[string]any
@@ -1168,6 +1216,7 @@ func processYAMLConfigFileWithContextInternal(
 	importsConfig map[string]map[string]any,
 	context map[string]any,
 	importPathContext map[string]any,
+	metadataScope stackimports.MetadataScope,
 	ignoreMissingFiles bool,
 	skipTemplatesProcessingInImports bool,
 	ignoreMissingTemplateValues bool,
@@ -1180,7 +1229,16 @@ func processYAMLConfigFileWithContextInternal(
 	mergeContext *m.MergeContext,
 	loadOptions *StackLoadOptions,
 ) (*schema.StackManifestProcessingResult, *m.MergeContext, error) {
+	// Keep literal preservation local to stack loading; generic/config/workflow decoders
+	// retain their existing plain-string contract. Includes inherit this copy.
+	stackConfig := *atmosConfig
+	stackConfig.PreserveStackLiterals = true
+	atmosConfig = &stackConfig
 	var stackConfigs []map[string]any
+	// Units imported from a configuration provider are the base layer of the manifest: any YAML
+	// component of the same name, wherever it is imported, merges over the unit's own data.
+	var unitFragments []map[string]any
+	importedUnitSources := map[string]string{}
 	inheritedNestedImports = normalizeNestedImports(inheritedNestedImports)
 	if localBasePath == "" {
 		localBasePath = basePath
@@ -1293,8 +1351,11 @@ func processYAMLConfigFileWithContextInternal(
 		}
 
 		var tmplErr error
-		stackManifestTemplatesProcessed, tmplErr = processTmpl(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath})
+		var parsedTemplate string
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
 		if tmplErr != nil {
+			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
+			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: stackManifestTemplateInput, Parsed: parsedTemplate})
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that
@@ -1325,7 +1386,8 @@ func processYAMLConfigFileWithContextInternal(
 		// Check if we have merge context to provide enhanced error formatting
 		if mergeContext != nil {
 			// Wrap the error with the sentinel first to preserve it
-			wrappedErr := fmt.Errorf("%w: %v", errUtils.ErrInvalidStackManifest, err)
+			// %w keeps the cause's hints (such as where a missing !include was resolved) reachable.
+			wrappedErr := fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, err)
 			// Then format it with context information
 			e := mergeContext.FormatError(wrappedErr, fmt.Sprintf("stack manifest %q%s", relativeFilePath, stackManifestTemplatesErrorMessage))
 			return nil, nil, e
@@ -1333,6 +1395,11 @@ func processYAMLConfigFileWithContextInternal(
 			e := fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, err, stackManifestTemplatesErrorMessage)
 			return nil, nil, e
 		}
+	}
+
+	// A null mapping key (`null:` or `~:`) would panic JSON Schema validation and merging below.
+	if err := checkStackManifestNullKeys(stackConfigMap, relativeFilePath); err != nil {
+		return nil, nil, err
 	}
 
 	// Store resolved file-level sections in stackConfigMap so they're available during describe_stacks.
@@ -1363,7 +1430,7 @@ func processYAMLConfigFileWithContextInternal(
 	if atmosManifestJsonSchemaFilePath != "" {
 		// Convert the data to JSON and back to Go map to prevent the error:
 		// jsonschema: invalid jsonType: map[interface {}]interface {}
-		dataJson, err := u.ConvertToJSONFast(stackConfigMap)
+		dataJson, err := u.ConvertToJSONFast(yamlsource.Display(stackConfigMap))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1428,6 +1495,11 @@ func processYAMLConfigFileWithContextInternal(
 				return nil, nil, errors.Errorf(atmosManifestJsonSchemaValidationErrorFormat, relativeFilePath, err)
 			}
 		}
+		// Event names depend on the effective edition and registered integrations,
+		// so validate them alongside the static schema (including unused catalogs).
+		if err := validateStackHookEvents(atmosConfig.Edition, stackConfigMap); err != nil {
+			return nil, nil, fmt.Errorf("stack manifest %q: %w", relativeFilePath, err)
+		}
 	}
 
 	// Check if the `overrides` sections exist and if we need to process overrides for the components in this stack manifest and its imports
@@ -1489,12 +1561,46 @@ func processYAMLConfigFileWithContextInternal(
 		return nil, nil, err
 	}
 
-	// Record provenance for each import if provenance tracking is enabled.
-	// Use the import path as the key so we can look it up later when building the final array.
-	if atmosConfig.TrackProvenance && mergeContext != nil && mergeContext.IsProvenanceEnabled() && len(importStructs) > 0 {
-		for i, importStruct := range importStructs {
+	// Conditions use literal metadata so early authentication discovery sees the same facts.
+	localMetadata := stackimports.ReadMetadata(stackYamlConfig, atmosConfig.Templates.Settings.Delimiters)
+	var importedMetadata schema.StackImportMetadata
+	var importWhenCtx *condition.Context
+
+	// accumulatedImportContext carries the `settings`/`vars`/`env` sections defined by
+	// EARLIER imports in this manifest so that LATER imports can reference them in their
+	// import path (e.g. a Git `?ref={{ .settings.context.deployment_repo_version }}`).
+	// It is seeded from the context propagated by the parent import and grows as each
+	// import in this manifest is processed (see the accumulation after the merge block).
+	// This context is used ONLY for templating import path strings — it does not affect
+	// file-content template processing/deferral, nor the authoritative deep-merge order.
+	accumulatedImportContext := importPathContext
+	if accumulatedImportContext == nil {
+		accumulatedImportContext = map[string]any{}
+	}
+
+	log.Trace("Processing import structs", "count", len(importStructs), "file", relativeFilePath, "track_provenance", atmosConfig != nil && atmosConfig.TrackProvenance)
+	for _, importStruct := range importStructs {
+		if importStruct.When.MentionsCELIdentifier("labels") || importStruct.When.MentionsCELIdentifier("tags") {
+			if importWhenCtx == nil {
+				ctx := stackimports.WhenContext()
+				importWhenCtx = &ctx
+			}
+			if err := metadataScope.Activate(importWhenCtx, importedMetadata, localMetadata); err != nil {
+				return nil, nil, err
+			}
+			if !stackimports.IsActive(&importStruct, importWhenCtx) {
+				continue
+			}
+		}
+		childMetadataScope, scopeErr := metadataScope.Child(importedMetadata, localMetadata)
+		if scopeErr != nil {
+			return nil, nil, scopeErr
+		}
+		// Record provenance for each import if provenance tracking is enabled.
+		// Use the import path as the key so we can look it up later when building the final array.
+		if atmosConfig.TrackProvenance && mergeContext != nil && mergeContext.IsProvenanceEnabled() {
 			// Look up position for this import array element.
-			arrayPath := fmt.Sprintf("import[%d]", i)
+			arrayPath := fmt.Sprintf("import[%d]", importStruct.SourceIndex)
 			if pos, exists := positions[arrayPath]; exists {
 				// Get depth from merge context using the dedicated method.
 				depth := mergeContext.GetImportDepth()
@@ -1518,23 +1624,7 @@ func processYAMLConfigFileWithContextInternal(
 				}
 			}
 		}
-	}
 
-	// accumulatedImportContext carries the `settings`/`vars`/`env` sections defined by
-	// EARLIER imports in this manifest so that LATER imports can reference them in their
-	// import path (e.g. a Git `?ref={{ .settings.context.deployment_repo_version }}`).
-	// It is seeded from the context propagated by the parent import and grows as each
-	// import in this manifest is processed (see the accumulation after the merge block).
-	// This context is used ONLY for templating import path strings — it does not affect
-	// file-content template processing/deferral, nor the authoritative deep-merge order.
-	accumulatedImportContext := importPathContext
-	if accumulatedImportContext == nil {
-		accumulatedImportContext = map[string]any{}
-	}
-
-	//nolint:staticcheck // atmosConfig nil check is present.
-	log.Trace("Processing import structs", "count", len(importStructs), "file", relativeFilePath, "track_provenance", atmosConfig != nil && atmosConfig.TrackProvenance)
-	for _, importStruct := range importStructs {
 		imp := importStruct.Path
 		nestedImports := importStruct.NestedImports
 		if nestedImports == "" {
@@ -1546,6 +1636,12 @@ func processYAMLConfigFileWithContextInternal(
 			return nil, nil, fmt.Errorf("%w in the manifest '%s'", errUtils.ErrInvalidImport, relativeFilePath)
 		}
 
+		if loadOptions != nil && loadOptions.StaticOnly {
+			if err := stackimports.ValidateStaticImportPath(atmosConfig, imp, relativeFilePath); err != nil {
+				return nil, nil, err
+			}
+		}
+
 		// Render Go templates in the import path so an import can reference values
 		// (`settings`/`vars`/`env`) defined by earlier imports in this manifest, plus
 		// this import's own `context`. Only the path string is rendered here; the
@@ -1555,6 +1651,23 @@ func processYAMLConfigFileWithContextInternal(
 			return nil, nil, impErr
 		}
 		imp = renderedImp
+		if fragment, handled, importErr := importConfigurationComponents(atmosConfig, imp, &importStruct, loadOptions); handled || importErr != nil {
+			if importErr != nil {
+				return nil, nil, importErr
+			}
+			if err := configurationadapter.MergeImportUnitSources(relativeFilePath, importedUnitSources, configurationadapter.ImportUnitSources(fragment)); err != nil {
+				return nil, nil, err
+			}
+			unitFragments = append(unitFragments, fragment)
+			// Report the provider import with the stack's other imports, keyed by its URI as
+			// remote imports are. It contributes no YAML, so its recorded configuration is empty.
+			importsConfigLock.Lock()
+			if _, recorded := importsConfig[imp]; !recorded {
+				importsConfig[imp] = map[string]any{}
+			}
+			importsConfigLock.Unlock()
+			continue
+		}
 
 		// Snapshot the accumulated context for the child import. The outer loop is
 		// sequential, so this captures only the sections from earlier siblings.
@@ -1569,6 +1682,9 @@ func processYAMLConfigFileWithContextInternal(
 		isRemote := stackimports.IsRemote(imp)
 
 		// Check if the import is a remote URL.
+		if isRemote && loadOptions != nil && loadOptions.StaticOnly {
+			return nil, nil, fmt.Errorf("%w: cannot inspect remote import %q in %q without fetching it", errUtils.ErrInvalidImport, imp, relativeFilePath)
+		}
 		if isRemote {
 			// Resolve the per-import cache TTL, falling back to the global default.
 			importTTL := importStruct.TTL
@@ -1717,6 +1833,7 @@ func processYAMLConfigFileWithContextInternal(
 					importsConfig,
 					mergedContext,
 					childImportContext,
+					childMetadataScope,
 					ignoreMissingFiles,
 					importStruct.SkipTemplatesProcessing || (loadOptions != nil && loadOptions.SkipTemplates),
 					importStruct.IgnoreMissingTemplateValues || (atmosConfig != nil && atmosConfig.Templates.Settings.IgnoreMissingTemplateValues),
@@ -1760,6 +1877,10 @@ func processYAMLConfigFileWithContextInternal(
 					index:                        index,
 					importFile:                   file,
 					yamlConfig:                   importResult.DeepMergedConfig,
+					yamlOnlyConfig:               importResult.YAMLConfig,
+					unitFragments:                importResult.UnitFragments,
+					importMetadata:               importResult.ImportMetadata,
+					importedUnitSources:          importResult.ImportedUnitSources,
 					yamlConfigRaw:                importResult.StackConfig,
 					terraformOverridesInline:     importResult.TerraformOverridesInline,
 					terraformOverridesImports:    importResult.TerraformOverridesImports,
@@ -1780,6 +1901,15 @@ func processYAMLConfigFileWithContextInternal(
 		for _, result := range results {
 			if result.err != nil {
 				return nil, nil, result.err
+			}
+
+			if err := configurationadapter.MergeImportUnitSources(relativeFilePath, importedUnitSources, result.importedUnitSources); err != nil {
+				return nil, nil, err
+			}
+
+			importedMetadata, err = metadataScope.Merge(importedMetadata, result.importMetadata)
+			if err != nil {
+				return nil, nil, err
 			}
 
 			// Store merge context for imported files if provenance tracking is enabled.
@@ -1807,8 +1937,10 @@ func processYAMLConfigFileWithContextInternal(
 				return nil, nil, err
 			}
 
-			// Append to stackConfigs in order.
-			stackConfigs = append(stackConfigs, result.yamlConfig)
+			// Keep provider defaults below all YAML layers, even when a unit arrives
+			// through a nested mixin after an earlier catalog override.
+			unitFragments = append(unitFragments, result.unitFragments...)
+			stackConfigs = append(stackConfigs, result.yamlOnlyConfig)
 
 			// Record metadata for this import.
 			// We record every time we encounter an import to track all files that import it,
@@ -1909,6 +2041,23 @@ func processYAMLConfigFileWithContextInternal(
 		stackConfigs = append(stackConfigs, stackConfigMap)
 	}
 
+	var yamlConfig map[string]any
+	// Imported units are the lowest layer, so the imports and the manifest itself deep-merge over
+	// them with the usual rules. Only two different units that share a component name conflict,
+	// including units that arrive through different YAML imports, so every manifest checks.
+	if len(unitFragments) > 0 {
+		// Preserve YAML separately before adding defaults, without recording provenance twice.
+		yamlConfig, err = m.Merge(atmosConfig, stackConfigs)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := applyHelmTypeOverrides(atmosConfig, yamlConfig, relativeFilePath); err != nil {
+			return nil, nil, err
+		}
+		configurationadapter.ApplyUnitOverrides(unitFragments, finalTerraformOverrides)
+		stackConfigs = append(slices.Clone(unitFragments), stackConfigs...)
+	}
+
 	// Deep-merge the stack manifest and all the imports
 	stackConfigsDeepMerged, err := m.MergeWithContext(atmosConfig, stackConfigs, mergeContext)
 	if err != nil {
@@ -1918,13 +2067,24 @@ func processYAMLConfigFileWithContextInternal(
 	if err := applyHelmTypeOverrides(atmosConfig, stackConfigsDeepMerged, relativeFilePath); err != nil {
 		return nil, nil, err
 	}
+	if len(unitFragments) == 0 {
+		yamlConfig = stackConfigsDeepMerged
+	}
 
 	// NOTE: We don't store merge context here because ProcessYAMLConfigFileWithContext
 	// can be called from parallel goroutines in ProcessYAMLConfigFiles, which would create
 	// a race condition. Instead, the caller should store the merge context if needed.
 
+	finalMetadata, err := metadataScope.Merge(importedMetadata, localMetadata)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &schema.StackManifestProcessingResult{
 		DeepMergedConfig:          stackConfigsDeepMerged,
+		YAMLConfig:                yamlConfig,
+		UnitFragments:             unitFragments,
+		ImportedUnitSources:       importedUnitSources,
+		ImportMetadata:            finalMetadata,
 		ImportsConfig:             importsConfig,
 		StackConfig:               stackConfigMap,
 		TerraformOverridesInline:  parentTerraformOverridesInline,
@@ -2319,14 +2479,17 @@ func ProcessImportSection(stackMap map[string]any, filePath string) ([]schema.St
 
 	var result []schema.StackImport
 
-	for _, imp := range importsList {
+	// The runtime facts for `when` conditions are gathered on first use, because most manifests
+	// have no conditional imports and this function runs once per manifest.
+	var whenCtx *condition.Context
+
+	for sourceIndex, imp := range importsList {
 		if imp == nil {
 			return nil, fmt.Errorf("%w in the file '%s'", errUtils.ErrInvalidImport, filePath)
 		}
 
 		// 1. Try to decode the import as the `StackImport` struct
-		var importObj schema.StackImport
-		err := mapstructure.Decode(imp, &importObj)
+		importObj, err := stackimports.DecodeObject(imp)
 		if err == nil {
 			if importObj.NestedImports != "" {
 				importObj.NestedImports = normalizeNestedImports(importObj.NestedImports)
@@ -2334,9 +2497,24 @@ func ProcessImportSection(stackMap map[string]any, filePath string) ([]schema.St
 					return nil, fmt.Errorf("%w in the file '%s'", err, filePath)
 				}
 			}
+			// Metadata conditions need the ordered import scope, available only during traversal.
+			if !importObj.When.IsZero() && !importObj.When.MentionsCELIdentifier("labels") && !importObj.When.MentionsCELIdentifier("tags") {
+				if whenCtx == nil {
+					ctx := stackimports.WhenContext()
+					whenCtx = &ctx
+				}
+				if !stackimports.IsActive(&importObj, whenCtx) {
+					log.Debug("Skipping stack import (when condition not met)", "path", importObj.Path, "file", filePath)
+					continue
+				}
+			}
 			importObj.Path = u.ResolveRelativePath(importObj.Path, filePath)
+			importObj.SourceIndex = sourceIndex
 			result = append(result, importObj)
 			continue
+		}
+		if _, isObject := imp.(map[string]any); isObject {
+			return nil, fmt.Errorf("%w '%v' in the file '%s': %w", errUtils.ErrInvalidImport, imp, filePath, err)
 		}
 
 		// 2. Try to cast the import to a string
@@ -2349,7 +2527,7 @@ func ProcessImportSection(stackMap map[string]any, filePath string) ([]schema.St
 		}
 
 		s = u.ResolveRelativePath(s, filePath)
-		result = append(result, schema.StackImport{Path: s})
+		result = append(result, schema.StackImport{Path: s, SourceIndex: sourceIndex})
 	}
 
 	return result, nil
@@ -2416,7 +2594,7 @@ func ProcessBaseComponentConfig(
 	// Include the effective list_merge_strategy in the cache key so that components
 	// with different per-component strategies do not share a cache entry whose merged
 	// list values were produced with a different strategy.
-	cacheKey := fmt.Sprintf("%s:%s:%s:%s", stack, component, baseComponent, initialMergeConfig.Settings.ListMergeStrategy)
+	cacheKey := fmt.Sprintf("%s:%s:%s:%s:%s", stack, component, baseComponent, initialMergeConfig.Settings.ListMergeStrategy, initialMergeConfig.Edition)
 
 	// Skip cache when provenance tracking is enabled, as we need to record provenance entries during processing.
 	if !atmosConfig.TrackProvenance {
@@ -2539,7 +2717,11 @@ func processBaseComponentConfigInternal(
 		// Sections set to `!unset` are treated as absent at this level, and the values
 		// accumulated from lower levels are dropped after the ancestors are processed below.
 		var unsetSections []string
-		baseComponentMap, unsetSections = splitUnsetSections(baseComponentMap)
+		explicitTags, policyErr := u.ExplicitYAMLTags(atmosConfig)
+		if policyErr != nil {
+			return policyErr
+		}
+		baseComponentMap, unsetSections = splitUnsetSections(baseComponentMap, explicitTags)
 
 		// First, process the base component(s) of this base component.
 		// Skip component chain resolution for abstract components — their metadata.component

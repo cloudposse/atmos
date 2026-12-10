@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/automation"
+	"github.com/cloudposse/atmos/pkg/api"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	atmosgit "github.com/cloudposse/atmos/pkg/git"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -70,6 +70,8 @@ func runSteps(name string, entry schema.GitHookEntry, args []string, opts []RunO
 	}
 	vars := step.NewVariables()
 	vars.SetAtmosConfig(options.config)
+	// Artifact steps record into one CI report that is written after the hook ends, even on failure.
+	defer vars.UseArtifactReport(options.config)()
 	if err := vars.ApplyTemplateDelimiters(options.config); err != nil {
 		return wrapHookError(name, err)
 	}
@@ -93,7 +95,7 @@ func runSteps(name string, entry schema.GitHookEntry, args []string, opts []RunO
 	}
 	processEnv = envpkg.MergeGlobalEnv(processEnv, globalEnv)
 	processEnv = append(processEnv, hookEnvironment(args, input.path)...)
-	err = step.NewAutomationLibrary(vars, nil).RunSteps(options.ctx, entry.Steps, &automation.StepCall{
+	err = step.NewAutomationLibrary(vars, nil).RunSteps(options.ctx, entry.Steps, &api.StepCall{
 		WorkingDirectory: dir,
 		ProcessEnv:       processEnv,
 		Stdout:           options.stdout,

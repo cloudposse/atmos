@@ -12,6 +12,7 @@ import (
 	yaml "gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/artifact/report"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/retry"
@@ -78,11 +79,15 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		return nil, err
 	}
 	vars := stepVariables(ctx)
+	// A hook reuses the runner's artifact report: the step handler records the operation, and the
+	// report is written once after the hook, so the hook output itself carries no second copy.
+	defer vars.UseArtifactReport(ctx.AtmosConfig)()
 	ws, err := stepFromHookWithVariables(ctx, vars)
 	if err != nil {
 		return nil, err
 	}
 	setDefaultStepWorkingDirectory(ctx, ws)
+	policy := newHookStepPolicy(ctx)
 
 	executor := runnerstep.NewStepExecutorWithVars(vars)
 	runCtx := context.Background()
@@ -93,8 +98,19 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var result *runnerstep.StepResult
 	run := func(attemptCtx context.Context) error {
+		runs, whenErr := policy.shouldRun(ctx, ws, 0)
+		if whenErr != nil {
+			return whenErr
+		}
+		if !runs {
+			log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", ws.Name)
+			return nil
+		}
 		r, runErr := executor.Execute(attemptCtx, ws)
 		result = r
+		if runErr == nil {
+			policy.recordSuccess(ws, 0)
+		}
 		return runErr
 	}
 
@@ -143,6 +159,30 @@ func verifyStepHookType(name, stepType string) error {
 // into the WorkflowStep — WorkflowStep is designed to unmarshal from YAML, so
 // this reuses its tags and nested-struct decoding without a separate mapping.
 func StepFromHook(hook *Hook) (*schema.WorkflowStep, error) {
+	return stepFromHook(hook, "hook:"+hook.Type)
+}
+
+// StepFromHookNamed is StepFromHook for callers that know the hook's name (its key in the hooks
+// map): a step that sets no `name:` of its own is labelled `hook:<hookName>` instead of
+// `hook:<type>`, so run output identifies which hook ran.
+func StepFromHookNamed(hookName string, hook *Hook) (*schema.WorkflowStep, error) {
+	defer perf.Track(nil, "hooks.StepFromHookNamed")()
+
+	return stepFromHook(hook, hookStepLabel(hookName, hook.Type))
+}
+
+// hookStepLabel returns the default step name for a hook: `hook:<hookName>`, falling back to
+// `hook:<fallback>` when the hook name is unknown.
+func hookStepLabel(hookName, fallback string) string {
+	if hookName != "" {
+		return "hook:" + hookName
+	}
+	return "hook:" + fallback
+}
+
+// stepFromHook decodes a step-kind hook into a WorkflowStep, labelling it defaultName when the
+// `with:` block does not set a name.
+func stepFromHook(hook *Hook, defaultName string) (*schema.WorkflowStep, error) {
 	ws := &schema.WorkflowStep{}
 	if hook.With != nil {
 		data, err := yaml.Marshal(hook.With)
@@ -165,7 +205,7 @@ func StepFromHook(hook *Hook) (*schema.WorkflowStep, error) {
 	ws.Type = hook.Type
 	ws.Retry = hook.Retry
 	if ws.Name == "" {
-		ws.Name = "hook:" + hook.Type
+		ws.Name = defaultName
 	}
 	return ws, nil
 }
@@ -208,18 +248,25 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 		return nil, err
 	}
 
+	// One report session spans every attempt of the hook, so the report is written once, after the
+	// last attempt, and never by the hook output itself.
+	artifactReport := report.NewSession(ctx.AtmosConfig)
+	defer artifactReport.FlushAndLog()
+
 	var lastResult *runnerstep.StepResult
 	run := func() error {
 		lastResult = nil
 		// A retry is a fresh invocation of the step list. Neither template nor
 		// process environment values from a failed attempt may leak into it.
 		vars := stepVariables(ctx)
+		vars.SetArtifactCollector(artifactReport)
 		executor := runnerstep.NewStepExecutorWithVars(vars)
 		runCtx := context.Background()
 		if ctx.Stdout != nil || ctx.Stderr != nil {
 			runCtx = runnerstep.WithOutputSuppressed(runCtx)
 			executor.SetOutputWriters(runnerstep.OutputWriters{Stdout: ctx.Stdout, Stderr: ctx.Stderr})
 		}
+		policy := newHookStepPolicy(ctx)
 		for i, rawStep := range rawSteps {
 			step, resolveErr := workflowStepFromHookPayload(ctx, vars, rawStep)
 			if resolveErr != nil {
@@ -227,13 +274,22 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 			}
 			setDefaultStepWorkingDirectory(ctx, step)
 			if step.Name == "" {
-				step.Name = fmt.Sprintf("hook:steps:%d", i+1)
+				step.Name = fmt.Sprintf("%s:%d", hookStepLabel(ctx.HookName, "steps"), i+1)
+			}
+			runs, whenErr := policy.shouldRun(ctx, step, i)
+			if whenErr != nil {
+				return whenErr
+			}
+			if !runs {
+				log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", step.Name)
+				continue
 			}
 			result, runErr := executor.Execute(runCtx, step)
 			lastResult = result
 			if runErr != nil {
 				return runErr
 			}
+			policy.recordSuccess(step, i)
 		}
 		return nil
 	}
@@ -263,7 +319,7 @@ func stepFromHookWithVariables(ctx *ExecContext, vars *runnerstep.Variables) (*s
 	ws.Type = ctx.Hook.Type
 	ws.Retry = ctx.Hook.Retry
 	if ws.Name == "" {
-		ws.Name = "hook:" + ctx.Hook.Type
+		ws.Name = hookStepLabel(ctx.HookName, ctx.Hook.Type)
 	}
 	return ws, nil
 }

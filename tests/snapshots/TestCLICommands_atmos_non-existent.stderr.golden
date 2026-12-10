@@ -1,13 +1,14 @@
 
-# Incorrect Usage
+Incorrect Usage
 
-**Error:** Unknown command non-existent for atmos
+Error: Unknown command non-existent for atmos
 
 Valid subcommands are:
 
   • about
   • ai
   • ansible
+  • artifacts
   • atlantis
   • auth
   • aws
@@ -35,6 +36,7 @@ Valid subcommands are:
   • lsp
   • mcp
   • packer
+  • plugin
   • policy
   • pro
   • profile

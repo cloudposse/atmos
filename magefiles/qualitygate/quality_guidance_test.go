@@ -23,6 +23,9 @@ func TestQualityGuidanceRespondsToActualState(t *testing.T) {
 		{"CI pending", qualityCIGate(map[string]string{"Build (macos)": "in_progress", "Tests": "success"}), "1 CI results are still pending; no failed results", "Wait for the listed", "Fix failing tests", "Build (macos)"},
 		{"CI failed", qualityCIGate(map[string]string{"Lint": "failure", "Tests": "queued"}), "1 CI results are unsuccessful; 1 are still pending", "Open the logs for the unsuccessful", "No test or code fix", "Lint"},
 		{"CI absent", qualityCIGate(nil), "No CI results", "Wait for the PR workflows to start", "Fix failing tests", ""},
+		{"CI awaiting approval", qualityCIGate(map[string]string{"workflow: tests.yml": "action_required", "Lint": "success"}), "1 CI results are waiting for a maintainer to approve their workflow runs; 0 are still pending", "Approve the waiting workflow runs", "Open the logs", "workflow: tests.yml"},
+		{"CI failed and awaiting approval", qualityCIGate(map[string]string{"Lint": "failure", "workflow: tests.yml": "action_required", "Build": "queued"}), "1 CI results are unsuccessful; 1 are waiting for workflow approval; 1 are still pending", "Approve the waiting workflow runs", "no failed results", "Lint"},
+		{"check run requires action", qualityCIGate(map[string]string{"check: codeql/analyze": "action_required"}), "1 CI results are unsuccessful; 0 are still pending", "Open the logs", "Approve the waiting workflow runs", "check: codeql/analyze"},
 		{"coverage absent", qualityCoverageGate(nil), "coverage verdict is unknown", "Wait for this commit's coverage uploads", "add tests", ""},
 		{"coverage pending", qualityCoverageGate(map[string]string{"codecov/patch": "pending"}), "still processing", "Wait for the pending Codecov", "add tests", "codecov/patch"},
 		{"coverage failed", qualityCoverageGate(map[string]string{"codecov/patch": "failure"}), "non-passing result", "identify the uncovered changed lines", "Wait for the pending", "codecov/patch"},
@@ -93,6 +96,8 @@ func TestQualityReviewFallbackRequestsReviewWithoutBypassingFindings(t *testing.
 }
 
 func TestQualityCommentUsesInlineBadgeAndOmitsEmptyPerformance(t *testing.T) {
+	t.Setenv("GITHUB_RUN_ID", "12345")
+	t.Setenv("GITHUB_STEP_SUMMARY", "")
 	pr := githubtest.PR(githubtest.Run())
 	for _, passed := range []bool{true, false} {
 		body, ready := qualityMarkdown(&pr, []qualityGate{{Name: "CI", Passed: passed, Problem: "A specific blocker."}}, "Performance measurements pending for this commit.")
@@ -105,6 +110,7 @@ func TestQualityCommentUsesInlineBadgeAndOmitsEmptyPerformance(t *testing.T) {
 		require.Contains(t, body, "<sub>Current commit: <code>"+pr.Head.SHA+"</code>")
 		require.NotContains(t, body, "Additional information")
 		require.NotContains(t, body, "Performance measurements pending")
+		require.NotContains(t, body, "View job summary")
 		if !passed {
 			require.Contains(t, body, "— A specific blocker.")
 		}

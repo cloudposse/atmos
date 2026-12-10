@@ -6,11 +6,16 @@
 // https://github.com/FormidableLabs/prism-react-renderer/tree/master/packages/prism-react-renderer/src/themes
 
 const path = require('path');
+const { generateEditionIndex } = require('./scripts/editions/index.cjs');
+
+// Generate before Docusaurus discovers docs, for builds and local previews alike.
+generateEditionIndex(__dirname);
 
 const lightCodeTheme = require('prism-react-renderer').themes.oneLight;
 const darkCodeTheme = require('prism-react-renderer').themes.nightOwl;
 const latestReleasePlugin = require('./plugins/fetch-latest-release');
 const rehypeDtIds = require('./plugins/rehype-dt-ids');
+const remarkGithubAdmonitions = require('./plugins/remark-github-admonitions');
 const { getBuildDate } = require('./plugins/build-timestamp');
 
 const BASE_URL = '';
@@ -655,10 +660,12 @@ const config = {
                         return `https://github.com/cloudposse/atmos/edit/main/website/${versionDocsDirPath}/${docPath}`;
                     },
                     exclude: ['README.md', '**/_*/**', '**/_*'],
+                    remarkPlugins: [remarkGithubAdmonitions],
                     rehypePlugins: [rehypeDtIds],
                 },
                 blog: {
                     routeBasePath: 'changelog',
+                    remarkPlugins: [remarkGithubAdmonitions],
                     showReadingTime: true,
                     postsPerPage: 'ALL',
                     blogSidebarCount: 'ALL',

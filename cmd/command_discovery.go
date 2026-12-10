@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/charmbracelet/huh"
@@ -17,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	tuiutils "github.com/cloudposse/atmos/internal/tui/utils"
+	"github.com/cloudposse/atmos/pkg/browser"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/reexec"
@@ -27,8 +29,9 @@ import (
 )
 
 // Dependencies are replaceable so discovery tests never open a browser, prompt,
-// or fetch an example. The browser helper is shared with the existing docs command.
+// or fetch an example.
 var (
+	openDocsURL      = func(url string) error { return browser.New().Open(url) }
 	discoverySelect  = selectCommandExample
 	discoveryConfirm = confirmCommandExample
 	discoveryInit    = initializeCommandExample
@@ -56,6 +59,16 @@ func dispatchCommandDiscovery(root *cobra.Command, args []string) (bool, error) 
 		return false, nil
 	}
 	request, parseErr := parseDiscoveryRequest(root, args)
+	// Configured aliases forward their arguments to a new Atmos process. Let that
+	// process resolve discovery against the actual target, including subcommands.
+	if request.command.Annotations["configAlias"] != "" {
+		if !request.help && (request.docs || request.example || parseErr != nil) {
+			if err := validateDiscoveryAliases(root, request.command); err != nil {
+				return true, discoveryUsageError(request.command, err)
+			}
+		}
+		return false, nil
+	}
 	if request.help || (!request.docs && !request.example) {
 		return false, nil
 	}
@@ -83,6 +96,30 @@ func dispatchCommandDiscovery(root *cobra.Command, args []string) (bool, error) 
 		return true, nil
 	}
 	return true, discoverCommandExamples(&request, metadata.Examples)
+}
+
+// Reject targets that would hide discovery flags or cause unbounded re-execution.
+// Acyclic targets without a separator retain the normal alias forwarding path.
+func validateDiscoveryAliases(root, alias *cobra.Command) error {
+	seen := make(map[*cobra.Command]bool)
+	for alias != nil && alias.Annotations["configAlias"] != "" {
+		if seen[alias] {
+			return fmt.Errorf("%w: configured alias cycle at %q", errUtils.ErrInvalidConfig, alias.Name())
+		}
+		seen[alias] = true
+		target := strings.Fields(alias.Annotations["configAlias"])
+		for _, arg := range target {
+			if arg == "--" {
+				return fmt.Errorf("%w: discovery is unavailable for alias %q with a -- separator in its target", errUtils.ErrInvalidConfig, alias.Name())
+			}
+		}
+		request, err := parseDiscoveryRequest(root, target)
+		if err != nil || request.command == root {
+			return fmt.Errorf("%w: cannot safely resolve discovery target for alias %q", errUtils.ErrInvalidConfig, alias.Name())
+		}
+		alias = request.command
+	}
+	return nil
 }
 
 func validateDiscoveryRequest(request *discoveryRequest) error {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 
 	"github.com/cloudposse/atmos/magefiles/bench"
 	"github.com/cloudposse/atmos/magefiles/internal/githubapi"
+	iolayer "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // Quality maintains the composite PR quality report and readiness labels.
@@ -26,10 +29,12 @@ const (
 	qualityPerformanceStart = "<!-- atmos-quality-performance:start -->"
 	qualityPerformanceEnd   = "<!-- atmos-quality-performance:end -->"
 	qualityBenchmarkError   = "<!-- atmos-benchmark-report-error -->"
+	qualityCIPending        = "<!-- atmos-quality-ci-pending -->"
 )
 
 type qualityGate struct {
 	ID, Name, Detail, URL, Remediation string
+	Section                            string
 	Problem, NextAction                string
 	Signals                            []qualitySignal
 	Advisory                           bool
@@ -50,18 +55,51 @@ type qualityClient struct {
 	repo                  string
 	benchmarkReportFailed bool
 	releaseEvidence       *releaseEvidenceCache
+	// ciIncomplete publishes one pending snapshot, then waits for the final CI report.
+	ciIncomplete bool
 	// prTimeout overrides qualityPRTimeout for each PR's reconcile.
 	prTimeout time.Duration
+	// trueUp permits selecting every open PR for an event that names none.
+	trueUp bool
 }
 
 func (q *qualityClient) get(path string, response any) error {
 	return githubapi.Get(q.ctx, q.api, "repos/"+q.repo+"/"+path, response)
 }
 
-// Report refreshes the PRs associated with the current Actions event. Scheduled
-// runs reconcile PRs with a recent head commit or no report for their current
-// head and base; manual runs reconcile all open PRs. One failing PR never blocks the rest.
+// Report refreshes only the PRs associated with the current Actions event, such
+// as a label change or a CI completion for their head. Repository-wide events
+// belong to Reconcile, so a per-PR run never waits behind a true-up.
 func (Quality) Report(repo string) error {
+	if qualityRepositoryEvent() {
+		fmt.Println("Quality report: repository-wide event; quality:reconcile handles it")
+		return nil
+	}
+	return runQuality(repo, false)
+}
+
+// ReportPR refreshes exactly one PR from live repository state. It deliberately
+// ignores the Actions event, so manual recovery cannot fall back to a true-up.
+func (Quality) ReportPR(repo, number string) error {
+	pr, err := strconv.Atoi(number)
+	if err != nil || pr <= 0 || strconv.Itoa(pr) != number {
+		return bench.Error("invalid PR number: use a positive decimal integer")
+	}
+	return runQuality(repo, false, pr)
+}
+
+// Reconcile trues up every PR a repository-wide event can affect. Scheduled runs
+// reconcile PRs with a recent head commit or no report for their current head and
+// base; merges, milestone and release changes, and manual runs reconcile all open
+// PRs. One failing PR never blocks the rest.
+func (Quality) Reconcile(repo string) error {
+	if !qualityRepositoryEvent() {
+		return bench.Error("quality:reconcile handles repository-wide events only; use quality:report")
+	}
+	return runQuality(repo, true)
+}
+
+func runQuality(repo string, trueUp bool, prs ...int) error {
 	started := time.Now().UTC()
 	if !githubapi.RepoPattern.MatchString(repo) {
 		return bench.Error("invalid repository")
@@ -72,12 +110,32 @@ func (Quality) Report(repo string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), qualityRunBudget)
 	defer cancel()
-	q := qualityClient{ctx: ctx, api: client, repo: repo}
-	prs, err := q.eventPRs(started)
-	if err != nil {
-		return err
+	q := qualityClient{ctx: ctx, api: client, repo: repo, trueUp: trueUp}
+	if len(prs) == 0 {
+		prs, err = q.eventPRs(started)
+		if err != nil {
+			return err
+		}
 	}
 	return q.reconcileAll(prs)
+}
+
+// qualityRepositoryEvent reports whether the current event changes state shared
+// by every open PR: time-based recovery, a merge, release metadata, or a manual
+// true-up. An unreadable event payload is left to eventPRs to report.
+func qualityRepositoryEvent() bool {
+	switch os.Getenv("GITHUB_EVENT_NAME") {
+	case "schedule", "workflow_dispatch", "milestone", "release", "push":
+		return true
+	case "pull_request_target":
+		var event struct {
+			Action string `json:"action"`
+		}
+		data, err := os.ReadFile(os.Getenv("GITHUB_EVENT_PATH")) // #nosec G703 -- GitHub supplies the event file path.
+		return err == nil && json.Unmarshal(data, &event) == nil && event.Action == "closed"
+	default:
+		return false
+	}
 }
 
 // eventPRs resolves event-associated PRs, scheduled recovery candidates, or all eligible open PRs.
@@ -137,6 +195,9 @@ func (q *qualityClient) eventCommitPRs(eventSHA, checkSHA string, run *githubapi
 		sha = run.HeadSHA
 	}
 	if sha == "" {
+		if !q.trueUp {
+			return nil, bench.Error("event names no pull request or commit; use quality:reconcile")
+		}
 		return q.prNumbers("pulls?state=open", "")
 	}
 	if !githubapi.SHAPattern.MatchString(sha) {
@@ -194,8 +255,10 @@ func (q *qualityClient) reconcile(number int) error {
 		return err
 	}
 	if !complete {
-		fmt.Printf("PR #%d: deferring quality report until CI completes\n", number)
-		return nil
+		ui.New(iolayer.UI).Writef("PR #%d: ensuring a pending report; deferring further updates until CI completes\n", number)
+		pending := *q
+		pending.ciIncomplete = true
+		return pending.refresh(number, "", nil)
 	}
 	var response struct {
 		Runs []githubapi.Run `json:"workflow_runs"`
@@ -222,9 +285,12 @@ func (q *qualityClient) reconcile(number int) error {
 func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) error {
 	published := 0
 	err := bench.ReportRun(q.ctx, q.api, q.repo, run.ID, func(n int, body string, reported *githubapi.Run) error {
-		if n == number {
-			published++
+		// Multiple PRs can share a benchmark head. This invocation owns only
+		// the selected PR, including when recovering benchmark evidence.
+		if n != number {
+			return nil
 		}
+		published++
 		return q.refresh(n, body, reported)
 	})
 	if err == nil {

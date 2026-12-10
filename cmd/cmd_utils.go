@@ -347,38 +347,38 @@ func processCommandAliases(
 	return nil
 }
 
+// emptyCustomCommandError identifies a command that can neither run nor dispatch.
+type emptyCustomCommandError struct {
+	commandPath string
+}
+
+func (e emptyCustomCommandError) Error() string {
+	return fmt.Sprintf("The `%s` command has no steps or subcommands configured.", e.commandPath)
+}
+
 // preCustomCommand is run before a custom command is executed.
 func preCustomCommand(
 	cmd *cobra.Command,
 	args []string,
-	parentCommand *cobra.Command,
 	commandConfig *schema.Command,
 ) {
 	var sb strings.Builder
+	// Resolve defaults from positional arguments only. Cobra includes tokens
+	// after -- in args; those belong exclusively to .TrailingArgs.
+	args, _ = pkgFlags.SplitArgsAtDash(cmd, args)
 
 	if shouldRunDefaultSubcommand(args, commandConfig) {
 		return
 	}
 
-	// checking for zero arguments in config
-	if len(commandConfig.Arguments) == 0 {
-		if len(commandConfig.Steps) > 0 {
-			// do nothing here; let the code proceed
-		} else if len(commandConfig.Commands) > 0 {
-			// show sub-commands
-			sb.WriteString("Available command(s):\n")
-			for i, c := range commandConfig.Commands {
-				sb.WriteString(
-					fmt.Sprintf("%d. %s %s %s\n", i+1, parentCommand.Use, commandConfig.Name, c.Name),
-				)
-			}
-			ui.Writeln(sb.String())
-			errUtils.Exit(1)
-		} else {
-			// truly invalid, nothing to do
-			er := errors.New(fmt.Sprintf("The `%s` command has no steps or subcommands configured.", cmd.CommandPath()))
-			errUtils.CheckErrorPrintAndExit(er, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+	if len(commandConfig.Arguments) == 0 && len(commandConfig.Steps) == 0 {
+		if len(commandConfig.Commands) > 0 {
+			showErrorExampleFromMarkdown(cmd, "")
+			return
 		}
+		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
+		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		return
 	}
 
 	// Check on many arguments required and have no default value
@@ -444,7 +444,7 @@ func shouldRunDefaultSubcommand(args []string, commandConfig *schema.Command) bo
 		len(commandConfig.Commands) > 0
 }
 
-func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command) bool {
+func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, trailingArgs ...string) bool {
 	defaultName := strings.TrimSpace(commandConfig.Default)
 	if defaultName == "" {
 		return false
@@ -475,19 +475,23 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command) boo
 	}
 
 	_ = subcommand.InheritedFlags()
+	// Preserve the argument boundary when dispatching without Cobra's normal traversal.
+	if len(trailingArgs) > 0 {
+		errUtils.CheckErrorPrintAndExit(subcommand.ParseFlags(append([]string{"--"}, trailingArgs...)), "", "")
+	}
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
 
 	if subcommand.PreRunE != nil {
-		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, nil), "", "")
+		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, trailingArgs), "", "")
 	} else if subcommand.PreRun != nil {
-		subcommand.PreRun(subcommand, nil)
+		subcommand.PreRun(subcommand, trailingArgs)
 	}
 
 	if subcommand.RunE != nil {
-		errUtils.CheckErrorPrintAndExit(subcommand.RunE(subcommand, nil), "", "")
+		errUtils.CheckErrorPrintAndExit(subcommand.RunE(subcommand, trailingArgs), "", "")
 	} else if subcommand.Run != nil {
-		subcommand.Run(subcommand, nil)
+		subcommand.Run(subcommand, trailingArgs)
 	} else if err := subcommand.Help(); err != nil {
 		log.Trace("Failed to display default subcommand help", "error", err, customCommandKeyCommand, subcommand.Name())
 	}
@@ -576,10 +580,11 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
-			preCustomCommand(cmd, args, parentCommand, commandConfig)
+			preCustomCommand(cmd, args, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
-			if len(args) == 0 && runDefaultSubcommand(cmd, commandConfig) {
+			positionalArgs, trailingArgs := pkgFlags.SplitArgsAtDash(cmd, args)
+			if shouldRunDefaultSubcommand(positionalArgs, commandConfig) && runDefaultSubcommand(cmd, commandConfig, trailingArgs...) {
 				return
 			}
 			executeCustomCommand(*atmosConfig, cmd, args, parentCommand, commandConfig)
@@ -592,7 +597,7 @@ func createCustomCommand(
 	// flags.WithIdentityFlag() builder (rather than a hand-rolled PersistentFlags().String())
 	// so custom commands get the same NoOptDefVal-driven interactive-selector behavior
 	// (bare --identity) as every other Atmos command.
-	pkgFlags.NewStandardParser(pkgFlags.WithIdentityFlag()).RegisterPersistentFlags(customCommand)
+	registerCustomCommandIdentity(customCommand, parentCommand)
 	AddIdentityCompletion(customCommand)
 
 	if err := validateCustomCommandFlags(commandConfig, parentCommand); err != nil {
@@ -667,10 +672,12 @@ func validateFlag(cmdName string, flag *schema.CommandFlag, seen map[string]bool
 	}
 
 	if existingFlag != nil {
-		// A custom boolean --docs keeps its original ownership even though the
-		// global discovery flag now also accepts the Markdown format.
-		if flag.Name == "docs" && flag.Type == "bool" && existingFlag == parentCommand.Root().PersistentFlags().Lookup("docs") {
-			return nil
+		// A custom --docs or --example of any type keeps its original ownership, even
+		// though global discovery flags with these names now exist. registerCustomCommandFlags
+		// registers it on the custom command so discovery can't intercept that command.
+		isDiscoveryFlag := flag.Name == "docs" || flag.Name == "example"
+		if isDiscoveryFlag && existingFlag == parentCommand.Root().PersistentFlags().Lookup(flag.Name) {
+			return validateFlagShorthand(cmdName, flag, seen, parentCommand)
 		}
 		return validateFlagTypeConflict(cmdName, flag, existingFlag)
 	}
@@ -1109,6 +1116,15 @@ func executeCustomCommand(
 	// Initialize step executor once before loop - reused across steps to preserve outputs.
 	executor := stepPkg.NewStepExecutor()
 	stepVars := executor.Variables()
+	// Artifact steps record into one CI report that is written after the command ends, even on failure.
+	flushArtifactReport := stepVars.UseArtifactReport(&atmosConfig)
+	defer flushArtifactReport()
+	// os.Exit skips deferred calls, so from here on every exit path writes the artifact report first.
+	// The closure shadows the package function of the same name for the rest of this command.
+	exitOrRecordDependencyErr := func(cmd *cobra.Command, err error, title, suggestion string) {
+		flushArtifactReport()
+		exitOrRecordDependencyErr(cmd, err, title, suggestion)
+	}
 	stepVars.SetTemplateDelimiters(stepDelims)
 	stepVars.SetTemplateRenderer(func(name, input string, data any) (string, error) {
 		return e.ProcessStepTmpl(&atmosConfig, name, input, data, stepDelims)
@@ -1137,6 +1153,13 @@ func executeCustomCommand(
 		exitOrRecordDependencyErr(cmd, err, "", "")
 		return
 	}
+
+	// Copy final flag values after interactive prompting and validation, before env rendering.
+	for name, value := range flagsData {
+		stepVars.SetFlag(name, fmt.Sprint(value))
+	}
+	// The resolved identity also includes inherited identity selection.
+	stepVars.SetFlag("identity", commandIdentity)
 
 	// Execute custom command's steps
 	var commandErr error
@@ -1551,7 +1574,7 @@ func executeCustomCommand(
 								Command: commandToRun,
 								Name:    commandName,
 								Dir:     stepWorkDir,
-								EnvVars: env,
+								EnvVars: writer.ChildEnvironment(env),
 								Stdout:  io.MultiWriter(masked.Stdout, stdoutCapture),
 								Stderr:  io.MultiWriter(masked.Stderr, stderrCapture),
 							})
@@ -1569,15 +1592,21 @@ func executeCustomCommand(
 				// of wrapping the display command in `sh -lc`.
 				workflowStep := step.ToWorkflowStep()
 				if workflowPkg.StepContainerOverride(&workflowStep) {
+					// A script that runs a source file becomes an inline body for the container.
+					if sourceErr := stepPkg.MaterializeScriptSource(&workflowStep, stepWorkDir, executor.Variables().Resolve); sourceErr != nil {
+						return sourceErr
+					}
 					// Render a templated interpreter first so the container checks see the effective one.
 					if renderErr := workflowPkg.RenderScriptInterpreter(&workflowStep, executor.Variables().Resolve, workflowPkg.WithEmbeddedDelimiters(stepDelims)); renderErr != nil {
 						return renderErr
 					}
-					return runContainerOverrideStep(stepCtx, &workflowStep, process.FormatScriptDisplay(workflowStep.Interpreter, step.Script))
+					return runContainerOverrideStep(stepCtx, &workflowStep, process.FormatScriptDisplay(workflowStep.Interpreter, workflowStep.Script))
 				}
 				return runExtendedStep(stepCtx, workflowStep)
 			case schema.TaskTypeExec:
-				// Replace the Atmos process with the command (shell exec semantics).
+				// Replace the Atmos process with the command (shell exec semantics). A successful
+				// replacement skips the deferred flush, so write the artifact report first.
+				stepVars.FlushArtifactReport()
 				return process.ReplaceShellSession(&process.ExecSpec{
 					Command: commandToRun,
 					Name:    fmt.Sprintf("%s-step-%d", commandConfig.Name, i),
@@ -1586,7 +1615,10 @@ func executeCustomCommand(
 				})
 			case "atmos":
 				// Execute atmos command.
-				args := strings.Fields(commandToRun)
+				args, argsErr := customCommandAtmosArgs(commandToRun, &step, stepVars)
+				if argsErr != nil {
+					return argsErr
+				}
 				execPath, execErr := os.Executable()
 				if execErr != nil {
 					return execErr
@@ -1635,6 +1667,8 @@ func executeCustomCommand(
 		// tflint steps bounds the whole logical step: one deadline wraps the retry loop, so backoff waits
 		// and later attempts end with the timeout instead of each attempt getting a fresh one.
 		runStepBounded := func() error {
+			restoreArtifactScope := stepVars.BeginArtifactStep()
+			defer restoreArtifactScope()
 			runRetrying := func(ctx context.Context) error {
 				if step.Retry == nil {
 					return runStep(ctx)
@@ -1812,6 +1846,11 @@ func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIde
 	if commandIdentity == "" || !hasRunnableStep {
 		return nil, commandIdentity
 	}
+	// A disabled identity must not reach control-step children: a non-empty
+	// identity with a nil AuthManager fails step environment preparation.
+	if cfg.NormalizeIdentityValue(commandIdentity) == cfg.IdentityFlagDisabledValue {
+		return nil, ""
+	}
 
 	authStackInfo := &schema.ConfigAndStacksInfo{
 		AuthContext: &schema.AuthContext{},
@@ -1916,11 +1955,12 @@ func validateAtmosConfig(opts ...AtmosValidateOption) error {
 		return err
 	}
 
-	if vCfg.CheckStack {
+	if vCfg.CheckStack && !atmosConfig.AllowsEmptyStackInventory() {
 		atmosConfigExists, err := u.IsDirectory(atmosConfig.StacksBaseAbsolutePath)
 		if !atmosConfigExists || err != nil {
 			// Return an error with context instead of printing and exiting
 			return errUtils.Build(errUtils.ErrStacksDirectoryDoesNotExist).
+				WithCause(errUtils.ErrNoStackManifestsFound).
 				WithExplanationf("Stacks directory not found:  \n%s", atmosConfig.StacksBaseAbsolutePath).
 				WithContext("base_path", atmosConfig.BasePath).
 				WithContext("stacks_base_path", atmosConfig.Stacks.BasePath).
@@ -2058,12 +2098,9 @@ func CheckForAtmosUpdateAndPrintMessage(atmosConfig schema.AtmosConfiguration) {
 		return
 	}
 
-	// Trim "v" prefix to compare versions
-	latestVersion := strings.TrimPrefix(latestReleaseTag, "v")
-	currentVersion := strings.TrimPrefix(version.Version, "v")
-
-	// If the versions differ, print the update message
-	if latestVersion != currentVersion {
+	// Print the update message only when the latest release is semantically newer, so a newer
+	// build or prerelease is never told to "update" to an older release.
+	if latestVersion, newer := upgrade.NewerRelease(version.Version, latestReleaseTag); newer {
 		root := atmosConfig.Toolchain.InstallPath
 		if root != "" && !filepath.IsAbs(root) {
 			root = filepath.Join(atmosConfig.BasePathAbsolute, root)
@@ -2179,6 +2216,7 @@ func isRootValueFlag(arg string) bool {
 		"--heatmap-mode",
 		"--identity",
 		"--logs-file",
+		"--links",
 		"--logs-level",
 		"--pager",
 		"--profile",
@@ -2300,6 +2338,12 @@ func getConfigAndStacksInfo(commandName string, cmd *cobra.Command, args []strin
 	if doubleDashIndex > 0 {
 		finalArgs = lo.Slice(args, 0, doubleDashIndex)
 		argsAfterDoubleDash = lo.Slice(args, doubleDashIndex+1, len(args))
+	} else if len(args) > 0 {
+		// Callers prepend the operation name; Cobra's separator index applies
+		// only to the remaining RunE arguments, after it consumed the literal --.
+		positional, separated := pkgFlags.SplitArgsAtDash(cmd, args[1:])
+		finalArgs = append([]string{args[0]}, positional...)
+		argsAfterDoubleDash = separated
 	}
 
 	info, err := e.ProcessCommandLineArgs(commandName, cmd, finalArgs, argsAfterDoubleDash)

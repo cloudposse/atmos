@@ -8,12 +8,13 @@ permissions:
   contents: read
 jobs:
   autofix:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          # This job makes no network calls at all (just echo); block all egress.
+          # No workload endpoints are needed; retain StepSecurity implicit endpoints.
           policies: >-
             none
+          # Keep default DNS repair: the runner still needs final job reporting.
       - run: echo "See Atmos Pro"

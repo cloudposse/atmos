@@ -2,6 +2,7 @@ package starlark
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 
 	starjson "go.starlark.net/lib/json"
@@ -9,7 +10,9 @@ import (
 	"go.starlark.net/starlarkstruct"
 	"gopkg.in/yaml.v3"
 
-	"github.com/cloudposse/atmos/pkg/automation"
+	"github.com/cloudposse/atmos/pkg/api"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 const stepLibraryKey = "atmos.step-library"
@@ -66,18 +69,35 @@ func (s *session) callStep(t *starlark.Thread, name string, kwargs []starlark.Tu
 	if err := yaml.Unmarshal([]byte(source), &parameters); err != nil {
 		return nil, err
 	}
-	result, err := library.Run(threadContext(t), &automation.StepCall{
-		Type: name, Configuration: parameters, WorkingDirectory: s.spec.WorkingDirectory,
-		ProcessEnv: s.tools.Environment(s.spec.ProcessEnv),
-		Stdout:     s.writer(t, stdoutStream), Stderr: s.writer(t, stderrStream), Parallel: s.spec.Parallel || t.Local(outputKey) != nil,
+	result, err := library.Run(threadContext(t), &api.StepCall{
+		Type: name, Configuration: parameters, WorkingDirectory: s.executionScope(t).dir,
+		ProcessEnv: s.tools.Environment(s.osEnvironment(t, s.executionScope(t).env)),
+		Stdout:     s.writer(t, stdoutStream), Stderr: s.stepStderr(t, name), Parallel: s.spec.Parallel || t.Local(outputKey) != nil,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if result == nil {
-		result = &automation.StepResult{}
+		result = &api.StepResult{}
 	}
 	return stepResult(t, result)
+}
+
+// stepStderr preserves host terminal ownership for nested test rendering.
+func (s *session) stepStderr(t *starlark.Thread, name string) io.Writer {
+	stderr := s.writer(t, stderrStream)
+	// A script granted ownership or using the host's UI stream owns its terminal. Passing
+	// a session wrapper would mark this as captured output and disable the test
+	// step's live renderer. Captured/parallel scripts must keep their own writer.
+	if name == "test" && s.ownsTerminal(t) {
+		stderr = nil
+	}
+	return stderr
+}
+
+// ownsTerminal excludes parallel and captured output from interactive renderers.
+func (s *session) ownsTerminal(t *starlark.Thread) bool {
+	return !s.spec.Parallel && threadOutput(t) == nil && (s.spec.OwnsTerminal || s.spec.Stderr == iolib.GetContext().UI())
 }
 
 func stepFields(kwargs []starlark.Tuple) (*starlark.Dict, error) {
@@ -101,7 +121,7 @@ func stepFields(kwargs []starlark.Tuple) (*starlark.Dict, error) {
 	return fields, nil
 }
 
-func stepResult(t *starlark.Thread, result *automation.StepResult) (starlark.Value, error) {
+func stepResult(t *starlark.Thread, result *api.StepResult) (starlark.Value, error) {
 	// Normalize empty collections so callers always receive lists and dictionaries.
 	if result.Values == nil {
 		result.Values = []string{}
@@ -129,14 +149,46 @@ func stepResult(t *starlark.Thread, result *automation.StepResult) (starlark.Val
 	return &decodedResult{attrs: resultValue, payload: result.Value, source: "value", kind: "step_result"}, nil
 }
 
-func threadSteps(t *starlark.Thread) automation.StepLibrary {
-	library, _ := t.Local(stepLibraryKey).(automation.StepLibrary)
+func threadSteps(t *starlark.Thread) api.StepLibrary {
+	library, _ := t.Local(stepLibraryKey).(api.StepLibrary)
 	return library
 }
 
-func forkSteps(library automation.StepLibrary) automation.StepLibrary {
+func forkSteps(library api.StepLibrary) api.StepLibrary {
 	if library == nil {
 		return nil
 	}
 	return library.Fork()
+}
+
+// scheduledLibrary is the parent library of a parallel group, seen from one branch: every fork the
+// branch makes, including the fork of each retry attempt, records the branch's scheduled index.
+type scheduledLibrary struct {
+	api.StepLibrary
+	index int
+}
+
+// Fork implements api.StepLibrary.
+func (l scheduledLibrary) Fork() api.StepLibrary {
+	defer perf.Track(nil, "starlark.scheduledLibrary.Fork")()
+
+	return l.StepLibrary.(api.ScheduledForker).ForkAt(l.index)
+}
+
+// scheduleBranch returns the library a branch at the given index of a parallel group forks from. A
+// library that cannot record scheduled positions is returned unchanged and forks normally.
+func scheduleBranch(library api.StepLibrary, index int) api.StepLibrary {
+	if _, ok := library.(api.ScheduledForker); !ok {
+		return library
+	}
+	return scheduledLibrary{StepLibrary: library, index: index}
+}
+
+// scheduleGroup reserves one scheduled position for a parallel group, and returns the library its
+// branches fork from. A library that does not position groups is returned unchanged.
+func scheduleGroup(library api.StepLibrary) api.StepLibrary {
+	if scheduler, ok := library.(api.GroupScheduler); ok {
+		return scheduler.ScheduleGroup()
+	}
+	return library
 }

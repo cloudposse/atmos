@@ -164,7 +164,7 @@ func processIncludeTagInternal(
 			data, err := os.ReadFile(localFile)
 			if err != nil {
 				return false, fmt.Errorf("%w: %s, stack manifest: %s, error: %w",
-					ErrIncludeYamlFunctionFailedStackManifest, val, file, err)
+					ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(val), RedactIncludeArgument(file), err)
 			}
 			if err := spliceYAMLText(atmosConfig, node, string(data), includeSplice{query: includeQuery, eval: evalFunctions, val: val, file: file}); err != nil {
 				return false, err
@@ -198,7 +198,7 @@ func processIncludeTagInternal(
 				text = string(v)
 			default:
 				return false, fmt.Errorf("%w: %s, stack manifest: %s, error: unexpected remote content type %T",
-					ErrIncludeYamlFunctionFailedStackManifest, val, file, raw)
+					ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(val), RedactIncludeArgument(file), raw)
 			}
 			// Nested paths inside remote content keep the outer manifest as
 			// their context; there is no local directory to resolve against.
@@ -220,14 +220,12 @@ func processIncludeTagInternal(
 			return false, err
 		}
 	} else {
-		// Local file not found - provide helpful error message.
-		// Prefer BasePathAbsolute for the error since it's more informative.
-		errBasePath := atmosConfig.BasePathAbsolute
-		if errBasePath == "" {
-			errBasePath = atmosConfig.BasePath
+		// Local file not found - explain where this kind of path was looked for.
+		tag := AtmosYamlFuncInclude
+		if forceRaw {
+			tag = AtmosYamlFuncIncludeRaw
 		}
-		return false, fmt.Errorf("%w: could not find local file '%s' (tried relative to manifest '%s' and base path '%s')",
-			ErrIncludeYamlFunctionInvalidFile, includeFile, file, errBasePath)
+		return false, includeNotFoundError(tag, val, includeFile, file, atmosConfig)
 	}
 
 	// Apply YQ expression if provided
@@ -298,7 +296,7 @@ func spliceYAMLText(atmosConfig *schema.AtmosConfiguration, node *yaml.Node, yam
 		evaluated, err := evaluateIncludeQuery(atmosConfig, yamlText, query)
 		if err != nil {
 			return fmt.Errorf("%w: %s, stack manifest: %s, error: %w",
-				ErrIncludeYamlFunctionFailedStackManifest, val, file, err)
+				ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(val), RedactIncludeArgument(file), err)
 		}
 		yamlText = evaluated
 	}
@@ -405,6 +403,19 @@ func shouldFetchRemote(path string) bool {
 	}
 
 	for _, detector := range detectors {
+		if _, isBitBucket := detector.(*getter.BitBucketDetector); isBitBucket {
+			// BitBucketDetector.Detect reports ok=true as soon as the "bitbucket.org/" prefix
+			// matches, independent of the live Bitbucket API lookup that follows to determine
+			// git vs. hg (which can fail on a private repo, a lookup error, or a timeout).
+			// Checking the prefix directly gets the same classification without making that
+			// live call here; the real fetch that follows still performs the lookup and
+			// surfaces any error to the caller.
+			if strings.HasPrefix(path, "bitbucket.org/") {
+				return true
+			}
+			continue
+		}
+
 		src, ok, err := detector.Detect(path, "")
 		if err != nil || !ok {
 			continue
@@ -452,20 +463,47 @@ func findLocalFile(includeFile, manifestFile string, atmosConfig *schema.AtmosCo
 		return resolveAbsolutePath(includeFile)
 	}
 
-	// Try relative to the manifest file
-	resolved := ResolveRelativePath(includeFile, manifestFile)
-	if absPath := resolveAbsolutePath(resolved); absPath != "" {
-		return absPath
+	// Paths starting with `./` or `../` are relative to the manifest file and to
+	// nothing else: a file missing next to its manifest must not be replaced by a
+	// same-named file under base_path or the working directory.
+	if isManifestRelativePath(includeFile) {
+		return resolveAbsolutePath(ResolveRelativePath(includeFile, manifestFile))
 	}
 
-	// Try relative to the base_path from atmos.yaml.
+	// All other relative paths are relative to the base_path from atmos.yaml.
 	// Prefer BasePathAbsolute (resolved during config init) over BasePath (which may be relative).
+	//
+	// base_path must be checked before the process working directory. The two differ
+	// when Atmos runs with `--base-path`, and `describe affected` re-bases the config
+	// onto the base checkout while the working directory stays in the current one.
+	// Checking the working directory first made both sides of that comparison read
+	// the current checkout's file, so edits to included files were never reported.
 	basePath := atmosConfig.BasePathAbsolute
 	if basePath == "" {
 		basePath = atmosConfig.BasePath
 	}
-	atmosManifestPath := filepath.Join(basePath, includeFile)
-	return resolveAbsolutePath(atmosManifestPath)
+	if basePath != "" {
+		atmosManifestPath := filepath.Join(basePath, includeFile)
+		if absPath := resolveAbsolutePath(atmosManifestPath); absPath != "" {
+			return absPath
+		}
+	}
+
+	// Last resort: relative to the process working directory. Skipped for paths go-getter
+	// recognizes as remote shorthand (e.g. "github.com/org/repo/path"), so a coincidentally
+	// matching local file never shadows the intended remote fetch.
+	if shouldFetchRemote(includeFile) {
+		return ""
+	}
+	return resolveAbsolutePath(includeFile)
+}
+
+// isManifestRelativePath reports whether an include path is explicitly relative to the
+// including manifest, i.e. its first element is `.` or `..`. It mirrors the rule used by
+// ResolveRelativePath so that both functions agree on which paths are manifest-relative.
+func isManifestRelativePath(path string) bool {
+	firstElement := filepath.Clean(strings.Split(filepath.ToSlash(path), "/")[0])
+	return firstElement == "." || firstElement == ".."
 }
 
 // processLocalFile reads and parses a local file.
@@ -480,10 +518,17 @@ func processLocalFile(localFile string, forceRaw bool) (any, error) {
 	return filetype.ParseFileByExtension(os.ReadFile, localFile)
 }
 
-// processRemoteFile downloads and parses a remote file.
+// processRemoteFile downloads and parses a remote file. A credential in the include target is
+// removed from the text of any error, because the download layers quote the reference they fail on.
 func processRemoteFile(atmosConfig *schema.AtmosConfiguration, includeFile string, forceRaw bool) (any, error) {
 	defer perf.Track(atmosConfig, "utils.processRemoteFile")()
 
+	res, err := fetchRemoteFile(atmosConfig, includeFile, forceRaw)
+	return res, redactIncludeError(err, includeFile)
+}
+
+// fetchRemoteFile downloads and parses a remote file.
+func fetchRemoteFile(atmosConfig *schema.AtmosConfiguration, includeFile string, forceRaw bool) (any, error) {
 	// oci:// sources need one file picked out of the pulled image, which go-getter's own
 	// "//subdir" handling cannot do (it only copies directories), so the pick happens here
 	// after the shared OCI getter has pulled the image.
@@ -533,7 +578,7 @@ func processOCIIncludeFile(atmosConfig *schema.AtmosConfiguration, includeFile s
 
 	imageRef, subdir := getter.SourceDirSubdir(includeFile)
 	if subdir == "" {
-		return nil, fmt.Errorf("%w: '%s'", ErrIncludeYamlFunctionOCIMissingPath, includeFile)
+		return nil, fmt.Errorf("%w: '%s'", ErrIncludeYamlFunctionOCIMissingPath, RedactIncludeArgument(includeFile))
 	}
 
 	tempDir, err := os.MkdirTemp("", "atmos-include-oci-*")
@@ -549,16 +594,18 @@ func processOCIIncludeFile(atmosConfig *schema.AtmosConfiguration, includeFile s
 	// survive. It applies ociIncludeTimeout itself, so no extra deadline is set here.
 	dl := downloader.NewGoGetterDownloader(atmosConfig).(downloader.ContextFileDownloader)
 	if _, err := dl.FetchWithMetadataContext(context.Background(), imageRef, tempDir, downloader.ClientModeDir, ociIncludeTimeout); err != nil {
-		return nil, fmt.Errorf("%w: '%s': %w", ErrIncludeYamlFunctionFailedStackManifest, includeFile, err)
+		return nil, redactIncludeError(fmt.Errorf("%w: '%s': %w", ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(includeFile), err), includeFile)
 	}
 
 	localFile, err := filesystem.SafeJoin(tempDir, subdir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: '%s': %w", ErrIncludeYamlFunctionInvalidFile, includeFile, err)
+		return nil, redactIncludeError(fmt.Errorf("%w: '%s': %w", ErrIncludeYamlFunctionInvalidFile, RedactIncludeArgument(includeFile), err), includeFile)
 	}
 
 	if !FileExists(localFile) {
-		return nil, fmt.Errorf("%w: oci artifact '%s' does not contain '%s'", ErrIncludeYamlFunctionInvalidFile, imageRef, subdir)
+		// The subdirectory is cut from the include target at its first "//", so a password that
+		// holds one leaves a fragment of itself in it: the whole message is scrubbed against the target.
+		return nil, redactIncludeError(fmt.Errorf("%w: oci artifact '%s' does not contain '%s'", ErrIncludeYamlFunctionInvalidFile, RedactIncludeArgument(imageRef), subdir), includeFile)
 	}
 
 	return processLocalFile(localFile, forceRaw)
@@ -603,15 +650,15 @@ func unmarshalYamlContent(y string, val string, file string) (*yaml.Node, error)
 	var includedNode yaml.Node
 	err := yaml.Unmarshal([]byte(y), &includedNode)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s, stack manifest: %s, error: %v",
-			ErrIncludeYamlFunctionFailedStackManifest, val, file, err)
+		return nil, fmt.Errorf("%w: %s, stack manifest: %s, error: %w",
+			ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(val), RedactIncludeArgument(file), err)
 	}
 
 	// yaml.Unmarshal creates a DocumentNode, we need to use its content
 	if includedNode.Kind == yaml.DocumentNode {
 		if len(includedNode.Content) == 0 {
 			return nil, fmt.Errorf("%w: %s, stack manifest: %s, error: empty document",
-				ErrIncludeYamlFunctionFailedStackManifest, val, file)
+				ErrIncludeYamlFunctionFailedStackManifest, RedactIncludeArgument(val), RedactIncludeArgument(file))
 		}
 		return includedNode.Content[0], nil
 	}

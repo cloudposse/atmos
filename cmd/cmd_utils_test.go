@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -541,22 +540,6 @@ func TestIsVersionCommand(t *testing.T) {
 			result := isVersionCommand()
 			assert.Equal(t, tt.expected, result)
 		})
-	}
-}
-
-// skipIfPackerNotInstalled skips the test if packer is not available in PATH.
-func skipIfPackerNotInstalled(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("packer"); err != nil {
-		t.Skipf("packer not installed: %v", err)
-	}
-}
-
-// skipIfHelmfileNotInstalled skips the test if helmfile is not available in PATH.
-func skipIfHelmfileNotInstalled(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("helmfile"); err != nil {
-		t.Skipf("helmfile not installed: %v", err)
 	}
 }
 
@@ -3451,4 +3434,27 @@ component.exec([%q], env = {"_ATMOS_TEST_DUMP_ENV": %q})`, executable, output),
 			assert.Equal(t, "1.0.0", childEnv["APP_VERSION"], "the child runs with the resolved component environment")
 		})
 	}
+}
+
+func TestDefaultSubcommandForwardsTrailingArgs(t *testing.T) {
+	_ = NewTestKit(t)
+	root := &cobra.Command{Use: "test"}
+	config := &schema.Command{Name: "parent", Default: "child", Commands: []schema.Command{{Name: "child"}}}
+	parent, err := createCustomCommand(&schema.AtmosConfiguration{}, config, root)
+	require.NoError(t, err)
+	calls := 0
+	child := &cobra.Command{Use: "child", PreRun: func(cmd *cobra.Command, args []string) {
+		require.Equal(t, 0, cmd.ArgsLenAtDash())
+		require.Equal(t, []string{"--check", "value"}, args)
+		calls++
+	}, Run: func(cmd *cobra.Command, args []string) {
+		require.Equal(t, 0, cmd.ArgsLenAtDash())
+		require.Equal(t, []string{"--check", "value"}, args)
+		calls++
+	}}
+	parent.AddCommand(child)
+	root.AddCommand(parent)
+	root.SetArgs([]string{"parent", "--", "--check", "value"})
+	require.NoError(t, root.Execute())
+	require.Equal(t, 2, calls)
 }

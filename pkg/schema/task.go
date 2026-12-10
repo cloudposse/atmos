@@ -33,6 +33,8 @@ const (
 	TaskTypeCast = "cast"
 	// TaskTypeSimulate records simulated terminal activity inside a cast step.
 	TaskTypeSimulate = "simulate"
+	// TaskTypeScreenshot captures a mid-recording still-image marker inside a cast step.
+	TaskTypeScreenshot = "screenshot"
 	// TaskTypeWorkdir provisions a mutable working directory from a source.
 	TaskTypeWorkdir = "workdir"
 	// TaskTypeWait is the action step that blocks until the background step(s)
@@ -107,9 +109,9 @@ type Task struct {
 	Name string `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
 	// Command is the command to execute.
 	Command string `yaml:"command,omitempty" json:"command,omitempty" mapstructure:"command"`
-	// Script is the inline script body for TaskTypeScript.
+	// Script is the inline script body for TaskTypeScript. Mutually exclusive with Source.
 	Script string `yaml:"script,omitempty" json:"script,omitempty" mapstructure:"script"`
-	// Interpreter is the executable used to run Script for TaskTypeScript.
+	// Interpreter is the executable used to run Script for TaskTypeScript. It is inferred from the extension of Source when omitted.
 	Interpreter string `yaml:"interpreter,omitempty" json:"interpreter,omitempty" mapstructure:"interpreter"`
 	// ScriptSource is the absolute path of the file Script was read from (a local !include or
 	// !include.raw in a custom command). Loaders set it; it has no YAML or JSON key.
@@ -170,7 +172,7 @@ type Task struct {
 
 	// File picker fields.
 	Path       string   `yaml:"path,omitempty" json:"path,omitempty" mapstructure:"path"`                   // Starting path for file picker, or target path for workdir.
-	Source     any      `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`             // Source: workdir provisioning (string or source map), or a local directory/file for archive and publish steps (string only).
+	Source     any      `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`             // Source: workdir provisioning (string or source map), or a local path (string only): a directory/file for archive and publish steps, a script file for script steps, or a VHS tape file for cast steps.
 	Reset      bool     `yaml:"reset,omitempty" json:"reset,omitempty" mapstructure:"reset"`                // Reset the target path before provisioning.
 	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty" mapstructure:"extensions"` // File extensions filter.
 
@@ -238,6 +240,7 @@ type Task struct {
 	// Cast step and session action fields.
 	Mode        string        `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode"`                         // Cast mode: steps or session.
 	Shell       string        `yaml:"shell,omitempty" json:"shell,omitempty" mapstructure:"shell"`                      // Shell for session mode.
+	ShellInit   string        `yaml:"shell_init,omitempty" json:"shell_init,omitempty" mapstructure:"shell_init"`       // Session shell initialization: clean (default), user, or an rc file path.
 	WriteRate   string        `yaml:"write_rate,omitempty" json:"write_rate,omitempty" mapstructure:"write_rate"`       // Default delay between written bytes.
 	KeyInterval string        `yaml:"key_interval,omitempty" json:"key_interval,omitempty" mapstructure:"key_interval"` // Default delay between repeated keys.
 	Jitter      float64       `yaml:"jitter,omitempty" json:"jitter,omitempty" mapstructure:"jitter"`                   // Deterministic typing delay variance for simulated typed cast steps.
@@ -286,6 +289,28 @@ type Task struct {
 	// for the whole archive) | git (per-entry timestamps). epoch/git also normalize
 	// permission bits. See docs/prd/archive-step.md.
 	Mtime string `yaml:"mtime,omitempty" json:"mtime,omitempty" mapstructure:"mtime"`
+
+	// Artifact step fields (type: artifact). Action, Source, and Destination reuse the container,
+	// workdir/archive, and archive fields; Source must be a plain string path for this step. The
+	// step's own Name, Output, and Artifacts keep their runner meaning: the artifact's name is
+	// ArtifactName, its kind ArtifactKind. A list or search step's scalar `query:` is SearchQuery.
+
+	Repository     string                `yaml:"repository,omitempty" json:"repository,omitempty" mapstructure:"repository"`                                 // Configured artifact repository alias.
+	ArtifactName   string                `yaml:"artifact_name,omitempty" json:"artifact_name,omitempty" mapstructure:"artifact_name"`                        // Artifact name (publish; list restricts to one name).
+	Version        string                `yaml:"version,omitempty" json:"version,omitempty" mapstructure:"version"`                                          // Artifact version (publish).
+	ArtifactKind   string                `yaml:"artifact_kind,omitempty" json:"artifact_kind,omitempty" mapstructure:"artifact_kind"`                        // Artifact kind (publish); defaults to files.
+	Force          bool                  `yaml:"force,omitempty" json:"force,omitempty" mapstructure:"force"`                                                // Replace conflicting state (publish, pull, copy).
+	ArtifactDryRun bool                  `yaml:"dry_run,omitempty" json:"dry_run,omitempty" mapstructure:"dry_run"`                                          // Validate and plan a publication without writing. Distinct from DryRun, which executors set.
+	Metadata       *ArtifactStepMetadata `yaml:"metadata,omitempty" json:"metadata,omitempty" mapstructure:"metadata"`                                       // Publish metadata (labels).
+	Labels         any                   `yaml:"labels,omitempty" json:"labels,omitempty" mapstructure:"labels" jsonschema:"oneof_type=string;array;object"` // List and search label selectors: a key=value string, a list of them, or a mapping.
+	Readme         string                `yaml:"readme,omitempty" json:"readme,omitempty" mapstructure:"readme"`                                             // README path, relative to the publish source directory.
+	Changelog      string                `yaml:"changelog,omitempty" json:"changelog,omitempty" mapstructure:"changelog"`                                    // CHANGELOG path, relative to the publish source directory.
+	Ref            string                `yaml:"ref,omitempty" json:"ref,omitempty" mapstructure:"ref"`                                                      // Artifact reference: name:version or name@sha256:<digest>.
+	From           string                `yaml:"from,omitempty" json:"from,omitempty" mapstructure:"from"`                                                   // Copy source repository alias.
+	To             string                `yaml:"to,omitempty" json:"to,omitempty" mapstructure:"to"`                                                         // Copy destination repository alias.
+	Document       string                `yaml:"document,omitempty" json:"document,omitempty" mapstructure:"document"`                                       // Document to show: readme or changelog.
+	SearchQuery    string                `yaml:"-" json:"search_query,omitempty" mapstructure:"search_query"`                                                // Search text, decoded from a scalar `query:`.
+	Refresh        bool                  `yaml:"refresh,omitempty" json:"refresh,omitempty" mapstructure:"refresh"`                                          // Bypass cached discovery snapshots (list, search).
 
 	// Require step type fields (type: require; also accepts the alias type: assert).
 	// The step is a read-only preconditions gate: it never mutates PATH or the environment.
@@ -365,6 +390,8 @@ func (task *Task) UnmarshalYAML(value *yaml.Node) error {
 		color:     &task.Background,
 		forList:   &task.For,
 		steps:     &task.Steps,
+		query:     &task.Query,
+		search:    &task.SearchQuery,
 		generic:   &task.With,
 		container: containerActionTargets{Build: &task.Build, Run: &task.Run, Push: &task.Push, Inspect: &task.Inspect},
 	})
@@ -538,6 +565,7 @@ func (task *Task) ToWorkflowStep() WorkflowStep {
 		// Cast step and session action fields.
 		Mode:        task.Mode,
 		Shell:       task.Shell,
+		ShellInit:   task.ShellInit,
 		WriteRate:   task.WriteRate,
 		KeyInterval: task.KeyInterval,
 		Jitter:      task.Jitter,
@@ -568,6 +596,24 @@ func (task *Task) ToWorkflowStep() WorkflowStep {
 		Include:     task.Include,
 		Exclude:     task.Exclude,
 		Mtime:       task.Mtime,
+
+		// Artifact step fields.
+		Repository:     task.Repository,
+		ArtifactName:   task.ArtifactName,
+		Version:        task.Version,
+		ArtifactKind:   task.ArtifactKind,
+		Force:          task.Force,
+		ArtifactDryRun: task.ArtifactDryRun,
+		Metadata:       task.Metadata,
+		Labels:         task.Labels,
+		Readme:         task.Readme,
+		Changelog:      task.Changelog,
+		Ref:            task.Ref,
+		From:           task.From,
+		To:             task.To,
+		Document:       task.Document,
+		SearchQuery:    task.SearchQuery,
+		Refresh:        task.Refresh,
 
 		// S3 upload step fields.
 		Target: task.Target,
@@ -703,6 +749,7 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 		// Cast step and session action fields.
 		Mode:        step.Mode,
 		Shell:       step.Shell,
+		ShellInit:   step.ShellInit,
 		WriteRate:   step.WriteRate,
 		KeyInterval: step.KeyInterval,
 		Jitter:      step.Jitter,
@@ -733,6 +780,24 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 		Include:     step.Include,
 		Exclude:     step.Exclude,
 		Mtime:       step.Mtime,
+
+		// Artifact step fields.
+		Repository:     step.Repository,
+		ArtifactName:   step.ArtifactName,
+		Version:        step.Version,
+		ArtifactKind:   step.ArtifactKind,
+		Force:          step.Force,
+		ArtifactDryRun: step.ArtifactDryRun,
+		Metadata:       step.Metadata,
+		Labels:         step.Labels,
+		Readme:         step.Readme,
+		Changelog:      step.Changelog,
+		Ref:            step.Ref,
+		From:           step.From,
+		To:             step.To,
+		Document:       step.Document,
+		SearchQuery:    step.SearchQuery,
+		Refresh:        step.Refresh,
 
 		// S3 upload step fields.
 		Target: step.Target,
@@ -767,7 +832,7 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 // TasksDecodeHook is a mapstructure decode hook that handles flexible Tasks parsing.
 // It converts both string elements and map elements in a slice to Tasks.
 // This hook should be used when unmarshaling configuration that contains Tasks fields.
-func TasksDecodeHook() mapstructure.DecodeHookFunc {
+func TasksDecodeHook(strict ...bool) mapstructure.DecodeHookFunc {
 	return func(f reflect.Type, t reflect.Type, data any) (any, error) {
 		// Only handle conversion to Tasks type.
 		if t != reflect.TypeOf(Tasks{}) {
@@ -784,7 +849,7 @@ func TasksDecodeHook() mapstructure.DecodeHookFunc {
 			return data, nil
 		}
 
-		return decodeTasksFromSlice(slice)
+		return decodeTasksFromSlice(slice, strict...), nil
 	}
 }
 
@@ -833,10 +898,10 @@ func sliceToAny(data any) ([]any, bool) {
 
 // decodeTasksFromSlice converts a slice of interface{} values into Tasks.
 // Each element can be either a string (simple syntax) or a map (structured syntax).
-func decodeTasksFromSlice(slice []any) (Tasks, error) {
+func decodeTasksFromSlice(slice []any, strict ...bool) Tasks {
 	tasks := make(Tasks, 0, len(slice))
 	for i, item := range slice {
-		task, err := decodeTaskItem(item, i)
+		task, err := decodeTaskItem(item, i, strict...)
 		if err != nil {
 			// A step that cannot be decoded must not fail config loading for every command. Keep a
 			// placeholder that records the error; the command's registrar and the step executor
@@ -845,42 +910,34 @@ func decodeTasksFromSlice(slice []any) (Tasks, error) {
 		}
 		tasks = append(tasks, task)
 	}
-	return tasks, nil
+	return tasks
 }
 
 // decodeTaskItem converts a single item (string or map) into a Task.
-func decodeTaskItem(item any, index int) (Task, error) {
+func decodeTaskItem(item any, index int, strict ...bool) (Task, error) {
 	switch v := item.(type) {
 	case string:
 		// Simple string syntax: "echo hello" -> shell command.
 		return Task{Command: v, Type: TaskTypeShell}, nil
 	case map[string]any:
-		return decodeTaskFromMap(v, index)
+		return decodeTaskFromMap(v, index, strict...)
 	default:
 		if taskMap, ok := stringifyTaskMap(v); ok {
-			return decodeTaskFromMap(taskMap, index)
+			return decodeTaskFromMap(taskMap, index, strict...)
 		}
 		return Task{}, fmt.Errorf("%w at index %d: got %T (expected string or map)", ErrTaskUnexpectedNodeKind, index, item)
 	}
 }
 
 // decodeTaskFromMap decodes a map into a Task using mapstructure.
-func decodeTaskFromMap(m map[string]any, index int) (Task, error) {
+func decodeTaskFromMap(m map[string]any, index int, strict ...bool) (Task, error) {
 	var task Task
 	// An unknown retry key must not fail config loading, which would take down every command, so the
 	// error is kept on the task and reported when the command or step is registered or run.
 	retryErr := validateRetryMapValue(m["retry"])
-	m, err := normalizeTaskOutputMap(m, &task)
+	m, err := normalizeTaskMap(m, &task, index)
 	if err != nil {
-		return Task{}, fmt.Errorf("failed to decode task output at index %d: %w", index, err)
-	}
-	m, err = normalizeTaskPromptMap(m, &task)
-	if err != nil {
-		return Task{}, fmt.Errorf("failed to decode task prompt at index %d: %w", index, err)
-	}
-	m, err = normalizeTaskStepsMap(m)
-	if err != nil {
-		return Task{}, fmt.Errorf("failed to decode task steps at index %d: %w", index, err)
+		return Task{}, err
 	}
 
 	// `with:` is polymorphic -- decoded into Build/Run/Push/Inspect for
@@ -899,8 +956,8 @@ func decodeTaskFromMap(m map[string]any, index int) (Task, error) {
 	// caller's own map (e.g. Viper's live merged config tree). delete(m, ...) here would
 	// then remove "with"/"container" from that shared map, losing the override for any
 	// later decode of the same configuration.
-	withValue, hasWith := m["with"]
-	if hasWith {
+	polymorphic := m
+	if _, hasWith := m["with"]; hasWith {
 		m = withoutTaskMapKey(m, "with")
 	}
 
@@ -916,28 +973,79 @@ func decodeTaskFromMap(m map[string]any, index int) (Task, error) {
 	// names; it must go through the same typed decode as the workflow-file
 	// path so the two can't drift apart. Pull it out for the same reason
 	// `with:` is pulled out above.
-	containerValue, hasContainer := m["container"]
-	if hasContainer {
+	if _, hasContainer := m["container"]; hasContainer {
 		m = withoutTaskMapKey(m, "container")
 	}
 
+	if err := decodeTaskFields(m, &task, index, retryErr, strict...); err != nil {
+		return Task{}, err
+	}
+
+	if err := applyTaskPolymorphicMap(polymorphic, &task, index); err != nil {
+		return Task{}, err
+	}
+
+	return task, nil
+}
+
+// applyTaskPolymorphicMap decodes fields whose YAML forms need custom handling.
+func applyTaskPolymorphicMap(m map[string]any, task *Task, index int) error {
+	if withValue, hasWith := m["with"]; hasWith {
+		if err := decodeStepWithFromMapValue(withValue, task.Type, task.Action, &stepPolyTargets{
+			generic:   &task.With,
+			container: containerActionTargets{Build: &task.Build, Run: &task.Run, Push: &task.Push, Inspect: &task.Inspect},
+		}); err != nil {
+			return fmt.Errorf("%w: failed to decode task with-block at index %d: %w", ErrWorkflowControlStepInvalid, index, err)
+		}
+	}
+
+	if containerValue, hasContainer := m["container"]; hasContainer {
+		container, err := decodeTaskContainerFromMapValue(containerValue)
+		if err != nil {
+			return fmt.Errorf("%w: failed to decode task container-block at index %d: %w", ErrInvalidWorkflowContainer, index, err)
+		}
+		task.Container = container
+	}
+	return nil
+}
+
+// normalizeTaskMap prepares structured output, prompts, and nested steps.
+func normalizeTaskMap(m map[string]any, task *Task, index int) (map[string]any, error) {
+	m = normalizeSearchQueryMap(m)
+	m, err := normalizeTaskOutputMap(m, task)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode task output at index %d: %w", index, err)
+	}
+	m, err = normalizeTaskPromptMap(m, task)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode task prompt at index %d: %w", index, err)
+	}
+	m, err = normalizeTaskStepsMap(m)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode task steps at index %d: %w", index, err)
+	}
+	return m, nil
+}
+
+// decodeTaskFields decodes ordinary fields and keeps validation failures local to the task.
+func decodeTaskFields(m map[string]any, task *Task, index int, retryErr error, strict ...bool) error {
 	var decodeMetadata mapstructure.Metadata
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		Result:           &task,
+		Result:           task,
 		TagName:          "mapstructure",
 		WeaklyTypedInput: true,
 		Metadata:         &decodeMetadata,
 		DecodeHook: mapstructure.ComposeDecodeHookFunc(
 			duration.DecodeHook(),
-			ConditionDecodeHook(),
+			ConditionDecodeHook(strict...),
 			WorkflowStepDecodeHook(),
 		),
 	})
 	if err != nil {
-		return Task{}, fmt.Errorf("failed to create decoder for task at index %d: %w", index, err)
+		return fmt.Errorf("failed to create decoder for task at index %d: %w", index, err)
 	}
 	if err := decoder.Decode(m); err != nil {
-		return Task{}, fmt.Errorf("failed to decode task at index %d: %w", index, err)
+		return fmt.Errorf("failed to decode task at index %d: %w", index, err)
 	}
 	task.CursorSet = task.CursorSet || mapHasKey(m, "cursor")
 	if retryErr != nil {
@@ -950,25 +1058,7 @@ func decodeTaskFromMap(m map[string]any, index int) (Task, error) {
 	if task.Type == "" {
 		task.Type = TaskTypeShell
 	}
-
-	if hasWith {
-		if err := decodeStepWithFromMapValue(withValue, task.Type, task.Action, &stepPolyTargets{
-			generic:   &task.With,
-			container: containerActionTargets{Build: &task.Build, Run: &task.Run, Push: &task.Push, Inspect: &task.Inspect},
-		}); err != nil {
-			return Task{}, fmt.Errorf("%w: failed to decode task with-block at index %d: %w", ErrWorkflowControlStepInvalid, index, err)
-		}
-	}
-
-	if hasContainer {
-		container, err := decodeTaskContainerFromMapValue(containerValue)
-		if err != nil {
-			return Task{}, fmt.Errorf("%w: failed to decode task container-block at index %d: %w", ErrInvalidWorkflowContainer, index, err)
-		}
-		task.Container = container
-	}
-
-	return task, nil
+	return nil
 }
 
 // decodeStepWithFromMapValue applies the same `with:` polymorphic decode as
@@ -1082,7 +1172,7 @@ func stringifyTaskMap(item any) (map[string]any, bool) {
 
 func normalizeWorkflowStepMap(m map[string]any) (map[string]any, error) {
 	copied := make(map[string]any, len(m))
-	for key, val := range m {
+	for key, val := range normalizeSearchQueryMap(m) {
 		copied[key] = val
 	}
 	if mapHasKey(copied, "cursor") {

@@ -16,15 +16,18 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/lifecycle"
 	"github.com/cloudposse/atmos/pkg/tags"
 )
 
 const (
-	flagOutput   = "output"
-	flagAll      = "all"
-	flagAffected = "affected"
-	flagWait     = "wait"
-	flagLabels   = "labels"
+	flagOutput      = "output"
+	flagAll         = "all"
+	flagAffected    = "affected"
+	flagWait        = "wait"
+	flagLabels      = "labels"
+	flagKubeVersion = "kube-version"
+	flagAPIVersions = "api-versions"
 	// The valueTrue const is the string representation of a set boolean flag.
 	valueTrue      = "true"
 	helmValuesName = "values"
@@ -56,7 +59,19 @@ var helmCmd = &cobra.Command{
 	},
 }
 
+const lifecycleComponentKind = "helm"
+
 func init() {
+	planHandler := lifecycle.NativeHandler(lifecycleComponentKind, "plan")
+	planHandler.HookEvents = []string{"before.helm.diff", "after.helm.diff"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.PlanEvent, planHandler)
+	deployHandler := lifecycle.NativeHandler(lifecycleComponentKind, "deploy")
+	deployHandler.HookEvents = []string{"before.helm.deploy", "after.helm.deploy"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.Deploy, deployHandler)
+	destroyHandler := lifecycle.NativeHandler(lifecycleComponentKind, "destroy")
+	destroyHandler.HookEvents = []string{"before.helm.delete", "after.helm.delete"}
+	lifecycle.MustRegister(lifecycleComponentKind, lifecycle.Destroy, destroyHandler)
+
 	helmParser = flags.NewStandardParser(flags.WithStackFlag(), flags.WithDryRunFlag())
 	helmParser.RegisterPersistentFlags(helmCmd)
 
@@ -64,7 +79,9 @@ func init() {
 		panic(err)
 	}
 
-	helmCmd.AddCommand(newOperationCommand("template", "Render Helm chart manifests"))
+	templateCmd := newOperationCommand("template", "Render Helm chart manifests")
+	templateCmd.Aliases = []string{"render"}
+	helmCmd.AddCommand(templateCmd)
 	helmCmd.AddCommand(newOperationCommand("diff", "Show changes a Helm apply would make"))
 	helmCmd.AddCommand(newOperationCommand("plan", "Preview changes a Helm apply would make"))
 	helmCmd.AddCommand(newOperationCommand(helmValuesName, "Show resolved Helm values as formatted YAML"))
@@ -116,6 +133,9 @@ func newOperationCommand(name, short string) *cobra.Command {
 	}
 
 	options := operationFlagOptions(name)
+	if name == "delete" {
+		cmd.Aliases = append(cmd.Aliases, "destroy")
+	}
 	options = append(options, flags.WithConditionalPositionalArgPrompt(
 		"component",
 		"Choose a Helm component",
@@ -194,7 +214,12 @@ func operationFlagOptions(name string) []flags.Option {
 		)
 	}
 	if name != "delete" && name != helmValuesName {
-		options = append(options, flags.WithBoolFlag("dependency-update", "", false, "Update missing chart dependencies before rendering or applying."))
+		options = append(
+			options,
+			flags.WithBoolFlag("dependency-update", "", false, "Update missing chart dependencies before rendering or applying."),
+			flags.WithStringFlag(flagKubeVersion, "", "", "Kubernetes version for .Capabilities.KubeVersion in client-side renders (template, diff, external targets)."),
+			flags.WithStringSliceFlag(flagAPIVersions, "", nil, "Kubernetes API versions for .Capabilities.APIVersions in client-side renders (comma-separated or repeated)."),
+		)
 	}
 
 	if name == "apply" || name == "deploy" {
@@ -371,7 +396,20 @@ func getOperationFlags(cmd *cobra.Command) map[string]any {
 		}
 	}
 	addLifecycleOperationFlags(cmd, result)
+	addCapabilityFlags(cmd, result)
 	return result
+}
+
+// addCapabilityFlags forwards explicitly set --kube-version and --api-versions.
+func addCapabilityFlags(cmd *cobra.Command, result map[string]any) {
+	if flag := cmd.Flag(flagKubeVersion); flag != nil && flag.Changed {
+		result[cfg.HelmKubeVersionSectionName] = flag.Value.String()
+	}
+	if flag := cmd.Flag(flagAPIVersions); flag != nil && flag.Changed {
+		if values, err := cmd.Flags().GetStringSlice(flagAPIVersions); err == nil {
+			result[cfg.HelmAPIVersionsSectionName] = values
+		}
+	}
 }
 
 func addLifecycleOperationFlags(cmd *cobra.Command, result map[string]any) {

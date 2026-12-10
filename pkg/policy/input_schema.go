@@ -15,14 +15,20 @@ import (
 // CommandInput is the canonical command path without argument values.
 // Destroy is the only value derived from arguments: a normalized boolean, see IsDestroyInvocation.
 type CommandInput struct {
-	Command string   `json:"command"`
+	Command     string   `json:"command"`
+	CommandPath []string `json:"command_path"`
+	// Path is the deprecated name of CommandPath, kept for policies written for 1.234.0.
 	Path    []string `json:"path"`
 	Destroy bool     `json:"destroy"`
 }
 
 // ComponentCommandInput describes shared component admission.
 type ComponentCommandInput struct {
-	Command       string   `json:"command"`
+	Agents  []string `json:"agents"`
+	Command string   `json:"command"`
+	// CommandPath is the canonical CLI command path, such as ["terraform", "shell"]
+	// or ["secret", "shell"], matching the `command` input's command_path.
+	CommandPath   []string `json:"command_path"`
 	ComponentType string   `json:"component_type"`
 	Component     string   `json:"component"`
 	Stack         string   `json:"stack"`
@@ -49,14 +55,20 @@ func InputSchema(kind InputKind) (*jsonschema.Schema, error) {
 
 	var value any
 	switch kind {
+	case File:
+		return &jsonschema.Schema{Title: "file policy input"}, nil
 	case Command:
 		value = CommandInput{}
 	case ComponentCommand:
 		value = ComponentCommandInput{}
+	case Auth:
+		value = AuthInput{}
 	case Operation:
 		value = OperationInput{}
 	case Function:
 		value = FunctionInput{}
+	case Plugin:
+		value = PluginInput{}
 	case Source:
 		value = struct {
 			SourceInput
@@ -67,7 +79,10 @@ func InputSchema(kind InputKind) (*jsonschema.Schema, error) {
 	case TerraformPlan:
 		value = tfjson.Plan{}
 	default:
-		return nil, fmt.Errorf("%w: unsupported input kind %q", errUtils.ErrPolicyInvalid, kind)
+		if !IsErrorEvent(kind) {
+			return nil, fmt.Errorf("%w: unsupported input kind %q", errUtils.ErrPolicyInvalid, kind)
+		}
+		value = ErrorInput{}
 	}
 	r := jsonschema.Reflector{AllowAdditionalProperties: true}
 	result := r.Reflect(value)

@@ -1,7 +1,6 @@
 package ci
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
-	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile/adapter"
 	"github.com/cloudposse/atmos/pkg/ci/templates"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -35,6 +33,10 @@ type ExecuteOptions struct {
 
 	// Info contains component and stack information.
 	Info *schema.ConfigAndStacksInfo
+
+	// PlanfileAuthManagerFactory builds an auth manager for planfile stores that
+	// set their own `identity` when Info carries none. Optional.
+	PlanfileAuthManagerFactory PlanfileAuthManagerFactory
 
 	// Output is the command output to process.
 	Output string
@@ -182,67 +184,22 @@ func buildHookContext(opts ExecuteOptions, platform provider.Provider) *plugin.H
 	}
 }
 
-// createPlanfileStore creates a planfile store from ExecuteOptions.
+// createPlanfileStore creates a planfile store from ExecuteOptions. Selection is
+// shared with the `atmos terraform planfile` commands; see SelectPlanfileStore.
 func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 	defer perf.Track(opts.AtmosConfig, "ci.createPlanfileStore")()
 
-	artOpts := artifact.StoreOptions{
-		AtmosConfig: opts.AtmosConfig,
-	}
-
-	// Explicit configuration takes precedence over environment-based detection.
-	if opts.AtmosConfig != nil {
-		planfilesConfig := opts.AtmosConfig.Components.Terraform.Planfiles
-		if planfilesConfig.Default != "" || len(planfilesConfig.Priority) > 0 {
-			return configuredPlanfileStore(&opts, &planfilesConfig)
-		}
-	}
-
-	// Fall back to environment-based detection.
-	if envOpts := detectStoreFromEnv(); envOpts != nil {
-		envOpts.AtmosConfig = opts.AtmosConfig
-		attachIdentity(envOpts, opts.Info)
-		backend, err := artifact.NewStore(*envOpts)
-		if err != nil {
-			return nil, err
-		}
-		return adapter.NewStore(backend), nil
-	}
-
-	// Default to local storage.
-	artOpts.Type = "local/dir"
-	artOpts.Options = map[string]any{
-		"path": ".atmos/planfiles",
-	}
-	backend, err := artifact.NewStore(artOpts)
+	selected, err := SelectPlanfileStore(
+		opts.AtmosConfig,
+		WithPlanfileStoreInfo(opts.Info),
+		WithPlanfileAuthManagerFactory(opts.PlanfileAuthManagerFactory),
+		// Plan uploads need upload credentials; other hooks only read.
+		WithPlanfileUpload(extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan"),
+	)
 	if err != nil {
 		return nil, err
 	}
-	return adapter.NewStore(backend), nil
-}
-
-// configuredPlanfileStore uses the artifact selector's default/priority contract.
-// Selection errors must not silently redirect plans to an environment-derived store.
-func configuredPlanfileStore(opts *ExecuteOptions, config *schema.PlanfilesConfig) (planfile.Store, error) {
-	stores := make(map[string]artifact.StoreOptions, len(config.Stores))
-	checkers := make(map[string]artifact.EnvironmentChecker, len(config.Stores))
-	for name, spec := range config.Stores {
-		if err := validateStoreIdentity(opts.AtmosConfig, name, spec.Identity); err != nil {
-			return nil, err
-		}
-		storeOpts := artifact.StoreOptions{Type: spec.Type, Options: spec.Options}
-		attachStoreIdentity(&storeOpts, opts.Info, spec.Identity)
-		stores[name] = storeOpts
-		checkers[name] = planfileEnvironmentChecker{
-			options:       storeOpts,
-			requireUpload: extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan",
-		}
-	}
-	backend, err := artifact.SelectStore(context.Background(), config.Priority, stores, checkers, config.Default, opts.AtmosConfig)
-	if err != nil {
-		return nil, err
-	}
-	return adapter.NewStore(backend), nil
+	return selected.Store, nil
 }
 
 // defaultResolverFactory builds the resolver that bridges Atmos auth into
@@ -262,7 +219,33 @@ func attachIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacks
 	if info == nil {
 		return
 	}
-	attachIdentityFor(artOpts, info, info.Identity)
+	attachIdentityFor(artOpts, info, componentStoreIdentity(info))
+}
+
+// Identity flag values that name no identity. They mirror cfg.IdentityFlagDisabledValue
+// and cfg.IdentityFlagSelectValue, which pkg/ci cannot import (pkg/config imports
+// pkg/ci); TestIdentitySentinelsMatchConfig keeps them in step.
+const (
+	identityDisabledValue = "__DISABLED__"
+	identitySelectValue   = "__SELECT__"
+)
+
+// componentStoreIdentity returns the component identity a planfile store without
+// its own identity should authenticate with. It is empty when auth is disabled
+// (`--identity=false`) or the identity is an unresolved selection, so the store uses
+// the default credential chain, as the `atmos terraform planfile` commands do.
+// Recording the sentinel would make an S3 `priority` entry look like it needs an
+// identity it cannot authenticate, and CI would skip it while the CLI selects it.
+func componentStoreIdentity(info *schema.ConfigAndStacksInfo) string {
+	if info == nil || info.AuthDisabled {
+		return ""
+	}
+	switch info.Identity {
+	case identityDisabledValue, identitySelectValue:
+		return ""
+	default:
+		return info.Identity
+	}
 }
 
 // validateStoreIdentity rejects a store-level identity that names no entry in
@@ -295,8 +278,8 @@ func attachStoreIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndS
 	defer perf.Track(nil, "ci.attachStoreIdentity")()
 
 	identity := storeIdentity
-	if identity == "" && info != nil {
-		identity = info.Identity
+	if identity == "" {
+		identity = componentStoreIdentity(info)
 	}
 	attachIdentityFor(artOpts, info, identity)
 }
@@ -350,7 +333,7 @@ func detectStoreFromEnv() *artifact.StoreOptions {
 	}
 
 	// Check for GitHub Actions.
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITEA_ACTIONS") != "true" {
 		return &artifact.StoreOptions{
 			Type: "github/artifacts",
 			Options: map[string]any{

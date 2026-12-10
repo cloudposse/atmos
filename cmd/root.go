@@ -29,6 +29,7 @@ import (
 	aisetup "github.com/cloudposse/atmos/cmd/ai/setup"
 	_ "github.com/cloudposse/atmos/cmd/ai/skill"
 	_ "github.com/cloudposse/atmos/cmd/ansible"
+	artifactscmd "github.com/cloudposse/atmos/cmd/artifacts"
 	_ "github.com/cloudposse/atmos/cmd/auth"
 	_ "github.com/cloudposse/atmos/cmd/aws"
 	_ "github.com/cloudposse/atmos/cmd/azure"
@@ -39,6 +40,7 @@ import (
 	configcmd "github.com/cloudposse/atmos/cmd/config"
 	_ "github.com/cloudposse/atmos/cmd/container"
 	"github.com/cloudposse/atmos/cmd/devcontainer"
+	_ "github.com/cloudposse/atmos/cmd/docs"
 	doctorcmd "github.com/cloudposse/atmos/cmd/doctor"
 	_ "github.com/cloudposse/atmos/cmd/emulator"
 	_ "github.com/cloudposse/atmos/cmd/env"
@@ -59,7 +61,7 @@ import (
 	_ "github.com/cloudposse/atmos/cmd/secret"
 	stackcmd "github.com/cloudposse/atmos/cmd/stack"
 	_ "github.com/cloudposse/atmos/cmd/store"
-	_ "github.com/cloudposse/atmos/cmd/terraform"
+	terraformcmd "github.com/cloudposse/atmos/cmd/terraform"
 	"github.com/cloudposse/atmos/cmd/terraform/backend"
 	terraformcache "github.com/cloudposse/atmos/cmd/terraform/cache"
 	"github.com/cloudposse/atmos/cmd/terraform/workdir"
@@ -110,11 +112,13 @@ import (
 	"github.com/cloudposse/atmos/pkg/proexec"
 	atmosprofile "github.com/cloudposse/atmos/pkg/profile"
 	"github.com/cloudposse/atmos/pkg/profiler"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/startup"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/terminal"
 	terminalenv "github.com/cloudposse/atmos/pkg/terminal/env"
+	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
 	"github.com/cloudposse/atmos/pkg/toolchain"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/heatmap"
@@ -203,9 +207,11 @@ func processEarlyChdirFlag() error {
 	chdir := parseChdirFromArgs()
 
 	// If flag is not set, check environment variable.
+	fromEnv := false
 	if chdir == "" {
 		//nolint:forbidigo // Must use os.Getenv: chdir is processed before Viper configuration loads.
 		chdir = os.Getenv("ATMOS_CHDIR")
+		fromEnv = true
 	}
 
 	if chdir == "" {
@@ -225,17 +231,14 @@ func processEarlyChdirFlag() error {
 		return fmt.Errorf("%w: invalid chdir path: %s", errUtils.ErrPathResolution, chdir)
 	}
 
-	// Verify the directory exists before attempting to change to it.
-	stat, err := os.Stat(absPath)
+	// Verify the directory exists before changing to it (see checkChdirTarget for the kube exec fallback).
+	skip, err := checkChdirTarget(absPath, fromEnv)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("%w: directory does not exist: %s", errUtils.ErrWorkdirNotExist, absPath)
-		}
-		return fmt.Errorf("%w: failed to access directory: %s", errUtils.ErrStatFile, absPath)
+		return err
 	}
-
-	if !stat.IsDir() {
-		return fmt.Errorf("%w: not a directory: %s", errUtils.ErrWorkdirNotExist, absPath)
+	if skip {
+		chdirProcessed = true
+		return nil
 	}
 
 	// Change to the specified directory (updates PWD so subprocesses and
@@ -280,9 +283,11 @@ func processChdirFlag(cmd *cobra.Command) error {
 	}
 	// If flag is not set, check environment variable.
 	// Note: chdir is not supported in atmos.yaml since it must be processed before atmos.yaml is loaded.
+	fromEnv := false
 	if chdir == "" {
 		//nolint:forbidigo // Must use os.Getenv: chdir is processed before Viper configuration loads.
 		chdir = os.Getenv("ATMOS_CHDIR")
+		fromEnv = true
 	}
 
 	if chdir == "" {
@@ -302,17 +307,14 @@ func processChdirFlag(cmd *cobra.Command) error {
 		return fmt.Errorf("%w: invalid chdir path: %s", errUtils.ErrPathResolution, chdir)
 	}
 
-	// Verify the directory exists before attempting to change to it.
-	stat, err := os.Stat(absPath)
+	// Verify the directory exists before changing to it (see checkChdirTarget for the kube exec fallback).
+	skip, err := checkChdirTarget(absPath, fromEnv)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("%w: directory does not exist: %s", errUtils.ErrWorkdirNotExist, absPath)
-		}
-		return fmt.Errorf("%w: failed to access directory: %s", errUtils.ErrStatFile, absPath)
+		return err
 	}
-
-	if !stat.IsDir() {
-		return fmt.Errorf("%w: not a directory: %s", errUtils.ErrWorkdirNotExist, absPath)
+	if skip {
+		chdirProcessed = true
+		return nil
 	}
 
 	// Change to the specified directory (updates PWD so subprocesses and
@@ -455,6 +457,13 @@ var RootCmd = &cobra.Command{
 					WithExitCode(2). // Config/usage error
 					Err()
 				errUtils.CheckErrorPrintAndExit(enrichedErr, "", "")
+			}
+		}
+
+		if err == nil && !isHelpRequested {
+			if pluginErr := preparePlugins(cmd, &tmpConfig); pluginErr != nil {
+				errUtils.CheckErrorPrintAndExit(pluginErr, "", "")
+				return
 			}
 		}
 
@@ -604,6 +613,10 @@ var RootCmd = &cobra.Command{
 		// Honor settings.terminal.max_width everywhere widths are computed
 		// (tables, help output). Zero leaves the detected width unclamped.
 		templates.SetTerminalWidthLimit(tmpConfig.Settings.Terminal.MaxWidth)
+
+		// Honor settings.terminal.links wherever a long URL (such as an AWS SSO
+		// sign-in link) is handed to the user outside a dialog box.
+		ui.SetLinkMode(resolveLinksSetting(cmd, tmpConfig.Settings.Terminal.Links))
 
 		// Configure lipgloss color profile based on terminal capabilities.
 		// Forced color is intentionally honored even when stdout is non-TTY,
@@ -1683,8 +1696,16 @@ func configForStartupLogger(atmosConfig *schema.AtmosConfiguration, initErr erro
 	if initErr == nil {
 		return atmosConfig
 	}
+	// Configuration failed to load (for example a missing ATMOS_PROFILE), so atmosConfig.Logs is
+	// unreliable. Still honor an explicitly requested log level from ATMOS_LOGS_LEVEL/ATMOS_VERBOSE
+	// instead of hardcoding Warning; otherwise a Debug/Trace level the user explicitly asked for is
+	// dropped and best-effort diagnostics (such as telemetry's "Could not load config") are silently
+	// filtered out. Only the environment variables are honored here: Cobra has not parsed flags yet,
+	// and the raw argv cannot be parsed safely without the full flag registry (a token can be the
+	// operand of another value-taking flag), so flag-level requests are left to the full command path.
+	// LogsConfigFromCommand(nil) reads ATMOS_LOGS_*/ATMOS_VERBOSE and defaults to Warning.
 	return &schema.AtmosConfiguration{
-		Logs: schema.Logs{File: "/dev/stderr", Level: "Warning"},
+		Logs: startup.LogsConfigFromCommand(nil),
 	}
 }
 
@@ -1728,11 +1749,16 @@ func AnnotateFailure(err error) {
 // command, captures telemetry, and handles unknown-command errors by showing usage.
 // This function is invoked once from main.main.
 func Execute() error {
+	defer clearPlugins()
 	ci.ResetLabelsCache()
 	defer ci.ResetLabelsCache()
 	atmosGit.ResetRootTagCache()
 	defer atmosGit.ResetRootTagCache()
 	defer initcmd.SetAtmosConfig(nil)
+	tfoutput.ResetWorkdirProvisionCache()
+	defer tfoutput.ResetWorkdirProvisionCache()
+	restoreSourceInvocation := source.BeginInvocation()
+	defer restoreSourceInvocation()
 	executionID, restoreInvocation := proexec.BeginInvocation()
 	defer restoreInvocation()
 	defer perf.Track(&atmosConfig, "cmd.Execute")()
@@ -1816,6 +1842,7 @@ func Execute() error {
 	configcmd.SetAtmosConfig(&atmosConfig)
 	stackcmd.SetAtmosConfig(&atmosConfig)
 	gitcmd.SetAtmosConfig(&atmosConfig)
+	artifactscmd.SetAtmosConfig(&atmosConfig)
 	devcontainer.SetAtmosConfig(&atmosConfig)
 	themeCmd.SetAtmosConfig(&atmosConfig)
 	backend.SetAtmosConfig(&atmosConfig)
@@ -1889,6 +1916,11 @@ func Execute() error {
 		if err != nil {
 			return err
 		}
+
+		// Provider options come from static package metadata and must exist before Cobra parses flags.
+		if err = terraformcmd.RegisterProviderFlags(&atmosConfig, os.Args[1:]); err != nil {
+			return err
+		}
 	}
 
 	// Custom commands and configured aliases can now use inherited discovery metadata.
@@ -1921,12 +1953,19 @@ func Execute() error {
 	// Invocation-level CI log grouping (Dimension "invocation"): wrap the whole
 	// command run in one collapsible group. A no-op unless ci.groups.mode is
 	// "invocation" (the finer step/phase grouping owns "auto"), and outside CI.
+	// Commands that launch child Atmos invocations (stack deploy|destroy) opt out:
+	// every child opens its own invocation group and providers do not nest groups.
 	var cmd *cobra.Command
-	err = ci.Group(&atmosConfig, ci.DimensionInvocation, invocationGroupLabel(RootCmd, effectiveArgs), func() error {
+	execute := func() error {
 		var execErr error
 		cmd, execErr = internal.Execute(RootCmd)
 		return execErr
-	})
+	}
+	if stackcmd.SkipsInvocationGroup(RootCmd, effectiveArgs) {
+		err = execute()
+	} else {
+		err = ci.Group(&atmosConfig, ci.DimensionInvocation, invocationGroupLabel(RootCmd, effectiveArgs), execute)
+	}
 
 	telemetry.CaptureCmd(cmd, err)
 
@@ -2623,13 +2662,21 @@ func rootHelpFunc(command *cobra.Command, args []string) {
 	// Cobra renders help before the persistent pre-run hooks fire, so an
 	// explicit --cast flag starts its recording here. Cobra's output writer is
 	// already the masked I/O stream, which records the help output exactly once.
-	if castcmd.StartHelpRecording(command, &atmosConfig) {
+	// Config-free help has no recording defaults loaded. Use its terminal width
+	// without loading project configuration or changing explicit recording settings.
+	helpConfig := atmosConfig
+	recording := atmosConfig.GetCastRecordingConfig()
+	if recording.Width <= 0 {
+		recording.Width = getTerminalWidth()
+		helpConfig.Cast = &schema.CastConfig{Recording: &recording}
+	}
+	if castcmd.StartHelpRecording(command, &helpConfig) {
 		defer castcmd.FinalizeRecording()
 	}
 
-	// Config-free commands (doctor) must not touch atmos.yaml, so the telemetry disclosure and the
+	// Config-free commands (doctor and policy inspection) must not touch atmos.yaml, so the telemetry disclosure and the
 	// update check, which both load it, are skipped for them.
-	configFree := doctorcmd.IsConfigFree(command)
+	configFree := doctorcmd.IsConfigFree(command) || policycmd.IsInspection(RootCmd, os.Args[1:])
 
 	// Logo and version are now printed by customRenderAtmosHelp
 	if !configFree {

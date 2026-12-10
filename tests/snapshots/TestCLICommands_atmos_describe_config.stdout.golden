@@ -1,4 +1,8 @@
 {
+  "plugins": {
+    "discovery": {},
+    "policy": {}
+  },
   "base_path": "./",
   "cast": {
     "recording": {
@@ -8,22 +12,23 @@
   },
   "components": {
     "terraform": {
-      "base_path": "components/terraform",
-      "apply_auto_approve": false,
       "append_user_agent": "Atmos/test (Cloud Posse; +https://atmos.tools)",
-      "deploy_run_init": true,
-      "init_run_reconfigure": true,
+      "apply_auto_approve": false,
       "auto_generate_backend_file": false,
       "auto_generate_files": false,
+      "auto_provision_workdir_for_outputs": true,
+      "base_path": "components/terraform",
+      "ci": {},
       "command": "tofu",
-      "shell": {
-        "prompt": ""
-      },
+      "deploy_run_init": true,
+      "flags": {},
       "init": {
         "pass_vars": false,
         "mode": "auto",
         "upgrade": "auto"
       },
+      "init_run_reconfigure": true,
+      "lint": {},
       "mocks": {
         "mode": "fallback"
       },
@@ -31,21 +36,20 @@
         "skip_planfile": false
       },
       "plan_diff": {},
-      "lint": {},
       "planfiles": {
         "default": ""
       },
       "plugin_cache": true,
+      "shell": {
+        "prompt": ""
+      },
       "ui": {
         "enabled": false,
         "compact": null,
         "show_attribute_bar": null,
         "max_lines": 0
       },
-      "auto_provision_workdir_for_outputs": true,
-      "ci": {},
-      "workspace": {},
-      "flags": {}
+      "workspace": {}
     },
     "helmfile": {
       "base_path": "",
@@ -118,7 +122,7 @@
   "logs": {
     "color": true,
     "file": "/dev/stderr",
-    "level": "Info"
+    "level": "Warning"
   },
   "diagnostics": {
     "enabled": false,
@@ -137,12 +141,12 @@
   },
   "templates": {
     "settings": {
-      "enabled": false,
+      "enabled": true,
       "sprig": {
-        "enabled": false
+        "enabled": true
       },
       "gomplate": {
-        "enabled": false,
+        "enabled": true,
         "timeout": 0,
         "datasources": null
       }
@@ -400,5 +404,6 @@
   "mcp": {
     "routing": {}
   },
-  "lsp": {}
+  "lsp": {},
+  "artifacts": {}
 }

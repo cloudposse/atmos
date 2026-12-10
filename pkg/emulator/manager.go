@@ -23,9 +23,10 @@ const defaultProtocol = "tcp"
 // using ComponentType "emulator" so discovery, labels, and naming are shared with
 // the container kind. It does not process stacks; callers pass a resolved Spec.
 type Manager struct {
-	runtime     container.Runtime // injected for tests; detected per call when nil.
-	runtimePref string
-	autoStart   bool
+	operationRetry container.OperationRetry
+	runtime        container.Runtime // injected for tests; detected per call when nil.
+	runtimePref    string
+	autoStart      bool
 	// noRecovery disables Podman auto-recovery outright, regardless of autoStart
 	// or the ATMOS_CONTAINER_RUNTIME_AUTO_START env flag. Set by
 	// NewManagerNoRecovery for read-only lookups (identity/profile resolution,
@@ -88,7 +89,20 @@ var (
 	detectRuntimeWithPreferenceAndRecovery = container.DetectRuntimeWithPreferenceAndRecovery
 )
 
+// SetOperationRetry installs a per-runtime-call executor for this manager instance.
+//
+//nolint:lintroller // Trivial configuration setter.
+func (m *Manager) SetOperationRetry(run container.OperationRetry) { m.operationRetry = run }
+
 func (m *Manager) runtimeFor(ctx context.Context) (container.Runtime, error) {
+	runtime, err := m.resolveRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return container.WithRetry(runtime, m.operationRetry), nil
+}
+
+func (m *Manager) resolveRuntime(ctx context.Context) (container.Runtime, error) {
 	if m.runtime != nil {
 		return m.runtime, nil
 	}
@@ -272,6 +286,10 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
+	bindings, err := portBindings(ports)
+	if err != nil {
+		return nil, err
+	}
 	return &container.NamedConfig{
 		Stack:            stack,
 		ComponentType:    cfg.EmulatorComponentType,
@@ -279,7 +297,7 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 		Image:            image,
 		Command:          command,
 		RunArgs:          runArgs,
-		Ports:            portBindings(ports),
+		Ports:            bindings,
 		Env:              mergeEnv(defaultEnv, specContainerEnv(spec), env),
 		Mounts:           mounts,
 		Privileged:       privileged,
@@ -343,20 +361,8 @@ func mergeEnv(envs ...map[string]string) map[string]string {
 
 // portBindings converts the spec's container ports into runtime port bindings,
 // defaulting the protocol and leaving the host port 0 (auto-assigned) unless pinned.
-func portBindings(ports []schema.ContainerPort) []container.PortBinding {
-	bindings := make([]container.PortBinding, 0, len(ports))
-	for _, port := range ports {
-		protocol := port.Protocol
-		if protocol == "" {
-			protocol = defaultProtocol
-		}
-		bindings = append(bindings, container.PortBinding{
-			HostPort:      port.Host, // 0 -> auto-assigned.
-			ContainerPort: port.Container,
-			Protocol:      protocol,
-		})
-	}
-	return bindings
+func portBindings(ports []schema.ContainerPort) ([]container.PortBinding, error) {
+	return container.PortBindingsFromSchema(ports)
 }
 
 // Resolve discovers the running emulator and builds its connection profile. It is
@@ -462,14 +468,22 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	}
 
 	ports := make(map[int]int, len(info.Ports))
+	tcpPorts := make(map[int]bool, len(info.Ports))
+	bindings := make(map[int]container.PortBinding, len(info.Ports))
 	for _, binding := range info.Ports {
-		if binding.HostPort != 0 {
+		if binding.HostPort == 0 {
+			continue
+		}
+		isTCP := binding.Protocol == "" || binding.Protocol == defaultProtocol
+		if !tcpPorts[binding.ContainerPort] {
 			ports[binding.ContainerPort] = binding.HostPort
+			bindings[binding.ContainerPort] = binding
+			tcpPorts[binding.ContainerPort] = isTCP
 		}
 	}
 	return Endpoint{
 		Target:     target,
-		Host:       reachableHostForPublishedPorts(),
+		Host:       publishedPortsHost(bindings),
 		Ports:      ports,
 		NetworkIPs: info.NetworkIPs,
 		Region:     spec.Region,

@@ -69,11 +69,13 @@ linters:
         provider-agnostic-auth:
           files:
             - "$all"
+            # Acceptance AWS credential checks and Floci SSM fixtures are AWS-specific.
+            - "!**/tests/preconditions.go"
+            - "!**/tests/terraform_floci_dag_test.go"
             - "!**/pkg/auth/providers/**"
             - "!**/pkg/store/providers/**"
             - "!**/pkg/auth/identities/**"
             - "!**/pkg/auth/cloud/**"
-            - "!**/pkg/auth/factory/**"
             # pkg/store is the cloud-backend storage layer (SSM, Secrets Manager, Vault,
             # Azure Key Vault, GCP Secret Manager); it legitimately uses cloud SDKs and is
             # not provider-agnostic auth code.
@@ -105,10 +107,19 @@ linters:
             # pkg/ci/artifact/s3 is the S3-backed CI artifact store; it legitimately
             # depends on the AWS SDK, same rationale as pkg/ci/planfile/s3 above.
             - "!**/pkg/ci/artifact/s3/**"
+            # pkg/artifact/blob/s3 is the shared AWS SDK object transport behind the artifact S3
+            # repository and the CI artifact S3 adapter (including its in-process S3 test fake).
+            # The provider-neutral contract is pkg/artifact/blob, which imports no SDK.
+            - "!**/pkg/artifact/blob/s3/**"
             # The S3 downloader signs source requests with request-scoped AWS credentials.
             # Only this cloud-specific leaf imports the SDK; the parent downloader stays generic.
             - "!**/pkg/downloader/s3/**"
             - "!**/pkg/github/**"
+            # The Terragrunt plugin bridge resolves the AWS identity of an invocation for Terragrunt's own
+            # AWS calls (get_aws_account_id, S3 dependency state). It is an AWS-specific leaf of a separate
+            # module that cannot import the Atmos auth packages.
+            - "!**/plugins/terragrunt/bridge/aws.go"
+            - "!**/plugins/terragrunt/bridge/aws_test.go"
             # The S3 deployment Mage target is an AWS-specific build tool and
             # intentionally uses the AWS SDK instead of shelling out to a CLI.
             - "!**/magefiles/s3/**"
@@ -444,6 +455,29 @@ linters:
           - lintroller
         path: ^magefiles/
         text: "perf\\.Track"
+      # Vendored fork of the unmaintained saml2aws library (MIT, see its ATTRIBUTIONS.md).
+      # Atmos style and convention linters are relaxed for the upstream code; correctness
+      # linters (govet, staticcheck, unused, errorlint, bodyclose, nilerr, gosec) still apply.
+      - linters:
+          - cyclop
+          - depguard
+          - dogsled
+          - dupl
+          - err113
+          - forbidigo
+          - funlen
+          - gocognit
+          - gocritic
+          - godot
+          - importas
+          - lintroller
+          - nestif
+          - paralleltest
+          - revive
+          - tparallel
+          - unparam
+          - whitespace
+        path: ^pkg/auth/providers/aws/saml2aws/
     paths:
       - experiments/.*
       - third_party$

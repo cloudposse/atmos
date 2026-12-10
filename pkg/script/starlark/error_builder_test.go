@@ -29,7 +29,7 @@ func TestErrorBuilderDiagnostics(t *testing.T) {
     .fail())
 `)
 	require.ErrorIs(t, err, errUtils.ErrStarlark)
-	assert.Equal(t, prefixText+": Deployment blocked", err.Error())
+	assert.Equal(t, "Deployment blocked", err.Error())
 	assert.Equal(t, 3, errUtils.GetExitCode(err))
 	assert.ElementsMatch(t, []string{
 		"TITLE:Release error", "Set vars.owner before deploying.",
@@ -39,8 +39,7 @@ func TestErrorBuilderDiagnostics(t *testing.T) {
 	assert.True(t, errUtils.HasContext(err, "attempt", "2"))
 	details := strings.Join(cockroach.GetAllDetails(err), "\n")
 	assert.Contains(t, details, "The component has no owner.")
-	assert.Contains(t, details, "test.star")
-	assert.Contains(t, details, "<toplevel>")
+	assert.NotContains(t, details, "Traceback")
 }
 
 func TestErrorBuilderTemplateIsImmutable(t *testing.T) {
@@ -67,7 +66,7 @@ cause = errors.build("Registry rejected the image").with_hint("Check registry pe
     .fail())
 `)
 	require.Error(t, err)
-	assert.Equal(t, prefixText+": Release failed: Registry rejected the image: image api:v1", err.Error())
+	assert.Equal(t, "Release failed: Registry rejected the image: image api:v1", err.Error())
 	assert.ElementsMatch(t, []string{"Check registry permissions", "Retry the release after fixing access"}, cockroach.GetAllHints(err))
 	assert.Equal(t, 3, errUtils.GetExitCode(err), "outer error settings override the cause regardless of builder call order")
 }
@@ -88,7 +87,7 @@ steps.parallel(tasks = [steps.task(name=n, function=reject, args=[n]) for n in [
 	assert.Contains(t, err.Error(), "2 tasks failed")
 	assert.ElementsMatch(t, []string{"fix api", "fix web"}, cockroach.GetAllHints(err))
 	details := strings.Join(cockroach.GetAllDetails(err), "\n")
-	for _, text := range []string{"reason api", "reason web", `Traceback for task "api"`, `Traceback for task "web"`} {
+	for _, text := range []string{"reason api", "reason web"} {
 		assert.Contains(t, details, text)
 	}
 }

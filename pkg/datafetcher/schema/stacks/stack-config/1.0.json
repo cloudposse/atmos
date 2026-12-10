@@ -4,6 +4,19 @@
   "title": "JSON Schema for Atmos Stack Manifest files. Version 1.0. https://atmos.tools",
   "type": "object",
   "properties": {
+    "timeout": {
+      "type": ["string", "number"],
+      "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
+    },
+    "timeout_in_minutes": {
+      "type": "integer",
+      "deprecated": true,
+      "x-atmos-replacement": "timeout (use a duration such as 30m)"
+    },
+    "region": {
+      "type": "string",
+      "description": "Default AWS region for CloudFormation components in this stack."
+    },
     "name": {
       "type": "string",
       "description": "Logical name for this stack. Takes precedence over name_template and name_pattern from atmos.yaml."
@@ -74,6 +87,54 @@
     }
   ],
   "definitions": {
+    "import_condition": {
+      "description": "Import predicate or CEL expression, a list of conditions that must all hold, or an all/any/not object.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/import_condition"
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^\\s*([aA][lL][lL]|[aA][nN][yY])\\s*$": {
+              "$ref": "#/definitions/import_condition"
+            },
+            "^\\s*[nN][oO][tT]\\s*$": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/import_condition"
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\s*$"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
     "helm_wait_strategy": {
       "title": "helm_wait_strategy",
       "description": "Helm 4 release wait strategy",
@@ -402,6 +463,10 @@
                   "ttl": {
                     "type": "string",
                     "description": "Cache duration for the cloned source repo of a remote (git) import. When set, the clone is reused across Atmos invocations until it expires (e.g. with a warm CI cache). Within a single invocation a source repo is cloned at most once regardless of TTL. Examples: '0s', '5m', '1h', '7d', 'daily'."
+                  },
+                  "when": {
+                    "$ref": "#/definitions/import_condition",
+                    "description": "Optional condition gating whether this import is processed. Evaluated against CI detection, the process environment (env), and native stack labels and tags. An unset condition always imports."
                   },
                   "context": {
                     "type": "object",
@@ -1010,6 +1075,17 @@
             "create_namespace": {
               "type": "boolean"
             },
+            "kube_version": {
+              "type": "string",
+              "description": "Kubernetes version reported as .Capabilities.KubeVersion when the chart is rendered client-side (helm template --kube-version)"
+            },
+            "api_versions": {
+              "type": "array",
+              "description": "Extra Kubernetes API versions reported through .Capabilities.APIVersions when the chart is rendered client-side (helm template --api-versions)",
+              "items": {
+                "type": "string"
+              }
+            },
             "name": {
               "type": "string"
             },
@@ -1095,6 +1171,19 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "timeout_in_minutes": {
+              "type": "integer",
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)"
+            },
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
             "vars": {
               "$ref": "#/definitions/vars"
             },
@@ -1158,6 +1247,17 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "overrides": {
+              "$ref": "#/definitions/overrides"
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
             "metadata": {
               "$ref": "#/definitions/metadata"
             },
@@ -1238,6 +1338,8 @@
               "type": "boolean"
             },
             "timeout_in_minutes": {
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)",
               "type": "integer"
             },
             "locals": {
@@ -1796,6 +1898,10 @@
                 }
               ]
             },
+            "source_subdir": {
+              "type": "string",
+              "description": "Module subdirectory within the copied source root. Sibling modules remain available in the workdir."
+            },
             "terraform_workspace": {
               "type": "string",
               "description": "Terraform workspace"
@@ -1803,6 +1909,10 @@
             "terraform_workspace_pattern": {
               "type": "string",
               "description": "Terraform workspace pattern"
+            },
+            "terraform_workspace_template": {
+              "type": "string",
+              "description": "Terraform workspace Go template"
             },
             "custom": {
               "oneOf": [
@@ -1853,6 +1963,17 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "aws_cloudformation": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "region": {
+                  "type": "string",
+                  "deprecated": true,
+                  "x-atmos-replacement": "region (directly on the component or the same defaults scope)"
+                }
+              }
+            },
             "pro": {
               "type": "object",
               "description": "Atmos Pro integration settings.",
@@ -2259,6 +2380,19 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "timeout_in_minutes": {
+              "type": "integer",
+              "deprecated": true,
+              "x-atmos-replacement": "timeout (use a duration such as 30m)"
+            },
+            "timeout": {
+              "type": ["string", "number"],
+              "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
+            },
+            "region": {
+              "type": "string",
+              "description": "AWS region for CloudFormation API calls. Inherits from stack, component-type, and base-component defaults."
+            },
             "command": {
               "$ref": "#/definitions/command"
             },
@@ -2534,7 +2668,9 @@
     },
     "depends_on": {
       "title": "depends_on",
-      "description": "Depends_on section",
+      "description": "Depends_on section. Deprecated: use `dependencies.components` instead, which uses a simpler list syntax with append merge behavior. Still supported for backward compatibility.",
+      "deprecated": true,
+      "x-atmos-replacement": "dependencies.components",
       "oneOf": [
         {
           "type": "string",
@@ -2594,26 +2730,37 @@
         {
           "type": "object",
           "properties": {
+            "stack": {
+              "type": "string",
+              "description": "Atmos stack where the `component` is provisioned (e.g. `tenant1-ue2-prod`). Supports Go templates."
+            },
             "namespace": {
-              "type": "string"
+              "type": "string",
+              "description": "The `namespace` where the `component` is provisioned."
             },
             "tenant": {
-              "type": "string"
+              "type": "string",
+              "description": "The `tenant` where the `component` is provisioned."
             },
             "environment": {
-              "type": "string"
+              "type": "string",
+              "description": "The `environment` where the `component` is provisioned."
             },
             "stage": {
-              "type": "string"
+              "type": "string",
+              "description": "The `stage` where the `component` is provisioned."
             },
             "component": {
-              "type": "string"
+              "type": "string",
+              "description": "An Atmos component that the current component depends on."
             },
             "file": {
-              "type": "string"
+              "type": "string",
+              "description": "A file on the local filesystem that the current component depends on."
             },
             "folder": {
-              "type": "string"
+              "type": "string",
+              "description": "A folder on the local filesystem that the current component depends on."
             }
           },
           "oneOf": [

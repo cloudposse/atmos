@@ -27,8 +27,10 @@ workflow" exactly:
 1. Change the literal in `setDefaultConfiguration` (`pkg/config/load.go`), and in
     `defaultCliConfig` (`pkg/config/default.go`) if that struct also carries the field. Confirm the
     key isn't set in the embedded `atmos.yaml` (layer (b) must stay journaled-key-free).
-2. Append a dated `Entry{Date, Key, Kind: KindValue, Old, New, Description, Ref}` to
-    `pkg/edition/journal.go` — `Ref` is the PR URL, `Old`/`New` typed as the field is typed today.
+2. Append a dated entry (`date`, `key`, `kind: value`, `old`, `new`, `description`, `ref`) to
+    `pkg/edition/journal.yaml` — `ref` is the PR URL, `old`/`new` typed as the field is typed today.
+    This shared journal is embedded in the CLI and generates the public `/cli/editions` index.
+    Do not edit the generated website page; quote dates and string values such as "true".
 3. Regenerate the snapshot: `ATMOS_REGENERATE_DEFAULTS_SNAPSHOT=true go test ./pkg/config -run TestDefaultConfigurationSnapshot`.
 
 Skipping this is not optional — `pkg/config/default_snapshot_test.go` fails the build on an
@@ -85,6 +87,17 @@ workflow in `docs/prd/editions.md`:
     appear in edition inspection but must never become Viper value overrides.
 
 Historical candidates in the PRD remain ungated until their own code paths are wired and tested.
+
+## Dating an entry (release boundary)
+
+An entry's `date` is the day it merges into `main`, and it must be **after** the latest published
+release recorded in `pkg/edition/testdata/latest-release.yaml`. A pin date is inclusive, so an
+unshipped entry dated on or before a release date changes behavior for every project pinned while
+running that release. Re-check the date before merging a long-lived PR: the date it was opened is
+not the merge date. Entries listed in that file shipped and are frozen; never re-date or remove them.
+`TestJournalReleaseBoundary` enforces both rules. After a release is published, update the file from
+the release's commit, as described in "Release boundary" in `docs/prd/editions.md`:
+`ATMOS_REGENERATE_EDITION_RELEASE=<tag>@<YYYY-MM-DD> go test ./pkg/edition -run TestJournalReleaseBoundary`.
 
 ## What NOT to do
 

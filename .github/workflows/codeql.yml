@@ -28,7 +28,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
       actions: read
@@ -42,7 +42,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           policies: >-
             github
@@ -59,7 +59,7 @@ jobs:
 
       # Initializes the CodeQL tools for scanning.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           languages: ${{ matrix.language }}
           # If you wish to specify custom queries, you can do so here or in a config file.
@@ -72,7 +72,7 @@ jobs:
       # Autobuild attempts to build any compiled languages (C/C++, C#, Go, Java, or Swift).
       # If this step fails, then you should remove it and run the build manually (see below)
       - name: Autobuild
-        uses: github/codeql-action/autobuild@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/autobuild@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
 
       # ℹ️ Command-line programs to run using the OS shell.
       # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
@@ -85,7 +85,7 @@ jobs:
       #     ./location_of_script_within_repo/buildscript.sh
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: "/language:${{matrix.language}}"
           # The merge queue's ephemeral gh-readonly-queue/... ref is deleted as
@@ -111,13 +111,13 @@ jobs:
   # precedent for SARIF-producing Go tools that aren't CodeQL itself.
   govulncheck:
     name: govulncheck
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       security-events: write
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           # setup-go reads its version manifest from raw.githubusercontent.com;
           # its official fallback follows golang.org -> go.dev -> dl.google.com.
@@ -143,10 +143,10 @@ jobs:
       # two steps that follow reproduce what golang/govulncheck-action does
       # (install @latest, run with -format/-C) minus its non-retried install.
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: go.mod
-          cache: true
 
       - name: Download Go module dependencies
         uses: ./.github/actions/go-mod-download-retry
@@ -176,16 +176,19 @@ jobs:
       # GO-2026-6597 (containerd/v2 < 2.3.6) landed — which exceeds the public
       # runner's 16GB RAM and gets the runner OOM-killed (seen as `Killed`,
       # exit 143 "shutdown signal", or "The operation was canceled"). Swap
-      # absorbs the overflow; with 20G added the pass finishes in ~12 min.
+      # absorbs the overflow. 20G still let loaded runners thrash past the step
+      # timeout, so add 30G.
       - name: Add swap space
         uses: ./.github/actions/swap-space
         with:
-          size-gb: '20'
+          size-gb: '30'
 
       - name: Run govulncheck
         shell: bash
         # Bounds a swap-thrashing run instead of burning the 6h job default.
-        timeout-minutes: 30
+        # Healthy runs take 13-25 min depending on runner load, so 30 min was
+        # too tight and timed out a run that a sibling run passed in 22 min.
+        timeout-minutes: 45
         env:
           # Atmos ships with CGO disabled (see Makefile/test.yml) — without this,
           # the runner's default CGO_ENABLED=1 makes govulncheck try to compile
@@ -199,17 +202,23 @@ jobs:
           # tried earlier and rejected: it barely reduced peak memory
           # (govulncheck's SSA construction parallelizes via goroutines, which
           # -p doesn't govern) while nearly tripling run time.
-          GOMEMLIMIT: "32GiB"
+          GOMEMLIMIT: "42GiB"
+          # Controlled scanner-only comparison against the GOGC=100 baseline.
+          # GC traces report live heap and collection cost on scanner stderr.
+          ATMOS_VULNCHECK_GOGC: "50"
+          ATMOS_VULNCHECK_GCTRACE: "1"
         # The target also removes exact duplicate stacks from the report: the
         # SARIF schema requires them to be unique and the upload rejects the
         # report otherwise. See internal/ci/vulncheck.
-        run: go tool mage ci:vulncheck govulncheck.sarif
+        # Diagnostics run separately on stderr; the scanner and SARIF output
+        # are unchanged. They help distinguish pressure from a stalled scan.
+        run: bash .github/scripts/govulncheck-monitor.sh go tool mage ci:vulncheck govulncheck.sarif
 
       - name: Upload SARIF file
         # Setup failures produce no report; preserve the original failure without
         # adding a misleading missing-file upload error.
         if: ${{ always() && hashFiles('govulncheck.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: govulncheck.sarif
           category: govulncheck
@@ -221,13 +230,13 @@ jobs:
 
   semgrep:
     name: Semgrep scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       security-events: write
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           policies: >-
             github
@@ -241,6 +250,29 @@ jobs:
       # Run via `docker run` rather than a job-level `container:` so Harden
       # Runner (which needs to instrument the runner VM directly) still works —
       # job-level containers run every step inside the container instead.
+      # Pull separately from `docker run` so a transient registry failure can be
+      # retried. Harden Runner's egress policy allows the IP addresses it saw
+      # when it resolved each allowed domain, and Docker Hub rotates
+      # registry-1.docker.io across many IPs with a ~30s TTL. A pull that lands
+      # on an IP the agent has not recorded is dropped ("connection refused").
+      # Resolving the names immediately before each attempt lets the agent
+      # record the current addresses.
+      - name: Pull Semgrep image
+        env:
+          SEMGREP_IMAGE: semgrep/semgrep@sha256:65dcd4408adda7c183a6b4550cb1e9b19f7f627a6fbb7e0559bd466bedc44d7b
+        run: |
+          max_attempts=5
+          for attempt in $(seq 1 "${max_attempts}"); do
+            getent hosts registry-1.docker.io auth.docker.io production.cloudfront.docker.com >/dev/null || true
+            if docker pull "${SEMGREP_IMAGE}"; then
+              exit 0
+            fi
+            echo "::warning::docker pull failed (attempt ${attempt}/${max_attempts}); retrying in $((attempt * 5))s"
+            sleep $((attempt * 5))
+          done
+          echo "::error::docker pull of ${SEMGREP_IMAGE} failed after ${max_attempts} attempts"
+          exit 1
+
       - name: Run Semgrep
         run: |
           docker run --rm \
@@ -261,7 +293,7 @@ jobs:
 
       - name: Upload SARIF to code-scanning
         if: ${{ !cancelled() && steps.semgrep-sarif.outcome == 'success' }}
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: semgrep-upload.sarif
           category: semgrep
@@ -273,7 +305,7 @@ jobs:
 
   lint-golangci:
     name: "Lint (golangci)"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       # Match the CGO-disabled release build. Otherwise saml2aws's optional
       # native HID dependency prevents type checking on hosted Linux runners.
@@ -302,10 +334,10 @@ jobs:
       # Without this step, the action may fail intermittently with
       # "could not load export data" errors due to cache corruption
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: go.mod
-          cache: true
 
       # Pre-populate module cache to prevent goanalysis_metalinter failures.
       # Without this, the linter may fail with "could not load export data" errors.
@@ -370,7 +402,7 @@ jobs:
       # Key settings:
       # - install-mode: none - Tells the action to use the binary already in PATH
       #                        (our custom-gcl that we just installed)
-      # - only-new-issues: true - Only report issues in changed code
+      # - only-new-issues / --new-from-merge-base - Only report issues in changed code
       # - SARIF output - For GitHub Advanced Security / CodeQL integration
       # - issues-exit-code: 0 - Always exit 0 so we upload SARIF to CodeQL
       #
@@ -387,16 +419,24 @@ jobs:
       - name: Run golangci-lint with lintroller plugin
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: 101ccaca0df22b2e36dd917ed5d0be423baa6298
+          # Match the custom binary, not the bootstrap CLI used to build it.
+          version: v2.13.2
           install-mode: none
           # The action's config verification downloads a remote JSON schema and
           # can fail transiently. The subsequent lint command still parses and
           # validates the configuration, so skip the duplicate network preflight.
           verify: false
-          only-new-issues: true
+          # Pull requests filter with git (--new-from-merge-base) instead of the
+          # action's only-new-issues. only-new-issues downloads the PR diff from the
+          # GitHub API, which refuses diffs over 20000 lines; the action then silently
+          # falls back to linting the whole repository and uploads every pre-existing
+          # finding to code scanning. Git has no such limit. The two options cannot be
+          # combined, so only-new-issues stays on for the other events (merge queue).
+          only-new-issues: ${{ github.event_name != 'pull_request' }}
           args: >
             --output.sarif.path=golangci-lint.sarif
             --issues-exit-code=0
+            ${{ github.event_name == 'pull_request' && format('--new-from-merge-base=origin/{0}', github.base_ref) || '' }}
 
       - name: Upload filtered SARIF results
         # merge_group's ephemeral gh-readonly-queue/... ref is deleted as soon
@@ -409,7 +449,7 @@ jobs:
         # option here either: it would leave the native "CodeQL" code-scanning
         # required check without this SARIF's contribution.
         if: always()
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: golangci-lint.sarif
           ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref || '' }}
@@ -426,13 +466,13 @@ jobs:
     # by the time a PR reaches the queue its label was already verified on
     # pull_request, so merge_group just needs this job to report a pass.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
       issues: write
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           # Checkout is required for local composite actions
           policies: >-

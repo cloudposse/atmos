@@ -2,9 +2,7 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -32,7 +30,7 @@ const (
 // guaranteed to be correct. This avoids redundant AssumeRole API calls when multiple
 // components in the same command share the same authentication chain (e.g., during
 // `atmos describe affected` which resolves many `!terraform.state` YAML functions).
-var processCredentialCache sync.Map // key: "realm:chain" string, value: *processCachedCreds
+var processCredentialCache sync.Map // key: "realm:chain#config-fingerprint" string (see chainCacheKey), value: *processCachedCreds
 
 // processCachedCreds holds credentials cached in-memory for the current process.
 type processCachedCreds struct {
@@ -48,13 +46,11 @@ func resetProcessCredentialCache() {
 	})
 }
 
-// chainCacheKey returns a unique cache key for the current chain and realm.
-func (m *manager) chainCacheKey() string {
-	return m.realm.Value + ":" + strings.Join(m.chain, "->")
-}
-
 // authenticateChain performs credential chain authentication with bottom-up validation.
-func (m *manager) authenticateChain(ctx context.Context, _ string) (types.ICredentials, error) {
+func (m *manager) authenticateChain(ctx context.Context, identityName string) (types.ICredentials, error) {
+	if err := m.enforceAuthPolicy(ctx, identityName, m.chain); err != nil {
+		return nil, err
+	}
 	// Fast path: check process-level in-memory cache.
 	// Credentials authenticated during this process are guaranteed correct, unlike
 	// keyring/file caches which may hold stale data from previous runs.
@@ -63,18 +59,14 @@ func (m *manager) authenticateChain(ctx context.Context, _ string) (types.ICrede
 	// aws/credential-process) bypasses this cache: helper credentials may carry no expiration,
 	// so isCredentialValid would treat them as valid and skip the helper for the whole process.
 	// Multi-step chains still cache their final downstream credentials.
-	skipProcessCache := len(m.chain) == 1 && m.chainRootIsStandalone()
+	//
+	// The key includes a fingerprint of each step's effective configuration; a chain whose
+	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
 	cacheKey := m.chainCacheKey()
+	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
 	if !skipProcessCache {
-		if entry, ok := processCredentialCache.Load(cacheKey); ok {
-			cached := entry.(*processCachedCreds)
-			if valid, _ := m.isCredentialValid("process-cache", cached.credentials); valid {
-				log.Debug("Using process-cached credentials for chain", logKeyChain, m.chain)
-				return cached.credentials, nil
-			}
-			// Expired — remove stale entry.
-			processCredentialCache.Delete(cacheKey)
-			log.Debug("Process-cached credentials expired, re-authenticating", logKeyChain, m.chain)
+		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
+			return cached, nil
 		}
 	}
 
@@ -102,17 +94,8 @@ func (m *manager) authenticateChain(ctx context.Context, _ string) (types.ICrede
 		return nil, err
 	}
 
-	// Cache the successfully authenticated credentials for this process.
-	//
-	// Skip caching for nil credentials. Generic ambient identities
-	// (`kind: ambient`) return (nil, nil) from Authenticate by design — they
-	// do not manage credentials. Storing nil here would cause the fast-path
-	// cache hit on the next call to invoke isCredentialValid(_, nil), which
-	// historically dereferenced a nil ICredentials interface and panicked.
-	// Defense-in-depth nil check also lives in isCredentialValid; this skip
-	// avoids the redundant cache lookup entirely. Re-authentication for
-	// ambient is a no-op, so the savings the cache provides are immaterial
-	// for this kind.
+	// Ambient identities return nil credentials by design. Do not cache them:
+	// authentication is a no-op, and a later cache hit must not dereference nil.
 	if creds != nil && !skipProcessCache {
 		processCredentialCache.Store(cacheKey, &processCachedCreds{
 			credentials: creds,
@@ -122,49 +105,21 @@ func (m *manager) authenticateChain(ctx context.Context, _ string) (types.ICrede
 	return creds, nil
 }
 
-// chainRootIsAmbient reports whether the provider at the root of the current chain
-// resolves credentials from ambient environment state on every authentication
-// (e.g. gcp/adc, azure/cli, and the OIDC providers).
-//
-// Chains rooted at such a provider are never served from — nor written to — the
-// persistent keyring: the provider's token is only a snapshot of whatever principal the
-// environment resolved to at that moment, and every credential derived from it inherits
-// that snapshot. Reusing a persisted entry would replay a stale principal after the
-// ambient identity changes.
-func (m *manager) chainRootIsAmbient() bool {
-	if len(m.chain) == 0 {
-		return false
+// cachedChainCredentials returns a valid process cache entry and removes expired ones.
+// Authentication policy must be enforced before calling this helper.
+func (m *manager) cachedChainCredentials(key string) types.ICredentials {
+	entry, ok := processCredentialCache.Load(key)
+	if !ok {
+		return nil
 	}
-	provider, exists := m.providers[m.chain[0]]
-	if !exists {
-		return false
+	creds := entry.(*processCachedCreds).credentials
+	if valid, _ := m.isCredentialValid("process-cache", creds); valid {
+		log.Debug("Using process-cached credentials for chain", logKeyChain, m.chain)
+		return creds
 	}
-	return types.ProviderIsAmbient(provider)
-}
-
-// chainRootIsStandalone reports whether the root of the current chain is a standalone identity
-// rather than a registered provider. Examples are aws/user, aws/credential-process, and
-// emulator-bound identities.
-//
-// A standalone root owns its credential caching inside AuthenticateStandalone: aws/credential-process
-// reuses unexpired file credentials or re-runs its helper. Its stored credentials must therefore
-// never be fed to the next chain step as if they were a valid cached starting point, because helper
-// credentials that carry no expiration would otherwise be reused forever. The exception is aws/user,
-// whose cached session is revalidated by isChainCredentialValid, which rejects long-lived IAM keys
-// so the MFA session is never bypassed.
-func (m *manager) chainRootIsStandalone() bool {
-	if len(m.chain) == 0 {
-		return false
-	}
-	rootName := m.chain[0]
-	if _, isProvider := m.providers[rootName]; isProvider {
-		return false
-	}
-	if m.config != nil && m.config.Identities[rootName].Kind == types.IdentityKindAWSUser {
-		return false
-	}
-	standalone, ok := m.identities[rootName].(types.StandaloneIdentity)
-	return ok && standalone.IsStandalone()
+	processCredentialCache.Delete(key)
+	log.Debug("Process-cached credentials expired, re-authenticating", logKeyChain, m.chain)
+	return nil
 }
 
 // purgeCachedCredentials removes any persisted keyring entry for the given chain step.
@@ -182,7 +137,8 @@ func (m *manager) purgeCachedCredentials(name string) {
 		log.Debug("Purged stale ambient keyring entry", logKeyName, name, logKeyRealm, m.realm.Value)
 	}
 	// Also purge the legacy (pre-realm) entry so upgrades from older layouts self-heal.
-	if m.realm.Value != "" {
+	// A legacy key that another realm's entry can share is never deleted (see #3720).
+	if m.realm.Value != "" && credentials.EmptyRealmKeyIsUnambiguous(name) {
 		if err := m.credentialStore.Delete(name, ""); err != nil {
 			log.Debug("No legacy ambient keyring entry to purge", logKeyName, name)
 		} else {
@@ -197,8 +153,8 @@ func (m *manager) findFirstValidCachedCredentials() int {
 	// Ambient chains must always re-resolve from the environment. Returning -1 forces
 	// authentication to start at the provider so a changed ambient principal (e.g. a new
 	// `gcloud auth application-default login`) is picked up on the very next login.
-	if m.chainRootIsAmbient() {
-		log.Debug("Skipping cached credentials for ambient chain", logKeyChain, m.chain, logKeyProvider, m.chain[0])
+	if m.chainRootIsAmbient() || m.chainRootHasPrivateCache() {
+		log.Debug("Skipping cached credentials for externally managed chain", logKeyChain, m.chain, logKeyProvider, m.chain[0])
 		return -1
 	}
 
@@ -214,8 +170,9 @@ func (m *manager) findFirstValidCachedCredentials() int {
 		identityName := m.chain[i]
 		log.Debug("Checking cached credentials", logKeyChainIndex, i, identityNameKey, identityName)
 
-		// Retrieve credentials with automatic keyring → identity storage fallback.
-		cachedCreds, err := m.loadCredentialsWithFallback(context.Background(), identityName)
+		// Retrieve credentials with automatic keyring → identity storage fallback. Intermediate
+		// steps are refused when they were cached for a different configuration (#3720).
+		cachedCreds, err := m.loadChainStepCredentials(context.Background(), m.chain, i)
 		if err != nil {
 			log.Debug("Failed to retrieve credentials", logKeyChainIndex, i, identityNameKey, identityName, "error", err)
 			continue
@@ -393,107 +350,10 @@ func (m *manager) determineStartingIndex(startIndex int) int {
 	return startIndex
 }
 
-// loadCredentialsWithFallback retrieves credentials with keyring → identity storage fallback.
-// This is the single source of truth for credential retrieval across all auth operations.
-// It ensures consistent behavior whether credentials are in keyring or identity storage.
-//
-// For AWS credentials, session tokens (with expiration) are stored in files but NOT in keyring.
-// Keyring stores long-lived IAM credentials for re-authentication. This method prefers
-// session credentials from files when they exist and are not expired, so users can see
-// accurate expiration times in whoami output.
-func (m *manager) loadCredentialsWithFallback(ctx context.Context, identityName string) (types.ICredentials, error) {
-	// Fast path: Try keyring cache first. Identities that do not persist credentials (the helper
-	// owns them) skip it so a stale entry written by an older version is never reused.
-	keyringErr := credentials.ErrCredentialsNotFound
-	var keyringCreds types.ICredentials
-	if m.identityPersistsCredentials(identityName) {
-		keyringCreds, keyringErr = m.credentialStore.Retrieve(identityName, m.realm.Value)
-	}
-	if keyringErr == nil {
-		log.Debug("Retrieved credentials from keyring", logKeyIdentity, identityName)
-
-		// For AWS credentials without session token, also check files for session credentials.
-		// Session tokens have expiration info that users want to see in whoami.
-		if awsCreds, ok := keyringCreds.(*types.AWSCredentials); ok && awsCreds.SessionToken == "" {
-			fileCreds := m.loadSessionCredsFromFiles(ctx, identityName)
-			if fileCreds != nil {
-				log.Debug("Using session credentials from files (have expiration)", logKeyIdentity, identityName)
-				return fileCreds, nil
-			}
-		}
-		return keyringCreds, nil
-	}
-
-	// If keyring returned an error other than "not found", propagate it.
-	if !errors.Is(keyringErr, credentials.ErrCredentialsNotFound) {
-		return nil, fmt.Errorf("keyring error for identity %q: %w", identityName, keyringErr)
-	}
-
-	// Slow path: Fall back to identity storage (AWS files, etc.).
-	// This handles cases where credentials were created outside of Atmos
-	// (e.g., via AWS CLI/SSO) but are available in standard credential files.
-	log.Debug("Credentials not in keyring, trying identity storage", logKeyIdentity, identityName)
-
-	identity, exists := m.identities[identityName]
-	if !exists {
-		return nil, fmt.Errorf(errUtils.ErrWrapWithNameFormat, errUtils.ErrIdentityNotInConfig, identityName)
-	}
-
-	// Ensure the identity has access to manager for resolving provider information.
-	// This builds the authentication chain and sets manager reference so the identity
-	// can resolve the root provider for file-based credentials.
-	// This is best-effort - if it fails, LoadCredentials will fail with a clear error.
-	_ = m.ensureIdentityHasManager(identityName)
-
-	// Delegate to identity's LoadCredentials method.
-	// Each identity type knows how to load its own credentials from storage.
-	loadedCreds, loadErr := identity.LoadCredentials(ctx)
-	if loadErr != nil {
-		m.emitRealmMismatchWarning(identityName)
-		return nil, fmt.Errorf("failed to load credentials from identity storage for %q: %w", identityName, loadErr)
-	}
-
-	if loadedCreds == nil {
-		m.emitRealmMismatchWarning(identityName)
-		return nil, fmt.Errorf("%w: credentials loaded from storage are nil for identity %q", errUtils.ErrNoCredentialsFound, identityName)
-	}
-
-	log.Debug("Successfully loaded credentials from identity storage", logKeyIdentity, identityName)
-	return loadedCreds, nil
-}
-
-// loadSessionCredsFromFiles attempts to load session credentials from identity storage files.
-// Returns nil if loading fails or credentials are expired.
-func (m *manager) loadSessionCredsFromFiles(ctx context.Context, identityName string) types.ICredentials {
-	identity, exists := m.identities[identityName]
-	if !exists {
-		return nil
-	}
-
-	_ = m.ensureIdentityHasManager(identityName)
-
-	fileCreds, err := identity.LoadCredentials(ctx)
-	if err != nil {
-		log.Debug("Could not load credentials from files", logKeyIdentity, identityName, "error", err)
-		return nil
-	}
-
-	if fileCreds == nil || fileCreds.IsExpired() {
-		return nil
-	}
-
-	// Only return if these are session credentials (have session token).
-	if awsCreds, ok := fileCreds.(*types.AWSCredentials); ok && awsCreds.SessionToken != "" {
-		return fileCreds
-	}
-
-	return nil
-}
-
 // getChainCredentials retrieves cached credentials from the specified starting point.
 func (m *manager) getChainCredentials(chain []string, startIndex int) (types.ICredentials, error) {
 	identityName := chain[startIndex]
-	creds, err := m.loadCredentialsWithFallback(context.Background(), identityName)
+	creds, err := m.loadChainStepCredentials(context.Background(), chain, startIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -522,13 +382,15 @@ func (m *manager) authenticateWithProvider(ctx context.Context, providerName str
 	// principal from the environment on every call; persisting their token would make the
 	// next login replay that principal even after the ambient credentials change.
 	switch {
+	case types.UsesPrivateCredentialCache(provider):
+		m.purgeCachedCredentials(providerName)
 	case types.ProviderIsAmbient(provider):
 		log.Debug("Skipping keyring cache for ambient provider credentials", logKeyProvider, providerName)
 		m.purgeCachedCredentials(providerName)
 	case isSessionToken(credentials):
 		log.Debug("Skipping keyring cache for session token provider credentials", logKeyProvider, providerName)
 	default:
-		if err := m.credentialStore.Store(providerName, credentials, m.realm.Value); err != nil {
+		if err := m.storeChainStepCredentials([]string{providerName}, 0, credentials); err != nil {
 			log.Debug("Failed to cache provider credentials", "error", err)
 		} else {
 			log.Debug("Cached provider credentials", "providerName", providerName)
@@ -715,11 +577,18 @@ func (m *manager) authenticateIdentityChain(ctx context.Context, startIndex int,
 		case isSessionToken(currentCreds):
 			log.Debug("Skipping keyring cache for session tokens", logKeyIdentityStep, identityStep)
 		default:
-			if err := m.credentialStore.Store(identityStep, currentCreds, m.realm.Value); err != nil {
+			if err := m.storeChainStepCredentials(m.chain, i, currentCreds); err != nil {
 				log.Debug("Failed to cache credentials", logKeyIdentityStep, identityStep, "error", err)
 			} else {
 				log.Debug("Cached credentials", logKeyIdentityStep, identityStep)
 			}
+		}
+
+		// The target records its digest after PostAuthenticate (authenticateResolvedIdentity). An
+		// intermediate step's own login does not run PostAuthenticate, so record it here, or its
+		// persisted credentials would never match a digest and could not be reused.
+		if i < len(m.chain)-1 {
+			m.recordExternalStepDigest(identityStep, currentCreds)
 		}
 
 		log.Debug("Chained identity", "from", m.getChainStepName(i-1), "to", identityStep)

@@ -4,6 +4,22 @@ import { readFile } from 'node:fs/promises';
 
 import { normalizeMdxToMarkdown } from './mdx-normalize.mjs';
 
+test('YAML function availability survives plain-Markdown export', async () => {
+  const random = await normalizeMdxToMarkdown('<YamlFunctionAvailability name="random" />');
+  assert.match(random, /## Availability and evaluation/);
+  assert.match(random, /Each evaluation generates a value/);
+  assert.match(random, /\[YAML function scope\]\(\/functions\/yaml\/scope\)/);
+  assert.doesNotMatch(random, /YamlFunctionAvailability/);
+
+  const version = await normalizeMdxToMarkdown('<YamlFunctionAvailability name="version" />');
+  assert.match(version, /ai\.skills\.<name>\.ref/);
+  assert.match(version, /installed or synchronized/);
+  await assert.rejects(
+    normalizeMdxToMarkdown('<YamlFunctionAvailability name="unknown" />'),
+    /Unknown YAML function availability/,
+  );
+});
+
 async function normalize(src) {
   return (await normalizeMdxToMarkdown(src)).trim();
 }
@@ -83,6 +99,11 @@ test('renders <dl><dt><dd> as a bulleted definition list', async () => {
   assert.match(out, /Description of the flag\./);
   assert.match(out, /- \*\*--other\*\*/);
   assert.match(out, /Another description\./);
+});
+
+test('keeps definition descriptions and inline code together', async () => {
+  const out = await normalize('<dl>\n  <dt>`--command`</dt>\n  <dd>Compatibility alias for `--other`. Specify one flag.</dd>\n</dl>');
+  assert.match(out, /\*\*`--command`\*\* — Compatibility alias for `--other`\. Specify one flag\./);
 });
 
 test('renders <ActionCard> as title + body + cta link', async () => {

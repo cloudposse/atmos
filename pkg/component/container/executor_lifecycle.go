@@ -6,6 +6,9 @@ package container
 import (
 	"context"
 	"fmt"
+	"os"
+
+	"golang.org/x/term"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -16,17 +19,21 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
 
+var stdinIsTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
 // ExecuteDown stops and removes the long-lived container.
 func ExecuteDown(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteDown")()
 
-	r, runtime, err := r2(ctx, info)
+	r, runtime, err := r2(ctx, info, "down")
 	if err != nil {
 		return err
 	}
 	return spinner.ExecWithSpinner(
-		fmt.Sprintf("Stopping %s", r.component),
-		fmt.Sprintf("%s is down", r.component),
+		fmt.Sprintf("Stopping `%s`", r.component),
+		fmt.Sprintf("`%s` is down", r.component),
 		func() error { return ctr.Down(ctx, runtime, r.stack, cfg.ContainerComponentType, r.component) },
 	)
 }
@@ -46,7 +53,7 @@ func ExecuteLogs(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 func ExecuteExec(ctx context.Context, info *schema.ConfigAndStacksInfo, command []string) error {
 	defer perf.Track(nil, "container.ExecuteExec")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "exec")
 	if err != nil {
 		return err
 	}
@@ -57,7 +64,8 @@ func ExecuteExec(ctx context.Context, info *schema.ConfigAndStacksInfo, command 
 		AttachStdin:  true,
 		AttachStdout: true,
 		AttachStderr: true,
-		Tty:          true,
+		// Preserve piped stdin, but only allocate a TTY for an actual terminal.
+		Tty: stdinIsTerminal(),
 	}); err != nil {
 		return fmt.Errorf("%w: exec %q: %w", errUtils.ErrComponentExecutionFailed, d.r.component, err)
 	}
@@ -71,7 +79,7 @@ func ExecuteExec(ctx context.Context, info *schema.ConfigAndStacksInfo, command 
 func ExecuteAttach(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteAttach")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "attach")
 	if err != nil {
 		return err
 	}
@@ -88,14 +96,14 @@ func ExecuteAttach(ctx context.Context, info *schema.ConfigAndStacksInfo) error 
 func ExecuteRestart(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteRestart")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "restart")
 	if err != nil {
 		return err
 	}
 	id := containerRef(d.in)
 	return spinner.ExecWithSpinner(
-		fmt.Sprintf("Restarting %s", d.r.component),
-		fmt.Sprintf("%s restarted", d.r.component),
+		fmt.Sprintf("Restarting `%s`", d.r.component),
+		fmt.Sprintf("`%s` restarted", d.r.component),
 		func() error {
 			if ctr.IsContainerRunning(d.in.Status) {
 				if err := d.runtime.Stop(ctx, id, defaultStopTimeout); err != nil {
@@ -116,17 +124,17 @@ func ExecuteRestart(ctx context.Context, info *schema.ConfigAndStacksInfo) error
 func ExecuteStart(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteStart")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "start")
 	if err != nil {
 		return err
 	}
 	if ctr.IsContainerRunning(d.in.Status) {
-		ui.Infof("%s is already running", d.r.component)
+		ui.Infof("`%s` is already running", d.r.component)
 		return nil
 	}
 	if err := spinner.ExecWithSpinner(
-		fmt.Sprintf("Starting %s", d.r.component),
-		fmt.Sprintf("%s started", d.r.component),
+		fmt.Sprintf("Starting `%s`", d.r.component),
+		fmt.Sprintf("`%s` started", d.r.component),
 		func() error { return d.runtime.Start(ctx, containerRef(d.in)) },
 	); err != nil {
 		return fmt.Errorf("%w: start %q: %w", errUtils.ErrComponentExecutionFailed, d.r.component, err)
@@ -138,13 +146,13 @@ func ExecuteStart(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 func ExecuteStop(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteStop")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "stop")
 	if err != nil {
 		return err
 	}
 	if err := spinner.ExecWithSpinner(
-		fmt.Sprintf("Stopping %s", d.r.component),
-		fmt.Sprintf("%s stopped", d.r.component),
+		fmt.Sprintf("Stopping `%s`", d.r.component),
+		fmt.Sprintf("`%s` stopped", d.r.component),
 		func() error { return d.runtime.Stop(ctx, containerRef(d.in), defaultStopTimeout) },
 	); err != nil {
 		return fmt.Errorf("%w: stop %q: %w", errUtils.ErrComponentExecutionFailed, d.r.component, err)
@@ -156,13 +164,13 @@ func ExecuteStop(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 func ExecuteRm(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	defer perf.Track(nil, "container.ExecuteRm")()
 
-	d, err := discover(ctx, info)
+	d, err := discover(ctx, info, "rm")
 	if err != nil {
 		return err
 	}
 	if err := spinner.ExecWithSpinner(
-		fmt.Sprintf("Removing %s", d.r.component),
-		fmt.Sprintf("%s removed", d.r.component),
+		fmt.Sprintf("Removing `%s`", d.r.component),
+		fmt.Sprintf("`%s` removed", d.r.component),
 		func() error { return d.runtime.Remove(ctx, containerRef(d.in), true) },
 	); err != nil {
 		return fmt.Errorf("%w: remove %q: %w", errUtils.ErrComponentExecutionFailed, d.r.component, err)

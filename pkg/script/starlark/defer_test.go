@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.starlark.net/starlark"
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -52,8 +53,51 @@ defer(lambda: fail("cleanup broke"))
 print("body")
 `)
 	require.ErrorIs(t, err, errUtils.ErrStarlark)
-	assert.Contains(t, err.Error(), "deferred lambda failed: fail: cleanup broke")
+	assert.Contains(t, err.Error(), "deferred lambda failed: cleanup broke")
 	assert.Equal(t, "body\noutermost still runs\n", stdout)
+}
+
+func TestMultipleDeferredFailuresPreserveClassificationAndCauses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		secondCleanup string
+		secondMessage string
+		message       string
+	}{
+		{
+			name:          "intentional failures",
+			secondCleanup: `fail("second cleanup rejected")`,
+			secondMessage: "second cleanup rejected",
+			message:       "2 deferred calls failed",
+		},
+		{
+			name:          "mixed runtime and intentional failures",
+			secondCleanup: "1 // 0",
+			secondMessage: "division by zero",
+			message:       prefixText + ": 2 deferred calls failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stdout, _, err := executeWithStreams(t, `
+defer(lambda: print("outermost still runs"))
+defer(lambda: fail("first cleanup rejected"))
+defer(lambda: `+tc.secondCleanup+`)
+print("body")
+`)
+			require.ErrorIs(t, err, errUtils.ErrStarlark)
+			require.ErrorIs(t, err, errUtils.ErrScriptRaised)
+			assert.EqualError(t, err, tc.message)
+			assert.Equal(t, "body\noutermost still runs\n", stdout)
+			var aggregate *failure
+			require.ErrorAs(t, err, &aggregate)
+			causes := aggregate.Unwrap()
+			require.Len(t, causes, 2, "both cleanup failures must remain available to callers")
+			assert.ErrorContains(t, causes[0], tc.secondMessage)
+			assert.ErrorContains(t, causes[1], "first cleanup rejected")
+		})
+	}
 }
 
 func TestDeferredFailureDoesNotMaskTheBodyError(t *testing.T) {
@@ -179,6 +223,27 @@ print("unreachable")
 	assert.True(t, exitErr.Silent, "an interrupt the user asked for is not an error box")
 	assert.Equal(t, "cleanup after interrupt\n", out.String())
 	assert.False(t, signals.InterruptExitSuspended(), "the process exit on SIGINT is restored when the session ends")
+}
+
+func TestTerminalInterruptCancelsTheScriptAndRunsDeferredCalls(t *testing.T) {
+	installInterruptHarness(t)
+	var out, errOut bytes.Buffer
+	s := newSession(t.Context(), New(), &script.Spec{Name: "test.star", WorkingDirectory: t.TempDir(), Stdout: &out, Stderr: &errOut, Source: `
+defer(lambda: print("cleanup after terminal interrupt"))
+terminal_interrupt()
+print("unreachable")
+`})
+	s.globals["terminal_interrupt"] = starlark.NewBuiltin("terminal_interrupt", func(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+		s.interrupt.request()
+		return nil, s.ctx.Err()
+	})
+	_, err := s.execute(t.Context())
+	require.ErrorIs(t, err, errUtils.ErrScriptInterrupted)
+	var exitErr errUtils.ExitCodeError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 130, exitErr.Code)
+	assert.True(t, exitErr.Silent)
+	assert.Equal(t, "cleanup after terminal interrupt\n", out.String())
 }
 
 func TestInterruptReportsAFailingCleanupWithStatus130(t *testing.T) {

@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   website-deploy-prod:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     environment:
       name: production
@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: $/.github/actions/harden-runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           # https://github.com/marketplace/actions/configure-aws-credentials-action-for-github-actions
           policies: >-
@@ -57,13 +57,6 @@ jobs:
             go-proxy
             go-toolchain
             website-production-storage
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          aws-region: ${{ env.AWS_REGION }}
-          role-to-assume: ${{ env.IAM_ROLE_ARN }}
-          role-session-name: ${{ env.IAM_ROLE_SESSION_NAME }}
-
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -87,16 +80,23 @@ jobs:
           cache-dependency-path: website/pnpm-lock.yaml
 
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: "go.mod"
 
-      # `go run .` below has no prior module cache warm-up, so a single
-      # mid-stream proxy.golang.org reset (e.g. "stream error: ...
-      # INTERNAL_ERROR; received from peer") aborts it outright -- see
+      # Retry downloads for modules missing from the restored cache so a
+      # transient proxy.golang.org reset cannot abort schema generation; see
       # docs/fixes/2026-08-25-build-atmos-go-mod-download-retry.md.
       - name: Download Go modules (with retry)
         uses: ./.github/actions/go-mod-download-retry
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.IAM_ROLE_ARN }}
+          role-session-name: ${{ env.IAM_ROLE_SESSION_NAME }}
 
       - name: Publish atmos-manifest schema
         uses: ./.github/actions/publish-atmos-schema
@@ -127,6 +127,14 @@ jobs:
           pnpm run build:site
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Builds can outlive the initial AWS session; refresh before deployment.
+      - name: Refresh AWS Credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.IAM_ROLE_ARN }}
+          role-session-name: ${{ env.IAM_ROLE_SESSION_NAME }}
 
       # `s3 sync --delete` can remove hashed JS/CSS bundles that an edge location's
       # cached `index.html` from the previous deploy still references (the

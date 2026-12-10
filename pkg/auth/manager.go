@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -13,13 +14,13 @@ import (
 	"github.com/spf13/viper"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/auth/factory"
 	_ "github.com/cloudposse/atmos/pkg/auth/integrations/aws"    // Register aws/ecr and aws/eks integrations.
 	_ "github.com/cloudposse/atmos/pkg/auth/integrations/azure"  // Register azure/acr and azure/aks integrations.
 	_ "github.com/cloudposse/atmos/pkg/auth/integrations/gcp"    // Register gcp/gke integration.
 	_ "github.com/cloudposse/atmos/pkg/auth/integrations/github" // Register github/sts integration.
 	"github.com/cloudposse/atmos/pkg/auth/interactive"
 	"github.com/cloudposse/atmos/pkg/auth/realm"
+	authregistry "github.com/cloudposse/atmos/pkg/auth/registry"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -85,6 +86,7 @@ func isInteractive() bool {
 
 // manager implements the AuthManager interface.
 type manager struct {
+	operationScope  *identityOperationScope
 	config          *schema.AuthConfig
 	providers       map[string]types.Provider
 	identities      map[string]types.Identity
@@ -100,6 +102,11 @@ type manager struct {
 	chain []string
 	// realm provides credential isolation between different repositories.
 	realm realm.RealmInfo
+	// integrationFailures records non-fatal auto_provision integration failures so ambient
+	// credential brokers can report them (see IntegrationFailures) without making interactive
+	// authentication fail.
+	integrationFailures   []error
+	integrationFailuresMu sync.Mutex
 }
 
 // resolveIdentityName performs case-insensitive identity name lookup.
@@ -113,7 +120,7 @@ func (m *manager) resolveIdentityName(inputName string) (string, bool) {
 	}
 
 	// Try case-insensitive lookup using the case map
-	if m.config.IdentityCaseMap != nil {
+	if m.config != nil && m.config.IdentityCaseMap != nil {
 		lowercaseName := strings.ToLower(inputName)
 		if _, exists := m.config.IdentityCaseMap[lowercaseName]; exists {
 			// Verify the identity actually exists with the lowercase key
@@ -124,6 +131,16 @@ func (m *manager) resolveIdentityName(inputName string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// canonicalIdentityName returns the configured key for identityName, resolved
+// case-insensitively like Authenticate does, or identityName unchanged when no
+// identity matches (so callers report it as not found).
+func (m *manager) canonicalIdentityName(identityName string) string {
+	if resolved, found := m.resolveIdentityName(identityName); found {
+		return resolved
+	}
+	return identityName
 }
 
 // NewAuthManager creates a new AuthManager instance.
@@ -187,8 +204,11 @@ func NewAuthManager(
 	}
 
 	// Propagate realm to all identities for credential isolation.
-	for _, identity := range m.identities {
+	for name, identity := range m.identities {
 		identity.SetRealm(m.realm.Value)
+		if aware, ok := identity.(types.RootProviderAware); ok {
+			aware.SetRootProvider(m.resolveProviderForIdentity(name))
+		}
 	}
 
 	// Share the manager's config-aware credential store with identities that
@@ -298,6 +318,18 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	m.chain = chain
 	log.Debug("Authentication chain discovered", logKeyIdentity, identityName, "chainLength", len(chain), "chain", chain)
 
+	var result *types.WhoamiInfo
+	err = m.credentialTransaction(ctx, chain[0], func(ctx context.Context) error {
+		var err error
+		result, err = m.authenticateResolvedIdentity(ctx, identityName)
+		return err
+	})
+	return result, err
+}
+
+// authenticateResolvedIdentity authenticates the chain and materializes the
+// target identity's context before returning its identity metadata.
+func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName string) (*types.WhoamiInfo, error) {
 	// Perform credential chain authentication (bottom-up).
 	finalCreds, err := m.authenticateChain(ctx, identityName)
 	if err != nil {
@@ -330,7 +362,7 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 			IdentityName: identityName,
 			Credentials:  finalCreds,
 			Manager:      m,
-			Realm:        m.realm.Value,
+			Realm:        m.identityCredentialRealm(identityName),
 		}); err != nil {
 			// Keep structured details and hints from the identity error. Emulator
 			// identities use those hints to tell the user how to start the selected
@@ -341,6 +373,7 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 				Err()
 			return nil, wrappedErr
 		}
+		m.recordExternalStepDigest(identityName, finalCreds)
 
 		// Trigger linked integrations (non-fatal).
 		m.triggerIntegrations(ctx, identityName, finalCreds)
@@ -349,9 +382,11 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	// Clean up legacy (pre-realm) keyring and file entries to prevent realm mismatch warnings.
 	// This runs after successful authentication so legacy credentials remain as a fallback
 	// if authentication fails.
-	m.deleteLegacyCredentialFiles()
-	for _, step := range chain {
-		m.deleteLegacyKeyringEntry(step)
+	if m.operationScope == nil {
+		m.deleteLegacyCredentialFiles()
+		for _, step := range m.chain {
+			m.deleteLegacyKeyringEntry(step)
+		}
 	}
 
 	m.warnIfJustificationUnused()
@@ -420,18 +455,21 @@ func (m *manager) AuthenticateProvider(ctx context.Context, providerName string)
 
 	// Use resolved name for authentication.
 	providerName = resolvedProviderName
-
-	// Authenticate with the provider.
-	credentials, err := m.authenticateWithProvider(ctx, providerName)
-	if err != nil {
+	if err := m.enforceAuthPolicy(ctx, "", []string{providerName}); err != nil {
 		return nil, err
 	}
 
-	// Build chain with just the provider.
-	m.chain = []string{providerName}
-
-	// Build and return whoami info for the provider.
-	return m.buildProviderWhoamiInfo(providerName, credentials), nil
+	var result *types.WhoamiInfo
+	err := m.credentialTransaction(ctx, providerName, func(ctx context.Context) error {
+		credentials, err := m.authenticateWithProvider(ctx, providerName)
+		if err != nil {
+			return err
+		}
+		m.chain = []string{providerName}
+		result = m.buildProviderWhoamiInfo(providerName, credentials)
+		return nil
+	})
+	return result, err
 }
 
 // buildProviderWhoamiInfo builds WhoamiInfo for a provider (without an identity).
@@ -478,6 +516,10 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 	}
 	// Use the resolved lowercase name for internal lookups
 	identityName = resolvedName
+
+	if err := m.enforceAuthPolicy(ctx, identityName, nil); err != nil {
+		return nil, err
+	}
 
 	// Retrieve credentials with automatic fallback from keyring to identity storage.
 	creds, err := m.loadCredentialsWithFallback(ctx, identityName)
@@ -697,9 +739,9 @@ func (m *manager) ListProviders() []string {
 
 // initializeProviders creates provider instances from configuration.
 func (m *manager) initializeProviders() error {
-	//nolint:gocritic // rangeValCopy: map stores structs; address of map element can't be taken. Passing copy to factory is intended.
+	//nolint:gocritic // rangeValCopy: map stores structs; address of map element can't be taken. Passing a copy to the registry is intended.
 	for name, providerConfig := range m.config.Providers {
-		provider, err := factory.NewProvider(name, &providerConfig)
+		provider, err := authregistry.NewProvider(name, &providerConfig)
 		if err != nil {
 			return fmt.Errorf("%w: provider=%s: %w", errUtils.ErrInvalidProviderConfig, name, err)
 		}
@@ -715,7 +757,7 @@ func (m *manager) initializeProviders() error {
 // legacy path behavior with no realm subdirectory.
 func (m *manager) initializeIdentities() error {
 	for name, identityConfig := range m.config.Identities {
-		// Check for unconfigured identities (empty kind) before attempting factory creation.
+		// Check for unconfigured identities (empty kind) before invoking the registered constructor.
 		// This produces a clear, actionable error instead of the confusing "unsupported identity kind: ".
 		if identityConfig.Kind == "" {
 			builder := errUtils.Build(errUtils.ErrInvalidIdentityConfig).
@@ -737,7 +779,7 @@ func (m *manager) initializeIdentities() error {
 			return err
 		}
 
-		identity, err := factory.NewIdentity(name, &identityConfig)
+		identity, err := authregistry.NewIdentity(name, &identityConfig)
 		if err != nil {
 			return fmt.Errorf("%w: identity=%s: %w", errUtils.ErrInvalidIdentityConfig, name, err)
 		}
@@ -779,6 +821,7 @@ func (m *manager) getProviderForIdentity(identityName string) string {
 func (m *manager) GetProviderForIdentity(identityName string) string {
 	defer perf.Track(nil, "auth.Manager.GetProviderForIdentity")()
 
+	identityName = m.canonicalIdentityName(identityName)
 	chain, err := m.buildAuthenticationChain(identityName)
 	if err != nil || len(chain) == 0 {
 		return ""

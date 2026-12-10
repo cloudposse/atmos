@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -221,6 +222,377 @@ func TestVendorPullFullWorkflow(t *testing.T) {
 	require.NoError(t, err, "Tag filtering should execute without error")
 }
 
+// vendorBasePathFixture writes an Atmos project where atmos.yaml and vendor.yaml live in a `config`
+// subdirectory while `base_path` points at the project root, and returns the project root.
+// This is the layout from https://github.com/cloudposse/atmos/issues/2409.
+func vendorBasePathFixture(t *testing.T) string {
+	t.Helper()
+
+	// Resolve symlinks (macOS maps /var to /private/var) so the paths written into atmos.yaml match
+	// the paths the assertions stat.
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	configDir := filepath.Join(tempDir, "config")
+	require.NoError(t, os.MkdirAll(configDir, 0o755))
+
+	// Vendor from a local directory so the test needs no network access.
+	sourceDir := filepath.Join(tempDir, "source", "mock")
+	require.NoError(t, os.MkdirAll(sourceDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "main.tf"), []byte("# mock component\n"), 0o644))
+
+	// Forward slashes keep the YAML valid on Windows, where an absolute path contains backslashes.
+	atmosYAML := fmt.Sprintf(`base_path: "%s"
+
+vendor:
+  base_path: "config/vendor.yaml"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "atmos.yaml"), []byte(atmosYAML), 0o644))
+
+	vendorYAML := fmt.Sprintf(`apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: vendor-base-path
+  description: Vendor manifest stored next to atmos.yaml, outside the project root
+spec:
+  sources:
+    - component: "mock"
+      source: "%s"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`, filepath.ToSlash(sourceDir))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "vendor.yaml"), []byte(vendorYAML), 0o644))
+
+	return tempDir
+}
+
+// newVendorPullTestCmd builds a `vendor pull` command with the flags ExecuteVendorPullCommand reads.
+func newVendorPullTestCmd() *cobra.Command {
+	cmd := newTestCommandWithGlobalFlags("pull")
+
+	flags := cmd.Flags()
+	flags.String("component", "", "")
+	flags.String("stack", "", "")
+	flags.String("tags", "", "")
+	flags.Bool("dry-run", false, "")
+	flags.Bool("everything", false, "")
+
+	return cmd
+}
+
+// TestVendorPullTargetsResolveAgainstBasePath verifies that when Atmos locates vendor.yaml through
+// the `vendor.base_path` setting in atmos.yaml, relative `targets` resolve against the Atmos
+// `base_path` instead of the directory holding vendor.yaml.
+// Regression test for https://github.com/cloudposse/atmos/issues/2409.
+func TestVendorPullTargetsResolveAgainstBasePath(t *testing.T) {
+	tempDir := vendorBasePathFixture(t)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", filepath.Join(tempDir, "config"))
+
+	err := ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{})
+	require.NoError(t, err, "'atmos vendor pull' should execute without error")
+
+	// The artifact lands under `base_path`, where `components.terraform.base_path` points.
+	assert.FileExists(t, filepath.Join(tempDir, "components", "terraform", "mock", "main.tf"),
+		"vendored component should be written relative to the Atmos base path")
+
+	// And not next to vendor.yaml, which is what issue #2409 reported.
+	assert.NoDirExists(t, filepath.Join(tempDir, "config", "components"),
+		"vendored component should not be written next to vendor.yaml")
+}
+
+// editionBeforeVendorPathAnchors pins a project to the day before the vendor.relative_path_anchors
+// journal entry, selecting the root-manifest anchors earlier releases used.
+const editionBeforeVendorPathAnchors = "2026-12-03"
+
+// pinEdition appends an edition pin to an atmos.yaml written by a fixture.
+func pinEdition(t *testing.T, atmosYAMLPath, pin string) {
+	t.Helper()
+	f, err := os.OpenFile(atmosYAMLPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(f, "\nedition: %q\n", pin)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+}
+
+// TestVendorPullTargetsEarlierEditionKeepsManifestDirectory verifies the edition gate on the #2409
+// layout: a project pinned before vendor.relative_path_anchors keeps vendoring next to the manifest,
+// exactly as it did before the fix, so upgrading Atmos alone does not move its artifacts.
+func TestVendorPullTargetsEarlierEditionKeepsManifestDirectory(t *testing.T) {
+	tempDir := vendorBasePathFixture(t)
+	configDir := filepath.Join(tempDir, "config")
+	pinEdition(t, filepath.Join(configDir, "atmos.yaml"), editionBeforeVendorPathAnchors)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", configDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	assert.FileExists(t, filepath.Join(configDir, "components", "terraform", "mock", "main.tf"),
+		"an earlier edition should keep resolving relative targets against the manifest directory")
+	assert.NoDirExists(t, filepath.Join(tempDir, "components"),
+		"an earlier edition should not resolve relative targets against the Atmos base path")
+}
+
+// TestVendorPullTargetsRelativeToManifestWithoutVendorBasePath verifies the negative path: without
+// `vendor.base_path` in atmos.yaml the manifest is discovered next to the working directory, so
+// relative targets keep resolving against the manifest's own directory.
+func TestVendorPullTargetsRelativeToManifestWithoutVendorBasePath(t *testing.T) {
+	tempDir := vendorBasePathFixture(t)
+	configDir := filepath.Join(tempDir, "config")
+
+	// Drop the `vendor.base_path` setting, leaving vendor.yaml to be discovered in the working
+	// directory instead.
+	atmosYAML := fmt.Sprintf(`base_path: "%s"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "atmos.yaml"), []byte(atmosYAML), 0o644))
+
+	// Run from the config directory, where vendor.yaml lives.
+	t.Chdir(configDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", configDir)
+
+	err := ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{})
+	require.NoError(t, err, "'atmos vendor pull' should execute without error")
+
+	assert.FileExists(t, filepath.Join(configDir, "components", "terraform", "mock", "main.tf"),
+		"vendored component should be written relative to the vendor manifest")
+	assert.NoDirExists(t, filepath.Join(tempDir, "components"),
+		"vendored component should not be written relative to the Atmos base path")
+}
+
+// TestVendorPullImportedManifestAnchorsItsOwnLocalSources verifies that a relative local `source`
+// declared in an imported manifest resolves against that manifest's own directory, not against the
+// root manifest that imported it. Covers a chain of nested imports, each declaring a local source
+// relative to itself from a different depth.
+func TestVendorPullImportedManifestAnchorsItsOwnLocalSources(t *testing.T) {
+	tempDir := importedManifestsFixture(t)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tempDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	// Every source resolved against its own manifest, so each component carries that manifest's
+	// marker file content rather than another manifest's.
+	for _, name := range []string{"root", "mid", "nested"} {
+		vendored := filepath.Join(tempDir, "components", "terraform", name, "main.tf")
+		content, readErr := os.ReadFile(vendored)
+		require.NoError(t, readErr, "component %q should have been vendored from its declaring manifest", name)
+		assert.Equal(t, "# "+name+"\n", string(content),
+			"component %q was vendored from the wrong local-src directory", name)
+	}
+
+	// Targets stay anchored to the root manifest for every source regardless of import depth, so
+	// nothing lands beside an imported manifest.
+	assert.NoDirExists(t, filepath.Join(tempDir, "vendor", "components"))
+	assert.NoDirExists(t, filepath.Join(tempDir, "vendor", "nested", "components"))
+}
+
+// TestVendorPullImportedManifestEarlierEditionAnchorsToRoot verifies the edition gate for sources: a
+// project pinned before vendor.relative_path_anchors keeps resolving every relative local source,
+// imported or not, against the root manifest's directory, as earlier releases did.
+func TestVendorPullImportedManifestEarlierEditionAnchorsToRoot(t *testing.T) {
+	tempDir := importedManifestsFixture(t)
+	pinEdition(t, filepath.Join(tempDir, "atmos.yaml"), editionBeforeVendorPathAnchors)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tempDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	for _, name := range []string{"root", "mid", "nested"} {
+		content, readErr := os.ReadFile(filepath.Join(tempDir, "components", "terraform", name, "main.tf"))
+		require.NoError(t, readErr, "component %q should have been vendored", name)
+		assert.Equal(t, "# root\n", string(content),
+			"an earlier edition should resolve component %q's source against the root manifest", name)
+	}
+}
+
+// importedManifestsFixture writes a project with a chain of nested vendor imports at three depths.
+// Each manifest vendors a sibling "local-src" directory whose marker file names the manifest, so the
+// vendored content shows which directory a source was anchored to. Returns the project root.
+func importedManifestsFixture(t *testing.T) string {
+	t.Helper()
+
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	// Each manifest sits at a different depth and vendors a sibling directory named "local-src",
+	// so anchoring to the root manifest instead of the declaring manifest cannot accidentally pass.
+	manifestDirs := map[string]string{
+		"root":   tempDir,
+		"mid":    filepath.Join(tempDir, "vendor"),
+		"nested": filepath.Join(tempDir, "vendor", "nested"),
+	}
+	for name, dir := range manifestDirs {
+		srcDir := filepath.Join(dir, "local-src")
+		require.NoError(t, os.MkdirAll(srcDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "main.tf"),
+			[]byte("# "+name+"\n"), 0o644))
+	}
+
+	atmosYAML := fmt.Sprintf(`base_path: "%s"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "atmos.yaml"), []byte(atmosYAML), 0o644))
+
+	// manifest renders a vendor manifest that imports `imports` and declares one source pointing at
+	// its own sibling "local-src" directory.
+	manifest := func(name, imports string) string {
+		return fmt.Sprintf(`apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: %[1]s
+spec:
+  imports: [%[2]s]
+  sources:
+    - component: "%[1]s"
+      source: "./local-src"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`, name, imports)
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "vendor.yaml"),
+		[]byte(manifest("root", `"vendor/mid.yaml"`)), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "vendor", "mid.yaml"),
+		[]byte(manifest("mid", `"vendor/nested/deep.yaml"`)), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "vendor", "nested", "deep.yaml"),
+		[]byte(manifest("nested", "")), 0o644))
+
+	return tempDir
+}
+
+// TestVendorPullDirectoryVendorBasePathKeepsRootAnchor covers a directory-valued `vendor.base_path`:
+// every manifest file in that directory is a root manifest, so its relative local sources keep
+// resolving against the directory's parent, as before. An import declared from one of them still
+// anchors to the imported manifest.
+func TestVendorPullDirectoryVendorBasePathKeepsRootAnchor(t *testing.T) {
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	writeFile := func(rel, content string) {
+		path := filepath.Join(tempDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	// Two candidate source trees, so resolving against the wrong directory vendors the wrong file
+	// (or fails) instead of passing by accident.
+	writeFile("src/vpc/main.tf", "# project src\n")
+	writeFile("vendor/src/vpc/main.tf", "# vendor dir src\n")
+	writeFile("imports/local-src/main.tf", "# imported manifest src\n")
+
+	writeFile("atmos.yaml", fmt.Sprintf(`base_path: "%s"
+
+vendor:
+  base_path: "vendor"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir)))
+
+	writeFile("vendor/vpc.yaml", `apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: vpc
+spec:
+  imports: ["imports/extra.yaml"]
+  sources:
+    - component: "vpc"
+      source: "src/vpc"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`)
+	writeFile("imports/extra.yaml", `apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: extra
+spec:
+  sources:
+    - component: "extra"
+      source: "./local-src"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tempDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	vpc, err := os.ReadFile(filepath.Join(tempDir, "components", "terraform", "vpc", "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "# project src\n", string(vpc),
+		"a manifest in a vendor.base_path directory should resolve src/vpc against the directory's parent")
+
+	extra, err := os.ReadFile(filepath.Join(tempDir, "components", "terraform", "extra", "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "# imported manifest src\n", string(extra),
+		"an imported manifest should resolve ./local-src against its own directory")
+}
+
 // vendorPullWorkflowSandbox copies the vendor scenario's config (atmos.yaml, vendor.yaml, and the
 // imported vendor/vendor2.yaml) from srcDir into a private t.TempDir(), rewriting vendor.yaml's two
 // local-filesystem source references to absolute paths. Those sources are resolved relative to
@@ -247,10 +619,7 @@ func vendorPullWorkflowSandbox(t *testing.T, srcDir string) string {
 
 	vendorYAML, err := os.ReadFile(filepath.Join(srcDir, "vendor.yaml"))
 	require.NoError(t, err, "Failed to read vendor.yaml fixture")
-	rewritten := strings.NewReplacer(
-		"file:///../../../fixtures/components/terraform/mock", mockComponentURI,
-		"../../../fixtures/components/terraform/mock", mockComponentURI,
-	).Replace(string(vendorYAML))
+	rewritten := strings.ReplaceAll(string(vendorYAML), "../../../fixtures/components/terraform/mock", mockComponentURI)
 	require.NoError(t, os.WriteFile(filepath.Join(dstDir, "vendor.yaml"), []byte(rewritten), 0o644), "Failed to write vendor.yaml copy")
 
 	vendor2YAML, err := os.ReadFile(filepath.Join(srcDir, "vendor", "vendor2.yaml"))
@@ -313,4 +682,68 @@ func TestVendorPullTripleSlashNormalization(t *testing.T) {
 	t.Cleanup(func() {
 		os.RemoveAll(targetDir)
 	})
+}
+
+// TestVendorPullDirectoryVendorBasePathEarlierEdition verifies the earlier-edition anchor when
+// `vendor.base_path` names a directory: relative targets resolve against the directory's parent
+// (filepath.Dir of the configured path), not against the directory holding the manifest files and
+// not against the Atmos base_path. The directory sits two levels deep so all three differ.
+func TestVendorPullDirectoryVendorBasePathEarlierEdition(t *testing.T) {
+	tempDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	writeFile := func(rel, content string) {
+		path := filepath.Join(tempDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+
+	writeFile("config/src/vpc/main.tf", "# config src\n")
+	writeFile("atmos.yaml", fmt.Sprintf(`base_path: "%s"
+
+vendor:
+  base_path: "config/vendor"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+
+logs:
+  level: Info
+`, filepath.ToSlash(tempDir)))
+	pinEdition(t, filepath.Join(tempDir, "atmos.yaml"), editionBeforeVendorPathAnchors)
+
+	writeFile("config/vendor/vpc.yaml", `apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: vpc
+spec:
+  sources:
+    - component: "vpc"
+      source: "src/vpc"
+      version: "1.0.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      included_paths:
+        - "**/*.tf"
+`)
+
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", tempDir)
+
+	require.NoError(t, ExecuteVendorPullCommand(newVendorPullTestCmd(), []string{}),
+		"'atmos vendor pull' should execute without error")
+
+	vpc, err := os.ReadFile(filepath.Join(tempDir, "config", "components", "terraform", "vpc", "main.tf"))
+	require.NoError(t, err, "an earlier edition should vendor relative to the parent of the vendor.base_path directory")
+	assert.Equal(t, "# config src\n", string(vpc))
+	assert.NoDirExists(t, filepath.Join(tempDir, "components", "terraform", "vpc"),
+		"an earlier edition should not vendor relative to the Atmos base_path")
+	assert.NoDirExists(t, filepath.Join(tempDir, "config", "vendor", "components"),
+		"an earlier edition should not vendor relative to the vendor.base_path directory itself")
 }

@@ -6,6 +6,7 @@
 // React runtime. Unknown JSX falls through to "unwrap and keep children".
 
 import { unified } from 'unified';
+import { availabilityMarkdown } from '../../../src/components/YamlFunctionAvailability/availability.mjs';
 import remarkParse from 'remark-parse';
 import remarkMdx from 'remark-mdx';
 import remarkStringify from 'remark-stringify';
@@ -155,10 +156,15 @@ function dlHandler(node, transformChildList) {
       currentDt = transformChildList(child.children || []);
     } else if (child.name === 'dd') {
       const ddChildren = transformChildList(child.children || []);
-      const itemChildren = [
-        paragraph(currentDt && currentDt.length ? [strong(currentDt)] : [text('—')]),
-      ];
-      if (ddChildren.length) itemChildren.push(...ddChildren);
+      const label = currentDt && currentDt.length ? strong(currentDt) : text('—');
+      // JSX inline children are phrasing nodes, not separate list-item blocks.
+      // Keep them in one paragraph so inline code and punctuation stay together.
+      const inlineTypes = new Set(['text', 'inlineCode', 'emphasis', 'strong', 'link', 'delete', 'break']);
+      const inline = [];
+      while (ddChildren.length && inlineTypes.has(ddChildren[0].type)) inline.push(ddChildren.shift());
+      if (!inline.length && ddChildren[0]?.type === 'paragraph') inline.push(...ddChildren.shift().children);
+      if (inline[0]?.type === 'text') inline[0].value = inline[0].value.replace(/^\s+/, '');
+      const itemChildren = [paragraph([label, ...(inline.length ? [text(' — '), ...inline] : [])]), ...ddChildren];
       items.push(listItem(itemChildren));
       currentDt = null;
     }
@@ -169,6 +175,7 @@ function dlHandler(node, transformChildList) {
 // Post-order JSX handlers. Each receives the (already-transformed-children)
 // node and returns: an MDAST node, an array of MDAST nodes, or null (drop).
 const POST_HANDLERS = {
+  YamlFunctionAvailability: (n) => unified().use(remarkParse).parse(availabilityMarkdown(attr(n, 'name'))).children,
   Intro: (n) => n.children,
   TryExample: tryExampleHandler,
   TryExamples: (n) => n.children,

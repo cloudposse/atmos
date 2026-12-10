@@ -45,7 +45,7 @@ precedence (`--from-manifest` → `--against` → deployed release):
 
 <dl>
   <dt>Deployed release <em>(default)</em></dt>
-  <dd>The manifest of the currently installed release, read from the cluster. A release that does not exist yet shows every object as added. This is the only mode that needs cluster access.</dd>
+  <dd>The manifest of the currently installed release, read from the cluster. A release that does not exist yet shows its template resources and any missing install-only CRDs as added. This is the only mode that needs cluster access.</dd>
 
   <dt>`--from-manifest=<path>`</dt>
   <dd>A local baseline manifest file. Fully offline — no cluster, no git.</dd>
@@ -53,6 +53,21 @@ precedence (`--from-manifest` → `--against` → deployed release):
   <dt>`--against=target[:<name>]`</dt>
   <dd>The manifests currently published in a non-cluster <a href="/cli/commands/helm/apply">provision target</a> (e.g. a git deployment repository). Reads the target's current state and diffs against it — the producer side of a GitOps workflow. Offline (git access only). Without <code>:&lt;name&gt;</code> the <code>provision.default</code> target is used.</dd>
 </dl>
+
+## Custom resource definitions
+
+Release-based `diff` and `plan` follow Helm's handling of the chart's `crds/`
+directory, including enabled subcharts:
+
+- For an existing release, these install-only CRDs are omitted from the diff.
+  Helm does not upgrade them or store them in the release manifest.
+- For a new release, Atmos checks each CRD by name and shows only those missing
+  from the cluster. This requires permission to get the chart's CRDs; lookup
+  errors fail the plan rather than treating the CRDs as missing.
+
+CRDs declared in `templates/` remain part of the normal diff because Helm manages
+those resources. `helm template`, local-file comparisons, and GitOps target
+comparisons continue to include the chart's full CRD manifests.
 
 ## Flags
 
@@ -71,6 +86,12 @@ precedence (`--from-manifest` → `--against` → deployed release):
 
   <dt>`--dependency-update` <em>(optional)</em></dt>
   <dd>Fetch declared chart dependencies when they are missing. This may access dependency repositories and update the chart's <code>charts/</code> directory and lock file.</dd>
+
+  <dt>`--kube-version` <em>(optional)</em></dt>
+  <dd>Kubernetes version reported to the chart as <code>.Capabilities.KubeVersion</code> during client-side rendering, like <code>helm template --kube-version</code>. Overrides the component's [`kube_version`](/stacks/components/helm).</dd>
+
+  <dt>`--api-versions` <em>(optional)</em></dt>
+  <dd>Kubernetes API versions added to <code>.Capabilities.APIVersions</code> during client-side rendering, like <code>helm template --api-versions</code>. Comma-separated or repeated. Replaces the component's [`api_versions`](/stacks/components/helm).</dd>
 
   <dt>`-f` / `--values`, `--set`, `--set-string`, `--set-file`, `--set-json`, `--set-literal` <em>(optional)</em></dt>
   <dd>Repeatable Helm-compatible value overrides for this preview. Reuse them with <code>apply</code> to preview the exact deployment; they do not modify stack configuration. See <a href="/cli/commands/helm/usage#runtime-value-overrides">runtime value overrides</a>.</dd>

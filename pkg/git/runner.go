@@ -24,8 +24,15 @@ const stderrTailLimit = 4096
 type RunOptions struct {
 	// Dir is the working directory for the subprocess.
 	Dir string
+	// DiscoverRepository permits Git to search above Dir when locating the source root.
+	// Other operations retain the repository ceiling to avoid touching a parent checkout.
+	DiscoverRepository bool
+	// CaptureHTTPMetadata extracts sanitized rate-limit response metadata.
+	CaptureHTTPMetadata bool
 	// Env is the full subprocess environment; nil inherits the process env.
 	Env []string
+	// Stdin supplies optional input (for index plumbing and patches).
+	Stdin io.Reader
 	// Stderr receives the subprocess stderr stream as it is produced.
 	// Production callers pass a masked writer; nil discards.
 	Stderr io.Writer
@@ -33,6 +40,8 @@ type RunOptions struct {
 
 // RunResult is the outcome of a git subprocess invocation.
 type RunResult struct {
+	// HTTP contains only sanitized response metadata when capture is enabled.
+	HTTP *HTTPResponse
 	// Stdout is the captured standard output.
 	Stdout string
 	// ExitCode is the subprocess exit code (0 on success).
@@ -44,9 +53,10 @@ type RunResult struct {
 }
 
 // Runner executes git commands. The production implementation shells out;
-// tests substitute a fake to assert command construction.
+// tests substitute a fake to assert command construction. Options must be non-nil
+// and remain unchanged for the duration of Run.
 type Runner interface {
-	Run(ctx context.Context, command string, args []string, opts RunOptions) (RunResult, error)
+	Run(ctx context.Context, command string, args []string, opts *RunOptions) (RunResult, error)
 }
 
 // ExecRunner is the production Runner using pkg/exec.CommandExecutor.
@@ -70,7 +80,7 @@ func NewExecRunnerWithExecutor(executor pkgexec.CommandExecutor) *ExecRunner {
 // Run executes the command and returns the captured result. A non-zero exit
 // returns the result alongside an error wrapping ErrGitCommandExited; other
 // failures (binary missing, context canceled) wrap ErrGitCommandFailed.
-func (r *ExecRunner) Run(ctx context.Context, command string, args []string, opts RunOptions) (RunResult, error) {
+func (r *ExecRunner) Run(ctx context.Context, command string, args []string, opts *RunOptions) (RunResult, error) {
 	defer perf.Track(nil, "git.ExecRunner.Run")()
 
 	var stdout bytes.Buffer
@@ -78,7 +88,11 @@ func (r *ExecRunner) Run(ctx context.Context, command string, args []string, opt
 
 	cmd := r.executor.CommandContext(ctx, command, args...)
 	cmd.Dir = opts.Dir
-	cmd.Env = envWithGitCeiling(opts.Env, opts.Dir)
+	cmd.Env = opts.Env
+	if !opts.DiscoverRepository {
+		cmd.Env = envWithGitCeiling(opts.Env, opts.Dir)
+	}
+	cmd.Stdin = opts.Stdin
 	cmd.Stdout = &stdout
 	if opts.Stderr != nil {
 		cmd.Stderr = io.MultiWriter(opts.Stderr, tail)
@@ -86,8 +100,23 @@ func (r *ExecRunner) Run(ctx context.Context, command string, args []string, opt
 		cmd.Stderr = tail
 	}
 
+	var metadata *httpMetadataWriter
+	if opts.CaptureHTTPMetadata {
+		cmd.Env = httpMetadataEnv(cmd.Env)
+		metadata = &httpMetadataWriter{sink: cmd.Stderr}
+		cmd.Stderr = metadata
+	}
+
 	err := cmd.Run()
+	if metadata != nil && len(metadata.line) > 0 {
+		if flushErr := metadata.flush(); err == nil {
+			err = flushErr
+		}
+	}
 	result := RunResult{Stdout: stdout.String(), StderrTail: tail.String()}
+	if metadata != nil {
+		result.HTTP = &metadata.response
+	}
 	if err == nil {
 		return result, nil
 	}

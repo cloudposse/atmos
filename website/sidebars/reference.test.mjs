@@ -19,9 +19,13 @@ test('Reference exposes CLI essentials and capabilities without extra category l
   assert.deepEqual(sidebars.cli.slice(2, 6).map(item => item.label), [
     'Commands', 'Global Flags', 'Environment Variables', 'Versioning',
   ]);
-  assert.deepEqual(sidebars.cli.slice(7, 12).map(item => item.label), [
-    'CI/CD', 'Policies', 'Atmos AI & MCP', 'Atmos Pro', 'Editor Integration',
+  assert.deepEqual(sidebars.cli.slice(7, 15).map(item => item.label), [
+    'CI/CD', 'Artifacts', 'Vendoring', 'Policies', 'Plugins', 'Atmos AI & MCP', 'Atmos Pro', 'Editor Integration',
   ]);
+  const plugins = sidebars.cli.find(item => item.label === 'Plugins');
+  assert.equal(plugins.type, 'category');
+  assert.deepEqual(plugins.link, {type: 'doc', id: 'plugins/index'});
+  assert.deepEqual(plugins.items, ['plugins/official']);
   assert.equal(sidebars.cli.some(item => ['CLI', 'GitHub Actions', 'Stack Guides'].includes(item.label)), false);
 });
 
@@ -31,8 +35,8 @@ test('Policies has a Reference landing page and technical guides outside command
   assert.equal(policies.link.id, 'policies/index');
   assert.deepEqual(policies.items, [
     {type: 'link', label: 'Library', href: '/policies/library', customProps: {navigationMatchPrefix: true}},
-    'policies/configuration', 'policies/inputs', 'policies/admission', 'policies/sources', 'policies/approvals', 'policies/starlark', 'policies/terraform-plan', 'policies/affected',
-    'policies/hooks', 'policies/ci', 'policies/examples',
+    'policies/configuration', 'policies/context', 'policies/inputs', 'policies/admission', 'policies/sources', 'policies/plugins', 'policies/approvals', 'policies/starlark', 'policies/validation-engines', 'policies/terraform-plan', 'policies/affected',
+    'policies/hooks', 'policies/retries', 'policies/ci', 'policies/examples',
   ]);
   for (const id of [policies.link.id, ...policies.items.filter(item => typeof item === 'string')]) {
     const content = readFileSync(new URL(`../docs/${id}.mdx`, import.meta.url), 'utf8');
@@ -70,11 +74,18 @@ test('CI/CD exposes workflow guides and orders capabilities from setup to review
     'Setup Atmos', 'Plan on Pull Request', 'Apply on Merge', 'Deploy Affected Components',
     'Deploy All Components', 'Deployment Approvals', 'Authentication & Permissions', 'Validate Workflows',
   ]);
-  assert.deepEqual(ci.items.slice(1).map(item => item.label), [
+  const gitea = ci.items[1];
+  assert.equal(gitea.label, 'Gitea Actions');
+  assert.equal(gitea.link.id, 'integrations/gitea-actions/index');
+  assert.deepEqual(gitea.items.map(item => item.label), [
+    'Setup and Authentication', 'Plan on Pull Request', 'Apply on Merge', 'Deploy Affected Components',
+    'Deploy All Components', 'Validate Workflows',
+  ]);
+  assert.deepEqual(ci.items.slice(2).map(item => item.label), [
     'CI Configuration', 'Planfile Storage', 'Build Cache', 'Outputs', 'Job Summaries',
     'Pull Request Comments', 'Status Checks', 'Migrate from Legacy Actions',
   ]);
-  for (const item of github.items) {
+  for (const item of [...github.items, ...gitea.items]) {
     const content = readFileSync(new URL(`../docs/${item.id}.mdx`, import.meta.url), 'utf8');
     assert.match(content, /<Intro>/, `${item.id} needs an introduction`);
   }

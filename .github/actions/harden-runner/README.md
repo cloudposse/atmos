@@ -27,18 +27,42 @@ The lifecycle is intentional:
 1. The internal runtime's **pre** hook loads the selected policy into the job
     environment before StepSecurity's **pre** hook reads its inputs.
 2. StepSecurity installs its pinned agent with `egress-policy: block`.
-3. The runtime's **main** repairs host DNS through the already-active agent.
-    StepSecurity's own main step then runs normally.
+3. The runtime's **main** repairs host DNS for the DNS-proxy agent, or retains
+    host DNS when eBPF block enforcement is ready. StepSecurity's own main step
+    then runs normally.
 4. Both actions retain their post hooks. The runtime restores the original DNS
     file/symlink if the agent has stopped; while the agent remains active it keeps
     the working route for final uploads and job reporting.
 
-DNS repair applies to standard GitHub-hosted Linux x64 runners. It requires the
-community agent in block mode and a listener on `127.0.0.1:53`, then replaces the
-host nameservers with that resolver. It does not widen firewall permissions or
+DNS repair applies to standard GitHub-hosted Linux runners, including x64 and
+ARM64. With the DNS-proxy agent, both architectures must resolve allowed hosts
+through its listener on `127.0.0.1:53` so the firewall can recognize destination
+IPs; the helper replaces host nameservers with that resolver.
+
+The eBPF agent enforces policy in the kernel without that DNS listener. The helper
+accepts either of two readiness signals:
+
+- AgentAlpha initialization records identifying eBPF mode, the current job
+  correlation ID, and an applied block policy, together with initialized status.
+- The current systemd service invocation's journal confirming ingress/egress probe
+  attachment and completed block-policy application. This check also confirms that
+  the agent remains active and has not restarted while reading the evidence.
+
+Stale logs, audit mode, incomplete startup, and unreadable evidence cannot satisfy
+the corresponding eBPF readiness check. Transient journal or invocation read
+failures retain the bounded startup wait so a late DNS proxy can still be used.
+
+Both paths require an active agent configured for block mode and allow up to
+60 seconds for startup readiness. The service can report active before its DNS
+proxy binds or its eBPF block policy finishes initializing, especially while
+upstream API requests retry. The helper does not widen firewall permissions or
 change Docker DNS. Other runner types retain StepSecurity's normal behavior.
 
-Set `dns-repair: 'false'` only to observe the original behavior in diagnostics.
+Keep DNS repair enabled even for echo-only jobs: the runner still needs DNS
+for cleanup and final job reporting. The helper detects eBPF enforcement and
+retains host DNS when no proxy is required. Set `dns-repair: 'false'` only to
+observe the original behavior in diagnostics. This disables only the resolver
+repair; StepSecurity still runs with the selected policy.
 The diagnostic workflow invokes the internal helper later to measure before and
 after on the same runner. Normal workflows need only the composite above.
 

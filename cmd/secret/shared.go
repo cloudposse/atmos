@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -32,7 +33,22 @@ import (
 // (for example because its producer is not deployed) never blocks commands on declarations that do
 // not use it. `!secret` is included because retrieving secret values is a separate, explicit step.
 func credentialFreeSkip() []string {
-	return append(authenticatedSecretSkip(), strings.TrimPrefix(u.AtmosYamlFuncAwsCloudFormationOutput, "!"))
+	skip := authenticatedSecretSkip()
+	// Discovery may resolve local declaration templates, but code execution and
+	// cloud identity reads belong to the lazy selector evaluation for the secret
+	// actually requested. This also covers functions reached through dependencies.
+	for _, tag := range []string{
+		u.AtmosYamlFuncAwsCloudFormationOutput,
+		u.AtmosYamlFuncExec,
+		u.AtmosYamlFuncStarlark,
+		u.AtmosYamlFuncAwsAccountID,
+		u.AtmosYamlFuncAwsCallerIdentityArn,
+		u.AtmosYamlFuncAwsCallerIdentityUserID,
+		u.AtmosYamlFuncAwsOrganizationID,
+	} {
+		skip = append(skip, strings.TrimPrefix(tag, "!"))
+	}
+	return skip
 }
 
 // authenticatedSecretSkip leaves secret values and Terraform/store reads lazy, while allowing
@@ -72,6 +88,11 @@ type secretScope struct {
 	Component     string
 	ComponentType string
 	Identity      string
+	// SharedOnly excludes instance declarations for componentless validation.
+	SharedOnly bool
+	// CommandPath is the invoking command, such as ["secret", "shell"], which component
+	// admission sees as its command and path.
+	CommandPath []string
 }
 
 // parseFacets reads the persistent flags as optional facets (filters). Unlike parseScope it never
@@ -87,6 +108,7 @@ func parseFacets(cmd *cobra.Command) (secretScope, error) {
 		Component:     v.GetString("component"),
 		ComponentType: v.GetString("type"),
 		Identity:      v.GetString(cfg.IdentityFlagName),
+		CommandPath:   internal.PolicyCommandPath(cmd),
 	}, nil
 }
 
@@ -103,7 +125,7 @@ func parseScope(cmd *cobra.Command, args []string) (secretScope, error) {
 }
 
 // parseScopeStack resolves the common facets and requires only a stack. Commands that can prove
-// a component is irrelevant (for example, setting a uniquely global secret) use this narrower
+// a component is irrelevant (for example, setting a consistent shared secret) use this narrower
 // helper and discover a declaration-bearing component context afterward.
 func parseScopeStack(cmd *cobra.Command, args []string) (secretScope, error) {
 	v := viper.GetViper()
@@ -115,6 +137,7 @@ func parseScopeStack(cmd *cobra.Command, args []string) (secretScope, error) {
 		Component:     v.GetString("component"),
 		ComponentType: v.GetString("type"),
 		Identity:      v.GetString(cfg.IdentityFlagName),
+		CommandPath:   internal.PolicyCommandPath(cmd),
 	}
 
 	if scope.Stack == "" {
@@ -205,6 +228,7 @@ func loadServiceAndConfig(scope secretScope) (*secrets.Service, *schema.AtmosCon
 	section, err := e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		AtmosConfig:          atmosConfig,
 		Component:            scope.Component,
+		CommandPath:          scope.CommandPath,
 		Stack:                scope.Stack,
 		ComponentType:        scope.ComponentType,
 		ProcessTemplates:     true,
@@ -224,6 +248,9 @@ func loadServiceAndConfig(scope secretScope) (*secrets.Service, *schema.AtmosCon
 	evalScope := scope
 	if evalScope.ComponentType == "" {
 		evalScope.ComponentType = sectionComponentType(section)
+	}
+	if scope.SharedOnly {
+		section = sharedSecretSection(section)
 	}
 	svc := secrets.NewService(atmosConfig, scope.Stack, scope.Component, section,
 		secrets.WithSelectorEvaluator(newSelectorEvaluator(atmosConfig, authManager, evalScope)))
@@ -254,6 +281,7 @@ func loadServiceForList(scope secretScope, verify bool) (*secrets.Service, error
 	section, err := e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		AtmosConfig:          &atmosConfig,
 		Component:            scope.Component,
+		CommandPath:          scope.CommandPath,
 		Stack:                scope.Stack,
 		ComponentType:        scope.ComponentType,
 		ProcessTemplates:     true,
@@ -277,6 +305,7 @@ func buildAuthManager(atmosConfig *schema.AtmosConfiguration, scope secretScope)
 	componentConfig, err := e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		AtmosConfig:          atmosConfig,
 		Component:            scope.Component,
+		CommandPath:          scope.CommandPath,
 		Stack:                scope.Stack,
 		ComponentType:        scope.ComponentType,
 		ProcessTemplates:     false,

@@ -1,10 +1,16 @@
 # Endpoint groups for the local harden-runner composite.
 # Select one or more groups with its policies input; their union is allowed.
 # Keep groups scoped to services. Add workload-specific destinations here,
-# not to a broad shared group. Empty `none` adds only upstream implicit hosts.
+# not to a broad shared group. `none` permits only upstream implicit hosts.
 # runner-os restricts background-service groups to their operating system.
 # DNS repair does not add endpoints or widen firewall rules.
-none: []
+# A non-empty allowlist selects allowlist enforcement in Harden Runner.
+# Harden Runner resolves every allowed endpoint as a DNS name when it starts,
+# so an IP literal (for example 127.0.0.1) makes its agent revert. Port 9
+# (discard) on github.com is resolvable, which GitHub hosts do not serve, and
+# the host is already reachable on its real port through the implicit hosts.
+none:
+  - github.com:9
 github:
   - api.github.com:443
   - github.com:443
@@ -38,6 +44,10 @@ opentofu:
   - registry.opentofu.org:443
 helm:
   - get.helm.sh:443
+# Trivy's install.sh (v0.70+) fetches the tarball via get.trivy.dev, which
+# redirects to GitHub release assets (covered by github-releases).
+trivy:
+  - get.trivy.dev:443
 docker-hub:
   - auth.docker.io:443
   - production.cloudfront.docker.com:443
@@ -77,6 +87,10 @@ windows-services:
     - ocsp.sectigo.com:443
     - crl.sectigo.com:80
     - crl.sectigo.com:443
+# npm package installs (the CDK examples' synth hooks run `npm ci` before synthesizing).
+npm-registry:
+  - registry.npmjs.org:443
+
 website-build:
   - nodejs.org:443
   - registry.npmjs.org:443
@@ -128,10 +142,8 @@ installer-packages:
   - packages.microsoft.com:443
 terraform-policy-scanners:
   - api0.prismacloud.io:443
-  - check.trivy.dev:443
   - pypi.org:443
 terraform-scanner-cache:
-  - check.trivy.dev:443
   - pypi.org:443
 scorecard:
   - api.deps.dev:443
@@ -163,9 +175,6 @@ acceptance-cloud-services:
   - management.azure.com:443
   - secretmanager.googleapis.com:443
   - sts.us-east-1.amazonaws.com:443
-trivy:
-  - check.trivy.dev:443
-  - get.trivy.dev:443
 floci-registry:
   - d2glxqk2uabbnd.cloudfront.net:443
   - d5l0dvt14r5h8.cloudfront.net:443
