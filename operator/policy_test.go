@@ -80,14 +80,19 @@ func TestOperatorRunNamespacePolicy(t *testing.T) {
 }
 
 func TestOperatorRunAdmissionInputs(t *testing.T) {
+	const requireReviewed = "input.action == 'apply' && input.approval_mode != 'reviewed'"
 	for _, tc := range []struct {
 		name, approve, account, predicate, reason string
-		planOnly, destroy                         bool
+		planOnly, destroy, allowed                bool
 	}{
-		{name: "branch preview", approve: "auto", planOnly: true, predicate: "input.action == 'preview' && input.service_account == 'default'"},
-		{name: "pending approval", predicate: "input.action == 'preview'"},
+		{name: "branch preview", approve: "auto", planOnly: true, predicate: "input.action == 'preview' && input.approval_mode == 'auto' && input.service_account == 'default'"},
+		{name: "pending approval", predicate: "input.action == 'preview' && input.approval_mode == 'pending'"},
 		{name: "deploy", approve: "auto", account: "deploy", predicate: "input.action == 'apply' && input.service_account == 'deploy'"},
-		{name: "teardown of recorded stack", destroy: true, predicate: "input.action == 'destroy' && input.stack == 'deployed'"},
+		{name: "reviewed apply allowed", approve: "reviewed", predicate: requireReviewed, allowed: true},
+		{name: "auto apply denied", approve: "auto", predicate: requireReviewed},
+		{name: "explicit plan denied", approve: "plan-" + strings.Repeat("c", 64), predicate: requireReviewed},
+		{name: "explicit approval mode", approve: "plan-" + strings.Repeat("c", 64), predicate: "input.approval_mode == 'explicit'"},
+		{name: "teardown of recorded stack", approve: "auto", destroy: true, predicate: "input.action == 'destroy' && input.stack == 'deployed' && input.approval_mode == 'auto'"},
 		{name: "evaluation error", predicate: "input.unknown == 'sensitive-value'", reason: reasonPolicyEvaluationFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +103,7 @@ func TestOperatorRunAdmissionInputs(t *testing.T) {
 				require.NoError(t, r.Delete(t.Context(), r.object))
 				refreshTeardownRun(t, r)
 				r.status.AppliedSpec, r.status.AppliedRepository = &spec, teardownRepository
-				r.spec.Stack, r.spec.Revision = "edited", strings.Repeat("c", 40)
+				r.spec.Stack, r.spec.Revision, r.spec.ApprovePlan = "edited", strings.Repeat("c", 40), "reviewed"
 				require.NoError(t, r.reconcileDeletion(t.Context()))
 			} else {
 				require.NoError(t, r.schedule(t.Context(), teardownRepository))
@@ -106,6 +111,13 @@ func TestOperatorRunAdmissionInputs(t *testing.T) {
 			refreshTeardownRun(t, r)
 			ready := meta.FindStatusCondition(r.status.Conditions, "Ready")
 			require.NotNil(t, ready)
+			var pods core.PodList
+			require.NoError(t, r.List(t.Context(), &pods))
+			if tc.allowed {
+				require.Equal(t, "Running", ready.Reason)
+				require.Len(t, pods.Items, 1)
+				return
+			}
 			reason := reasonPolicyDenied
 			if tc.reason != "" {
 				reason = tc.reason
@@ -113,8 +125,6 @@ func TestOperatorRunAdmissionInputs(t *testing.T) {
 			require.Equal(t, reason, ready.Reason)
 			require.NotContains(t, ready.Message, "sensitive-value")
 			require.Equal(t, spec.Revision, r.status.ObservedRevision)
-			var pods core.PodList
-			require.NoError(t, r.List(t.Context(), &pods))
 			require.Empty(t, pods.Items)
 			if tc.destroy {
 				require.Contains(t, r.object.GetFinalizers(), finalizer)

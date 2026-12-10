@@ -48,6 +48,7 @@ type OperatorRunInput struct {
 	Revision       string `json:"revision"`
 	ServiceAccount string `json:"service_account"`
 	Action         string `json:"action"`
+	ApprovalMode   string `json:"approval_mode"`
 }
 
 // OperationInput describes a concrete lifecycle event.
