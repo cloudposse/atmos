@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
 )
@@ -102,4 +103,33 @@ func TestDefaultSubcommandWaitsForDirectDispatch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the default dispatch did not run after the lock was released")
 	}
+}
+
+// TestRepeatedDefaultDispatchReportsCycle covers a default subcommand that depends on its own
+// parent: the parent's second default dispatch in the same chain must fail instead of looping.
+func TestRepeatedDefaultDispatchReportsCycle(t *testing.T) {
+	stubCustomPrompts(t, true, nil)
+	commands := defaultChildPromptCommands()
+	parent := registerMetadataTestCommands(t, commands, "pr-default")
+	child := findSubcommand(parent, "app")
+	require.NotNil(t, child)
+	resetCustomFlags(parent)
+	resetCustomFlags(child)
+	t.Setenv("PRD_TIER", "web")
+
+	var ran bool
+	origRun := child.Run
+	child.Run = func(*cobra.Command, []string) { ran = true }
+	t.Cleanup(func() { child.Run = origRun })
+
+	parent.SetContext(adapters.WithDefaultDispatch(dependencyContext(t).Context(), child))
+	require.True(t, runDefaultSubcommand(parent, &commands[0]))
+	assert.False(t, ran, "the repeated default dispatch must not run the subcommand again")
+	assert.ErrorIs(t, adapters.DependencyError(parent), errUtils.ErrInvalidConfig)
+
+	// The first default dispatch in a chain still runs.
+	parent.SetContext(dependencyContext(t).Context())
+	require.True(t, runDefaultSubcommand(parent, &commands[0]))
+	assert.True(t, ran)
+	assert.NoError(t, adapters.DependencyError(parent))
 }

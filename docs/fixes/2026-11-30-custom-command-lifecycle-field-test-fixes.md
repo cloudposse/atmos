@@ -125,6 +125,13 @@ A fifth review round found two more problems:
 - `pkg/script/starlark/host_refusal_test.go`: the error-format assertions strip color codes. CI runners report
   color support, and the formatter then styles each word separately, so `body failed` did not match.
 
+A sixth review round found one more problem:
+
+- `cmd/cmd_utils.go`, `pkg/taskgraph/adapters/cobra_command.go`: a default subcommand that depends on its parent
+  without arguments no longer loops. The dispatch context records each default subcommand the chain has run.
+  When the parent reaches the same default dispatch again, the command fails with an invalid-configuration
+  error. A dependency on the parent with `args` still runs, because it does not dispatch to the default.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -157,6 +164,10 @@ A fifth review round found two more problems:
 - Fifth review round: `TestCustomCommandRunner_NestedDispatchOfHeldCommand` and
   `TestLockCommandContext_SeparateChainsSerialize` with `-race`, and the `TestScriptError` tests with
   `ATMOS_FORCE_COLOR=true`.
+- Sixth review round: `TestRepeatedDefaultDispatchReportsCycle` with `-race`, and an end-to-end run with a local
+  build. `atmos p`, where `p` defaults to `s` and `s` depends on `p`, exits with code 1 and the cycle error,
+  also when run as a dependency of another command. `atmos q`, where the default subcommand depends on
+  `q prepare`, prints `q-prepare` and then `t`.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

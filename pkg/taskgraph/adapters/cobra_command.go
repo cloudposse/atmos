@@ -121,6 +121,40 @@ func WithOwnDependencies(ctx context.Context) context.Context {
 	return context.WithValue(ctx, dependenciesResolvedKey{}, false)
 }
 
+// defaultDispatchKey is the context key under which a dispatch chain records the default
+// subcommands it has already dispatched to (see WithDefaultDispatch).
+type defaultDispatchKey struct{}
+
+// WithDefaultDispatch returns ctx recording that this dispatch chain ran sub as its parent's
+// default subcommand.
+func WithDefaultDispatch(ctx context.Context, sub *cobra.Command) context.Context {
+	defer perf.Track(nil, "adapters.WithDefaultDispatch")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	seen, _ := ctx.Value(defaultDispatchKey{}).(map[*cobra.Command]bool)
+	next := make(map[*cobra.Command]bool, len(seen)+1)
+	for c := range seen {
+		next[c] = true
+	}
+	next[sub] = true
+	return context.WithValue(ctx, defaultDispatchKey{}, next)
+}
+
+// InDefaultDispatch reports whether this dispatch chain already ran sub as a default
+// subcommand. Reaching it again means the chain loops: sub depends, directly or through other
+// commands, on the parent that dispatches to it by default, so every round would repeat.
+func InDefaultDispatch(ctx context.Context, sub *cobra.Command) bool {
+	defer perf.Track(nil, "adapters.InDefaultDispatch")()
+
+	if ctx == nil {
+		return false
+	}
+	seen, _ := ctx.Value(defaultDispatchKey{}).(map[*cobra.Command]bool)
+	return seen[sub]
+}
+
 // DependencyError returns the error cmd's dependency invocation has recorded so far, or nil when
 // none was recorded or cmd is not running as a dependency. A caller that drives a command's
 // PreRun and Run itself uses it to stop before Run once PreRun has failed.

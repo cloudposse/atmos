@@ -80,6 +80,8 @@ const (
 	customCommandKeyIdentity = "identity"
 	customCommandKeyStep     = "step"
 	annotationDefaultChain   = "atmos.custom.default.chain"
+	invalidCommandTitle      = "Invalid Command"
+	commandsConfigDocURL     = "https://atmos.tools/cli/configuration/commands"
 	// The annotationResolvedArgs annotation carries the JSON-encoded positional arguments, merged with
 	// their defaults, from the pre-run hook to the executor.
 	annotationResolvedArgs = "resolvedArgs"
@@ -393,7 +395,7 @@ func preCustomCommand(
 			return
 		}
 		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
-		exitOrRecordDependencyErr(cmd, err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		exitOrRecordDependencyErr(cmd, err, invalidCommandTitle, commandsConfigDocURL)
 		return
 	}
 
@@ -474,7 +476,7 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 			WithContext(customCommandKeyCommand, commandConfig.Name).
 			WithContext("default", defaultName).
 			Err()
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		errUtils.CheckErrorPrintAndExit(err, invalidCommandTitle, commandsConfigDocURL)
 		return true
 	}
 
@@ -486,7 +488,20 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 			WithContext(customCommandKeyCommand, commandConfig.Name).
 			WithContext("default", defaultName).
 			Err()
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		errUtils.CheckErrorPrintAndExit(err, invalidCommandTitle, commandsConfigDocURL)
+		return true
+	}
+
+	// A dependency of the subcommand on its own parent runs the parent again in this chain. When
+	// that run reaches this default dispatch again, the chain loops and would never finish.
+	if adapters.InDefaultDispatch(cmd.Context(), subcommand) {
+		err := errUtils.Build(errUtils.ErrInvalidConfig).
+			WithExplanationf("Custom command %q runs its default subcommand %q again through that subcommand's dependencies", commandConfig.Name, defaultName).
+			WithHint("Remove the dependency on the parent, or give it `args` so the parent does not dispatch to its default subcommand").
+			WithContext(customCommandKeyCommand, commandConfig.Name).
+			WithContext("default", defaultName).
+			Err()
+		exitOrRecordDependencyErr(cmd, err, invalidCommandTitle, commandsConfigDocURL)
 		return true
 	}
 
@@ -501,7 +516,7 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	// lifecycle lock so the two never overlap on its flags, context, or error sink. The lock is
 	// taken on the parent's context, which records the locks this dispatch chain already holds:
 	// a dependency of the subcommand on the parent then runs nested instead of deadlocking.
-	lockedCtx, unlock := adapters.LockCommandContext(cmd.Context(), subcommand)
+	lockedCtx, unlock := adapters.LockCommandContext(adapters.WithDefaultDispatch(cmd.Context(), subcommand), subcommand)
 	defer unlock()
 	// The subcommand runs on the parent's context, so a parent dispatched as a dependency keeps
 	// its error sink: the subcommand then never prompts and reports failures to the dispatcher
