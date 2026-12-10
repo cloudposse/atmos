@@ -22,7 +22,7 @@ type affectedResolution struct {
 // ref, or checked-out target ref, in that priority order) and returns its
 // raw result. Split out of executeInner to keep that function's line count
 // under the linter's limit.
-func (d *describeAffectedExec) resolveAffectedStacks(a *DescribeAffectedCmdArgs, errOptions DescribeStacksErrorOptions) (affectedResolution, error) {
+func (d *describeAffectedExec) resolveAffectedStacks(a *DescribeAffectedCmdArgs, errOptions *DescribeStacksErrorOptions) (affectedResolution, error) {
 	switch {
 	case a.RepoPath != "":
 		return toAffectedResolution(d.executeDescribeAffectedWithTargetRepoPath(
@@ -37,7 +37,7 @@ func (d *describeAffectedExec) resolveAffectedStacks(a *DescribeAffectedCmdArgs,
 			a.findAffectedFilter(),
 			a.AuthManager,
 			a.AuthDisabled,
-			errOptions,
+			*errOptions,
 		))
 	case a.CloneTargetRef:
 		return toAffectedResolution(d.executeDescribeAffectedWithTargetRefClone(
@@ -55,7 +55,7 @@ func (d *describeAffectedExec) resolveAffectedStacks(a *DescribeAffectedCmdArgs,
 			a.findAffectedFilter(),
 			a.AuthManager,
 			a.AuthDisabled,
-			errOptions,
+			*errOptions,
 		))
 	default:
 		return toAffectedResolution(d.executeDescribeAffectedWithTargetRefCheckout(
@@ -72,7 +72,7 @@ func (d *describeAffectedExec) resolveAffectedStacks(a *DescribeAffectedCmdArgs,
 			a.findAffectedFilter(),
 			a.AuthManager,
 			a.AuthDisabled,
-			errOptions,
+			*errOptions,
 		))
 	}
 }

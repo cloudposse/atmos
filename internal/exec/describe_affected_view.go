@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -38,21 +39,64 @@ func (d *describeAffectedExec) view(a *DescribeAffectedCmdArgs, repoUrl string, 
 	}
 
 	if a.Query == "" {
-		if err := d.uploadableQuery(a, repoUrl, headHead, baseHead, affected); err != nil {
-			return err
-		}
-	} else {
-		res, err := u.EvaluateYqExpression(d.atmosConfig, affected, a.Query)
-		if err != nil {
-			return err
-		}
+		return d.uploadableQuery(a, repoUrl, headHead, baseHead, affected)
+	}
+	return d.viewQueryResult(a, affected)
+}
 
-		err = viewWithScroll(&viewWithScrollProps{d.pageCreator, term.IsTTYSupportForStdout, d.printOrWriteToFile, d.atmosConfig, "Affected components and stacks", a.Format, a.OutputFile, res})
-		if err != nil {
-			return err
-		}
+// viewQueryResult evaluates the --query expression against the affected list and renders the result.
+func (d *describeAffectedExec) viewQueryResult(a *DescribeAffectedCmdArgs, affected []schema.Affected) error {
+	res, err := u.EvaluateYqExpression(d.atmosConfig, affected, a.Query)
+	if err != nil {
+		return err
+	}
+
+	return viewWithScroll(&viewWithScrollProps{d.pageCreator, term.IsTTYSupportForStdout, d.printOrWriteToFile, d.atmosConfig, "Affected components and stacks", a.Format, a.OutputFile, res})
+}
+
+// validateUploadCIEvent rejects CI events that Atmos Pro cannot correlate to a check run.
+func validateUploadCIEvent(ciEventType string) error {
+	// Validate that the CI event is one Atmos Pro can correlate when uploading.
+	// Supported events: pull_request, pull_request_target, and merge_group (GitHub merge queue).
+	// Push events and other ad-hoc triggers cannot be correlated to a check run.
+	if ciEventType != "" &&
+		ciEventType != "pull_request" &&
+		ciEventType != "pull_request_target" &&
+		ciEventType != "merge_group" {
+		return errUtils.Build(
+			fmt.Errorf("%w: detected CI event %q, but Atmos Pro only supports pull_request, pull_request_target, and merge_group events", errUtils.ErrUploadRequiresSupportedEvent, ciEventType),
+		).
+			WithHint("Trigger your workflow on pull_request, pull_request_target, or merge_group events when using --upload.").
+			WithHint("Push events and other ad-hoc triggers cannot be correlated to an Atmos Pro check run.").
+			WithHint("See https://atmos.tools/cli/configuration/settings/pro for supported CI configurations.").
+			Err()
 	}
 	return nil
+}
+
+// buildUploadAffectedRequest assembles the Atmos Pro upload payload. It prefers the PR head SHA from the
+// CI event payload over the locally checked-out HEAD.
+func buildUploadAffectedRequest(args *DescribeAffectedCmdArgs, repoUrl string, repoURLParts *atmosgit.GitURLParts, headHead, baseHead *plumbing.Reference, affected []schema.Affected) *dtos.UploadAffectedStacksRequest {
+	// Use the PR head SHA from the CI event payload when available.
+	// This ensures the upload SHA matches what Atmos Pro indexed from the webhook,
+	// regardless of which commit the workflow has checked out (e.g., merge commit vs PR head).
+	headSHA := headHead.Hash().String()
+	if args.HeadSHAOverride != "" {
+		headSHA = args.HeadSHAOverride
+		log.Debug("Using PR head SHA for upload correlation", "headSHA", headSHA, "localHEAD", headHead.Hash().String())
+	}
+
+	req := &dtos.UploadAffectedStacksRequest{
+		HeadSHA:   headSHA,
+		BaseSHA:   baseHead.Hash().String(),
+		RepoURL:   repoUrl,
+		RepoName:  repoURLParts.Name,
+		RepoOwner: repoURLParts.Owner,
+		RepoHost:  repoURLParts.Host,
+		Stacks:    affected,
+	}
+
+	return req
 }
 
 func (d *describeAffectedExec) uploadableQuery(args *DescribeAffectedCmdArgs, repoUrl string, headHead, baseHead *plumbing.Reference, affected []schema.Affected) error {
@@ -70,20 +114,8 @@ func (d *describeAffectedExec) uploadableQuery(args *DescribeAffectedCmdArgs, re
 		return nil
 	}
 
-	// Validate that the CI event is one Atmos Pro can correlate when uploading.
-	// Supported events: pull_request, pull_request_target, and merge_group (GitHub merge queue).
-	// Push events and other ad-hoc triggers cannot be correlated to a check run.
-	if args.CIEventType != "" &&
-		args.CIEventType != "pull_request" &&
-		args.CIEventType != "pull_request_target" &&
-		args.CIEventType != "merge_group" {
-		return errUtils.Build(
-			fmt.Errorf("%w: detected CI event %q, but Atmos Pro only supports pull_request, pull_request_target, and merge_group events", errUtils.ErrUploadRequiresSupportedEvent, args.CIEventType),
-		).
-			WithHint("Trigger your workflow on pull_request, pull_request_target, or merge_group events when using --upload.").
-			WithHint("Push events and other ad-hoc triggers cannot be correlated to an Atmos Pro check run.").
-			WithHint("See https://atmos.tools/cli/configuration/settings/pro for supported CI configurations.").
-			Err()
+	if err := validateUploadCIEvent(args.CIEventType); err != nil {
+		return err
 	}
 
 	repoURLParts, err := atmosgit.ParseRepoURL(repoUrl)
@@ -103,28 +135,11 @@ func (d *describeAffectedExec) uploadableQuery(args *DescribeAffectedCmdArgs, re
 			Err()
 	}
 
-	// Use the PR head SHA from the CI event payload when available.
-	// This ensures the upload SHA matches what Atmos Pro indexed from the webhook,
-	// regardless of which commit the workflow has checked out (e.g., merge commit vs PR head).
-	headSHA := headHead.Hash().String()
-	if args.HeadSHAOverride != "" {
-		headSHA = args.HeadSHAOverride
-		log.Debug("Using PR head SHA for upload correlation", "headSHA", headSHA, "localHEAD", headHead.Hash().String())
-	}
-
-	req := dtos.UploadAffectedStacksRequest{
-		HeadSHA:   headSHA,
-		BaseSHA:   baseHead.Hash().String(),
-		RepoURL:   repoUrl,
-		RepoName:  repoURLParts.Name,
-		RepoOwner: repoURLParts.Owner,
-		RepoHost:  repoURLParts.Host,
-		Stacks:    affected,
-	}
+	req := buildUploadAffectedRequest(args, repoUrl, &repoURLParts, headHead, baseHead, affected)
 
 	log.Debug("Preparing upload affected stacks request", "req", req)
 
-	if uploadErr := apiClient.UploadAffectedStacks(&req); uploadErr != nil {
+	if uploadErr := apiClient.UploadAffectedStacks(req); uploadErr != nil {
 		ui.Error("Failed to upload affected stacks to Atmos Pro")
 		return uploadErr
 	}
@@ -148,14 +163,14 @@ type viewWithScrollProps struct {
 func viewWithScroll(v *viewWithScrollProps) error {
 	if v.atmosConfig.Settings.Terminal.IsPagerEnabled() && v.file == "" {
 		err := viewConfig(&viewConfigProps{v.pageCreator, v.isTTYSupportForStdout, v.atmosConfig, v.displayName, v.format, v.res})
-		switch err.(type) {
-		case DescribeConfigFormatError:
-			return err
-		case nil:
+		if err == nil {
 			return nil
-		default:
-			log.Debug("Failed to use pager")
 		}
+		var formatErr DescribeConfigFormatError
+		if errors.As(err, &formatErr) {
+			return err
+		}
+		log.Debug("Failed to use pager")
 	}
 
 	err := v.printOrWriteToFile(v.atmosConfig, v.format, v.file, v.res)
