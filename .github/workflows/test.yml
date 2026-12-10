@@ -556,6 +556,8 @@ jobs:
       # The API-only gate needs neither a checkout nor a Go/Mage compile.
       - name: Check per-OS test matrix result
         if: ${{ !cancelled() }}
+        # The self repository reference resolves at the running workflow commit.
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: $/.github/actions/ci-pipeline
         with:
           mode: check-shards
@@ -605,6 +607,8 @@ jobs:
       # The API-only gate needs neither a checkout nor a Go/Mage compile.
       - name: Check per-OS test matrix result
         if: ${{ !cancelled() }}
+        # The self repository reference resolves at the running workflow commit.
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: $/.github/actions/ci-pipeline
         with:
           mode: check-shards
@@ -654,6 +658,8 @@ jobs:
       # The API-only gate needs neither a checkout nor a Go/Mage compile.
       - name: Check per-OS test matrix result
         if: ${{ !cancelled() }}
+        # The self repository reference resolves at the running workflow commit.
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         uses: $/.github/actions/ci-pipeline
         with:
           mode: check-shards
