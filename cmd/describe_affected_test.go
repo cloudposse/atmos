@@ -54,6 +54,11 @@ func TestDescribeAffected(t *testing.T) {
 func TestSetFlagValueInCliArgs(t *testing.T) {
 	_ = NewTestKit(t)
 
+	// The PR head SHA is resolved from the CI event whether or not `ci.enabled` is set, so the CI
+	// provider must not be detected here: on a GitHub Actions runner the real event would otherwise
+	// populate HeadSHAOverride and break the exact-match assertions below.
+	t.Setenv("GITHUB_ACTIONS", "")
+
 	// Initialize test cases
 	tests := []struct {
 		name          string
