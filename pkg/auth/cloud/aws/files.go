@@ -126,6 +126,9 @@ type AWSFileManager struct {
 func LoadINIFile(path string) (*ini.File, error) {
 	return ini.LoadSources(ini.LoadOptions{
 		IgnoreInlineComment: false,
+		// AWS profile names are literal. The INI default treats dots as
+		// inheritance and can read or overwrite keys in a different profile.
+		ChildSectionDelimiter: "\x00",
 	}, path)
 }
 
