@@ -132,6 +132,13 @@ A sixth review round found one more problem:
   When the parent reaches the same default dispatch again, the command fails with an invalid-configuration
   error. A dependency on the parent with `args` still runs, because it does not dispatch to the default.
 
+A seventh review round found one more problem:
+
+- `pkg/taskgraph/adapters/cobra_command.go`: a dependency on a custom command with an invalid configuration no
+  longer panics. The stub that stands in for such a command defines only `RunE`, and dependency dispatch called
+  the missing `Run`. Dispatch now calls `RunE` when the command defines it, so the dependent command fails with
+  the stored configuration error.
+
 ## Validation
 
 - End-to-end with a local build (`go build -o build/atmos .`) against scratch `atmos.yaml` fixtures:
@@ -168,6 +175,10 @@ A sixth review round found one more problem:
   build. `atmos p`, where `p` defaults to `s` and `s` depends on `p`, exits with code 1 and the cycle error,
   also when run as a dependency of another command. `atmos q`, where the default subcommand depends on
   `q prepare`, prints `q-prepare` and then `t`.
+- Seventh review round: `TestCustomCommandRunner_RunEDependencyReturnsItsError` and
+  `TestCustomCommandRunner_RunEDependencySucceeds`, and an end-to-end run with a local build. `atmos a`, where `a`
+  depends on `b` and `b` declares a flag of type `nonsense`, exits with code 1 and the unsupported flag type
+  error.
 - Not validated: an interactive picker driven by keyboard in a real terminal. Under `script`, the picker waits for
   a terminal color query reply that `script` never sends, so prompt behavior is covered by tests that drive
   Cobra's lifecycle with a stubbed picker.

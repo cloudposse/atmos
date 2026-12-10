@@ -7,6 +7,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -410,10 +411,21 @@ func dispatchCustomCommand(ctx context.Context, target *cobra.Command, ref *task
 	if preRunErr != nil {
 		return preRunErr
 	}
-	target.Run(target, ref.Args)
+	// A command registered with RunE (for example, the stub that stands in for a custom command
+	// with an invalid configuration) has no Run; calling the nil Run would panic instead of
+	// reporting its error.
+	var runErr error
+	if target.RunE != nil {
+		runErr = target.RunE(target, ref.Args)
+	} else if target.Run != nil {
+		target.Run(target, ref.Args)
+	}
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
+	if runErr != nil {
+		return errors.Join(runErr, sink.err)
+	}
 	return sink.err
 }
 

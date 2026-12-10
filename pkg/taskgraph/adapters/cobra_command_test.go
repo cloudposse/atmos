@@ -392,3 +392,40 @@ func TestLockCommandContext_SeparateChainsSerialize(t *testing.T) {
 		t.Fatal("the waiting dispatch must proceed once the holder releases the lock")
 	}
 }
+
+func TestCustomCommandRunner_RunEDependencyReturnsItsError(t *testing.T) {
+	root := newFakeRoot()
+	errStub := errors.New("invalid custom command configuration")
+	// Mirrors the invalid-command stub: RunE only, no Run.
+	stub := markCustom(&cobra.Command{
+		Use:  "broken",
+		RunE: func(*cobra.Command, []string) error { return errStub },
+	})
+	root.AddCommand(stub)
+
+	var err error
+	require.NotPanics(t, func() {
+		err = CustomCommandRunner(root, isCustomForTest)(context.Background(), taskgraph.Ref{
+			Kind: taskgraph.KindCommand,
+			Name: "broken",
+		})
+	})
+	require.ErrorIs(t, err, errStub)
+}
+
+func TestCustomCommandRunner_RunEDependencySucceeds(t *testing.T) {
+	root := newFakeRoot()
+	var ran bool
+	ok := markCustom(&cobra.Command{
+		Use:  "ok",
+		RunE: func(*cobra.Command, []string) error { ran = true; return nil },
+	})
+	root.AddCommand(ok)
+
+	err := CustomCommandRunner(root, isCustomForTest)(context.Background(), taskgraph.Ref{
+		Kind: taskgraph.KindCommand,
+		Name: "ok",
+	})
+	require.NoError(t, err)
+	assert.True(t, ran)
+}
