@@ -1,0 +1,34 @@
+---
+slug: auth-exec-admission
+title: "Restrict Auth Exec by AWS Account and Permission Set"
+authors: [osterman]
+tags: [feature, security]
+---
+When a repository allows one AWS operation through `atmos auth exec`, a blanket command rule
+blocks the approved workflow along with every other use. An identity label alone can outlive the
+AWS account or permission set it points to.
+<!--truncate-->
+
+## The Problem
+
+A command policy can recognize `auth exec` before Atmos resolves credentials. An auth policy
+sees the identity chain before credentials are fetched. Restricting subprocess launch to a
+specific AWS IAM Identity Center session requires the operation and its credential target
+in the same decision.
+
+## The Fix
+
+The `auth.exec` event runs after Atmos prepares the child environment and before it starts the
+subprocess. A rule can match the canonical command path and the prepared session's AWS account
+ID and permission set. This works for fresh and cached sessions and for identities selected
+through a flag, the environment, or the configured default.
+
+## How to Use It
+
+Apply an `auth.exec` deny rule when the target is missing or differs from the approved account
+and permission set. Keep any `auth shell` and `auth env` restrictions at the command gate. For a
+manifest and commands to verify the policy, see [Execution Admission](/policies/admission#restrict-auth-exec-to-an-aws-account-and-permission-set).
+
+## Get Involved
+
+Share feedback on using target-aware admission rules with cached Identity Center sessions. [PR #3863](https://github.com/cloudposse/atmos/pull/3863)
