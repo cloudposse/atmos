@@ -415,6 +415,8 @@ func resolveTfmigrateComponentPath(atmosConfig *schema.AtmosConfiguration, info 
 }
 
 func buildTfmigrateEnv(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) ([]string, error) {
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows for the Atmos, Terraform and history variables appended below.
 	env := make([]string, 0, len(info.ComponentEnvSection))
 	for k, v := range info.ComponentEnvSection {
 		env = append(env, fmt.Sprintf("%s=%v", k, v))

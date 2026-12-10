@@ -166,7 +166,9 @@ func mergeEnv(base []string, overlay map[string]string) []string {
 		return base
 	}
 
-	merged := make([]string, 0, max(len(base), len(overlay)))
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows for overlay entries.
+	merged := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, found := strings.Cut(entry, "=")
 		if found {
