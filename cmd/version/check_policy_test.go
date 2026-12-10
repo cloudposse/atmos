@@ -13,6 +13,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/telemetry"
+	atmosversion "github.com/cloudposse/atmos/pkg/version"
 	"github.com/cloudposse/atmos/tests/testhelpers/httpmock"
 )
 
@@ -27,6 +28,9 @@ func (s *versionStreams) RawOutput() io.Writer { return &s.stdout }
 func (s *versionStreams) RawError() io.Writer  { return &s.stderr }
 
 func TestExecuteVersionCheckPolicy(t *testing.T) {
+	originalVersion := atmosversion.Version
+	atmosversion.Version = "1.0.0"
+	t.Cleanup(func() { atmosversion.Version = originalVersion })
 	for _, tc := range []struct {
 		name                             string
 		ci, enabled, explicit, wantFetch bool
