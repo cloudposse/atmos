@@ -64,10 +64,11 @@ func TestHelmfileReviewDiagnostics(t *testing.T) {
 }
 
 func TestPreviewCommandErrors(t *testing.T) {
-	missing := exec.CommandContext(t.Context(), filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("PATH", t.TempDir())
+	missing := exec.CommandContext(t.Context(), "atmos-missing-preview-command")
 	err := runPreviewCommand(missing, io.Discard)
 	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, exec.ErrNotFound)
 
 	executable, err := os.Executable()
 	require.NoError(t, err)
