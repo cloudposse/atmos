@@ -73,6 +73,8 @@ func TestCheckForAtmosUpdateNeverSuggestsOlderRelease(t *testing.T) {
 	for _, current := range []string{"1.235.0-candidate", "1.234.1", "test"} {
 		t.Run(current, func(t *testing.T) {
 			_ = NewTestKit(t)
+			preserved := telemetry.PreserveCIEnvVars()
+			t.Cleanup(func() { telemetry.RestoreCIEnvVars(preserved) })
 			setAtmosVersion(t, current)
 			config, mock := releaseCheckConfig(t, "v1.234.1")
 			stdout, stderr := captureStdoutStderr(t, func() {
