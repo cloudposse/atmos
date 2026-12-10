@@ -41,16 +41,13 @@ func affectedCommitsFrom(headOverride string, headHead, baseHead *plumbing.Refer
 }
 
 // affectedCommitsOnResolveError builds the commits for the execution record when the affected stacks
-// could not be resolved. Only a comparison base that is still unavailable after the fetch fallback
-// (errUtils.ErrGitRefNotFound) is described: the head is known, the base is not, so the record carries
-// the head with an empty base_sha. Any other error gives empty commits. The caller still returns the error.
+// could not be resolved. The base is unknown, so it stays empty. The pull request head from the CI event
+// (headOverride) is known whatever the error, so every error keeps it. A comparison base that is still
+// unavailable after the fetch fallback (errUtils.ErrGitRefNotFound) also leaves the checked-out commit
+// readable, so without a pull request head the local HEAD is used. The caller still returns the error.
 func affectedCommitsOnResolveError(headOverride string, resolveErr error, localHead func() (*plumbing.Reference, error)) affectedCommits {
-	if !errors.Is(resolveErr, errUtils.ErrGitRefNotFound) {
-		return affectedCommits{}
-	}
-
 	var headHead *plumbing.Reference
-	if headOverride == "" {
+	if headOverride == "" && errors.Is(resolveErr, errUtils.ErrGitRefNotFound) {
 		// A failure to read the local HEAD leaves the head empty, as for any other missing reference.
 		headHead, _ = localHead()
 	}

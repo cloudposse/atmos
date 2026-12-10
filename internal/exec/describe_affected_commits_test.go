@@ -150,8 +150,13 @@ func TestAffectedCommitsOnResolveError(t *testing.T) {
 		assert.Equal(t, affectedCommits{}, got)
 	})
 
-	t.Run("unrelated errors report no commits", func(t *testing.T) {
+	t.Run("unrelated errors keep the PR head and leave the base empty", func(t *testing.T) {
 		got := affectedCommitsOnResolveError("prhead", errors.New("clone failed"), localHead)
+		assert.Equal(t, affectedCommits{HeadSHA: "prhead"}, got)
+	})
+
+	t.Run("unrelated errors without a PR head do not read the local head", func(t *testing.T) {
+		got := affectedCommitsOnResolveError("", errors.New("clone failed"), localHead)
 		assert.Equal(t, affectedCommits{}, got)
 	})
 }
