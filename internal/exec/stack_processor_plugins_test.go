@@ -103,20 +103,20 @@ helm:
     - secrets
 components:
   helmfile:
-    imported: {}
+    imported-helmfile: {}
   helm:
-    imported: {}
+    imported-helm: {}
 `), 0o600))
 	stackPath := filepath.Join(dir, "dev.yaml")
 	require.NoError(t, os.WriteFile(stackPath, []byte(`import:
   - defaults
 components:
   helmfile:
-    local: {}
+    local-helmfile: {}
   helm:
-    local: {}
+    local-helm: {}
   terraform:
-    local: {}
+    local-terraform: {}
 `), 0o600))
 	atmosConfig := &schema.AtmosConfiguration{}
 	loaded, err := ProcessYAMLConfigFile(
@@ -130,10 +130,10 @@ components:
 		cfg.HelmComponentType:     {"secrets"},
 	} {
 		resolved := components[componentType].(map[string]any)
-		for _, name := range []string{"imported", "local"} {
+		for _, name := range []string{"imported-" + componentType, "local-" + componentType} {
 			assert.Equal(t, want, resolved[name].(map[string]any)[cfg.PluginsSectionName], componentType+"/"+name)
 		}
 	}
 	terraform := components[cfg.TerraformComponentType].(map[string]any)
-	assert.NotContains(t, terraform["local"].(map[string]any), cfg.PluginsSectionName)
+	assert.NotContains(t, terraform["local-terraform"].(map[string]any), cfg.PluginsSectionName)
 }

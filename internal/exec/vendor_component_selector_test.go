@@ -92,16 +92,14 @@ func TestResolveVendorComponentSelector_PropagatesDescribeStacksError(t *testing
 	assert.Nil(t, got)
 }
 
-// TestResolveVendorComponentSelector_DedupesAcrossComponentTypes proves this resolver flattens and
-// dedupes by component name ALONE across component types (unlike resolveStackVendorComponents,
-// which dedupes per type -- see its own doc comment): a component named "shared", declared once as
-// terraform and once as helmfile within the same stack, must resolve to a single "shared" entry,
-// not two.
-func TestResolveVendorComponentSelector_DedupesAcrossComponentTypes(t *testing.T) {
+// TestResolveVendorComponentSelector_FlattensAcrossComponentTypes proves this resolver flattens the
+// components of every selected type into one sorted list. A name is unique across types (FR-016), so
+// a terraform and a helmfile component of one stack never collapse into a single entry.
+func TestResolveVendorComponentSelector_FlattensAcrossComponentTypes(t *testing.T) {
 	tmpDir := t.TempDir()
 	stacksDir := filepath.Join(tmpDir, "stacks")
 	require.NoError(t, os.MkdirAll(stacksDir, 0o755))
-	devStack := "components:\n  terraform:\n    shared:\n      vars: {}\n  helmfile:\n    shared:\n      vars: {}\n"
+	devStack := "components:\n  terraform:\n    shared-a:\n      vars: {}\n  helmfile:\n    shared-b:\n      vars: {}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "dev.yaml"), []byte(devStack), 0o644))
 	atmosYAML := "base_path: \".\"\nstacks:\n  base_path: stacks\n  included_paths:\n    - \"**/*.yaml\"\n  excluded_paths: []\ncomponents:\n  terraform:\n    base_path: components/terraform\n  helmfile:\n    base_path: components/helmfile\n"
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "atmos.yaml"), []byte(atmosYAML), 0o644))
@@ -113,5 +111,5 @@ func TestResolveVendorComponentSelector_DedupesAcrossComponentTypes(t *testing.T
 	got, resolveErr := ResolveVendorComponentSelector(&atmosConfig, "dev", nil, []string{cfg.TerraformComponentType, cfg.HelmfileComponentType})
 
 	require.NoError(t, resolveErr)
-	assert.Equal(t, []string{"shared"}, got, "the same component name declared under two component types must dedupe to one entry")
+	assert.Equal(t, []string{"shared-a", "shared-b"}, got, "components of different types are flattened into one list")
 }

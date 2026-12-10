@@ -790,6 +790,41 @@ atmos --profile platform terraform apply myapp -s prod --identity prod-deploy
 ATMOS_PROFILE=ci atmos terraform apply myapp -s prod
 ```
 
+## HCP service principal
+
+Use a standalone `hcp/service-principal` identity for HashiCorp Cloud Platform. Atmos uses it to read
+HCP Packer when a component reads a Packer output with [`!stack.output`](/functions/yaml/stack.output).
+It requires no provider:
+
+```yaml
+auth:
+  identities:
+    hcp-reader:
+      kind: hcp/service-principal
+      default: true
+      spec:
+        client_id_env: HCP_CLIENT_ID
+        client_secret_env: HCP_CLIENT_SECRET
+        organization_id: 11eb0000-0000-0000-0000-000000000000
+        project_id: 11eb0000-0000-0000-0000-000000000001
+```
+
+<dl>
+  <dt><code>spec.client_id</code> or <code>spec.client_id_env</code></dt>
+  <dd>The client ID, or the name of the environment variable that holds it. Set exactly one.</dd>
+  <dt><code>spec.client_secret_env</code></dt>
+  <dd>Required. Name of the environment variable that holds the client secret. The secret is never
+  written in a manifest, and Atmos masks it in output.</dd>
+  <dt><code>spec.organization_id</code>, <code>spec.project_id</code></dt>
+  <dd>The HCP organization and project that the identity reads. HCP Packer lookups need both.</dd>
+  <dt><code>spec.token_url</code></dt>
+  <dd>Optional. The token endpoint. The default is the HCP token endpoint.</dd>
+</dl>
+
+`atmos auth login --identity hcp-reader` exchanges the credentials for a token, which proves that they
+work. Commands that use the identity get `HCP_CLIENT_ID`, `HCP_CLIENT_SECRET`, `HCP_ORGANIZATION_ID`
+and `HCP_PROJECT_ID` in their environment.
+
 ## OCI registry user
 
 Use a standalone `oci/user` identity for registry username/password or personal access token

@@ -443,6 +443,16 @@ var (
 	// Output key transformation errors (--flatten, --uppercase).
 	ErrOutputKeyCollision = errors.New("two outputs map to the same name")
 
+	// Component output contract errors (cross-type `!stack.output` reads).
+	ErrOutputNotFound           = errors.New("component has no output")
+	ErrOutputUnsupportedBuilder = errors.New("no output lookup for this Packer builder")
+	ErrOutputKeyNotFound        = errors.New("output key not published")
+	ErrOutputMetadataEmpty      = errors.New("output metadata key is empty")
+	ErrOutputLookupTimeout      = errors.New("output lookup timed out")
+	ErrOutputComponentNotFound  = errors.New("output source component not found in stack")
+	ErrOutputAmbiguousComponent = errors.New("component name is defined by more than one component type")
+	ErrOutputReaderNotFound     = errors.New("no output reader registered for component type")
+
 	// ErrForbiddenSelectorFunction enforces the selector purity contract:
 	// metadata.tags/metadata.labels drive scoping decisions before evaluation,
 	// so by design they may not contain constructs that require authentication
@@ -452,7 +462,10 @@ var (
 	// Dependency management errors.
 	ErrDependencyConstraint = errors.New("dependency constraint validation failed")
 	ErrDependencyResolution = errors.New("dependency resolution failed")
-	ErrToolInstall          = errors.New("tool installation failed")
+
+	// ErrDuplicateComponentName reports a component name that two component types share in one stack (FR-016).
+	ErrDuplicateComponentName = errors.New("component name is used by more than one component type")
+	ErrToolInstall            = errors.New("tool installation failed")
 
 	// ErrToolVersionsConflict reports .tool-versions entries that identify the same
 	// tool (for example `tofu` and `opentofu/opentofu`) but pin different versions.

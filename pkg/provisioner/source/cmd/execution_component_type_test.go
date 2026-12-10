@@ -46,7 +46,7 @@ components:
       source:
         uri: github.com/example/terraform
   aws/cloudformation:
-    shared:
+    shared-cfn:
       metadata:
         working_directory: %q
       source:
@@ -63,11 +63,20 @@ components:
 	return terraformDir, cloudFormationDir
 }
 
+// mixedComponentName is the component of a type in the mixed stack. A name belongs to one type only
+// (FR-016), so each type has its own.
+func mixedComponentName(componentType string) string {
+	if componentType == "aws/cloudformation" {
+		return "shared-cfn"
+	}
+	return "shared"
+}
+
 func TestSourceDelete_MixedProviders(t *testing.T) {
 	terraformDir, cloudFormationDir := mixedSourceProviders(t)
-	require.NoError(t, source.WriteProvenance(cloudFormationDir, &source.Provenance{Component: "shared", Source: "github.com/example/cloudformation"}))
+	require.NoError(t, source.WriteProvenance(cloudFormationDir, &source.Provenance{Component: "shared-cfn", Source: "github.com/example/cloudformation"}))
 	cmd := DeleteCommand(&Config{ComponentType: "aws/cloudformation"})
-	cmd.SetArgs([]string{"shared", "--stack", "dev", "--force"})
+	cmd.SetArgs([]string{"shared-cfn", "--stack", "dev", "--force"})
 	require.NoError(t, cmd.Execute())
 	assert.NoDirExists(t, cloudFormationDir)
 	assert.DirExists(t, terraformDir)
@@ -78,7 +87,7 @@ func TestSourceDescribe_MixedProviders(t *testing.T) {
 	for _, componentType := range []string{"aws/cloudformation", "terraform"} {
 		t.Run(componentType, func(t *testing.T) {
 			cmd := DescribeCommand(&Config{ComponentType: componentType})
-			cmd.SetArgs([]string{"shared", "--stack", "dev"})
+			cmd.SetArgs([]string{mixedComponentName(componentType), "--stack", "dev"})
 			output := captureDescribeStdout(t, func() { require.NoError(t, cmd.Execute()) })
 			expectedURI := "github.com/example/" + strings.TrimPrefix(componentType, "aws/")
 			assert.Contains(t, output, expectedURI)
@@ -109,7 +118,7 @@ func TestSourcePull_MixedProviders(t *testing.T) {
 				return nil
 			}
 			cmd := PullCommand(&Config{ComponentType: componentType})
-			cmd.SetArgs([]string{"shared", "--stack", "dev", "--force"})
+			cmd.SetArgs([]string{mixedComponentName(componentType), "--stack", "dev", "--force"})
 			require.NoError(t, cmd.Execute())
 			assert.Equal(t, 1, authLookups)
 			assert.Equal(t, 1, provisions)
@@ -119,7 +128,7 @@ func TestSourcePull_MixedProviders(t *testing.T) {
 
 func TestSourceDryRun_MixedProviders(t *testing.T) {
 	terraformDir, cloudFormationDir := mixedSourceProviders(t)
-	require.NoError(t, source.WriteProvenance(cloudFormationDir, &source.Provenance{Component: "shared", Source: "github.com/example/cloudformation"}))
+	require.NoError(t, source.WriteProvenance(cloudFormationDir, &source.Provenance{Component: "shared-cfn", Source: "github.com/example/cloudformation"}))
 	originalDescribe := describeTypedComponentFunc
 	t.Cleanup(func() { describeTypedComponentFunc = originalDescribe })
 	for _, verb := range []string{"pull", "delete"} {
@@ -134,7 +143,7 @@ func TestSourceDryRun_MixedProviders(t *testing.T) {
 				return config, nil
 			}
 			cmd := mountSourceCommand(t, verb, true)
-			cmd.SetArgs([]string{"source", verb, "shared", "--stack", "dev", "--dry-run"})
+			cmd.SetArgs([]string{"source", verb, "shared-cfn", "--stack", "dev", "--dry-run"})
 			require.NoError(t, cmd.Execute())
 			assert.Equal(t, 1, lookups)
 			assert.DirExists(t, terraformDir)

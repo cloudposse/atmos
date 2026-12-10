@@ -335,6 +335,10 @@ func processContextAwareTags(
 		result, err := processTagAwsCloudFormationOutputWithContext(atmosConfig, input, currentStack, resolutionCtx, stackInfo)
 		return result, true, err
 	}
+	if matchesPrefix(input, u.AtmosYamlFuncOutput, skip) {
+		result, err := processTagOutputWithContext(atmosConfig, input, currentStack, resolutionCtx, stackInfo)
+		return result, true, err
+	}
 	return nil, false, nil
 }
 

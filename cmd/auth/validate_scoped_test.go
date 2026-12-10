@@ -31,7 +31,7 @@ func TestAuthValidateScoped(t *testing.T) {
 		{name: "different stack principal", args: []string{"-s", "prod", "-c", "demo"}},
 		{name: "component override", args: []string{"-s", "mixed", "-c", "good"}},
 		{name: "invalid sibling", args: []string{"-s", "mixed"}, want: `component "bad" (helmfile)`},
-		{name: "all matching types", args: []string{"-s", "shared", "-c", "demo"}, want: `(helmfile)`},
+		{name: "component with its own principal", args: []string{"-s", "shared", "-c", "demo"}},
 		{name: "abstract skipped", args: []string{"-s", "abstract"}},
 		{name: "missing component", args: []string{"-s", "dev", "-c", "absent"}, want: "no concrete components"},
 		{name: "missing stack", args: []string{"-s", "absent"}, want: "no concrete components"},
@@ -141,8 +141,6 @@ components:
         identities:
           deploy:
             principal: {assume_role: 'arn:aws:iam::222222222222:role/component'}
-  helmfile:
-    demo: {vars: {}}
 `,
 		"stacks/deploy/abstract.yaml": `vars: {stage: abstract}
 components:

@@ -147,6 +147,51 @@ key: !terraform.output security '.users["github-dependabot"].access_key_id'
 - Results are cached per execution
 - **Prefer `!terraform.state`** for supported backends (s3, local, gcs, azurerm)
 
+## `!stack.output`
+
+Read an output of any component type from the real system. It does not replace `!terraform.output`,
+`!terraform.state`, `!store` or `!exec`. Each read asks the registry, the cluster, the cloud or the tool
+and keeps no copy. A read has a 30-second limit, no retry, and never returns an old value.
+
+### Syntax
+
+```yaml
+!stack.output <component> <key>
+!stack.output <component> <stack> <key>
+```
+
+### Keys by type
+
+- `container`: `image`, `digest` (identifying); `built_at`, `commit`, `tags` (metadata).
+- `terraform`: every Terraform output.
+- `helm`: `release`, `namespace`, `revision`. `helmfile`: `release`, `namespace`. `kubernetes`: `namespace`, `resources`.
+- `packer`: `artifact_id` (identifying); `built_at`, `commit`, `tags`. Atmos checks the artifact in the cloud:
+  AWS `amazon-*` builders in EC2, or HCP Packer when the component declares `output.hcp_packer`.
+- `ansible`: no fixed keys. `output.command` prints one JSON object; each top-level key is an output.
+
+### Examples
+
+```yaml
+components:
+  terraform:
+    app:
+      vars:
+        image: !stack.output app-image image
+        digest: !stack.output app-image prod digest
+      dependencies:
+        components:
+          - component: app-image
+            kind: container
+```
+
+### Notes
+
+- A read uses the `auth` identity of the **source** component, never of the reader.
+- A read creates no dependency. Declare `dependencies.components` with a `kind` that is a component type; an unknown `kind` fails when the stack loads.
+- A component name must be unique across types in a stack (it is an error otherwise).
+- `--skip=stack.output` or `--process-functions=false` leaves the call text and makes no read.
+- Not allowed in `metadata.tags` or `metadata.labels` values.
+
 ## `!store`
 
 Read values from configured stores following the Atmos component/stack/key convention.

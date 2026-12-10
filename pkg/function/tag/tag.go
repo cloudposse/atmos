@@ -37,6 +37,9 @@ const (
 	// TerraformState retrieves a value from Terraform state.
 	TerraformState = "terraform.state"
 
+	// Output reads one output of a component of any type from the real system.
+	Output = "stack.output"
+
 	// Env retrieves an environment variable value.
 	Env = "env"
 
@@ -148,6 +151,7 @@ func All() []string {
 		Template,
 		TerraformOutput,
 		TerraformState,
+		Output,
 		Env,
 		CEL,
 		Include,
@@ -193,6 +197,7 @@ var tagsMap = map[string]bool{
 	Template:                true,
 	TerraformOutput:         true,
 	TerraformState:          true,
+	Output:                  true,
 	Env:                     true,
 	CEL:                     true,
 	Include:                 true,

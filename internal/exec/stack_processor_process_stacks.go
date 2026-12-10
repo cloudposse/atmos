@@ -11,6 +11,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/component"
 	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
@@ -93,6 +94,16 @@ func ProcessStackConfig(
 
 	if err := validateStackHookEvents(atmosConfig.Edition, config); err != nil {
 		return nil, nil, fmt.Errorf("stack %q: %w", stackName, err)
+	}
+
+	// A component name must be unique across all component types in one stack (FR-016).
+	if err := checkUniqueComponentNames(stackName, config); err != nil {
+		return nil, nil, err
+	}
+
+	// A dependency kind must be a component type (FR-009a).
+	if err := checkDependencyKinds(stackName, config, component.ListTypes()); err != nil {
+		return nil, nil, err
 	}
 
 	// Extract the stack-level 'name' field (logical name override) if present.

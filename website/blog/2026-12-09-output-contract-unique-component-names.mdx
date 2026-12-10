@@ -1,0 +1,70 @@
+---
+slug: output-contract-unique-component-names
+title: "Pass a Container Image Digest to Terraform with One Function"
+authors: [goruha]
+tags: [feature, breaking-change]
+---
+A container component builds an image, and a Terraform component has to deploy exactly that image. Until now only
+Terraform had a typed way to read another component's result, so teams copied the image reference and digest by hand
+or through `!store` and `!exec`. The new `!stack.output` function reads one output of any component type, so the digest
+the build produced is the digest Terraform receives.
+<!--truncate-->
+
+## The Problem
+
+`!terraform.output` and `!terraform.state` read Terraform results only. A Packer AMI ID, a Helm release name or a
+container digest had no first-class path into another component. `!store` and `!exec` work around it, but they are
+not a contract: nothing checks that the value exists, and nothing says which component it came from.
+
+## The Solution
+
+One function reads an output of any component type:
+
+```yaml
+components:
+  terraform:
+    app:
+      vars:
+        image: !stack.output app-image image
+        image_digest: !stack.output app-image digest
+```
+
+Atmos reads the real system on each read, with a 30-second limit and no stale values. Terraform, Helm, Helmfile,
+Kubernetes, Packer and container components publish fixed keys. An Ansible component declares an `output.command`
+that prints a JSON object. See [`!stack.output`](/functions/yaml/stack.output) for the keys of each type.
+
+`!stack.output` follows `--process-functions` and `--skip` like every other function, so `--skip=stack.output` leaves the call text in `atmos describe`. Atmos Pro
+execution records carry the values that a run read, with sensitive values masked.
+
+## Breaking Changes
+
+Two rules now apply to every stack. Neither can be postponed.
+
+### Component names are unique across types
+
+`!stack.output` finds its source by name, so a component name must mean one component. A name that two component types
+share in one stack is now an error:
+
+```console
+In stack "prod", "app" is defined as container and terraform.
+Rename one of the components so that each name is used by one component type only.
+```
+
+The rule applies to every stack, whether or not it uses `!stack.output`, and whatever the edition pin of your
+project. There is no way to postpone it. To migrate, rename one of the components in each stack the error names,
+then update the places that refer to it: `!stack.output` calls, `dependencies.components`, workflows and CI
+filters.
+
+### A dependency `kind` must be a component type
+
+A `dependencies.components` entry with a `kind` that is not a component type now fails when the stack loads. The
+error names the stack, the component and the supported kinds. Before, Atmos skipped such an entry without a message,
+so a typo such as `kind: terraform-` meant that the dependency did nothing. Correct the `kind`, or remove the entry.
+
+### Packer outputs come from the cloud
+
+A Packer component reads `artifact_id` from the build manifest and then checks in the cloud that the artifact still
+exists. AWS builders (`amazon-*`) are checked in EC2 with the identity of the Packer component. To check an artifact
+in HCP Packer instead, declare `output.hcp_packer` with a bucket and a channel, and give the component an
+[`hcp/service-principal` identity](/cli/configuration/auth/identities#hcp-service-principal). A builder with no
+lookup fails and names the builder.

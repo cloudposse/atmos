@@ -257,6 +257,7 @@ func TestAllSupportedYamlTagsList(t *testing.T) {
 		"!template",
 		"!terraform.output",
 		"!terraform.state",
+		"!stack.output",
 		"!env",
 		"!cel",
 		"!include",

@@ -41,6 +41,7 @@ var forbiddenSelectorFunctions = map[string]struct{}{
 	"!store.get":                   {},
 	"!terraform.output":            {},
 	"!terraform.state":             {},
+	"!stack.output":                {},
 	"!aws.account_id":              {},
 	"!aws.caller_identity_arn":     {},
 	"!aws.caller_identity_user_id": {},

@@ -1389,11 +1389,24 @@ components:
     shared-name:
       vars: {}
   helmfile:
+    other-name:
+      vars: {}
+`
+	// A name that two types share is rejected while the stack is processed (FR-016).
+	const sharedYAML = `vars:
+  stage: dev
+components:
+  terraform:
+    shared-name:
+      vars: {}
+  helmfile:
     shared-name:
       vars: {}
 `
 	tests := []struct {
 		name        string
+		stackYAML   string
+		formatted   bool
 		component   string
 		stack       string
 		wantErr     error
@@ -1415,23 +1428,34 @@ components:
 		},
 		{
 			name:        "component defined under two types is a duplicate",
+			stackYAML:   sharedYAML,
 			component:   "shared-name",
 			stack:       "dev",
-			wantErr:     errUtils.ErrDuplicateComponentConfig,
-			wantMessage: "terraform, helmfile",
+			formatted:   true,
+			wantErr:     errUtils.ErrDuplicateComponentName,
+			wantMessage: "helmfile and terraform",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			writeComponentTypeDetectionFixture(t, stackYAML)
+			yaml := tt.stackYAML
+			if yaml == "" {
+				yaml = stackYAML
+			}
+			writeComponentTypeDetectionFixture(t, yaml)
 
 			_, err := ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
 				Component: tt.component,
 				Stack:     tt.stack,
 			})
 			require.ErrorIs(t, err, tt.wantErr)
-			assert.Contains(t, err.Error(), tt.wantMessage)
+			message := err.Error()
+			if tt.formatted {
+				// The names of the two types are in the error explanation, which only the formatter prints.
+				message = errUtils.Format(err, errUtils.FormatterConfig{})
+			}
+			assert.Contains(t, message, tt.wantMessage)
 		})
 	}
 }

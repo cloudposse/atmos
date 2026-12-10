@@ -34,6 +34,9 @@ const (
 	// TagTerraformState retrieves a value from Terraform state.
 	TagTerraformState = fntag.TerraformState
 
+	// TagOutput reads one output of a component of any type from the real system.
+	TagOutput = fntag.Output
+
 	// TagEnv retrieves an environment variable value.
 	TagEnv = fntag.Env
 
