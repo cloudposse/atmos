@@ -42,16 +42,20 @@ When a controller owns the cluster, configure a Git delivery target on the compo
 
 <TryExample example="local-gitops" label="Try Flux on K3s">
 
-With Docker or Podman running, use the example's `atmos gitops up` command to start Gitea and K3s, install Flux, and publish the demo app to Git. Wait for Flux to reconcile the commit, then read the ConfigMap from the cluster.
+With Docker or Podman running, start Gitea and K3s and publish the demo app. The command waits for Flux to apply the published revision and prints the message from the live ConfigMap.
 
 ```shell
 atmos gitops up
-atmos emulator exec kubernetes -s local -- kubectl -n flux-system \
-  wait kustomization.kustomize.toolkit.fluxcd.io/apps --for=condition=Ready --timeout=3m
-atmos emulator exec kubernetes -s local -- kubectl -n gitops-demo get configmap demo-app -o yaml
 ```
 
-To try another deployment, change the message in `stacks/catalog/demo-app.yaml` and run `atmos kubernetes apply demo-app -s local --target deployments`. Flux picks up the new commit. When you're finished, remove the local cluster and Git server.
+To deliver another change, edit the message in `stacks/catalog/demo-app.yaml`, then publish it and wait for the updated message.
+
+```shell
+atmos kubernetes apply demo-app -s local --target deployments
+atmos gitops wait
+```
+
+When you're finished, remove the local cluster and Git server.
 
 ```shell
 atmos gitops down

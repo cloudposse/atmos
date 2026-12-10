@@ -48,22 +48,40 @@ auth:
   identities:
     local-k3s:
       kind: kubernetes/emulator
-      emulator: kubernetes
+      emulator: local/kubernetes
 
 # The whole loop behind one symmetric command: `atmos gitops up` stands everything
 # up (emulators + Flux + a Git round trip), `atmos gitops down` tears it back down.
 commands:
   - name: "gitops"
-    description: "Run the local GitOps loop (use the up/down subcommands)"
+    description: "Run the local GitOps loop"
     commands:
       - name: "up"
-        description: "Stand up the full local GitOps loop: emulators + Flux + a Git round trip"
+        description: "Start Gitea and K3s, publish the demo app, and wait for Flux to apply it"
         steps:
           - atmos emulator up gitserver -s local
           - atmos emulator up kubernetes -s local
           - atmos kubernetes apply flux -s local --identity local-k3s
+          - >-
+            atmos emulator exec kubernetes -s local -- kubectl wait --for=condition=Established --timeout=2m
+            crd/gitrepositories.source.toolkit.fluxcd.io crd/kustomizations.kustomize.toolkit.fluxcd.io
           - atmos kubernetes apply flux-sync -s local --identity local-k3s
           - atmos kubernetes apply demo-app -s local --target deployments
+          - atmos gitops wait
+      - name: "wait"
+        description: "Wait for Flux to apply the published revision and print the live demo message"
+        steps:
+          - |
+            set -e
+            revision=$(git -C .atmos/git/deployments rev-parse --verify refs/remotes/origin/main)
+            sync=kustomization.kustomize.toolkit.fluxcd.io/apps
+            echo "Waiting for Flux to apply $revision"
+            atmos emulator exec kubernetes -s local -- kubectl -n flux-system wait "$sync" \
+              --for="jsonpath={.status.lastAppliedRevision}=main@sha1:$revision" --timeout=6m
+            atmos emulator exec kubernetes -s local -- kubectl -n flux-system wait "$sync" \
+              --for=condition=Ready --timeout=3m
+            atmos emulator exec kubernetes -s local -- kubectl -n gitops-demo get configmap demo-app \
+              -o 'jsonpath={.data.message}{"\n"}'
       - name: "down"
         description: "Stop and remove both local emulators and the managed clone"
         steps:
