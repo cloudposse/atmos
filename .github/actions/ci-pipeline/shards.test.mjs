@@ -43,8 +43,17 @@ test('waits for eventually consistent conclusions, with a bounded timeout', asyn
   assert.deepEqual(stuck.waits, [15, 15]);
 });
 
-test('fails closed on missing, duplicate, extra, or incorrectly numbered shards', async () => {
-  for (const jobs of [[job(1)], [job(1), job(1)], [job(1), job(2), job(3)],
+test('waits for missing shards and fails closed if they never appear', async () => {
+  const eventual = fixture([[], [job(1)], [job(1), job(2)]]);
+  await checkShards(eventual.api, options, polling);
+  assert.deepEqual(eventual.waits, [15, 15]);
+  const stuck = fixture([[job(1)]]);
+  await assert.rejects(checkShards(stuck.api, options, polling), /never settled/);
+  assert.deepEqual(stuck.waits, [15, 15]);
+});
+
+test('fails immediately on duplicate, extra, or incorrectly numbered shards', async () => {
+  for (const jobs of [[job(1), job(1)], [job(1), job(2), job(3)],
     [job(1), job(3)], [job(1), job(2, { name: 'Acceptance Tests (macos, shard 2/3)' })]]) {
     const { api, waits } = fixture([jobs]);
     await assert.rejects(checkShards(api, options, polling), /Expected exactly/);

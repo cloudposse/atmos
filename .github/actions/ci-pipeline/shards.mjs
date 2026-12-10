@@ -34,12 +34,13 @@ export async function checkShards(api, { runId, attempt, target, count },
     }
 
     // Count alone is insufficient: duplicates or changed numbering can hide a
-    // missing shard. A different matrix shape fails immediately.
-    if (shards.length !== count || new Set(shards.map(job => job.name)).size !== count ||
+    // missing shard. Reject invalid names or duplicates immediately, while
+    // allowing the jobs API time to return the complete expected set.
+    if (new Set(shards.map(job => job.name)).size !== shards.length ||
       shards.some(job => !expected.has(job.name))) {
       throw new Error(`Expected exactly ${count} distinct ${target} shards; found: ${shards.map(job => job.name).join(', ')}`);
     }
-    if (shards.every(job => job.status === 'completed' && job.conclusion)) {
+    if (shards.length === count && shards.every(job => job.status === 'completed' && job.conclusion)) {
       const failed = shards.filter(job => job.conclusion !== 'success');
       if (failed.length) throw new Error(`Acceptance shards did not succeed: ${failed.map(job => `${job.name}: ${job.conclusion}`).join(', ')}`);
       log(`All ${count} ${target} acceptance shards succeeded`);
