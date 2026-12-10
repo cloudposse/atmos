@@ -14,7 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // ErrInvalidErrorMode is retained as an exec-level alias for callers while the shared
@@ -114,7 +114,7 @@ func (d *describeStacksExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 	var res any
 
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpressionWithSources(atmosConfig, finalStacksMap, args.Query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(atmosConfig, finalStacksMap, args.Query)
 		if err != nil {
 			return err
 		}
