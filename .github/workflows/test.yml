@@ -1627,8 +1627,6 @@ jobs:
     runs-on: ${{ matrix.flavor.os }}
     env:
       ATMOS_LOGS_LEVEL: Debug
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -1699,7 +1697,7 @@ jobs:
       - name: Start Docker-compatible runtime on macOS
         if: matrix.flavor.target == 'macos'
         # setup-colima is vz-only; qemu failed on this Intel runner (see
-        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for brew
+        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for tool downloads
         # (7m), cleanup (1.5m), two start/info attempts (14m each), diagnostics
         # and intermediate cleanup (~4m), verification plus the VM DNS
         # readiness gate (3m), and two image pulls with backoff (10.5m). The
