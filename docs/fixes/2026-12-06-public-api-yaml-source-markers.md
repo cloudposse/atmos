@@ -57,6 +57,9 @@ Affected public entry points:
     arrays by kind, so named types such as `type Vars map[string]any` give the same result; it stops at a
     map or slice that contains itself, while a value shared by two paths is reported under each; and it
     quotes a key containing a path delimiter (`tags["a.b"]`), so it cannot be confused with a nested key.
+    It does not walk structs or pointers, so it misses an `Unevaluated` value held in a struct field,
+    including an `any` field of a struct that `UnmarshalYAML` filled. Callers with such results must
+    check those fields themselves; it is a complete check only for maps, slices and arrays.
 - `pkg/function/yamlsource/public.go` (new):
   - `Public` returns a value without the transport. A source held where any value can be stored (a map
     value or slice element of type `any`, or the root) becomes an `Unevaluated` value. A source that
@@ -77,7 +80,8 @@ Affected public entry points:
     explicit evaluators and is unchanged.
   - A converted map key never replaces another entry: an authored key that already reads
     `"!tag argument"` keeps its value, and among converted keys that collide the one whose original
-    spelling (formatted with `fmt.Sprint`) sorts first wins.
+    spelling sorts first wins. The spelling is built through reflection (see below), not with
+    `fmt.Sprint`, so a key's `String` method never runs and never changes the order.
 - `pkg/function/yamlsource/public_tags.go` (new): `PublicTags` is the YAML-node counterpart of `Public`.
   It keeps explicit function tags and removes only the transport: a scalar that is exactly one source
   becomes its tagged node, and a source inside other text (including the argument of a tagged node)
@@ -171,9 +175,12 @@ Affected public entry points:
 
 ## Validation
 
-- Regression tests run every public entry point listed above on that project and assert an
-  `Unevaluated` value for each function, the authored `'!env QUOTED'` as a `string`, and the absence of
-  `atmos-yaml-source` and encoded source metadata: `pkg/describe/public_api_sources_test.go`,
+- Regression tests run every public entry point listed above on that project and assert the shared
+  expected values: an `Unevaluated` value for `!terraform.output`, `!env` and `!template`, the authored
+  `'!env QUOTED'` as a `string`, and the absence of `atmos-yaml-source` and encoded source metadata.
+  The expected values leave out `!repo-root`, which can resolve while loading, so its value is not
+  asserted; `pkg/utils/yaml_unmarshal_public_test.go` includes a `!repo-root` key but likewise does not
+  assert its value. The tests are `pkg/describe/public_api_sources_test.go`,
   `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests),
   `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that keep their tags and
   decode back with `UnmarshalYAML` into the same values, and error results), and

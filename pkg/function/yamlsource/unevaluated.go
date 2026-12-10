@@ -101,7 +101,8 @@ type Found struct {
 // not all strings, such as YAML `1: a` decoded into map[any]any, writes a non-string key as
 // `[key]`. A map or slice that contains itself is visited once per path; a value shared by two
 // paths is reported under each, and a shared value without functions is searched only once.
-// Callers use it to reject configuration that must be fully evaluated, such as a Terraform
+// It does not walk structs or pointers, so a caller holding a struct, such as one UnmarshalYAML
+// filled, checks its fields itself. Callers use it to reject configuration that must be fully evaluated, such as a Terraform
 // backend.
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
