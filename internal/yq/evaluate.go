@@ -8,6 +8,7 @@ import (
 	logging "gopkg.in/op/go-logging.v1"
 	yaml "gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -68,7 +69,7 @@ func Evaluate(atmosConfig *schema.AtmosConfiguration, yamlData string, yq string
 		if !strings.Contains(trimmedResult, "\n") {
 			return trimmedResult, nil
 		}
-		return nil, fmt.Errorf("EvaluateYqExpression: failed to unmarshal result: %w", err)
+		return nil, fmt.Errorf("EvaluateYqExpression: %w: failed to unmarshal result: %w", errUtils.ErrYqEvaluation, err)
 	}
 
 	// Check if the YAML parser misinterpreted a scalar string as a map.
@@ -92,7 +93,7 @@ func decodeNode(node *yaml.Node, trimmedResult string, decoding Decoding) (any, 
 	ProcessYAMLNode(node)
 	resultBytes, err := yaml.Marshal(node)
 	if err != nil {
-		return nil, fmt.Errorf("EvaluateYqExpression: failed to marshal processed node: %w", err)
+		return nil, fmt.Errorf("EvaluateYqExpression: %w: failed to marshal processed node: %w", errUtils.ErrYqEvaluation, err)
 	}
 
 	res, err := decoding.Unmarshal(string(resultBytes))
@@ -100,7 +101,7 @@ func decodeNode(node *yaml.Node, trimmedResult string, decoding Decoding) (any, 
 		if !strings.Contains(trimmedResult, "\n") {
 			return trimmedResult, nil
 		}
-		return nil, fmt.Errorf("EvaluateYqExpression: failed to convert YAML to Go type: %w", err)
+		return nil, fmt.Errorf("EvaluateYqExpression: %w: failed to convert YAML to Go type: %w", errUtils.ErrYqEvaluation, err)
 	}
 
 	// An empty-string scalar result is reported as nil, matching the documented behavior of YQ default
@@ -148,7 +149,7 @@ func EvaluateToYAML(atmosConfig *schema.AtmosConfiguration, yamlText string, yq 
 		result, err = evaluator.Evaluate(yq, yamlText, encoder, decoder)
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to evaluate YQ expression '%s': %w", yq, err)
+		return "", fmt.Errorf("%w: failed to evaluate YQ expression '%s': %w", errUtils.ErrYqEvaluation, yq, err)
 	}
 	return result, nil
 }

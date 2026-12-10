@@ -1,11 +1,14 @@
 package yq
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	logging "gopkg.in/op/go-logging.v1"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -30,4 +33,26 @@ func TestLoggerLevel(t *testing.T) {
 			assert.Equal(t, tt.want, LoggerLevel(tt.config))
 		})
 	}
+}
+
+func TestEvaluateWrapsInvalidExpressionWithSentinel(t *testing.T) {
+	_, err := Evaluate(nil, "a: 1\n", ".a |||", Decoding{Unmarshal: func(string) (any, error) { return nil, nil }})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrYqEvaluation)
+	assert.Contains(t, err.Error(), "failed to evaluate YQ expression '.a |||'")
+}
+
+func TestEvaluateWrapsDecodeFailureWithSentinelAndCause(t *testing.T) {
+	errDecode := errors.New("decode failed")
+	_, err := Evaluate(nil, "a:\n  b: 1\n  c: 2\n", ".a", Decoding{Unmarshal: func(string) (any, error) { return nil, errDecode }})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrYqEvaluation)
+	assert.ErrorIs(t, err, errDecode, "the underlying cause is kept")
+}
+
+func TestEvaluateReturnsSingleLineTextWhenDecodingFails(t *testing.T) {
+	// A one-line result that cannot be decoded is returned as its text, not as an error.
+	got, err := Evaluate(nil, "a: [1]\n", ".a", Decoding{Unmarshal: func(string) (any, error) { return nil, errors.New("decode failed") }})
+	require.NoError(t, err)
+	assert.Equal(t, "[1]", got)
 }

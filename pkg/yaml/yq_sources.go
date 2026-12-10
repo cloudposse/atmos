@@ -16,11 +16,11 @@ import (
 // EvaluateYqExpressionWithSources applies yq to configuration that a describe command prints,
 // keeping each unevaluated YAML function an explicit tag.
 //
-// u.EvaluateYqExpression shows a function as its plain "!tag argument" string, which in output
-// cannot be told apart from an authored quoted string with the same text. Here yq reads the
-// tags exactly as the output shows them without a query, and each tag in the result becomes a
-// function source again. The result is then printed like an unqueried section: YAML output
-// restores the tags, and JSON output shows the "!tag argument" expressions.
+// EvaluateYqExpression in pkg/utils shows a function as its plain "!tag argument" string,
+// which in output cannot be told apart from an authored quoted string with the same text. Here
+// yq reads the tags exactly as the output shows them without a query, and each tag in the result
+// becomes a function source again. The result is then printed like an unqueried section: YAML
+// output restores the tags, and JSON output shows the "!tag argument" expressions.
 func EvaluateYqExpressionWithSources(atmosConfig *schema.AtmosConfiguration, data any, yq string) (any, error) {
 	defer perf.Track(atmosConfig, "yaml.EvaluateYqExpressionWithSources")()
 
