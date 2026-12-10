@@ -64,4 +64,3 @@ Transitions: `loading` to `done` when the lookup returns. `done` to `invalidated
 | client_secret | string | Masked like every secret. |
 
 The kind name is chosen in T065 (research R15).
-

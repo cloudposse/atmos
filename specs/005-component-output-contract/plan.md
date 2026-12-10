@@ -93,7 +93,7 @@ website/docs/                    # function, flag, per-type keys, migration note
 
 ## Design Decisions
 
-1. **Type discovery.** The reader gets `component` and `stack`. `resolve.go` finds the single type that defines that name in that stack. FR-016 makes the name unique, so there is no ambiguity. 
+1. **Type discovery.** The reader gets `component` and `stack`. `resolve.go` finds the single type that defines that name in that stack. FR-016 makes the name unique, so there is no ambiguity.
 2. **Cache.** The cache key is `(stack, component)`. It uses single-flight, so parallel readers share one lookup. It stores failures. A component run that finishes in the same command calls `Invalidate(stack, component)`. The cache object is created for one command and not stored globally.
 3. **Skip.** The function follows `--process-functions` and `--skip` like every other function. It has no flag of its own (FR-008a). When skipped, the call text stays in place.
 4. **Identity.** Every reader uses the source component's `auth` identity, built the way `processTagTerraformState` does. Container, Packer, Helm, Helmfile and Kubernetes authenticate with it. The declared Ansible command runs with the environment variables of that identity (FR-007d).

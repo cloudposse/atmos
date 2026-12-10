@@ -41,4 +41,3 @@ Define `app` as a container component and as a Terraform component in one stack,
 ## Step 6: an unknown dependency kind fails
 
 Declare `dependencies.components` with `kind: nope`. The command fails when the stack loads, and the error lists the supported kinds (FR-009a).
-

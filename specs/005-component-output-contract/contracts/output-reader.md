@@ -31,4 +31,3 @@ func RegisterVerifier(builder string, v ArtifactVerifier)
 ```
 
 Rules: v1 registers AWS (`amazon-*`) and HCP Packer. A builder with no verifier fails the read and names the builder (FR-007e). The `Authenticator` is built from the source component's identity (FR-007d).
-
