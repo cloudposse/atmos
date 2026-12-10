@@ -107,6 +107,18 @@ func createAndAuthenticateAuthManagerWithDeps(
 		return nil, err
 	}
 
+	// Auth explicitly disabled (--identity=false / ATMOS_IDENTITY=false): no identity is
+	// authenticated, so skip resolving the component auth section. Resolving it would reject a
+	// component default identity that is absent from the global auth config, failing a run
+	// that never uses that identity. AuthDisabled is recorded on info so YAML functions such as
+	// !terraform.state, evaluated later in the run, skip the target component's auth too.
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		log.Debug("Authentication disabled, skipping component auth config resolution",
+			"stack", info.Stack, "component", info.ComponentFromArg)
+		info.AuthDisabled = true
+		return nil, nil
+	}
+
 	// Get merged auth config (global + component-specific if available).
 	mergedAuthConfig, err := getMergedAuthConfigWithFetcher(atmosConfig, info, configFetcher)
 	if err != nil {
