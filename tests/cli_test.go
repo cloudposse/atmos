@@ -1493,6 +1493,11 @@ func runCLICommandTest(t *testing.T, testCase *TestCase) {
 	if _, exists := tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"]; !exists {
 		tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"] = ""
 	}
+	// Keep unrelated CLI tests independent of live release lookups and API rate
+	// limits. A test can explicitly enable version checks in its own environment.
+	if _, exists := tc.Env["ATMOS_VERSION_CHECK_ENABLED"]; !exists {
+		tc.Env["ATMOS_VERSION_CHECK_ENABLED"] = "false"
+	}
 
 	// Standardize the terraform binary on OpenTofu for the whole suite so the
 	// runtime is deterministic and host-independent (a dev box may have
