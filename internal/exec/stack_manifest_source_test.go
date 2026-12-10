@@ -38,3 +38,17 @@ func TestHCLManifestImportsAndNamedStacks(t *testing.T) {
 		require.Equal(t, name, stacks["environments#"+name].(map[string]any)["name"])
 	}
 }
+
+func TestRejectCollidingManifestKeys(t *testing.T) {
+	root := t.TempDir()
+	yamlPath := filepath.Join(root, "dev.yaml")
+	hclPath := filepath.Join(root, "dev.atmos.hcl")
+	require.NoError(t, os.WriteFile(yamlPath, []byte("name: yaml-dev\n"), 0o600))
+	require.NoError(t, os.WriteFile(hclPath, []byte("stack \"hcl-dev\" {}\n"), 0o600))
+	for _, files := range [][]string{{yamlPath, hclPath}, {hclPath, yamlPath}} {
+		_, stacks, _, _, err := ProcessYAMLConfigFiles(&schema.AtmosConfiguration{}, root, "", "", "", "", files, false, false, false)
+		require.ErrorContains(t, err, "dev.yaml")
+		require.ErrorContains(t, err, "dev.atmos.hcl")
+		require.Nil(t, stacks)
+	}
+}

@@ -161,6 +161,39 @@ func TestSetupTerraformAuthResolvesConfigurationFailures(t *testing.T) {
 	}
 }
 
+// TestSetupTerraformAuthDisabledSkipsComponentAuthResolution verifies --identity=false and
+// ATMOS_IDENTITY=false skip component auth resolution, so a component default identity that is
+// absent from the global auth config does not fail a run that authenticates as no identity.
+// It also verifies the disabled state is recorded on info, so YAML functions such as
+// !terraform.state evaluated later in the run skip the target component's own auth section.
+func TestSetupTerraformAuthDisabledSkipsComponentAuthResolution(t *testing.T) {
+	cases := map[string]*schema.ConfigAndStacksInfo{}
+	for _, disabled := range []string{cfg.IdentityFlagDisabledValue, "FALSE", "0", "no", "off"} {
+		cases[disabled] = &schema.ConfigAndStacksInfo{Identity: disabled, Stack: "dev", ComponentFromArg: "vpc"}
+	}
+	cases["AuthDisabled"] = &schema.ConfigAndStacksInfo{AuthDisabled: true, Stack: "dev", ComponentFromArg: "vpc"}
+	for name, info := range cases {
+		t.Run(name, func(t *testing.T) {
+			config := &schema.AtmosConfiguration{}
+			executor := &Executor{services: Services{
+				DefaultMergedAuthConfigGetter: func(*schema.AtmosConfiguration, *schema.ConfigAndStacksInfo) (*schema.AuthConfig, error) {
+					t.Fatal("component auth config must not be resolved when auth is disabled")
+					return nil, nil
+				},
+				DefaultAuthManagerCreator: func(string, *schema.AuthConfig, string, *schema.AtmosConfiguration, auth.ReExecContext) (auth.AuthManager, error) {
+					t.Fatal("auth manager must not be created when auth is disabled")
+					return nil, nil
+				},
+			}}
+			manager, err := executor.setupTerraformAuth(config, info)
+			require.NoError(t, err)
+			assert.Nil(t, manager)
+			assert.Nil(t, info.AuthManager)
+			assert.True(t, info.AuthDisabled, "disabled auth must be recorded on info")
+		})
+	}
+}
+
 // TestSetupTerraformAuthThreadsTargetStack verifies nested store authentication inherits the selected stack and identity.
 func TestSetupTerraformAuthThreadsTargetStack(t *testing.T) {
 	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
