@@ -46,6 +46,13 @@ func EvaluateYqExpression(atmosConfig *schema.AtmosConfiguration, data any, yq s
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to convert data to YAML: %w", err)
 	}
 
+	return evaluateYqData(atmosConfig, yamlData, yq, false)
+}
+
+// evaluateYqData runs yq over yamlData and decodes the result as Go values. With keepSources,
+// each explicit YAML function tag in the result becomes a function source again, so output
+// restores the tag; see EvaluateYqExpressionWithSources.
+func evaluateYqData(atmosConfig *schema.AtmosConfiguration, yamlData string, yq string, keepSources bool) (any, error) {
 	result, err := evaluateYqToYAML(atmosConfig, yamlData, yq)
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpression: %w", err)
@@ -76,8 +83,20 @@ func EvaluateYqExpression(atmosConfig *schema.AtmosConfiguration, data any, yq s
 		return trimmedResult, nil
 	}
 
-	processYAMLNode(&node)
-	resultBytes, err := yaml.Marshal(&node)
+	return decodeYqNode(&node, trimmedResult, keepSources)
+}
+
+// decodeYqNode decodes a parsed yq result as Go values. The result text, trimmedResult, is
+// returned as is when it cannot be decoded as one value.
+func decodeYqNode(node *yaml.Node, trimmedResult string, keepSources bool) (any, error) {
+	if keepSources {
+		if err := tagsToSources(node); err != nil {
+			return nil, fmt.Errorf("EvaluateYqExpression: %w", err)
+		}
+	}
+
+	processYAMLNode(node)
+	resultBytes, err := yaml.Marshal(node)
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to marshal processed node: %w", err)
 	}
