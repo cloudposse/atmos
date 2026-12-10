@@ -175,14 +175,21 @@ Affected public entry points:
 
 ## Validation
 
-- Regression tests run the public entry points on the shared `sourcetest` project and assert its
-  expected values: an `Unevaluated` value for `!terraform.output`, `!env` and `!template`, the authored
-  `'!env QUOTED'` as a `string`, and the absence of `atmos-yaml-source` and encoded source metadata.
-  The expected values leave out `!repo-root`, which can resolve while loading, so its value is not
-  asserted. These tests are `pkg/describe/public_api_sources_test.go`,
-  `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests) and
-  `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that keep their tags and
-  decode back with `UnmarshalYAML` into the same values, and error results).
+- Regression tests run these entry points on the shared `sourcetest` project and assert its expected
+  values (an `Unevaluated` value for `!terraform.output`, `!env` and `!template`, and the authored
+  `'!env QUOTED'` as a `string`) plus the absence of `atmos-yaml-source`, encoded source metadata and
+  the project path: `ProcessComponentInStack`, `ProcessComponentFromContext` and
+  `ExecuteDescribeComponent` (`pkg/describe/public_api_sources_test.go`), `CreateSpaceliftStacks` with
+  explicit and discovered manifests (`pkg/spacelift/public_api_sources_test.go`), and
+  `ProcessYAMLConfigFiles` (maps, raw configs, and YAML documents that keep their tags and decode back
+  with `UnmarshalYAML` into the same values) and `ProcessYAMLConfigFile`
+  (`pkg/stack/public_api_sources_test.go`). The expected values leave out `!repo-root`, which can
+  resolve while loading, so its value is not asserted.
+- `TransformStackConfigToSpaceliftStacks` is tested on a constructed input and asserts only the
+  `!env` value plus the absence of transport and the project path. The stack tests also cover error
+  results and documents paired with their stacks. `ExecuteDescribeStacks` converts its result with
+  `publicResult`, which `TestPublicResultConvertsSourcesAndKeepsErrors` covers directly, but the entry
+  point itself is not exercised by these tests.
 - `pkg/utils/yaml_unmarshal_public_test.go` tests `UnmarshalYAML` on its own input instead of the shared
   project (map, typed map and struct targets, and a YAML round trip). It asserts `Unevaluated` values
   for `!terraform.output`, `!env` and `!store` and the authored `'!env QUOTED'` as a `string`; the input
