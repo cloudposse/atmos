@@ -291,7 +291,8 @@ value: 123
 // explicit YAML tags remain complete function expressions after raw decoding. Runtime
 // function resolvers receive these strings later, so dropping the tag here would make
 // them receive only the arguments and could transport those arguments as a value.
-// The pipeline decodes with UnmarshalYAMLWithSources; the public UnmarshalYAML returns
+// The pipeline decodes with yaml.UnmarshalWithSources, which keeps the sources as
+// UnmarshalYAMLFromFile does; the public UnmarshalYAML returns
 // yamlsource.Unevaluated values instead (see yaml_unmarshal_public_test.go).
 func TestUnmarshalYAML_ExplicitFunctionTagsPreserveFunctionAndArguments(t *testing.T) {
 	input := `
@@ -300,7 +301,7 @@ list_values:
   - !env DEMO_EXPLICIT_TAG_VALUE
 `
 
-	result, err := UnmarshalYAMLWithSources[map[string]any](input)
+	result, err := UnmarshalYAMLFromFile[map[string]any](&schema.AtmosConfiguration{}, input, "")
 	require.NoError(t, err)
 	assert.Equal(t, `!terraform.state producer ".fields.PRIVATE_KEY"`, yamlsource.Display(result["mapping_value"]))
 	require.Len(t, result["list_values"], 1)

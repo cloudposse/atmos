@@ -9,6 +9,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // hiddenRegion is reachable only through an unexported embedded pointer, whose promoted
@@ -44,7 +45,7 @@ func (e *embedsExported) UnmarshalYAML(node *yaml.Node) error {
 
 func TestUnmarshalYAMLRejectsFunctionsItCannotConvert(t *testing.T) {
 	// Prerequisite: without the public conversion the promoted field holds the transport.
-	internal, err := UnmarshalYAMLWithSources[embedsHidden]("region: !env AWS_REGION\n")
+	internal, err := UnmarshalYAMLFromFile[embedsHidden](&schema.AtmosConfiguration{}, "region: !env AWS_REGION\n", "")
 	require.NoError(t, err)
 	region, ok := internal.Region.(string)
 	require.True(t, ok)

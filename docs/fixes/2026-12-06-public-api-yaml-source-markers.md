@@ -110,9 +110,11 @@ Affected public entry points:
   `errUtils.ErrPublicYAMLConversion`. `ProcessYAMLConfigFile` converts its result.
 - `pkg/utils/yaml_utils.go`: `UnmarshalYAML` converts its result with `Public`, through a pointer to the
   target, so the target type decides the form (`any` holds `Unevaluated`, `string` holds text). The
-  previous behavior is kept as `UnmarshalYAMLWithSources`, which all internal callers (`internal/exec`,
-  `pkg/config`, `pkg/component/terraform`, `pkg/secrets/scoped`, `pkg/terraform/backend`, `pkg/yaml`)
-  and the internal round-trip tests now use.
+  previous behavior is kept as `yaml.UnmarshalWithSources` in the YAML package (`pkg/yaml`), which all
+  internal callers (`internal/exec`, `pkg/config`, `pkg/component/terraform`, `pkg/secrets/scoped`,
+  `pkg/terraform/backend`, `pkg/yaml`) and the internal round-trip tests now use. Per review, no new
+  function is added to `pkg/utils`: `UnmarshalYAML` and the `pkg/utils` tests call the existing
+  `UnmarshalYAMLFromFile` directly.
 - `pkg/utils/yq_utils.go`: `EvaluateYqExpression` and `EvaluateYqExpressionWithType` decode their result
   with the public `UnmarshalYAML`. Their input shows transported sources as text, so a function tag in a
   result can only come from an `Unevaluated` input value, which now returns as one instead of in the
@@ -172,8 +174,8 @@ Affected public entry points:
   `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests),
   `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that keep their tags and
   decode back with `UnmarshalYAML` into the same values, and error results), and
-  `pkg/utils/yaml_unmarshal_public_test.go` (map, typed map and struct targets, a YAML round trip, plus
-  `UnmarshalYAMLWithSources` keeping the transport).
+  `pkg/utils/yaml_unmarshal_public_test.go` (map, typed map and struct targets, and a YAML round trip),
+  plus `pkg/yaml/unmarshal_test.go` (`UnmarshalWithSources` keeping the transport).
 - `TestProcessComponentInStackSkipsOnlyTheNamedFunctions` evaluates `!env` and `!template` while
   `!terraform.output` is skipped and returned as `Unevaluated`, without running terraform.
 - `pkg/function/yamlsource/unevaluated_test.go` covers YAML and JSON marshaling (scalar, empty and

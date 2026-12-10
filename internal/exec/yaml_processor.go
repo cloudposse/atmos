@@ -9,7 +9,6 @@ import (
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -174,7 +173,7 @@ func (p *TemplateAwareYAMLProcessor) ProcessYAMLFunctionString(value string) (an
 		return nil, fmt.Errorf("%w: failed to render deferred YAML function value: %w", errUtils.ErrRenderTemplate, err)
 	}
 
-	renderedMap, err := u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](renderedWrapped)
+	renderedMap, err := atmosYaml.UnmarshalWithSources[schema.AtmosSectionMapType](renderedWrapped)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to parse rendered deferred YAML function value: %w", errUtils.ErrRenderTemplate, err)
 	}

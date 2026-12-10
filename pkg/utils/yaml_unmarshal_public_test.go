@@ -48,17 +48,6 @@ func TestUnmarshalYAMLRoundTripsUnevaluatedFunctions(t *testing.T) {
 	assert.Equal(t, got, again)
 }
 
-func TestUnmarshalYAMLWithSourcesKeepsTagIdentity(t *testing.T) {
-	got, err := UnmarshalYAMLWithSources[map[string]any](taggedYAML)
-	require.NoError(t, err)
-
-	source, ok := yamlsource.Decode(got["region"].(string))
-	require.True(t, ok, "the pipeline variant keeps the source transport")
-	assert.Equal(t, "!env", source.Tag)
-	assert.Equal(t, "AWS_REGION", source.Argument)
-	assert.Equal(t, "!env QUOTED", got["quoted"], "an authored string is never a source")
-}
-
 func TestUnmarshalYAMLTypedAndScalarTargets(t *testing.T) {
 	// A string target cannot hold an Unevaluated value: it holds the readable text.
 	typed, err := UnmarshalYAML[map[string]string]("region: !env AWS_REGION\n")

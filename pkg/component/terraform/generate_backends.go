@@ -240,7 +240,7 @@ func (s *Operations) renderGeneratorComponent(atmosConfig *schema.AtmosConfigura
 		return err
 	}
 
-	componentSectionConverted, err := u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](componentSectionProcessed)
+	componentSectionConverted, err := atmosYaml.UnmarshalWithSources[schema.AtmosSectionMapType](componentSectionProcessed)
 	if err != nil {
 		errUtils.CheckErrorPrintAndExit(withTemplatingDisabledHint(err, atmosConfig, componentSectionStr), "", "")
 	}

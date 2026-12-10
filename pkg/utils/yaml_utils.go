@@ -954,11 +954,11 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 // value (see yamlsource.Public), never as the pipeline's internal source transport, which
 // holds a per-process id and the manifest path. On an edition before explicit YAML tags it
 // stays the legacy "!tag argument" string (see yamlsource.Unevaluated). Atmos code that re-parses rendered
-// configuration uses UnmarshalYAMLWithSources to keep tag identity.
+// configuration uses yaml.UnmarshalWithSources (pkg/yaml) to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
 	defer perf.Track(nil, "utils.UnmarshalYAML")()
 
-	value, err := UnmarshalYAMLWithSources[T](input)
+	value, err := UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
 	if err != nil {
 		return value, err
 	}
@@ -974,13 +974,6 @@ func UnmarshalYAML[T any](input string) (T, error) {
 		return zero, fmt.Errorf("%w: decode the function into an exported field or a value of type any", errUtils.ErrPublicYAMLUnconvertibleFunction)
 	}
 	return *result, nil
-}
-
-// UnmarshalYAMLWithSources unmarshals YAML into a Go type, keeping each explicit YAML
-// function tag as the pipeline's source transport so a later phase can evaluate it.
-// Its results must not be returned from public APIs; see UnmarshalYAML.
-func UnmarshalYAMLWithSources[T any](input string) (T, error) {
-	return UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
 }
 
 // UnmarshalYAMLFromFile unmarshals YAML downloaded from a file into a Go type.

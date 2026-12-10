@@ -25,7 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/render"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -543,7 +543,7 @@ func ProcessTmplWithDatasources(
 			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
 			result = protectedAuthResult
 		}
-		resultMap, err := u.UnmarshalYAMLWithSources[schema.AtmosSectionMapType](result)
+		resultMap, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
 		}

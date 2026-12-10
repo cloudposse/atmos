@@ -13,7 +13,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -81,7 +80,7 @@ func resolveProviders(config *schema.AtmosConfiguration, name string, section ma
 	if err != nil {
 		return nil, err
 	}
-	converted, err := u.UnmarshalYAMLWithSources[map[string]any](rendered)
+	converted, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 	if err != nil {
 		return nil, err
 	}
