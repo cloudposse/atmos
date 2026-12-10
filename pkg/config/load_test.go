@@ -246,6 +246,24 @@ func TestLoadConfig_AtmosDMalformedYAMLHardFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "line ")
 }
 
+func TestLoadConfig_StandaloneHomeFragments(t *testing.T) {
+	isolateCandidateEnv(t)
+	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "")
+	t.Setenv("ATMOS_EDITION", "")
+	home := os.Getenv("HOME")
+	t.Chdir(home)
+
+	fragment := filepath.Join(home, ".atmos.d", "stacks.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(fragment), 0o755))
+	require.NoError(t, os.WriteFile(fragment, []byte("stacks:\n  base_path: custom-stacks\n"), 0o644))
+
+	cfg, err := LoadConfig(&schema.ConfigAndStacksInfo{})
+	require.NoError(t, err)
+	assert.Equal(t, "custom-stacks", cfg.Stacks.BasePath)
+	assert.Contains(t, candidatePaths(projectCandidates(t)), fragment)
+	assert.Contains(t, EffectiveConfigFilesAscending(&cfg), fragment)
+}
+
 // TestLoadConfig_DefaultConfigWithGitRootAtmosDMalformedYAMLHardFails verifies that
 // a YAML parse error in a git-root .atmos.d/ file hard-fails LoadConfig even in the
 // no-atmos.yaml-found fallback path, matching the same hard-fail behavior as when

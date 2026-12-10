@@ -13,6 +13,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/cloudposse/atmos/pkg/auth"
+	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/generator/required_providers"
@@ -546,6 +547,39 @@ func TestCreateQueryAuthManagerPropagatesFactoryError(t *testing.T) {
 	require.Nil(t, manager)
 	require.ErrorIs(t, err, expectedErr)
 	require.Contains(t, err.Error(), "create query auth manager")
+}
+
+// TestCreateQueryAuthManagerAuthDisabled verifies that multi-component runs with auth disabled
+// (--identity=false / ATMOS_IDENTITY=false, or info.AuthDisabled) never call the factory and
+// record the disabled policy, so the describe pass skips component auth sections.
+func TestCreateQueryAuthManagerAuthDisabled(t *testing.T) {
+	cases := map[string]*schema.ConfigAndStacksInfo{
+		"identity false": {Identity: "false"},
+		"identity FALSE": {Identity: "FALSE"},
+		"identity 0":     {Identity: "0"},
+		"identity no":    {Identity: "no"},
+		"identity off":   {Identity: "off"},
+		"auth disabled":  {AuthDisabled: true},
+	}
+	for name, info := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			// No EXPECT: any factory call fails the test.
+			mockFactory := NewMockAuthManagerQueryFactory(ctrl)
+			oldAuthManagerFactory := authManagerFactory
+			authManagerFactory = mockFactory
+			defer func() {
+				authManagerFactory = oldAuthManagerFactory
+			}()
+
+			atmosConfig := &schema.AtmosConfiguration{}
+			manager, err := createQueryAuthManager(info, atmosConfig)
+			require.NoError(t, err)
+			require.Nil(t, manager)
+			require.True(t, info.AuthDisabled)
+			require.True(t, authdeferred.AuthDisabled(atmosConfig.AuthManager))
+		})
+	}
 }
 
 // TestWalkTerraformComponents verifies that walkTerraformComponents iterates over all components.

@@ -32,6 +32,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
 )
@@ -1359,8 +1360,11 @@ func processYAMLConfigFileWithContextInternal(
 		}
 
 		var tmplErr error
-		stackManifestTemplatesProcessed, tmplErr = processTmpl(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
+		var parsedTemplate string
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
 		if tmplErr != nil {
+			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
+			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: stackManifestTemplateInput, Parsed: parsedTemplate})
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that

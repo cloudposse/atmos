@@ -215,6 +215,25 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         | `tsv` | `key<tab>value` | Tab-delimited for easy parsing |
         | `github` | `key=value` or heredoc | GitHub Actions step outputs (writes to `$GITHUB_OUTPUT` if set, otherwise stdout) |
 
+        The `hcl` format writes valid HCL that a `.tfvars` file can load. Map keys that are not HCL identifiers (for
+        example `"owner team"` or `"kubernetes.io/role"`) are quoted, and string values are escaped with HCL rules, so
+        a value such as `${var.name}` is exported as a literal string rather than an interpolation.
+
+        Without `--flatten` or `--uppercase`, the file loads back as the original outputs, with two exceptions. When
+        all outputs are exported, outputs whose value is `null` are skipped; a single named output whose value is
+        `null` is written as `name = null`. Numbers are read as 64-bit floating-point values, as in every format, so an
+        integer larger than 2^53 (`9007199254740992`) can lose precision. `--output-file` appends to an existing file,
+        so write to a new or empty file when the result must load as a `.tfvars` file: exporting twice to the same file
+        repeats the assignments, and Terraform rejects duplicate assignments.
+
+        `--uppercase` renames the outputs. `--flatten` applies only when all outputs are exported, and replaces nested
+        maps and lists with flattened top-level names (for example `tags.name` becomes `tags_name`). Top-level names
+        cannot be quoted in HCL, so every flattened name with a non-null value must be an HCL identifier (null values
+        are skipped as above): a nested key such as `owner team` would produce `tags_owner team`, and Atmos reports an
+        error instead of writing an invalid file. Omit `--flatten`
+        to keep such keys inside HCL objects, or use `json` or `yaml`. A single named output is never flattened, so its
+        nested keys stay inside an HCL object and are quoted as needed.
+
         ```shell
         atmos terraform output vpc -s dev --format=env
         ```
@@ -244,12 +263,16 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
         # Output: VPC_ID=vpc-123, SUBNET_ID=subnet-456
         ```
 
+        If two outputs differ only in case (for example `port` and `PORT`), they would both become `PORT` and one value
+        would be lost, so the command fails with an error that names both outputs and writes nothing. Rename one of the
+        outputs, or run without `--uppercase`.
+
         Environment variable: `ATMOS_TERRAFORM_OUTPUT_UPPERCASE`
     </dd>
 
     <dt>`--flatten` <em>(optional)</em></dt>
     <dd>
-        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables.
+        Flatten nested maps and arrays into flat key/value pairs using underscore as separator. Useful for exporting nested terraform outputs as individual environment variables. Applies only when all outputs are exported; a single named output is not flattened. With `--format=hcl`, every flattened name with a non-null value must be a valid HCL identifier; otherwise the command fails instead of writing an invalid file.
 
         ```shell
         # Flatten nested maps
@@ -267,6 +290,13 @@ Scalar-only formats (`env`, `dotenv`, `bash`, `csv`, `tsv`) will return an error
 
         # Output: CONFIG_HOST=localhost, CONFIG_PORT=3000
         ```
+
+        A flattened name can match another output: `db = { host = "a" }` and an output named `db_host` both become
+        `db_host`, and `hosts = ["a"]` and `hosts_0` both become `hosts_0`. Instead of keeping one of the values, the
+        command fails with an error that names both outputs (for example `"db.host" and "db_host" both become
+        "db_host"`) and writes nothing, so a partial `--output-file` or `$GITHUB_OUTPUT` is never produced. The same
+        applies when `--uppercase` makes two flattened names equal. Rename one of the outputs, or run without
+        `--flatten`.
 
         Environment variable: `ATMOS_TERRAFORM_OUTPUT_FLATTEN`
     </dd>
