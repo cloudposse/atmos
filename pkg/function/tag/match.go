@@ -44,7 +44,7 @@ var stringFormTags = []string{
 	Exec, Secret, Store, StoreGet, Template, TerraformOutput, TerraformState, Env, Random, Cwd,
 	RepoRoot, GitRoot, GitSha, GitBranch, GitRef, GitRepository, GitOwner, GitName, GitHost, GitURL,
 	Unset, AwsAccountID, AwsCallerIdentityArn, AwsCallerIdentityUserID, AwsRegion, AwsOrganizationID,
-	AwsCloudFormationOutput, CILabels, Emulator, Version, Tags, Labels, LabelsKeys, LabelsValues,
+	AwsCloudFormationOutput, CILabels, Emulator, Version, Tags, Labels, LabelsKeys, LabelsValues, Output,
 }
 
 // StringFormYAML returns the YAML tags (with the "!" prefix) that legacy editions resolve when

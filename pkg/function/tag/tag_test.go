@@ -21,6 +21,7 @@ func TestCatalog(t *testing.T) {
 		Template,
 		TerraformOutput,
 		TerraformState,
+		Output,
 		Env,
 		CEL,
 		Include,

@@ -1,9 +1,12 @@
 package exec
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -200,6 +203,12 @@ func isolateTerraformTestBinary(t *testing.T, source string) {
 	info, err := os.Stat(source)
 	if err != nil {
 		t.Fatalf("stat Terraform-compatible executable %q: %v", source, err)
+	}
+
+	// A script shim (such as tofuenv's) finds its helpers relative to its own path, so a copy of it
+	// in another directory breaks. Write a wrapper that runs the original in place instead.
+	if bytes.HasPrefix(contents, []byte("#!")) && runtime.GOOS != "windows" {
+		contents = []byte("#!/bin/sh\nexec " + strconv.Quote(source) + " \"$@\"\n")
 	}
 
 	dir := t.TempDir()

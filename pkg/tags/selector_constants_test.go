@@ -23,6 +23,7 @@ func TestForbiddenSelectorFunctionsMatchConstants(t *testing.T) {
 		u.AtmosYamlFuncStoreGet,
 		u.AtmosYamlFuncTerraformOutput,
 		u.AtmosYamlFuncTerraformState,
+		u.AtmosYamlFuncOutput,
 		u.AtmosYamlFuncAwsAccountID,
 		u.AtmosYamlFuncAwsCallerIdentityArn,
 		u.AtmosYamlFuncAwsCallerIdentityUserID,

@@ -1,0 +1,146 @@
+---
+title: "!stack.output"
+sidebar_position: 3
+sidebar_label: "!stack.output"
+sidebar_class_name: command
+description: Read a published output of any component, whatever its type, for example a container image digest
+---
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+The `!stack.output` YAML function reads one output of another component, whatever the type of that component.
+Use it to pass a container image reference and digest to a Terraform component, an AMI ID from a Packer
+build to a Terraform component, or a Helm release name to a later step. It is the same function for all
+seven component types.
+</Intro>
+
+## Usage
+
+```yaml
+  # Get the `key` output of the `component` in the current stack
+  !stack.output <component> <key>
+
+  # Get the `key` output of the `component` in the provided `stack`
+  !stack.output <component> <stack> <key>
+```
+
+## Arguments
+
+<dl>
+  <dt>`component`</dt>
+  <dd>Atmos component name. A component name is unique across all component types in a stack, so the name is enough to find the source.</dd>
+
+  <dt>`stack`</dt>
+  <dd>(Optional) Atmos stack name. Defaults to the current stack.</dd>
+
+  <dt>`key`</dt>
+  <dd>The output to read. The keys that each type publishes are listed below.</dd>
+</dl>
+
+## Example
+
+A `container` component builds an image. A `terraform` component receives the image reference and digest:
+
+```yaml
+components:
+  container:
+    app-image:
+      vars:
+        image: registry.example.com/app
+
+  terraform:
+    app:
+      vars:
+        image: !stack.output app-image image
+        image_digest: !stack.output app-image digest
+```
+
+## Keys
+
+<dl>
+  <dt>`terraform`</dt>
+  <dd>Every Terraform output. A sensitive output stays sensitive.</dd>
+
+  <dt>`container`</dt>
+  <dd>`image`, `digest`, `built_at`, `commit` and `tags`. Atmos reads them from the registry or the image.</dd>
+
+  <dt>`helm`</dt>
+  <dd>`release`, `namespace` and `revision`. Atmos reads them from the deployed release.</dd>
+
+  <dt>`helmfile`</dt>
+  <dd>`release` and `namespace`. The release comes from `output.release`, and the namespace from `output.namespace`, then `vars.namespace`, then `default`.</dd>
+
+  <dt>`kubernetes`</dt>
+  <dd>`namespace` and `resources`. Atmos reads them from the cluster.</dd>
+
+  <dt>`packer`</dt>
+  <dd>`artifact_id`, `built_at`, `commit` and `tags`. The manifest of the last build names the artifact, and Atmos then checks in the cloud that the artifact still exists. AWS builders (`amazon-*`) are checked in EC2. To check HCP Packer instead, declare `output.hcp_packer`. A builder with no lookup fails and names the builder.</dd>
+
+  <dt>`ansible`</dt>
+  <dd>Atmos declares no keys. Declare `output.command` on the component. The command prints one JSON object, and each top-level key is an output.</dd>
+</dl>
+
+```yaml
+components:
+  ansible:
+    configure:
+      output:
+        command: ansible-inventory --list
+```
+
+```yaml
+components:
+  packer:
+    app-ami:
+      output:
+        hcp_packer:
+          bucket: web
+          channel: production
+      auth:
+        identities:
+          hcp-reader:
+            kind: hcp/service-principal
+            default: true
+            spec:
+              client_id_env: HCP_CLIENT_ID
+              client_secret_env: HCP_CLIENT_SECRET
+              organization_id: 11eb0000-0000-0000-0000-000000000000
+              project_id: 11eb0000-0000-0000-0000-000000000001
+```
+
+See the [`hcp/service-principal` identity](/cli/configuration/auth/identities#hcp-service-principal).
+
+## How a read works
+
+- Atmos reads the real system on each read. It keeps no copy of the output.
+- A read has a fixed limit of 30 seconds. There is no retry, and Atmos never returns an old value.
+- One command makes one lookup per source. A failed lookup is remembered for the rest of the command.
+- Atmos uses the identity of the source component, not the identity of the component that reads. This holds for every type that Atmos can authenticate: container, Packer, Helm, Helmfile and Kubernetes. The Ansible command runs with the environment variables of that identity, and Atmos masks the secret ones.
+- A read does not create a dependency. To run the source first, declare it under `dependencies.components`:
+
+```yaml
+components:
+  terraform:
+    app:
+      dependencies:
+        components:
+          - component: app-image
+            kind: container
+```
+
+- `atmos describe affected` marks a reader as affected only through its declared dependencies.
+
+## Controlling the function
+
+`!stack.output` follows the same controls as every other YAML function. `atmos describe` reads it live. To leave the call text in place and make no read, pass `--skip=stack.output` or `--process-functions=false`.
+
+## Errors
+
+- A component that no type defines, or a stack that does not exist, is an error.
+- An empty identifying key (`image`, `digest`, `artifact_id`, `release`) is an error. An empty metadata key (`built_at`, `commit`, `tags`) is an error only when you read it by name.
+- A name that two component types share in one stack is an error. Rename one of the components.
+- A `dependencies.components` entry with a `kind` that is not a component type is an error when the stack loads.
+
+## Relation to other functions
+
+`!terraform.output`, `!terraform.state`, `!store` and `!exec` work as before. `!stack.output` does not replace them.

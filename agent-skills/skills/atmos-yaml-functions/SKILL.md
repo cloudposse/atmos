@@ -1,6 +1,6 @@
 ---
 name: atmos-yaml-functions
-description: "YAML functions: !terraform.state, !terraform.output, !store, !store.get, !secret, !emulator, !env, !exec, !include, !template, !append, !unset, !literal, !starlark, !random, !aws.*, !git.*, !cwd, !repo-root"
+description: "YAML functions: !terraform.state, !terraform.output, !stack.output, !store, !store.get, !secret, !emulator, !env, !exec, !include, !template, !append, !unset, !literal, !starlark, !random, !aws.*, !git.*, !cwd, !repo-root"
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -28,6 +28,7 @@ to diagnose misplaced functions without executing them.
 |----------|---------|
 | `!terraform.state` | Read Terraform outputs directly from state backend (fastest, recommended) |
 | `!terraform.output` | Read Terraform outputs via `terraform output` (requires init, slower) |
+| `!stack.output` | Read the output of any component type (container, Terraform, Helm, Helmfile, Kubernetes, Packer, Ansible) from the real system: `!stack.output <component> [<stack>] <key>` |
 | `!store` | Read values from stores using component/stack/key pattern |
 | `!store.get` | Read arbitrary keys from stores (no naming convention required) |
 | `!secret` | Resolve declared secrets from configured secret backends |

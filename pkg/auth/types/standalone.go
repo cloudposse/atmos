@@ -14,6 +14,9 @@ const (
 	IdentityKindAmbient    = "ambient"
 	IdentityKindOCIUser    = "oci/user"
 
+	// IdentityKindHCPServicePrincipal is a HashiCorp Cloud Platform service principal (client credentials).
+	IdentityKindHCPServicePrincipal = "hcp/service-principal"
+
 	// ProviderNameAWSUser is the synthetic provider name an aws/user identity reports.
 	// Such identities own their credential files directly rather than through a
 	// configured provider, so the chain root maps to this name instead of the identity's.
@@ -34,7 +37,7 @@ const (
 // counterpart is the StandaloneIdentity interface below.
 func IsStandaloneIdentityKind(kind string) bool {
 	switch kind {
-	case IdentityKindAWSUser, IdentityKindAWSAmbient, IdentityKindAWSCredentialProcess, IdentityKindAmbient, IdentityKindOCIUser:
+	case IdentityKindAWSUser, IdentityKindAWSAmbient, IdentityKindAWSCredentialProcess, IdentityKindAmbient, IdentityKindOCIUser, IdentityKindHCPServicePrincipal:
 		return true
 	default:
 		return IsEmulatorIdentityKind(kind)

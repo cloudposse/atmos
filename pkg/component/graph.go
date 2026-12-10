@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/mitchellh/mapstructure"
 
@@ -504,6 +506,31 @@ func dependenciesFromSection(componentSection map[string]any, componentType, sta
 		return nil, true, fmt.Errorf("%w: parse dependencies: %w", errUtils.ErrDependencyResolution, err)
 	}
 	return deps, true, nil
+}
+
+// ValidateDependencyKinds checks that every component dependency names a registered component type as
+// its `kind`. All registered types are valid targets, including container (FR-009). A dependency on
+// another type is an error that lists the supported types. Stack processing runs it (FR-009a).
+func ValidateDependencyKinds(deps []schema.ComponentDependency) error {
+	defer perf.Track(nil, "component.ValidateDependencyKinds")()
+
+	return ValidateDependencyKindsAmong(deps, ListTypes())
+}
+
+// ValidateDependencyKindsAmong is ValidateDependencyKinds against a given list of supported kinds. A
+// caller that knows more types than the registry, such as the types a stack defines itself, passes them.
+func ValidateDependencyKindsAmong(deps []schema.ComponentDependency, supported []string) error {
+	defer perf.Track(nil, "component.ValidateDependencyKindsAmong")()
+
+	for i := range deps {
+		dep := &deps[i]
+		if !dep.IsComponentDependency() || dep.Kind == "" || slices.Contains(supported, dep.Kind) {
+			continue
+		}
+		return fmt.Errorf("%w: dependency on %q has unsupported kind %q; supported kinds are %s",
+			errUtils.ErrDependencyResolution, dep.Component, dep.Kind, strings.Join(supported, ", "))
+	}
+	return nil
 }
 
 // legacyDependenciesFromSettings extracts dependencies from the deprecated 'settings.depends_on' section.

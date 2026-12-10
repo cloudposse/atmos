@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/output"
 	git "github.com/cloudposse/atmos/pkg/git"
 	io "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -80,7 +81,7 @@ func buildRecord(in *ExecRecordInput, gitRepo git.GitRepoInterface) (*dtos.ExecU
 	maskedArgs := maskArgs(in.Args)
 	maskedFlags := maskArgs(in.Flags)
 
-	dataRaw, err := maskedDataJSON(in.Data)
+	dataRaw, err := maskedDataJSON(withOutputs(in.Data, output.Reads()))
 	if err != nil {
 		return nil, errUtils.Build(errUtils.ErrFailedToUploadExecMetadata).WithCause(err).Err()
 	}

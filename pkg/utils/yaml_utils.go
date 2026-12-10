@@ -33,6 +33,7 @@ const (
 	AtmosYamlFuncTemplate                = "!template"
 	AtmosYamlFuncTerraformOutput         = "!terraform.output"
 	AtmosYamlFuncTerraformState          = "!terraform.state"
+	AtmosYamlFuncOutput                  = "!stack.output"
 	AtmosYamlFuncEnv                     = "!env"
 	AtmosYamlFuncCEL                     = "!cel"
 	AtmosYamlFuncInclude                 = "!include"
@@ -81,6 +82,7 @@ var (
 		AtmosYamlFuncTemplate,
 		AtmosYamlFuncTerraformOutput,
 		AtmosYamlFuncTerraformState,
+		AtmosYamlFuncOutput,
 		AtmosYamlFuncEnv,
 		AtmosYamlFuncCEL,
 		AtmosYamlFuncGitRoot,
@@ -125,6 +127,7 @@ var (
 		AtmosYamlFuncTemplate:                true,
 		AtmosYamlFuncTerraformOutput:         true,
 		AtmosYamlFuncTerraformState:          true,
+		AtmosYamlFuncOutput:                  true,
 		AtmosYamlFuncEnv:                     true,
 		AtmosYamlFuncCEL:                     true,
 		AtmosYamlFuncGitRoot:                 true,

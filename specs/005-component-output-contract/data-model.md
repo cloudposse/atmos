@@ -49,3 +49,19 @@ Transitions: `loading` to `done` when the lookup returns. `done` to `invalidated
 | component, stack | string | |
 | values | map | Masked before upload. |
 | error | string | Set instead of `values` when the read failed (FR-010). |
+
+## PackerArtifact (Packer reader, memory only)
+| Field | Type | Rule |
+|-------|------|------|
+| artifact_id | string | From the build manifest of the last run. Required (FR-007e). |
+| builder | string | From the manifest. Selects the verifier. An unknown builder fails the read. |
+| verified | bool | True after the verifier confirmed the artifact in AWS or HCP Packer. A read never returns an unverified artifact. |
+
+## HCPServicePrincipal (identity kind, `pkg/auth`)
+| Field | Type | Rule |
+|-------|------|------|
+| client_id | string | From a secret source, never inline. |
+| client_secret | string | Masked like every secret. |
+
+The kind name is chosen in T065 (research R15).
+

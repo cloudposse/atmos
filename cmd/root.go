@@ -87,8 +87,10 @@ import (
 	_ "github.com/cloudposse/atmos/pkg/component/container"
 	_ "github.com/cloudposse/atmos/pkg/component/emulator"
 	_ "github.com/cloudposse/atmos/pkg/component/helm"
+	_ "github.com/cloudposse/atmos/pkg/component/helmfile"
 	_ "github.com/cloudposse/atmos/pkg/component/kubernetes"
 	_ "github.com/cloudposse/atmos/pkg/component/mock"
+	_ "github.com/cloudposse/atmos/pkg/component/packer"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	// Import adapters to register them with the config package.
 	_ "github.com/cloudposse/atmos/pkg/config/adapters"

@@ -1905,6 +1905,32 @@
             },
             "retry": {
               "$ref": "#/definitions/retry"
+            },
+            "output": {
+              "type": "object",
+              "description": "Declares how Atmos confirms the artifact for `!stack.output`. Without it, Atmos checks the artifact in the cloud of the builder (AWS `amazon-*` builders).",
+              "additionalProperties": false,
+              "properties": {
+                "hcp_packer": {
+                  "type": "object",
+                  "description": "Check the artifact in HCP Packer. Needs an `hcp/service-principal` identity in the component `auth` section.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "bucket": {
+                      "type": "string",
+                      "description": "HCP Packer bucket name."
+                    },
+                    "channel": {
+                      "type": "string",
+                      "description": "HCP Packer channel that publishes the artifact."
+                    }
+                  },
+                  "required": [
+                    "bucket",
+                    "channel"
+                  ]
+                }
+              }
             }
           },
           "required": []
@@ -1997,6 +2023,17 @@
             },
             "command": {
               "$ref": "#/definitions/command"
+            },
+            "output": {
+              "type": "object",
+              "description": "Declares how Atmos reads the outputs of this component. Other components read them with `!stack.output`.",
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "description": "Command that prints one JSON object to standard output. Each top-level key of the object is an output. Atmos runs it in the component directory with the environment of the component `auth` identity, the component `env` section and a 30-second limit."
+                }
+              }
             },
             "auth": {
               "$ref": "#/definitions/component_auth"
@@ -2694,7 +2731,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Dependency type. Use `terraform`, `helmfile`, `packer`, or another registered component type for component dependencies (defaults to the declaring component's type). The legacy values `file` and `folder` (with `path:`) still parse but are discouraged \u2014 use `dependencies.files` / `dependencies.folders` instead."
+          "description": "Dependency type. Use `terraform`, `helmfile`, `packer`, `container`, or another registered component type for component dependencies (defaults to the declaring component's type). The legacy values `file` and `folder` (with `path:`) still parse but are discouraged \u2014 use `dependencies.files` / `dependencies.folders` instead."
         },
         "path": {
           "type": "string",

@@ -1,0 +1,11 @@
+vars:
+  stage: prod
+components:
+  container:
+    app-image:
+      image: registry.example.com/app:1.2
+  terraform:
+    app:
+      vars:
+        image: !stack.output app-image image
+        image_digest: !stack.output app-image digest

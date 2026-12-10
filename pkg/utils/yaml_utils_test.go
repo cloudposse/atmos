@@ -878,6 +878,7 @@ func TestAtmosYamlTagsMap_ContainsAllTags(t *testing.T) {
 		AtmosYamlFuncTemplate,
 		AtmosYamlFuncTerraformOutput,
 		AtmosYamlFuncTerraformState,
+		AtmosYamlFuncOutput,
 		AtmosYamlFuncEnv,
 		AtmosYamlFuncCEL,
 		AtmosYamlFuncGitRoot,

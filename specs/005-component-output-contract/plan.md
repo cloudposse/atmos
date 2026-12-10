@@ -1,18 +1,18 @@
 # Implementation Plan: Component Output Contract
 
-**Branch**: `goruha/005-component-output-contract` | **Date**: 2026-12-09 | **Spec**: [spec.md](spec.md)
+**Branch**: `goruha/005-component-output-contract` | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/005-component-output-contract/spec.md`
 
 ## Summary
 
-Add one generic YAML function (working name `!output`) that reads a named output of any component type. A component type publishes its outputs through a new `OutputReader` interface. Each of the seven types registers a reader in a registry, in the same way as the component registry and the store registry. A reader asks the real system on each read: Terraform reads its state, Container reads the registry, Packer reads the cloud or HCP Packer, Helm, Helmfile and Kubernetes read the cluster, and Ansible runs the command that the user declares. A per-command cache gives one lookup for each source. Describe-style commands show a placeholder unless a flag is set. A global rule makes component names unique across types. Atmos Pro receives the outputs as a separate versioned part of the execution record.
+Add one generic YAML function (working name `!stack.output`) that reads a named output of any component type. A component type publishes its outputs through a new `OutputReader` interface. Each of the seven types registers a reader in a registry, in the same way as the component registry and the store registry. A reader asks the real system on each read: Terraform reads its state, Container reads the registry, Packer confirms the artifact in AWS or HCP Packer, Helm, Helmfile and Kubernetes read the cluster, and Ansible runs the command that the user declares. A per-command cache gives one lookup for each source. The function follows `--process-functions` and `--skip` like every other function. Two global stack checks are breaking changes in the one `major` PR: component names are unique across types (FR-016), and a dependency `kind` must be a registered type (FR-009a). Every read uses the identity of the source component, including a new identity kind for HCP service principals. Atmos Pro receives the outputs as a separate versioned part of the execution record.
 
 ## Technical Context
 
 **Language/Version**: Go 1.26 (`go.mod`).
 
-**Primary Dependencies**: existing packages only. `pkg/component` (provider registry), `internal/exec` (YAML function dispatch, `yaml_func_utils.go`), `pkg/utils/yaml_utils.go` (tag names), `pkg/schema` (`ComponentDependency`, `Kind`), `pkg/proexec` and `pkg/pro/dtos` (record), `pkg/auth` (identity), existing masking in `pkg/io`. Registry and cloud lookups reuse the clients that spec 004 adds for emulated plan (Packer, Container).
+**Primary Dependencies**: existing packages only. `pkg/component` (provider registry), `internal/exec` (YAML function dispatch, `yaml_func_utils.go`), `pkg/utils/yaml_utils.go` (tag names), `pkg/schema` (`ComponentDependency`, `Kind`), `pkg/proexec` and `pkg/pro/dtos` (record), `pkg/auth` (identity), existing masking in `pkg/io`. The container registry lookup reuses the client that spec 004 adds for emulated plan. The Packer AWS lookup uses `aws-sdk-go-v2/service/ec2`, moved from indirect to direct in `go.mod`. The HCP Packer lookup is a small HTTP client with no HCP SDK. No Azure or GCP module is added.
 
 **Storage**: None. Atmos keeps no output record (FR-007). The cache lives in memory for one command.
 
@@ -37,11 +37,11 @@ Add one generic YAML function (working name `!output`) that reads a named output
 | I. Registry-Driven Extensibility | Pass | `OutputReader` implementations register in `pkg/component/output` through a registry, as the store registry does. No `switch` on type in the function. |
 | II. Interface and DI | Pass | `OutputReader`, `Lookup` clients and the cache are interfaces, injected. Mocks come from `mockgen`. |
 | III. Test-First, 80% | Pass | Each task starts with a failing test. Each reader has a mock-based unit test. |
-| IV. Separated I/O and UI | Pass | The placeholder and errors go through `ui.*`. Data goes through `data.*`. |
+| IV. Separated I/O and UI | Pass | Errors go through `ui.*`. Data goes through `data.*`. |
 | V. Simplicity | Pass with note | One interface, one registry, one cache. No per-type function. Complexity is limited to the live lookups themselves. |
 | Errors | Pass | New static sentinels in `errors/errors.go`. The error builder adds hints. |
-| Flags | Pass | The describe flag uses `flags.NewStandardParser()`. No direct Viper binding. |
-| Editions | Review needed | FR-016 is a breaking default. The `editions` skill decides the journal entry (see research R9). |
+| Flags | Pass | No new flag. The function follows `--process-functions` and `--skip`. |
+| Editions | Pass | FR-016 and FR-009a are strict breaks for every project. There is no journal entry and no gate. The `major` label and one migration note carry them (research R9). |
 
 No unjustified violation. Complexity Tracking is empty.
 
@@ -76,13 +76,15 @@ pkg/component/{terraform,container,packer,helm,helmfile,kubernetes,ansible}/
 └── output.go                    # one reader per type, registered in init()
 
 internal/exec/
-├── yaml_func_output.go          # the generic function, placeholder logic
+├── yaml_func_output.go          # the generic function
 └── yaml_func_utils.go           # dispatch entry for the new tag
 
 pkg/utils/yaml_utils.go          # tag name constant (no new functions)
-pkg/stack/                       # FR-016 unique-name check (own PR)
-pkg/proexec/ , pkg/pro/dtos/     # outputs part of the record (own PR)
-pkg/datafetcher/schema/          # schema for the Ansible output command and the flag
+internal/exec/stack_unique_names.go   # FR-016 unique-name check, in stack processing
+pkg/proexec/ , pkg/pro/dtos/     # outputs part of the record
+pkg/component/packer/            # ArtifactVerifier: AWS (ec2) and HCP Packer lookups
+pkg/auth/                        # new identity kind for HCP service principals
+pkg/datafetcher/schema/          # schema for the Ansible output command and the HCP identity
 tests/fixtures/scenarios/describe-affected-mixed-types/
 website/docs/                    # function, flag, per-type keys, migration note
 ```
@@ -91,17 +93,19 @@ website/docs/                    # function, flag, per-type keys, migration note
 
 ## Design Decisions
 
-1. **Type discovery.** The reader gets `component` and `stack`. `resolve.go` finds the single type that defines that name in that stack. FR-016 makes the name unique, so there is no ambiguity. Until FR-016 ships, two matches fail with an error that names both types.
+1. **Type discovery.** The reader gets `component` and `stack`. `resolve.go` finds the single type that defines that name in that stack. FR-016 makes the name unique, so there is no ambiguity. 
 2. **Cache.** The cache key is `(stack, component)`. It uses single-flight, so parallel readers share one lookup. It stores failures. A component run that finishes in the same command calls `Invalidate(stack, component)`. The cache object is created for one command and not stored globally.
-3. **Placeholder.** Describe-style commands already carry a skip mode for YAML functions. The new function respects the same skip mode and returns the placeholder `<output:component/stack/key>` unless the flag turns the live read on. The flag name is `--resolve-outputs` (to be confirmed in research R4).
-4. **Identity.** The reader uses the source component's `auth` section, built the same way as `processTagTerraformState` does.
+3. **Skip.** The function follows `--process-functions` and `--skip` like every other function. It has no flag of its own (FR-008a). When skipped, the call text stays in place.
+4. **Identity.** Every reader uses the source component's `auth` identity, built the way `processTagTerraformState` does. Container, Packer, Helm, Helmfile and Kubernetes authenticate with it. The declared Ansible command runs with the environment variables of that identity (FR-007d).
 5. **Metadata keys.** Identifying keys fail the read when missing. Metadata keys come back empty (FR-002b). The reader returns a flag for each key. The function fails when a named metadata key is empty.
 6. **Record part.** The outputs go into a separate versioned `data` extension key, `outputs`, version 1. The masking pass runs before the upload.
-7. **Dependencies.** `kind: container` and the other types must be accepted by `schema.ComponentDependency` and by the graph. Research R5 confirms the current state and the gap.
+7. **Dependencies.** `ValidateDependencyKinds` runs in stack processing next to the unique-name check, so an unknown `kind` fails when the stack loads (FR-009a). `kind: container` and the other registered types are accepted. Research R5 and R14.
+8. **Packer.** The reader finds the artifact ID and the builder in the build manifest, then confirms the artifact through an `ArtifactVerifier` registered by builder type: AWS for `amazon-*` builders and HCP Packer. Any other builder fails with an error that names it (FR-007e, research R13).
+9. **HCP identity.** A new identity kind for HCP service principals holds the client ID and secret. The HCP lookup authenticates with it and never reads the process environment (research R15).
 
 ## Delivery Slicing
 
-Matches the spec. PR 1 is the `describe affected` fixture and test. PR 2 is the contract package, the generic function, the cache and the Container reader. PR 3 to 5 add the other readers. PR 6 adds record delivery. PR 7 is the unique-name rule (breaking, own label). PR 8 is docs and schemas. Each PR stays under 150 files. Labels: PRs 1 to 6 `no-release` or `minor` for the PR that makes the function usable, PR 7 `major`.
+One PR with the `major` label (spec clarification, 2026-12-10). It carries the function, the readers, the cache, the Atmos Pro extension and both breaking checks, with one migration note, one blog post and one roadmap entry. The 150-file limit applies: the branch is at about 98 files before T035 and T061 to T065. If the count passes 149, the HCP identity kind (T065) is the first piece to move into its own PR.
 
 ## Complexity Tracking
 

@@ -36,6 +36,7 @@ func isAtmosYAMLFunction(s string) bool {
 		u.AtmosYamlFuncTemplate,
 		u.AtmosYamlFuncTerraformOutput,
 		u.AtmosYamlFuncTerraformState,
+		u.AtmosYamlFuncOutput,
 		u.AtmosYamlFuncStoreGet,
 		u.AtmosYamlFuncStore,
 		u.AtmosYamlFuncExec,

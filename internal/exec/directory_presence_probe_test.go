@@ -17,13 +17,15 @@ func TestDirectoryPresenceProbe(t *testing.T) {
 	tests := []struct {
 		name      string
 		terraform string
+		// helmfile adds a helmfile component named app. A shared name is a stack error (FR-016).
+		helmfile  bool
 		wantError error
 	}{
 		{name: "invalid flags", terraform: "    app:\n      flags: {lock: not-a-bool}\n", wantError: schema.ErrInvalidTerraformFlagsConfig},
 		{name: "invalid retry", terraform: "    app:\n      retry: {initial_delay: not-a-duration}\n", wantError: schema.ErrInvalidRetryConfig},
-		{name: "duplicate definition", terraform: "    app:\n      vars: {}\n", wantError: errUtils.ErrDuplicateComponentConfig},
-		{name: "missing component", terraform: "    other:\n      vars: {}\n"},
-		{name: "missing type"},
+		{name: "duplicate definition", terraform: "    app:\n      vars: {}\n", helmfile: true, wantError: errUtils.ErrDuplicateComponentName},
+		{name: "missing component", terraform: "    other:\n      vars: {}\n", helmfile: true},
+		{name: "missing type", helmfile: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -40,7 +42,10 @@ components:
   helmfile:
     base_path: components/helmfile
 `), 0o644))
-			manifest := "components:\n  helmfile:\n    app:\n      vars: {}\n"
+			manifest := "components:\n"
+			if tt.helmfile {
+				manifest += "  helmfile:\n    app:\n      vars: {}\n"
+			}
 			if tt.terraform != "" {
 				manifest += "  terraform:\n" + tt.terraform
 			}

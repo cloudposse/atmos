@@ -109,8 +109,12 @@ func invalidateComponentFuncCache(info *schema.ConfigAndStacksInfo) {
 		return
 	}
 	refcache.DeleteTarget(&componentFuncSyncMap, info.Stack, info.ComponentFromArg)
+	// A `!stack.output` lookup of this component is stale too, so a later reader in the same command
+	// sees the new value (FR-008b).
+	InvalidateComponentOutput(info.ComponentFromArg, info.Stack)
 	if info.StackFromArg != "" && info.StackFromArg != info.Stack {
 		refcache.DeleteTarget(&componentFuncSyncMap, info.StackFromArg, info.ComponentFromArg)
+		InvalidateComponentOutput(info.ComponentFromArg, info.StackFromArg)
 	}
 }
 

@@ -1291,10 +1291,10 @@ components:
         tenant: dev
       dependencies:
         components:
-          - component: image
+          - component: image-build
             kind: packer
   packer:
-    image:
+    image-build:
       metadata:
         enabled: false
       vars:
