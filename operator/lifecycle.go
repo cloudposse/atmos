@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cluster "github.com/cloudposse/atmos/pkg/component/kubernetes"
+	cluster "github.com/cloudposse/atmos/pkg/kube/manifest"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 

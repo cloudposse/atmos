@@ -17,15 +17,16 @@ To reproduce the recording on your laptop with disposable K3s, Gitea, and S3 emu
 
 ## Prepare the source and cluster
 
-Use a disposable Kubernetes cluster, an Atmos CLI and runner image from the same operator release, and an existing S3 planfile bucket. Use a dedicated `operator-demo` namespace for this example. The included role grants the demo runner access to Terraform state and locking in that namespace.
+Use a disposable Kubernetes cluster, the Atmos CLI, and an existing S3 planfile bucket. Use a dedicated `operator-demo` namespace for this example. The included role grants the demo runner access to Terraform state and locking in that namespace.
 
 1. Copy this example to the **root** of a Git repository with a `main` branch. Use a repository the cluster can clone. The example assumes anonymous read access. For a private HTTPS repository, set `AtmosRepository.spec.secretRef.name` to a `kubernetes.io/basic-auth` Secret in the same namespace. Give each runner service account permission to get that Secret. The controller also needs that permission when polling a branch.
 2. Set `spec.url` in `components/kubernetes/source/repository.yaml` to your repository's clone URL. Set the S3 bucket and region under `components.terraform.planfiles.stores.reviews` in `atmos.yaml`. Commit these files to `main`.
-3. From the repository root, run the following with your kubeconfig pointing at the disposable cluster. Set `ATMOS_IMAGE` to the operator image available to your cluster.
+3. From the repository root, run the following with your kubeconfig pointing at the disposable cluster. The plugin selects its matching controller and runner image.
 
 ```shell
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
 atmos kubernetes apply namespace -s demo
-atmos operator install -n operator-demo --image "$ATMOS_IMAGE"
+atmos operator install -n operator-demo
 atmos kubernetes apply access -s demo
 atmos kubernetes apply source -s demo
 ```

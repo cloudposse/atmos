@@ -277,9 +277,17 @@ jobs:
           path: |
             ./build/
 
+  operator-image:
+    name: Kubernetes operator
+    needs: [build]
+    uses: ./.github/workflows/operator.yaml
+    permissions:
+      contents: read
+      packages: write
+
   plugin-packages:
     name: Official plugin packages
-    needs: [build]
+    needs: [build, operator-image]
     # Packages cross-build on Linux; publication is guarded inside the callee.
     uses: ./.github/workflows/plugin-packages.yaml
     permissions:

@@ -35,7 +35,7 @@ kind: Deployment
 metadata:
   name: atmos-operator
   labels:
-    app.kubernetes.io/version: "development"
+    app.kubernetes.io/version: "0.1.0"
 spec:
   replicas: 1
   strategy:
@@ -52,11 +52,11 @@ spec:
       serviceAccountName: atmos-operator
       containers:
         - name: controller
-          image: ghcr.io/cloudposse/atmos:operator-dev
-          command: [atmos, operator, serve]
+          image: ghcr.io/cloudposse/atmos-operator:0.1.0
+          command: [atmos-operator, serve]
           env:
             - name: ATMOS_OPERATOR_IMAGE
-              value: ghcr.io/cloudposse/atmos:operator-dev
+              value: ghcr.io/cloudposse/atmos-operator:0.1.0
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:

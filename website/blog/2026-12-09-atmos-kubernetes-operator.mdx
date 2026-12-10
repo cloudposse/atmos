@@ -50,6 +50,7 @@ Configure periodic Terraform plans to detect drift after deployment. For reviewe
 Start with one recurring request your platform team handles today and one existing cluster that can reach the target. Keep using your current CLI or CI workflow to bootstrap the network and the cluster itself. Preview the operator installation in an existing namespace, then install it. The diff command exits with code `1` when it finds changes.
 
 ```shell
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
 atmos operator install --namespace platform --diff
 atmos operator install --namespace platform
 ```

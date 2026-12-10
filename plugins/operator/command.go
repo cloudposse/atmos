@@ -1,21 +1,15 @@
-package cmd
+package main
 
 import (
-	"os"
-	"os/signal"
-	"strings"
-	"syscall"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/operator"
-	"github.com/cloudposse/atmos/pkg/version"
 )
 
 type (
@@ -23,21 +17,17 @@ type (
 	operatorCommandFactory func(string, string, cobra.PositionalArgs, operatorAction) *cobra.Command
 )
 
-func init() {
+func operatorCommand(directory string) *cobra.Command {
 	var namespace, kubeconfig, kubeContext, image string
 	var previewOptions operator.PreviewOptions
 	var diff, upgrade bool
-	tag := strings.TrimPrefix(version.Version, "v")
-	if tag == "test" || tag == "" {
-		tag = "operator-dev"
-	}
 	group := &cobra.Command{Use: "operator", Short: "Manage Atmos components on Kubernetes"}
 	group.PersistentFlags().StringVarP(&namespace, "namespace", "n", "", "Kubernetes namespace")
 	group.PersistentFlags().StringVar(&kubeconfig, "kubeconfig", "", "Kubeconfig file")
 	group.PersistentFlags().StringVar(&kubeContext, "context", "", "Kubeconfig context")
 	add := func(use, short string, args cobra.PositionalArgs, run operatorAction) *cobra.Command {
 		cmd := &cobra.Command{Use: use, Short: short, Args: args, RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := operatorCluster(namespace, kubeconfig, kubeContext)
+			c, err := operatorCluster(namespace, callerPath(directory, kubeconfig), kubeContext)
 			if err != nil {
 				if cmd.Name() == "install" && diff {
 					return errUtils.WithExitCode(err, 2)
@@ -59,7 +49,7 @@ func init() {
 		}
 		return err
 	})
-	install.Flags().StringVar(&image, "image", "ghcr.io/cloudposse/atmos:"+tag, "Atmos image containing this operator release")
+	install.Flags().StringVar(&image, "image", operator.Image, "Atmos image containing this operator release")
 	install.Flags().BoolVar(&diff, "diff", false, "Preview manifest changes (exit 0 for a match, 1 for differences)")
 	install.Flags().BoolVar(&upgrade, "upgrade", false, "Upgrade an existing installation")
 	add("uninstall", "Remove the namespace controller and its installation resources", cobra.NoArgs, func(cmd *cobra.Command, _ []string, c operator.Cluster) error { return c.Uninstall(cmd.Context()) })
@@ -71,12 +61,13 @@ func init() {
 	})
 	addOperatorActions(add)
 	preview := add("branch-plan REPOSITORY REVISION STACK COMPONENT", "Plan a PR revision and store its review receipt", cobra.ExactArgs(4), func(cmd *cobra.Command, args []string, c operator.Cluster) error {
+		previewOptions.SummaryFile = callerPath(directory, previewOptions.SummaryFile)
 		return c.PreviewComponent(cmd.Context(), cmd.OutOrStdout(), args, previewOptions)
 	})
+	preview.Flags().StringVar(&previewOptions.SummaryFile, "summary-file", "", "Write the Markdown plan to this file (defaults to GITHUB_STEP_SUMMARY)")
 	preview.Flags().StringVar(&previewOptions.Kind, "kind", "terraform", "Atmos component kind to preview")
 	preview.Flags().StringVar(&previewOptions.ServiceAccount, "service-account", "atmos-planner", "Planner service account")
-	addOperatorRuntime(group)
-	RootCmd.AddCommand(group)
+	return group
 }
 
 func addOperatorActions(add operatorCommandFactory) {
@@ -110,34 +101,6 @@ func addOperatorActions(add operatorCommandFactory) {
 	}
 }
 
-func addOperatorRuntime(group *cobra.Command) {
-	group.AddCommand(&cobra.Command{Use: "serve", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		cfg, err := rest.InClusterConfig()
-		if err != nil {
-			return err
-		}
-		ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
-		defer cancel()
-		env := viper.New()
-		env.AutomaticEnv()
-		return operator.Serve(ctx, cfg, env.GetString("POD_NAMESPACE"), env.GetString("ATMOS_OPERATOR_IMAGE"))
-	}}, &cobra.Command{Use: "run", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		cfg, err := rest.InClusterConfig()
-		if err != nil {
-			return err
-		}
-		c, err := client.New(cfg, client.Options{})
-		if err != nil {
-			return err
-		}
-		ns, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-		if err != nil {
-			return err
-		}
-		return operator.Run(cmd.Context(), c, strings.TrimSpace(string(ns)))
-	}})
-}
-
 func operatorCluster(namespace, kubeconfig, kubeContext string) (operator.Cluster, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	rules.ExplicitPath = kubeconfig
@@ -154,4 +117,12 @@ func operatorCluster(namespace, kubeconfig, kubeContext string) (operator.Cluste
 	}
 	c, err := client.New(rc, client.Options{})
 	return operator.Cluster{Client: c, Config: rc, Namespace: namespace}, err
+}
+
+// callerPath resolves a user-supplied path relative to the invoking project.
+func callerPath(directory, path string) string {
+	if directory == "" || path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(directory, path)
 }

@@ -56,17 +56,50 @@ def _start_container(name, args):
 def _port(cluster, port):
     return run(["docker", "port", cluster, port]).stdout.strip()
 
+def _operator_package(root, work, directory, arch):
+    source = work + "/package"
+    consumer = work + "/operator-client"
+    fs.mkdir(source)
+    fs.mkdir(consumer)
+    defer(fs.remove, source, recursive=True)
+    defer(fs.remove, consumer, recursive=True)
+    for path in fs.glob(root + "/plugins/operator/*.go") + [root + "/plugins/operator/go.mod", root + "/plugins/operator/go.sum"]:
+        run(["cp", path, source])
+    run(["go", "mod", "edit", "-replace", "github.com/cloudposse/atmos=" + root,
+         "-replace", "github.com/cloudposse/atmos/sdk=" + root + "/sdk"], working_directory=source)
+    host = "/".join(run(["go", "env", "GOOS", "GOARCH"]).stdout.split())
+    manifest = yaml.decode(fs.read_file(root + "/plugins/operator/plugin.yaml"))
+    targets = manifest["spec"]["platforms"]
+    manifest["spec"]["platforms"] = {platform: targets[platform] for platform in [host, "linux/" + arch]}
+    fs.write_file(source + "/plugin.yaml", json.encode(manifest))
+    layout = directory + "/operator-layout"
+    atmos.run(["plugin", "build", source, "--all-platforms"], output="capture")
+    atmos.run(["plugin", "pack", source, "--output", layout], output="capture")
+    # A disposable offline source exercises OCI installation without claiming an official publisher signature.
+    configuration = {"base_path": ".", "plugins": {"cache_dir": consumer + "/cache", "packages": {},
+                     "policy": {"offline": True}, "discovery": {"default_registry": False}}}
+    fs.write_file(consumer + "/atmos.yaml", json.encode(configuration))
+    atmos.run(["plugin", "install", "oci://registry.example.invalid/atmos/operator", "--as", "operator",
+               "--version", manifest["metadata"]["version"], "--from-layout", layout], working_directory=consumer, output="capture")
+    atmos.run(["plugin", "install", "--frozen"], working_directory=consumer, output="capture")
+    os.setenv("ATMOS_OPERATOR_TEST_PROJECT", consumer)
+
 def _runner_image(root, work, cluster, image, ip):
     directory = work + "/image"
     fs.mkdir(directory)
     defer(fs.remove, directory, recursive=True)
     arch = run(["docker", "version", "--format", "{{.Server.Arch}}"]).stdout.strip()
-    run(["go", "build", "-o", directory + "/atmos", "."], working_directory=root,
-        env={"GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
-    fs.write_file(directory + "/Dockerfile", """FROM ghcr.io/cloudposse/atmos:1.235.0
+    fs.mkdir(directory + "/" + arch)
+    _operator_package(root, work, directory, arch)
+    for binary, package in [("atmos", "."), ("atmos-operator", "./operator/cmd/atmos-operator")]:
+        run(["go", "build", "-o", directory + "/" + arch + "/" + binary, package], working_directory=root,
+            env={"GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
+    # Exercise the production image with a test-only S3 endpoint and credentials.
+    dockerfile = fs.read_file(root + "/operator/Dockerfile")
+    fs.write_file(directory + "/Dockerfile", dockerfile + """
+COPY operator-layout /opt/atmos/operator-layout
 ARG FLOCI_ENDPOINT
 ENV AWS_ENDPOINT_URL_S3=$FLOCI_ENDPOINT AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_REGION=us-east-1
-COPY atmos /usr/local/bin/atmos
 """)
     run(["docker", "build", "-q", "--build-arg", "FLOCI_ENDPOINT=http://" + ip + ":4566", "-t", image, directory])
     defer(run, ["docker", "image", "rm", image])

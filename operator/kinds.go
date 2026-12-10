@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
+	nativehelm "github.com/cloudposse/atmos/pkg/component/helm/operation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependency"
 	"github.com/cloudposse/atmos/pkg/provisioner/target"

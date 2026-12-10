@@ -12,8 +12,17 @@ def start_planner(root, s, image):
     api(s, repo + "/actions/secrets/PLAN_COMMENT_TOKEN", "PUT", {"data": token})
     server = s["source"].split("/author/")[0]
     config = {"runner": {"envs": {"COMMENT_URL": server + "/api/v1/" + repo + "/issues"}}}
+    project = {"base_path": ".", "plugins": {"cache_dir": "/tools/cache", "packages": {},
+               "policy": {"offline": True}, "discovery": {"default_registry": False}}}
+    account = "/var/run/secrets/kubernetes.io/serviceaccount/"
+    kubeconfig = {"apiVersion": "v1", "kind": "Config", "current-context": "planner",
+                  "contexts": [{"name": "planner", "context": {"cluster": "cluster", "user": "planner"}}],
+                  "clusters": [{"name": "cluster", "cluster": {"server": "https://kubernetes.default.svc",
+                                "certificate-authority": account + "ca.crt"}}],
+                  "users": [{"name": "planner", "user": {"tokenFile": account + "token"}}]}
     scripts = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "planner-scripts"},
-               "data": {"plan.star": fs.read_file(root + "/operator/tests/gitea/plan.star"), "runner.yaml": json.encode(config)}}
+               "data": {"atmos.yaml": json.encode(project), "kubeconfig": json.encode(kubeconfig),
+                        "plan.star": fs.read_file(root + "/operator/tests/gitea/plan.star"), "runner.yaml": json.encode(config)}}
     planner = fs.read_file(root + "/operator/tests/gitea/planner.yaml.in").replace("OPERATOR_IMAGE", image).replace("GIT_URL", server)
     fixture(s["work"], "gitea-planner", "\n---\n".join([json.encode(secret), json.encode(scripts), planner]))
     kubectl(["wait", "pod/gitea-planner", "--for=condition=Ready", "--timeout=2m"])

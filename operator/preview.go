@@ -27,6 +27,7 @@ import (
 var planID = regexp.MustCompile("^plan-[a-f0-9]{64}$")
 
 type PreviewOptions struct {
+	SummaryFile    string
 	Kind           string
 	ServiceAccount string
 }
@@ -62,7 +63,7 @@ func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []str
 	if err != nil {
 		return err
 	}
-	if err := c.writeSummary(ctx, &s, args); err != nil {
+	if err := c.writeSummary(ctx, &s, args, opts.SummaryFile); err != nil {
 		return err
 	}
 	if s.RunReason == reasonSkipped {
@@ -98,8 +99,10 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 	return s, err
 }
 
-func (c Cluster) writeSummary(ctx context.Context, s *status, args []string) error {
-	file := podEnv.GetString("GITHUB_STEP_SUMMARY")
+func (c Cluster) writeSummary(ctx context.Context, s *status, args []string, file string) error {
+	if file == "" {
+		file = podEnv.GetString("GITHUB_STEP_SUMMARY")
+	}
 	if file == "" {
 		return nil
 	}

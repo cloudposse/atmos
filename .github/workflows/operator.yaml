@@ -1,0 +1,104 @@
+name: Kubernetes operator
+on:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  CGO_ENABLED: '0'
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.release.outputs.changed }}
+      source: ${{ steps.release.outputs.source }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-atmos-install
+        with:
+          target: linux
+          path: ${{ runner.temp }}/operator-tools
+          add-to-path: 'true'
+      - id: release
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          base=${BASE:-HEAD}
+          if [[ $base =~ ^0+$ ]]; then base=HEAD^; fi
+          if [[ $GITHUB_EVENT_NAME != workflow_dispatch ]] && git diff --quiet "$base"...HEAD -- operator plugins/operator pkg/kube/manifest .github/workflows/operator.yaml; then
+            exit 0
+          fi
+          release=$(atmos plugin release plan --inventory plugins/releases.yaml --base "$base" --format json |
+            jq -e '.packages.include[] | select(.name == "operator")')
+          {
+            echo "source=$(jq -r '.source' <<<"$release")"
+            echo "version=$(jq -r '.version' <<<"$release")"
+            echo "changed=true"
+          } >> "$GITHUB_OUTPUT"
+
+  cluster:
+    needs: select
+    if: needs.select.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+      - uses: ./.github/actions/setup-atmos-install
+        with:
+          target: linux
+          path: ${{ runner.temp }}/operator-tools
+          add-to-path: 'true'
+      - run: atmos ./operator/tests/flux.star
+
+  publish:
+    needs: [select, cluster]
+    if: github.repository == 'cloudposse/atmos' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment: plugin-release
+    concurrency: operator-image-release
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.select.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+      - name: Publish the matching controller and runner image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.select.outputs.version }}
+          SOURCE: ${{ needs.select.outputs.source }}
+        run: |
+          image="ghcr.io/cloudposse/atmos-operator:$VERSION"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$image" --raw > "$RUNNER_TEMP/manifest" 2>"$RUNNER_TEMP/lookup-error"; then
+            jq -e --arg source "$SOURCE" '.annotations["org.opencontainers.image.revision"] == $source' "$RUNNER_TEMP/manifest"
+            exit 0
+          fi
+          grep -Eqi 'manifest unknown|not found' "$RUNNER_TEMP/lookup-error" || { cat "$RUNNER_TEMP/lookup-error"; exit 1; }
+          directory="$RUNNER_TEMP/operator-image"
+          # Identify the bundled CLI separately from the independently versioned operator.
+          cli_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SOURCE")
+          flags="-s -w -X github.com/cloudposse/atmos/pkg/version.Version=${cli_tag#v}-operator.$VERSION -X github.com/cloudposse/atmos/pkg/version.Commit=$SOURCE"
+          for arch in amd64 arm64; do
+            mkdir -p "$directory/$arch"
+            GOARCH="$arch" go build -trimpath -ldflags="$flags" -o "$directory/$arch/atmos" .
+            GOARCH="$arch" go build -trimpath -ldflags="$flags" -o "$directory/$arch/atmos-operator" ./operator/cmd/atmos-operator
+          done
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --tag "$image" \
+            --annotation "index:org.opencontainers.image.revision=$SOURCE" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/cloudposse/atmos" \
+            --push --file operator/Dockerfile "$directory"

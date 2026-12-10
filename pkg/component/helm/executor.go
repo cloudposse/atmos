@@ -15,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/kube"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/helm/operation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
@@ -44,9 +45,9 @@ const (
 // Single-component operation results used by the operator to distinguish a
 // successful Helm action from a disabled component.
 const (
-	OperationResultFileFlag = "operation-result-file"
-	OperationCompleted      = "completed"
-	OperationSkipped        = "skipped"
+	OperationResultFileFlag = operation.OperationResultFileFlag
+	OperationCompleted      = operation.OperationCompleted
+	OperationSkipped        = operation.OperationSkipped
 	operationResultFileMode = 0o600
 )
 

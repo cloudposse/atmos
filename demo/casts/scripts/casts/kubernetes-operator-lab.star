@@ -27,13 +27,19 @@ def prepare_lab():
     pr = api(s, ROUTE + "/pulls", "POST", {"head": "feature", "base": "main", "title": "Change the Terraform message"}).data
     def command(args):
         return atmos.run(args, working_directory=project, output="capture")
+    # Use the same locked plugin installation that was built for this disposable cluster.
+    consumer = os.getenv("ATMOS_OPERATOR_TEST_PROJECT")
+    configuration = yaml.decode(fs.read_file(project + "/atmos.yaml"))
+    configuration["plugins"] = yaml.decode(fs.read_file(consumer + "/atmos.yaml"))["plugins"]
+    fs.write_file(project + "/atmos.yaml", json.encode(configuration), overwrite=True)
+    run(["cp", consumer + "/.atmos.plugins.lock.yaml", project])
     command(["kubernetes", "apply", "namespace", "-s", "demo"])
     command(["operator", "install", "-n", "operator-demo", "--image", image])
     for component in ["access", "source"]:
         command(["kubernetes", "apply", component, "-s", "demo"])
     # The sandbox is local. Keep credentials and kubeconfig outside the recording.
     recording_env = {
-        "ATMOS_THEME": "MaterialDesignColors",
+        "ATMOS_THEME": "MaterialDesignColors", "ATMOS_OPERATOR_CAST_PROJECT": project,
         "KUBECONFIG": work + "/kubeconfig",
         "PR_HEAD_SHA": head, "PR_API": s["url"] + "/api/v1/" + ROUTE + "/pulls/" + str(pr["number"]),
         "COMMENTS_API": s["url"] + "/api/v1/" + ROUTE + "/issues/" + str(pr["number"]) + "/comments",

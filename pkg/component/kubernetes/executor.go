@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	"github.com/cloudposse/atmos/pkg/hooks"
+	"github.com/cloudposse/atmos/pkg/kube/manifest"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/recovery"
@@ -381,7 +382,7 @@ func runApply(ctx context.Context, objects []*unstructured.Unstructured, runners
 		return nil, err
 	}
 	if len(runners) > 0 {
-		client.recovery = runners[0]
+		client.Recovery = runners[0]
 	}
 	results, err := client.Apply(ctx, objects)
 	if err != nil {
@@ -397,7 +398,7 @@ func runDelete(ctx context.Context, objects []*unstructured.Unstructured, runner
 		return nil, err
 	}
 	if len(runners) > 0 {
-		client.recovery = runners[0]
+		client.Recovery = runners[0]
 	}
 	results, err := client.Delete(ctx, objects)
 	if err != nil {
@@ -413,7 +414,7 @@ func runDiff(ctx context.Context, objects []*unstructured.Unstructured, runners 
 		return nil, err
 	}
 	if len(runners) > 0 {
-		client.recovery = runners[0]
+		client.Recovery = runners[0]
 	}
 	results, err := client.Diff(ctx, objects)
 	if err != nil {
@@ -512,7 +513,7 @@ func objectsToResults(action string, objects []*unstructured.Unstructured) []obj
 	for _, obj := range objects {
 		results = append(results, objectResult{
 			Action:    action,
-			Resource:  resourceID(obj),
+			Resource:  manifest.ResourceID(obj),
 			Namespace: obj.GetNamespace(),
 			Name:      obj.GetName(),
 		})

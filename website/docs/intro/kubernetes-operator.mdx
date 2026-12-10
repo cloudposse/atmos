@@ -9,14 +9,15 @@ The operator runs Atmos components from Git inside an existing Kubernetes cluste
 
 ## Install and upgrade
 
-Choose an existing namespace and a kubeconfig context. Set `ATMOS_IMAGE` to an operator image available to the cluster that matches your Atmos CLI version. Preview and install the controller using that image.
+Install the operator plugin in your Atmos project. Commit the updated project configuration and plugin lockfile so CI can restore it with `atmos plugin install --frozen`. Choose an existing namespace and kubeconfig context, then preview the installation.
 
 ```shell
-atmos operator install -n platform --context management --image "$ATMOS_IMAGE" --diff
-atmos operator install -n platform --context management --image "$ATMOS_IMAGE"
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
+atmos operator install -n platform --context management --diff
+atmos operator install -n platform --context management
 ```
 
-The diff exits with code `0` when the installation matches, `1` when it would change, and `2` when the comparison fails. A plain install reports the installed version when the operator is already present. To change versions, set `ATMOS_IMAGE` to the new image and run the install command with `--upgrade`.
+The diff exits with code `0` when the installation matches, `1` when it would change, and `2` when the comparison fails. A plain install reports the installed version when the operator is already present. To upgrade, update the plugin version, preview the diff, then run the install command with `--upgrade`. The plugin selects a versioned image containing the controller and its compatible Atmos runner. Use `--image` for a private mirror or development build.
 
 ## Choose what the cluster runs
 

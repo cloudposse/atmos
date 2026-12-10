@@ -20,15 +20,16 @@ import (
 	"helm.sh/helm/v4/pkg/storage/driver"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/helm/operation"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const (
 	// ReviewDigestFileFlag selects a server-side Helm preview and exports its digest.
-	ReviewDigestFileFlag = "review-digest-file"
+	ReviewDigestFileFlag = operation.ReviewDigestFileFlag
 	// RequireReviewDigestFlag binds the Helm action to the reviewed render.
-	RequireReviewDigestFlag = "require-review-digest"
+	RequireReviewDigestFlag = operation.RequireReviewDigestFlag
 	reviewFileMode          = 0o600
 )
 

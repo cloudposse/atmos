@@ -2,8 +2,8 @@
 revision = os.getenv("REVISION")
 summary = fs.mkdtemp(prefix="atmos-preview-") + "/plan.md"
 defer(fs.remove, summary.rsplit("/", 1)[0], recursive=True)
-atmos.run(["operator", "branch-plan", "-n", "default", "--service-account", "demo-runner", "demo", revision, "local", "example"],
-          env={"GITHUB_STEP_SUMMARY": summary})
+atmos.run(["plugin", "run", "operator", "--", "--kubeconfig", "/planner/kubeconfig", "branch-plan", "--summary-file", summary, "-n", "default", "--service-account", "demo-runner", "demo", revision, "local", "example"],
+          working_directory="/tools")
 steps.http(
     url=os.getenv("COMMENT_URL") + "/" + os.getenv("PR_NUMBER") + "/comments",
     method="POST",

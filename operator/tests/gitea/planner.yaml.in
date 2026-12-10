@@ -40,9 +40,17 @@ spec:
   initContainers:
     - name: copy-atmos
       image: OPERATOR_IMAGE
-      command: ["cp", "/usr/local/bin/atmos", "/tools/atmos"]
+      command: [sh, -ec]
+      args:
+        - |
+          cd /tools
+          cp /usr/local/bin/atmos .
+          cp /planner/atmos.yaml .
+          ./atmos plugin install oci://registry.example.invalid/atmos/operator --as operator --version 0.1.0 --from-layout /opt/atmos/operator-layout
+          ./atmos plugin install --frozen
       volumeMounts:
         - { name: tools, mountPath: /tools }
+        - { name: scripts, mountPath: /planner, readOnly: true }
   containers:
     - name: runner
       image: gitea/runner:5.4.1

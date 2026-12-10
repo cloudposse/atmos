@@ -31,15 +31,18 @@ Only Terraform has an executable saved plan and supports planfile storage and `w
 
 ## Install and upgrade
 
-Use an existing tenant namespace and an Atmos image containing the same operator release as your CLI. For a development build, supply the image you built and made available to the cluster.
+Install the operator plugin in the Atmos project you use to administer the cluster. Commit the package declaration and lockfile so teammates and CI can restore the same version with `atmos plugin install --frozen`. Choose an existing tenant namespace.
 
 ```sh
-atmos operator install -n platform --context management --image "$ATMOS_IMAGE"
-atmos operator install -n platform --context management --image "$ATMOS_IMAGE" --diff
-atmos operator install -n platform --context management --image "$ATMOS_IMAGE" --upgrade
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
+atmos operator install -n platform --context management
+atmos operator install -n platform --context management --diff
+atmos operator install -n platform --context management --upgrade
 ```
 
 A plain install reports the installed operator version if the Deployment exists. An upgrade applies the manifests and waits for rollout. A diff previews the bundled manifests against the cluster using server-side dry run. Its exit codes are 0 for no changes, 1 for differences and 2 for comparison errors.
+
+The plugin selects the controller image for its release. Each runner uses that same image, which bundles the Atmos executable built at the controller revision. Use `--image` to select a compatible image from a private registry.
 
 The CLI uses the Kubernetes API with your kubeconfig and context. The installer creates three shared CRDs and a controller-runtime Deployment with namespaced RBAC. The controller watches the resources and their runner Pods. Each runner uses the component's service account, checks out an immutable commit and executes Atmos against the repository configuration. For Terraform components, use a shared, locking Terraform backend so a subsequent Pod can read state.
 

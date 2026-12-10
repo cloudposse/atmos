@@ -3,13 +3,16 @@ package operator
 import (
 	"embed"
 	"slices"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cluster "github.com/cloudposse/atmos/pkg/component/kubernetes"
-	"github.com/cloudposse/atmos/pkg/version"
+	cluster "github.com/cloudposse/atmos/pkg/kube/manifest"
+)
+
+const (
+	Version = "0.1.0"
+	Image   = "ghcr.io/cloudposse/atmos-operator:" + Version
 )
 
 //go:embed config/crds.yaml config/controller.yaml
@@ -25,7 +28,7 @@ func installation(image, namespace string, uninstall bool) ([]*unstructured.Unst
 		if err != nil {
 			return nil, err
 		}
-		objs, err := cluster.DecodeManifest(raw)
+		objs, err := cluster.Decode(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -62,11 +65,6 @@ func configureObject(o *unstructured.Unstructured, image, namespace string) erro
 }
 
 func configureDeployment(o *unstructured.Unstructured, image string) error {
-	if release := strings.TrimPrefix(version.Version, "v"); release != "" && release != "test" {
-		labels := o.GetLabels()
-		labels["app.kubernetes.io/version"] = strings.ReplaceAll(release, "+", "_")
-		o.SetLabels(labels)
-	}
 	containers, _, err := unstructured.NestedSlice(o.Object, specField, "template", specField, "containers")
 	if err != nil || len(containers) != 1 {
 		return errUtils.ErrOperatorEmbeddedDeployment

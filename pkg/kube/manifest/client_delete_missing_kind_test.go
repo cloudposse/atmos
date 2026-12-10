@@ -1,4 +1,4 @@
-package kubernetes
+package manifest
 
 import (
 	"context"
@@ -18,12 +18,12 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-// newDiscoveryTestClient returns a real sdkClient (real discovery and RESTMapper)
+// newDiscoveryTestClient returns a real Client (real discovery and RESTMapper)
 // pointed at a fake API server. The server serves core/v1 ConfigMaps, advertises
 // the down.example.com group but fails its discovery, advertises the
 // moved.example.com group whose v1 serves Gadget, and returns 404 for
 // everything else.
-func newDiscoveryTestClient(t *testing.T) *sdkClient {
+func newDiscoveryTestClient(t *testing.T) *Client {
 	t.Helper()
 
 	responses := map[string]string{
@@ -56,8 +56,8 @@ func newDiscoveryTestClient(t *testing.T) *sdkClient {
 	return newSDKClientForServer(t, server.URL)
 }
 
-// newSDKClientForServer returns a real sdkClient configured through a kubeconfig that points at serverURL.
-func newSDKClientForServer(t *testing.T, serverURL string) *sdkClient {
+// newSDKClientForServer returns a real Client configured through a kubeconfig that points at serverURL.
+func newSDKClientForServer(t *testing.T, serverURL string) *Client {
 	t.Helper()
 
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
@@ -67,10 +67,10 @@ current-context: test
 clusters: [{name: test, cluster: {server: "`+serverURL+`"}}]
 users: [{name: test, user: {}}]
 contexts: [{name: test, context: {cluster: test, user: test}}]
-`), filePerm))
+`), 0o600))
 	t.Setenv("KUBECONFIG", kubeconfig)
 
-	client, err := newSDKClient()
+	client, err := NewDefaultClient()
 	require.NoError(t, err)
 	return client
 }
@@ -86,7 +86,7 @@ func TestSDKClientDeleteTreatsUnservedKindAsNotFound(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, results, 3)
-	assert.Equal(t, objectResult{Action: "not-found", Resource: "gone.example.com/v1/Widget", Namespace: "apps", Name: "first"}, results[0])
+	assert.Equal(t, Result{Action: "not-found", Resource: "gone.example.com/v1/Widget", Namespace: "apps", Name: "first"}, results[0])
 	assert.Equal(t, "not-found", results[1].Action)
 	assert.Equal(t, "settings", results[2].Name)
 }
@@ -170,7 +170,7 @@ func TestSDKClientDeleteFailsWhenGroupVersionIsStale(t *testing.T) {
 func TestSDKClientKindUnservedNeedsConfirmation(t *testing.T) {
 	gvk := schema.GroupVersionKind{Group: "gone.example.com", Version: "v1", Kind: "Widget"}
 
-	assert.False(t, (&sdkClient{}).kindUnserved(context.Background(), gvk), "no discovery client")
+	assert.False(t, (&Client{}).kindUnserved(context.Background(), gvk), "no discovery client")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -179,5 +179,5 @@ func TestSDKClientKindUnservedNeedsConfirmation(t *testing.T) {
 	discoveryClient, err := discovery.NewDiscoveryClientForConfig(&rest.Config{Host: server.URL})
 	require.NoError(t, err)
 
-	assert.False(t, (&sdkClient{discovery: discoveryClient}).kindUnserved(context.Background(), gvk), "group list fails")
+	assert.False(t, (&Client{discovery: discoveryClient}).kindUnserved(context.Background(), gvk), "group list fails")
 }

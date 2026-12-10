@@ -30,7 +30,7 @@ def check_namespace_policy(root, work, image):
     path = directory + "/kustomization.yaml"
     overlay = yaml.decode(fs.read_file(path))
     overlay["resources"] = ["config"]
-    overlay["images"] = [{"name": "ghcr.io/cloudposse/atmos", "newName": image.split(":")[0], "newTag": image.split(":")[1]}]
+    overlay["images"] = [{"name": "ghcr.io/cloudposse/atmos-operator", "newName": image.split(":")[0], "newTag": image.split(":")[1]}]
     fs.write_file(path, json.encode(overlay), overwrite=True)
     fixture(work, "policy-controller")
     kubectl(["rollout", "status", "deploy/atmos-operator", "--timeout=2m"])

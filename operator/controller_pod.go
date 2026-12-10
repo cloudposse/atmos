@@ -42,7 +42,7 @@ func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Po
 			ActiveDeadlineSeconds: ptr.To(int64(runnerDeadline / time.Second)),
 			ServiceAccountName:    spec.ServiceAccountName,
 			Containers: []core.Container{{
-				Name: "runner", Image: r.image, Command: []string{"atmos", "operator", "run"},
+				Name: "runner", Image: r.image, Command: []string{"atmos-operator", "run"},
 				Env: []core.EnvVar{
 					{Name: "COMPONENT", Value: string(encoded)},
 					{Name: "REPOSITORY", Value: url},

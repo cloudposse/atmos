@@ -35,7 +35,6 @@ Valid subcommands are:
   • list
   • lsp
   • mcp
-  • operator
   • packer
   • plugin
   • policy
