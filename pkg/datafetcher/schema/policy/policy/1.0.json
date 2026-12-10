@@ -206,7 +206,7 @@
               {"if": {"required": ["engine"], "properties": {"engine": {"const": "jsonschema"}}}, "then": {"required": ["schema"], "not": {"anyOf": [{"required": ["rule"]}, {"required": ["opa"]}]}}, "else": {"not": {"required": ["schema"]}}},
               {"if": {"required": ["engine"], "properties": {"engine": {"enum": ["opa", "jsonschema"]}}}, "else": {"required": ["rule"]}},
               {"if": {"required": ["allowed_roots"]}, "then": {"properties": {"on": {"const": "source"}}}},{
-              "if": {"properties": {"on": {"enum": ["atmos.affected", "function", "command", "source", "plugin", "file", "auth"]}}},
+              "if": {"properties": {"on": {"enum": ["atmos.affected", "function", "command", "source", "plugin", "file", "auth", "auth.exec"]}}},
               "then": {"not": {"required": ["match"]}}
             }, {
               "if": {"properties": {"action": {"const": "hooks"}}},

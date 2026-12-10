@@ -4,7 +4,7 @@ title: "Restrict Auth Exec by AWS Account and Permission Set"
 authors: [osterman]
 tags: [feature, security]
 ---
-When a repository allows one AWS operation through `atmos auth exec`, a blanket command rule
+When a repository allows one AWS operation through [`atmos auth exec`](/cli/commands/auth/exec), a blanket command rule
 blocks the approved workflow along with every other use. An identity label alone can outlive the
 AWS account or permission set it points to.
 <!--truncate-->
@@ -18,7 +18,7 @@ in the same decision.
 
 ## The Fix
 
-The `auth.exec` event runs after Atmos prepares the child environment and before it starts the
+The [`auth.exec` event](/policies/admission#restrict-auth-exec-to-an-aws-account-and-permission-set) runs after Atmos prepares the child environment and before it starts the
 subprocess. A rule can match the canonical command path and the prepared session's AWS account
 ID and permission set. This works for fresh and cached sessions and for identities selected
 through a flag, the environment, or the configured default.

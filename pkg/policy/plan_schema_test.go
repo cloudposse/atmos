@@ -27,16 +27,13 @@ func TestPlanManifestSchema(t *testing.T) {
 	rule["match"] = map[string]any{"tag_mode": "invalid"}
 	require.Error(t, schema.Validate(document))
 	delete(rule, "match")
-	rule["on"] = "atmos.affected"
-	require.NoError(t, schema.Validate(document))
-	rule["match"] = map[string]any{}
-	require.Error(t, schema.Validate(document), "affected rules inspect before/after explicitly")
-	delete(rule, "match")
-	rule["on"] = "plugin"
-	require.NoError(t, schema.Validate(document))
-	rule["match"] = map[string]any{}
-	require.Error(t, schema.Validate(document), "plugin rules inspect plugin metadata without an instance selector")
-	delete(rule, "match")
+	for _, event := range []string{"atmos.affected", "plugin", "auth.exec"} {
+		rule["on"] = event
+		require.NoError(t, schema.Validate(document))
+		rule["match"] = map[string]any{}
+		require.Error(t, schema.Validate(document), "%s has no instance selector", event)
+		delete(rule, "match")
+	}
 	rule["on"] = "terraform.plan"
 	document["metadata"].(map[string]any)["description"] = "Protect resources from accidental deletion."
 	require.NoError(t, schema.Validate(document))

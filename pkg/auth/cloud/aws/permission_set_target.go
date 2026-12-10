@@ -8,6 +8,7 @@ import (
 	ini "gopkg.in/ini.v1"
 
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 const (
@@ -39,6 +40,8 @@ func writePermissionSetTarget(section *ini.Section, creds *types.AWSCredentials)
 // that contains the session. Older sessions and profiles with credential
 // overrides do not carry sufficient evidence.
 func ReadPermissionSetTarget(credentialsPath, configPath, profile string) *types.AWSPermissionSetTarget {
+	defer perf.Track(nil, "aws.ReadPermissionSetTarget")()
+
 	if !isDirectAWSProfile(configPath, profile) {
 		return nil
 	}
