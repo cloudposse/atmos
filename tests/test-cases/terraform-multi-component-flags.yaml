@@ -26,7 +26,11 @@ tests:
   - name: "quick-start-advanced terraform plan --all dry-run fails before scheduling when its emulator is unavailable"
     enabled: true
     tty: false
-    description: "Verify graph preflight reports the unavailable required-secret backend before any Terraform component runs"
+    # Pins the emulator-backed `local-aws` identity, not --identity=false: with auth disabled,
+    # Atmos never resolves the emulator identity, so the run would fall through to whatever
+    # ambient credentials the host has. The flag also overrides a host ATMOS_IDENTITY, which
+    # the test harness does not clear.
+    description: "Verify the unavailable emulator behind the default identity is reported before any Terraform component runs"
     workdir: "../examples/quick-start-advanced"
     command: "atmos"
     # Pin the container runtime to Docker for this test only. The test asserts the
@@ -49,12 +53,11 @@ tests:
       - "--all"
       - "-s"
       - "plat-ue2-dev"
-      - "--identity=false"
+      - "--identity=local-aws"
       - "--dry-run"
     expect:
       exit_code: 1
       stderr:
-        - "Terraform preflight failed"
         - "failed to resolve emulator"
 
   - name: "terraform providers lock --all dry-run"

@@ -76,7 +76,7 @@ func NewDescribeComponentExec() DescribeComponentCmdExec {
 		pageCreator:              pager.New(),
 		initCliConfig:            cfg.InitCliConfig,
 		executeDescribeComponent: ExecuteDescribeComponent,
-		evaluateYqExpression:     u.EvaluateYqExpression,
+		evaluateYqExpression:     u.EvaluateYqExpressionWithSources,
 	}
 }
 

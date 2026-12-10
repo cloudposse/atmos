@@ -115,6 +115,9 @@ Affected public entry points:
   `pkg/terraform/backend`, `pkg/yaml`) and the internal round-trip tests now use. Per review, no new
   function is added to `pkg/utils`: `UnmarshalYAML` and the `pkg/utils` tests call the existing
   `UnmarshalYAMLFromFile` directly.
+- After #3843 merged: the `describe --query` path (`EvaluateYqExpressionWithSources`) keeps the function
+  sources it restores from tags, so its decode uses the internal decoder (`UnmarshalYAMLFromFile`) instead
+  of the public `UnmarshalYAML`, which would turn them into `Unevaluated` values. Its tests caught this.
 - `pkg/utils/yq_utils.go`: `EvaluateYqExpression` and `EvaluateYqExpressionWithType` decode their result
   with the public `UnmarshalYAML`. Their input shows transported sources as text, so a function tag in a
   result can only come from an `Unevaluated` input value, which now returns as one instead of in the

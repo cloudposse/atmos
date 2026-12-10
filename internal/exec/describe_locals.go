@@ -87,7 +87,7 @@ func (d *describeLocalsExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 
 	// Apply query if specified.
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, res, args.Query)
+		res, err = u.EvaluateYqExpressionWithSources(atmosConfig, res, args.Query)
 		if err != nil {
 			return err
 		}
