@@ -30,7 +30,7 @@ type atlantisDeployment struct {
 
 type atlantisGenerator struct {
 	config           *schema.AtmosConfiguration
-	paths            atlantisPaths
+	paths            *atlantisPaths
 	opts             *atlantisGenerationOptions
 	configs          atlantisTemplates[schema.AtlantisRepoConfig]
 	projects         atlantisTemplates[schema.AtlantisProjectConfig]
@@ -43,7 +43,7 @@ type atlantisGenerator struct {
 	output           schema.AtlantisConfigOutput
 }
 
-func generateAtlantisProjects(config *schema.AtmosConfiguration, paths atlantisPaths, opts *atlantisGenerationOptions, stacks map[string]any) (*schema.AtlantisConfigOutput, error) {
+func generateAtlantisProjects(config *schema.AtmosConfiguration, paths *atlantisPaths, opts *atlantisGenerationOptions, stacks map[string]any) (*schema.AtlantisConfigOutput, error) {
 	integration := config.Integrations.Atlantis
 	gen := atlantisGenerator{
 		config:           config,

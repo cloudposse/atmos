@@ -18,10 +18,10 @@ func atlantisStack(name string, components map[string]any) map[string]any {
 	return map[string]any{"name": name, "components": map[string]any{"terraform": components}}
 }
 
-func atlantisTestPaths(t *testing.T) atlantisPaths {
+func atlantisTestPaths(t *testing.T) *atlantisPaths {
 	t.Helper()
 	root := t.TempDir()
-	return atlantisPaths{repository: root, commandDir: root, terraformDir: filepath.Join(root, "components", "terraform"), stacksDir: filepath.Join(root, "stacks")}
+	return &atlantisPaths{repository: root, commandDir: root, terraformDir: filepath.Join(root, "components", "terraform"), stacksDir: filepath.Join(root, "stacks")}
 }
 
 func TestAtlantisDefaultProjects(t *testing.T) {

@@ -21,24 +21,24 @@ type atlantisPaths struct {
 	outputFile                                      string
 }
 
-func newAtlantisPaths(config *schema.AtmosConfiguration) (atlantisPaths, error) {
+func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error) {
 	commandDir := config.BasePathConfigDir
 	if commandDir == "" {
 		commandDir = strings.Split(config.CliConfigPath, ";")[0]
 	}
 	commandDir, err := filepath.Abs(commandDir)
 	if err != nil {
-		return atlantisPaths{}, err
+		return nil, err
 	}
 	repository, err := atmosgit.GetRootAt(commandDir)
 	if err != nil {
 		// Generation is also useful before the project's first git init.
 		repository = commandDir
 	}
-	return atlantisPaths{repository: repository, commandDir: commandDir, terraformDir: config.TerraformDirAbsolutePath, stacksDir: config.StacksBaseAbsolutePath}, nil
+	return &atlantisPaths{repository: repository, commandDir: commandDir, terraformDir: config.TerraformDirAbsolutePath, stacksDir: config.StacksBaseAbsolutePath}, nil
 }
 
-func (p atlantisPaths) relativeToRepository(target string) (string, error) {
+func (p *atlantisPaths) relativeToRepository(target string) (string, error) {
 	// Git may return the physical checkout while Atmos retains an alias such
 	// as /var on macOS. Resolve the existing prefix even for future files and globs.
 	root := filesystem.EvalSymlinksBestEffort(p.repository)
@@ -68,7 +68,7 @@ func (p *atlantisPaths) setOutputPath(output string) error {
 	return nil
 }
 
-func (p atlantisPaths) watchPaths(componentDir, file string, imports []string) ([]string, error) {
+func (p *atlantisPaths) watchPaths(componentDir, file string, imports []string) ([]string, error) {
 	manifests, err := p.watchManifests(file, imports)
 	if err != nil {
 		return nil, err
@@ -92,7 +92,7 @@ func (p atlantisPaths) watchPaths(componentDir, file string, imports []string) (
 	return slices.Compact(patterns), nil
 }
 
-func (p atlantisPaths) watchManifests(file string, imports []string) ([]string, error) {
+func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string, error) {
 	var paths, linkWatches []string
 	for _, name := range append(slices.Clone(imports), file) {
 		base := filepath.Join(p.stacksDir, filepath.FromSlash(name))
@@ -130,7 +130,7 @@ func (p atlantisPaths) watchManifests(file string, imports []string) ([]string, 
 	return append(targets, linkWatches...), nil
 }
 
-func (p atlantisPaths) relativeWatches(paths []string) ([]string, error) {
+func (p *atlantisPaths) relativeWatches(paths []string) ([]string, error) {
 	project, err := p.relativeToRepository(p.commandDir)
 	if err != nil {
 		return nil, err
