@@ -23,16 +23,9 @@ import (
 
 func getGovernedHooks(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (*Hooks, error) {
 	// Resolve governing data before describing (potentially untrusted) component data.
-	var snapshot *policy.CISnapshot
-	bundle, err := admission.LoadBundle()
+	bundle, snapshot, err := loadPolicyGovernance()
 	if err != nil {
 		return nil, err
-	}
-	if bundle != nil {
-		snapshot, err = ci.CollectPolicySnapshot(context.Background())
-		if err != nil {
-			return nil, err
-		}
 	}
 	h, err := getComponentHooks(config, info)
 	if err != nil {
@@ -40,6 +33,23 @@ func getGovernedHooks(config *schema.AtmosConfiguration, info *schema.ConfigAndS
 	}
 	h.policyBundle, h.policyCI = bundle, snapshot
 	return h, nil
+}
+
+// loadPolicyGovernance loads the governing policy bundle and, when one exists, the CI snapshot
+// policy evaluation needs. A nil bundle means no policy governs the operation.
+func loadPolicyGovernance() (*policy.Bundle, *policy.CISnapshot, error) {
+	bundle, err := admission.LoadBundle()
+	if err != nil {
+		return nil, nil, err
+	}
+	if bundle == nil {
+		return nil, nil, nil
+	}
+	snapshot, err := ci.CollectPolicySnapshot(context.Background())
+	if err != nil {
+		return nil, nil, err
+	}
+	return bundle, snapshot, nil
 }
 
 func (h *Hooks) runPolicyHooks(run *hookRunContext) error {
@@ -70,6 +80,8 @@ func (h *Hooks) runPolicyHooks(run *hookRunContext) error {
 		if err != nil {
 			return err
 		}
+		// Operations such as `atmos docs generate` have no stack; selectors must still evaluate.
+		request.Subject.Stackless = h.operation && run.info.Stack == ""
 	}
 	engine := admission.NewEngine()
 	decision, err := engine.Evaluate(ctx, request, h.policyBundle.Rules)
@@ -104,9 +116,15 @@ func operationPolicyRequest(run *hookRunContext, snapshot *policy.CISnapshot) (*
 }
 
 // Detailed-exitcode 2 is a successful Terraform plan with changes, even when the
-// CLI preserves it as a nonzero exit. Never reinterpret a policy gate error.
+// CLI preserves it as a nonzero exit. Never reinterpret a policy gate error, and
+// never an exit 2 the plan subprocess did not return (for example an
+// authentication failure before Terraform ran): only the executor's
+// DetailedPlanChangesError marker identifies the plan's own status.
 func policyOperationStatus(run *hookRunContext) RunStatus {
 	if run.event.Normalize() != AfterTerraformPlan || run.outcome.ExitCode != 2 {
+		return run.outcome.Status
+	}
+	if !errUtils.IsDetailedPlanChanges(run.outcome.Err) {
 		return run.outcome.Status
 	}
 	for _, sentinel := range []error{errUtils.ErrPolicyInvalid, errUtils.ErrPolicyPlan, errUtils.ErrPolicyDenied, errUtils.ErrPolicyEvaluation, errUtils.ErrPolicyRequirements} {

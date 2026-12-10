@@ -466,7 +466,7 @@
                   },
                   "identity": {
                     "type": "string",
-                    "description": "Atmos Auth identity used to fetch this remote import. Overrides imports.identity and is overridden by the global --identity flag. Ignored for local imports."
+                    "description": "Atmos Auth identity used to fetch this remote import. Overrides imports.identity. Ignored for local imports. Command-level --identity does not override the identity of a remote import."
                   },
                   "when": {
                     "$ref": "#/definitions/import_condition",
@@ -1078,6 +1078,17 @@
             },
             "create_namespace": {
               "type": "boolean"
+            },
+            "kube_version": {
+              "type": "string",
+              "description": "Kubernetes version reported as .Capabilities.KubeVersion when the chart is rendered client-side (helm template --kube-version)"
+            },
+            "api_versions": {
+              "type": "array",
+              "description": "Extra Kubernetes API versions reported through .Capabilities.APIVersions when the chart is rendered client-side (helm template --api-versions)",
+              "items": {
+                "type": "string"
+              }
             },
             "name": {
               "type": "string"
@@ -1891,6 +1902,10 @@
                 }
               ]
             },
+            "source_subdir": {
+              "type": "string",
+              "description": "Module subdirectory within the copied source root. Sibling modules remain available in the workdir."
+            },
             "terraform_workspace": {
               "type": "string",
               "description": "Terraform workspace"
@@ -2657,7 +2672,9 @@
     },
     "depends_on": {
       "title": "depends_on",
-      "description": "Depends_on section",
+      "description": "Depends_on section. Deprecated: use `dependencies.components` instead, which uses a simpler list syntax with append merge behavior. Still supported for backward compatibility.",
+      "deprecated": true,
+      "x-atmos-replacement": "dependencies.components",
       "oneOf": [
         {
           "type": "string",
@@ -2717,26 +2734,37 @@
         {
           "type": "object",
           "properties": {
+            "stack": {
+              "type": "string",
+              "description": "Atmos stack where the `component` is provisioned (e.g. `tenant1-ue2-prod`). Supports Go templates."
+            },
             "namespace": {
-              "type": "string"
+              "type": "string",
+              "description": "The `namespace` where the `component` is provisioned."
             },
             "tenant": {
-              "type": "string"
+              "type": "string",
+              "description": "The `tenant` where the `component` is provisioned."
             },
             "environment": {
-              "type": "string"
+              "type": "string",
+              "description": "The `environment` where the `component` is provisioned."
             },
             "stage": {
-              "type": "string"
+              "type": "string",
+              "description": "The `stage` where the `component` is provisioned."
             },
             "component": {
-              "type": "string"
+              "type": "string",
+              "description": "An Atmos component that the current component depends on."
             },
             "file": {
-              "type": "string"
+              "type": "string",
+              "description": "A file on the local filesystem that the current component depends on."
             },
             "folder": {
-              "type": "string"
+              "type": "string",
+              "description": "A folder on the local filesystem that the current component depends on."
             }
           },
           "oneOf": [

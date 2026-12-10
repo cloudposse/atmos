@@ -99,7 +99,7 @@ func TestDownloadSource_IdentityEnvironmentReachesGit(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "dst")
 			atmosConfig := &schema.AtmosConfiguration{Vendor: schema.Vendor{Identity: tt.section}}
 
-			err := downloadSource(context.Background(), atmosConfig, tt.spec, remote, dest)
+			_, err := downloadSourceWithMetadata(context.Background(), atmosConfig, tt.spec, remote, dest)
 
 			require.NoError(t, err)
 			assert.FileExists(t, filepath.Join(dest, "main.tf"))
@@ -114,7 +114,7 @@ func TestDownloadSource_IdentityNeedingLoginFails(t *testing.T) {
 	})
 	t.Cleanup(func() { downloader.RegisterIdentityEnvironmentResolver(nil) })
 
-	err := downloadSource(context.Background(), &schema.AtmosConfiguration{}, &schema.VendorComponentSource{Identity: "ops"}, "git::https://git.example.invalid/acme/modules.git", filepath.Join(t.TempDir(), "dst"))
+	_, err := downloadSourceWithMetadata(context.Background(), &schema.AtmosConfiguration{}, &schema.VendorComponentSource{Identity: "ops"}, "git::https://git.example.invalid/acme/modules.git", filepath.Join(t.TempDir(), "dst"))
 
 	require.ErrorIs(t, err, errUtils.ErrRemoteIdentityLoginRequired)
 }
@@ -135,7 +135,7 @@ func TestDownloadSource_IdentityIsNotResolvedForTransportsThatCannotUseIt(t *tes
 
 	for _, uri := range []string{"oci://ghcr.io/acme/modules:v1", "s3::https://s3.amazonaws.com/bucket/module.zip"} {
 		t.Run(uri, func(t *testing.T) {
-			err := downloadSource(ctx, atmosConfig, &schema.VendorComponentSource{Identity: "ops"}, uri, filepath.Join(t.TempDir(), "dst"))
+			_, err := downloadSourceWithMetadata(ctx, atmosConfig, &schema.VendorComponentSource{Identity: "ops"}, uri, filepath.Join(t.TempDir(), "dst"))
 
 			require.Error(t, err, "the canceled fetch fails")
 			assert.NotErrorIs(t, err, errUtils.ErrRemoteIdentityLoginRequired, "but not because of the identity")

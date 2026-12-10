@@ -180,6 +180,7 @@ jobs:
       - name: Set up Go
         if: ${{ ! ( matrix.target == 'windows' && github.event.pull_request.draft  ) }}
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
 
       # Hosted Intel AMX CPUs can overrun Go 1.26.11's exception reserve.
@@ -219,6 +220,15 @@ jobs:
         shell: bash
         run: |
           atmos build version --target=${{ matrix.target }}
+
+      - name: Verify Windows plan-binding ACL
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        # Match the CLI and acceptance harness; the hosted CGO runtime can
+        # crash during startup before this test reaches its ACL assertions.
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./pkg/component/terraform -run '^TestPlanBindingPrivateACLUnderPermissiveParent$' -count=1 -v
 
       # Mage keeps the cross-platform acceptance orchestration in typed,
       # unit-tested Go code while the workflow remains a one-command dispatch.
@@ -488,6 +498,7 @@ jobs:
       - name: Set up Go
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
 
       - name: Reserve Windows exception-stack space
@@ -697,6 +708,7 @@ jobs:
       - name: Set up Go
         if: ${{ ! ( matrix.flavor.target == 'windows' && github.event.pull_request.draft  ) }}
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
 
       - name: Reserve Windows exception-stack space
@@ -809,6 +821,7 @@ jobs:
           persist-credentials: false
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
       - name: Set up Atmos bootstrap
         uses: ./.github/actions/setup-atmos-bootstrap
         with:
@@ -840,6 +853,7 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
 
       # Native custom-command tests import Atmos's CGO dependencies; -race
       # requires CGO, just like the main race suite.
@@ -922,6 +936,7 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 7
         with:
           # Planning only needs Mage and `go list`; restore its dedicated
           # nightly-warmed cache instead of the multi-gigabyte race archive.
@@ -944,8 +959,7 @@ jobs:
   # This is the same trap the govulncheck job documents (codeql.yml), but that
   # job works around it by forcing CGO_ENABLED=0; that's not an option here since
   # it would silently disable the race detector itself. Install libudev-dev
-  # instead, reusing the floci-go job's apt-get invocation below (same trap, hit
-  # there because that job also leaves CGO_ENABLED at the runner default).
+  # instead. The floci-go job hit the same trap and now disables CGO instead.
   #
   # GOFIPS140=latest (set inside the `race` command itself, .atmos.d/test.yaml)
   # is unaffected by CGO_ENABLED: Go's FIPS 140-3 module is pure Go, no cgo.
@@ -983,6 +997,7 @@ jobs:
       # the ~400-package -race compile is mostly incremental.
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
 
       - name: Set up Atmos bootstrap
         uses: ./.github/actions/setup-atmos-bootstrap
@@ -1077,6 +1092,7 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
 
       - name: Test comparison and service fixtures
         run: go -C tests/compatibility test ./...
@@ -1177,6 +1193,7 @@ jobs:
       - name: Set up Go
         if: ${{ !cancelled() }}
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
         with:
           go-version-file: "go.mod"
           cache: 'false'
@@ -1244,19 +1261,23 @@ jobs:
           path: ${{ github.workspace }}
           add-to-path: 'true'
 
-      # Atmos downloads all shard artifacts concurrently with per-shard retry.
-      - name: Download linux shard coverage artifacts
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: atmos test coverage download-shards
-
       # The composite (restore-only) rather than raw setup-go: this thin job
       # merges coverage and tests the SDK, and with setup-go's built-in
       # cache it could win the save race and freeze a near-empty archive
       # under the shared Linux key.
       - name: Set up Go for native coverage merge
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
+        # Runs before the (up to 10-minute) shard download, which only needs
+        # the installed atmos binary, so a hung setup reaches its 12-minute
+        # bound before the 15-minute job timeout (#3766).
+
+      # Atmos downloads all shard artifacts concurrently with per-shard retry.
+      - name: Download linux shard coverage artifacts
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: atmos test coverage download-shards
 
       - name: Merge native coverage data
         run: go tool mage coverage:mergeShards
@@ -1292,6 +1313,9 @@ jobs:
         env:
           CGO_ENABLED: "0"
           GOWORK: "off"
+          # Each package module pins its own Go version; plugins/terragrunt needs a newer
+          # toolchain than the root go.mod this job installs.
+          GOTOOLCHAIN: auto
         run: |
           # Each official package is a separate module with an independent version.
           printf 'mode: set\n' > plugins-coverage.out
@@ -1558,6 +1582,7 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
 
       # Restore the toolchain directory first so the install below skips
       # tools already on disk (restore-only; the build job's linux leg is
@@ -1578,22 +1603,14 @@ jobs:
       - name: Verify OpenTofu
         run: tofu version
 
-      - name: Install Linux build dependencies
-        run: |
-          # The Azure mirror used by GitHub's Ubuntu runners can stall long
-          # enough to exhaust this job's timeout. Use Ubuntu's primary archive
-          # for this small dependency install. Current runner images use a
-          # mirror+file URI, while older ones contain the Azure URL directly.
-          # Pin both forms to the HTTP archive endpoint allowed by this job.
-          sudo sed -i \
-            -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|http://archive.ubuntu.com/ubuntu|g' \
-            -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
-            /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
-
+      # CGO stays off, as in the repository's other Go test paths. The only cgo
+      # code in the build is the USB HID library behind the SAML U2F support,
+      # which needs libudev-dev and therefore an apt install. Under this job's
+      # egress allowlist apt intermittently cannot reach archive.ubuntu.com
+      # (its address rotates), which failed the whole job before any test ran.
       - name: Run Floci Go E2E tests
         env:
+          CGO_ENABLED: "0"
           ATMOS_TEST_FLOCI: "true"
           FLOCI_ENDPOINT_URL: "http://localhost:4566"
           FLOCI_GCP_ENDPOINT: "http://localhost:4588"
@@ -1859,6 +1876,7 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
 
       - name: Download Go dependencies
         shell: bash
@@ -2295,6 +2313,7 @@ jobs:
 
       - name: Set up Go for the Buildx cache integration test
         uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 12
 
       - name: Verify remote Buildx registry cache
         env:

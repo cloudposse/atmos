@@ -286,3 +286,32 @@ func TestNewClient_BrokerIsSkippedOnlyForGitSourcesThatNameAnIdentity(t *testing
 		})
 	}
 }
+
+func TestNewClient_NamedGitIdentityDoesNotInheritBrokerRetryPolicy(t *testing.T) {
+	brokerExport(t, map[string]string{"ATMOS_TEST_BROKER_TOKEN": "brokered"})
+	require.True(t, broker.HasBrokeredCredentials())
+
+	for _, tt := range []struct {
+		name      string
+		src       string
+		named     bool
+		wantRetry bool
+	}{
+		{name: "named Git identity", src: "git::https://github.com/acme/modules.git", named: true},
+		{name: "ambient Git credentials", src: "git::https://github.com/acme/modules.git", wantRetry: true},
+		{name: "named HTTP source still uses broker", src: "https://example.com/catalog.yaml", named: true, wantRetry: true},
+		{name: "local source", src: "file:///local/source"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.named {
+				ctx = identityContext(t, []string{"SSH_AUTH_SOCK=/tmp/ops.sock"})
+			}
+			factory := &goGetterClientFactory{atmosConfig: &schema.AtmosConfiguration{}}
+			client, err := factory.NewClient(ctx, tt.src, t.TempDir(), ClientModeAny)
+			require.NoError(t, err)
+			gitGetter := client.(*goGetterClient).client.Getters["git"].(*CustomGitGetter)
+			assert.Equal(t, tt.wantRetry, gitGetter.RetryAuthErrors)
+		})
+	}
+}

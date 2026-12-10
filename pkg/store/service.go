@@ -78,6 +78,7 @@ func (s *Service) Set(name, stack, component, key string, value any) error {
 		return err
 	}
 	_, err = s.run(name, func() (any, error) {
+		defer NotifyWrite(st)
 		return nil, st.Set(stack, component, key, value)
 	})
 	return err
@@ -127,6 +128,7 @@ func (s *Service) Delete(name, stack, component, key string) error {
 		return fmt.Errorf("%w: store %q (kind %s)", ErrDeleteNotSupported, name, resolveKind(s.config[name]))
 	}
 	_, err = s.run(name, func() (any, error) {
+		defer NotifyWrite(st)
 		return nil, ds.Delete(stack, component, key)
 	})
 	return err

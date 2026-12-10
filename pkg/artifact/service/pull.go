@@ -19,7 +19,7 @@ import (
 func (s *Service) Pull(ctx context.Context, request artifact.PullRequest) (*artifact.OperationResult, error) {
 	defer perf.Track(nil, "service.Service.Pull")()
 
-	op := s.begin(artifact.ActionPull, request.Repository, request.Ref.String())
+	op := s.begin(&request.Execution, artifact.ActionPull, request.Repository, request.Ref.String())
 	err := s.pull(ctx, op, &request)
 	result := op.done(err)
 	return &result, err
@@ -44,10 +44,32 @@ func (s *Service) pull(ctx context.Context, op *operation, request *artifact.Pul
 		return err
 	}
 	unchanged, err := checkDestination(op, request, inspection.Record)
-	if err != nil || unchanged {
+	if err != nil {
 		return err
 	}
-	return s.download(ctx, op, request, &pinnedSource{repo: repo, pinned: &pinned, inspection: inspection})
+	if !unchanged {
+		if err := s.download(ctx, op, request, &pinnedSource{repo: repo, pinned: &pinned, inspection: inspection}); err != nil {
+			return err
+		}
+	}
+	if request.IncludeReadme {
+		loadPullReadme(ctx, op, repo, &pinned, inspection.Record)
+	}
+	return nil
+}
+
+func loadPullReadme(ctx context.Context, op *operation, repo artifact.Repository, pinned *artifact.PinnedReference, record *artifact.Record) {
+	for _, doc := range record.Documents {
+		if doc.Role == artifact.DocumentReadme {
+			_, content, err := readPinnedDocument(ctx, repo, pinned, record, doc.Role)
+			if err != nil {
+				op.warn("readme_unavailable", "Could not display the package README: "+err.Error())
+				return
+			}
+			op.result.PullReadme = string(content)
+			return
+		}
+	}
 }
 
 // pinnedSource is a repository together with the subject that was pinned and inspected in it.
@@ -179,6 +201,7 @@ func fillFromInspection(op *operation, pinned *artifact.PinnedReference, inspect
 	op.result.ContentDigest = pinned.ContentDigest
 	op.result.RepresentationDigest = inspection.Representation.RepresentationDigest
 	op.result.Size = payloadSize(inspection)
+	op.result.SizeMeasured = true
 	if inspection.Record != nil {
 		op.result.Ref = artifact.Ref{Name: inspection.Record.Name, Version: inspection.Record.Version}.String()
 		op.result.ContentDigest = inspection.Record.ContentDigest
