@@ -22,8 +22,18 @@ With `stacks` as the stack base path, migrate the stack in this order.
 1. Compare the YAML printed by the second command with the original manifest.
 2. Check `stacks.included_paths`. If it selects only YAML, keep the existing patterns and add `deploy/**/*.atmos.hcl` so discovery picks up the converted stack.
 3. While both files exist, update imports of `deploy/prod` or `deploy/prod.yaml` to `deploy/prod.atmos.hcl`. Extensionless imports prefer YAML, even when `stacks.excluded_paths` excludes that file from discovery.
-4. Move the original YAML outside the stacks base path or remove it. Resume normal stack operations once discovery selects only the HCL manifest for `prod`.
+4. Check glob imports that matched the original file. For example, if `deploy/*.yaml` matched `base.yaml` and `prod.yaml` in that order, replace the glob with `import: [deploy/base.yaml, deploy/prod.atmos.hcl]`. Preserve the order and any options on the imports so overrides still apply as before.
+5. Move the original YAML outside the stacks base path or remove it. Resume normal stack operations once discovery selects only the HCL manifest for `prod`.
 
 Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
 
 The HCL input must end in `.atmos.hcl`. Comments and layout can change, and pure HCL expressions become their resulting values. Expand YAML aliases and merge keys before converting. A multi-stack HCL input produces a YAML document stream with one document per stack. A YAML stream with multiple documents requires a distinct stack name in each document to convert to HCL.
+
+## Flags
+
+<dl>
+  <dt>`--to`, `-t` (required)</dt>
+  <dd>Set the output format to `hcl` for a YAML source or `yaml` for an HCL source.</dd>
+  <dt>`--output`, `-o` (optional)</dt>
+  <dd>Write the converted manifest to this file. Omit the flag to print it to stdout.</dd>
+</dl>
