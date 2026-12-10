@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
@@ -101,6 +102,33 @@ func TestDependencyWaitRecordsRetryBeforeDeploy(t *testing.T) {
 	result := nativeTestResult(t, r)
 	require.Equal(t, reasonDependencyWaitFailed, result.Reason)
 	require.False(t, result.DeployStarted)
+}
+
+func TestDependencyWaitEndsWhenConsumerChanges(t *testing.T) {
+	ctx := t.Context()
+	r, _ := newNativeTestRunner(t, "kubernetes")
+	consumer := api.Object(api.Component)
+	consumer.SetName("app")
+	consumer.SetNamespace(r.namespace)
+	consumer.SetUID("consumer")
+	consumer.SetGeneration(3)
+	consumer.SetAnnotations(map[string]string{api.SyncRevision: "third"})
+	require.NoError(t, r.client.Create(ctx, consumer))
+	deps := []dependencyRef{{Kind: "terraform", Component: "network", Optional: true}}
+	t.Setenv(componentUIDEnv, string(consumer.GetUID()))
+	t.Setenv(componentGenerationEnv, "3")
+	t.Setenv("SYNC_REVISION", "third")
+	require.NoError(t, r.waitDependencies(ctx, deps))
+	for _, tc := range []struct{ key, value string }{
+		{componentGenerationEnv, "2"}, {"SYNC_REVISION", "second"}, {componentUIDEnv, "deleted-uid"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			require.ErrorIs(t, r.waitDependencies(ctx, deps), errUtils.ErrOperatorRunSuperseded)
+			result := nativeTestResult(t, r)
+			require.True(t, result.failedBeforeDeploy())
+		})
+	}
 }
 
 func TestSelectRemoteRef(t *testing.T) {

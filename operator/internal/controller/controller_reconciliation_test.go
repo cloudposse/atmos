@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -86,26 +87,104 @@ func TestWithdrawalAfterReconcileReadCancelsReservedPod(t *testing.T) {
 	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(p), &core.Pod{})))
 }
 
-func TestPlanOnlyPodRetainedForCurrentSyncOnly(t *testing.T) {
+func TestReservedDeployWaitsForStackResume(t *testing.T) {
 	ctx := t.Context()
-	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", Revision: strings.Repeat("a", 40), PlanOnly: true})
-	r.object.SetAnnotations(map[string]string{api.SyncRevision: "a"})
-	require.NoError(t, r.Update(ctx, r.object))
-	require.NoError(t, r.schedule(ctx, teardownRepository))
+	r, p := reservedDeploy(t)
+	stack := api.Object(api.Stack)
+	stack.SetName("paused")
+	stack.SetNamespace(r.object.GetNamespace())
+	stack.Object[api.SpecField] = map[string]any{"stack": r.spec.Stack, "repositoryRef": map[string]any{"name": r.spec.RepositoryRef.Name}, "suspend": true}
+	require.NoError(t, r.Create(ctx, stack))
+	require.NoError(t, r.observePod(ctx, p))
 	refreshTeardownRun(t, r)
-	p := teardownPod(t, r)
-	p.Status.Phase = core.PodSucceeded
-	r.status.FinishedRun, r.status.FinishedGeneration, r.status.FinishedSync = p.Name, r.object.GetGeneration(), "a"
-	require.NoError(t, r.observePod(ctx, p))
-	require.Equal(t, p.UID, teardownPod(t, r).UID)
-	r.object.SetAnnotations(map[string]string{api.SyncRevision: "b"})
-	require.NoError(t, r.Update(ctx, r.object))
-	require.NoError(t, r.observePod(ctx, p))
-	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(p), &core.Pod{})))
-	require.NoError(t, r.schedule(ctx, teardownRepository))
+	require.Equal(t, "StackSuspended", r.status.Conditions[0].Reason)
+	require.Equal(t, p.UID, r.status.PendingDeploy.PodUID)
+	require.NotEmpty(t, teardownPod(t, r).Spec.SchedulingGates)
+	stack.Object[api.SpecField].(map[string]any)["suspend"] = false
+	require.NoError(t, r.Update(ctx, stack))
+	require.NoError(t, r.observePod(ctx, teardownPod(t, r)))
+	require.Empty(t, teardownPod(t, r).Spec.SchedulingGates)
+}
+
+func TestPodCheckoutPreservesLiteralEnvironment(t *testing.T) {
+	spec := api.ComponentSpec{Stack: "prod-$(HOSTNAME)", Component: "app-$$", Revision: strings.Repeat("a", 40)}
+	r := newTeardownRun(t, &spec)
+	r.object.SetAnnotations(map[string]string{api.SyncRevision: "$$(SYNC)"})
+	repository := "https://git.example/$(COMPONENT)/repo-$$.git"
+	p, err := r.runnerPod(repository, false)
+	require.NoError(t, err)
+	values := map[string]string{}
+	for _, v := range p.Spec.Containers[0].Env {
+		values[v.Name] = v.Value
+	}
+	require.Contains(t, values["COMPONENT"], "prod-$$(HOSTNAME)")
+	require.Contains(t, values["COMPONENT"], "app-$$$$")
+	require.Equal(t, "https://git.example/$$(COMPONENT)/repo-$$$$.git", values["REPOSITORY"])
+	require.Equal(t, "$$$$(SYNC)", values["SYNC_REVISION"])
+	check := func() {
+		t.Helper()
+		actual, _, err := podCheckout(p)
+		require.NoError(t, err)
+		require.Equal(t, spec, actual.Spec)
+		require.Equal(t, repository, actual.Repository)
+	}
+	check()
+	// Retained Pods from an earlier controller have no generation environment
+	// variable. Read their original checkout without changing literal dollars.
+	raw, err := json.Marshal(spec)
+	require.NoError(t, err)
+	p.Spec.Containers[0].Env = []core.EnvVar{{Name: "COMPONENT", Value: string(raw)}, {Name: "REPOSITORY", Value: repository}}
+	check()
+}
+
+func TestRetainedPreviewFollowsRepositoryAndSync(t *testing.T) {
+	ctx := t.Context()
+	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", RepositoryRef: api.Reference{Name: "repo"}, PlanOnly: true, Destroy: true})
+	repo := api.Object(api.Repository)
+	repo.SetName("repo")
+	repo.SetNamespace(r.object.GetNamespace())
+	repo.Object[api.SpecField] = map[string]any{"url": teardownRepository}
+	repo.Object["status"] = map[string]any{"resolvedRevision": first, "lastPollTime": time.Now().UTC().Format(time.RFC3339)}
+	require.NoError(t, r.Create(ctx, repo))
+	r.kind = api.Component
+	reconcileComponent := func() {
+		t.Helper()
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(r.object)})
+		require.NoError(t, err)
+	}
+	reconcileComponent()
+	preview := teardownPod(t, r)
+	preview.Status.Phase = core.PodSucceeded
+	preview.Status.ContainerStatuses = []core.ContainerStatus{{Name: "runner", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: `{"reason":"PendingApproval","plan":"first"}`}}}}
+	require.NoError(t, r.Status().Update(ctx, preview))
+	reconcileComponent()
+	reconcileComponent()
+	require.Equal(t, preview.Name, teardownPod(t, r).Name)
+	require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(repo), repo))
+	repo.Object["status"].(map[string]any)["resolvedRevision"] = second
+	require.NoError(t, r.Update(ctx, repo))
+	reconcileComponent()
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(preview), &core.Pod{})))
+	reconcileComponent()
 	next := teardownPod(t, r)
-	require.NotEqual(t, p.Name, next.Name)
-	require.Equal(t, "b", next.Annotations[api.SyncRevision])
+	checkout, _, err := podCheckout(next)
+	require.NoError(t, err)
+	require.Equal(t, second, checkout.Spec.Revision)
+	// A new sync also replaces a completed preview, even if the checkout
+	// is pinned to the same commit and the generation stays unchanged.
+	next.Status = preview.Status
+	require.NoError(t, r.Status().Update(ctx, next))
+	reconcileComponent()
+	refreshTeardownRun(t, r)
+	r.object.SetAnnotations(map[string]string{api.SyncRevision: second})
+	require.NoError(t, r.Update(ctx, r.object))
+	reconcileComponent()
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(next), &core.Pod{})))
+	reconcileComponent()
+	replacement := teardownPod(t, r)
+	require.NotEqual(t, next.Name, replacement.Name)
+	require.Equal(t, second, replacement.Annotations[api.SyncRevision])
 }
 
 func observeDestroyResult(t *testing.T, r *componentReconciliation, p *core.Pod, failed bool) {

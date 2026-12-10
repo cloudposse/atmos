@@ -492,5 +492,6 @@ var (
 	ErrOperatorPendingPlan         = errors.New("component has no current pending plan")
 	ErrOperatorGraphComponent      = errors.New("component absent from Atmos graph")
 	ErrOperatorAmbiguousDependency = errors.New("ambiguous dependency")
+	ErrOperatorRunSuperseded       = errors.New("component changed while the runner waited for dependencies")
 	ErrOperatorFailedDependency    = errors.New("dependency failed")
 )

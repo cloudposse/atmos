@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	reasonRunnerFailed         = "RunnerFailed"
 	reasonCheckoutFailed       = "CheckoutFailed"
 	reasonDependencyWaitFailed = "DependencyWaitFailed"
 	reasonApplied              = "Applied"
@@ -81,7 +82,7 @@ func readyMessage(s *status, reason string) string {
 		return "Atmos skipped this component."
 	case "PlanMismatch":
 		return fmt.Sprintf("No matching approval for %s. Review a fresh plan for this revision.", s.Plan)
-	case "RunnerFailed":
+	case reasonRunnerFailed:
 		if s.DependencyWaitFailed {
 			return fmt.Sprintf("Runner Pod %s failed while waiting for dependencies. The controller will retry.", s.FinishedRun)
 		}

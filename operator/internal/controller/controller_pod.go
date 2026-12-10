@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -17,6 +18,16 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/operator/internal/api"
 )
+
+const (
+	componentUIDEnv        = "ATMOS_COMPONENT_UID"
+	componentGenerationEnv = "ATMOS_COMPONENT_GENERATION"
+)
+
+// Kubernetes expands references in EnvVar.Value and treats $$ as a literal $.
+func literalEnvValue(value string) string {
+	return strings.ReplaceAll(value, "$", "$$")
+}
 
 func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Pod, error) {
 	o, spec, s := r.object, &r.spec, &r.status
@@ -45,10 +56,12 @@ func (r *componentReconciliation) runnerPod(url string, deleting bool) (*core.Po
 			Containers: []core.Container{{
 				Name: "runner", Image: r.image, Command: []string{"atmos-operator", "run"},
 				Env: []core.EnvVar{
-					{Name: "COMPONENT", Value: string(encoded)},
-					{Name: "REPOSITORY", Value: url},
+					{Name: componentUIDEnv, Value: string(o.GetUID())},
+					{Name: componentGenerationEnv, Value: strconv.FormatInt(o.GetGeneration(), decimalBase)},
+					{Name: "COMPONENT", Value: literalEnvValue(string(encoded))},
+					{Name: "REPOSITORY", Value: literalEnvValue(url)},
 					{Name: "DESTROY", Value: strconv.FormatBool(deleting)},
-					{Name: "SYNC_REVISION", Value: o.GetAnnotations()[api.SyncRevision]},
+					{Name: "SYNC_REVISION", Value: literalEnvValue(o.GetAnnotations()[api.SyncRevision])},
 				},
 			}},
 		},
@@ -69,8 +82,9 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 		return s.report(ctx, r.Client, o, "Running", sourceSHA(spec, o))
 	}
 	if s.FinishedRun == p.Name {
-		if spec.PlanOnly && !deleting && s.FinishedGeneration == o.GetGeneration() && s.FinishedSync == o.GetAnnotations()[api.SyncRevision] {
-			return nil
+		if spec.PlanOnly && !deleting && r.sameRun(false) {
+			r.retainedPod = p
+			return r.reconcileDesired(ctx)
 		}
 		return client.IgnoreNotFound(r.Delete(ctx, p))
 	}
@@ -142,6 +156,16 @@ func (r *componentReconciliation) releaseGatedPod(ctx context.Context, p *core.P
 	if s.PendingDeploy == nil || s.PendingDeploy.PodUID != p.UID {
 		return nil
 	}
+	if spec.Suspend {
+		return r.status.report(ctx, r.Client, live, "Suspended", sourceSHA(&spec, live))
+	}
+	paused, err := r.stackSuspended(ctx, live.GetNamespace(), &spec)
+	if err != nil {
+		return err
+	}
+	if paused {
+		return r.status.report(ctx, r.Client, live, "StackSuspended", sourceSHA(&spec, live))
+	}
 	base := p.DeepCopy()
 	p.Spec.SchedulingGates = slices.DeleteFunc(p.Spec.SchedulingGates, func(gate core.PodSchedulingGate) bool { return gate.Name == deployIdentityGate })
 	return r.Patch(ctx, p, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -187,7 +211,7 @@ func podResult(p *core.Pod) (runResult, string) {
 			continue
 		}
 		if err := json.Unmarshal([]byte(term.Message), &result); err != nil {
-			return runResult{}, "RunnerFailed"
+			return runResult{}, reasonRunnerFailed
 		}
 		if term.ExitCode == 0 {
 			switch result.Reason {
@@ -196,7 +220,7 @@ func podResult(p *core.Pod) (runResult, string) {
 			}
 		}
 	}
-	return result, "RunnerFailed"
+	return result, reasonRunnerFailed
 }
 
 func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string) error {
@@ -207,7 +231,7 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	executed := checkout.Spec
 	s.FinishedRepository = checkout.Repository
 	s.FinishedDestroy = destroy
-	s.DependencyWaitFailed = !destroy && reason == "RunnerFailed" && result.Reason == reasonDependencyWaitFailed && !result.DeployStarted
+	s.DependencyWaitFailed = !destroy && reason == reasonRunnerFailed && result.Reason == reasonDependencyWaitFailed && !result.DeployStarted
 	generation, err := strconv.ParseInt(p.Annotations["atmos.tools/generation"], decimalBase, generationBits)
 	if err != nil {
 		return err
@@ -238,7 +262,12 @@ func podCheckout(p *core.Pod) (*api.DeployAttempt, bool, error) {
 	if env == nil {
 		return nil, false, errUtils.ErrOperatorRunnerCheckout
 	}
+	// Pods predating the immutable Component identity stored unescaped values.
+	literal := slices.ContainsFunc(env, func(v core.EnvVar) bool { return v.Name == componentGenerationEnv })
 	for _, v := range env {
+		if literal {
+			v.Value = strings.ReplaceAll(v.Value, "$$", "$")
+		}
 		switch v.Name {
 		case "COMPONENT":
 			if err := json.Unmarshal([]byte(v.Value), &checkout.Spec); err != nil {
@@ -265,8 +294,8 @@ func (r *componentReconciliation) activePod(ctx context.Context) (*core.Pod, err
 		if !metav1.IsControlledBy(p, o) {
 			continue
 		}
-		if s.FinishedRun == p.Name && s.RunReason == "RunnerFailed" {
-			r.failedPod = p
+		if s.FinishedRun == p.Name && s.RunReason == reasonRunnerFailed {
+			r.retainedPod = p
 			continue
 		}
 		return p, nil

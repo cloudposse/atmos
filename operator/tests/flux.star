@@ -178,6 +178,18 @@ def applied(delivery):
     stack = resource("atmosstack", "local")
     return condition(stack).get("reason") == "ComponentsReady" and stack.get("status", {}).get("ready") == 3
 
+def delivery_status():
+    # Print only reconciliation fields. The runner Pod environment and the
+    # fixture namespace also contain credentials that must stay out of CI logs.
+    for namespace, kinds, columns in [
+        ("flux-system", "kustomizations.kustomize.toolkit.fluxcd.io", "ATTEMPTED:.status.lastAttemptedRevision,APPLIED:.status.lastAppliedRevision"),
+        ("default", "atmoscomponents", "GENERATION:.metadata.generation,DESIRED:.spec.revision,OBSERVED:.status.observedRevision,RUN:.status.runReason"),
+        ("default", "atmosstacks", "GENERATION:.metadata.generation,READY:.status.ready,COMPONENTS:.status.components"),
+    ]:
+        result = kubectl(["--request-timeout=5s", "-n", namespace, "get", kinds, "-o",
+                          "custom-columns=NAME:.metadata.name," + columns + ",CONDITIONS:.status.conditions[*].reason"], check=False)
+        print(kinds + "\n" + result.stdout + result.stderr)
+
 def held(revision, delivery):
     infra = flux("infrastructure")
     example = resource("atmoscomponent", "example")["status"]
@@ -204,7 +216,7 @@ def main():
     d = delivery_repo(s)
     first = publish(root, d, revision, "first")
     bootstrap(root, s)
-    until("both Flux Kustomizations to apply the reviewed delivery", lambda: applied(first))
+    until("both Flux Kustomizations to apply the reviewed delivery", lambda: applied(first), on_timeout=delivery_status)
     initial = capture(s, "reviewed", revision, first)
     check(initial["kubernetesPlan"] == first_review["plan"] and first_review["liveConfigMapVersion"] == "",
           "Initial Kubernetes apply did not match the PR preview")
@@ -218,7 +230,7 @@ def main():
     commit(s, "Change infrastructure and its dependent ConfigMap without a new plan review")
     revision = git(s, ["rev-parse", "HEAD"])
     second = publish(root, d, revision, "second")
-    until("Flux to report the missing review and block its dependent", lambda: held(revision, second))
+    until("Flux to report the missing review and block its dependent", lambda: held(revision, second), on_timeout=delivery_status)
     blocked = capture(s, "unreviewed", revision, second)
     check(blocked["kubernetesGeneration"] > initial["kubernetesGeneration"] and
           blocked["configMapRelease"] == "first" and blocked["configMapVersion"] == initial["configMapVersion"] and
@@ -232,7 +244,7 @@ def main():
     third_review = reviewed_delivery(s)
     revision = git(s, ["rev-parse", "HEAD"])
     third = publish(root, d, revision, "third")
-    until("Flux to deploy the reviewed replacement", lambda: applied(third))
+    until("Flux to deploy the reviewed replacement", lambda: applied(third), on_timeout=delivery_status)
     final = capture(s, "recovered", revision, third)
     check(final["kubernetesPlan"] == third_review["plan"] and final["kubernetesPlan"] != first_review["plan"] and
           third_review["liveConfigMapVersion"] == initial["configMapVersion"], "Kubernetes recovery did not match the replacement PR preview")

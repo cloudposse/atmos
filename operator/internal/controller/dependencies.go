@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -46,11 +47,15 @@ func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) err
 	if len(deps) == 0 {
 		return nil
 	}
+	uid, generation := podEnv.GetString(componentUIDEnv), podEnv.GetString(componentGenerationEnv)
 	waiting := ""
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, 10*time.Minute, true, func(ctx context.Context) (bool, error) {
 		list := api.Objects(api.Component)
 		if err := r.client.List(ctx, list, client.InNamespace(r.namespace)); err != nil {
 			return false, err
+		}
+		if uid != "" && !currentConsumer(list.Items, uid, generation, sync) {
+			return false, errUtils.ErrOperatorRunSuperseded
 		}
 		for _, dep := range deps {
 			ready, err := dependencyReady(list.Items, &r.spec, sync, dep)
@@ -66,6 +71,19 @@ func (r *runner) waitDependencies(ctx context.Context, deps []dependencyRef) err
 			r.record(runResult{Reason: reasonDependencyWaitFailed}))
 	}
 	return nil
+}
+
+// Both ends of a dependency can change independently during a wait. Only a
+// change to this runner's own Component proves its wait is obsolete.
+func currentConsumer(items []unstructured.Unstructured, uid, generation, sync string) bool {
+	for i := range items {
+		o := &items[i]
+		if string(o.GetUID()) == uid {
+			return o.GetDeletionTimestamp() == nil && strconv.FormatInt(o.GetGeneration(), decimalBase) == generation &&
+				o.GetAnnotations()[api.SyncRevision] == sync
+		}
+	}
+	return false
 }
 
 func dependencyReady(items []unstructured.Unstructured, s *api.ComponentSpec, sync string, dep dependencyRef) (bool, error) {
@@ -89,7 +107,7 @@ func dependencyReady(items []unstructured.Unstructured, s *api.ComponentSpec, sy
 		return false, nil
 	}
 	switch cond.Reason {
-	case "RunnerFailed", "PlanMismatch", "RepositoryMissing", "ReconcileFailed", api.ReasonPolicyDenied, api.ReasonPolicyEvaluationFailed:
+	case reasonRunnerFailed, "PlanMismatch", "RepositoryMissing", "ReconcileFailed", api.ReasonPolicyDenied, api.ReasonPolicyEvaluationFailed:
 		return false, fmt.Errorf("%w: %s/%s: %s", errUtils.ErrOperatorFailedDependency, dep.Stack, dep.Component, cond.Reason)
 	case reasonApplied:
 		return cond.Status == metav1.ConditionTrue, nil

@@ -29,11 +29,13 @@ def fixture(work, name, manifests=None, action="apply"):
 def resource(kind, name, namespace="default"):
     return kubectl(["-n", namespace, "get", kind, name, "-o", "json"]).data
 
-def until(description, ready):
+def until(description, ready, on_timeout=None):
     for _ in range(120):
         if ready():
             return
         run(["sleep", "2"])
+    if on_timeout:
+        on_timeout()
     fail("Timed out waiting for " + description)
 
 def _diagnostics(work):
@@ -213,6 +215,9 @@ stacks:
         ("aws", "floci/aws", "mirror.gcr.io/floci/floci:2.2.0"),
     ]:
         specs[name] = {"driver": driver, "ephemeral": True, "container": {"image": image}}
+    # Gitea migrates its disposable SQLite database before serving /api/healthz.
+    # Keep those writes on the container's tmpfs during the acceptance run.
+    specs["gitserver"]["container"]["env"] = {"GITEA__database__PATH": "/dev/shm/gitea.db"}
     fs.write_file(project + "/stacks/local.yaml", json.encode({"vars": {"stage": stack}, "components": {"emulator": specs}}))
     containers = {}
     for name in ["kubernetes", "gitserver", "aws"]:

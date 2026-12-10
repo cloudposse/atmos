@@ -221,10 +221,10 @@ func (r *reconciler) stackSuspended(ctx context.Context, namespace string, spec 
 
 type componentReconciliation struct {
 	*reconciler
-	object    *unstructured.Unstructured
-	spec      api.ComponentSpec
-	status    status
-	failedPod *core.Pod
+	object      *unstructured.Unstructured
+	spec        api.ComponentSpec
+	status      status
+	retainedPod *core.Pod
 }
 
 func (r *componentReconciliation) component(ctx context.Context) error {
@@ -317,9 +317,9 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 	if blocked := r.runPolicyCondition(ctx, deleting); blocked != nil {
 		return s.reportReady(ctx, r.Client, o, spec.Revision, blocked)
 	}
-	// Keep the failed Pod available for logs until a new run is due.
-	if r.failedPod != nil {
-		return client.IgnoreNotFound(r.Delete(ctx, r.failedPod))
+	// Keep the last preview or failed run available for inspection until a new run is due.
+	if r.retainedPod != nil {
+		return client.IgnoreNotFound(r.Delete(ctx, r.retainedPod))
 	}
 	pod, err := r.runnerPod(url, deleting)
 	if err != nil {
@@ -407,7 +407,7 @@ func (s *status) recordDeployment(checkout *api.DeployAttempt, destroy bool, res
 	if s.PendingDeploy != nil && s.PendingDeploy.PodUID == checkout.PodUID {
 		// A matching terminal result supersedes the Pod reservation. A
 		// failure without a result cannot rule out a partial deploy.
-		if reason == "RunnerFailed" && !result.failedBeforeDeploy() {
+		if reason == reasonRunnerFailed && !result.failedBeforeDeploy() {
 			s.rememberUncertain(checkout)
 		}
 		s.PendingDeploy = nil
@@ -471,7 +471,7 @@ func (r *componentReconciliation) reuseFinishedRun(url string, deleting bool) bo
 		return false
 	}
 	// Keep the failed Pod for diagnosis until the persisted backoff expires.
-	if s.RunReason == "RunnerFailed" && (deleting || s.DependencyWaitFailed) {
+	if s.RunReason == reasonRunnerFailed && (deleting || s.DependencyWaitFailed) {
 		return s.FinishedAt != nil && time.Since(s.FinishedAt.Time) < failedRunRetryDelay
 	}
 	return !r.driftDue(deleting)
