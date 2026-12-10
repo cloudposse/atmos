@@ -73,8 +73,29 @@ func (q *qualityClient) emptyPreviewSuite(r *qualityWorkflowRun) bool {
 		*suite.Count == 0 && suite.HeadSHA == r.HeadSHA && suite.Conclusion == "startup_failure"
 }
 
+type previewCycleEvidence struct {
+	closed        time.Time
+	open, matched bool
+}
+
+func (cycle *previewCycleEvidence) observe(event string, at, created time.Time) {
+	switch event {
+	case "closed":
+		cycle.closed, cycle.open = at, false
+		if !at.After(created) {
+			cycle.matched = false
+		}
+	case "reopened":
+		cycle.open = !cycle.closed.IsZero() && !at.Before(cycle.closed)
+		if cycle.open && !created.Before(cycle.closed) {
+			// GitHub can create the close run shortly after recording the reopen.
+			cycle.matched = true
+		}
+	}
+}
+
 func (q *qualityClient) reopenedAfterClose(number int, created time.Time) bool {
-	var closed, reopened time.Time
+	var cycle previewCycleEvidence
 	for page := 1; page <= githubapi.PageLimit; page++ {
 		var events []struct {
 			Event string
@@ -84,16 +105,10 @@ func (q *qualityClient) reopenedAfterClose(number int, created time.Time) bool {
 			return false
 		}
 		for _, event := range events {
-			switch event.Event {
-			case "closed":
-				closed, reopened = event.At, time.Time{}
-			case "reopened":
-				reopened = event.At
-			}
+			cycle.observe(event.Event, event.At, created)
 		}
 		if len(events) < githubapi.PageSize {
-			// Actions can create the close run after the reopen is already recorded.
-			return !closed.IsZero() && !reopened.Before(closed) && !created.Before(closed)
+			return cycle.open && cycle.matched
 		}
 	}
 	return false

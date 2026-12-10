@@ -98,7 +98,11 @@ jobs:
           step: start
           env: preview
           override: false
-          ref: ${{ github.event.workflow_run.pull_requests[0].head.ref }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          task: preview-pr-${{ env.PR_NUMBER }}
+          # Store ownership on the deployment itself before anything writes to S3.
+          payload: >-
+            {"repository_id":${{ github.event.repository.id }},"pr":${{ env.PR_NUMBER }},"prefix":"pr-${{ env.PR_NUMBER }}/"}
 
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -154,4 +158,4 @@ jobs:
           env: ${{ steps.deployment.outputs.env }}
           deployment_id: ${{ steps.deployment.outputs.deployment_id }}
           env_url: https://${{ env.DEPLOYMENT_HOST }}
-          auto_inactive: true
+          auto_inactive: false

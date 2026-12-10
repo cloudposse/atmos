@@ -4,6 +4,7 @@ package qualitygate
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ const (
 
 type previewReceipt struct {
 	run, suite    map[string]any
+	secondRun     map[string]any
 	timeline      []map[string]string
 	blob, prState string
 }
@@ -52,6 +54,14 @@ func TestHistoricalPreviewCleanup(t *testing.T) {
 		omit   bool
 	}{
 		{"recorded reopen", func(*previewReceipt) {}, true},
+		{"two runs across two complete cycles", func(f *previewReceipt) {
+			f.timeline = append(f.timeline,
+				map[string]string{"event": "closed", "created_at": "2026-12-10T21:00:00Z"},
+				map[string]string{"event": "reopened", "created_at": "2026-12-10T21:30:00Z"})
+			f.secondRun = maps.Clone(f.run)
+			f.secondRun["id"], f.secondRun["check_suite_id"] = 48639999999, 131488888888
+			f.secondRun["created_at"] = "2026-12-10T21:00:01Z"
+		}, true},
 		{"same path has a real failure", func(*previewReceipt) {}, true},
 		{"real cleanup failure", func(f *previewReceipt) { f.run["conclusion"] = "failure" }, false},
 		{"manual event", func(f *previewReceipt) { f.run["event"] = "workflow_dispatch" }, false},
@@ -85,6 +95,9 @@ func TestHistoricalPreviewCleanup(t *testing.T) {
 				switch {
 				case strings.Contains(path, "actions/runs?"):
 					runs := []any{other, f.run}
+					if f.secondRun != nil {
+						runs = append(runs, f.secondRun)
+					}
 					if tc.name == "same path has a real failure" {
 						runs = append(runs, map[string]any{
 							"id": 124, "head_sha": previewHead, "path": previewCleanupPath, "event": "workflow_dispatch",
@@ -94,7 +107,7 @@ func TestHistoricalPreviewCleanup(t *testing.T) {
 					return githubtest.Respond(map[string]any{"workflow_runs": runs}, response)
 				case strings.HasSuffix(path, "contents/"+previewCleanupPath+"?ref="+previewBase):
 					return githubtest.Respond(map[string]string{"sha": f.blob}, response)
-				case strings.HasSuffix(path, "check-suites/131487457369"):
+				case strings.HasSuffix(path, "check-suites/131487457369"), strings.HasSuffix(path, "check-suites/131488888888"):
 					return githubtest.Respond(f.suite, response)
 				case strings.HasSuffix(path, "issues/3854/timeline?per_page=100&page=1"):
 					if f.timeline == nil {

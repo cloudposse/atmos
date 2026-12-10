@@ -37,12 +37,17 @@ function setup(source = merged) {
     head_sha: pr.head.sha, event: 'pull_request', conclusion: 'success', pull_requests: [] };
   const context = { eventName: 'workflow_run', repo: { owner: 'cloudposse', repo: 'atmos' },
     payload: { repository: base, workflow_run: run } };
-  const deployment = { id: 42, creator: bot, environment: 'preview', ref: pr.head.ref, sha: pr.head.sha };
+  const deployment = { id: 42, creator: bot, task: 'deploy', environment: 'preview', ref: pr.head.ref, sha: pr.head.sha };
   const status = { state: 'success', creator: bot, environment: 'preview',
     environment_url: `https://pr-${pr.number}.atmos-docs.ue2.dev.plat.cloudposse.org` };
   const writes = [];
   const repos = {
     async listDeployments(request) {
+      if (request.task === `preview-pr-${pr.number}`) {
+        assert.equal(request.ref, undefined);
+        return { data: deployment.task === 'deploy' ? [] : [deployment] };
+      }
+      assert.equal(request.task, 'deploy');
       assert.equal(request.ref, source.head.ref);
       assert.equal(request.environment, 'preview');
       return { data: [deployment] };
@@ -81,7 +86,7 @@ test('synthetic owned deployment: remove only the verified closed PR prefix and 
   await f.clean();
   assert.deepEqual(f.writes[0], ['aws', ['s3', 'rm', 's3://local-fixture/pr-3860/', '--recursive', '--only-show-errors']]);
   assert.deepEqual(f.writes[1], { owner: 'cloudposse', repo: 'atmos', deployment_id: 42,
-    state: 'inactive', auto_inactive: false, environment: 'preview', environment_url: f.status.environment_url });
+    state: 'inactive', description: 'Removed verified PR preview', auto_inactive: false, environment: 'preview', environment_url: f.status.environment_url });
   assert.equal(f.writes.length, 2);
 });
 
@@ -118,7 +123,7 @@ const unsafe = {
   'wrong head repository': f => { f.run.head_repository = { id: 55 }; },
   'preview disabled': f => { f.pr.labels = [{ name: 'website-no-deploy' }]; },
   'deployment replaced after verification': f => { f.deployment.id = 53; },
-  'latest preview is a different SHA': f => { f.deployment.sha = reopened.head.sha; },
+  'deployment SHA is missing': f => { delete f.deployment.sha; },
   'deployment for another branch': f => { f.deployment.ref = 'other'; },
   'deployment has no trusted creator': f => { f.deployment.creator = null; },
   'status belongs to another PR': f => { f.status.environment_url = 'https://pr-3854.atmos-docs.ue2.dev.plat.cloudposse.org'; },
@@ -154,4 +159,67 @@ test('failed deletion is retryable and never publishes inactive', async () => {
   f.args.exec.exec = async () => { throw Error('fixture storage failure'); };
   await assert.rejects(f.clean, /storage failure/);
   assert.deepEqual(f.writes, []);
+});
+
+function recordOwnership(f) {
+  f.deployment.ref = f.deployment.sha;
+  f.deployment.task = `preview-pr-${f.pr.number}`;
+  f.deployment.payload = { repository_id: base.id, pr: f.pr.number, prefix: `pr-${f.pr.number}/` };
+}
+
+test('an earlier successful legacy deployment still owns the closed preview', async () => {
+  const f = setup();
+  f.deployment.sha = reopened.head.sha;
+  await f.clean();
+  assert.equal(f.writes.length, 2);
+});
+
+test('a failed partial upload at an earlier revision retains its PR prefix receipt', async () => {
+  const f = setup();
+  f.deployment.sha = reopened.head.sha;
+  recordOwnership(f);
+  f.status.state = 'failure';
+  delete f.status.environment_url;
+  await f.clean();
+  assert.equal(f.writes[0][1][2], 's3://local-fixture/pr-3860/');
+  assert.equal(f.writes[1].deployment_id, f.deployment.id);
+});
+
+for (const [key, value] of [['repository_id', 123], ['pr', 3854], ['prefix', 'pr-3854/']]) {
+  test(`a deployment with an incorrect ${key} leaves storage intact`, async () => {
+    const f = setup();
+    recordOwnership(f);
+    f.deployment.payload[key] = value;
+    await f.clean();
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('a failed legacy status cannot establish storage ownership', async () => {
+  const f = setup();
+  f.status.state = 'failure';
+  await f.clean();
+  assert.deepEqual(f.writes, []);
+});
+
+test('an explicitly removed preview stays inactive on repeated cleanup', async () => {
+  const f = setup();
+  recordOwnership(f);
+  Object.assign(f.status, { state: 'inactive', description: 'Removed verified PR preview' });
+  await f.clean();
+  assert.deepEqual(f.writes, []);
+});
+
+test('deploy records the PR and destination prefix before uploading files', () => {
+  const steps = workflow('deploy').jobs['website-deploy-preview'].steps;
+  const start = steps.findIndex(s => s.id === 'deployment');
+  const upload = steps.findIndex(s => s.uses === './.github/actions/s3-deploy');
+  assert.ok(start >= 0 && upload > start);
+  const inputs = steps[start].with;
+  assert.equal(inputs.task, 'preview-pr-${{ env.PR_NUMBER }}');
+  assert.equal(inputs.ref, '${{ github.event.workflow_run.head_sha }}');
+  const payload = JSON.parse(inputs.payload.replaceAll('${{ env.PR_NUMBER }}', '3860')
+    .replaceAll('${{ github.event.repository.id }}', String(base.id)));
+  assert.deepEqual(payload, { repository_id: base.id, pr: 3860, prefix: 'pr-3860/' });
+  assert.equal(steps[upload].with['s3-uri'], 's3://${{ env.S3_BUCKET_NAME }}/pr-${{ env.PR_NUMBER }}/');
 });

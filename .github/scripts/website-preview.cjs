@@ -48,30 +48,43 @@ async function resolveClosed({ github, context, core }) {
   return pr;
 }
 
-// Start from the newest deployment of this branch, even when it has a different
-// SHA. An older success cannot authorize deletion of the current preview.
+const removedPreview = 'Removed verified PR preview';
+
 async function ownedDeployment({ github, context, core }, pr) {
-  const { data: deployments } = await github.rest.repos.listDeployments({
-    ...context.repo, environment: 'preview', ref: pr.head.ref, per_page: 1,
-  });
-  const deployment = deployments[0];
+  const list = async filter => {
+    const { data } = await github.rest.repos.listDeployments({
+      ...context.repo, environment: 'preview', ...filter, per_page: 1,
+    });
+    return data[0];
+  };
+  const task = `preview-pr-${pr.number}`;
+  const recorded = await list({ task });
+  // Older deploys have no ownership payload. Their successful PR-specific URL
+  // and exact branch still identify the preview even after the PR head advances.
+  const deployment = recorded ?? await list({ ref: pr.head.ref, task: 'deploy' });
   if (!deployment || !isNumber(deployment.id) || deployment.environment !== 'preview' ||
-      deployment.sha !== pr.head.sha || deployment.ref !== pr.head.ref ||
-      deployment.creator?.login !== 'github-actions[bot]') {
-    core.warning('No current preview deployment with a verified ref and SHA.');
+      !shaPattern.test(deployment.sha) || deployment.creator?.login !== 'github-actions[bot]') {
+    core.warning('No verified preview deployment.');
     return;
   }
+  if (recorded) {
+    const owner = deployment.payload;
+    if (deployment.task !== task || deployment.ref !== deployment.sha ||
+        owner?.repository_id !== pr.base.repo.id || owner.pr !== pr.number ||
+        owner.prefix !== `pr-${pr.number}/`) return;
+  } else if (deployment.ref !== pr.head.ref || deployment.task !== 'deploy') return;
   const { data: statuses } = await github.rest.repos.listDeploymentStatuses({
     ...context.repo, deployment_id: deployment.id, per_page: 1,
   });
   const status = statuses[0];
-  if (status?.state === 'inactive') return;
-  if (status?.state !== 'success' || status.creator?.login !== 'github-actions[bot]' ||
-      status.environment !== 'preview' || status.environment_url !== previewURL(pr.number)) {
-    core.warning('The latest deployment status does not prove ownership of this PR preview.');
-    return;
+  if (recorded) {
+    if (status?.state === 'inactive' && status.creator?.login === 'github-actions[bot]' &&
+        status.description === removedPreview && status.environment_url === previewURL(pr.number)) return;
+    return deployment.id;
   }
-  return deployment.id;
+  if (status?.state === 'success' && status.creator?.login === 'github-actions[bot]' &&
+      status.environment === 'preview' && status.environment_url === previewURL(pr.number)) return deployment.id;
+  core.warning('Legacy deployment has no verified successful PR preview URL.');
 }
 
 async function cleanupTarget(args, number, expectedSHA) {
@@ -90,7 +103,7 @@ async function cleanup(args, number, expectedSHA, deploymentID) {
   await exec.exec('aws', ['s3', 'rm', `s3://${process.env.S3_BUCKET_NAME}/pr-${number}/`,
     '--recursive', '--only-show-errors']);
   await github.rest.repos.createDeploymentStatus({ ...context.repo, deployment_id: deploymentID,
-    state: 'inactive', auto_inactive: false, environment: 'preview', environment_url: previewURL(number) });
+    state: 'inactive', description: removedPreview, auto_inactive: false, environment: 'preview', environment_url: previewURL(number) });
 }
 
 module.exports = { cleanup, cleanupTarget, resolveClosed };
