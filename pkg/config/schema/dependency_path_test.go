@@ -15,7 +15,7 @@ func TestDependencyPathSchema(t *testing.T) {
 	require.NoError(t, err)
 	for _, field := range []string{"files", "folders"} {
 		require.NoError(t, deps.Validate(map[string]any{field: []any{"src/**", map[string]any{"literal": "src/[test]"}}}))
-		for _, invalid := range []any{map[string]any{"literal": ""}, map[string]any{"literal": nil}, map[string]any{"literal": "x", "extra": true}, map[string]any{"Path": "x", "Literal": true}} {
+		for _, invalid := range []any{map[string]any{}, map[string]any{"literal": ""}, map[string]any{"literal": nil}, map[string]any{"literal": "x", "extra": true}, map[string]any{"Path": "x", "Literal": true}} {
 			require.Error(t, deps.Validate(map[string]any{field: []any{invalid}}))
 		}
 	}

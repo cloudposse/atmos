@@ -42,4 +42,6 @@ func TestDependencyPathDecoderErrors(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte("!!int invalid"), &node))
 	require.ErrorIs(t, path.UnmarshalYAML(node.Content[0]), ErrInvalidDependencyPath)
 	require.ErrorIs(t, path.UnmarshalMapstructure(map[string]any{"literal": ""}), ErrInvalidDependencyPath)
+	require.ErrorIs(t, json.Unmarshal([]byte("{}"), &path), ErrInvalidDependencyPath)
+	require.ErrorIs(t, yaml.Unmarshal([]byte("{}"), &path), ErrInvalidDependencyPath)
 }

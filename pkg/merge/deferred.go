@@ -19,7 +19,7 @@ type DeferredValue struct {
 type DeferredMergeContext struct {
 	// FieldConversions are applied by the consumer after deferred evaluation, once the
 	// final field values are available. The map is immutable after structural merging.
-	FieldConversions map[string]func(any) (any, error)
+	FieldConversions map[string]func(value any, secretsMaskOnly bool) (any, error)
 	deferredValues   map[string][]*DeferredValue // Key is path joined with ".".
 	explicitTags     bool
 	precedence       int // Current precedence counter.
