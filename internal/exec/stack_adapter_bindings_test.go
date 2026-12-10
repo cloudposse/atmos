@@ -255,12 +255,44 @@ func TestMaskedBooleanListValidatesOtherElements(t *testing.T) {
 	mask := iolib.GetContext().Masker().Replacement()
 	bound := stackInputType{encodedType: `["list","bool"]`}
 	secret := yamlsource.Source{Tag: "!secret", Argument: "FLAG"}.Encode()
-	convert := bound.afterEvaluation([]any{secret, "false"}, delimiters.Default())
-	input := []any{mask, "false"}
-	got, err := convert(input, true)
-	require.NoError(t, err)
-	require.Equal(t, []any{mask, "false"}, got)
-	input[1] = mask
-	_, err = convert(input, true)
-	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	for _, source := range [][]any{{secret, "false"}, {"!unset", secret, "false"}} {
+		convert := bound.afterEvaluation(source, delimiters.Default())
+		input := []any{mask, "false"}
+		got, err := convert(input, true)
+		require.NoError(t, err)
+		require.Equal(t, []any{mask, "false"}, got)
+		input[1] = mask
+		_, err = convert(input, true)
+		require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	}
+}
+
+func TestDescribeStacksMasksListBindingAfterUnset(t *testing.T) {
+	for _, edition := range []string{"2026-10-19", "2026-10-20"} {
+		t.Run(edition, func(t *testing.T) {
+			config := bindingTestConfig(t, `name: prod
+vars:
+  flags:
+    - !unset
+    - !secret FEATURE_FLAG
+    - "false"
+components:
+  terraform:
+    app:
+      secrets:
+        vars:
+          FEATURE_FLAG: {store: missing-store}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flags, type: '["list","bool"]'}
+`)
+			config.Edition = edition
+			stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+			require.NoError(t, err)
+			app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			require.Equal(t, []any{iolib.GetContext().Masker().Replacement(), "false"}, app["vars"].(map[string]any)["enabled"])
+		})
+	}
 }

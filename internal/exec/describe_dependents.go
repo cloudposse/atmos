@@ -402,10 +402,11 @@ func matchLegacyContextFields(dependsOn *schema.ComponentDependency, provided, s
 // matchContextField checks a single context field for dependency matching.
 // If depValue is set, it must match providedValue. If depValue is empty, providedValue must match stackValue.
 func matchContextField(depValue, providedValue, stackValue string) bool {
-	if depValue != "" {
-		return providedValue == depValue
+	if depValue == "" {
+		depValue = stackValue
 	}
-	return providedValue == stackValue
+	// Revision comparisons can rule out a legacy edge only when both values are known.
+	return providedValue == depValue || isUnresolvedComponentOutput(providedValue) || isUnresolvedComponentOutput(depValue)
 }
 
 // hasDependencyEntries reports whether a `dependencies` section declares any

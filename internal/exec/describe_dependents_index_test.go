@@ -736,3 +736,29 @@ func TestDependencyIndexOutputBoundAttributes(t *testing.T) {
 	_, err = buildDependencyIndexWithError(stacks)
 	require.ErrorContains(t, err, "attributes")
 }
+
+func TestDependentNamesWithOutputBoundAttributes(t *testing.T) {
+	t.Parallel()
+	config := &schema.AtmosConfiguration{}
+	config.Stacks.NamePattern = "{stage}"
+	entry := dependencyIndexEntry{
+		StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
+		StackComponentVarsSection: map[string]any{"stage": "dev"},
+		SettingsSection: map[string]any{
+			"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": "{component}-{attributes}"},
+			"atlantis":  map[string]any{"project_template": map[string]any{"name": "{component}-{attributes}"}},
+		},
+	}
+	for _, tc := range []struct {
+		attributes any
+		want       string
+	}{
+		{yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode(), ""},
+		{[]any{"blue", "green"}, "app-blue-green"},
+	} {
+		entry.StackComponentVarsSection["attributes"] = tc.attributes
+		d := buildDependentEntry(config, &DescribeDependentsArgs{}, &entry)
+		require.Equal(t, tc.want, d.SpaceliftStack)
+		require.Equal(t, tc.want, d.AtlantisProject)
+	}
+}

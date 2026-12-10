@@ -423,3 +423,38 @@ func TestAffectedPolicyInventoryUsesARevisionSession(t *testing.T) {
 	_, err = affectedPolicyConfig(config, headRoot, baseRoot)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
+	t.Parallel()
+	// The comparison inventory retains the adapter's stage binding instead of reading state.
+	stage := yamlsource.Source{Tag: "!terraform.state", Argument: "env .stage", ComponentOutput: true}.Encode()
+	component := func(stage string, dep map[string]any) map[string]any {
+		return map[string]any{
+			"vars":     map[string]any{"stage": stage, "tenant": "acme"},
+			"settings": map[string]any{"depends_on": []any{dep}},
+		}
+	}
+	components := map[string]any{
+		"vpc":          component(stage, map[string]any{"component": "implicit", "stage": "dev"}),
+		"explicit":     component("prod", map[string]any{"component": "vpc", "stage": "dev"}),
+		"implicit":     component("dev", map[string]any{"component": "vpc"}),
+		"other-tenant": component("dev", map[string]any{"component": "vpc", "tenant": "other"}),
+		"other-stack":  component("dev", map[string]any{"component": "vpc", "stack": "other"}),
+	}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+	idx, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	a := schema.Affected{Stack: "dev", Component: "vpc", ComponentType: "terraform"}
+	err = addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, &dependentsOptions{stacks: stacks, depIdx: idx})
+	require.NoError(t, err)
+	names := make([]string, 0, len(a.Dependents))
+	for _, dep := range a.Dependents {
+		names = append(names, dep.Component)
+		if dep.Component == "implicit" {
+			require.Len(t, dep.Dependents, 1)
+			require.Equal(t, "vpc", dep.Dependents[0].Component)
+			require.Empty(t, dep.Dependents[0].Dependents)
+		}
+	}
+	require.ElementsMatch(t, []string{"explicit", "implicit"}, names)
+}

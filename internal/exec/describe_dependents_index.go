@@ -143,11 +143,15 @@ func isAbstractOrDisabled(componentMap map[string]any, componentName string) boo
 // An adapter output binding stays symbolic during revision comparison. Keep
 // it in the raw vars and omit it from the concrete context used for matching.
 func decodeDependencyContext(vars map[string]any, ctx *schema.Context) error {
-	if text, ok := vars["attributes"].(string); ok {
-		if source, tagged := yamlsource.Decode(text); tagged && source.ComponentOutput {
-			vars = maps.Clone(vars)
-			delete(vars, "attributes")
-		}
+	if isUnresolvedComponentOutput(vars["attributes"]) {
+		vars = maps.Clone(vars)
+		delete(vars, "attributes")
 	}
 	return mapstructure.Decode(vars, ctx)
+}
+
+func isUnresolvedComponentOutput(value any) bool {
+	text, _ := value.(string)
+	source, tagged := yamlsource.Decode(text)
+	return tagged && source.ComponentOutput
 }

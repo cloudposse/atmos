@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -24,6 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Discovered definitions are literal provider inventory data, so static inspection
@@ -133,9 +135,10 @@ func importConfigurationComponents(config *schema.AtmosConfiguration, uri string
 }
 
 type boundInputs struct {
-	values      map[string]any
-	conversions map[string]func(any, bool) (any, error)
-	delims      delimiters.Delimiters
+	values       map[string]any
+	conversions  map[string]func(any, bool) (any, error)
+	delims       delimiters.Delimiters
+	explicitTags bool
 }
 
 func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult, effectiveSettings map[string]any) (boundInputs, error) {
@@ -149,7 +152,16 @@ func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcess
 	if err != nil {
 		return boundInputs{}, err
 	}
-	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any, bool) (any, error)), delims: delims}
+	explicitTags, err := u.ExplicitYAMLTags(config)
+	if err != nil {
+		return boundInputs{}, err
+	}
+	inputs := boundInputs{
+		values:       make(map[string]any, len(bindings)),
+		conversions:  make(map[string]func(any, bool) (any, error)),
+		delims:       delims,
+		explicitTags: explicitTags,
+	}
 	for key, raw := range bindings {
 		binding, ok := raw.(map[string]any)
 		if !ok {
@@ -192,7 +204,7 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, overrid
 		return nil
 	}
 	constraint, _ := binding["type_constraint"].(string)
-	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint}
+	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint, explicitTags: inputs.explicitTags}
 	if deferredInput(value, inputs.delims) {
 		if !overridden {
 			inputs.conversions[key] = bound.afterEvaluation(value, inputs.delims)
@@ -221,7 +233,7 @@ func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimi
 		if err != nil && secretsMaskOnly {
 			// A null stands in for the unknown secret during validation only.
 			// Preserve the mask if the remaining value satisfies the constraint.
-			probe := nullMaskedSecrets(source, value, iolib.GetContext().Masker().Replacement())
+			probe := bound.nullMaskedSecrets(source, value, iolib.GetContext().Masker().Replacement())
 			if _, probeErr := bound.convert(probe); probeErr == nil {
 				return value, nil
 			}
@@ -230,7 +242,7 @@ func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimi
 	}
 }
 
-func nullMaskedSecrets(source, value any, mask string) any {
+func (bound stackInputType) nullMaskedSecrets(source, value any, mask string) any {
 	switch src := source.(type) {
 	case string:
 		if isMaskedSecretInput(src, value, mask) {
@@ -240,20 +252,34 @@ func nullMaskedSecrets(source, value any, mask string) any {
 		if obj, ok := value.(map[string]any); ok {
 			probe := make(map[string]any, len(obj))
 			for key, v := range obj {
-				probe[key] = nullMaskedSecrets(src[key], v, mask)
+				probe[key] = bound.nullMaskedSecrets(src[key], v, mask)
 			}
 			return probe
 		}
 	case []any:
-		if list, ok := value.([]any); ok && len(src) == len(list) {
-			probe := make([]any, len(list))
-			for i, v := range list {
-				probe[i] = nullMaskedSecrets(src[i], v, mask)
-			}
-			return probe
+		if list, ok := value.([]any); ok {
+			return bound.nullMaskedList(src, list, mask)
 		}
 	}
 	return value
+}
+
+func (bound stackInputType) nullMaskedList(source, list []any, mask string) []any {
+	if len(source) != len(list) {
+		// Skipped tags remain deferred. For an evaluated list, align the original
+		// secret positions using the same edition-aware !unset rule as evaluation.
+		source = slices.DeleteFunc(slices.Clone(source), func(item any) bool {
+			return configurationListItemUnset(item, nil, bound.explicitTags)
+		})
+	}
+	if len(source) != len(list) {
+		return list
+	}
+	probe := make([]any, len(list))
+	for i, v := range list {
+		probe[i] = bound.nullMaskedSecrets(source[i], v, mask)
+	}
+	return probe
 }
 
 func isMaskedSecretInput(source string, value any, mask string) bool {
@@ -293,6 +319,7 @@ func containsInputString(value any, matches func(string) bool) bool {
 
 type stackInputType struct {
 	key, name, encodedType, constraint string
+	explicitTags                       bool
 }
 
 func (b stackInputType) convert(input any) (any, error) {
