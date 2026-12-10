@@ -175,17 +175,19 @@ Affected public entry points:
 
 ## Validation
 
-- Regression tests run every public entry point listed above on that project and assert the shared
+- Regression tests run the public entry points on the shared `sourcetest` project and assert its
   expected values: an `Unevaluated` value for `!terraform.output`, `!env` and `!template`, the authored
   `'!env QUOTED'` as a `string`, and the absence of `atmos-yaml-source` and encoded source metadata.
   The expected values leave out `!repo-root`, which can resolve while loading, so its value is not
-  asserted; `pkg/utils/yaml_unmarshal_public_test.go` includes a `!repo-root` key but likewise does not
-  assert its value. The tests are `pkg/describe/public_api_sources_test.go`,
-  `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests),
+  asserted. These tests are `pkg/describe/public_api_sources_test.go`,
+  `pkg/spacelift/public_api_sources_test.go` (explicit and discovered manifests) and
   `pkg/stack/public_api_sources_test.go` (maps, raw configs, YAML documents that keep their tags and
-  decode back with `UnmarshalYAML` into the same values, and error results), and
-  `pkg/utils/yaml_unmarshal_public_test.go` (map, typed map and struct targets, and a YAML round trip),
-  plus `pkg/yaml/unmarshal_test.go` (`UnmarshalWithSources` keeping the transport).
+  decode back with `UnmarshalYAML` into the same values, and error results).
+- `pkg/utils/yaml_unmarshal_public_test.go` tests `UnmarshalYAML` on its own input instead of the shared
+  project (map, typed map and struct targets, and a YAML round trip). It asserts `Unevaluated` values
+  for `!terraform.output`, `!env` and `!store` and the authored `'!env QUOTED'` as a `string`; the input
+  has no `!template`, and it includes a `!repo-root` key without asserting its value.
+  `pkg/yaml/unmarshal_test.go` covers `UnmarshalWithSources` keeping the transport.
 - `TestProcessComponentInStackSkipsOnlyTheNamedFunctions` evaluates `!env` and `!template` while
   `!terraform.output` is skipped and returned as `Unevaluated`, without running terraform.
 - `pkg/function/yamlsource/unevaluated_test.go` covers YAML and JSON marshaling (scalar, empty and
