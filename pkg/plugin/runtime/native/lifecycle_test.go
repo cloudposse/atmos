@@ -33,15 +33,21 @@ func startFake(t *testing.T, ctx context.Context, mode string, opts ...Option) (
 	return handle, directory
 }
 
-// runHanging starts a command that never returns and reports the recorded process ids.
-func runHanging(t *testing.T, handle *Handle, directory string, ctx context.Context) (pids []int, result <-chan error) {
-	t.Helper()
+// invokeHanging starts a command that never returns and returns the channel its result arrives on.
+func invokeHanging(handle *Handle, ctx context.Context) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		done <- handle.Invoke(ctx, bridge.Invocation{Namespace: "test"}, func(ctx context.Context, invocation *pluginv1.Invocation) error {
 			return handle.Command(ctx, &pluginv1.CommandRequest{Invocation: invocation, Name: "hang"}, nopWriter{}, nopWriter{})
 		})
 	}()
+	return done
+}
+
+// runHanging starts a command that never returns and reports the recorded process ids.
+func runHanging(t *testing.T, handle *Handle, directory string, ctx context.Context) (pids []int, result <-chan error) {
+	t.Helper()
+	done := invokeHanging(handle, ctx)
 	require.Eventually(t, func() bool {
 		recorded, err := fakeplugin.PIDs(directory)
 		return err == nil && len(recorded) > 0
@@ -76,6 +82,24 @@ func TestCancellingContextKillsPluginProcess(t *testing.T) {
 		require.Error(t, err)
 	case <-time.After(eventually):
 		t.Fatal("Invoke must return after cancellation")
+	}
+	requireGone(t, pids)
+}
+
+func TestOwnedCleanupDoesNotSubscribeToPrematurePluginInterruption(t *testing.T) {
+	previous := notifySignals
+	notifySignals = func(chan<- os.Signal, ...os.Signal) { t.Fatal("owned cleanup must retain signal custody") }
+	t.Cleanup(func() { notifySignals = previous })
+	ctx, cancel := signals.OwnedCleanupContext(t.Context(), time.Minute)
+	defer cancel()
+	handle, directory := startFake(t, ctx, fakeplugin.ModeHang)
+	pids, result := runHanging(t, handle, directory, ctx)
+	cancel()
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	case <-time.After(eventually):
+		t.Fatal("bounded owned context must still stop the plugin")
 	}
 	requireGone(t, pids)
 }
@@ -169,11 +193,18 @@ func TestCallTimeoutStopsPluginAndReportsDeadline(t *testing.T) {
 }
 
 func TestCallerDeadlineIsReportedAsPluginTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
+	// The caller's deadline passes only once the plugin is running its command. A fixed short
+	// timeout could pass before the plugin starts, which is slow under the race detector.
+	ctx := newExpiringContext(t.Context())
 	handle, directory := startFake(t, t.Context(), fakeplugin.ModeHang)
 	pids, result := runHanging(t, handle, directory, ctx)
-	require.ErrorIs(t, <-result, errUtils.ErrPluginTimeout)
+	ctx.expire()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, errUtils.ErrPluginTimeout)
+	case <-time.After(eventually):
+		t.Fatal("Invoke must return after the caller's deadline passes")
+	}
 	requireGone(t, pids)
 }
 

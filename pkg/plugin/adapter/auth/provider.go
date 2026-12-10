@@ -32,16 +32,24 @@ type Services struct {
 
 // Definition binds a statically validated export to its immutable package executable.
 type Definition struct {
-	Package     string
-	Expected    *pluginv1.DescribeResponse
-	Executable  string
-	Directory   string
-	Outputs     []string
-	Schema      func(any) error
-	Services    Services
-	Credentials *credential.Registry
-	// Timeout bounds every call into the plugin; zero means no deadline.
+	Package    string
+	Expected   *pluginv1.DescribeResponse
+	Executable string
+	Directory  string
+	Outputs    []string
+	Schema     func(any) error
+	// SchemaTarget selects principal or spec for identity validation; empty preserves principal.
+	SchemaTarget string
+	Services     Services
+	Credentials  *credential.Registry
+	// Timeout bounds every call into the plugin; zero means no deadline. In an interactive
+	// call, time spent waiting for the user to sign in does not count against it.
 	Timeout time.Duration
+	// InteractionLimit bounds that user wait when Timeout is set; zero means
+	// native.DefaultInteractionLimit. It comes from plugins.packages.<alias>.interaction_timeout.
+	InteractionLimit time.Duration
+	// Alias is the package's key under plugins.packages, so errors can name its configuration.
+	Alias string
 }
 
 // ProviderConstructor supplies the same full-configuration constructor used by built-in auth.
@@ -92,11 +100,11 @@ func (p *provider) Authenticate(ctx context.Context) (types.ICredentials, error)
 	}
 	var result types.ICredentials
 	err = p.definition.invoke(ctx, p.name, p.realm, p.sessionSettings(), func(call *invocation) error {
-		stream, err := call.handle.Provider.Authenticate(ctx, &pluginv1.ProviderRequest{Invocation: call.request, Name: p.name, Kind: p.Kind(), Spec: spec, Realm: p.realm})
+		stream, err := call.handle.Provider.Authenticate(call.ctx, &pluginv1.ProviderRequest{Invocation: call.request, Name: p.name, Kind: p.Kind(), Spec: spec, Realm: p.realm})
 		if err != nil {
 			return err
 		}
-		envelope, err := receiveCredentials(stream)
+		envelope, err := receiveCredentials(stream, interactionHandler(call.ctx, call.request.GetInteractive(), presentDeviceCode), call.awaitUser)
 		if err != nil {
 			return err
 		}
@@ -115,7 +123,7 @@ func (p *provider) Logout(ctx context.Context) error {
 		return err
 	}
 	return p.definition.logout(ctx, p.name, p.realm, p.sessionSettings(), func(call *invocation) error {
-		_, err := call.handle.Provider.Logout(ctx, &pluginv1.ProviderRequest{Invocation: call.request, Name: p.name, Kind: p.Kind(), Spec: spec, Realm: p.realm})
+		_, err := call.handle.Provider.Logout(call.ctx, &pluginv1.ProviderRequest{Invocation: call.request, Name: p.name, Kind: p.Kind(), Spec: spec, Realm: p.realm})
 		return err
 	})
 }

@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
 	"github.com/cloudposse/atmos/pkg/plugin/manifest"
+	"github.com/cloudposse/atmos/pkg/plugin/testkit/gobuild"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -41,9 +41,9 @@ func buildSecretPlugin(t *testing.T) string {
 	require.NoError(t, err)
 	executable := filepath.Join(packageDir, manifest.Executable(definition, install.CurrentPlatform()))
 	require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", executable, ".")
-	command.Dir = pluginSource
-	output, err := command.CombinedOutput()
+	// The plugin is its own module, so its dependencies may not be in the root module's cache yet; retry a
+	// build that fails only because a download from the module proxy was interrupted.
+	output, err := gobuild.Build(t.Context(), pluginSource, []string{"-o", executable, "."})
 	require.NoError(t, err, "%s", output)
 	return packageDir
 }
@@ -55,10 +55,10 @@ func TestNativeSecretStoreProviderAndEnvironmentIdentity(t *testing.T) {
 	packageDir := buildSecretPlugin(t)
 	t.Setenv("ATMOS_KEYRING_TYPE", "memory")
 	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
-	backend := store.NewMockStore(gomock.NewController(t))
-	backend.EXPECT().GetKey("service/token").Return("integration-private-token", nil)
-	providerConfig := schema.Provider{Kind: "secrets/store", Spec: map[string]any{"credentials": map[string]any{"api-token": map[string]any{"store": "vault", "key": "service/token"}}}}
-	identityConfig := schema.Identity{Kind: "secrets/env", Via: &schema.IdentityVia{Provider: "vault-provider"}, Principal: map[string]any{"environment": map[string]any{"SERVICE_TOKEN": "api-token"}}}
+	backend := store.NewMockFieldStore(gomock.NewController(t))
+	backend.EXPECT().GetKeyField("service/account", "api_token").Return("integration-private-token", nil)
+	providerConfig := schema.Provider{Kind: "secrets/store", Spec: map[string]any{"credentials": map[string]any{"api-token": map[string]any{"store": "vault", "path": "service/account", "field": "api_token"}}}}
+	identityConfig := schema.Identity{Kind: "secrets/env", Via: &schema.IdentityVia{Provider: "vault-provider"}, Spec: map[string]any{"env": map[string]any{"SERVICE_TOKEN": `{{ index .credentials "api-token" }}`}}}
 	atmos := &schema.AtmosConfiguration{
 		Auth:   schema.AuthConfig{Providers: map[string]schema.Provider{"vault-provider": providerConfig}, Identities: map[string]schema.Identity{"service": identityConfig}},
 		Stores: store.StoreRegistry{"vault": backend}, StoresConfig: store.StoresConfig{"vault": {Secret: true}},
@@ -77,7 +77,9 @@ func TestNativeSecretStoreProviderAndEnvironmentIdentity(t *testing.T) {
 	require.NoError(t, identity.Validate())
 	environmentCredentials, err := identity.Authenticate(t.Context(), credentials)
 	require.NoError(t, err)
-	require.NoError(t, identity.PostAuthenticate(t.Context(), &types.PostAuthenticateParams{Credentials: environmentCredentials}))
+	authContext := &schema.AuthContext{}
+	require.NoError(t, identity.PostAuthenticate(t.Context(), &types.PostAuthenticateParams{AuthContext: authContext, Credentials: environmentCredentials}))
+	require.Equal(t, map[string]string{"SERVICE_TOKEN": "integration-private-token"}, authContext.Environment)
 	environment, err := identity.PrepareEnvironment(t.Context(), map[string]string{"service_token": "old", "OTHER": "preserved"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"SERVICE_TOKEN": "integration-private-token", "OTHER": "preserved"}, environment)
@@ -90,7 +92,7 @@ func TestNativeSecretStoreProviderAndEnvironmentIdentity(t *testing.T) {
 	require.NoError(t, provider.Logout(t.Context()))
 
 	// Exercise ordinary auth-manager orchestration and cached environment reuse.
-	backend.EXPECT().GetKey("service/token").Return("integration-private-token", nil)
+	backend.EXPECT().GetKeyField("service/account", "api_token").Return("integration-private-token", nil)
 	manager, err := auth.NewAuthManager(&atmos.Auth, authcredentials.NewCredentialStoreWithConfig(&atmos.Auth), validation.NewValidator(), nil, "")
 	require.NoError(t, err)
 	for range 2 {

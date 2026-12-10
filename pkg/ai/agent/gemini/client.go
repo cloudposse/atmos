@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"context"
+	"math"
+	"time"
 
 	"google.golang.org/genai"
 
@@ -19,7 +21,7 @@ const (
 	// DefaultMaxTokens is the default maximum number of tokens in AI responses.
 	DefaultMaxTokens = 8192
 	// DefaultModel is the default Gemini model.
-	DefaultModel = "gemini-2.5-flash"
+	DefaultModel = "gemini-3.8-flash"
 	// DefaultAPIKeyEnvVar is the default environment variable name for the API key (used in error hints).
 	DefaultAPIKeyEnvVar = "GEMINI_API_KEY"
 )
@@ -55,8 +57,10 @@ func NewClient(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Cl
 	}
 
 	// Create Gemini client.
-	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey: apiKey,
+	timeout := requestTimeout(atmosConfig)
+	client, err := newGenaiClient(ctx, &genai.ClientConfig{
+		APIKey:      apiKey,
+		HTTPOptions: genai.HTTPOptions{Timeout: &timeout},
 	})
 	if err != nil {
 		return nil, errUtils.Build(errUtils.ErrAIClientCreation).
@@ -71,6 +75,30 @@ func NewClient(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Cl
 	}, nil
 }
 
+// newGenaiClient creates the SDK client. It is a variable so tests can capture the config passed to it.
+var newGenaiClient = genai.NewClient
+
+// requestTimeout returns the HTTP request timeout, honoring ai.timeout_seconds.
+func requestTimeout(atmosConfig *schema.AtmosConfiguration) time.Duration {
+	if atmosConfig != nil && atmosConfig.AI.TimeoutSeconds > 0 {
+		return time.Duration(atmosConfig.AI.TimeoutSeconds) * time.Second
+	}
+	return base.DefaultRequestTimeout
+}
+
+// generateContentConfig builds the request config shared by every send method.
+// It applies the configured max_tokens as the response limit; zero leaves the model default.
+func (c *Client) generateContentConfig(geminiTools []*genai.Tool) *genai.GenerateContentConfig {
+	config := &genai.GenerateContentConfig{
+		Tools: geminiTools,
+	}
+	if c.config.MaxTokens > 0 {
+		// MaxOutputTokens is an int32; clamp so a very large configured value cannot wrap on 64-bit systems.
+		config.MaxOutputTokens = int32(min(c.config.MaxTokens, math.MaxInt32))
+	}
+	return config
+}
+
 // SendMessage sends a message to the AI and returns the response.
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "gemini.Client.SendMessage")()
@@ -78,7 +106,7 @@ func (c *Client) SendMessage(ctx context.Context, message string) (string, error
 	// Use the convenience function to create content from text.
 	content := genai.NewContentFromText(message, genai.RoleUser)
 
-	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, []*genai.Content{content}, nil)
+	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, []*genai.Content{content}, c.generateContentConfig(nil))
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrAISendMessage).
 			WithCause(err).
@@ -116,9 +144,7 @@ func (c *Client) SendMessageWithTools(ctx context.Context, message string, avail
 	content := genai.NewContentFromText(message, genai.RoleUser)
 
 	// Create GenerateContentConfig with tools.
-	config := &genai.GenerateContentConfig{
-		Tools: geminiTools,
-	}
+	config := c.generateContentConfig(geminiTools)
 
 	// Send message with tools.
 	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, []*genai.Content{content}, config)
@@ -143,7 +169,7 @@ func (c *Client) SendMessageWithHistory(ctx context.Context, messages []types.Me
 	geminiContents := convertMessagesToGeminiFormat(messages)
 
 	// Send messages.
-	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, geminiContents, nil)
+	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, geminiContents, c.generateContentConfig(nil))
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrAISendMessage).
 			WithCause(err).
@@ -182,9 +208,7 @@ func (c *Client) SendMessageWithToolsAndHistory(ctx context.Context, messages []
 	geminiTools := convertToolsToGeminiFormat(availableTools)
 
 	// Create GenerateContentConfig with tools.
-	config := &genai.GenerateContentConfig{
-		Tools: geminiTools,
-	}
+	config := c.generateContentConfig(geminiTools)
 
 	// Send messages with tools.
 	response, err := c.client.Models.GenerateContent(ctx, c.config.Model, geminiContents, config)
@@ -408,8 +432,9 @@ func extractGeminiFunctionCalls(functionCalls []*genai.FunctionCall, result *typ
 // extractGeminiUsage extracts usage metadata and adds it to the result.
 func extractGeminiUsage(metadata *genai.GenerateContentResponseUsageMetadata, result *types.Response) {
 	result.Usage = &types.Usage{
-		InputTokens:         int64(metadata.PromptTokenCount),
-		OutputTokens:        int64(metadata.CandidatesTokenCount),
+		InputTokens: int64(metadata.PromptTokenCount),
+		// Gemini reports thinking tokens separately from candidates, but bills them as output.
+		OutputTokens:        int64(metadata.CandidatesTokenCount) + int64(metadata.ThoughtsTokenCount),
 		TotalTokens:         int64(metadata.TotalTokenCount),
 		CacheReadTokens:     int64(metadata.CachedContentTokenCount),
 		CacheCreationTokens: 0, // Gemini doesn't separately report cache creation tokens.

@@ -5,6 +5,12 @@ atmos:
   url: https://github.com/cloudposse/atmos
   image_url: https://github.com/cloudposse/atmos/raw/main/docs/img/atmos-logo-128.svg
 
+noeljackson:
+  name: Noel Jackson
+  title: Community Contributor
+  url: https://github.com/noeljackson
+  image_url: https://github.com/noeljackson.png
+
 nitrocode:
   name: nitrocode
   title: CEO of Infralicious
@@ -106,3 +112,15 @@ hashfunc:
   title: Contributor
   url: https://github.com/hashfunc
   image_url: https://github.com/hashfunc.png
+
+ZoesDev:
+  name: ZoesDev
+  title: Community Contributor
+  url: https://github.com/ZoesDev
+  image_url: https://github.com/ZoesDev.png
+
+thejrose1984:
+  name: thejrose1984
+  title: Community Contributor
+  url: https://github.com/thejrose1984
+  image_url: https://github.com/thejrose1984.png

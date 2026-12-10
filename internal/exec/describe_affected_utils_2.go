@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/hashicorp/terraform-config-inspect/tfconfig"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -18,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
+	"github.com/cloudposse/atmos/pkg/terraform/inspect"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -272,9 +272,10 @@ func deepEqualValues(a, b any) bool {
 		aSource, aTagged := yamlsource.Decode(aTyped)
 		bSource, bTagged := yamlsource.Decode(bTyped)
 		if aTagged || bTagged {
-			return aTagged && bTagged && aSource.Tag == bSource.Tag && aSource.Argument == bSource.Argument
+			return aTagged && bTagged && aSource.Tag == bSource.Tag && yamlsource.Comparable(aSource.Argument) == yamlsource.Comparable(bSource.Argument)
 		}
-		return aTyped == bTyped
+		// Embedded source metadata includes checkout paths, which differ between the compared trees.
+		return yamlsource.Comparable(aTyped) == yamlsource.Comparable(bTyped)
 
 	case int:
 		bTyped, ok := b.(int)
@@ -395,7 +396,10 @@ func areTerraformComponentModulesChanged(
 		return false, err
 	}
 
-	terraformConfiguration, diags := tfconfig.LoadModule(componentPathAbs)
+	// OpenTofu 1.9+ provider iteration is a terraform-config-inspect static-parser limitation, not a
+	// configuration error, so inspect.LoadModule sets those diagnostics aside. The parser records it and
+	// keeps loading, so the module calls it returns are complete and still drive affected detection below.
+	terraformConfiguration, diags, _ := inspect.LoadModule(componentPathAbs)
 	if diags.HasErrors() {
 		diagErr := diags.Err()
 
@@ -508,7 +512,7 @@ func addAffectedSpaceliftAdminStack(
 			return nil, err
 		}
 	} else {
-		adminStackContextPrefix, err = cfg.GetContextPrefix(currentStackName, adminStackContext, GetStackNamePattern(atmosConfig), currentStackName)
+		adminStackContextPrefix, err = cfg.GetContextPrefix(currentStackName, &adminStackContext, GetStackNamePattern(atmosConfig), currentStackName)
 		if err != nil {
 			return nil, err
 		}
@@ -550,7 +554,7 @@ func addAffectedSpaceliftAdminStack(
 									return nil, err
 								}
 							} else {
-								contextPrefix, err = cfg.GetContextPrefix(stackName, context, GetStackNamePattern(atmosConfig), stackName)
+								contextPrefix, err = cfg.GetContextPrefix(stackName, &context, GetStackNamePattern(atmosConfig), stackName)
 								if err != nil {
 									return nil, err
 								}

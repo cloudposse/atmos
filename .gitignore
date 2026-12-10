@@ -62,7 +62,11 @@ tools/gomodcheck/.gomodcheck
 .DS_Store
 /variant
 *.tar
+# Frozen compatibility fixtures must be committed even when they are archives.
+!pkg/artifact/compat/testdata/**/*.tar
 *.gz
+# Byte-exact compatibility fixtures whose digests the tests pin.
+!/pkg/artifact/compat/testdata/**/*.tar
 /bin
 
 # Nix
@@ -77,6 +81,7 @@ tools/gomodcheck/.gomodcheck
 credentials
 # Authentication credential sources are code, not local credential files.
 !/pkg/auth/credentials/
+!/pkg/auth/providers/aws/saml2aws/helper/credentials/
 
 # Tool version managers
 .tool-versions

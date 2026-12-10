@@ -149,9 +149,7 @@ func ResolveConfigCandidates(opts ...CandidateOption) ([]ConfigCandidate, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.addProfiles(&o); err != nil {
-		return nil, err
-	}
+	r.addProfiles(&o)
 	return dedupeCandidates(r.candidates), nil
 }
 
@@ -201,14 +199,23 @@ func (r *candidateResolver) addDiscovered(cliConfigPath string) error {
 	}
 	r.addExplicitPaths(cliConfigPath)
 
-	// With no config file at all the loader falls back to the built-in defaults and still reads the
-	// git root's atmos.d (mergeDefaultImports on the git root).
+	// Without a base file the loader applies standalone fragments over its defaults.
 	if !r.hasExistingBase() {
-		if root := defaultConfigGitRootDir(r.wd); root != "" {
-			r.addAtmosD(root)
-		}
+		r.addStandaloneAtmosD()
 	}
 	return nil
+}
+
+// addStandaloneAtmosD mirrors mergeStandaloneImports. The resolver does not parse configuration,
+// so it selects the edition behavior from the --edition flag or ATMOS_EDITION only.
+func (r *candidateResolver) addStandaloneAtmosD() {
+	if standaloneFragmentsReported(preConfigEditionPin()) {
+		r.addAtmosD(r.wd)
+		return
+	}
+	if root := defaultConfigGitRootDir(r.wd); root != "" {
+		r.addAtmosD(root)
+	}
 }
 
 // addAmbient adds the system-wide and per-user configs, which sit below project config.
@@ -329,26 +336,22 @@ func (r *candidateResolver) addAtmosDDirs(dir, suffix string) {
 }
 
 // addProfiles mirrors loadProfiles for the active profiles only.
-func (r *candidateResolver) addProfiles(o *candidateOptions) error {
+func (r *candidateResolver) addProfiles(o *candidateOptions) {
 	if len(o.profiles) == 0 {
-		return nil
+		return
 	}
 	cfg := &schema.AtmosConfiguration{
 		CliConfigPath:             r.profileConfigPath(),
 		ProfilesBasePathConfigDir: o.profilesBasePathConfigDir,
 	}
 	cfg.Profiles.BasePath = o.profilesBasePath
-	locations, err := discoverProfileLocations(cfg)
-	if err != nil {
-		return err
-	}
+	locations := discoverProfileLocations(cfg)
 	for _, name := range o.profiles {
 		if name == "" || name == ProfileFlagSelectValue {
 			continue
 		}
 		r.addProfile(name, locations)
 	}
-	return nil
 }
 
 // addProfile adds the files of one profile, or a single non-existent candidate when it cannot be found.

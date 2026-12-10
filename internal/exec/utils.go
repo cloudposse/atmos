@@ -15,11 +15,11 @@ import (
 	"sync"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/hashicorp/terraform-config-inspect/tfconfig"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	"github.com/cloudposse/atmos/pkg/component/typedetect"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/deferred"
@@ -28,7 +28,9 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	tfbackend "github.com/cloudposse/atmos/pkg/terraform/backend"
+	"github.com/cloudposse/atmos/pkg/terraform/inspect"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
@@ -454,7 +456,7 @@ func FindStacksMap(atmosConfig *schema.AtmosConfiguration, ignoreMissingFiles bo
 	defer perf.Track(atmosConfig, "exec.FindStacksMap")()
 
 	// Skip cache when provenance tracking is enabled, as we need to capture merge context and positions during processing.
-	if !atmosConfig.TrackProvenance {
+	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil {
 		// Generate cache key.
 		cacheKey := getFindStacksMapCacheKey(atmosConfig, ignoreMissingFiles)
 
@@ -485,8 +487,12 @@ func FindStacksMap(atmosConfig *schema.AtmosConfiguration, ignoreMissingFiles bo
 		return nil, nil, nil, err
 	}
 
+	if err := mergeConfigurationStacks(atmosConfig, stacksMap, rawStackConfigs, deferredContexts); err != nil {
+		return nil, nil, nil, err
+	}
+
 	// Cache the result only when provenance tracking is disabled.
-	if !atmosConfig.TrackProvenance {
+	if !atmosConfig.TrackProvenance && atmosConfig.ComponentConfigurations == nil {
 		cacheKey := getFindStacksMapCacheKey(atmosConfig, ignoreMissingFiles)
 		findStacksMapCacheMu.Lock()
 		findStacksMapCache[cacheKey] = &findStacksMapCacheEntry{
@@ -1127,6 +1133,12 @@ func processStacks(
 	configAndStacksInfo.ComponentSection["deps"] = componentDeps
 	configAndStacksInfo.ComponentSection["deps_all"] = componentDepsAll
 
+	// Admission runs before workspace and Spacelift/Atlantis name templates: a template
+	// can read an identity-backed store, and a failure there must not mask a denial.
+	if err := enforceComponentAdmission(atmosConfig, &configAndStacksInfo); err != nil {
+		return configAndStacksInfo, err
+	}
+
 	// Terraform workspace.
 	workspace, err := BuildTerraformWorkspace(atmosConfig, configAndStacksInfo)
 	if err != nil {
@@ -1142,10 +1154,6 @@ func processStacks(
 	// is a snapshot of ComponentSection taken before templates run. Computing them
 	// here (instead of after templates) doesn't lose any information.
 	if err := computeSpaceliftAndAtlantisNames(atmosConfig, &configAndStacksInfo); err != nil {
-		return configAndStacksInfo, err
-	}
-
-	if err := enforceComponentAdmission(atmosConfig, &configAndStacksInfo); err != nil {
 		return configAndStacksInfo, err
 	}
 
@@ -1185,7 +1193,7 @@ func processStacks(
 		}
 		componentSectionStr, err := atmosYaml.ConvertToYAMLPreservingDelimiters(
 			templateInput,
-			effectiveComponentTemplateDelimiters(atmosConfig, &settingsSectionStruct),
+			delimiters.ForComponent(atmosConfig, &settingsSectionStruct),
 		)
 		if err != nil {
 			return configAndStacksInfo, err
@@ -1349,9 +1357,14 @@ func processStacks(
 	case cfg.TerraformComponentType:
 		componentPath := constructTerraformComponentWorkingDir(atmosConfig, &configAndStacksInfo)
 		componentInfo[cfg.ComponentPathSectionName] = componentPath
-		terraformConfiguration, diags := tfconfig.LoadModule(componentPath)
+		// OpenTofu 1.9+ provider iteration (`provider = aws.by_account[each.key]`) is a terraform-config-inspect
+		// static-parser limitation, so inspect.LoadModule returns those diagnostics separately from diags.
+		// The module is still complete apart from those provider references, so keep it: consumers such as
+		// terraformSensitiveVarKeys need its variable declarations.
+		terraformConfiguration, diags, providerIteration := inspect.LoadModule(componentPath)
 		if !diags.HasErrors() {
 			componentInfo[terraformConfigKey] = terraformConfiguration
+			terraformcomponent.RecordProviderIterationSkip(componentInfo, providerIteration)
 		} else {
 			diagErr := diags.Err()
 
@@ -1418,6 +1431,8 @@ func processStacks(
 					log.Debug("Skipping terraform-config-inspect validation for known module-source-interpolation diagnostic", "diagnostic", errMsg)
 					componentInfo[terraformConfigKey] = nil
 					componentInfo["validation_skipped_module_source_interpolation"] = true
+					terraformcomponent.RecordSensitiveVariableNames(componentInfo, terraformConfiguration)
+					terraformcomponent.RecordProviderIterationSkip(componentInfo, providerIteration)
 				} else {
 					componentInfo[terraformConfigKey] = nil
 				}

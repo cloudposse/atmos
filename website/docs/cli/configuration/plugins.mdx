@@ -18,6 +18,9 @@ same reviewed release.
 
 <Experimental />
 
+See the [Plugins overview](/plugins) for a quick start and links to official packages, commands,
+development, and policy guides.
+
 ## Usage
 
 <File title="atmos.yaml">
@@ -29,6 +32,7 @@ plugins:
       source: oci://registry.example.com/team/oidc
       version: "^0.1.0"
       timeout: 5m
+      interaction_timeout: 30m
   registries:
     team:
       host: registry.example.com
@@ -73,7 +77,9 @@ your comments and formatting. The selected release is recorded in `.atmos.plugin
   <dt><code>enabled</code></dt>
   <dd><code>false</code> keeps the declaration but skips installation and activation, including a configured <code>path</code>. Source and version are not required while disabled.</dd>
   <dt><code>timeout</code></dt>
-  <dd>Positive Go duration, such as <code>30s</code> or <code>5m</code>, that bounds every call into the plugin. Omit for no deadline.</dd>
+  <dd>Positive Go duration, such as <code>30s</code> or <code>5m</code>, that bounds every call into the plugin. Omit for no deadline. In an interactive login, the time Atmos spends waiting for the user to sign in (a device-code prompt or a browser callback) does not count against it; <code>interaction_timeout</code> limits that wait instead.</dd>
+  <dt><code>interaction_timeout</code></dt>
+  <dd>Positive Go duration, such as <code>30m</code>, that limits how long an interactive login may wait for the user to finish signing in. Omit it for the default of <code>15m</code>; the maximum is <code>24h</code>. It requires <code>timeout</code>, because without a timeout a call has no deadline to extend. An interactive call is stopped no later than <code>timeout</code> plus <code>interaction_timeout</code>. Noninteractive calls ignore it and keep the <code>timeout</code> deadline. Raise it when your identity provider gives users longer than 15 minutes to approve a sign-in. An invalid value fails configuration validation and names the package.</dd>
   <dt><code>command</code></dt>
   <dd>Command export that <code>plugin run</code> starts when the package exports several.</dd>
   <dt><code>config</code></dt>
@@ -115,6 +121,8 @@ The order Atmos uses to pick credentials is in [credential precedence](/cli/comm
 
 ## plugins.policy
 
+Atmos verifies official Cloud Posse releases from `oci://ghcr.io/cloudposse/atmos/plugins/` automatically. On install and cached use, the release digest must have a valid signature from the Atmos plugin release workflow on `main`, issued by GitHub Actions. Project publisher restrictions also apply. Other registries retain their configured signature policy.
+
 <dl>
   <dt><code>require_signature</code></dt>
   <dd>Admit only releases signed by a trusted publisher. It governs released packages; a package that sets <code>path</code> has no signature and is governed by <a href="/policies/plugins">plugin policy</a> rules over <code>origin: development</code> and <code>input.path</code>. Needs at least one entry in <code>trusted_publishers</code> in some loaded configuration file. Later files cannot turn it off.</dd>
@@ -139,7 +147,7 @@ plugins:
   packages:
     secrets:
       source: oci://ghcr.io/cloudposse/atmos/plugins/auth-secrets
-      version: 1.0.0
+      version: 1.1.0
 
 stores:
   team:
@@ -156,23 +164,101 @@ auth:
         credentials:
           token:
             store: team
-            key: /services/example/token
+            path: /services/example/token
   identities:
     service:
       kind: secrets/env
       via:
         provider: service-secrets
-      principal:
-        environment:
-          SERVICE_TOKEN: token
+      spec:
+        env:
+          SERVICE_TOKEN: '{{ .credentials.token }}'
 ```
 
 </File>
 
 Install with `atmos plugin install`, commit the plugin lockfile, and select the `service` identity when running a command. Only the mapped fields enter the command environment. Values are masked, bounded to 1 MiB, and must be text without NUL bytes. Environment names must use letters, digits, and underscores, start with a letter or underscore, and be unique ignoring case.
 
-Each reference requires `store` and `key`; optionally supply both `stack` and `component` for a scoped lookup. The store must be secret-enabled. Its explicit store identity is respected; otherwise the backend uses ambient credentials. Circular dependencies between the provider and a store's identity fail before reading secrets.
+Each reference requires `store` and `path`; optionally supply both `stack` and `component` for a scoped lookup. For a structured backend such as Vault KV v2, add `field` to select one exact top-level document field. The `path` is relative to the configured KV mount, without the KV v2 `/data/` API segment. Field selection does not use the backend's default scalar convention, so a document may contain both `value` and the explicitly selected field. The store must be secret-enabled and support field selection when `field` is present. Its explicit store identity is respected; otherwise the backend uses ambient credentials. Circular dependencies between the provider and a store's identity fail before reading secrets.
+
+For example, two credential names can select different fields of the same document:
+
+```yaml
+auth:
+  providers:
+    service-credentials:
+      kind: secrets/store
+      spec:
+        credentials:
+          api-access-key:
+            store: bootstrap
+            path: service/credentials
+            field: access_key
+          api-secret-key:
+            store: bootstrap
+            path: service/credentials
+            field: secret_key
+  identities:
+    service-session:
+      kind: secrets/env
+      via:
+        provider: service-credentials
+      spec:
+        env:
+          API_ACCESS_KEY: '{{ index .credentials "api-access-key" }}'
+          API_SECRET_KEY: '{{ index .credentials "api-secret-key" }}'
+```
+
+The `bootstrap` store must already be configured and secret-enabled. The identity's `spec.env` is a nonempty map of environment names to Go text templates, evaluated after upstream authentication. Only the upstream credential envelope's data is available as `.credentials`. Dot references and `index` are supported; plain strings remain literal, and template composition is allowed. Missing keys through either lookup form and invalid templates stop authentication without including values in errors. Templates have no filesystem, process-environment, shell, or secret-store helpers. Rendered values are bounded to 1 MiB and cannot contain NUL bytes; at most 256 environment variables may be defined.
+
+Keep the structural YAML keys `auth`, `identities`, `spec`, and `env` literal. Component and identity names may use templates. Write credential templates as quoted strings or block scalars, and put template control actions around auth mappings on standalone lines. Ambiguous structural keys and malformed credential declarations are rejected before general template helpers run.
+
+Malformed template YAML is rejected before general helpers run when Atmos cannot prove auth credential ownership. The error explains: `Auth credential ownership cannot be proven from malformed YAML.` This conservative policy can reject dynamic keys or auth-shaped application data under `vars` or `settings`, even when rendering would produce valid YAML. Keep raw YAML valid, balance template controls, and use safely quoted values or block scalars.
+
+The unreleased `principal.environment` syntax has been replaced by `spec.env`. Move those mappings to `spec.env` and use explicit credential templates. Credential references use `path` in place of the former `key` name.
 
 Authentication rereads the stores. Five-minute credentials allow reuse within the current process; a fresh process reads them again. Logout clears the identity's environment. Atmos does not change its own process environment or write cloud credential files for this identity. The native plugin runs as your operating-system user and must still be trusted.
 
 The package version is independent of the Atmos version. Releases contain all six supported platforms in an OCI index; installation downloads only your platform's executable payload. See the [official package release guide](https://github.com/cloudposse/atmos/tree/main/plugins) for publication and public GHCR setup.
+
+### Native authentication interactions
+
+Native providers and identities can emit one typed `Interaction` event before their credential result. Atmos displays a `device_code` interaction only when the host invocation is interactive. Its `fields` must contain exactly `verification_uri` and `user_code`:
+
+```json
+{
+  "kind": "device_code",
+  "fields": {
+    "verification_uri": "https://login.example.com/device",
+    "user_code": "ABCD-EFGH"
+  }
+}
+```
+
+The verification URI must be a public HTTPS URL without user information, query parameters, fragments, whitespace, or terminal controls, and at most 2048 bytes. The user code must contain 4-32 ASCII letters, digits, or hyphens. Atmos writes the validated URL and code to its UI channel on stderr as plain text, exactly as the plugin sent them. It does not display plugin-supplied titles or progress messages. Unknown interaction kinds, repeated interactions, extra fields, and invalid values stop authentication. Noninteractive invocations cannot request a device prompt.
+
+Use the host Browser API to open a complete authorization URL with query parameters. Do not put complete authorization URLs, tokens, or private diagnostics in an interaction's public fields. Authentication RPCs enforce the host invocation's cancellation and deadline.
+
+:::note Timeouts do not include the time the user spends signing in
+The package's `timeout` bounds the work the plugin does, not the time a person takes to sign in. In an interactive invocation, Atmos stops counting toward `timeout` from the moment it shows a `device_code` prompt until the plugin sends its credential result, and while the Browser API waits for the sign-in callback. A plugin that hangs without prompting is still stopped once `timeout` has passed.
+
+When `timeout` is set, the wait for the user has its own limit, `interaction_timeout`, which defaults to 15 minutes. A package without `timeout` sets no call deadline of its own, so the package does not limit its sign-in wait. A deadline the caller set still applies, and the plugin receives it; otherwise the wait ends when the sign-in completes, the caller cancels, or the command is interrupted. An interactive call therefore receives a deadline of `timeout` plus `interaction_timeout`, unless the caller already set an earlier deadline; the plugin sees the earlier of the two in its invocation and RPC context. The time spent waiting for the user is also counted on its own: once the waits add up to `interaction_timeout`, Atmos stops the plugin even if `timeout` is much larger, so a long `timeout` never stretches the sign-in wait. If the user has not finished signing in in time, Atmos stops the plugin, reports that the sign-in did not complete, and names `plugins.packages.<alias>.interaction_timeout` as the setting to raise. Noninteractive invocations cannot prompt, so their deadline is `timeout`.
+:::
+
+### Native identity schema selection
+
+Native identity exports validate `principal` by default. Plugin authors whose configuration belongs in `spec` can select that target in their `plugin.yaml` capability metadata:
+
+```yaml
+spec:
+  capabilities:
+    auth:
+      identities:
+        secrets/env:
+          schema: schemas/identity.json
+          schema_target: spec
+          accepts: [secret-values/v1]
+          credentials: [environment/v1]
+```
+
+The `schema_target` accepts `principal` or `spec`; omitting it preserves validation of `principal`. Both configuration objects are already part of the native identity protocol, so choosing the schema target does not change the wire format. The `secrets/env` identity selects `spec` for its `env` templates.

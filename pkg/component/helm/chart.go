@@ -12,6 +12,7 @@ import (
 
 	"helm.sh/helm/v4/pkg/action"
 	helmchart "helm.sh/helm/v4/pkg/chart"
+	"helm.sh/helm/v4/pkg/chart/common"
 	"helm.sh/helm/v4/pkg/chart/loader"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/downloader"
@@ -50,10 +51,20 @@ type chartSpec struct {
 	// pre-existing namespace instead, so an identity that lacks cluster-level
 	// namespace-create permission can run the install.
 	CreateNamespace bool
+	// KubeVersion is the Kubernetes version a client-side render reports as
+	// .Capabilities.KubeVersion (`helm template --kube-version`). Nil keeps
+	// Helm's built-in default.
+	KubeVersion *common.KubeVersion
+	// APIVersions are extra API versions a client-side render reports through
+	// .Capabilities.APIVersions (`helm template --api-versions`).
+	APIVersions []string
 	// Values is the merged Helm values map.
 	Values map[string]any
 	// IncludeCRDs includes CRDs from the chart's crds/ directory in the output.
 	IncludeCRDs bool
+	// planCRDs appends only missing install-only CRDs during a live install plan.
+	// It is nil for upgrades, offline renders, and actual release actions.
+	planCRDs func(context.Context, helmchart.Charter) (string, error)
 	// DependencyUpdate fetches missing dependencies before loading the chart.
 	DependencyUpdate bool
 	// Repositories lists declarative chart repositories for "repo/name" refs.
@@ -114,6 +125,7 @@ func renderManifest(ctx context.Context, spec *chartSpec) (string, error) {
 	}
 	client.DryRunStrategy = action.DryRunClient
 	client.IncludeCRDs = spec.IncludeCRDs
+	applyRenderCapabilities(client, spec)
 
 	manifest, err := runInstall(ctx, client, settings, spec)
 	if err != nil {
@@ -192,7 +204,15 @@ func runInstall(ctx context.Context, client *action.Install, settings *cli.EnvSe
 	if !ok {
 		return "", fmt.Errorf("%w: unexpected release type %T", errUtils.ErrHelmRenderFailed, rel)
 	}
-	return renderReleaseManifest(rendered), nil
+	manifest := renderReleaseManifest(rendered)
+	if spec.planCRDs != nil {
+		crds, err := spec.planCRDs(operationCtx, loaded)
+		if err != nil {
+			return "", err
+		}
+		manifest += crds
+	}
+	return manifest, nil
 }
 
 // loadChart loads a chart and verifies that every declared dependency is present.

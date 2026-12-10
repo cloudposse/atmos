@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +44,9 @@ type Client struct {
 	toolchainPATH    string
 	originalSettings []byte // Original .gemini/settings.json content for restore.
 	settingsBackedUp bool   // True if original settings were backed up.
+	settingsRestored bool   // True once restored; the next call must write them again.
+	restorePending   bool   // The backup is authoritative: the file on disk still needs restoring.
+	backupFailed     bool   // The original could not be read, so restore must leave the file alone.
 }
 
 // NewClient creates a new Gemini CLI client from Atmos configuration.
@@ -127,6 +132,13 @@ func (c *Client) buildArgs(message string) []string {
 
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "geminicli.Client.SendMessage")()
+
+	// The settings are restored after every call, so a later turn must write them again.
+	if c.settingsRestored && len(c.mcpServers) > 0 {
+		if _, err := c.writeMCPSettingsInCwd(); err != nil {
+			return "", err
+		}
+	}
 
 	args := c.buildArgs(message)
 
@@ -264,32 +276,60 @@ func (c *Client) writeMCPSettingsInCwd() (string, error) {
 
 	settingsFile := filepath.Join(geminiDir, "settings.json")
 
-	// Back up existing settings file if present.
-	if existing, readErr := os.ReadFile(settingsFile); readErr == nil {
-		c.originalSettings = existing
-		c.settingsBackedUp = true
+	if err := c.backupSettings(settingsFile); err != nil {
+		return "", err
 	}
 
+	c.restorePending = true
 	if err := os.WriteFile(settingsFile, append(data, '\n'), settingsFilePerms); err != nil {
+		// Undo a partial write; the install stays pending for the next call.
+		c.restoreSettings()
 		return "", fmt.Errorf("%w: %s: %w", errUtils.ErrMCPConfigWriteFailed, settingsFile, err)
 	}
+	c.settingsRestored = false
 
 	return settingsFile, nil
 }
 
+// backupSettings records the original settings. While a restore is still pending
+// the held backup is kept, because the file on disk is not the original.
+func (c *Client) backupSettings(settingsFile string) error {
+	if c.restorePending {
+		return nil
+	}
+	c.originalSettings, c.settingsBackedUp, c.backupFailed = nil, false, false
+	data, err := os.ReadFile(settingsFile)
+	switch {
+	case err == nil:
+		c.originalSettings = data
+		c.settingsBackedUp = true
+	case !errors.Is(err, fs.ErrNotExist):
+		c.backupFailed = true
+		return fmt.Errorf("%w: read %s: %w", errUtils.ErrMCPConfigWriteFailed, settingsFile, err)
+	}
+	return nil
+}
+
 // restoreSettings restores the original .gemini/settings.json content.
 func (c *Client) restoreSettings() {
+	c.settingsRestored = true
+	if c.backupFailed {
+		return
+	}
 	settingsFile := filepath.Join(".gemini", "settings.json")
 	if c.settingsBackedUp {
 		if err := os.WriteFile(settingsFile, c.originalSettings, settingsFilePerms); err != nil {
 			log.Debug("Failed to restore gemini settings", "path", settingsFile, "error", err)
+			return
 		}
 	} else {
 		// No original file existed — remove the one we created.
 		if err := os.Remove(settingsFile); err != nil && !os.IsNotExist(err) {
 			log.Debug("Failed to remove gemini settings", "path", settingsFile, "error", err)
+			return
 		}
 	}
+	c.restorePending = false
 }
 
 // filterStderr removes common non-error lines from stderr (deprecation warnings, info messages).

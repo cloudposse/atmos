@@ -79,9 +79,21 @@ func (i *identity) Validate() error {
 	if i.config.Via == nil || (i.config.Via.Provider == "" && i.config.Via.Identity == "") {
 		return errUtils.ErrInvalidIdentityConfig
 	}
+	if i.definition.SchemaTarget == "spec" {
+		if i.Kind() == "secrets/env" {
+			if _, legacy := i.config.Principal["environment"]; legacy {
+				return errUtils.Build(errUtils.ErrPluginInvalidConfig).
+					WithExplanation("principal.environment is no longer supported for secrets/env.").
+					WithHint("Use spec.env with explicit .credentials templates.").Err()
+			}
+		}
+		return i.definition.Schema(i.config.Spec)
+	}
 	return i.definition.Schema(i.config.Principal)
 }
 
+// Authenticate exchanges upstream credentials with the identity plugin using
+// the invocation's context and validated interaction handler.
 func (i *identity) Authenticate(ctx context.Context, upstream types.ICredentials) (types.ICredentials, error) {
 	defer perf.Track(nil, "auth.identity.Authenticate")()
 
@@ -99,13 +111,13 @@ func (i *identity) Authenticate(ctx context.Context, upstream types.ICredentials
 	}
 	var result types.ICredentials
 	err = i.definition.invoke(ctx, i.name, i.realm, i.sessionSettings(), func(call *invocation) error {
-		stream, err := call.handle.Identity.Authenticate(ctx, &pluginv1.IdentityAuthenticateRequest{
+		stream, err := call.handle.Identity.Authenticate(call.ctx, &pluginv1.IdentityAuthenticateRequest{
 			Identity: &pluginv1.IdentityRequest{Invocation: call.request, Kind: i.Kind(), Name: i.name, Principal: principal, Spec: spec, Realm: i.realm}, Upstream: encoded,
 		})
 		if err != nil {
 			return err
 		}
-		envelope, err := receiveCredentials(stream)
+		envelope, err := receiveCredentials(stream, interactionHandler(call.ctx, call.request.GetInteractive(), presentDeviceCode), call.awaitUser)
 		if err != nil {
 			return err
 		}
@@ -126,6 +138,8 @@ func (i *identity) Environment() (map[string]string, error) { return i.materiali
 //nolint:lintroller // Trivial accessor, pure lookup, factory option, or delegation; exempt under repository tracking policy.
 func (i *identity) Paths() ([]types.Path, error) { return i.materializer.Paths() }
 
+// Logout combines plugin revocation and private-session cleanup with
+// cancellation-independent removal of materialized credentials.
 func (i *identity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "auth.identity.Logout")()
 
@@ -133,8 +147,12 @@ func (i *identity) Logout(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	spec, err := toStruct(i.config.Spec)
+	if err != nil {
+		return err
+	}
 	logoutErr := i.definition.logout(ctx, i.name, i.realm, i.sessionSettings(), func(call *invocation) error {
-		_, err := call.handle.Identity.Logout(ctx, &pluginv1.IdentityRequest{Invocation: call.request, Kind: i.Kind(), Name: i.name, Principal: principal, Realm: i.realm})
+		_, err := call.handle.Identity.Logout(call.ctx, &pluginv1.IdentityRequest{Invocation: call.request, Kind: i.Kind(), Name: i.name, Principal: principal, Spec: spec, Realm: i.realm})
 		return err
 	})
 	return errors.Join(logoutErr, i.materializer.Logout(context.WithoutCancel(ctx)))
@@ -163,6 +181,23 @@ func (i *identity) LoadCredentials(ctx context.Context) (types.ICredentials, err
 
 func (i *identity) sessionSettings() map[string]any {
 	return map[string]any{"kind": i.Kind(), "spec": i.config.Spec, "principal": i.config.Principal, "via": i.config.Via, "provider": i.config.Provider}
+}
+
+// managerAware materializers resolve provider settings, such as AWS spec.files.base_path,
+// through the auth manager.
+type managerAware interface {
+	SetManager(types.AuthManager)
+}
+
+// SetManagerAndProvider is how the auth manager binds AWS identities in a fresh process that
+// reuses cached credentials, so file paths resolve the same way as after authentication.
+func (i *identity) SetManagerAndProvider(manager types.AuthManager, rootProviderName string) {
+	defer perf.Track(nil, "auth.identity.SetManagerAndProvider")()
+
+	i.SetRootProvider(rootProviderName)
+	if aware, ok := i.materializer.(managerAware); ok {
+		aware.SetManager(manager)
+	}
 }
 
 // SetRootProvider binds cloud-file paths before reuse or logout in a fresh process.

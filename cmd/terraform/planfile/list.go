@@ -3,6 +3,7 @@ package planfile
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -112,20 +113,15 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Get the storage configuration.
-	storeOpts, err := getStoreOptions(&atmosConfig, opts.Store)
+	// Select and create the store.
+	selected, err := selectStore(&atmosConfig, opts.Store, false)
 	if err != nil {
 		return err
 	}
+	store := selected.Store
 
-	// Extract owner/repo from store options if available (e.g., GitHub store).
-	owner, repo := extractOwnerRepo(storeOpts)
-
-	// Create the store.
-	store, err := createStore(&atmosConfig, opts.Store)
-	if err != nil {
-		return err
-	}
+	// Extract owner/repo from the selected store's options if available (e.g., GitHub store).
+	owner, repo := extractOwnerRepo(selected.Options)
 
 	// Resolve SHA context.
 	resolved, err := resolveContext(opts.All)
@@ -158,6 +154,10 @@ func extractOwnerRepo(opts planfile.StoreOptions) (string, string) {
 // renderPlanfileList formats and outputs the planfile list using pkg/list infrastructure.
 // When owner or repo are non-empty, additional OWNER and REPO columns are included.
 func renderPlanfileList(files []planfile.PlanfileInfo, outputFormat, owner, repo string) error {
+	// References are implementation details, not additional reviewed plans.
+	files = slices.DeleteFunc(slices.Clone(files), func(file planfile.PlanfileInfo) bool {
+		return planfile.IsSourceReference(file.Key)
+	})
 	if len(files) == 0 {
 		// No planfiles found - render empty result.
 		return renderWithRenderer([]map[string]any{}, outputFormat, owner, repo)
