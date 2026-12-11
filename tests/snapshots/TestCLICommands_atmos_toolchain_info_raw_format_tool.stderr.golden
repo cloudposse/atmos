@@ -9,4 +9,4 @@ Available Versions (latest 10):
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
     jq-1.8.1                                                                jq-1.8.1
 
-💡 Use atmos toolchain install jqlang/jq@<version> to install
+💡 Use atmos toolchain install jqlang/jq@1.8.1 to install

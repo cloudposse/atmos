@@ -8,6 +8,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ansi"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
+	"github.com/cloudposse/atmos/tests/testhelpers/httpmock"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -513,10 +514,32 @@ func TestInfoCommand_EdgeCases(t *testing.T) {
 	})
 }
 
+func setupInfoRegistry(t *testing.T) {
+	t.Helper()
+	setupTestIO(t)
+	t.Chdir(t.TempDir())
+	previous := GetAtmosConfig()
+	t.Cleanup(func() { SetAtmosConfig(previous) })
+	SetAtmosConfig(&schema.AtmosConfiguration{})
+
+	mock := httpmock.NewGitHubMockServer(t)
+	mock.Setenv(t)
+	for _, entry := range httpmock.IsolatedCacheEnv(t) {
+		key, value, _ := strings.Cut(entry, "=")
+		t.Setenv(key, value)
+	}
+	for _, tool := range []*httpmock.AquaTool{
+		{Owner: "hashicorp", Repo: "terraform", VersionPrefix: "v"},
+		{Owner: "opentofu", Repo: "opentofu", VersionPrefix: "v"},
+	} {
+		mock.RegisterAquaTool(tool)
+		mock.RegisterRelease(tool.Owner, tool.Repo, httpmock.ReleaseSpec{TagName: "v1.2.3"})
+	}
+}
+
 // TestInfoExec_YAMLOutput tests InfoExec with YAML output format.
 func TestInfoExec_YAMLOutput(t *testing.T) {
-	setupTestIO(t)
-	SetAtmosConfig(&schema.AtmosConfiguration{})
+	setupInfoRegistry(t)
 
 	// Test with terraform (known tool in local config)
 	err := InfoExec("terraform", "yaml")
@@ -525,8 +548,7 @@ func TestInfoExec_YAMLOutput(t *testing.T) {
 
 // TestInfoExec_TableOutput tests InfoExec with table output format.
 func TestInfoExec_TableOutput(t *testing.T) {
-	setupTestIO(t)
-	SetAtmosConfig(&schema.AtmosConfiguration{})
+	setupInfoRegistry(t)
 
 	// Test with terraform (known tool in local config)
 	err := InfoExec("terraform", "table")
@@ -535,8 +557,7 @@ func TestInfoExec_TableOutput(t *testing.T) {
 
 // TestInfoExec_InvalidTool tests InfoExec with an invalid tool name.
 func TestInfoExec_InvalidTool(t *testing.T) {
-	setupTestIO(t)
-	SetAtmosConfig(&schema.AtmosConfiguration{})
+	setupInfoRegistry(t)
 
 	// Test with non-existent tool
 	err := InfoExec("nonexistent-tool-xyz", "table")
@@ -546,8 +567,7 @@ func TestInfoExec_InvalidTool(t *testing.T) {
 
 // TestInfoExec_CanonicalOrgRepo tests InfoExec with canonical org/repo format.
 func TestInfoExec_CanonicalOrgRepo(t *testing.T) {
-	setupTestIO(t)
-	SetAtmosConfig(&schema.AtmosConfiguration{})
+	setupInfoRegistry(t)
 
 	// Test with canonical org/repo format
 	err := InfoExec("hashicorp/terraform", "yaml")
@@ -556,8 +576,7 @@ func TestInfoExec_CanonicalOrgRepo(t *testing.T) {
 
 // TestInfoExec_GitHubReleaseTool tests InfoExec with a GitHub release tool.
 func TestInfoExec_GitHubReleaseTool(t *testing.T) {
-	setupTestIO(t)
-	SetAtmosConfig(&schema.AtmosConfiguration{})
+	setupInfoRegistry(t)
 
 	// Test with opentofu (GitHub release type)
 	err := InfoExec("opentofu", "table")

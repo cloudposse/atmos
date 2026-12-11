@@ -181,6 +181,10 @@ func ValidateVersionSpec(version string) error {
 		return nil
 	}
 
+	if strings.HasPrefix(version, "#") {
+		return errUtils.Build(errUtils.ErrVersionFormatInvalid).WithExplanation("A version starting with # is a manifest comment").WithExitCode(2).Err()
+	}
+
 	if strings.ContainsAny(version, versionRangeChars) {
 		return errUtils.Build(errUtils.ErrVersionFormatInvalid).
 			WithExplanationf("`%s` looks like a range/constraint expression, not a literal version", version).

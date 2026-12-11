@@ -120,7 +120,7 @@ func uninstallToolVersion(installer *Installer, owner, repo, version string) err
 	actualVersion, err := installer.ReadLatestFile(owner, repo)
 	if err != nil {
 		// If the latest file does not exist, return error (test expects this)
-		latestFilePath := filepath.Join(installer.GetBinDir(), owner, repo, latestVersion)
+		latestFilePath := filepath.Join(installer.GetToolDir(owner, repo), latestVersion)
 		return errUtils.Build(errUtils.ErrLatestFileNotFound).
 			WithExplanationf("Tool `%s/%s@latest` is not installed", owner, repo).
 			WithHint("Install with `atmos toolchain install "+repo+"@latest`").
@@ -138,8 +138,8 @@ func uninstallToolVersion(installer *Installer, owner, repo, version string) err
 func uninstallLatestVersion(installer *Installer, owner, repo, version string) error {
 	// Check if the versioned binary exists
 	binaryPath := installer.GetBinaryPath(owner, repo, version, "")
-	latestFilePath := filepath.Join(installer.GetBinDir(), owner, repo, latestVersion)
-	toolDir := filepath.Join(installer.GetBinDir(), owner, repo)
+	latestFilePath := filepath.Join(installer.GetToolDir(owner, repo), latestVersion)
+	toolDir := installer.GetToolDir(owner, repo)
 
 	if _, statErr := os.Stat(binaryPath); os.IsNotExist(statErr) {
 		// Binary does not exist, but latest file does: delete latest file and return success
@@ -434,7 +434,7 @@ func getVersionsToUninstall(toolDir string) ([]string, error) {
 }
 
 func uninstallAllVersionsOfTool(installer *Installer, owner, repo string) error {
-	toolDir := filepath.Join(installer.GetBinDir(), owner, repo)
+	toolDir := installer.GetToolDir(owner, repo)
 
 	// Check if the tool directory exists.
 	if _, err := os.Stat(toolDir); os.IsNotExist(err) {

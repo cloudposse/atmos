@@ -764,52 +764,29 @@ func TestShowProgress(t *testing.T) {
 }
 
 // TestRunInstallBatch tests the RunInstallBatch function.
-// TODO: Refactor installMultipleTools to accept Installer interface for better testability.
-// Currently, installMultipleTools creates Installer directly (line 383 of install.go),
-// which blocks dependency injection and makes unit tests with mocks impossible.
-// See ToolInstaller interface in set_test.go for reference pattern.
 func TestRunInstallBatch(t *testing.T) {
-	tests := []struct {
-		name            string
-		toolSpecs       []string
-		reinstallFlag   bool
-		wantErr         bool
-		requiresNetwork bool
-	}{
-		{
-			name:          "empty toolSpecs",
-			toolSpecs:     []string{},
-			reinstallFlag: false,
-			wantErr:       false,
-		},
-		{
-			name:          "nil toolSpecs",
-			toolSpecs:     nil,
-			reinstallFlag: false,
-			wantErr:       false,
-		},
-		{
-			name:            "single tool delegates to RunInstall",
-			toolSpecs:       []string{"terraform@1.11.4"},
-			reinstallFlag:   false,
-			wantErr:         false, // Delegates to single-tool flow.
-			requiresNetwork: true,
-		},
+	for _, specs := range [][]string{nil, {}} {
+		require.NoError(t, RunInstallBatch(specs, false))
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.requiresNetwork && testing.Short() {
-				t.Skip("Skipping test that requires network in short mode")
-			}
-			err := RunInstallBatch(tt.toolSpecs, tt.reinstallFlag)
-			if tt.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
+	t.Run("single tool delegates to RunInstall", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+		t.Setenv("ATMOS_XDG_DATA_HOME", root)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("local executable")) }))
+		t.Cleanup(server.Close)
+		prev := GetAtmosConfig()
+		cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{
+			InstallPath: filepath.Join(root, "tools"), VersionsFile: filepath.Join(root, ".tool-versions"), LockFile: filepath.Join(root, "toolchain.lock.yaml"),
+			Registries: []schema.ToolchainRegistry{{Name: "local", Type: "atmos", Tools: map[string]any{"fixture/tool": map[string]any{"type": "http", "url": server.URL + "/tool", "format": "raw"}}}},
+		}}
+		SetAtmosConfig(cfg)
+		t.Cleanup(func() { SetAtmosConfig(prev) })
+		require.NoError(t, RunInstallBatch([]string{"fixture/tool@1.11.4"}, false))
+		artifact := NewInstallerForConfig(cfg).GetBinaryPath("fixture", "tool", "1.11.4", "")
+		data, err := os.ReadFile(artifact)
+		require.NoError(t, err)
+		require.Equal(t, "local executable", string(data))
+	})
 }
 
 // TestInstallMultipleTools_InvalidSpecs tests installMultipleTools with invalid tool specs.
@@ -1043,4 +1020,27 @@ func TestInstallOptions(t *testing.T) {
 	assert.True(t, opts.ShowInstallDetails)
 	assert.True(t, opts.ShowHint)
 	assert.True(t, opts.SkipToolVersionsUpdate)
+}
+
+func TestExplicitDevelopmentPreflightIgnoresBrokenManifest(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{VersionsFile: filepath.Join(dir, ".tool-versions")}}
+	prev := GetAtmosConfig()
+	SetAtmosConfig(cfg)
+	t.Cleanup(func() { SetAtmosConfig(prev) })
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("no-version\n"), 0o600))
+	for _, spec := range []string{"pr:2038", "sha:ceb7526"} {
+		handled, err := RunPackageRequests(t.Context(), []string{spec}, PackageOptions{Action: "install"})
+		require.NoError(t, err)
+		require.False(t, handled)
+		handled, err = RunPackageRequests(t.Context(), []string{spec}, PackageOptions{Action: "preview"})
+		require.NoError(t, err)
+		require.True(t, handled)
+		cfg.Toolchain.FrozenLockFile = true
+		_, err = RunPackageRequests(t.Context(), []string{spec}, PackageOptions{Action: "install"})
+		require.ErrorIs(t, err, errUtils.ErrFrozenLockfile)
+		cfg.Toolchain.FrozenLockFile = false
+	}
+	_, err := RunPackageRequests(t.Context(), []string{"jq"}, PackageOptions{Action: "install"})
+	require.ErrorContains(t, err, "missing version")
 }

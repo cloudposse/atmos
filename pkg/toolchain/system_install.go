@@ -41,7 +41,12 @@ func RunPackageRequests(ctx context.Context, args []string, o PackageOptions) (b
 		}
 		return true, err
 	}
-	p := packagePlan{cfg: cfg, options: o, requests: map[string]string{}, identities: map[string]string{}, namesByIdentity: map[string]string{}, groups: map[string][]SystemSelection{}}
+	p := packagePlan{
+		cfg: cfg, options: o,
+		requests: map[string]string{}, identities: map[string]string{}, namesByIdentity: map[string]string{},
+		groups: map[string][]SystemSelection{}, nativeJobByRequest: map[string]string{},
+		readyNativeRequests: map[string]bool{},
+	}
 	for _, spec := range specs {
 		if err := p.addSpec(spec, len(args) > 0); err != nil {
 			return true, err
@@ -81,6 +86,9 @@ type packagePlan struct {
 	requests, identities, namesByIdentity map[string]string
 	groups                                map[string][]SystemSelection
 	native                                []string
+	nativeJobByRequest                    map[string]string
+	readyNativeRequests                   map[string]bool
+	completedNative                       map[string]string
 	pathTools                             []string
 	skipped                               int
 	invalid                               error // Defer malformed native specs to the native-only install path.
@@ -93,6 +101,15 @@ func (p *packagePlan) addSpec(spec string, explicit bool) error {
 			return err
 		}
 		p.invalid = err
+		return nil
+	}
+	// An explicit development artifact bypasses project version discovery. The
+	// native installer handles the download and frozen-mode policy.
+	if !p.options.OnlyPackages && version == "" && isDevelopmentArtifact(name, version) {
+		if err := validateFrozenToolSpec(spec); err != nil {
+			return err
+		}
+		p.native = append(p.native, spec)
 		return nil
 	}
 	return p.addTool(spec, name, version, explicit)
@@ -167,13 +184,11 @@ func (p *packagePlan) execute(ctx context.Context, args []string) error {
 	if p.options.Action == "preview" {
 		return p.preview()
 	}
-	if err := p.runJobs(ctx); err != nil {
-		return err
-	}
+	jobErr := p.runJobs(ctx)
 	if p.cfg != nil && p.cfg.Toolchain.FrozenLockFile {
-		return nil
+		return jobErr
 	}
-	return p.record(args)
+	return errors.Join(jobErr, p.record(args, jobErr != nil))
 }
 
 // validateBatches checks every manager batch before any job may change state.
@@ -210,10 +225,15 @@ func (p *packagePlan) collect(s *SystemSelection) error {
 	case p.options.Action == packageStatus:
 		return s.writePackageStatus()
 	case s.Ready && (!p.options.Reinstall || s.Manager != managerAtmos):
+		if s.Manager == managerAtmos {
+			p.readyNativeRequests[s.Name] = true
+		}
 		p.skipped++
 		ui.Infof("Skipped %s (already installed)", s.Name)
 	case s.Manager == managerAtmos:
-		p.native = append(p.native, s.nativeTarget+"@"+s.Pin)
+		job := s.nativeTarget + "@" + s.Pin
+		p.nativeJobByRequest[s.Name] = job
+		p.native = append(p.native, job)
 	default:
 		p.groups[s.Manager] = append(p.groups[s.Manager], *s)
 	}
@@ -235,9 +255,32 @@ func (s *SystemSelection) writePackageStatus() error {
 	return data.Writeln(fmt.Sprintf("%s\t%s\t%s\t%s\t%s %s", s.Name, s.Request, provider, installed, s.state(), strings.Join(s.Reasons, ", ")))
 }
 
+func (p *packagePlan) previewNative(spec string) error {
+	name, version, err := ParseToolVersionArg(spec)
+	if err != nil {
+		return err
+	}
+	if (version == "" || name == "atmos") && isDevelopmentArtifact(name, version) {
+		ui.Infof("Would install development artifact %s with Atmos", spec)
+		return nil
+	}
+	version, err = nativeInstallVersion(name, spec, version)
+	if err != nil {
+		return err
+	}
+	_, owner, repo, err := NewInstallerForConfig(p.cfg).BindToolSpec(name, version)
+	if err != nil {
+		return fmt.Errorf("resolve %s for install preview: %w", spec, err)
+	}
+	ui.Infof("Would install %s with Atmos (%s/%s)", spec, owner, repo)
+	return nil
+}
+
 func (p *packagePlan) preview() error {
 	for _, spec := range p.native {
-		ui.Infof("Would install %s with Atmos", spec)
+		if err := p.previewNative(spec); err != nil {
+			return err
+		}
 	}
 	for _, manager := range slices.Sorted(maps.Keys(p.groups)) {
 		tx, err := systemBatch(p.cfg, manager, p.groups[manager])
@@ -254,20 +297,31 @@ func (p *packagePlan) preview() error {
 	return nil
 }
 
-func (p *packagePlan) record(args []string) error {
+// Record explicit arguments in declaration order, including successful native
+// jobs when a sibling failed. A system declaration keeps its requested pin.
+func (p *packagePlan) record(args []string, partial bool) error {
+	var errs []error
 	for _, spec := range args {
 		key, v, _ := ParseToolVersionArg(spec)
-		if pin, ok := p.requests[key]; ok {
-			v = pin
+		job := spec
+		request, system := p.requests[key]
+		if system {
+			job = p.nativeJobByRequest[key]
 		}
-		if v == "" {
+		pin, completed := p.completedNative[job]
+		if partial && !completed && !p.readyNativeRequests[key] {
 			continue
 		}
-		if err := updateToolVersionsFile(key, v, p.options.AsDefault); err != nil {
-			return err
+		if system {
+			v = request
+		} else if completed {
+			v = pin
+		}
+		if v != "" {
+			errs = append(errs, updateToolVersionsFile(key, v, p.options.AsDefault))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Explicit installs may also record the pin. Check the manifest before a

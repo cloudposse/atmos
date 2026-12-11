@@ -223,3 +223,78 @@ func TestLockSystemNativeFallback(t *testing.T) {
 	require.Equal(t, "atmos", selected.Manager)
 	require.False(t, selected.Ready)
 }
+
+func TestManifestCommentsSurvivePackageEdits(t *testing.T) {
+	t.Setenv("ATMOS_XDG_DATA_HOME", t.TempDir())
+	file := filepath.Join(t.TempDir(), ".tool-versions")
+	original := "# shared by mise and Atmos\r\n  jq\t1.7  # main pin\r\n  jq system # fallback\r\n\r\nplugin ref:topic#3\r\nold 1 # old note\r\nunused 2"
+	require.NoError(t, os.WriteFile(file, []byte(original), 0o600))
+	versions, err := LoadToolVersions(file)
+	require.NoError(t, err)
+	require.Equal(t, []string{"1.7", "system"}, versions.Tools["jq"])
+	require.Equal(t, []string{"ref:topic#3"}, versions.Tools["plugin"])
+	require.NoError(t, SaveToolVersions(file, versions))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
+	delete(versions.Tools, "old")
+	delete(versions.Tools, "unused")
+	AddVersionToTool(versions, "jq", "1.8", true)
+	AddVersionToTool(versions, "yq", "system", true)
+	require.NoError(t, SaveToolVersions(file, versions))
+	data, err = os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, "# shared by mise and Atmos\r\n  jq 1.8  # main pin\r\n  # fallback\r\n\r\nplugin ref:topic#3\r\n# old note\r\nyq system\r\n", string(data))
+	require.NoError(t, os.WriteFile(file, []byte("bad # missing pin\nyq system # ok"), 0o600))
+	_, err = LoadToolVersions(file)
+	require.ErrorIs(t, err, ErrInvalidToolSpec)
+	versions, err = LoadToolVersionsLenient(file)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{"yq": {"system"}}, versions.Tools)
+}
+
+func TestManifestEditsAtEndOfFile(t *testing.T) {
+	t.Setenv("ATMOS_XDG_DATA_HOME", t.TempDir())
+	file := filepath.Join(t.TempDir(), ".tool-versions")
+	require.NoError(t, os.WriteFile(file, []byte("# maintained by the build team"), 0o600))
+	manifest := &ToolVersions{Tools: map[string][]string{"sh": {"system"}}}
+	require.NoError(t, SaveToolVersions(file, manifest))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, "# maintained by the build team\nsh system\n", string(data))
+	manifest.Tools["sh"] = []string{""}
+	require.ErrorIs(t, SaveToolVersions(file, manifest), ErrInvalidToolSpec)
+	after, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, data, after)
+	require.Error(t, saveToolVersionsUnlocked(t.TempDir(), &ToolVersions{Tools: map[string][]string{"jq": {"1.0"}}}))
+}
+
+func TestPackagePreviewValidatesNativeSpec(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	p := &packagePlan{cfg: cfg, native: []string{"bad/name/extra@1"}}
+	require.ErrorContains(t, p.preview(), "resolve bad/name/extra@1 for install preview")
+	p.native = []string{"@1"}
+	require.Error(t, p.preview())
+	cfg.Toolchain.Registries[0].Tools["fixture/native"] = map[string]any{"type": "http", "url": "https://example.invalid/native"}
+	p.native = []string{"fixture/native@1"}
+	require.NoError(t, p.preview())
+}
+
+func TestPackagePreviewUsesManifestVersion(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Registries = []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "demo.toml"), []byte(`backends=[{full="aqua:vendor/old",max_version="1.9"},"aqua:vendor/new"]`), 0o600))
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("mise:team/demo 2.0\n"), 0o600))
+	p := packagePlan{cfg: cfg, native: []string{"mise:team/demo"}}
+	out := captureUITestOutput(t, func() { require.NoError(t, p.preview()) })
+	require.Contains(t, out, "vendor/new")
+}
+
+func TestExplicitInfoToleratesMalformedManifest(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	cfg.Toolchain.Registries[0].Tools["fixture/native"] = map[string]any{"type": "http", "url": "https://example.invalid/native"}
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("unrelated\n"), 0o600))
+	require.NoError(t, InfoExec("fixture/native@1", "json"))
+	require.ErrorContains(t, InfoExec("fixture/native", "json"), "missing version")
+}

@@ -440,7 +440,7 @@ func (i *Installer) isToolInstalled(tool string, version string) bool {
 	defer perf.Track(i.atmosConfig, "dependencies.Installer.isToolInstalled")()
 
 	// Resolve tool to owner/repo using the shared resolver.
-	owner, repo, err := resolveToolVersion(i.resolver, tool, version)
+	owner, repo, err := resolveInstalledCoordinates(i.locator, i.resolver, tool, &version)
 	if err != nil {
 		return false
 	}
@@ -476,7 +476,7 @@ func (i *Installer) ResolveExecutablePath(deps map[string]string, executable str
 			}
 			continue
 		}
-		owner, repo, err := resolveToolVersion(i.resolver, tool, version)
+		owner, repo, err := resolveInstalledCoordinates(i.locator, i.resolver, tool, &version)
 		if err != nil {
 			continue
 		}
@@ -631,7 +631,7 @@ func collectToolchainDirs(locator *toolchain.Installer, resolver toolchain.ToolR
 			continue
 		}
 		// Resolve tool to owner/repo using the shared resolver.
-		owner, repo, err := resolveToolVersion(resolver, tool, version)
+		owner, repo, err := resolveInstalledCoordinates(locator, resolver, tool, &version)
 		if err != nil {
 			continue // Skip invalid tools.
 		}
@@ -679,6 +679,28 @@ func UpdatePathForTools(atmosConfig *schema.AtmosConfiguration, dependencies map
 }
 
 // resolveToolVersion honors version-bounded registry selections for the concrete native resolver.
+// The concrete pin for a selector can outlive a change to its repository's
+// latest pointer. Use its own coordinates for the binary and every entrypoint.
+func resolveInstalledCoordinates(locator *toolchain.Installer, resolver toolchain.ToolResolver, tool string, version *string) (string, string, error) {
+	if locator != nil && locator.GetResolver() == resolver {
+		if pin := storedLatest(locator, tool, version); pin != nil {
+			return pin.Owner, pin.Repo, nil
+		}
+	}
+	return resolveToolVersion(resolver, tool, *version)
+}
+
+func storedLatest(locator *toolchain.Installer, tool string, version *string) *native.InstalledToolVersion {
+	if *version != latestVersion {
+		return nil
+	}
+	pin := locator.InstalledLatestVersion(tool)
+	if pin != nil {
+		*version = pin.Version
+	}
+	return pin
+}
+
 func resolveToolVersion(resolver toolchain.ToolResolver, tool, version string) (string, string, error) {
 	if pinned, ok := resolver.(*toolchain.DefaultToolResolver); ok {
 		return pinned.ResolveVersion(tool, version)

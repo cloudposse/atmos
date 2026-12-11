@@ -3,6 +3,7 @@ package toolchain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/installer"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry/aqua"
 	"github.com/stretchr/testify/require"
 )
 
@@ -259,4 +263,119 @@ func TestMiseInspectionHonorsNamedRecipe(t *testing.T) {
 	require.NoError(t, ListToolVersions(false, 1, "mise:demo", "json"))
 	require.Contains(t, out.String(), `"catalog"`)
 	require.Contains(t, out.String(), `"2.0"`)
+}
+
+func TestBoundedMiseInspectionAndUpdate(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+	mux := http.NewServeMux()
+	mux.Handle("/api/v3/", http.StripPrefix("/api/v3", mux))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	t.Setenv("ATMOS_TOOLCHAIN_GITHUB_API_URL", server.URL)
+	t.Setenv("ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL", server.URL)
+	registry.RegisterDefaultRegistry(func() registry.ToolRegistry {
+		return aqua.NewAquaRegistry(aqua.WithRegistryBaseURL(server.URL), aqua.WithGitHubBaseURL(server.URL))
+	})
+	t.Cleanup(func() { registry.RegisterDefaultRegistry(NewAquaRegistry) })
+	mux.HandleFunc("/registry.yaml", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "packages: []\n") })
+	for _, owner := range []string{"old", "new"} {
+		mux.HandleFunc("/pkgs/"+owner+"/tool/registry.yaml", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, "packages:\n  - type: http\n    repo_owner: %s\n    repo_name: tool\n    version_source: github_tag\n    url: %s/assets/%s\n    format: raw\n", owner, server.URL, owner)
+		})
+		mux.HandleFunc("/assets/"+installer.EnsureWindowsExeExtension(owner), func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, owner+" payload") })
+		mux.HandleFunc("/repos/"+owner+"/tool/tags", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("per_page") == "1" {
+				fmt.Fprint(w, `[{"name":"1.9.0"}]`)
+				return
+			}
+			if owner == "old" {
+				fmt.Fprint(w, `[{"name":"9.9.0"},{"name":"1.9.0"}]`)
+				return
+			}
+			fmt.Fprint(w, `[{"name":"3.1.0"},{"name":"2.0.0"}]`)
+		})
+	}
+	catalog := filepath.Join(root, "catalog")
+	require.NoError(t, os.Mkdir(catalog, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(catalog, "widget.toml"), []byte(`aliases=["wdg"]
+backends=[{full="aqua:old/tool",max_version="2.0.0"},"aqua:new/tool"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root, VersionsFile: filepath.Join(root, ".tool-versions"), Registries: []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: catalog}}}}
+	prev := GetAtmosConfig()
+	SetAtmosConfig(cfg)
+	t.Cleanup(func() { SetAtmosConfig(prev) })
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("mise:wdg 1.9.0\n"), 0o600))
+	out := captureDataOutput(t)
+	const locator = "mise:team/widget"
+	require.NoError(t, ListToolVersions(false, 0, locator, "json"))
+	var selected ToolVersionInfo
+	require.NoError(t, json.Unmarshal(out.Bytes(), &selected))
+	require.Equal(t, "1.9.0", selected.Version)
+	require.Equal(t, "aqua:old/tool", selected.Backend)
+	for _, args := range []struct {
+		name     string
+		limit    int
+		expected []string
+	}{
+		{locator, 0, []string{"1.9.0", "2.0.0", "3.1.0"}},
+		{"", 0, []string{"1.9.0", "2.0.0", "3.1.0"}},
+		{locator, 1, []string{"3.1.0"}},
+	} {
+		out.Reset()
+		require.NoError(t, ListToolVersions(true, args.limit, args.name, "json"))
+		var row ToolVersionList
+		if args.name == "" {
+			var all []ToolVersionList
+			require.NoError(t, json.Unmarshal(out.Bytes(), &all))
+			require.Len(t, all, 1)
+			row = all[0]
+		} else {
+			require.NoError(t, json.Unmarshal(out.Bytes(), &row))
+		}
+		var got []string
+		for _, v := range row.Versions {
+			got = append(got, v.Version)
+		}
+		require.Equal(t, args.expected, got)
+	}
+	out.Reset()
+	require.NoError(t, InfoExec(locator+"@1.9.0", "table"))
+	scoped, _, _, err := NewInstaller().BindToolSpec(locator, "1.9.0")
+	require.NoError(t, err)
+	_, err = scoped.MiseManifestKey(map[string][]string{"mise:wdg": {"1.9.0"}, "mise:team/wdg": {"2.0.0"}})
+	require.ErrorContains(t, err, "conflicting mise declarations")
+	_, err = NewInstaller().BoundCandidates()
+	require.Error(t, err)
+	for _, name := range []string{locator, locator + "@latest", locator + "@1.9.0"} {
+		out.Reset()
+		require.NoError(t, InfoExec(name, "json"))
+		var info struct {
+			Configured []string `json:"configured_versions"`
+			Backend    string
+			Version    string `json:"selected_version"`
+		}
+		require.NoError(t, json.Unmarshal(out.Bytes(), &info))
+		require.Equal(t, []string{"1.9.0"}, info.Configured)
+		require.Equal(t, "aqua:old/tool", info.Backend)
+		require.Equal(t, "1.9.0", info.Version)
+	}
+	updated := updateOneTool("mise:wdg", UpdateOptions{})
+	require.Equal(t, updateResultUpdated, updated.result, updated.message)
+	configured, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{"mise:wdg": {"3.1.0"}}, configured.Tools)
+	selectedPath, err := findBinaryPath("mise:wdg")
+	require.NoError(t, err)
+	asset, err := os.ReadFile(selectedPath)
+	require.NoError(t, err)
+	require.Equal(t, "new payload", string(asset))
+	proxy := schema.ToolchainProxy{Tool: "mise:wdg"}
+	t.Setenv(ProxyVersionsFileEnv, cfg.Toolchain.VersionsFile)
+	result, err := resolveProxyBinary("shortcut", proxy)
+	require.NoError(t, err)
+	require.Equal(t, selectedPath, result)
+	require.NoError(t, NewInstaller().Uninstall("new", "tool", "3.1.0"))
+	result, err = resolveProxyBinary("shortcut", proxy)
+	require.NoError(t, err)
+	require.Equal(t, selectedPath, result)
 }

@@ -4,12 +4,17 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
 )
+
+const maxMarkerFilenameBytes = 255
 
 // prepareLockChecksum honors the locked digest algorithm even if upstream
 // checksum metadata is missing, disabled, or has changed since locking.
@@ -21,7 +26,7 @@ func (i *Installer) prepareLockChecksum(tool *registry.Tool, version, path strin
 	algorithm := result.ChecksumAlgorithm
 	if i.verifyAgainstLock {
 		var err error
-		algorithm, err = i.lockChecksumAlgorithm(tool.RepoOwner+"/"+tool.RepoName, version, algorithm)
+		algorithm, err = i.lockChecksumAlgorithm(packageLockID(tool), version, algorithm)
 		if err != nil {
 			return err
 		}
@@ -72,4 +77,72 @@ func inferLockChecksumAlgorithm(checksum, fallback string) string {
 	default:
 		return fallback
 	}
+}
+
+func packageLockID(tool *registry.Tool) string {
+	owner, repo := tool.PackageCoordinates()
+	return owner + "/" + repo
+}
+
+// A process may be cancelled or killed between extracting a verified artifact
+// and recording it in this project's lockfile. A sibling marker survives the
+// extractor, and prevents retry or execution from mistaking it for a finished install.
+func (i *Installer) pendingLockMarker(owner, repo, version string) string {
+	dir := i.GetToolDir(owner, repo)
+	legacy := fmt.Sprintf("%s.pending-lock-%x", version, sha256.Sum256([]byte(i.lockFilePath)))
+	if len(legacy) <= maxMarkerFilenameBytes && !strings.ContainsAny(version, `/\`) {
+		path := filepath.Join(dir, legacy)
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return path
+		}
+	}
+	// codeql[go/weak-sensitive-data-hashing] -- hashes the version and lockfile path for a bounded marker filename.
+	return filepath.Join(dir, fmt.Sprintf(".pending-lock-%x", sha256.Sum256([]byte(version+"\x00"+i.lockFilePath))))
+}
+
+func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result *verification.Result) (string, bool, error) {
+	if !i.useLockFile || i.lockFilePath == "" || result == nil || result.Checksum == "" {
+		return "", false, nil
+	}
+	owner, repo := tool.PackageCoordinates()
+	path := i.pendingLockMarker(owner, repo, version)
+	if i.frozenLockFile {
+		return path, false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), defaultMkdirPermissions); err != nil {
+		return "", false, err
+	}
+	marker, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, defaultFileWritePermissions)
+	if errors.Is(err, os.ErrExist) {
+		return path, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return path, true, marker.Close()
+}
+
+func finishLockRecord(path string) error {
+	if path == "" {
+		return nil
+	}
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (i *Installer) checkPendingLock(owner, repo, version string) error {
+	if !i.useLockFile || i.lockFilePath == "" {
+		return nil
+	}
+	_, err := os.Stat(i.pendingLockMarker(owner, repo, version))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s/%s@%s has an incomplete installation; retry atmos toolchain install", ErrToolNotFound, owner, repo, version)
 }

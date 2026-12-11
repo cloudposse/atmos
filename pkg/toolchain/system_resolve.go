@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cloudposse/atmos/pkg/hashfile"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
@@ -129,7 +130,12 @@ func (resolver *systemResolver) resolve(ctx context.Context, name, version strin
 	if recipe == nil || err != nil {
 		return nil, err
 	}
-	version, err = systemRequestVersion(cfg, systemRecipeID(recipe), version)
+	return resolver.resolveRecipe(ctx, name, version, recipe)
+}
+
+func (resolver *systemResolver) resolveRecipe(ctx context.Context, name, version string, recipe *registry.Tool) (*SystemSelection, error) {
+	cfg := resolver.cfg
+	version, err := systemRequestVersion(cfg, systemRecipeID(recipe), version)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +171,11 @@ func (resolver *systemResolver) selectProvider(ctx context.Context, order []stri
 			return s, nil
 		}
 	}
-	return s, fmt.Errorf("%w: cannot satisfy %s@%s (%s); run atmos toolchain packages install", errSystemUnavailable, s.Name, s.Request, strings.Join(s.Reasons, "; "))
+	hint := "run atmos toolchain packages install"
+	if resolver.explicit || (s.CandidateManager != "" && s.CandidateInstalled != "" && s.Request != packagePresent) {
+		hint = "check available versions with atmos toolchain get " + s.Name + " --all, then adjust the pin or configure a fallback"
+	}
+	return s, fmt.Errorf("%w: cannot satisfy %s@%s (%s); %s", errSystemUnavailable, s.Name, s.Request, strings.Join(s.Reasons, "; "), hint)
 }
 
 func systemRequestVersion(cfg *schema.AtmosConfiguration, id, version string) (string, error) {
@@ -356,6 +366,9 @@ func SystemBinaryDir(binary string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if runtime.GOOS == "windows" {
+		return windowsBinaryDir(binary, dir)
+	}
 	link := filepath.Join(dir, base)
 	if err := os.Symlink(binary, link); err != nil {
 		if !errors.Is(err, os.ErrExist) {
@@ -367,6 +380,79 @@ func SystemBinaryDir(binary string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// windowsBinaryDir uses a hard link when possible. A content-addressed copy
+// also works across volumes and when an upgrade replaces the original file.
+func windowsBinaryDir(binary, dir string) (string, error) {
+	link := filepath.Join(dir, filepath.Base(binary))
+	if err := os.Link(binary, link); err == nil || sameBinaryFile(binary, link) {
+		return dir, nil
+	}
+	return copyWindowsExposure(binary, dir)
+}
+
+func sameBinaryFile(a, b string) bool {
+	left, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	right, err := os.Stat(b)
+	return err == nil && os.SameFile(left, right)
+}
+
+func copyWindowsExposure(binary, dir string) (string, error) {
+	name := filepath.Base(binary)
+	digest, err := hashfile.HashNamedFiles(map[string]string{name: binary}, nil)
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, digest)
+	if _, err := os.Stat(dst); errors.Is(err, os.ErrNotExist) {
+		if err := publishWindowsExposure(binary, dst, digest); err != nil {
+			return "", err
+		}
+	}
+	return dst, verifyWindowsExposure(filepath.Join(dst, name), digest)
+}
+
+func publishWindowsExposure(binary, dst, digest string) error {
+	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".expose-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	copyPath := filepath.Join(tmp, filepath.Base(binary))
+	if err := copyFile(binary, copyPath); err != nil {
+		return err
+	}
+	if err := verifyWindowsExposure(copyPath, digest); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		// Another process may have already published the same digest.
+		if _, statErr := os.Stat(dst); statErr != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyWindowsExposure(path, digest string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		got, err := hashfile.HashNamedFiles(map[string]string{filepath.Base(path): path}, nil)
+		if err != nil {
+			return err
+		}
+		if got == digest {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unexpected executable content in %s", ErrFileOperation, path)
 }
 
 // EnsureSystemDependency permits automatic provisioning only for native artifacts.

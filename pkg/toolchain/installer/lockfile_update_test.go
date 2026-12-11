@@ -1,17 +1,21 @@
 package installer
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
@@ -179,4 +183,116 @@ func TestInstallerLockFileGetOrCreateToolVersion(t *testing.T) {
 	entry.Platforms = nil
 	assert.Same(t, entry, getOrCreateInstallerToolVersion(lf, "owner/tool", "1.0.0"))
 	assert.NotNil(t, entry.Platforms)
+}
+
+func TestInterruptedArtifactCommitIsRetried(t *testing.T) {
+	root := t.TempDir()
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{UseLockFile: true, InstallPath: root}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")), WithCacheDir(root))
+	tool := &registry.Tool{Type: "http", RepoOwner: "project", RepoName: "demo", Format: "raw"}
+	path := filepath.Join(root, "asset")
+	require.NoError(t, os.WriteFile(path, []byte("installed"), 0o600))
+	download := downloadFallbackResult{assetPath: path, effectiveURL: "https://example.test/demo"}
+	result := &verification.Result{Checksum: "test", ChecksumAlgorithm: "sha256"}
+	err := filelock.New(inst.lockFilePath+".lock").WithExclusive(t.Context(), func() error {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := inst.installVerifiedAsset(ctx, tool, "1", download, result)
+			done <- err
+		}()
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(inst.GetBinaryPath("project", "demo", "1", ""))
+			return err == nil
+		}, 5*time.Second, 10*time.Millisecond)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		_, err := inst.FindBinaryPath("project", "demo", "1")
+		require.ErrorIs(t, err, ErrToolNotFound)
+		require.NoFileExists(t, inst.lockFilePath)
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = inst.installVerifiedAsset(t.Context(), tool, "1", download, result)
+	require.NoError(t, err)
+	inst.frozenLockFile = true
+	_, err = inst.FindBinaryPath("project", "demo", "1")
+	require.NoError(t, err)
+}
+
+// This simulates a different failure from cancellation during lock-file
+// contention: the digest commits, but the provider record cannot be saved.
+func TestVerifiedInstallRequiresDurableBinding(t *testing.T) {
+	root := t.TempDir()
+	manifest := filepath.Join(root, "demo.toml")
+	require.NoError(t, os.WriteFile(manifest, []byte(`backends=["aqua:project/demo"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{
+		UseLockFile: true, InstallPath: root,
+		Registries: []schema.ToolchainRegistry{{Name: "private", Type: "mise", Source: root}},
+	}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")), WithCacheDir(root))
+	const name = "mise:private/demo"
+	bound, owner, repo, err := inst.BindToolSpec(name, "1")
+	require.NoError(t, err)
+	recipe := &registry.Tool{Type: "http", RepoOwner: owner, RepoName: repo, Format: "raw"}
+	download := downloadFallbackResult{assetPath: filepath.Join(root, "asset"), effectiveURL: "https://fixture.invalid/demo"}
+	require.NoError(t, os.WriteFile(download.assetPath, []byte("verified bytes"), 0o600))
+	result := &verification.Result{Checksum: "verified", ChecksumAlgorithm: "sha256"}
+	install := func() error {
+		_, err := bound.installVerifiedAsset(t.Context(), recipe, "1", download, result)
+		return err
+	}
+	bindings := filepath.Join(root, "installed-bindings")
+	require.NoError(t, os.WriteFile(bindings, nil, 0o600))
+	require.Error(t, install())
+	require.NoError(t, bound.PreserveInstalledIdentities(map[string][]string{"project/demo": {"1"}}))
+	require.Error(t, bound.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
+	require.FileExists(t, bound.lockFilePath)
+	marker := bound.pendingLockMarker(owner, repo, "1")
+	require.FileExists(t, marker)
+	_, err = bound.FindBinaryPath(owner, repo, "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	require.NoError(t, os.Remove(bindings))
+	bound.frozenLockFile = true
+	before, err := os.ReadFile(bound.lockFilePath)
+	require.NoError(t, err)
+	require.NoError(t, install())
+	require.NoFileExists(t, marker)
+	after, err := os.ReadFile(bound.lockFilePath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	path, err := bound.FindBinaryPath(owner, repo, "1")
+	require.NoError(t, err)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "verified bytes", string(content))
+}
+
+func TestVerifiedInstallRetainsDamagedCommitMarker(t *testing.T) {
+	root := t.TempDir()
+	inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "toolchain.lock.yaml")}
+	recipe := &registry.Tool{Type: "http", RepoOwner: "pkg", RepoName: "fixture", Format: "raw"}
+	download := downloadFallbackResult{assetPath: filepath.Join(root, "asset"), effectiveURL: "https://fixture.invalid/tool"}
+	require.NoError(t, os.WriteFile(download.assetPath, []byte("verified bytes"), 0o600))
+	result := &verification.Result{Checksum: "verified"}
+	install := func(v string) error {
+		_, err := inst.installVerifiedAsset(t.Context(), recipe, v, download, result)
+		return err
+	}
+	// A valid SemVer prerelease can exceed the filesystem's component limit.
+	require.Error(t, install("1.0.0-"+strings.Repeat("a", 4096)))
+	require.NoFileExists(t, inst.lockFilePath)
+	longVersion := "1.0.0-" + strings.Repeat("a", 180)
+	require.NoError(t, install(longVersion))
+	_, err := inst.FindBinaryPath("pkg", "fixture", longVersion)
+	require.NoError(t, err)
+	marker := inst.pendingLockMarker("pkg", "fixture", "1")
+	require.NoError(t, os.MkdirAll(marker, 0o700))
+	unrelated := filepath.Join(marker, "preserve")
+	require.NoError(t, os.WriteFile(unrelated, nil, 0o600))
+	require.Error(t, install("1"))
+	require.FileExists(t, unrelated)
+	_, err = inst.FindBinaryPath("pkg", "fixture", "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
 }

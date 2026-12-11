@@ -4,9 +4,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
@@ -57,10 +62,7 @@ func (env *ToolchainEnvironment) addSelectedDependency(cfg *schema.AtmosConfigur
 		if err != nil {
 			return err
 		}
-		if env.external == nil {
-			env.external = make(map[string]string)
-		}
-		env.external[s.Package] = path
+		env.protectCommand(s.Package, path)
 		return env.recordSelection(s.Name, path, s.Package)
 	}
 	path, err := toolchain.EnsureSystemDependency(cfg, s, allowInstall)
@@ -87,24 +89,51 @@ func (env *ToolchainEnvironment) addSystemBinary(name, path string) error {
 	return nil
 }
 
-// Keep an external command ahead of bundled or previously selected binaries with
-// the same name. Expose just that executable so its directory cannot shadow an
-// unrelated pinned tool. Ordinary PATH selections require no shim.
-func (env *ToolchainEnvironment) preserveExternalCommands(path string) (string, error) {
-	if len(env.external) == 0 {
-		return path, nil
+func (env *ToolchainEnvironment) protectCommand(name, binary string) {
+	if env.protected == nil {
+		env.protected = make(map[string]string)
 	}
-	for _, name := range sortedKeys(env.external) {
-		binary := env.external[name]
-		dir, err := toolchain.ExternalBinaryDir(name, binary, path)
+	env.protected[name] = binary
+}
+
+// A directory already selected for another package may bundle this package's
+// primary executable. Isolate the primary in that case, keeping both packages'
+// other entrypoints in their original order.
+func (env *ToolchainEnvironment) checkBundledCommand(binary string) {
+	dir, name := filepath.Dir(binary), filepath.Base(binary)
+	if runtime.GOOS == "windows" {
+		name = strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	for _, earlier := range env.dirs {
+		if earlier == dir {
+			return
+		}
+		if _, err := exec.LookPath(filepath.Join(earlier, name)); err == nil {
+			env.protectCommand(name, binary)
+			return
+		}
+	}
+}
+
+// RebasePath preserves executable selections when a component supplies a replacement PATH.
+func (env *ToolchainEnvironment) RebasePath(base string) (string, error) {
+	defer perf.Track(nil, "dependencies.ToolchainEnvironment.RebasePath")()
+	_, path, err := env.selectedCommandDirs(env.PrependToPath(base))
+	return path, err
+}
+
+// Expose only the selected executable when a different PATH entry shadows it.
+func (env *ToolchainEnvironment) selectedCommandDirs(path string) ([]string, string, error) {
+	var dirs []string
+	for _, name := range sortedKeys(env.protected) {
+		dir, err := toolchain.ExternalBinaryDir(name, env.protected[name], path)
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
-		if dir == "" {
-			continue
+		if dir != "" {
+			dirs = append([]string{dir}, dirs...)
+			path = envpkg.PrependToPath(path, dir)
 		}
-		env.dirs = append([]string{dir}, env.dirs...)
-		path = envpkg.PrependToPath(path, dir)
 	}
-	return path, nil
+	return dirs, path, nil
 }

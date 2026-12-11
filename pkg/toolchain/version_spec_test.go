@@ -743,6 +743,8 @@ func TestValidateVersionSpec(t *testing.T) {
 		{"v-prefixed semver", "v1.7.1", false},
 		{"vendor-prefixed tag (jq)", "jq-1.7.1", false},
 		{"vendor-prefixed tag with words", "release-2024.01", false},
+		{"hash starts comment", "#v1", true},
+		{"hash within ref", "ref:topic#3", false},
 		{"latest", "latest", false},
 		{"pr prefix", "pr:2038", false},
 		{"sha prefix", "sha:ceb7526", false},

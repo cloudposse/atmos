@@ -1,19 +1,24 @@
 package toolchain
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 func TestSystemReviewConcreteBackend(t *testing.T) {
@@ -270,4 +275,181 @@ func TestFullNameDuplicateLookupChecksOnlyMatchingVersions(t *testing.T) {
 	manifest.Tools["system:jq"] = append(manifest.Tools["system:jq"], "1.0")
 	require.Equal(t, "system:jq", fullNameConflictsWithAlias(manifest, "vendor/widget", "1.0", resolver))
 	require.Equal(t, []string{"system:jq"}, resolver.lookups)
+}
+
+func TestColdNixProfileResolution(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Prefer = []string{"nix", "brew"}
+	require.NoError(t, os.MkdirAll(nixProfile(cfg), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "nix"), []byte(`#!/bin/sh
+case "$1" in
+profile) echo '{"elements":{"jq":{"active":true,"url":"locked","originalUrl":"flake:nixpkgs","attrPath":"packages.system.jq","storePaths":["/nix/store/fixture-jq-1.7"]}}}';;
+eval)
+  case "$*" in *--offline*) echo "locked flake missing from cache" >&2; exit 1;; esac
+  echo "$*" >> "$ROOT/online"
+  echo 1.7;;
+esac`), 0o700))
+	_, err := ResolveInstalledSystem(t.Context(), cfg, "system:jq", "1.7")
+	require.ErrorIs(t, err, errSystemUnavailable)
+	require.NoFileExists(t, filepath.Join(root, "online"))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "jq.ready"), nil, 0o600))
+	found, err := ResolveSystem(t.Context(), cfg, "system:jq", "1.7", true)
+	require.NoError(t, err)
+	require.Equal(t, "brew", found.Manager)
+	require.NoFileExists(t, filepath.Join(root, "online"))
+	require.NoError(t, os.Remove(filepath.Join(root, "jq.ready")))
+	found, err = ResolveSystem(t.Context(), cfg, "system:jq", "1.7", true)
+	require.NoError(t, err)
+	require.Equal(t, "nix", found.Manager)
+	require.True(t, found.Ready)
+	require.FileExists(t, filepath.Join(root, "online"))
+}
+
+func TestUnsatisfiedHostInstallSuggestsAvailableVersions(t *testing.T) {
+	cfg, _ := packageFixture(t)
+	cfg.Toolchain.Prefer = []string{"brew"}
+	_, err := ResolveSystem(t.Context(), cfg, "system:jq", "99", true)
+	require.ErrorContains(t, err, "atmos toolchain get system:jq --all")
+	require.NotContains(t, err.Error(), "run atmos toolchain packages install")
+}
+
+func TestMixedPartialInstallRecordsSuccessfulNative(t *testing.T) {
+	cfg, root := packageFixture(t)
+	cfg.Toolchain.Prefer = []string{managerAtmos}
+	require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("# retained\ndemo/fresh 2\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "localcmd"), nil, 0o700))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "failed") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "good")
+	}))
+	defer server.Close()
+	for _, name := range []string{"fresh", "cached", "failed"} {
+		cfg.Toolchain.Registries[0].Tools["demo/"+name] = map[string]any{"type": "http", "format": "raw", "url": server.URL + "/" + name}
+	}
+	inst := NewInstallerForConfig(cfg)
+	_, err := inst.Install("demo", "cached", "1")
+	require.NoError(t, err)
+	handled, err := RunPackageRequests(t.Context(), []string{"localcmd@system", "demo/fresh@2", "demo/cached@1", "system:demo/cached@1", "system:demo/failed@1", "demo/fresh@1", "system:demo/fresh"}, PackageOptions{Action: "install", AsDefault: true, MaxConcurrency: 3})
+	require.True(t, handled)
+	require.ErrorContains(t, err, "demo/failed")
+	manifest, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+	require.NoError(t, err)
+	// --default replaces the declaration. The last successful argument wins
+	// regardless of the order in which its workers finished.
+	require.Equal(t, []string{"1"}, manifest.Tools["demo/fresh"])
+	_, err = inst.FindBinaryPath("demo", "fresh", "2")
+	require.NoError(t, err)
+	require.Equal(t, []string{"1"}, manifest.Tools["demo/cached"])
+	require.Equal(t, []string{"1"}, manifest.Tools["system:demo/cached"])
+	require.Equal(t, []string{"present"}, manifest.Tools["system:demo/fresh"])
+	require.NotContains(t, manifest.Tools, "system:demo/failed")
+	require.NotContains(t, manifest.Tools, "demo/failed")
+}
+
+func TestInstalledCatalogBindingsSurviveClean(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("ATMOS_XDG_CACHE_HOME", root)
+			cfg := &schema.AtmosConfiguration{BasePathAbsolute: root, Toolchain: schema.Toolchain{VersionsFile: filepath.Join(root, ".tool-versions")}}
+			previous := GetAtmosConfig()
+			SetAtmosConfig(cfg)
+			t.Cleanup(func() { SetAtmosConfig(previous) })
+			cache := filepath.Join(root, "atmos", "toolchain")
+			mise := filepath.Join(root, "atmos", "mise-registries")
+			if shared {
+				cfg.Toolchain.InstallPath = cache
+			} else {
+				cfg.Toolchain.InstallPath = filepath.Join(root, "install")
+			}
+			cfg.Toolchain.Install = schema.ToolchainInstallNever
+			mapping := []byte(`backends=["aqua:vendor/bundle"]`)
+			var archive bytes.Buffer
+			compress := gzip.NewWriter(&archive)
+			tarball := tar.NewWriter(compress)
+			require.NoError(t, tarball.WriteHeader(&tar.Header{Name: "src/registry/dev.toml", Mode: 0o600, Size: int64(len(mapping))}))
+			_, err := tarball.Write(mapping)
+			require.NoError(t, err)
+			require.NoError(t, tarball.Close())
+			require.NoError(t, compress.Close())
+			var offline atomic.Bool
+			var offlineRequests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if offline.Load() {
+					offlineRequests.Add(1)
+					http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				switch r.URL.Path {
+				case "/archive":
+					_, _ = w.Write(archive.Bytes())
+				case "/source.yaml":
+					fmt.Fprintf(w, "packages:\n- type: http\n  repo_owner: vendor\n  repo_name: bundle\n  binary_name: mytool\n  format: raw\n  url: http://%s/mytool\n", r.Host)
+				default:
+					_, _ = io.WriteString(w, "installed")
+				}
+			}))
+			defer server.Close()
+			cfg.Toolchain.Registries = []schema.ToolchainRegistry{
+				{Name: "team", Type: "mise", Source: server.URL + "/archive", Priority: 50},
+				{Name: "mirror", Type: "aqua", Source: server.URL + "/source.yaml", Priority: 30},
+			}
+			require.NoError(t, os.WriteFile(cfg.Toolchain.VersionsFile, []byte("mytool 1.0\nmise:team/dev 2.0\n"), 0o600))
+			tools, err := LoadToolVersions(cfg.Toolchain.VersionsFile)
+			require.NoError(t, err)
+			inst := NewInstallerForConfig(cfg)
+			for name, pins := range tools.Tools {
+				bound, o, r, err := inst.BindToolSpec(name, pins[0])
+				require.NoError(t, err)
+				_, err = bound.Install(o, r, pins[0])
+				require.NoError(t, err)
+			}
+			if !shared {
+				// A second selector for the same ready binary only enters through the cache-hit path.
+				state, err := installOrSkipTool(inst, toolInfo{name: "mise:dev", version: "2.0"}, false, false)
+				require.NoError(t, err)
+				require.Equal(t, resultSkipped, state)
+			}
+			if shared {
+				// Simulate older installations for which only the disposable catalogs exist.
+				require.NoError(t, os.RemoveAll(filepath.Join(cfg.Toolchain.InstallPath, "installed-bindings")))
+			}
+			offline.Store(true)
+			require.NoError(t, RunClean(cfg.Toolchain.InstallPath, cache, filepath.Join(root, "temp"), CleanOptions{CacheOnly: true, Force: true, MiseCacheDir: mise}))
+			entries, err := filepath.Glob(filepath.Join(mise, "*.tar.gz"))
+			require.NoError(t, err)
+			require.Empty(t, entries)
+			entries, err = filepath.Glob(filepath.Join(cache, "aqua-identities", "*.json"))
+			require.NoError(t, err)
+			require.Empty(t, entries)
+			fresh := NewInstallerForConfig(cfg)
+			for name, pins := range tools.Tools {
+				o, r, err := fresh.ResolveInstalledIdentity(name, pins[0])
+				require.NoError(t, err)
+				require.Equal(t, "vendor/bundle", o+"/"+r)
+				_, err = fresh.FindBinaryPath(o, r, pins[0])
+				require.NoError(t, err)
+				candidates, err := fresh.ToolCandidates(name, true)
+				require.NoError(t, err)
+				require.Len(t, candidates, 1)
+				require.True(t, candidates[0].AcceptsVersion(pins[0]))
+				require.False(t, candidates[0].AcceptsVersion("unrelated"))
+			}
+			_, paths, err := buildPathEntriesWithLocator(tools, fresh, false)
+			require.NoError(t, err)
+			require.Len(t, paths, 2)
+			if !shared {
+				o, r, err := fresh.ResolveInstalledIdentity("mise:dev", "2.0")
+				require.NoError(t, err)
+				require.Equal(t, "vendor/bundle", o+"/"+r)
+			}
+			cfg.Toolchain.Registries[0].Source += "-changed"
+			_, _, err = fresh.ResolveInstalledIdentity("mise:team/dev", "2.0")
+			require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
+			require.Zero(t, offlineRequests.Load())
+		})
+	}
 }

@@ -145,6 +145,9 @@ func runInstall(toolSpec string, opts installRequest) error {
 	if err != nil {
 		return err
 	}
+	if handled, err := installDevelopmentVersion(toolSpec, version, opts.showProgressBar); handled {
+		return err
+	}
 	pathTool, err := ResolvePathRequest(GetAtmosConfig(), tool, version)
 	if err != nil {
 		return err
@@ -152,9 +155,7 @@ func runInstall(toolSpec string, opts installRequest) error {
 	if pathTool != nil {
 		return recordSkippedPathInstall(GetAtmosConfig(), tool, version, opts.updateVersions, opts.setAsDefault)
 	}
-	if handled, err := installDevelopmentVersion(toolSpec, version, opts.showProgressBar); handled {
-		return err
-	}
+
 	// Resolve version if not specified.
 	if version == "" {
 		lookupResult, err := resolveVersionFromToolVersions(tool, toolSpec)
@@ -180,6 +181,14 @@ func recordSkippedPathInstall(cfg *schema.AtmosConfiguration, tool, version stri
 	}
 	ui.Infof("Skipped %s@%s (provided by PATH)", tool, VersionSystem)
 	return nil
+}
+
+func isDevelopmentArtifact(name, version string) bool {
+	if version == "" {
+		version = name
+	}
+	kind, _, err := ParseVersionSpec(version)
+	return err == nil && (kind == VersionTypePR || kind == VersionTypeSHA)
 }
 
 // installDevelopmentVersion handles both bare specs (pr:2038, sha:ceb7526)
@@ -306,7 +315,7 @@ func installSingleToolWithInstaller(ctx context.Context, installer *Installer, t
 	}
 
 	// Handle post-installation tasks.
-	handleInstallSuccess(ctx, installResult{
+	if err := handleInstallSuccess(ctx, installResult{
 		owner:                  owner,
 		repo:                   repo,
 		version:                version,
@@ -315,7 +324,9 @@ func installSingleToolWithInstaller(ctx context.Context, installer *Installer, t
 		showMessage:            opts.ShowInstallDetails,
 		showHint:               opts.ShowHint,
 		skipToolVersionsUpdate: opts.SkipToolVersionsUpdate,
-	}, installer)
+	}, installer); err != nil {
+		return err
+	}
 	return ctx.Err()
 }
 
@@ -471,7 +482,7 @@ func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, to
 	}
 	_, err := installer.FindBinaryPathContext(ctx, tool.owner, tool.repo, tool.version)
 	if err == nil && !opts.Reinstall {
-		if err := recordBatchToolVersion(tool, opts); err != nil {
+		if err := recordCachedBatchTool(installer, tool, opts); err != nil {
 			return resultFailed, err
 		}
 		return resultSkipped, nil
@@ -490,6 +501,15 @@ func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, to
 		return resultFailed, err
 	}
 	return resultInstalled, nil
+}
+
+func recordCachedBatchTool(installer *Installer, tool toolInfo, opts BatchInstallOptions) error {
+	if !installer.Frozen() {
+		if err := installer.RememberInstalledIdentity(tool.version); err != nil {
+			return err
+		}
+	}
+	return recordBatchToolVersion(tool, opts)
 }
 
 // recordBatchToolVersion declares explicit installs, including cache hits, while

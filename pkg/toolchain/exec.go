@@ -83,6 +83,11 @@ func RunExecCommandWithOptions(installer ToolRunner, args []string, dryRun bool)
 	// Replace the current process with the tool binary.
 	env := os.Environ()
 	if dir != "" {
+		inherited := filepath.SplitList(envpkg.GetPathFromEnvironment(env))
+		if !containsPathDir(inherited, dir) {
+			marker, _ := os.LookupEnv(ManagedPathEnv)
+			env = envpkg.UpdateEnvVar(env, ManagedPathEnv, envpkg.PrependToPath(marker, dir))
+		}
 		env = envpkg.UpdateEnvironmentPath(env, dir)
 	}
 	return execFunc(binaryPath, execArgs, env)

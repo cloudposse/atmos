@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/data"
@@ -21,6 +20,9 @@ const versionSplit = "@"
 
 // VersionSystem delegates executable selection to the caller's PATH.
 const VersionSystem = "system"
+
+// ManagedPathEnv tracks PATH directories Atmos adds to a child process.
+const ManagedPathEnv = "_ATMOS_TOOLCHAIN_PATH"
 
 const managerPath = "path"
 
@@ -70,11 +72,11 @@ func externalCommandName(cfg *schema.AtmosConfiguration, name string) (string, e
 	if recipe != nil {
 		return "", fmt.Errorf("%w: %s requires present or an exact package version", ErrInvalidToolSpec, name)
 	}
-	ref, err := resolveSystemReference(cfg, name)
+	target, err := ResolvePathIdentity(cfg, name)
 	if err != nil {
 		return "", err
 	}
-	target := strings.TrimPrefix(strings.TrimPrefix(ref.target, "mise:"), "aqua:")
+	target = strings.TrimPrefix(target, "mise:")
 	if !systemID.MatchString(target) {
 		return "", fmt.Errorf("%w: invalid PATH tool %q", ErrInvalidToolSpec, name)
 	}
@@ -82,10 +84,17 @@ func externalCommandName(cfg *schema.AtmosConfiguration, name string) (string, e
 	return binary, systempackages.ValidateBinaryName(binary)
 }
 
+// ResolvePathIdentity follows local aliases for a PATH declaration without probing a catalog or executable.
+func ResolvePathIdentity(cfg *schema.AtmosConfiguration, name string) (string, error) {
+	defer perf.Track(cfg, "toolchain.ResolvePathIdentity")()
+	ref, err := resolveSystemReference(cfg, name)
+	return strings.TrimPrefix(ref.target, "aqua:"), err
+}
+
 // lookupExternalCommand excludes directories Atmos inserted during command startup,
 // including its own proxies. It never edits the process environment.
 func lookupExternalCommand(cfg *schema.AtmosConfiguration, binary string) (string, error) {
-	marker, _ := os.LookupEnv("_ATMOS_TOOLCHAIN_PATH")
+	marker, _ := os.LookupEnv(ManagedPathEnv)
 	skip := filepath.SplitList(marker)
 	if cfg != nil && len(cfg.Toolchain.Proxies) > 0 {
 		skip = append(skip, ProxyDir(cfg))
@@ -95,7 +104,7 @@ func lookupExternalCommand(cfg *schema.AtmosConfiguration, binary string) (strin
 	}
 	inherited, _ := os.LookupEnv("PATH")
 	for _, dir := range filepath.SplitList(inherited) {
-		if dir == "" || slices.Contains(skip, dir) {
+		if dir == "" || containsPathDir(skip, dir) {
 			continue
 		}
 		absolute, err := filepath.Abs(dir)
@@ -112,6 +121,22 @@ func lookupExternalCommand(cfg *schema.AtmosConfiguration, binary string) (strin
 		return found, nil
 	}
 	return "", exec.ErrNotFound
+}
+
+// Compare filesystem identities so an alternate spelling cannot lead back to a proxy.
+func containsPathDir(dirs []string, target string) bool {
+	info, err := os.Stat(target)
+	for _, d := range dirs {
+		if filepath.Clean(d) == filepath.Clean(target) {
+			return true
+		}
+		if err == nil {
+			if other, e := os.Stat(d); e == nil && os.SameFile(info, other) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pathManifestVersion follows only locally configured aliases. Native coordinates
@@ -213,6 +238,11 @@ func findBinaryPath(toolNameFull string) (string, error) {
 		version = defaultVersion
 	}
 
+	if version == "latest" {
+		if path, found, err := installer.InstalledLatest(toolName); found || err != nil {
+			return path, err
+		}
+	}
 	// Bind the original selector after choosing the version so backend and registry preferences survive alias lookup.
 	var owner, repo string
 	var err error

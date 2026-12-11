@@ -435,16 +435,20 @@ func resolveProxyBinary(name string, proxy schema.ToolchainProxy) (string, error
 		return selected.PathExecutable()
 	}
 	installer := NewInstaller()
-	owner, repo, err := installer.GetResolver().Resolve(proxy.Tool)
-	if err != nil {
-		return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
-	}
 	version, found := GetDefaultVersion(versions, proxy.Tool)
 	if !found {
+		owner, repo, err := installer.GetResolver().Resolve(proxy.Tool)
+		if err != nil {
+			return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
+		}
 		version, found = GetDefaultVersion(versions, owner+"/"+repo)
 	}
 	if !found {
 		return "", fmt.Errorf("%w: %q requires %q in %s", errProxyRequiresVersion, name, proxy.Tool, versionsPath)
+	}
+	installer, owner, repo, err := installer.BindToolSpec(proxy.Tool, version)
+	if err != nil {
+		return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
 	}
 	binary, err := installer.FindBinaryPath(owner, repo, version)
 	if err == nil {

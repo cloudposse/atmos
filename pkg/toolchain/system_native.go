@@ -231,5 +231,5 @@ func CandidateVersions(ctx context.Context, bound *Installer, owner, repo string
 	if err != nil {
 		return nil, err
 	}
-	return nativeRecipeVersions(ctx, owner, repo, versionSource{recipe.VersionSource, recipe.VersionPrefix}, 0)
+	return nativeRecipeVersions(ctx, recipe.RepoOwner, recipe.RepoName, versionSource{recipe.VersionSource, recipe.VersionPrefix}, 0)
 }

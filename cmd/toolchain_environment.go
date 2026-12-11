@@ -8,11 +8,12 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // installedProjectPathEnv tracks only directories inserted by shared startup.
 // It is inherited process bookkeeping, not a user-facing configuration option.
-const installedProjectPathEnv = "_ATMOS_TOOLCHAIN_PATH"
+const installedProjectPathEnv = toolchain.ManagedPathEnv
 
 // applyInstalledProjectTools exposes the project baseline at the shared command
 // boundary. Scoped dependency environments prepend their overrides later.

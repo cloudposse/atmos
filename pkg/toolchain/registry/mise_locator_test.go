@@ -96,3 +96,50 @@ func TestUnnamedMiseHasNoCopyableLocator(t *testing.T) {
 	require.Empty(t, rows[0].Locator)
 	require.Equal(t, "aqua:jqlang/jq", rows[0].Backend)
 }
+
+func TestUnavailableMiseBackendAllowsUnqualifiedFallback(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "fixture.toml"), []byte("backends=['core:fixture']"), 0o600))
+	catalog := schema.ToolchainRegistry{Name: "team", Type: "mise", Source: root, Priority: 300}
+	c := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Registries: []schema.ToolchainRegistry{catalog, {Name: "native", Type: "atmos", Priority: 200, Tools: map[string]any{"vendor/fixture": map[string]any{"type": "http"}}}}}}
+	for _, offline := range []bool{false, true} {
+		id, _, err := selectCatalog(c, "fixture", "1.0", offline)
+		require.NoError(t, err)
+		require.Equal(t, "vendor/fixture", id)
+		for _, qualified := range []string{"mise:fixture", "mise:team/fixture"} {
+			_, _, err := selectCatalog(c, qualified, "1.0", offline)
+			require.ErrorIs(t, err, errNoMiseBackend)
+			require.ErrorContains(t, err, "core:fixture")
+		}
+	}
+	c.Toolchain.Registries = c.Toolchain.Registries[:1]
+	_, _, err := selectCatalog(c, "fixture", "", false)
+	require.ErrorIs(t, err, errNoMiseBackend)
+	r := newMiseRegistry(&catalog)
+	rows, err := r.Search(t.Context(), "fixture")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Empty(t, rows[0].Backend)
+	require.Contains(t, rows[0].Unavailable, "core:fixture")
+	list, err := r.ListAll(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, rows, list)
+}
+
+func TestMiseShorthandIdentityErrors(t *testing.T) {
+	root := t.TempDir()
+	source := &schema.ToolchainRegistry{Name: "pins", Type: "mise", Source: root}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "demo.toml"), []byte("aliases=['d']\nbackends=['aqua:first/demo']"), 0o600))
+	for _, selector := range []string{"mise:pins/demo", "mise:d"} {
+		names, err := MiseEntryNames(source, selector)
+		require.NoError(t, err)
+		require.Equal(t, []string{"demo", "d"}, names)
+	}
+	_, err := MiseEntryNames(source, "mise:/d")
+	require.ErrorIs(t, err, ErrInvalidToolSpec)
+	_, err = MiseEntryNames(source, "missing")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	source.Source = filepath.Join(root, "missing")
+	_, err = MiseEntryNames(source, "demo")
+	require.Error(t, err)
+}

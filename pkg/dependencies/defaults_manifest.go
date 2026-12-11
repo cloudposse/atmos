@@ -76,7 +76,7 @@ func usableDefaults(manifest map[string]string) map[string]string {
 // whose tool cannot be resolved, or that an explicit dependency overrides, are
 // skipped. The same tool pinned to two different versions is an error.
 func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity, req planRequest, hosts map[string]string) ([]defaultGroup, error) {
-	byIdentity := make(map[string]int, len(usable))
+	byIdentity := make(map[declarationID]int, len(usable))
 	var groups []defaultGroup
 	for _, tool := range sortedKeys(usable) {
 		id, system := ids.defaultIdentity(tool, usable[tool], req, hosts, overridden)
@@ -84,9 +84,10 @@ func groupDefaults(usable map[string]string, overridden map[string]bool, ids *to
 			continue
 		}
 		version := usable[tool]
-		idx, seen := byIdentity[id]
+		key := declarationID{name: id, path: version == toolchain.VersionSystem}
+		idx, seen := byIdentity[key]
 		if !seen {
-			byIdentity[id] = len(groups)
+			byIdentity[key] = len(groups)
 			groups = append(groups, defaultGroup{identity: id, version: version})
 			idx = len(groups) - 1
 		}
@@ -115,7 +116,7 @@ func (ids *toolIdentity) hostIdentities(manifest, explicit map[string]string) ma
 	nativeNames := make(map[string]bool)
 	for _, scope := range []map[string]string{manifest, explicit} {
 		for _, tool := range sortedKeys(scope) {
-			raw, system, err := ids.declarationIdentity(tool)
+			raw, system, err := ids.declarationIdentity(tool, scope[tool])
 			if err != nil {
 				continue
 			}
@@ -147,14 +148,17 @@ func (ids *toolIdentity) hostIdentity(name, version string, compareNative bool) 
 }
 
 func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hosts map[string]string, overridden map[string]bool) (string, bool) {
-	raw, system, err := ids.declarationIdentity(tool)
+	raw, system, err := ids.declarationIdentity(tool, version)
 	if err != nil || overridden[raw] {
 		return "", false
 	}
 	id, host := hosts[raw]
 	if !host {
-		localOnly := req.use == manifestPresentOnly || (req.use == manifestSelected && len(req.selected) == 0)
-		id, err = ids.identity(tool, version, localOnly)
+		if req.use == manifestInstallAll {
+			id, err = ids.identity(tool, version, false)
+		} else {
+			id, err = ids.discoverIdentity(tool, version, req.use == manifestSelected && len(req.selected) > 0)
+		}
 	}
 	if err != nil {
 		log.Debug("Skipping .tool-versions entry: tool cannot be resolved", logKeyTool, tool, "error", err)
