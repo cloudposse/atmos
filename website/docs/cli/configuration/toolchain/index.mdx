@@ -77,6 +77,13 @@ toolchain:
     - Override with `ATMOS_TOOLCHAIN_INSTALL_PATH`
   </dd>
 
+  <dt>`download_idle_timeout`</dt>
+  <dd>
+    Maximum time a download can go without progress. Explicit values must be positive durations.
+    The defaults are 30 seconds for regular releases and five minutes for development artifacts.
+    Override with `ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT`. See [Download idle timeout](#download-idle-timeout).
+  </dd>
+
   <dt>`versions_file`</dt>
   <dd>
     Alternative name for `file_path`. Use `file_path` for consistency.

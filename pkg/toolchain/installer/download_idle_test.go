@@ -1,3 +1,5 @@
+//go:generate go run go.uber.org/mock/mockgen@v0.6.0 -destination=mock_release_registry_test.go -package=installer_test github.com/cloudposse/atmos/pkg/toolchain/registry ToolRegistry
+
 package installer_test
 
 import (
@@ -14,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -25,15 +28,6 @@ const (
 	idleTestVersion = "v1.235.1"
 	idleTestChunk   = "#!/bin/sh\n"
 )
-
-type releaseTestRegistry struct {
-	registry.ToolRegistry
-	filename string
-}
-
-func (r releaseTestRegistry) GetToolWithVersion(owner, name, _ string) (*registry.Tool, error) {
-	return &registry.Tool{Type: "github_release", RepoOwner: owner, RepoName: name, Asset: r.filename}, nil
-}
 
 func releaseIdleTestInstaller(t *testing.T, handler http.HandlerFunc, filename, yamlTimeout, envTimeout string) (*installer.Installer, string) {
 	t.Helper()
@@ -55,8 +49,14 @@ func releaseIdleTestInstaller(t *testing.T, handler http.HandlerFunc, filename, 
 	require.NoError(t, err)
 
 	cacheDir := t.TempDir()
+	mockRegistry := NewMockToolRegistry(gomock.NewController(t))
+	mockRegistry.EXPECT().GetToolWithVersion("cloudposse", "atmos", idleTestVersion).DoAndReturn(
+		func(owner, name, _ string) (*registry.Tool, error) {
+			return &registry.Tool{Type: "github_release", RepoOwner: owner, RepoName: name, Asset: filename}, nil
+		},
+	).AnyTimes()
 	inst := installer.New(installer.WithAtmosConfig(&cfg), installer.WithBinDir(t.TempDir()),
-		installer.WithCacheDir(cacheDir), installer.WithConfiguredRegistry(releaseTestRegistry{filename: filename}))
+		installer.WithCacheDir(cacheDir), installer.WithConfiguredRegistry(mockRegistry))
 	return inst, cacheDir
 }
 

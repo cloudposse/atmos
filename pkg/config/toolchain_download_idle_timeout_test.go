@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -35,6 +36,13 @@ func TestToolchainDownloadIdleTimeoutConfiguration(t *testing.T) {
 		{name: "invalid environment", project: "2s", env: "invalid", wantError: "invalid duration"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			homedir.Reset()
+			t.Cleanup(homedir.Reset)
+
 			root := t.TempDir()
 			t.Chdir(root)
 			text := "base_path: .\n"

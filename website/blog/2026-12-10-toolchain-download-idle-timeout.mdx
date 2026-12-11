@@ -4,10 +4,18 @@ title: "Toolchain Downloads Time Out When They Stall"
 authors: [atmos]
 tags: [enhancement, dx]
 ---
-Atmos 1.236.0 lets toolchain downloads keep going while bytes arrive. A regular release download
-can now take longer than 30 seconds when the connection is slow and continues delivering data.
+A slow connection can interrupt an install even when the download is still making progress.
+In Atmos 1.236.0, the [toolchain download idle timeout](/cli/configuration/toolchain#download-idle-timeout)
+lets downloads continue while bytes keep arriving.
 
 <!--truncate-->
+
+## The Problem
+
+Regular release downloads had 30 seconds to finish. If a transfer was still receiving bytes when
+that deadline arrived, the installer discarded the partial download and started over.
+
+## The Fix
 
 Every response body read that returns one or more bytes renews the idle timer, even when the
 progress display is hidden. When the idle window expires, Atmos closes the stalled request.
@@ -15,6 +23,8 @@ Regular release downloads then follow their usual retry policy.
 
 Without an explicit setting, regular releases use a **30-second** idle window. Atmos development
 artifacts selected by pull request, branch, or commit use **five minutes**.
+
+## How to Use It
 
 Set a project-wide idle window in `atmos.yaml` to accommodate longer gaps between bytes:
 
@@ -33,5 +43,7 @@ In a controlled test, this override took precedence over the project's two-secon
 Atmos canceled a stalled request after about 200 milliseconds, then retried and installed the
 complete asset. Use a longer interval, such as `1m`, on a connection that has longer gaps.
 
-See the [toolchain download idle timeout reference](/cli/configuration/toolchain#download-idle-timeout)
-for supported duration formats.
+## Get Involved
+
+If a download still times out while receiving data, report the tool version and the timeout
+message in [Atmos issues](https://github.com/cloudposse/atmos/issues).
