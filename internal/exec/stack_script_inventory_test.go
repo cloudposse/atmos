@@ -34,6 +34,34 @@ func TestComputedStackInventoryShadowsOnlyItsDeclaredName(t *testing.T) {
 	}
 }
 
+func TestComputedStackInventoryShadowsImportedName(t *testing.T) {
+	for _, name := range []string{"prod", "!literal prod"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			catalog := filepath.Join(root, "catalog.yaml")
+			disk := filepath.Join(root, "disk.yaml")
+			require.NoError(t, os.WriteFile(catalog, []byte("name: "+name+"\n"), 0o600))
+			require.NoError(t, os.WriteFile(disk, []byte("import: [catalog]\ncomponents: {terraform: {old: {}}}\n"), 0o600))
+			config := &schema.AtmosConfiguration{
+				StacksBaseAbsolutePath:        root,
+				StackConfigFilesAbsolutePaths: []string{disk},
+				ScriptStacks: map[string]map[string]any{
+					"prod": {"name": "prod", "components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}}},
+				},
+			}
+			for _, static := range []bool{true, false} {
+				got, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+				require.NoError(t, err)
+				require.Len(t, got, 1, "static=%t", static)
+				require.Contains(t, got, "prod")
+				components := got["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+				require.Contains(t, components, "app")
+				require.NotContains(t, components, "old", "static=%t", static)
+			}
+		})
+	}
+}
+
 func TestComputedStackInventoryPreservesAuthoredManifestAtVirtualPath(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".atmos-script")

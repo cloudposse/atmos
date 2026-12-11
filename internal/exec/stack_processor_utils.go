@@ -801,8 +801,9 @@ func processYAMLConfigFilesWithOptions(
 			return nil, nil, nil, nil, result.err
 		}
 
-		if atmosConfig != nil && !inputs[result.index].computed {
-			name, _ := result.finalConfig["name"].(string)
+		if atmosConfig != nil && len(atmosConfig.ScriptStacks) > 0 && !inputs[result.index].computed {
+			name, _ := result.finalConfig[cfg.NameSectionName].(string)
+			name, _ = literalsource.Decode(name)
 			if _, shadowed := atmosConfig.ScriptStacks[name]; shadowed {
 				continue
 			}
