@@ -56,9 +56,10 @@ func applyTerraformEntry(execData map[string]any, subCommand string, exitCode in
 		return
 	}
 
-	proexec.NewEntry(proexec.EntryInput{
+	entry := proexec.NewEntry(&proexec.EntryInput{
 		Operation: op,
 		Result:    component.Result{ExitCode: exitCode},
 		Mapping:   terraformMapping(op),
-	}).ApplyTo(execData)
+	})
+	entry.ApplyTo(execData)
 }
