@@ -336,13 +336,13 @@ components:
     app:
       vars:
         config: {extra: !unset '', explicit_null: null}
-        options: {required: authored}
+        options: {required: authored, extra: !unset ''}
       settings:
         configuration:
           provider: adapter
           stack_variable_inputs:
             config: {name: payload, type: '["map","bool"]'}
-            options: {name: payload, type: '["object",{"enabled":"bool","required":"string"}]'}
+            options: {name: payload, type: '["object",{"enabled":"bool","required":"string","extra":"bool"}]'}
 `)
 	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
 	require.NoError(t, err)
