@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	componentcfg "github.com/cloudposse/atmos/pkg/component"
 	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	"github.com/cloudposse/atmos/pkg/component/typedetect"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -76,52 +76,6 @@ func getStackManifestName(stackSection any) string {
 		}
 	}
 	return ""
-}
-
-// normalizedComponentConfig returns the fields that determine a component's
-// effective configuration. Atmos adds the omitted fields while resolving a
-// component; they identify the source manifest or describe output, rather than
-// changing what the component executes.
-func normalizedComponentConfig(componentConfig map[string]any) map[string]any {
-	sourceSpecificFields := map[string]struct{}{
-		"atmos_cli_config": {},
-		"atmos_stack":      {},
-		"stack":            {},
-		"atmos_stack_file": {},
-		"atmos_manifest":   {},
-		sourcesSectionName: {},
-		"imports":          {},
-		"deps_all":         {},
-		"deps":             {},
-	}
-
-	normalized := make(map[string]any, len(componentConfig))
-	for key, value := range componentConfig {
-		if _, sourceSpecific := sourceSpecificFields[key]; !sourceSpecific {
-			normalized[key] = value
-		}
-	}
-
-	return normalized
-}
-
-// componentConfigsEqual reports whether every resolved candidate has the same
-// effective component configuration. It intentionally disregards the parent
-// stack file and other provenance-only fields so a component imported through
-// multiple top-level manifests remains usable.
-func componentConfigsEqual(componentConfigs []map[string]any) bool {
-	if len(componentConfigs) < 2 {
-		return true
-	}
-
-	first := normalizedComponentConfig(componentConfigs[0])
-	for _, componentConfig := range componentConfigs[1:] {
-		if !reflect.DeepEqual(first, normalizedComponentConfig(componentConfig)) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // ProcessComponentConfig processes component config sections.
@@ -672,7 +626,7 @@ func findComponentInStacks(
 		foundStacks = append(foundStacks, candidate.stackFile)
 	}
 
-	if !componentConfigsEqual(componentConfigs) {
+	if !componentcfg.ConfigsEqual(componentConfigs) {
 		return len(candidates), foundStacks, candidates[0].info, stackNameMappings, nil, nil
 	}
 
@@ -1133,7 +1087,7 @@ func processStacks(
 	configAndStacksInfo.ComponentSection["deps"] = componentDeps
 	configAndStacksInfo.ComponentSection["deps_all"] = componentDepsAll
 
-	// Admission runs before workspace and Spacelift/Atlantis name templates: a template
+	// Admission runs before workspace and integration name templates: a template
 	// can read an identity-backed store, and a failure there must not mask a denial.
 	if err := enforceComponentAdmission(atmosConfig, &configAndStacksInfo); err != nil {
 		return configAndStacksInfo, err
@@ -1148,12 +1102,12 @@ func processStacks(
 	configAndStacksInfo.TerraformWorkspace = workspace
 	configAndStacksInfo.ComponentSection["workspace"] = workspace
 
-	// Spacelift stack and Atlantis project names must be set before template
+	// Terraform integration names must be set before template
 	// processing below: stack-level defaults (e.g. `tags.spacelift_stack:
 	// "{{ .spacelift_stack }}"`) reference them by name, and the template context
 	// is a snapshot of ComponentSection taken before templates run. Computing them
 	// here (instead of after templates) doesn't lose any information.
-	if err := computeSpaceliftAndAtlantisNames(atmosConfig, &configAndStacksInfo); err != nil {
+	if err := terraformNames.SetComponent(atmosConfig, &configAndStacksInfo); err != nil {
 		return configAndStacksInfo, err
 	}
 
@@ -1488,31 +1442,6 @@ func processStacks(
 	configAndStacksInfo.ComponentSection["atmos_cli_config"] = atmosCliConfig
 
 	return configAndStacksInfo, nil
-}
-
-// computeSpaceliftAndAtlantisNames sets `spacelift_stack`/`atlantis_project` on
-// ComponentSection before template processing runs, so template expressions like
-// `{{ .spacelift_stack }}` can resolve them. Both builders only depend on
-// ComponentSettingsSection/ComponentVarsSection/ComponentFromArg/Stack, all already
-// populated by the time this is called.
-func computeSpaceliftAndAtlantisNames(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo) error {
-	spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(atmosConfig, *configAndStacksInfo)
-	if err != nil {
-		return err
-	}
-	if spaceliftStackName != "" {
-		configAndStacksInfo.ComponentSection["spacelift_stack"] = spaceliftStackName
-	}
-
-	atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(atmosConfig, *configAndStacksInfo)
-	if err != nil {
-		return err
-	}
-	if atlantisProjectName != "" {
-		configAndStacksInfo.ComponentSection["atlantis_project"] = atlantisProjectName
-	}
-
-	return nil
 }
 
 // excludeSourcesFromEvaluation removes the generated `sources` provenance section from

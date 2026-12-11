@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/cmd/internal"
-	e "github.com/cloudposse/atmos/internal/exec"
 )
 
 // atlantisGenerateRepoConfigCmd generates repository configuration for Atlantis.
@@ -20,8 +19,7 @@ var atlantisGenerateRepoConfigCmd = &cobra.Command{
 		}
 		// Check Atmos configuration
 		checkAtmosConfig()
-		err := e.ExecuteAtlantisGenerateRepoConfigCmd(cmd, args)
-		return err
+		return runAtlantisGenerateRepoConfig(cmd, args)
 	},
 }
 

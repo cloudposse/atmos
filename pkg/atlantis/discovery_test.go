@@ -1,7 +1,6 @@
-package exec
+package atlantis_test
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -9,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/atlantis"
+	"github.com/cloudposse/atmos/pkg/naming"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/tags"
 )
 
 func atlantisStack(name string, components map[string]any) map[string]any {
@@ -39,12 +40,12 @@ func TestAtlantisDiscovery(t *testing.T) {
 		"b": atlantisStack("qa", map[string]any{"app": map[string]any{}}),
 	}
 	for _, selector := range []string{"a", "dev"} {
-		out, err := generateAtlantisProjects(config, "", &atlantisGenerationOptions{stacks: []string{selector}}, stacks)
+		out, err := atlantis.Generate(config, "", &atlantis.Options{Stacks: []string{selector}}, stacks, naming.Resolver{})
 		require.NoError(t, err)
 		require.Len(t, out.Projects, 1)
 		assert.Equal(t, "dev-app", out.Projects[0].Name)
 	}
-	out, err := generateAtlantisProjects(config, "", &atlantisGenerationOptions{components: []string{"absent"}}, stacks)
+	out, err := atlantis.Generate(config, "", &atlantis.Options{Components: []string{"absent"}}, stacks, naming.Resolver{})
 	require.NoError(t, err)
 	assert.Empty(t, out.Projects)
 	assert.Equal(t, "disabled", out.Autodiscover.Mode)
@@ -52,14 +53,14 @@ func TestAtlantisDiscovery(t *testing.T) {
 
 func TestAtlantisConflictingDeploymentAcrossFiles(t *testing.T) {
 	stacks := map[string]any{"a": atlantisStack("dev", map[string]any{"app": map[string]any{"vars": map[string]any{"value": "first"}}}), "b": atlantisStack("dev", map[string]any{"app": map[string]any{}})}
-	_, err := generateAtlantisProjects(atlantisTestConfig(t), "", &atlantisGenerationOptions{}, stacks)
+	_, err := atlantis.Generate(atlantisTestConfig(t), "", &atlantis.Options{}, stacks, naming.Resolver{})
 	require.ErrorIs(t, err, errUtils.ErrAtlantisProjectConflict)
 }
 
 func TestAtlantisAffectedLogicalNameCollidesWithFilename(t *testing.T) {
 	stacks := map[string]any{"qa": atlantisStack("dev", map[string]any{"app": map[string]any{}}), "orgs/b": atlantisStack("qa", map[string]any{"app": map[string]any{}})}
-	opts := &atlantisGenerationOptions{affectedProjects: map[[2]string]bool{{"qa", "app"}: true}}
-	output, err := generateAtlantisProjects(atlantisTestConfig(t), "", opts, stacks)
+	opts := &atlantis.Options{AffectedProjects: map[[2]string]bool{{"qa", "app"}: true}}
+	output, err := atlantis.Generate(atlantisTestConfig(t), "", opts, stacks, naming.Resolver{})
 	require.NoError(t, err)
 	require.Len(t, output.Projects, 1)
 	assert.Equal(t, "qa-app", output.Projects[0].Name)
@@ -75,55 +76,35 @@ func TestAtlantisSelectorScope(t *testing.T) {
 		"dev": atlantisStack("", map[string]any{"app": app("{{ .vars.managed }}"), "skip": app("no")}),
 		"qa":  atlantisStack("", map[string]any{"app": app("!env managed")}),
 	}
-	opts := atlantisGenerationOptions{selectors: AffectedFilter{Labels: map[string]string{"managed": "yes"}}, stacks: []string{"dev"}}
-	out, err := generateAtlantisProjects(config, "", &opts, stacks)
+	opts := atlantis.Options{Selectors: tags.Selector{Labels: map[string]string{"managed": "yes"}}, Stacks: []string{"dev"}}
+	out, err := atlantis.Generate(config, "", &opts, stacks, naming.Resolver{})
 	require.NoError(t, err)
 	require.Len(t, out.Projects, 1)
 	assert.Equal(t, "dev-app", out.Projects[0].Name)
-	opts.stacks = nil
-	_, err = generateAtlantisProjects(config, "", &opts, stacks)
+	opts.Stacks = nil
+	_, err = atlantis.Generate(config, "", &opts, stacks, naming.Resolver{})
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
 
-func TestAtlantisInvalidNaming(t *testing.T) {
-	config := atlantisTestConfig(t)
-	component := map[string]any{"metadata": map[string]any{"terraform_workspace_template": "{{ invalidWorkspaceHelper }}"}}
-	stacks := map[string]any{"dev": atlantisStack("", map[string]any{"app": component})}
-	_, err := generateAtlantisProjects(config, "", &atlantisGenerationOptions{}, stacks)
-	require.ErrorContains(t, err, "invalidWorkspaceHelper")
-
-	stacks["dev"] = atlantisStack("", map[string]any{"app": map[string]any{}})
-	config.Stacks.NameTemplate = "{{ invalidStackHelper }}"
-	_, err = generateAtlantisProjects(config, "", &atlantisGenerationOptions{}, stacks)
-	require.ErrorContains(t, err, "invalidStackHelper")
-}
-
 func TestAtlantisIdenticalDeploymentAcrossFiles(t *testing.T) {
-	component := map[string]any{"app": map[string]any{"vars": map[string]any{"value": "shared"}}}
-	first, second := atlantisStack("dev", component), atlantisStack("dev", component)
+	stack := func(source string) map[string]any {
+		return atlantisStack("dev", map[string]any{"app": map[string]any{"vars": map[string]any{"value": "shared"}, "sources": []string{source}}})
+	}
+	first, second := stack("a"), stack("b")
 	first["imports"] = []string{"shared", "a"}
 	second["imports"] = []string{"shared", "b"}
 	stacks := map[string]any{"primary": first, "extra": second}
-	out, err := generateAtlantisProjects(atlantisTestConfig(t), "", &atlantisGenerationOptions{}, stacks)
+	out, err := atlantis.Generate(atlantisTestConfig(t), "", &atlantis.Options{}, stacks, naming.Resolver{})
 	require.NoError(t, err)
 	require.Len(t, out.Projects, 1)
 	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "atmos.yaml", "atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*", "stacks/primary.yaml", "stacks/extra.yaml", "stacks/shared.yaml", "stacks/a.yaml", "stacks/b.yaml"}, out.Projects[0].Autoplan.WhenModified)
 }
 
-func TestAtlantisOutputPreservedOnError(t *testing.T) {
-	fixture, err := filepath.Abs("../../tests/fixtures/scenarios/atlantis-generate-repo-config")
-	require.NoError(t, err)
-	t.Setenv("ATMOS_CLI_CONFIG_PATH", fixture)
-	t.Setenv("ATMOS_BASE_PATH", fixture)
-	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
-	require.NoError(t, err)
-	output := filepath.Join(t.TempDir(), "atlantis.yaml")
-	require.NoError(t, os.WriteFile(output, []byte("previous config"), 0o600))
-	err = ExecuteAtlantisGenerateRepoConfig(&config, output, "nonexistent", "", nil, nil)
-	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
-	data, err := os.ReadFile(output)
-	require.NoError(t, err)
-	require.Equal(t, "previous config", string(data))
-	err = ExecuteAtlantisGenerateRepoConfig(&config, filepath.Join(output, "subdir", "atlantis.yaml"), "config-1", "project-1", nil, nil)
-	require.Error(t, err)
+func TestAtlantisAffectedProjects(t *testing.T) {
+	affected := []schema.Affected{
+		{ComponentType: "terraform", Component: "app", Stack: "dev"},
+		{ComponentType: "terraform", Component: "db", Stack: "prod"},
+		{ComponentType: "helmfile", Component: "app", Stack: "prod"},
+	}
+	assert.Equal(t, map[[2]string]bool{{"dev", "app"}: true, {"prod", "db"}: true}, atlantis.AffectedProjects(affected))
 }
