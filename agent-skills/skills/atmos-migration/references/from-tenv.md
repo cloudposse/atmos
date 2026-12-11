@@ -220,12 +220,16 @@ atmos --use-version 1.234.0 version
 
 Verify the reported version before removing the nested tenv pin. Pass `--use-version 1.234.0`
 to subsequent Atmos commands that need that release. The override applies to one invocation
-and leaves the root project's CLI pin intact. If the requested release is missing and Atmos
-cannot download it, the command can succeed using the launching binary. Check the version
-output and watch for `Continuing with current version` on subsequent invocations. For automation
-that requires an exact release, invoke the verified standalone executable by its absolute path
-with the matching `--use-version` on each command. If that executable is removed, the shell
-reports the missing file.
+and leaves the root project's CLI pin intact. Check the version output even when the command
+exits successfully. If Atmos cannot download a missing release, it warns
+`Continuing with current version`. If the cached file has lost execute permission, Atmos can
+print `Switching to Atmos version` followed by `Failed to exec` and `permission denied`,
+then run the command with the launching binary. Restore execute permission on the verified
+cached binary and rerun the version check before using it.
+
+For automation that requires an exact release, invoke the verified standalone executable by its
+absolute path with the matching `--use-version` on each command. The shell fails if that file
+is missing or cannot execute.
 
 For Terraform and OpenTofu components, `atmos terraform` resolves the tool for each invocation.
 Run Terragrunt and Terramate through a workflow or custom command with the tool declared in
