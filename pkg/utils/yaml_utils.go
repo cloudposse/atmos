@@ -3,6 +3,7 @@ package utils
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"hash/maphash"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	yaml "gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	pkgdata "github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
@@ -606,13 +608,14 @@ func PrintAsYAMLSimple(atmosConfig *schema.AtmosConfiguration, data any) error {
 // `acct=$(atmos describe component ... --query .vars.acct)` captures the bare value. Maps and lists,
 // as well as non-string scalars (integers, floats, booleans, null), keep their regular YAML encoding,
 // which already prints them as plain scalars. Strings nested inside maps and lists are still quoted
-// when the quoting is required to preserve their type.
+// when the quoting is required to preserve their type. An unevaluated YAML function is printed as
+// its "!tag argument" expression, as yq prints a tagged scalar's text.
 func rawScalarOutput(data any) (string, bool) {
 	str, ok := data.(string)
 	if !ok {
 		return "", false
 	}
-	return str + "\n", true
+	return yamlsource.Expression(str) + "\n", true
 }
 
 // convertToYAMLOutput converts data to display text for a describe-style result.
@@ -953,9 +956,34 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 	return false, hasLiteralFieldsKey
 }
 
-// UnmarshalYAML unmarshals YAML into a Go type.
+// UnmarshalYAML unmarshals YAML into a Go type for callers outside the configuration pipeline.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos (for example
+// terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
+// function tag that is not resolved while decoding is returned as a yamlsource.Unevaluated
+// value (see yamlsource.Public), never as the pipeline's internal source transport, which
+// holds a per-process id and the manifest path. On an edition before explicit YAML tags it
+// stays the legacy "!tag argument" string (see yamlsource.Unevaluated). Atmos code that re-parses rendered
+// configuration uses yaml.UnmarshalWithSources (pkg/yaml) to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
-	return UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	defer perf.Track(nil, "utils.UnmarshalYAML")()
+
+	value, err := UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	if err != nil {
+		return value, err
+	}
+	// Convert through a pointer, so the target type decides the form: an unevaluated
+	// function held as any becomes yamlsource.Unevaluated, one held as a string stays text.
+	// Public returns a pointer of the same type.
+	result := yamlsource.Public(&value).(*T)
+	// Public cannot convert a field it could only reach by changing the caller's value, such
+	// as a promoted field of an unexported embedded pointer that a custom UnmarshalYAML
+	// filled. Fail rather than return the internal transport.
+	if yamlsource.HoldsTransport(result) {
+		var zero T
+		return zero, fmt.Errorf("%w: decode the function into an exported field or a value of type any", errUtils.ErrPublicYAMLUnconvertibleFunction)
+	}
+	return *result, nil
 }
 
 // UnmarshalYAMLFromFile unmarshals YAML downloaded from a file into a Go type.

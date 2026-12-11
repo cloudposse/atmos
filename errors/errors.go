@@ -16,6 +16,7 @@ var (
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
+	ErrParseYAML                             = errors.New("failed to parse YAML")
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
@@ -102,6 +103,7 @@ var (
 	ErrWorkdirSourceKeyInvalid               = errors.New("workdir source map keys must be strings")
 	ErrUnsafeVendorTarget                    = errors.New("unsafe vendor target directory")
 	ErrInvalidConfig                         = errors.New("invalid configuration")
+	ErrUnknownTerraformSection               = errors.New("unknown section under components.terraform")
 	ErrStackBasePathMissing                  = errors.New("stack base path must be provided in 'stacks.base_path' config or ATMOS_STACKS_BASE_PATH' ENV variable")
 	ErrStackIncludedPathsMissing             = errors.New("at least one path must be provided in 'stacks.included_paths' config or ATMOS_STACKS_INCLUDED_PATHS' ENV variable")
 	ErrSpecifiedConfigNotFound               = errors.New("specified config file not found")
@@ -115,6 +117,9 @@ var (
 	ErrMissingStackNameTemplateAndPattern    = errors.New("'stacks.name_template' (or the deprecated 'stacks.name_pattern') needs to be specified in 'atmos.yaml'")
 	ErrStackNamePatternPartMissing           = errors.New("stack name pattern references a context part that is not defined in the stack file")
 	ErrFailedMarshalConfigToYaml             = errors.New("failed to marshal config to YAML")
+	ErrPublicYAMLConversion                  = errors.New("failed to convert stack config YAML for the public API")
+	ErrPublicYAMLUnconvertibleFunction       = errors.New("a YAML function tag was decoded into a field the public decoder cannot convert")
+	ErrSpaceliftInvalidLabels                = errors.New("settings.spacelift.labels must be a list of strings")
 	ErrStacksDirectoryDoesNotExist           = errors.New("directory for Atmos stacks does not exist")
 	ErrMissingAtmosConfig                    = errors.New("atmos configuration not found or invalid")
 	ErrNotInGitRepository                    = errors.New("not inside a git repository")
@@ -236,6 +241,7 @@ var (
 	ErrReadTerraformState               = errors.New("failed to read Terraform state")
 	ErrEvaluateTerraformBackendVariable = errors.New("failed to evaluate terraform backend variable")
 	ErrEvaluateOutput                   = errors.New("failed to evaluate output expression")
+	ErrYqEvaluation                     = errors.New("yq evaluation failed")
 
 	// Recoverable YAML function errors - use YQ default if available.
 	// These errors indicate the data is not available but do not represent API failures.

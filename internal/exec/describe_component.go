@@ -27,6 +27,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store/authbridge"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeComponentParams struct {
@@ -76,7 +77,7 @@ func NewDescribeComponentExec() DescribeComponentCmdExec {
 		pageCreator:              pager.New(),
 		initCliConfig:            cfg.InitCliConfig,
 		executeDescribeComponent: ExecuteDescribeComponent,
-		evaluateYqExpression:     u.EvaluateYqExpression,
+		evaluateYqExpression:     atmosYaml.EvaluateYqExpressionWithSources,
 	}
 }
 
