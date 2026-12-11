@@ -60,17 +60,6 @@ func writePolicyList(rules []policypkg.Rule, outputFormat string) error {
 	rows := make([][]string, 0, len(rules))
 	for i := range rules {
 		rule := &rules[i]
-		action := "allow"
-		switch {
-		case rule.Effects.Deny:
-			action = "deny"
-		case len(rule.Effects.Approvals) > 0:
-			action = "require_approval"
-		case len(rule.Effects.Hooks) > 0:
-			action = "hooks"
-		case rule.Effects.Retry != nil:
-			action = "retry"
-		}
 		events := string(rule.On)
 		if len(rule.Events) > 0 {
 			selectors := make([]string, len(rule.Events))
@@ -79,7 +68,22 @@ func writePolicyList(rules []policypkg.Rule, outputFormat string) error {
 			}
 			events = strings.Join(selectors, ", ")
 		}
-		rows = append(rows, []string{rule.ID, events, rule.Engine, action, rule.Description})
+		rows = append(rows, []string{rule.ID, events, rule.Engine, policyListAction(rule), rule.Description})
 	}
 	return data.Write(format.CreateStyledTable([]string{"Policy", "On", "Engine", "Action", "Description"}, rows))
+}
+
+func policyListAction(rule *policypkg.Rule) string {
+	switch {
+	case rule.Effects.Deny:
+		return "deny"
+	case len(rule.Effects.Approvals) > 0:
+		return "require_approval"
+	case len(rule.Effects.Hooks) > 0:
+		return "hooks"
+	case rule.Effects.Retry != nil:
+		return "retry"
+	default:
+		return "allow"
+	}
 }

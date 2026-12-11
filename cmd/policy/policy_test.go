@@ -147,6 +147,27 @@ func TestPolicyListDisplaysRetryAndAllEvents(t *testing.T) {
 	assert.NotContains(t, stdout.String(), "allow")
 }
 
+func TestPolicyListTableActionPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		effects policypkg.Effects
+		want    string
+	}{
+		{"deny", policypkg.Effects{Deny: true, Approvals: []policypkg.ApprovalRequirement{{}}, Hooks: []policypkg.HookRequirement{{}}, Retry: &schema.RetryConfig{}}, "deny"},
+		{"approval", policypkg.Effects{Approvals: []policypkg.ApprovalRequirement{{}}, Hooks: []policypkg.HookRequirement{{}}, Retry: &schema.RetryConfig{}}, "require_approval"},
+		{"hooks", policypkg.Effects{Hooks: []policypkg.HookRequirement{{}}, Retry: &schema.RetryConfig{}}, "hooks"},
+		{"retry", policypkg.Effects{Retry: &schema.RetryConfig{}}, "retry"},
+		{"allow", policypkg.Effects{}, "allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			stdout := captureData(t)
+			require.NoError(t, writePolicyList([]policypkg.Rule{{ID: "example", On: "command", Effects: tc.effects}}, "table"))
+			assert.Contains(t, stdout.String(), tc.want)
+		})
+	}
+}
+
 func TestPolicyListInvalidFormat(t *testing.T) {
 	stdout, stderr := captureOutput(t)
 	cmd := newListCommand()
