@@ -590,6 +590,12 @@ type stackProcessResult struct {
 	err              error
 }
 
+// StackDocument pairs a rendered manifest with its key in the processed stack map.
+type StackDocument struct {
+	Name string
+	YAML string
+}
+
 // ProcessYAMLConfigFiles takes a list of paths to stack manifests, processes and deep-merges all imports, and returns a list of stack configs.
 func ProcessYAMLConfigFiles(
 	atmosConfig *schema.AtmosConfiguration,
@@ -603,7 +609,7 @@ func ProcessYAMLConfigFiles(
 	processComponentDeps bool,
 	ignoreMissingFiles bool,
 ) (
-	[]string,
+	[]StackDocument,
 	map[string]any,
 	map[string]map[string]any,
 	AllStacksDeferredContexts,
@@ -625,7 +631,7 @@ func processYAMLConfigFilesWithOptions(
 	filePaths []string,
 	processStackDeps, processComponentDeps, ignoreMissingFiles bool,
 	loadOptions *StackLoadOptions,
-) ([]string, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
+) ([]StackDocument, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
 	defer perf.Track(atmosConfig, "exec.processYAMLConfigFilesWithOptions")()
 
 	inputs, err := expandManifestInputs(filePaths, atmosConfig != nil && atmosConfig.TrackProvenance, ignoreMissingFiles, loadOptions)
@@ -648,7 +654,7 @@ func processYAMLConfigFilesWithOptions(
 		return nil, nil, nil, nil, err
 	}
 	count := len(inputs)
-	listResult := make([]string, count)
+	listResult := make([]StackDocument, count)
 	mapResult := make(map[string]any, count)
 	rawStackConfigs := make(map[string]map[string]any, count)
 	deferredContextsResult := make(AllStacksDeferredContexts, count)
@@ -797,7 +803,7 @@ func processYAMLConfigFilesWithOptions(
 			SetLastMergeContext(result.mergeContext)
 		}
 
-		listResult[result.index] = result.yamlConfig
+		listResult[result.index] = StackDocument{Name: result.stackFileName, YAML: result.yamlConfig}
 		mapResult[result.stackFileName] = result.finalConfig
 		rawStackConfigs[result.stackFileName] = map[string]any{
 			"stack":        result.stackConfig,

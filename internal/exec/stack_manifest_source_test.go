@@ -34,8 +34,9 @@ func TestHCLManifestImportsAndNamedStacks(t *testing.T) {
 	list, stacks, _, _, err := ProcessYAMLConfigFiles(config, root, "", "", "", "", []string{filepath.Join(root, "environments.atmos.hcl")}, false, false, false)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
-	for _, name := range []string{"dev-stack", "staging-stack"} {
-		require.Equal(t, name, stacks["environments#"+name].(map[string]any)["name"])
+	for i, name := range []string{"dev-stack", "staging-stack"} {
+		require.Equal(t, "environments#"+name, list[i].Name)
+		require.Equal(t, name, stacks[list[i].Name].(map[string]any)["name"])
 	}
 }
 
