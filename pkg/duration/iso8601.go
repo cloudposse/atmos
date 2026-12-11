@@ -147,6 +147,11 @@ func parseISO8601Part(part string, total time.Duration, partName string, unitOf 
 			number.WriteRune(r)
 			continue
 		}
+		// ISO 8601 allows a comma as the decimal sign, and prefers it.
+		if r == ',' {
+			number.WriteRune('.')
+			continue
+		}
 		unit, ok := unitOf(r)
 		if !ok {
 			return 0, false, fmt.Errorf("%w: character %q in %s part", ErrISO8601Designator, r, partName)

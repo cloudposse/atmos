@@ -95,3 +95,29 @@ func TestParseISO8601RoundTrip(t *testing.T) {
 		assert.Equal(t, in, got)
 	}
 }
+
+func TestParseISO8601CommaDecimalSign(t *testing.T) {
+	tests := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"PT0,5S", 500 * time.Millisecond},
+		{"PT1,5H", 90 * time.Minute},
+		{"P0,5D", 12 * time.Hour},
+		{"PT0.5S", 500 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseISO8601(tt.in)
+			if err != nil {
+				t.Fatalf("ParseISO8601(%q) error: %v", tt.in, err)
+			}
+			if got != tt.want {
+				t.Fatalf("ParseISO8601(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+	if _, err := ParseISO8601("PT1,2,3S"); err == nil {
+		t.Fatal(`ParseISO8601("PT1,2,3S") should fail`)
+	}
+}
