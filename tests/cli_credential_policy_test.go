@@ -25,6 +25,9 @@ func TestCLICredentialPolicyHandoffs(t *testing.T) {
 		t.Skip("the synthetic Terraform and Packer executable is a POSIX shell script")
 	}
 	ensureAtmosRunner(t)
+	const scriptGreetingEnv = "SCRIPT_GREETING"
+	// Ensure the fixture's env step supplies the value even if the parent defines it.
+	t.Setenv(scriptGreetingEnv, "parent-value")
 
 	root := t.TempDir()
 	expiration := time.Now().Add(time.Hour)
@@ -241,7 +244,8 @@ spec:
 		cmd := atmosRunner.CommandContext(ctx, args...)
 		cmd.Dir = root
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
-			return strings.HasPrefix(entry, "ATMOS_") || strings.HasPrefix(entry, "AWS_")
+			return strings.HasPrefix(entry, "ATMOS_") || strings.HasPrefix(entry, "AWS_") ||
+				strings.HasPrefix(entry, scriptGreetingEnv+"=")
 		})
 		cmd.Env = append(
 			cmd.Env,
