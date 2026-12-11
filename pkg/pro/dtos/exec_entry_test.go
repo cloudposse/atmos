@@ -43,7 +43,8 @@ func TestComponentExecEntry_JSON(t *testing.T) {
 func TestComponentExecEntry_ApplyTo(t *testing.T) {
 	t.Run("sets classification keys and keeps unrelated keys", func(t *testing.T) {
 		m := map[string]any{"logs": "abc", "exit_code": 99}
-		ComponentExecEntry{Operation: OperationPlan, ExitCode: 2, State: StateOutOfSync}.ApplyTo(m)
+		entry := ComponentExecEntry{Operation: OperationPlan, ExitCode: 2, State: StateOutOfSync}
+		entry.ApplyTo(m)
 
 		assert.Equal(t, "abc", m["logs"])
 		assert.Equal(t, 2, m["exit_code"], "the entry exit code replaces the earlier value")
@@ -56,7 +57,8 @@ func TestComponentExecEntry_ApplyTo(t *testing.T) {
 
 	t.Run("sets optional keys when present", func(t *testing.T) {
 		m := map[string]any{}
-		ComponentExecEntry{Operation: OperationDestroy, State: StateInSync, Emulated: true, Deleted: true, DeletionType: "stack"}.ApplyTo(m)
+		entry := ComponentExecEntry{Operation: OperationDestroy, State: StateInSync, Emulated: true, Deleted: true, DeletionType: "stack"}
+		entry.ApplyTo(m)
 
 		assert.Equal(t, true, m["emulated"])
 		assert.Equal(t, true, m["deleted"])
@@ -65,7 +67,8 @@ func TestComponentExecEntry_ApplyTo(t *testing.T) {
 
 	t.Run("an entry with no state omits the state key", func(t *testing.T) {
 		m := map[string]any{}
-		ComponentExecEntry{ExitCode: 1}.ApplyTo(m)
+		entry := ComponentExecEntry{ExitCode: 1}
+		entry.ApplyTo(m)
 
 		assert.NotContains(t, m, "state")
 		assert.NotContains(t, m, "operation")

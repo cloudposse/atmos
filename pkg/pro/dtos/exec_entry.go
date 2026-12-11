@@ -47,7 +47,7 @@ type ComponentExecEntry struct {
 // ApplyTo writes the entry fields into m, the map form that the extension
 // builders use. Optional fields are written only when set. The exit code is
 // always written. Keys that the entry does not own stay unchanged.
-func (e ComponentExecEntry) ApplyTo(m map[string]any) {
+func (e *ComponentExecEntry) ApplyTo(m map[string]any) {
 	if e.Component != "" {
 		m["component"] = e.Component
 	}

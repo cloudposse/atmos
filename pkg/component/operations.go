@@ -1,6 +1,7 @@
 package component
 
 import (
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
 )
 
@@ -25,6 +26,8 @@ type ExitCodeMapping struct {
 // Classify returns the state of exitCode. An unknown code uses Default.
 // With no Default, the state is failed, so a surprise never reads as in sync.
 func (m ExitCodeMapping) Classify(exitCode int) dtos.State {
+	defer perf.Track(nil, "component.ExitCodeMapping.Classify")()
+
 	if state, ok := m.Codes[exitCode]; ok {
 		return state
 	}

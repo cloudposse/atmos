@@ -25,7 +25,7 @@ type EntryInput struct {
 // After a successful destroy, the state is out_of_sync because the source still
 // declares the component. It is in_sync when `describe affected` marks the
 // instance as deleted, because nothing is left to reconcile.
-func NewEntry(in EntryInput) dtos.ComponentExecEntry {
+func NewEntry(in *EntryInput) dtos.ComponentExecEntry {
 	defer perf.Track(nil, "proexec.NewEntry")()
 
 	entry := dtos.ComponentExecEntry{
@@ -43,7 +43,7 @@ func NewEntry(in EntryInput) dtos.ComponentExecEntry {
 }
 
 // classify applies the mapping and the destroy rule.
-func classify(in EntryInput) dtos.State {
+func classify(in *EntryInput) dtos.State {
 	if in.Result.Err != nil && in.Result.ExitCode == 0 {
 		return dtos.StateFailed
 	}
