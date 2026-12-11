@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
@@ -324,6 +325,27 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 		return "", fmt.Errorf("%w: resolve default identity: %w", errUtils.ErrAuthenticationFailed, err)
 	}
 	return requested, nil
+}
+
+// StepCredentialContext reflects environment layers reapplied by the shell
+// and nested Atmos launchers. Host credential files cannot prove a container target.
+func StepCredentialContext(ctx context.Context, stepType string, globalEnv map[string]string, containerStep bool) context.Context {
+	defer perf.Track(nil, "exec.StepCredentialContext")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if containerStep && (stepType == schema.TaskTypeShell || stepType == schema.TaskTypeScript) {
+		return auth.WithUnverifiedCredentialEnvironment(ctx)
+	}
+	switch stepType {
+	case schema.TaskTypeShell:
+		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
+	case schema.TaskTypeAtmos:
+		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.SliceToMap(envpkg.MergeGlobalEnv(os.Environ(), globalEnv)))
+	default:
+		return ctx
+	}
 }
 
 // prepareComponentAuthEnvironment augments envVars with the auth credentials for the

@@ -789,7 +789,7 @@ func TestCheckAndGenerateWorkflowStepNames_Coverage(t *testing.T) {
 func TestPrepareStepEnvironment_NoIdentity(t *testing.T) {
 	// When no identity is specified, should return base environment with workflow/step env merged.
 	baseEnv := []string{"BASE_VAR=base-value"}
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, nil, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil)
 
 	assert.NoError(t, err)
 	// Should return the base environment.
@@ -799,7 +799,7 @@ func TestPrepareStepEnvironment_NoIdentity(t *testing.T) {
 // TestPrepareStepEnvironment_NilAuthManager tests prepareStepEnvironment with nil auth manager.
 func TestPrepareStepEnvironment_NilAuthManager(t *testing.T) {
 	baseEnv := []string{"BASE_VAR=base-value"}
-	env, err := prepareStepEnvironment(baseEnv, "some-identity", "step1", nil, nil, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "some-identity", "step1", nil, nil, nil, nil)
 
 	assert.ErrorIs(t, err, errUtils.ErrAuthManager)
 	assert.Nil(t, env)
@@ -947,7 +947,7 @@ func TestPrepareStepEnvironment_WithBaseEnv(t *testing.T) {
 	}
 
 	// When no identity is specified, should return base environment.
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, nil, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil)
 
 	assert.NoError(t, err)
 	assert.NotEmpty(t, env)
@@ -961,7 +961,7 @@ func TestPrepareStepEnvironment_WithBaseEnv(t *testing.T) {
 func TestPrepareStepEnvironment_EmptyBaseEnv(t *testing.T) {
 	baseEnv := []string{}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, nil, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil)
 
 	assert.NoError(t, err)
 	// With empty baseEnv and no workflow/step env, should return empty.
@@ -975,7 +975,7 @@ func TestPrepareStepEnvironment_WithWorkflowEnv(t *testing.T) {
 		"WORKFLOW_VAR": "workflow-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, nil)
 
 	assert.NoError(t, err)
 	assert.NotEmpty(t, env)
@@ -996,7 +996,7 @@ func TestPrepareStepEnvironment_PreservesToolchainPathWithWorkflowPathOverride(t
 		"PATH": strings.Join([]string{"/workspace/.context/bin", systemPath}, separator),
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, nil, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, nil)
 
 	require.NoError(t, err)
 	assert.Contains(t, env, "PATH="+strings.Join([]string{
@@ -1013,7 +1013,7 @@ func TestPrepareStepEnvironment_WithStepEnv(t *testing.T) {
 		"STEP_VAR": "step-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, nil, nil, stepEnv)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, stepEnv)
 
 	assert.NoError(t, err)
 	assert.NotEmpty(t, env)
@@ -1033,7 +1033,7 @@ func TestPrepareStepEnvironment_StepOverridesWorkflow(t *testing.T) {
 		"MY_VAR": "step-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv)
 
 	assert.NoError(t, err)
 
@@ -1054,7 +1054,7 @@ func TestPrepareStepEnvironment_PersistentEnvPrecedence(t *testing.T) {
 		"MY_VAR": "step-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, persistentEnv, stepEnv)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, persistentEnv, stepEnv)
 
 	require.NoError(t, err)
 	assert.Contains(t, env, "MY_VAR=step-value")
@@ -1071,7 +1071,7 @@ func TestPrepareStepEnvironment_PersistentEnvOverridesWorkflow(t *testing.T) {
 		"MY_VAR": "env-step-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, persistentEnv, nil)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, persistentEnv, nil)
 
 	require.NoError(t, err)
 	assert.Contains(t, env, "MY_VAR=env-step-value")
@@ -1088,7 +1088,7 @@ func TestPrepareStepEnvironment_MergesWorkflowAndStep(t *testing.T) {
 		"STEP_VAR": "step-value",
 	}
 
-	env, err := prepareStepEnvironment(baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv)
+	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv)
 
 	assert.NoError(t, err)
 

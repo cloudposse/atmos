@@ -76,6 +76,14 @@ components:
         type: shell
         identity: operator
         command: echo child-launched
+  boxed:
+    steps:
+      - name: isolated-env
+        type: shell
+        identity: operator
+        command: echo child-launched
+        container:
+          image: example.invalid/synthetic:local
 `, 0o600)
 	write("atmos.yaml", fmt.Sprintf(`base_path: "."
 components:
@@ -105,6 +113,11 @@ commands:
           - command: echo child-launched
             env:
               AWS_PROFILE: different-session
+      - name: relaunch
+        identity: operator
+        steps:
+          - type: atmos
+            command: version
 auth:
   providers:
     sso:
@@ -136,6 +149,7 @@ spec:
         %s
 `, rule), 0o600)
 	}
+	var extraEnv []string
 	run := func(t *testing.T, args ...string) (string, error) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -152,12 +166,13 @@ spec:
 			"ATMOS_XDG_CACHE_HOME="+filepath.Join(root, "cache"),
 			"ATMOS_XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		)
+		cmd.Env = append(cmd.Env, extraEnv...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
 
 	const target = "has(input.aws) && input.aws.account_id == '111122223333' && input.aws.permission_set == 'Operator'"
-	policy("input.delivery == 'environment' && !(input.command_path in [['auth', 'exec'], ['terraform', 'plan'], ['packer', 'build'], ['group', 'nested'], ['group', 'overridden'], ['workflow']] && " + target + ")")
+	policy("input.delivery == 'environment' && !(input.command_path in [['auth', 'exec'], ['terraform', 'plan'], ['packer', 'build'], ['group', 'nested'], ['group', 'overridden'], ['group', 'relaunch'], ['workflow']] && " + target + ")")
 	output, err := run(t, "version")
 	require.NoError(t, err, "%s", output)
 	require.Zero(t, roleCalls.Load(), "an unmanaged command must not authenticate")
@@ -181,6 +196,22 @@ spec:
 	require.Error(t, err)
 	assert.Contains(t, output, "policy denied")
 	assert.NotContains(t, output, "child-launched")
+
+	output, err = run(t, "workflow", "boxed", "-f", "demo", "--dry-run")
+	require.Error(t, err)
+	assert.Contains(t, output, "policy denied", "host profile cannot prove a container target")
+	assert.NotContains(t, output, "child-launched")
+
+	t.Run("credential variables restored by the launch environment deny the handoff", func(t *testing.T) {
+		extraEnv = []string{"AWS_ACCESS_KEY_ID=other-key", "AWS_SECRET_ACCESS_KEY=other-secret"}
+		t.Cleanup(func() { extraEnv = nil })
+		for _, args := range [][]string{{"group"}, {"group", "relaunch"}, {"workflow", "demo", "-f", "demo"}} {
+			output, err := run(t, args...)
+			require.Error(t, err, "%v: %s", args, output)
+			assert.Contains(t, output, "policy denied")
+			assert.NotContains(t, output, "child-launched")
+		}
+	})
 
 	policy("input.delivery == 'environment' && " +
 		"((input.command_path == ['terraform', 'plan'] && !has(input.identity) && !has(input.aws)) || " +

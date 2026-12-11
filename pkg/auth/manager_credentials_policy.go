@@ -20,6 +20,15 @@ func WithCredentialEnvironmentDefaults(ctx context.Context, defaults map[string]
 	return context.WithValue(ctx, credentialEnvironmentDefaultsKey{}, defaults)
 }
 
+// WithUnverifiedCredentialEnvironment omits the AWS target when the prepared
+// paths are used in a filesystem whose credential files Atmos cannot verify.
+func WithUnverifiedCredentialEnvironment(ctx context.Context) context.Context {
+	defer perf.Track(nil, "auth.WithUnverifiedCredentialEnvironment")()
+	return context.WithValue(ctx, unverifiedCredentialEnvironmentKey{}, true)
+}
+
+type unverifiedCredentialEnvironmentKey struct{}
+
 type credentialEnvironmentDefaultsKey struct{}
 
 func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, delivery string, creds types.ICredentials, env map[string]string) error {
@@ -36,7 +45,9 @@ func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, deli
 		input.Component = m.stackInfo.ComponentFromArg
 		input.Stack = m.stackInfo.Stack
 	}
-	input.AWS = m.permissionSetPolicyInput(identityName, &identity, creds, handoffEnvironment(ctx, env))
+	if env == nil || !credentialEnvironmentUnverified(ctx) {
+		input.AWS = m.permissionSetPolicyInput(identityName, &identity, creds, handoffEnvironment(ctx, env))
+	}
 	return guard.Credentials(ctx, &input)
 }
 
@@ -50,6 +61,10 @@ func (m *manager) permissionSetPolicyInput(name string, identity *schema.Identit
 		return nil
 	}
 	return &guard.AWSCredentialsInput{AccountID: target.AccountID, PermissionSet: target.PermissionSet}
+}
+
+func credentialEnvironmentUnverified(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(unverifiedCredentialEnvironmentKey{}) == true
 }
 
 func handoffEnvironment(ctx context.Context, env map[string]string) map[string]string {

@@ -175,6 +175,7 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
 func prepareStepEnvironment(
+	ctx context.Context,
 	baseEnv []string,
 	stepIdentity string,
 	stepName string,
@@ -214,7 +215,7 @@ func prepareStepEnvironment(
 
 	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
 	if stepIdentity == "" {
-		return stepEnv, guard.UnmanagedEnvironment(context.Background())
+		return stepEnv, guard.UnmanagedEnvironment(ctx)
 	}
 
 	if authManager == nil {
@@ -224,8 +225,6 @@ func prepareStepEnvironment(
 			WithContext(logKeyStep, stepName).
 			Err()
 	}
-
-	ctx := context.Background()
 
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
@@ -729,7 +728,10 @@ func ExecuteWorkflow(
 		if commandType == "publish" {
 			environmentIdentity = "" // Publishing authenticates only after target and dry-run validation.
 		}
-		stepEnv, err := prepareStepEnvironment(baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
+		containerStep := workflowPkg.StepContainerOverride(&step) ||
+			workflowDefinition.Container.IsEnabled() && !workflowPkg.StepContainerDisabled(&step)
+		envCtx := StepCredentialContext(context.Background(), commandType, atmosConfig.Env, containerStep)
+		stepEnv, err := prepareStepEnvironment(envCtx, baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err

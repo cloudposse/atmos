@@ -96,7 +96,8 @@ func newCustomCommandControlExecutor(control *CustomCommandControlContext) *work
 		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			// Custom-command parallel/matrix children have no `type: env` persistent-env
 			// concept (that's a sequential-workflow-only feature) -- pass nil.
-			return prepareStepEnvironment(baseEnv, identity, stepName, control.AuthManager, workflowEnv, nil, stepEnv)
+			envCtx := auth.WithCredentialEnvironmentDefaults(context.Background(), control.AtmosConfig.Env)
+			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.AuthManager, workflowEnv, nil, stepEnv)
 		},
 		RunCommand: func(request *workflow.ControlCommandRequest) error {
 			return ExecuteShellCommand(

@@ -1365,17 +1365,25 @@ func executeCustomCommand(
 			log.Debug("Using custom ENV vars", "env", envVarsList)
 		}
 
+		// Determine step type - default to shell if not specified.
+		stepType := strings.TrimSpace(step.Type)
+		if stepType == "" {
+			stepType = "shell"
+		}
+
+		workflowStep := step.ToWorkflowStep()
+		envCtx := e.StepCredentialContext(cmd.Context(), stepType, atmosConfig.Env, workflowPkg.StepContainerOverride(&workflowStep))
+
 		// Prepare shell environment with authentication credentials if identity is specified.
 		if commandIdentity != "" && authManager != nil {
-			ctx := context.Background()
-			env, err = authManager.PrepareShellEnvironment(ctx, commandIdentity, env)
+			env, err = authManager.PrepareShellEnvironment(envCtx, commandIdentity, env)
 			if err != nil {
 				exitOrRecordDependencyErr(cmd, fmt.Errorf("failed to prepare shell environment for identity %q in custom command %q step %d: %w",
 					commandIdentity, commandConfig.Name, i, err), "", "")
 				return
 			}
 			log.Debug("Prepared environment with identity for custom command step", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
-		} else if err := guard.UnmanagedEnvironment(cmd.Context()); err != nil {
+		} else if err := guard.UnmanagedEnvironment(envCtx); err != nil {
 			exitOrRecordDependencyErr(cmd, err, "", "")
 			return
 		}
@@ -1401,17 +1409,11 @@ func executeCustomCommand(
 				env = envpkg.UpdateEnvVar(env, key, value)
 			}
 			if commandIdentity != "" && authManager != nil {
-				if err := auth.CheckPreparedCredentialEnvironment(cmd.Context(), authManager, commandIdentity, env); err != nil {
+				if err := auth.CheckPreparedCredentialEnvironment(envCtx, authManager, commandIdentity, env); err != nil {
 					exitOrRecordDependencyErr(cmd, err, "", "")
 					return
 				}
 			}
-		}
-
-		// Determine step type - default to shell if not specified.
-		stepType := strings.TrimSpace(step.Type)
-		if stepType == "" {
-			stepType = "shell"
 		}
 
 		// If this step will be enclosed in a CI log group, mark the subprocess
