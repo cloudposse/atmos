@@ -79,7 +79,11 @@ func (r *componentReconciliation) observePod(ctx context.Context, p *core.Pod) e
 		return r.prepareDeploy(ctx, p)
 	}
 	if p.Status.Phase != core.PodSucceeded && p.Status.Phase != core.PodFailed {
-		return s.report(ctx, r.Client, o, "Running", sourceSHA(spec, o))
+		checkout, _, err := podCheckout(p)
+		if err != nil {
+			return err
+		}
+		return s.report(ctx, r.Client, o, "Running", checkout.Spec.Revision)
 	}
 	if s.FinishedRun == p.Name {
 		if spec.PlanOnly && !deleting && r.sameRun(false) {

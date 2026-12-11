@@ -134,15 +134,62 @@ func (r *runner) reconcileKind(ctx context.Context, destroying bool) error {
 		return r.runNative(ctx, destroying)
 	}
 	if destroying {
-		if err := r.terraform(ctx, os.Stdout, "destroy", terraformArgsSeparator, "-auto-approve"); err != nil {
-			return err
-		}
-		return r.record(runResult{Reason: "Destroyed"})
+		return r.destroyTerraform(ctx)
 	}
 	if err := r.awaitDependencies(ctx); err != nil {
 		return err
 	}
 	return r.planAndDeploy(ctx, filepath.Join(filepath.Dir(r.workdir), "review.tfplan"))
+}
+
+// Atmos may ignore an engine error and return success. Verify the selected
+// backend independently of the destroy's console output, including remote runs.
+func (r *runner) destroyTerraform(ctx context.Context) error {
+	if err := r.terraform(ctx, os.Stdout, "destroy", terraformArgsSeparator, "-auto-approve"); err != nil {
+		return err
+	}
+	// State may contain secrets. Keep it out of the Pod logs and termination message.
+	var state bytes.Buffer
+	err := r.command(ctx, &state, nil, cfg.AtmosCommand, "terraform", "state", "pull", r.spec.Component, "-s", r.spec.Stack)
+	if err != nil {
+		return fmt.Errorf("verify Terraform state after destroy: %w", err)
+	}
+	if len(bytes.TrimSpace(state.Bytes())) == 0 {
+		// A never-created state and an ignored state-read error can both have
+		// empty stdout. Require the engine's structured empty-state response.
+		state.Reset()
+		if err := r.terraform(ctx, &state, "show", terraformArgsSeparator, "-json"); err != nil {
+			return fmt.Errorf("verify absent Terraform state: %w", err)
+		}
+		var empty map[string]string
+		if json.Unmarshal(state.Bytes(), &empty) != nil || len(empty) != 1 || empty["format_version"] != "1.0" {
+			return errUtils.ErrOperatorDestroyIncomplete
+		}
+	} else if !noManagedInstances(state.Bytes()) {
+		return errUtils.ErrOperatorDestroyIncomplete
+	}
+	return r.record(runResult{Reason: reasonDestroyed})
+}
+
+// Terraform and OpenTofu state v4 includes current and deposed instances from
+// all modules in this list. Data sources are reads and need no teardown.
+func noManagedInstances(raw []byte) bool {
+	var state struct {
+		Version   int `json:"version"`
+		Resources []struct {
+			Mode      string     `json:"mode"`
+			Instances []struct{} `json:"instances"`
+		} `json:"resources"`
+	}
+	if json.Unmarshal(raw, &state) != nil || state.Version != 4 || state.Resources == nil {
+		return false
+	}
+	for _, resource := range state.Resources {
+		if resource.Mode != "data" && (resource.Mode != "managed" || resource.Instances == nil || len(resource.Instances) != 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *runner) execCommand(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
@@ -208,7 +255,7 @@ func (r *runner) terraform(ctx context.Context, stdout io.Writer, action string,
 }
 
 func (r *runner) awaitDependencies(ctx context.Context) error {
-	if r.spec.PlanOnly {
+	if r.spec.PlanOnly || r.spec.ApprovePlan == "" {
 		return nil
 	}
 	var graph bytes.Buffer

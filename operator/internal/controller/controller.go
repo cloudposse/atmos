@@ -104,7 +104,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req reconcile.Request) (ctrl
 		run := componentReconciliation{reconciler: r, object: o, spec: spec, status: s}
 		err = run.component(ctx)
 		if err != nil && !apierrors.IsConflict(err) {
-			_ = s.report(ctx, r.Client, o, "ReconcileFailed", sourceSHA(&spec, o))
+			_ = s.report(ctx, r.Client, o, "ReconcileFailed", sourceSHA(&run.spec, o))
 		}
 	}
 	return ctrl.Result{RequeueAfter: delay}, err

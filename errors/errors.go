@@ -484,6 +484,7 @@ var (
 	ErrOperatorMissingRef          = errors.New("remote did not advertise Git ref")
 	ErrOperatorSourceRevision      = errors.New("invalid source revision")
 	ErrOperatorCheckoutRevision    = errors.New("checkout revision mismatch")
+	ErrOperatorDestroyIncomplete   = errors.New("could not confirm the absence of managed Terraform resource instances after destroy")
 	ErrOperatorPreviewFailed       = errors.New("preview failed")
 	ErrOperatorReviewConflict      = errors.New("conflicting review receipt")
 	ErrOperatorEmbeddedDeployment  = errors.New("invalid embedded operator deployment")

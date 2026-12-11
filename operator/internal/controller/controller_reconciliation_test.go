@@ -11,10 +11,12 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/operator/internal/api"
 )
 
@@ -325,4 +327,50 @@ func TestFailedRunnerReservationAndRetry(t *testing.T) {
 			require.Equal(t, !tc.retry, r.reuseFinishedRun(teardownRepository, false))
 		})
 	}
+}
+
+func TestBranchTrackedPodReportsItsCheckoutWhileRunning(t *testing.T) {
+	ctx := t.Context()
+	revision := strings.Repeat("a", 40)
+	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform"})
+	r.spec.Revision = revision
+	require.NoError(t, r.schedule(ctx, teardownRepository))
+	refreshTeardownRun(t, r)
+	p := teardownPod(t, r)
+	for _, desired := range []string{"", strings.Repeat("b", 40)} {
+		r.spec.Revision = desired
+		require.NoError(t, r.observePod(ctx, p))
+		refreshTeardownRun(t, r)
+		require.Equal(t, revision, r.status.ObservedRevision)
+		require.Equal(t, "Running", r.status.Conditions[0].Reason)
+		require.Equal(t, metav1.ConditionFalse, r.status.Conditions[0].Status)
+	}
+}
+
+func TestSchedulingFailureReportsResolvedRepositoryRevision(t *testing.T) {
+	ctx := t.Context()
+	revision := strings.Repeat("a", 40)
+	r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", RepositoryRef: api.Reference{Name: "repo"}, Stack: "dev", Component: "producer", Destroy: true})
+	repo := api.Object(api.Repository)
+	repo.SetName("repo")
+	repo.SetNamespace(r.object.GetNamespace())
+	repo.Object[api.SpecField] = map[string]any{"url": teardownRepository}
+	repo.Object["status"] = map[string]any{"resolvedRevision": revision, "lastPollTime": time.Now().UTC().Format(time.RFC3339)}
+	require.NoError(t, r.Create(ctx, repo))
+	r.kind = api.Component
+	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+		Create: func(_ context.Context, _ client.WithWatch, o client.Object, _ ...client.CreateOption) error {
+			require.IsType(t, &core.Pod{}, o)
+			return context.DeadlineExceeded
+		},
+	})
+	_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(r.object)})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	refreshTeardownRun(t, r)
+	require.Equal(t, "ReconcileFailed", r.status.Conditions[0].Reason)
+	require.Equal(t, revision, r.status.ObservedRevision)
+	consumer := r.spec
+	consumer.Revision = revision
+	_, err = dependencyReady([]unstructured.Unstructured{*r.object}, &consumer, "", dependencyRef{Kind: "terraform", Stack: "dev", Component: "producer"})
+	require.ErrorIs(t, err, errUtils.ErrOperatorFailedDependency)
 }

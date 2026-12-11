@@ -286,3 +286,96 @@ func TestExplicitApprovalDeploysExactLocalPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestManualPlanCanPreviewBeforeDependencyIsReady(t *testing.T) {
+	r, _ := newNativeTestRunner(t, "terraform")
+	ready := false
+	plan := `{"output_changes":{"source":{"after":"before"}}}`
+	r.command = func(_ context.Context, out io.Writer, _ []string, _ string, args ...string) error {
+		switch args[1] {
+		case "dependencies":
+			if !ready {
+				return context.DeadlineExceeded
+			}
+			_, err := io.WriteString(out, `[{"kind":"terraform","component":"app","stack":"dev"}]`)
+			return err
+		case "plan":
+			return nil
+		case "show":
+			_, err := io.WriteString(out, plan)
+			return err
+		default:
+			t.Fatalf("unexpected command %v", args)
+			return nil
+		}
+	}
+	require.NoError(t, r.reconcileKind(t.Context(), false))
+	require.Equal(t, "PendingApproval", nativeTestResult(t, r).Reason)
+	for _, approval := range []string{"auto", "reviewed", nativeTestResult(t, r).Plan} {
+		r.spec.ApprovePlan = approval
+		require.ErrorIs(t, r.reconcileKind(t.Context(), false), context.DeadlineExceeded)
+	}
+	// Once producers are ready, approval must match a fresh plan that sees
+	// their new outputs. Reusing the original preview would deploy here.
+	ready = true
+	plan = `{"output_changes":{"source":{"after":"updated"}}}`
+	require.NoError(t, r.reconcileKind(t.Context(), false))
+	require.Equal(t, "PlanMismatch", nativeTestResult(t, r).Reason)
+}
+
+func TestDestroyVerifiesBackendState(t *testing.T) {
+	const empty = `{"version":4,"resources":[]}`
+	const deposed = `{"version":4,"resources":[{"module":"module.child","mode":"managed","instances":[{"deposed":"old"}]}]}`
+	for _, tc := range []struct {
+		name, state, show            string
+		destroyErr, readErr, wantErr error
+	}{
+		{name: "ignored failure with surviving instance", state: deposed, wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "empty remote state", state: empty},
+		{name: "data sources only", state: `{"version":4,"resources":[{"mode":"data","instances":[{}]}]}`},
+		{name: "never created", show: `{"format_version":"1.0"}`},
+		{name: "ignored state reads", wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "inconsistent reads", show: `{"format_version":"1.0","values":{"root_module":{}}}`, wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "plan is not state", show: `{"format_version":"1.0","planned_values":{}}`, wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "unknown state", state: `{"version":5,"resources":[]}`, wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "invalid state", state: "invalid", wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "failed state read", readErr: context.Canceled, wantErr: context.Canceled},
+		{name: "failed destroy", destroyErr: context.Canceled, wantErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := newNativeTestRunner(t, "terraform")
+			var calls []string
+			r.command = func(_ context.Context, out io.Writer, _ []string, name string, args ...string) error {
+				require.Equal(t, "atmos", name)
+				calls = append(calls, args[1])
+				switch args[1] {
+				case "destroy":
+					require.Equal(t, []string{"terraform", "destroy", "app", "-s", "dev", "--", "-auto-approve"}, args)
+					return tc.destroyErr
+				case "state":
+					require.Equal(t, []string{"terraform", "state", "pull", "app", "-s", "dev"}, args)
+					_, err := io.WriteString(out, tc.state)
+					require.NoError(t, err)
+					return tc.readErr
+				case "show":
+					require.Equal(t, []string{"terraform", "show", "app", "-s", "dev", "--", "-json"}, args)
+					_, err := io.WriteString(out, tc.show)
+					return err
+				default:
+					t.Fatalf("unexpected command %v", args)
+					return nil
+				}
+			}
+			err := r.reconcileKind(t.Context(), true)
+			require.ErrorIs(t, err, tc.wantErr)
+			if tc.destroyErr != nil {
+				require.Equal(t, []string{"destroy"}, calls)
+			}
+			if tc.wantErr == nil {
+				require.Equal(t, reasonDestroyed, nativeTestResult(t, r).Reason)
+			} else {
+				require.NoFileExists(t, r.terminationPath)
+			}
+		})
+	}
+}
