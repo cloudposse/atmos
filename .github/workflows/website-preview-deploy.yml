@@ -43,7 +43,7 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      current: ${{ steps.pr.outputs.result }}
+      current: ${{ steps.pr.outputs.current }}
     steps:
       - name: Harden Runner
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
@@ -51,17 +51,9 @@ jobs:
           policies: github-api
       - name: Verify the build still belongs to an open preview
         id: pr
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          script: |
-            const run = context.payload.workflow_run;
-            const { data: pr } = await github.rest.pulls.get({
-              ...context.repo, pull_number: run.pull_requests[0].number,
-            });
-            return pr.state === 'open' && pr.head.sha === run.head_sha &&
-              pr.base.repo.id === context.payload.repository.id &&
-              pr.head.repo?.id === run.head_repository.id && pr.head.ref === run.head_branch &&
-              !pr.labels.some(label => label.name === 'website-no-deploy');
+          operation: verify-build
 
   website-deploy-preview:
     needs: verify

@@ -35,23 +35,11 @@ jobs:
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           policies: github github-api github-archives
-      - name: Check out trusted preview logic
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with: &trusted-checkout
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
       - name: Resolve closed PR
         id: pr
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          script: |
-            const { resolveClosed } = require('./.github/scripts/website-preview.cjs');
-            const pr = await resolveClosed({ github, context, core });
-            if (pr) {
-              core.setOutput('number', pr.number);
-              core.setOutput('sha', pr.head.sha);
-            }
+          operation: resolve-closed
 
   website-destroy-preview:
     needs: resolve
@@ -70,20 +58,13 @@ jobs:
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           policies: github github-archives github-actions website-preview-storage
-      - name: Check out trusted preview logic
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with: *trusted-checkout
       - name: Verify deployment ownership under the preview lock
         id: target
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          PR_NUMBER: ${{ needs.resolve.outputs.number }}
-          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          script: |
-            const { cleanupTarget } = require('./.github/scripts/website-preview.cjs');
-            const id = await cleanupTarget({ github, context, core }, Number(process.env.PR_NUMBER), process.env.EXPECTED_SHA);
-            if (id) core.setOutput('deployment', id);
+          operation: cleanup-target
+          pr-number: ${{ needs.resolve.outputs.number }}
+          expected-sha: ${{ needs.resolve.outputs.sha }}
       - name: Configure AWS Credentials
         if: steps.target.outputs.deployment != ''
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -93,14 +74,11 @@ jobs:
           role-session-name: cloudposse-atmos-ci-destroy-pr-${{ needs.resolve.outputs.number }}
       - name: Clean up the verified closed preview
         if: steps.target.outputs.deployment != ''
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         env:
-          PR_NUMBER: ${{ needs.resolve.outputs.number }}
-          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
-          DEPLOYMENT_ID: ${{ steps.target.outputs.deployment }}
           S3_BUCKET_NAME: cplive-plat-ue2-dev-atmos-docs-origin
         with:
-          script: |
-            const { cleanup } = require('./.github/scripts/website-preview.cjs');
-            await cleanup({ github, context, core, exec }, Number(process.env.PR_NUMBER),
-              process.env.EXPECTED_SHA, Number(process.env.DEPLOYMENT_ID));
+          operation: cleanup
+          pr-number: ${{ needs.resolve.outputs.number }}
+          expected-sha: ${{ needs.resolve.outputs.sha }}
+          deployment-id: ${{ steps.target.outputs.deployment }}

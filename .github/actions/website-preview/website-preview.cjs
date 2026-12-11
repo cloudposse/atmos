@@ -3,6 +3,16 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const isNumber = n => Number.isSafeInteger(n) && n > 0;
 const previewURL = n => `https://pr-${n}.atmos-docs.ue2.dev.plat.cloudposse.org`;
 
+async function currentBuild({ github, context }) {
+  const { workflow_run: run, repository } = context.payload;
+  const number = run.pull_requests?.[0]?.number;
+  if (run.pull_requests?.length !== 1 || !isNumber(number) || !run.head_repository?.id) return false;
+  const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+  return pr.number === number && pr.state === 'open' && pr.head.sha === run.head_sha &&
+    pr.base.repo?.id === repository.id && pr.head.repo?.id === run.head_repository.id &&
+    pr.head.ref === run.head_branch && !pr.labels.some(label => label.name === 'website-no-deploy');
+}
+
 async function resolveClosed({ github, context, core }) {
   const { repository, workflow_run: run, inputs } = context.payload;
   let number, sha;
@@ -106,4 +116,30 @@ async function cleanup(args, number, expectedSHA, deploymentID) {
     state: 'inactive', description: removedPreview, auto_inactive: false, environment: 'preview', environment_url: previewURL(number) });
 }
 
-module.exports = { cleanup, cleanupTarget, resolveClosed };
+async function run(args, env) {
+  switch (env.PREVIEW_OPERATION) {
+    case 'verify-build':
+      args.core.setOutput('current', await currentBuild(args));
+      return;
+    case 'resolve-closed': {
+      const pr = await resolveClosed(args);
+      if (pr) {
+        args.core.setOutput('number', pr.number);
+        args.core.setOutput('sha', pr.head.sha);
+      }
+      return;
+    }
+    case 'cleanup-target': {
+      const id = await cleanupTarget(args, Number(env.PR_NUMBER), env.EXPECTED_SHA);
+      if (id) args.core.setOutput('deployment', id);
+      return;
+    }
+    case 'cleanup':
+      await cleanup(args, Number(env.PR_NUMBER), env.EXPECTED_SHA, Number(env.DEPLOYMENT_ID));
+      return;
+    default:
+      throw new Error('Unknown website preview operation');
+  }
+}
+
+module.exports = { cleanup, cleanupTarget, resolveClosed, run };
