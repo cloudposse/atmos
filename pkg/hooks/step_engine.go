@@ -109,12 +109,13 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var runErr error
 	switch {
-	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
-		// One `timeout:` deadline bounds the whole step: applying its identity, and every retry
-		// and backoff wait. Without a `retry:` the step runs once under that deadline.
-		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	case ws.Retry == nil:
-		runErr = run(runCtx)
+		// The step runs once. Its `timeout:` deadline starts here, so it also bounds applying
+		// the step's identity, and the step's own error is returned as it is.
+		runErr = runUnderStepDeadline(runCtx, ws, vars, run)
+	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
+		// One `timeout:` deadline bounds the whole step, retries and backoff included.
+		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	default:
 		runErr = retry.Do(runCtx, ws.Retry, func() error { return run(runCtx) })
 	}

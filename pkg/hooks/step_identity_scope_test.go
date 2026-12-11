@@ -267,3 +267,24 @@ func TestStepEnginesBoundIdentityByStepTimeout(t *testing.T) {
 		})
 	}
 }
+
+// A step without `retry:` runs once and returns its own error: starting the deadline early must
+// not route it through the retry loop, which would report "max attempts (1) exceeded".
+func TestStepEngineWithoutRetryReturnsStepErrorUnwrapped(t *testing.T) {
+	for name, timeout := range map[string]string{"without timeout": "", "with timeout": "1h"} {
+		t.Run(name, func(t *testing.T) {
+			with := map[string]any{"command": "exit 3"}
+			if timeout != "" {
+				with["timeout"] = timeout
+			}
+			var stdout, stderr bytes.Buffer
+			ctx := stepExecContext(&Hook{Kind: stepKindName, Type: schema.TaskTypeShell, OnFailure: OnFailureFail, With: with})
+			ctx.Stdout, ctx.Stderr = &stdout, &stderr
+
+			_, err := stepEngine{}.Run(ctx)
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "max attempts")
+			assert.NotErrorIs(t, err, errUtils.ErrStepTimeout)
+		})
+	}
+}
