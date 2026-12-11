@@ -326,3 +326,57 @@ func TestExplicitConfigPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"../inputs.yaml", "selected.yaml", "../alias"}, watches)
 }
+
+func TestAtlantisConfigSelectionWatches(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "settings")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	hidden := filepath.Join(dir, ".atmos.yaml")
+	explicit := filepath.Join(root, "custom.yaml")
+	for _, file := range []string{hidden, explicit} {
+		require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
+	}
+
+	watches := func(t *testing.T, sources schema.CLIConfigSources) []string {
+		t.Helper()
+		paths, err := newAtlantisPaths(&schema.AtmosConfiguration{
+			BasePathConfigDir:      root,
+			StacksBaseAbsolutePath: filepath.Join(root, "stacks"),
+			CLIConfigSources:       sources,
+		})
+		require.NoError(t, err)
+		patterns, err := paths.watchPaths("components/app", "dev", nil)
+		require.NoError(t, err)
+		return patterns
+	}
+
+	mixed := watches(t, schema.CLIConfigSources{
+		SelectedDirs:  []string{dir},
+		SelectedFiles: []string{explicit},
+		Loaded:        []string{explicit, hidden},
+	})
+	assert.Contains(t, mixed, "settings/atmos.yaml")
+	assert.Contains(t, mixed, "settings/.atmos.yaml")
+	assert.Contains(t, mixed, "custom.yaml")
+	assert.NotContains(t, mixed, "atmos.yaml")
+	assert.NotContains(t, mixed, ".atmos.yaml")
+
+	// Selecting the same hidden file by name excludes its higher-priority sibling.
+	fileOnly := watches(t, schema.CLIConfigSources{SelectedFiles: []string{hidden}, Loaded: []string{hidden}})
+	assert.Contains(t, fileOnly, "settings/.atmos.yaml")
+	assert.NotContains(t, fileOnly, "settings/atmos.yaml")
+
+	t.Run("directory symlink", func(t *testing.T) {
+		alias := filepath.Join(root, "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Skipf("creating a directory symlink requires symlink support: %v", err)
+		}
+		patterns := watches(t, schema.CLIConfigSources{
+			SelectedDirs: []string{alias},
+			Loaded:       []string{filepath.Join(alias, ".atmos.yaml")},
+		})
+		assert.Contains(t, patterns, "alias")
+		assert.Contains(t, patterns, "settings/.atmos.yaml")
+		assert.Contains(t, patterns, "settings/atmos.yaml")
+	})
+}

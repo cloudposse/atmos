@@ -44,7 +44,13 @@ func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error)
 	for _, file := range sources.SelectedFiles {
 		paths.configDirs = append(paths.configDirs, filepath.Dir(file))
 	}
-	paths.configWatches, err = paths.watchConfigs(sources.Loaded)
+	// A newly added atmos.yaml takes precedence over .atmos.yaml in a
+	// --config-path directory. An explicit --config file has no alternate.
+	configFiles := slices.Clone(sources.Loaded)
+	for _, dir := range sources.SelectedDirs {
+		configFiles = append(configFiles, filepath.Join(dir, cfg.AtmosConfigFileName), filepath.Join(dir, cfg.DotAtmosConfigFileName))
+	}
+	paths.configWatches, err = paths.watchConfigs(configFiles)
 	if err != nil {
 		return nil, err
 	}
