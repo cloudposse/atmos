@@ -10,6 +10,8 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	awsIdentities "github.com/cloudposse/atmos/pkg/auth/identities/aws"
+	githubProviders "github.com/cloudposse/atmos/pkg/auth/providers/github"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -114,4 +116,41 @@ func TestLogoutAllPreservesTransactionAndCleanupErrors(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.ErrorIs(t, err, errUtils.ErrProviderLogout)
 	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+func TestGitHubOIDCChainsAreValidatedAgainstTheWorkloadContract(t *testing.T) {
+	t.Parallel()
+	githubOIDC, err := githubProviders.NewOIDCProvider("github-oidc", &schema.Provider{Kind: "github/oidc", Spec: map[string]any{"audience": "sts.amazonaws.com"}})
+	require.NoError(t, err)
+	assumeRole, err := awsIdentities.NewAssumeRoleIdentity("deploy", &schema.Identity{
+		Kind: "aws/assume-role", Via: &schema.IdentityVia{Provider: "github-oidc"},
+		Principal: map[string]any{"assume_role": "arn:aws:iam::123456789012:role/deploy"},
+	})
+	require.NoError(t, err)
+
+	t.Run("aws/assume-role consumes the workload token", func(t *testing.T) {
+		t.Parallel()
+		m := &manager{chain: []string{"github-oidc", "deploy"}, providers: map[string]types.Provider{"github-oidc": githubOIDC}, identities: map[string]types.Identity{"deploy": assumeRole}}
+		require.NoError(t, m.validateChainCredentialContracts())
+	})
+
+	t.Run("a native identity that accepts only oidc/v1 fails before login", func(t *testing.T) {
+		t.Parallel()
+		controller := gomock.NewController(t)
+		broker := &contractIdentity{types.NewMockIdentity(controller), types.NewMockCredentialContractProvider(controller)}
+		broker.MockCredentialContractProvider.EXPECT().CredentialContract().Return(types.CredentialContract{Accepts: []string{"oidc/v1"}, Produces: []string{"aws/v1"}})
+		m := &manager{chain: []string{"github-oidc", "broker"}, providers: map[string]types.Provider{"github-oidc": githubOIDC}, identities: map[string]types.Identity{"broker": broker}}
+		err := m.validateChainCredentialContracts()
+		require.ErrorIs(t, err, errUtils.ErrInvalidIdentityConfig)
+		require.Contains(t, err.Error(), "broker does not accept workload-jwt/v1")
+	})
+
+	t.Run("a native identity that accepts workload-jwt/v1 is allowed", func(t *testing.T) {
+		t.Parallel()
+		controller := gomock.NewController(t)
+		broker := &contractIdentity{types.NewMockIdentity(controller), types.NewMockCredentialContractProvider(controller)}
+		broker.MockCredentialContractProvider.EXPECT().CredentialContract().Return(types.CredentialContract{Accepts: []string{types.WorkloadJWTContract}, Produces: []string{"environment/v1"}})
+		m := &manager{chain: []string{"github-oidc", "broker"}, providers: map[string]types.Provider{"github-oidc": githubOIDC}, identities: map[string]types.Identity{"broker": broker}}
+		require.NoError(t, m.validateChainCredentialContracts())
+	})
 }
