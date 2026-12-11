@@ -114,6 +114,9 @@ func (i *permissionSetIdentity) Authenticate(ctx context.Context, baseCreds type
 		return nil, err
 	}
 
+	creds.PermissionSetTarget = &types.AWSPermissionSetTarget{
+		AccountID: accountID, PermissionSet: permissionSetName, AccountName: accountName,
+	}
 	log.Debug("Permission set authentication successful.", "identity", i.name)
 
 	// Note: Caching handled at manager level.
@@ -523,6 +526,11 @@ func (i *permissionSetIdentity) LoadCredentials(ctx context.Context) (types.ICre
 		return nil, err
 	}
 
+	if env["AWS_PROFILE"] == i.name {
+		creds.PermissionSetTarget = awsCloud.ReadPermissionSetTargetForSession(
+			env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"], i.name, creds,
+		)
+	}
 	return creds, nil
 }
 

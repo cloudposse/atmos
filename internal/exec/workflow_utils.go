@@ -32,6 +32,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
@@ -174,6 +175,7 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
 func prepareStepEnvironment(
+	ctx context.Context,
 	baseEnv []string,
 	stepIdentity string,
 	stepName string,
@@ -181,6 +183,7 @@ func prepareStepEnvironment(
 	workflowEnvMap map[string]string,
 	persistentEnvMap map[string]string,
 	stepEnvMap map[string]string,
+	deliversEnvironment bool,
 ) ([]string, error) {
 	// Make a copy of baseEnv to avoid modifying the caller's slice.
 	stepEnv := make([]string, len(baseEnv))
@@ -213,6 +216,9 @@ func prepareStepEnvironment(
 
 	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
 	if stepIdentity == "" {
+		if deliversEnvironment {
+			return stepEnv, guard.UnmanagedEnvironment(ctx)
+		}
 		return stepEnv, nil
 	}
 
@@ -224,11 +230,12 @@ func prepareStepEnvironment(
 			Err()
 	}
 
-	ctx := context.Background()
-
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
 	if _, err := authManager.GetCachedCredentials(ctx, stepIdentity); err != nil {
+		if guard.IsCredentialPolicyFailure(err) {
+			return nil, err
+		}
 		log.Debug("No valid cached credentials found, authenticating", "identity", stepIdentity, "error", err)
 		// No valid cached credentials - perform full authentication.
 		if _, err = authManager.Authenticate(ctx, stepIdentity); err != nil {
@@ -725,7 +732,10 @@ func ExecuteWorkflow(
 		if commandType == "publish" {
 			environmentIdentity = "" // Publishing authenticates only after target and dry-run validation.
 		}
-		stepEnv, err := prepareStepEnvironment(baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
+		containerStep := workflowPkg.StepContainerOverride(&step) ||
+			workflowDefinition.Container.IsEnabled() && !workflowPkg.StepContainerDisabled(&step)
+		envCtx := StepCredentialContext(context.Background(), &step, commandType, atmosConfig.Env, containerStep)
+		stepEnv, err := prepareStepEnvironment(envCtx, baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv, StepDeliversEnvironment(commandType))
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err
@@ -795,12 +805,13 @@ func ExecuteWorkflow(
 		// One option set for every extended-step call below so toolchain PATH and the
 		// auth manager are never dropped on any dispatch path.
 		extendedOpts := extendedStepOptions{
-			Identity:      stepIdentity,
-			DryRun:        dryRun,
-			FinalStack:    finalStack,
-			AtmosConfig:   &atmosConfig,
-			ToolchainPATH: tenv.PATH(),
-			AuthManager:   authManager,
+			Identity:            stepIdentity,
+			DryRun:              dryRun,
+			FinalStack:          finalStack,
+			AtmosConfig:         &atmosConfig,
+			ToolchainPATH:       tenv.PATH(),
+			AuthManager:         authManager,
+			EnvironmentIdentity: environmentIdentity,
 		}
 		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
 		// shell, atmos, container, and script steps all resolve them the same way.
@@ -1209,12 +1220,13 @@ func ExecuteWorkflow(
 var stepExecutorState *stepPkg.StepExecutor
 
 type extendedStepOptions struct {
-	Identity      string
-	DryRun        bool
-	FinalStack    string
-	AtmosConfig   *schema.AtmosConfiguration
-	ToolchainPATH string
-	AuthManager   auth.AuthManager
+	Identity            string
+	DryRun              bool
+	FinalStack          string
+	AtmosConfig         *schema.AtmosConfiguration
+	ToolchainPATH       string
+	AuthManager         auth.AuthManager
+	EnvironmentIdentity string
 }
 
 // executeExtendedStep runs an extended step type (input, confirm, choose, etc.).
@@ -1240,7 +1252,8 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 			stepCopy.WorkingDirectory = workDir
 		}
 	}
-	_, err := stepExecutorState.Execute(ctx, &stepCopy)
+	launchCtx := auth.WithCredentialLaunch(ctx, opts.AuthManager, opts.EnvironmentIdentity)
+	_, err := stepExecutorState.Execute(launchCtx, &stepCopy)
 	return err
 }
 
@@ -1257,6 +1270,12 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	// Set workflow context for output mode inheritance.
 	stepExecutorState.SetWorkflow(workflow)
 	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.AuthManager)
+
+	// Auth preparation returns a complete environment and can remove
+	// previously inherited credential variables.
+	if opts.AuthManager != nil && opts.EnvironmentIdentity != "" {
+		stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
+	}
 
 	// Add environment variables to the executor.
 	for _, env := range envVars {

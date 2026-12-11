@@ -20,6 +20,7 @@ const (
 	Command          InputKind = "command"
 	ComponentCommand InputKind = "component.command"
 	Auth             InputKind = "auth"
+	Credentials      InputKind = "credentials"
 	Function         InputKind = "function"
 	Source           InputKind = "source"
 	Plugin           InputKind = "plugin"

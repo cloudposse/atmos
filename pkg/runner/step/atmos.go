@@ -11,6 +11,7 @@ import (
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
@@ -181,6 +182,9 @@ func (h *AtmosHandler) runAtmosCommand(ctx context.Context, stepName string, opt
 	// Global --profile/--identity selections live only in this process; forward them so the
 	// nested atmos command runs with the same ones. Step env comes last and so wins.
 	env := append(script.ProcessEnvironment(os.Environ(), script.SelectionEnv(cfg.GetActiveProfiles(nil), cfg.GlobalViper().GetString(cfg.IdentityFlagName))), opts.envVars...)
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
+		return nil, err
+	}
 
 	writer := NewOutputModeWriter(output.mode, stepName, output.viewport, output.show)
 	writer.writers = opts.writers

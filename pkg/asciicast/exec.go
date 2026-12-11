@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 )
 
@@ -68,6 +69,9 @@ func ExecRecord(ctx context.Context, opts *ExecOptions) (*ExecResult, error) {
 	env := opts.Env
 	if env == nil {
 		env = os.Environ()
+	}
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
+		return nil, err
 	}
 	rec, err := Start(&Options{
 		Path:    opts.Path,

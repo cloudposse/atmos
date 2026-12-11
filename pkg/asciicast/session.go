@@ -20,6 +20,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/terminal/query"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
@@ -351,6 +352,14 @@ func sessionShell(configured string) string {
 		return "cmd.exe"
 	}
 	return "/bin/sh"
+}
+
+func checkedSessionEnvironment(ctx context.Context, env map[string]string) ([]string, error) {
+	resolved := sessionEnvironment(env)
+	if err := guard.CheckCredentialLaunch(ctx, resolved); err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
 
 func sessionEnvironment(env map[string]string) []string {

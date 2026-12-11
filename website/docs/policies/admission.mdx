@@ -19,6 +19,7 @@ restrictions to component instances using literal tags and labels.
 | `command` | Before a runnable CLI command's argument validator and pre-run hooks | `command`: command path string; `command_path`: array of command names, excluding `atmos`; `path`: deprecated alias of `command_path`; `destroy`: boolean, see [Destroy detection](#destroy-detection) | No |
 | `component.command` | During shared stack resolution, before component template/function evaluation and tool execution | `command`: the subcommand, such as `apply` or `shell`; `command_path`: array of command names, excluding `atmos`, such as `["terraform", "apply"]` or `["secret", "shell"]`; `component_type`, `component`, `stack`, `dry_run`, `destroy` (see [Destroy detection](#destroy-detection)), `capabilities`, `agents` | Yes; literal inherited metadata |
 | `auth` | Before auth-manager authentication and credential cache access | `identity`, `provider`, `identities` (the complete resolved identity chain) | No |
+| `credentials` | When Atmos hands off a resolved identity or prepares a command environment | `command_path`, `delivery`, optional `identity`, `component`, `stack`, and verified AWS IAM Identity Center target | No |
 
 These gates do not require `--affected`. Function arguments and CLI argument/flag values are not
 exposed: they can contain secrets. The one exception is `destroy`, a boolean Atmos derives from the arguments.
@@ -121,6 +122,90 @@ any non-Terraform command with a `-destroy` argument, leaves `destroy` `false`; 
 `destroy` cannot see a decision made earlier: `atmos terraform apply <planfile>` is not recognized as a destroy
 when the saved plan came from `plan -destroy`. Govern the plan itself with
 [Terraform plan policies](/policies/terraform-plan).
+
+## Govern credential handoffs
+
+The `credentials` event combines the canonical invoking command with the credentials Atmos
+prepares. Early `command`, `component.command`, and `auth` rules still run at their original
+gates. Use them to deny a command, component, or identity chain before authentication.
+
+- `input.command_path` is the canonical CLI path, such as `['terraform', 'plan']`,
+  `['auth', 'exec']`, or `['plugin', 'run']`. A CLI alias uses its target path. A
+  workflow's shell step retains the workflow path. A separate Atmos process evaluates
+  its own command, and an in-process component lookup retains the invoking command.
+  A handoff before command resolution or outside the CLI has an empty path.
+- `input.delivery == 'identity'` checks the result of Atmos Auth before handing it
+  to an SDK caller, populating a component auth context, or exporting directly
+  retrieved credentials. This covers both fresh and cached results, including CLI
+  token helpers, configured plugin registry identities, and isolated store identities.
+  This gate follows credential acquisition. The early `auth` gate covers the chain,
+  including the intermediate provider and identity operations used to obtain the result.
+  Terraform can prepare
+  several identities, including required identities for provider aliases.
+- `input.delivery == 'environment'` checks the environment Atmos supplies through
+  its auth manager, including Terraform, Helmfile, Packer, workflow steps, custom
+  commands, and the auth environment and shell commands. Cast sessions and recorded
+  commands are checked immediately before launching their process. An explicit unmanaged
+  handoff carries no identity. An installed plugin command runs without an
+  Atmos identity handoff and receives an unmanaged environment check. A read-only
+  command that performs no credential preparation only uses its existing admission
+  gates. A command can encounter more than one handoff.
+- `input.identity` is the resolved Atmos identity when available. `input.component`
+  and `input.stack` are supplied when the auth manager has that context.
+  `input.aws.account_id` and `input.aws.permission_set` are available together when
+  Atmos can verify the IAM Identity Center target for the actual session. Use
+  `has(input.aws)` to fail closed when a policy requires that target.
+
+The event carries no credentials, child arguments, or environment values. An older cached
+session, a replaced session, or an AWS profile that can redirect credential selection may
+leave the AWS target absent. This also applies to relative AWS profile paths and
+script environment overrides that can replace the credential selection. The AWS target is also absent for a containerized
+step when Atmos can only inspect the host credential files. Atmos checks the identity or environment it prepares. A tool
+can independently choose credentials through its own provider configuration, credential
+process, ambient SDK chain, role assumption, or profile flag. Use IAM controls to constrain
+what those credentials can access.
+
+## Restrict `auth exec` to an AWS account and permission set
+
+Put this manifest in the governing `policy.d/` directory. Replace the example account ID and
+permission set with the approved values. The same rule applies whether `--identity`, `ATMOS_IDENTITY`,
+or the configured default selects the identity.
+
+```yaml title="policy.d/restricted-auth-exec.yaml"
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: restricted-auth-exec
+spec:
+  policies:
+    block-shell-and-env:
+      on: command
+      action: deny
+      rule: input.command in ['auth shell', 'auth env']
+    require-approved-session:
+      on: credentials
+      action: deny
+      reason: Auth exec requires the Operator permission set in AWS account 111122223333.
+      rule: >-
+        input.command_path == ['auth', 'exec'] &&
+        input.delivery == 'environment' &&
+        !(has(input.aws) &&
+          input.aws.account_id == '111122223333' &&
+          input.aws.permission_set == 'Operator')
+```
+
+Run `atmos policy check` to validate the manifest. Test the approved identity with
+`atmos auth exec --identity <identity> -- aws sts get-caller-identity`. The rule denies an
+invocation whose session targets another account or permission set, as well as
+`atmos auth exec --identity=false`. If a cached session predates the target metadata,
+run `atmos auth login --identity <identity>` to obtain a new session.
+
+The command path scopes this rule to `auth exec`. To protect a Terraform operation, match
+its path, such as `['terraform', 'apply']`, and decide which deliveries require the target.
+To add an exception to a blanket command denial, move the `auth exec` portion of that
+denial to the credential gate and keep the other restrictions at the early command gate.
+Apply any caller condition to both rules if the restriction covers only certain callers.
+
 
 ## Attach to instances
 

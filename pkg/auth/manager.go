@@ -24,6 +24,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -338,6 +339,10 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 		return nil, errUtils.WrapAuthenticationFailed(err, "identity %q", identityName)
 	}
 
+	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, finalCreds, nil); err != nil {
+		return nil, err
+	}
+
 	// Call post-authentication hook on the identity (now part of Identity interface).
 	if identity, exists := m.identities[identityName]; exists {
 		// Get the root provider name from the authentication chain.
@@ -465,6 +470,9 @@ func (m *manager) AuthenticateProvider(ctx context.Context, providerName string)
 		if err != nil {
 			return err
 		}
+		if err := m.checkCredentialHandoff(ctx, "", guard.CredentialIdentityDelivery, credentials, nil); err != nil {
+			return err
+		}
 		m.chain = []string{providerName}
 		result = m.buildProviderWhoamiInfo(providerName, credentials)
 		return nil
@@ -543,6 +551,9 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		return nil, fmt.Errorf(errFormatWithString, errUtils.ErrExpiredCredentials, fmt.Sprintf(backtickedFmt, identityName))
 	}
 
+	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, creds, nil); err != nil {
+		return nil, err
+	}
 	return m.buildWhoamiInfo(identityName, creds), nil
 }
 
@@ -555,8 +566,8 @@ func (m *manager) Whoami(ctx context.Context, identityName string) (*types.Whoam
 
 	// First, try to get cached credentials (passive check).
 	info, err := m.GetCachedCredentials(ctx, identityName)
-	if err == nil {
-		return info, nil
+	if err == nil || guard.IsCredentialPolicyFailure(err) {
+		return info, err
 	}
 
 	log.Debug("GetCachedCredentials failed, attempting chain authentication", logKeyIdentity, identityName, "error", err)

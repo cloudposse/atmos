@@ -6,11 +6,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
 )
@@ -289,3 +291,21 @@ func newVariablesWithConfig() *Variables {
 
 // Compile-time guard: renaming script.Spec.CI fails the build here.
 var _ = script.Spec{CI: nil}
+
+func TestScriptCredentialAdmissionUsesStepDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ctx = guard.WithCredentialLaunchCheck(ctx, func(ctx context.Context, _ []string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	handler := &ScriptHandler{}
+	_, err := handler.Execute(ctx, &schema.WorkflowStep{
+		Name:        "governed-script",
+		Type:        schema.TaskTypeScript,
+		Interpreter: "sh",
+		Script:      "echo should not launch",
+		Timeout:     "10ms",
+	}, NewVariables())
+	require.ErrorIs(t, err, errUtils.ErrStepTimeout)
+}

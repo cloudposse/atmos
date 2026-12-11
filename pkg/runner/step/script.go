@@ -17,6 +17,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
@@ -155,6 +156,9 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 	}
 	defer deadline.Stop()
 	ctx = deadline.Context()
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
+		return nil, deadline.Wrap(err)
+	}
 
 	// Script steps share the command-step output defaults: raw mode and no step labels unless
 	// the step or workflow opts in through output or show.labels.

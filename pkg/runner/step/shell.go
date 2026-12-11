@@ -14,6 +14,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -111,6 +112,10 @@ type shellRunSpec struct {
 // the same cross-platform, masked, exit-code-preserving shell semantics the
 // workflow executor already used, instead of depending on the host `/bin/sh`.
 func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWriter, spec *shellRunSpec) (string, string, error) {
+	env := writer.ChildEnvironment(spec.env)
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
+		return "", "", err
+	}
 	stdin := spec.stdin
 	if stdin == nil {
 		stdin = os.Stdin
@@ -125,7 +130,7 @@ func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWri
 			Command: spec.command,
 			Name:    spec.stepName,
 			Dir:     spec.workDir,
-			Env:     writer.ChildEnvironment(spec.env),
+			Env:     env,
 			Params:  spec.params,
 			Stdin:   stdin,
 			Stdout:  masked.Stdout,
@@ -152,6 +157,9 @@ func getExitCode(err error) int {
 // Session steps produce no capturable output, so the StepResult carries an
 // empty output and only the exit code.
 func (h *ShellHandler) executeShellSessionStep(ctx context.Context, step *schema.WorkflowStep, command, workDir string, envVars []string) (*StepResult, error) {
+	if err := guard.CheckCredentialLaunch(ctx, envVars); err != nil {
+		return nil, err
+	}
 	if step.Output != "" {
 		log.Debug("Output mode ignored for shell session step", "step", step.Name, "output", step.Output)
 	}
