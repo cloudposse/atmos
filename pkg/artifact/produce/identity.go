@@ -86,7 +86,9 @@ func mergeLabels(producer, explicit map[string]string) map[string]string {
 	if len(producer) == 0 && len(explicit) == 0 {
 		return nil
 	}
-	merged := make(map[string]string, max(len(producer), len(explicit)))
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The map grows for explicit keys that the producer did not set.
+	merged := make(map[string]string, len(producer))
 	for key, value := range producer {
 		merged[key] = value
 	}

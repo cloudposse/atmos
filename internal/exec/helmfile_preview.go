@@ -80,6 +80,8 @@ func printHelmfileComponentPreview(info *schema.ConfigAndStacksInfo, selected *t
 }
 
 func printHelmfilePreview(command string, args []string) {
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows once for the command.
 	parts := make([]string, 0, len(args))
 	parts = append(parts, shellescape.Quote(iolib.MaskString(command)))
 	for _, arg := range args {

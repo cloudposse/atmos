@@ -108,7 +108,9 @@ func (h *StoreHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 		return nil, fmt.Errorf("step %q: %w: %s", step.Name, pstore.ErrStoreNotConfigured, storeName)
 	}
 
-	if err := s.Set(stack, component, key, value); err != nil {
+	err = s.Set(stack, component, key, value)
+	pstore.NotifyWrite(s)
+	if err != nil {
 		return nil, errUtils.Build(errUtils.ErrStoreStepWriteFailed).
 			WithCause(err).
 			WithContext("step", step.Name).

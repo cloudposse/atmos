@@ -19,8 +19,11 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/deferred"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // Discovered definitions are literal provider inventory data, so static inspection
@@ -131,30 +134,52 @@ func importConfigurationComponents(config *schema.AtmosConfiguration, uri string
 
 type boundInputs struct {
 	values      map[string]any
-	conversions map[string]func(any) (any, error)
+	conversions map[string]func(any, bool) (any, error)
+	delims      delimiters.Delimiters
 }
 
-func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult) (boundInputs, error) {
-	settings, _ := result.ComponentSettings["configuration"].(map[string]any)
+func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult, effectiveSettings map[string]any) (boundInputs, error) {
+	settings, _ := effectiveSettings["configuration"].(map[string]any)
 	provider, _ := settings["provider"].(string)
 	bindings, ok := settings["stack_variable_inputs"].(map[string]any)
 	if !ok || opts.ComponentType != "terraform" || !config.SelectsConfigurationProvider(provider) {
 		return boundInputs{values: opts.GlobalVars}, nil
 	}
-	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any) (any, error))}
+	delims, err := bindingDelimiters(config, effectiveSettings)
+	if err != nil {
+		return boundInputs{}, err
+	}
+	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any, bool) (any, error)), delims: delims}
 	for key, raw := range bindings {
 		binding, ok := raw.(map[string]any)
 		if !ok {
 			return boundInputs{}, fmt.Errorf("%w: invalid binding for %s", errUtils.ErrPluginInvalidConfig, key)
 		}
-		if err := inputs.bind(key, binding, opts.GlobalVars, hasComponentVar(result, key)); err != nil {
+		if err := inputs.bind(key, binding, opts.GlobalVars, result); err != nil {
 			return boundInputs{}, err
 		}
 	}
 	return inputs, nil
 }
 
-func (inputs boundInputs) bind(key string, binding, vars map[string]any, overridden bool) error {
+// Bindings are rendered in the component template pass, whose settings may
+// replace the project delimiters (including an explicit reset to defaults).
+func bindingDelimiters(config *schema.AtmosConfiguration, settings map[string]any) (delimiters.Delimiters, error) {
+	section, _ := settings["templates"].(map[string]any)
+	templateSettings, _ := section["settings"].(map[string]any)
+	if raw, ok := templateSettings["delimiters"]; ok {
+		configured, err := convertRawDelimitersToStringSlice(raw)
+		if err != nil {
+			return delimiters.Delimiters{}, err
+		}
+		return delimiters.Parse(configured)
+	}
+	return delimiters.Parse(config.Templates.Settings.Delimiters)
+}
+
+func (inputs boundInputs) bind(key string, binding, vars map[string]any, result *ComponentProcessorResult) error {
+	layers := inputLayers{result.BaseComponentVars, result.ComponentVars, result.ComponentOverridesVars}
+	overrides, overridden := layers.children(key)
 	name, _ := binding["name"].(string)
 	value, found := lookupBindingValue(vars, binding, name)
 	if !found {
@@ -170,38 +195,79 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, overrid
 	}
 	constraint, _ := binding["type_constraint"].(string)
 	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint}
-	if isDeferredInput(value) {
+	if deferredInput(value, inputs.delims) {
+		convertValue := bound.afterEvaluation(value, inputs.delims)
 		if !overridden {
-			inputs.conversions[key] = bound.convert
+			inputs.conversions[key] = convertValue
+		} else if overrides != nil {
+			inputs.conversions[key] = overrides.convertSurvivors(convertValue)
 		}
 		inputs.values[key] = value
 		return nil
 	}
-	converted, err := bound.convert(value)
-	if err != nil {
-		if overridden {
+	return inputs.bindImmediate(bound, value, overrides, overridden)
+}
+
+func (inputs boundInputs) bindImmediate(bound stackInputType, value any, overrides inputLayers, overridden bool) error {
+	converted, err := bound.convert(value, nil)
+	if err != nil && overridden {
+		object, ok := value.(map[string]any)
+		if !ok || overrides == nil {
 			return nil
 		}
+		projected, survives := overrides.project(object)
+		if !survives {
+			return nil
+		}
+		// Component layers supply the replacement values in the subsequent merge.
+		converted, err = bound.convert(projected, nil)
+	}
+	if err != nil {
 		return err
 	}
-	inputs.values[key] = converted
+	inputs.values[bound.key] = converted
 	return nil
 }
 
+// A masked !secret has no underlying value available for type conversion.
+func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimiters) func(any, bool) (any, error) {
+	mayMask := containsInputString(source, isSecretInput)
+	return func(value any, secretsMaskOnly bool) (any, error) {
+		if deferredInput(value, delims) {
+			return value, nil
+		}
+		if secretsMaskOnly && mayMask {
+			return bound.convert(value, source)
+		}
+		return bound.convert(value, nil)
+	}
+}
+
+func isSecretInput(text string) bool {
+	if expr, tagged := yamlsource.Decode(text); tagged {
+		return expr.Tag == "!secret"
+	}
+	return strings.HasPrefix(text, "!secret ")
+}
+
 // Deferred expressions remain in the structural map until template and YAML evaluation.
-func isDeferredInput(value any) bool {
+func deferredInput(value any, delims delimiters.Delimiters) bool {
+	return containsInputString(value, func(s string) bool { return delims.Contains(s) || strings.HasPrefix(s, "!") })
+}
+
+func containsInputString(value any, matches func(string) bool) bool {
 	switch v := value.(type) {
 	case string:
-		return strings.Contains(v, "{{") || strings.HasPrefix(v, "!")
+		return matches(v)
 	case map[string]any:
 		for _, child := range v {
-			if isDeferredInput(child) {
+			if containsInputString(child, matches) {
 				return true
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if isDeferredInput(child) {
+			if containsInputString(child, matches) {
 				return true
 			}
 		}
@@ -213,36 +279,47 @@ type stackInputType struct {
 	key, name, encodedType, constraint string
 }
 
-func (b stackInputType) convert(input any) (any, error) {
-	bound, err := convertBoundInput(input, b.encodedType, b.constraint)
+func (b stackInputType) convert(input, secretSource any) (any, error) {
+	bound, err := convertBoundInput(input, b.encodedType, b.constraint, secretSource)
 	if err != nil {
 		return nil, fmt.Errorf("%w: stack variable %s has the wrong type for %s: %w", errUtils.ErrPluginInvalidConfig, b.name, b.key, err)
 	}
 	return bound, nil
 }
 
-func convertBoundInput(value any, encodedType, constraint string) (any, error) {
-	if isDeferredInput(value) {
-		return value, nil
-	}
+func inputCTYValue(value any) (cty.Value, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return nil, err
+		return cty.NilVal, err
 	}
+	actual, err := ctyjson.ImpliedType(data)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	return ctyjson.Unmarshal(data, actual)
+}
+
+func convertBoundInput(value any, encodedType, constraint string, secretSource any) (any, error) {
 	wanted, err := ctyjson.UnmarshalType([]byte(encodedType))
 	if err != nil {
 		return nil, err
 	}
-	actual, err := ctyjson.ImpliedType(data)
+	source, err := inputCTYValue(value)
 	if err != nil {
 		return nil, err
 	}
-	if constraint == "" && actual.Equals(wanted) {
+	if constraint == "" && source.Type().Equals(wanted) {
 		return value, nil
 	}
-	source, err := ctyjson.Unmarshal(data, actual)
-	if err != nil {
-		return nil, err
+	if secretSource != nil {
+		authored, err := inputCTYValue(secretSource)
+		if err != nil {
+			return nil, err
+		}
+		source, err = maskSecretLeaves(source, authored)
+		if err != nil {
+			return nil, err
+		}
 	}
 	source, err = applyInputDefaults(source, constraint)
 	if err != nil {
@@ -255,7 +332,28 @@ func convertBoundInput(value any, encodedType, constraint string) (any, error) {
 	return decodeBoundValue(converted)
 }
 
+// Carry masks through HCL defaults and conversion as unknown values. A literal
+// or environment value equal to the mask still follows its declared type.
+func maskSecretLeaves(value, authored cty.Value) (cty.Value, error) {
+	mask := cty.StringVal(iolib.GetContext().Masker().Replacement())
+	return cty.Transform(value, func(path cty.Path, leaf cty.Value) (cty.Value, error) {
+		if leaf.RawEquals(mask) {
+			original, err := path.Apply(authored)
+			if err == nil && original.Type() == cty.String && !original.IsNull() && isSecretInput(original.AsString()) {
+				return cty.DynamicVal, nil
+			}
+		}
+		return leaf, nil
+	})
+}
+
 func decodeBoundValue(converted cty.Value) (any, error) {
+	if !converted.IsKnown() {
+		return iolib.GetContext().Masker().Replacement(), nil
+	}
+	if !converted.IsWhollyKnown() {
+		return decodeMaskedCollection(converted)
+	}
 	result, err := ctyjson.Marshal(converted, converted.Type())
 	if err != nil {
 		return nil, err
@@ -265,6 +363,29 @@ func decodeBoundValue(converted cty.Value) (any, error) {
 	var bound any
 	err = decoder.Decode(&bound)
 	return bound, err
+}
+
+// Decode each converted element, including unknown leaves which JSON cannot represent.
+func decodeMaskedCollection(value cty.Value) (any, error) {
+	object := value.Type().IsObjectType() || value.Type().IsMapType()
+	fields := map[string]any{}
+	var elements []any
+	for iter := value.ElementIterator(); iter.Next(); {
+		key, child := iter.Element()
+		decoded, err := decodeBoundValue(child)
+		if err != nil {
+			return nil, err
+		}
+		if object {
+			fields[key.AsString()] = decoded
+		} else {
+			elements = append(elements, decoded)
+		}
+	}
+	if object {
+		return fields, nil
+	}
+	return elements, nil
 }
 
 // Apply HCL's defaults before conversion, including defaults nested inside collections.
@@ -286,11 +407,99 @@ func applyInputDefaults(value cty.Value, constraint string) (cty.Value, error) {
 	return value, nil
 }
 
-func hasComponentVar(result *ComponentProcessorResult, key string) bool {
-	_, overridden := result.ComponentOverridesVars[key]
-	_, base := result.BaseComponentVars[key]
-	_, local := result.ComponentVars[key]
-	return overridden || base || local
+// inputLayers are the component values merged above a bound stack input.
+type inputLayers []map[string]any
+
+// A non-object at any layer replaces the original subtree completely.
+func (layers inputLayers) children(key string) (inputLayers, bool) {
+	var children inputLayers
+	for _, layer := range layers {
+		value, exists := layer[key]
+		if !exists {
+			continue
+		}
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, true
+		}
+		children = append(children, object)
+	}
+	return children, len(children) > 0
+}
+
+// Convert a projection with null placeholders for authored fields. Placeholders
+// satisfy object shape checks without coercing replacement values. Restore the
+// original fields afterwards, including extra keys outside the binding type.
+func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, error)) func(any, bool) (any, error) {
+	return func(value any, mask bool) (any, error) {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return value, nil
+		}
+		projected, survives := layers.project(object)
+		if !survives {
+			return value, nil
+		}
+		converted, err := convertValue(projected, mask)
+		if err != nil {
+			return nil, err
+		}
+		if target, ok := converted.(map[string]any); ok {
+			layers.restore(target, object)
+		}
+		return converted, nil
+	}
+}
+
+func (layers inputLayers) project(object map[string]any) (map[string]any, bool) {
+	projected := make(map[string]any, len(object))
+	// The component may supply a required attribute absent from the bound object.
+	for _, layer := range layers {
+		for key := range layer {
+			projected[key] = nil
+		}
+	}
+	survives := false
+	for key, value := range object {
+		children, overridden := layers.children(key)
+		if !overridden {
+			projected[key] = value
+			survives = true
+			continue
+		}
+		if nested, ok := value.(map[string]any); ok && children != nil {
+			if child, kept := children.project(nested); kept {
+				projected[key] = child
+				survives = true
+			}
+		}
+	}
+	return projected, survives
+}
+
+func (layers inputLayers) restore(target, original map[string]any) {
+	// A component key removed by !unset may have needed a placeholder for
+	// object conversion. Preserve its absence from the evaluated value.
+	for _, layer := range layers {
+		for key := range layer {
+			if _, present := original[key]; !present {
+				delete(target, key)
+			}
+		}
+	}
+	for key, value := range original {
+		children, overridden := layers.children(key)
+		if !overridden {
+			continue
+		}
+		child, converted := target[key].(map[string]any)
+		source, nested := value.(map[string]any)
+		if children != nil && converted && nested {
+			children.restore(child, source)
+		} else {
+			target[key] = value
+		}
+	}
 }
 
 func lookupBindingValue(vars, binding map[string]any, name string) (any, bool) {
@@ -313,7 +522,7 @@ func applyResolvedInputTypes(info *schema.ConfigAndStacksInfo, sections []string
 		if !ok {
 			continue
 		}
-		converted, err := convertInput(value)
+		converted, err := convertInput(value, info.SecretsMaskOnly)
 		if err != nil {
 			return err
 		}

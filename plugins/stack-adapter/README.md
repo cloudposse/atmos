@@ -68,7 +68,7 @@ managed_stacks:
 
 Choose distinct state destinations per instance. Changing a stack name, workspace, or backend requires reviewing the resulting state identity. Imports do not migrate state. The adapter does not download HCP state.
 
-A component output reference contributes an Atmos dependency and an applied-state lookup. An explicit `depends_on` contributes ordering only. Use `atmos terraform apply --all -s production` for an ordered first deployment. An isolated consumer plan needs its producer's output to exist already.
+A component output reference contributes an Atmos dependency. Atmos reads the producer’s applied state when resolving the consumer’s input. An explicit `depends_on` contributes ordering only. Use `atmos terraform apply --all -s production` for an ordered first deployment. An isolated consumer plan needs its producer's output to exist already.
 
 ## Supported HCL subset
 

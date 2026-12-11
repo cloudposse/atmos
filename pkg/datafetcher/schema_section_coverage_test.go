@@ -158,12 +158,8 @@ var nonManifestSections = map[string]struct{}{
 // technical debt — NOT an escape hatch for new sections. New sections must be modeled in the
 // schema, not added here.
 //
-// TODO(schema-reconciliation): close these gaps and delete the entries.
-//   - top-level `ansible` and global `auth` are not yet modeled (only component-level auth is).
-var knownSchemaGaps = map[string]struct{}{
-	"topLevel:ansible": {},
-	"topLevel:auth":    {},
-}
+// It is currently empty: every authored section is modeled at its declared level.
+var knownSchemaGaps = map[string]struct{}{}
 
 // componentManifestDefs are the per-component-type manifest definitions whose `properties` model
 // component-level sections.
@@ -172,6 +168,7 @@ var componentManifestDefs = []string{
 	"helmfile_component_manifest",
 	"helm_component_manifest",
 	"packer_component_manifest",
+	"ansible_component_manifest",
 }
 
 // TestEverySectionConstantIsClassified fails when a `*SectionName` constant in pkg/config/const.go

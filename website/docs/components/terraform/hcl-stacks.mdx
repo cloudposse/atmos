@@ -121,13 +121,15 @@ Discovery alone grants inventory access. To run a component, configure `managed_
 
 For a deployment already managed by HCP Terraform, leave its Atmos stack out of `managed_stacks` and continue running it in HCP. Importing HCL brings in declarations. It does not transfer state. Review backend paths and workspace selection before renaming a managed stack.
 
-In the example, `component.network.cidr` gives Atmos a dependency edge from `network` to `app` and an applied output to read. An explicit `depends_on` contributes ordering only. Apply both components on the first run so the output exists before Atmos prepares the consumer.
+In the example, `component.network.cidr` gives Atmos a dependency edge from `network` to `app` and an applied output to read. Atmos reads the output from the producer’s configured workspace, including when the consumer uses a different workspace. An explicit `depends_on` contributes ordering only. Apply both components on the first run so the output exists before Atmos prepares the consumer.
 
 ```shell
 atmos terraform apply --all -s production
 atmos terraform output app -s production -- -raw received
 atmos terraform destroy --all -s production
 ```
+
+A change to the Stack root’s `.terraform.lock.hcl` selects the instances from that root in `atmos describe affected`. This includes creating or deleting the lockfile.
 
 The output should be `10.20.0.0/16`. A YAML component can also read the producer directly, for example with `!terraform.state network production .cidr`.
 

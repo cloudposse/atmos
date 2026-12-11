@@ -10,6 +10,7 @@ import (
 	yaml "gopkg.in/yaml.v3"
 
 	atmosyq "github.com/cloudposse/atmos/internal/yq"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -811,4 +812,23 @@ func TestEvaluateYqExpression_EdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "#this looks like a comment", result)
 	})
+}
+
+func TestEvaluateYqExpressionReturnsPublicUnevaluatedValues(t *testing.T) {
+	region := yamlsource.Unevaluated{Tag: "!env", Arg: "AWS_REGION"}
+	data := map[string]any{"backend": map[string]any{"region": region, "bucket": "state"}}
+
+	for name, expression := range map[string]string{"whole document": ".", "sub-map": ".backend"} {
+		t.Run(name, func(t *testing.T) {
+			result, err := EvaluateYqExpression(nil, data, expression)
+			require.NoError(t, err)
+
+			found := yamlsource.FindUnevaluated(result)
+			require.Len(t, found, 1, "the function stays a public Unevaluated value through yq")
+			assert.Equal(t, region, found[0].Function)
+			out, err := yaml.Marshal(result)
+			require.NoError(t, err)
+			assert.NotContains(t, string(out), "atmos-yaml-source", "the public result has no internal transport")
+		})
+	}
 }

@@ -17,6 +17,8 @@ import (
 	ctyjson "github.com/zclconf/go-cty/cty/json"
 )
 
+const providerLockFile = ".terraform.lock.hcl"
+
 func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, vars cty.Value) (*pb.DiscoveredComponent, error) {
 	b := s.components[name]
 	restrictions := slices.Concat(s.restrictions, s.deploymentRestrictions[deployment])
@@ -116,7 +118,7 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 			if !ok {
 				return fmt.Errorf("%s: expected output attribute", expr.Range())
 			}
-			edge := &pb.ComponentDependency{Target: address(target), Kind: pb.ComponentDependency_OUTPUT}
+			edge := &pb.ComponentDependency{Target: address(target), Kind: pb.ComponentDependency_OUTPUT, HostReadsOutput: true}
 			deps[target] = edge
 			s.origins[edge] = expression.Range()
 			outputInputs[input] = cty.ObjectVal(map[string]cty.Value{"component": cty.StringVal(target), "output": cty.StringVal(output.Name)})
@@ -167,7 +169,13 @@ func (s *stack) instance(project fs.FS, provider, dir, deployment, name string, 
 	for _, file := range s.files {
 		unit.Sources = append(unit.Sources, &pb.ComponentSource{Path: file, Kind: pb.ComponentSource_FILE})
 	}
-	unit.Sources = append(unit.Sources, &pb.ComponentSource{Kind: pb.ComponentSource_DIRECTORY, Path: modulePath})
+	// Register the optional lock even before it exists so adding or removing it
+	// marks every instance that prepares its providers from this root.
+	unit.Sources = append(
+		unit.Sources,
+		&pb.ComponentSource{Kind: pb.ComponentSource_FILE, Path: providerLockPath(dir)},
+		&pb.ComponentSource{Kind: pb.ComponentSource_DIRECTORY, Path: modulePath},
+	)
 	var err error
 	fields := map[string]cty.Value{"stack_variable_inputs": cty.ObjectVal(bindings), "hcl_root": cty.StringVal(dir), "hcl_digest": cty.StringVal(s.digest), "hcl_deployment": cty.StringVal(deployment)}
 	if len(restrictions) > 0 {

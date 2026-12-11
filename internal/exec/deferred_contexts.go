@@ -31,7 +31,9 @@ type AllStacksDeferredContexts = component.AllStacksDeferredContexts
 func cloneComponentSectionWithOverrides(raw, overrides map[string]any) map[string]any {
 	defer perf.Track(nil, "exec.cloneComponentSectionWithOverrides")()
 
-	cloned := make(map[string]any, max(len(raw), len(overrides)))
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The map grows for override keys that are not in raw.
+	cloned := make(map[string]any, len(raw))
 	for k, v := range raw {
 		cloned[k] = v
 	}

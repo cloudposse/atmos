@@ -31,6 +31,8 @@ import (
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
 )
@@ -335,7 +337,11 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 		return section, nil
 	}
 
-	section = processStructuredTemplateRefs(section, context).(map[string]any)
+	delims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
+	if err != nil {
+		return nil, err
+	}
+	section = processStructuredTemplateRefs(section, context, delims).(map[string]any)
 
 	// Convert section to YAML for template processing.
 	yamlStr, err := u.ConvertToYAML(section)
@@ -344,7 +350,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	}
 
 	// Quick check: if no template markers, return as-is.
-	if !strings.Contains(yamlStr, "{{") {
+	if !delims.Contains(yamlStr) {
 		return section, nil
 	}
 
@@ -352,7 +358,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, manifestLoadFile: filePath, yamlSource: true})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, yamlSource: true})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -366,22 +372,22 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	return result, nil
 }
 
-func processStructuredTemplateRefs(value any, context map[string]any) any {
+func processStructuredTemplateRefs(value any, context map[string]any, delims delimiters.Delimiters) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefs(v, context)
+			result[k] = processStructuredTemplateRefs(v, context, delims)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = processStructuredTemplateRefs(v, context)
+			result[i] = processStructuredTemplateRefs(v, context, delims)
 		}
 		return result
 	case string:
-		ref, ok, err := atmostmpl.ExtractPlainFieldRef(typed)
+		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, delims)
 		if err != nil || !ok {
 			return typed
 		}
@@ -584,6 +590,12 @@ type stackProcessResult struct {
 	err              error
 }
 
+// StackDocument pairs a rendered manifest with its key in the processed stack map.
+type StackDocument struct {
+	Name string
+	YAML string
+}
+
 // ProcessYAMLConfigFiles takes a list of paths to stack manifests, processes and deep-merges all imports, and returns a list of stack configs.
 func ProcessYAMLConfigFiles(
 	atmosConfig *schema.AtmosConfiguration,
@@ -597,7 +609,7 @@ func ProcessYAMLConfigFiles(
 	processComponentDeps bool,
 	ignoreMissingFiles bool,
 ) (
-	[]string,
+	[]StackDocument,
 	map[string]any,
 	map[string]map[string]any,
 	AllStacksDeferredContexts,
@@ -619,7 +631,7 @@ func processYAMLConfigFilesWithOptions(
 	filePaths []string,
 	processStackDeps, processComponentDeps, ignoreMissingFiles bool,
 	loadOptions *StackLoadOptions,
-) ([]string, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
+) ([]StackDocument, map[string]any, map[string]map[string]any, AllStacksDeferredContexts, error) {
 	defer perf.Track(atmosConfig, "exec.processYAMLConfigFilesWithOptions")()
 
 	inputs, err := expandManifestInputs(filePaths, atmosConfig != nil && atmosConfig.TrackProvenance, ignoreMissingFiles, loadOptions)
@@ -637,8 +649,12 @@ func processYAMLConfigFilesWithOptions(
 			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
+	keys, err := manifestKeys(inputs, stacksBasePath)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	count := len(inputs)
-	listResult := make([]string, count)
+	listResult := make([]StackDocument, count)
 	mapResult := make(map[string]any, count)
 	rawStackConfigs := make(map[string]map[string]any, count)
 	deferredContextsResult := make(AllStacksDeferredContexts, count)
@@ -662,11 +678,7 @@ func processYAMLConfigFilesWithOptions(
 				stackBasePath = filepath.Dir(p)
 			}
 
-			stackFileName := u.TrimBasePathFromPath(stackBasePath+"/", p)
-			stackFileName = trimStackSuffix(stackFileName, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
-			if input.multiple {
-				stackFileName += "#" + input.document.Name
-			}
+			stackFileName := keys[i]
 
 			// Each goroutine gets its own merge context to avoid data races.
 			// For single-file operations (like describe component), use the
@@ -791,7 +803,7 @@ func processYAMLConfigFilesWithOptions(
 			SetLastMergeContext(result.mergeContext)
 		}
 
-		listResult[result.index] = result.yamlConfig
+		listResult[result.index] = StackDocument{Name: result.stackFileName, YAML: result.yamlConfig}
 		mapResult[result.stackFileName] = result.finalConfig
 		rawStackConfigs[result.stackFileName] = map[string]any{
 			"stack":        result.stackConfig,
@@ -1276,6 +1288,13 @@ func processYAMLConfigFileWithContextInternal(
 
 	// Use uncached file reads when provenance tracking is enabled to ensure YAML position tracking works correctly.
 	stackYamlConfig, hclPositions, err := manifestSource(filePath, atmosConfig.TrackProvenance, loadOptions)
+	// A selected document belongs only to this root load. Imports, including an
+	// indirect import of this same path, must resolve the whole physical file.
+	if loadOptions != nil && loadOptions.input.document != nil {
+		childOptions := *loadOptions
+		childOptions.input = stackManifestInput{}
+		loadOptions = &childOptions
+	}
 	// If the file does not exist (`err != nil`), and `ignoreMissingFiles = true`, don't return the error.
 	//
 	// `ignoreMissingFiles = true` is used when executing `atmos describe affected` command.
@@ -1340,8 +1359,12 @@ func processYAMLConfigFileWithContextInternal(
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
 			// which would prevent the later YAML-function resolver from recognizing it.
+			delims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
+			if err != nil {
+				return nil, nil, err
+			}
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context).(map[string]any); ok {
+				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context, delims).(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
 					}
@@ -1350,8 +1373,11 @@ func processYAMLConfigFileWithContextInternal(
 		}
 
 		var tmplErr error
-		stackManifestTemplatesProcessed, tmplErr = processTmpl(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
+		var parsedTemplate string
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
 		if tmplErr != nil {
+			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
+			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: stackManifestTemplateInput, Parsed: parsedTemplate})
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that

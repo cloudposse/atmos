@@ -9,6 +9,7 @@ import (
 	tb "github.com/cloudposse/atmos/internal/terraform_backend"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
+	"github.com/cloudposse/atmos/pkg/edition"
 	fnparser "github.com/cloudposse/atmos/pkg/function/parser"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -37,11 +38,47 @@ func isRecoverableTerraformError(err error) bool {
 		errors.Is(err, errUtils.ErrTerraformOutputNotFound)
 }
 
+// degradeInaccessibleStateBehavior is the edition behavior key that lets warn/silent error
+// mode degrade a Terraform state backend the current environment cannot read.
+const degradeInaccessibleStateBehavior = "yaml_functions.terraform_state.degrade_inaccessible"
+
 // isRecoverableInWarnMode is the classification processNodesWithContext uses when the
-// caller selected --error-mode=warn/silent. Error mode only degrades a genuinely
-// unprovisioned state/output; it never hides credential or backend failures.
-func isRecoverableInWarnMode(err error) bool {
-	return isRecoverableTerraformError(err)
+// caller selected --error-mode=warn/silent. It degrades a genuinely unprovisioned
+// state/output and, from the edition that introduced degradeInaccessibleStateBehavior,
+// a state backend the current environment is not allowed to read.
+//
+// The second case is an allow-list, not a deny-list: only failures a backend tagged with
+// ErrTerraformStateInaccessible (access denied, or missing/expired/invalid credentials) are
+// degraded. A misspelled bucket, a wrong region, throttling, a network error, a corrupt state
+// file, or a manifest defect never carries that sentinel and stays fatal in every mode. In a
+// multi-account repository each stage keeps its state in its own account, so an unfiltered
+// `atmos describe stacks` always reaches backends the current identity cannot read; one of
+// them must not abort the command. See https://github.com/cloudposse/atmos/issues/2566.
+//
+// isRecoverableTerraformError, which gates the YQ `//` default operator, is unchanged, so
+// `!terraform.state … // "fallback"` still refuses to paper over an access failure with its
+// literal default.
+func isRecoverableInWarnMode(atmosConfig *schema.AtmosConfiguration, err error) bool {
+	if isRecoverableTerraformError(err) {
+		return true
+	}
+	return errors.Is(err, errUtils.ErrTerraformStateInaccessible) && degradesInaccessibleState(atmosConfig)
+}
+
+// degradesInaccessibleState reports whether the active edition degrades inaccessible state.
+// Projects pinned to an earlier edition keep failing on it, as they did before. A malformed
+// pin is rejected while loading configuration, so an error here falls back to the old behavior.
+func degradesInaccessibleState(atmosConfig *schema.AtmosConfiguration) bool {
+	pin := ""
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	changed, err := edition.BehaviorChanged(pin, degradeInaccessibleStateBehavior)
+	if err != nil {
+		log.Debug("Cannot resolve edition behavior; keeping inaccessible Terraform state fatal", "behavior", degradeInaccessibleStateBehavior, "error", err)
+		return false
+	}
+	return changed
 }
 
 // hasYqDefault checks if a YQ expression contains a default (fallback) operator.

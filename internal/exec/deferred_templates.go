@@ -5,7 +5,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/deferred"
 	"github.com/cloudposse/atmos/pkg/degradation"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -20,7 +19,9 @@ type deferredTemplateOptions struct {
 }
 
 func canDegradeValue(ac *schema.AtmosConfiguration, err error) bool {
-	return deferred.CanRecover(err, authdeferred.IsDeferred(ac.AuthManager), isRecoverableInWarnMode)
+	return deferred.CanRecover(err, authdeferred.IsDeferred(ac.AuthManager), func(err error) bool {
+		return isRecoverableInWarnMode(ac, err)
+	})
 }
 
 func renderDeferredTemplateValues(input map[string]any, opts *deferredTemplateOptions) (map[string]any, error) {
@@ -42,7 +43,7 @@ func renderDeferredTemplateValue(value string, opts *deferredTemplateOptions) (a
 		}
 		return nil, err
 	}
-	result, err := u.UnmarshalYAML[map[string]any](rendered)
+	result, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 	if err != nil {
 		return nil, err
 	}

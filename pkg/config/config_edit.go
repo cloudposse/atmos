@@ -96,9 +96,8 @@ var configImportDirCandidates = []string{AtmosDefaultImportsDirName, DotAtmosDef
 // The order mirrors how Atmos loads config:
 //
 //  1. git-repository-root `atmos.d/` and `.atmos.d/` fragments (lowest precedence);
-//  2. the current working directory's `atmos.d/` and `.atmos.d/` fragments, but
-//     only when the CWD has its own root atmos.yaml - otherwise the loader uses
-//     the git root and the CWD fragments are not merged;
+//  2. the current working directory's `atmos.d/` and `.atmos.d/` fragments,
+//     when the CWD has its own root atmos.yaml or the loader used built-in defaults;
 //  3. the root atmos.yaml / .atmos.yaml itself (highest precedence - Atmos
 //     reapplies it after its imports, so an explicit root value overrides a
 //     fragment).
@@ -118,7 +117,7 @@ func EffectiveConfigFilesAscending(atmosConfig *schema.AtmosConfiguration) []str
 	}
 
 	var files []string
-	for _, dir := range fragmentDirsAscending(cwd, cwdHasConfig) {
+	for _, dir := range fragmentDirsAscending(cwd, cwdHasConfig || standaloneCWDFragments(atmosConfig)) {
 		files = append(files, fragmentFiles(dir)...)
 	}
 	if root, err := ResolveEditableConfigFile(atmosConfig, ""); err == nil {
@@ -160,10 +159,21 @@ func activeProfileFiles(atmosConfig *schema.AtmosConfiguration) []string {
 	return files
 }
 
+// standaloneCWDFragments reports whether the loader merged the working directory's fragments
+// because it used built-in defaults (see mergeStandaloneImports). A loaded configuration records
+// that decision; it is not re-derived from the final edition, which a loaded fragment may have set.
+// Without a configuration, the decision is predicted from the --edition flag or ATMOS_EDITION.
+func standaloneCWDFragments(atmosConfig *schema.AtmosConfiguration) bool {
+	if atmosConfig == nil {
+		return standaloneFragmentsReported(preConfigEditionPin())
+	}
+	return atmosConfig.StandaloneFragmentsLoaded
+}
+
 // fragmentDirsAscending returns the directories whose atmos.d/.atmos.d fragments
 // are in effect, in ascending precedence: the git repository root first (lowest),
-// then the current working directory (higher) when it carries its own root config.
-func fragmentDirsAscending(cwd string, cwdHasConfig bool) []string {
+// then the current working directory (higher) when its fragments participate in discovery.
+func fragmentDirsAscending(cwd string, includeCWD bool) []string {
 	seen := make(map[string]struct{})
 	var dirs []string
 	add := func(dir string) {
@@ -182,12 +192,12 @@ func fragmentDirsAscending(cwd string, cwdHasConfig bool) []string {
 	}
 	// ProcessTagGitRoot returns "." (not an error) when there is no real git
 	// repository, which must not be treated as a root -- otherwise the CWD would be
-	// searched here, bypassing the cwdHasConfig gate below. This mirrors the guard
+	// searched here, bypassing the includeCWD gate below. This mirrors the guard
 	// in loadAtmosDFromGitRoot.
 	if gitRoot, err := u.ProcessTagGitRoot("!repo-root ."); err == nil && gitRoot != "" && gitRoot != "." {
 		add(gitRoot)
 	}
-	if cwdHasConfig {
+	if includeCWD {
 		add(cwd)
 	}
 	return dirs

@@ -34,7 +34,13 @@ func validDependencies(dependencies []*pluginv1.ComponentDependency) bool {
 		if dependency == nil || !validAddress(dependency.Target) {
 			return false
 		}
-		if dependency.Kind != pluginv1.ComponentDependency_ORDER && dependency.Kind != pluginv1.ComponentDependency_OUTPUT {
+		switch dependency.Kind {
+		case pluginv1.ComponentDependency_OUTPUT:
+		case pluginv1.ComponentDependency_ORDER:
+			if dependency.HostReadsOutput {
+				return false
+			}
+		default:
 			return false
 		}
 	}
