@@ -217,7 +217,7 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 		inputs.values[key] = value
 		return nil
 	}
-	converted, err := bound.convert(value)
+	converted, err := bound.convert(value, nil)
 	if err != nil {
 		if overridden {
 			return nil
@@ -230,71 +230,59 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 
 // A masked !secret has no underlying value available for type conversion.
 func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimiters) func(any, bool) (any, error) {
+	mayMask := containsInputString(source, isSecretInput)
 	return func(value any, secretsMaskOnly bool) (any, error) {
 		if deferredInput(value, delims) {
 			return value, nil
 		}
-		converted, err := bound.convert(value)
-		if err != nil && secretsMaskOnly {
-			// A null stands in for the unknown secret during validation only.
-			// Preserve the mask if the remaining value satisfies the constraint.
-			probe := bound.nullMaskedSecrets(source, value, iolib.GetContext().Masker().Replacement())
-			if _, probeErr := bound.convert(probe); probeErr == nil {
-				return value, nil
-			}
+		if secretsMaskOnly && mayMask {
+			return bound.convert(value, bound.alignSecretSource(source, value))
 		}
-		return converted, err
+		return bound.convert(value, nil)
 	}
 }
 
-func (bound stackInputType) nullMaskedSecrets(source, value any, mask string) any {
+// Match authored secret paths to evaluated values after edition-aware !unset
+// compaction. A list with an unexplained length change has no reliable paths.
+func (bound stackInputType) alignSecretSource(source, value any) any {
 	switch src := source.(type) {
-	case string:
-		if isMaskedSecretInput(src, value, mask) {
+	case map[string]any:
+		obj, ok := value.(map[string]any)
+		if !ok {
 			return nil
 		}
-	case map[string]any:
-		if obj, ok := value.(map[string]any); ok {
-			probe := make(map[string]any, len(obj))
-			for key, v := range obj {
-				probe[key] = bound.nullMaskedSecrets(src[key], v, mask)
-			}
-			return probe
+		aligned := make(map[string]any, len(obj))
+		for key, item := range obj {
+			aligned[key] = bound.alignSecretSource(src[key], item)
 		}
+		return aligned
 	case []any:
-		if list, ok := value.([]any); ok {
-			return bound.nullMaskedList(src, list, mask)
+		list, ok := value.([]any)
+		if !ok {
+			return nil
 		}
+		if len(src) != len(list) {
+			src = slices.DeleteFunc(slices.Clone(src), func(item any) bool {
+				return configurationListItemUnset(item, nil, bound.explicitTags)
+			})
+		}
+		if len(src) != len(list) {
+			return nil
+		}
+		aligned := make([]any, len(list))
+		for i, item := range list {
+			aligned[i] = bound.alignSecretSource(src[i], item)
+		}
+		return aligned
 	}
-	return value
+	return source
 }
 
-func (bound stackInputType) nullMaskedList(source, list []any, mask string) []any {
-	if len(source) != len(list) {
-		// Skipped tags remain deferred. For an evaluated list, align the original
-		// secret positions using the same edition-aware !unset rule as evaluation.
-		source = slices.DeleteFunc(slices.Clone(source), func(item any) bool {
-			return configurationListItemUnset(item, nil, bound.explicitTags)
-		})
-	}
-	if len(source) != len(list) {
-		return list
-	}
-	probe := make([]any, len(list))
-	for i, v := range list {
-		probe[i] = bound.nullMaskedSecrets(source[i], v, mask)
-	}
-	return probe
-}
-
-func isMaskedSecretInput(source string, value any, mask string) bool {
-	if value != mask {
-		return false
-	}
-	if expr, tagged := yamlsource.Decode(source); tagged {
+func isSecretInput(text string) bool {
+	if expr, tagged := yamlsource.Decode(text); tagged {
 		return expr.Tag == "!secret"
 	}
-	return strings.HasPrefix(source, "!secret ")
+	return strings.HasPrefix(text, "!secret ")
 }
 
 // Deferred expressions remain in the structural map until template and YAML evaluation.
@@ -327,33 +315,47 @@ type stackInputType struct {
 	explicitTags                       bool
 }
 
-func (b stackInputType) convert(input any) (any, error) {
-	bound, err := convertBoundInput(input, b.encodedType, b.constraint)
+func (b stackInputType) convert(input, secretSource any) (any, error) {
+	bound, err := convertBoundInput(input, b.encodedType, b.constraint, secretSource)
 	if err != nil {
 		return nil, fmt.Errorf("%w: stack variable %s has the wrong type for %s: %w", errUtils.ErrPluginInvalidConfig, b.name, b.key, err)
 	}
 	return bound, nil
 }
 
-func convertBoundInput(value any, encodedType, constraint string) (any, error) {
+func inputCTYValue(value any) (cty.Value, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return nil, err
+		return cty.NilVal, err
 	}
+	actual, err := ctyjson.ImpliedType(data)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	return ctyjson.Unmarshal(data, actual)
+}
+
+func convertBoundInput(value any, encodedType, constraint string, secretSource any) (any, error) {
 	wanted, err := ctyjson.UnmarshalType([]byte(encodedType))
 	if err != nil {
 		return nil, err
 	}
-	actual, err := ctyjson.ImpliedType(data)
+	source, err := inputCTYValue(value)
 	if err != nil {
 		return nil, err
 	}
-	if constraint == "" && actual.Equals(wanted) {
+	if constraint == "" && source.Type().Equals(wanted) {
 		return value, nil
 	}
-	source, err := ctyjson.Unmarshal(data, actual)
-	if err != nil {
-		return nil, err
+	if secretSource != nil {
+		authored, err := inputCTYValue(secretSource)
+		if err != nil {
+			return nil, err
+		}
+		source, err = maskSecretLeaves(source, authored)
+		if err != nil {
+			return nil, err
+		}
 	}
 	source, err = applyInputDefaults(source, constraint)
 	if err != nil {
@@ -366,7 +368,28 @@ func convertBoundInput(value any, encodedType, constraint string) (any, error) {
 	return decodeBoundValue(converted)
 }
 
+// Carry masks through HCL defaults and conversion as unknown values. A literal
+// or environment value equal to the mask still follows its declared type.
+func maskSecretLeaves(value, authored cty.Value) (cty.Value, error) {
+	mask := cty.StringVal(iolib.GetContext().Masker().Replacement())
+	return cty.Transform(value, func(path cty.Path, leaf cty.Value) (cty.Value, error) {
+		if leaf.RawEquals(mask) {
+			original, err := path.Apply(authored)
+			if err == nil && original.Type() == cty.String && !original.IsNull() && isSecretInput(original.AsString()) {
+				return cty.DynamicVal, nil
+			}
+		}
+		return leaf, nil
+	})
+}
+
 func decodeBoundValue(converted cty.Value) (any, error) {
+	if !converted.IsKnown() {
+		return iolib.GetContext().Masker().Replacement(), nil
+	}
+	if !converted.IsWhollyKnown() {
+		return decodeMaskedCollection(converted)
+	}
 	result, err := ctyjson.Marshal(converted, converted.Type())
 	if err != nil {
 		return nil, err
@@ -376,6 +399,29 @@ func decodeBoundValue(converted cty.Value) (any, error) {
 	var bound any
 	err = decoder.Decode(&bound)
 	return bound, err
+}
+
+// Decode each converted element, including unknown leaves which JSON cannot represent.
+func decodeMaskedCollection(value cty.Value) (any, error) {
+	object := value.Type().IsObjectType() || value.Type().IsMapType()
+	fields := map[string]any{}
+	var elements []any
+	for iter := value.ElementIterator(); iter.Next(); {
+		key, child := iter.Element()
+		decoded, err := decodeBoundValue(child)
+		if err != nil {
+			return nil, err
+		}
+		if object {
+			fields[key.AsString()] = decoded
+		} else {
+			elements = append(elements, decoded)
+		}
+	}
+	if object {
+		return fields, nil
+	}
+	return elements, nil
 }
 
 // Apply HCL's defaults before conversion, including defaults nested inside collections.

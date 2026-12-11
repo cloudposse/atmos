@@ -114,7 +114,7 @@ func (d *describeStacksExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 	var res any
 
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, finalStacksMap, args.Query)
+		res, err = u.EvaluateYqExpressionWithSources(atmosConfig, finalStacksMap, args.Query)
 		if err != nil {
 			return err
 		}
