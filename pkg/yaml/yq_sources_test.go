@@ -1,4 +1,4 @@
-package utils
+package yaml
 
 import (
 	"testing"
@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Compile-time sentinel: the tests build sources through these fields.
@@ -34,7 +35,7 @@ func TestEvaluateYqExpressionWithSourcesKeepsTagsForYAMLOutput(t *testing.T) {
 	result, err := EvaluateYqExpressionWithSources(atmosConfig, queryTestData(), ".vars")
 	require.NoError(t, err)
 
-	out, err := ConvertToYAML(result)
+	out, err := u.ConvertToYAML(result)
 	require.NoError(t, err)
 	assert.Equal(t, "bare: !repo-root \"\"\n"+
 		"labels: !ci.labels [\"a\", \"b c\"]\n"+
@@ -52,7 +53,7 @@ func TestEvaluateYqExpressionWithSourcesKeepsTagsForYAMLOutput(t *testing.T) {
 	assert.False(t, isSource, "an authored quoted string stays a plain string")
 	assert.Equal(t, "!env TAGCHECK_VAR", vars["quoted"])
 
-	jsonOut, err := ConvertToJSON(result)
+	jsonOut, err := u.ConvertToJSON(result)
 	require.NoError(t, err)
 	assert.Contains(t, jsonOut, `"tagged": "!env TAGCHECK_VAR"`)
 	assert.NotContains(t, jsonOut, "atmos-yaml-source")
@@ -79,7 +80,7 @@ func TestEvaluateYqExpressionWithSourcesScalarAndUnchangedValues(t *testing.T) {
 	// Without sources, the result is the same as EvaluateYqExpression's.
 	plain := map[string]any{"a": map[string]any{"b": []any{1, "x:", "#c"}, "d": ""}}
 	for _, query := range []string{".a", ".a.b", ".a.b[1]", ".a.d", ".a.b | length"} {
-		want, err := EvaluateYqExpression(atmosConfig, plain, query)
+		want, err := u.EvaluateYqExpression(atmosConfig, plain, query)
 		require.NoError(t, err)
 		got, err := EvaluateYqExpressionWithSources(atmosConfig, plain, query)
 		require.NoError(t, err)
@@ -90,7 +91,7 @@ func TestEvaluateYqExpressionWithSourcesScalarAndUnchangedValues(t *testing.T) {
 func TestEvaluateYqExpressionStillShowsExpressions(t *testing.T) {
 	// EvaluateYqExpression serves YAML functions, stores and filters, which expect the readable
 	// expression. Its result must not change.
-	result, err := EvaluateYqExpression(&schema.AtmosConfiguration{}, queryTestData(), ".vars.tagged")
+	result, err := u.EvaluateYqExpression(&schema.AtmosConfiguration{}, queryTestData(), ".vars.tagged")
 	require.NoError(t, err)
 	assert.Equal(t, "!env TAGCHECK_VAR", result)
 }
@@ -115,22 +116,10 @@ func TestEvaluateYqExpressionWithSourcesShowsEmbeddedSources(t *testing.T) {
 	result, err := EvaluateYqExpressionWithSources(&schema.AtmosConfiguration{}, data, ".vars")
 	require.NoError(t, err)
 
-	out, err := ConvertToYAML(result)
+	out, err := u.ConvertToYAML(result)
 	require.NoError(t, err)
 	assert.Equal(t, "embedded: prefix-!env TAGCHECK_VAR\ntagged: !env \"TAGCHECK_VAR\"\n", out)
 	assert.NotContains(t, out, "atmos-yaml-source")
-}
-
-func TestRawScalarOutputShowsSourceExpression(t *testing.T) {
-	source := yamlsource.Source{Tag: "!env", Argument: "TAGCHECK_VAR", File: "/stacks/dev.yaml"}.Encode()
-
-	out, err := convertToYAMLOutput(source, YAMLOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, "!env TAGCHECK_VAR\n", out)
-
-	highlighted, err := GetHighlightedYAML(&schema.AtmosConfiguration{}, source)
-	require.NoError(t, err)
-	assert.Equal(t, "!env TAGCHECK_VAR\n", highlighted)
 }
 
 func TestEvaluateYqExpressionWithSourcesKeepsAnchors(t *testing.T) {
