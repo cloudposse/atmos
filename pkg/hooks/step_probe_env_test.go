@@ -22,7 +22,7 @@ func runProbedStep(t *testing.T, step *schema.WorkflowStep, identityEnv []string
 	step.Artifacts = &schema.Artifacts{Images: []string{probeImage}}
 	if identityEnv != nil {
 		step.Identity = "dev"
-		installFakeAuth(t, &fakeStepAuth{env: identityEnv}, nil)
+		installStepAuthMock(t, &stepAuthScript{env: identityEnv}, nil)
 	}
 	prober := &imageProbe{exists: true}
 	run, _, _ := newHookStepRun(t, prober, step)
@@ -126,8 +126,8 @@ func TestRunHookStepDryRunIdentity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeStepAuth{cachedErr: errFakeCached, env: []string{envDockerConf + "=/identity"}}
-			built := installFakeAuth(t, fake, nil)
+			fake := &stepAuthScript{cachedErr: errFakeCached, env: []string{envDockerConf + "=/identity"}}
+			built := installStepAuthMock(t, fake, nil)
 			step := &schema.WorkflowStep{Name: "build", Type: "container", Identity: "dev"}
 			if tt.images {
 				step.Artifacts = &schema.Artifacts{Images: []string{probeImage}}
@@ -158,8 +158,8 @@ func TestRunHookStepDryRunIdentity(t *testing.T) {
 }
 
 func TestRunHookStepDryRunPreviewIgnoresIdentityFailure(t *testing.T) {
-	fake := &fakeStepAuth{cachedErr: errFakeCached, authErr: errFakeAuth}
-	installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{cachedErr: errFakeCached, authErr: errFakeAuth}
+	installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Name: "build", Type: "container", Identity: "dev"}
 	run, _, _ := newHookStepRun(t, &imageProbe{}, step)
 	run.ctx.DryRun = true

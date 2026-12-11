@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
@@ -32,8 +33,9 @@ var (
 	errFakeBuild   = errors.New("cannot build manager")
 )
 
-// fakeStepAuth is a hand-written stepIdentityAuth. It records the identity of every call.
-type fakeStepAuth struct {
+// stepAuthScript scripts the generated stepIdentityAuth mock: it sets what each call returns and
+// records the identity and context of every call.
+type stepAuthScript struct {
 	cachedErr  error
 	authErr    error
 	prepareErr error
@@ -43,44 +45,64 @@ type fakeStepAuth struct {
 	authCalls    []string
 	prepareCalls []string
 	baseEnv      []string
+	// ctxs holds the context of every call, in call order.
+	ctxs []context.Context
+	// authConfig is the auth configuration the manager was last built from.
+	authConfig *schema.AuthConfig
 }
 
-func (f *fakeStepAuth) GetCachedCredentials(_ context.Context, identity string) (*types.WhoamiInfo, error) {
-	f.cachedCalls = append(f.cachedCalls, identity)
-	if f.cachedErr != nil {
-		return nil, f.cachedErr
-	}
-	return &types.WhoamiInfo{}, nil
+// mock builds the generated mock manager that follows the script.
+func (s *stepAuthScript) mock(t *testing.T) *MockstepIdentityAuth {
+	t.Helper()
+	manager := NewMockstepIdentityAuth(gomock.NewController(t))
+	manager.EXPECT().GetCachedCredentials(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, identity string) (*types.WhoamiInfo, error) {
+			s.cachedCalls = append(s.cachedCalls, identity)
+			s.ctxs = append(s.ctxs, ctx)
+			if s.cachedErr != nil {
+				return nil, s.cachedErr
+			}
+			return &types.WhoamiInfo{}, nil
+		},
+	).AnyTimes()
+	manager.EXPECT().Authenticate(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, identity string) (*types.WhoamiInfo, error) {
+			s.authCalls = append(s.authCalls, identity)
+			s.ctxs = append(s.ctxs, ctx)
+			if s.authErr != nil {
+				return nil, s.authErr
+			}
+			return &types.WhoamiInfo{}, nil
+		},
+	).AnyTimes()
+	manager.EXPECT().PrepareShellEnvironment(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, identity string, currentEnv []string) ([]string, error) {
+			s.prepareCalls = append(s.prepareCalls, identity)
+			s.ctxs = append(s.ctxs, ctx)
+			s.baseEnv = currentEnv
+			if s.prepareErr != nil {
+				return nil, s.prepareErr
+			}
+			return s.env, nil
+		},
+	).AnyTimes()
+	return manager
 }
 
-func (f *fakeStepAuth) Authenticate(_ context.Context, identity string) (*types.WhoamiInfo, error) {
-	f.authCalls = append(f.authCalls, identity)
-	if f.authErr != nil {
-		return nil, f.authErr
-	}
-	return &types.WhoamiInfo{}, nil
-}
-
-func (f *fakeStepAuth) PrepareShellEnvironment(_ context.Context, identity string, currentEnv []string) ([]string, error) {
-	f.prepareCalls = append(f.prepareCalls, identity)
-	f.baseEnv = currentEnv
-	if f.prepareErr != nil {
-		return nil, f.prepareErr
-	}
-	return f.env, nil
-}
-
-// installFakeAuth replaces the auth manager seam and reports how often it was called.
-func installFakeAuth(t *testing.T, fake *fakeStepAuth, buildErr error) *int {
+// installStepAuthMock replaces the auth manager seam with the scripted mock and reports how
+// often the seam was called. The script keeps the auth configuration of the last call.
+func installStepAuthMock(t *testing.T, script *stepAuthScript, buildErr error) *int {
 	t.Helper()
 	original := newStepIdentityAuth
 	built := 0
-	newStepIdentityAuth = func(*ExecContext, *schema.AuthConfig) (stepIdentityAuth, error) {
+	manager := script.mock(t)
+	newStepIdentityAuth = func(_ *ExecContext, authConfig *schema.AuthConfig) (stepIdentityAuth, error) {
 		built++
+		script.authConfig = authConfig
 		if buildErr != nil {
 			return nil, buildErr
 		}
-		return fake, nil
+		return manager, nil
 	}
 	t.Cleanup(func() { newStepIdentityAuth = original })
 	return &built
@@ -112,7 +134,7 @@ func TestApplyStepIdentity(t *testing.T) {
 		section      map[string]any
 		cliIdentity  string
 		stepIdentity string
-		fake         fakeStepAuth
+		fake         stepAuthScript
 		buildErr     error
 
 		wantBuilt        int
@@ -124,33 +146,33 @@ func TestApplyStepIdentity(t *testing.T) {
 		{
 			name:         "explicit identity with cached credentials applies its env",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{env: identityEnv},
+			fake:         stepAuthScript{env: identityEnv},
 			wantBuilt:    1, wantApplied: true, wantIdentity: "dev",
 		},
 		{
 			name:         "explicit identity without cached credentials authenticates then applies env",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{cachedErr: errFakeCached, env: identityEnv},
+			fake:         stepAuthScript{cachedErr: errFakeCached, env: identityEnv},
 			wantBuilt:    1, wantApplied: true, wantIdentity: "dev", wantAuthenticate: true,
 		},
 		{
 			name:         "explicit identity authentication failure fails the step",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{cachedErr: errFakeCached, authErr: errFakeAuth},
+			fake:         stepAuthScript{cachedErr: errFakeCached, authErr: errFakeAuth},
 			wantBuilt:    1, wantIdentity: "dev", wantAuthenticate: true,
 			wantErr: []error{errUtils.ErrAuthenticationFailed, errFakeAuth},
 		},
 		{
 			name:         "explicit identity user abort surfaces",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{cachedErr: errFakeCached, authErr: errUtils.ErrUserAborted},
+			fake:         stepAuthScript{cachedErr: errFakeCached, authErr: errUtils.ErrUserAborted},
 			wantBuilt:    1, wantIdentity: "dev", wantAuthenticate: true,
 			wantErr: []error{errUtils.ErrUserAborted},
 		},
 		{
 			name:         "explicit identity env preparation failure fails the step",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{prepareErr: errFakePrepare},
+			fake:         stepAuthScript{prepareErr: errFakePrepare},
 			wantBuilt:    1, wantIdentity: "dev",
 			wantErr: []error{errUtils.ErrAuthenticationFailed, errFakePrepare},
 		},
@@ -164,19 +186,19 @@ func TestApplyStepIdentity(t *testing.T) {
 		{
 			name:      "inherited default identity with cached credentials applies its env",
 			section:   authSection(map[string]bool{"dev": true, "other": false}),
-			fake:      fakeStepAuth{env: identityEnv},
+			fake:      stepAuthScript{env: identityEnv},
 			wantBuilt: 1, wantApplied: true, wantIdentity: "dev",
 		},
 		{
 			name:      "inherited identity without cached credentials never authenticates",
 			section:   authSection(map[string]bool{"dev": true}),
-			fake:      fakeStepAuth{cachedErr: errFakeCached, env: identityEnv},
+			fake:      stepAuthScript{cachedErr: errFakeCached, env: identityEnv},
 			wantBuilt: 1, wantIdentity: "dev",
 		},
 		{
 			name:      "inherited identity ignores a failure to prepare the environment",
 			section:   authSection(map[string]bool{"dev": true}),
-			fake:      fakeStepAuth{prepareErr: errFakePrepare},
+			fake:      stepAuthScript{prepareErr: errFakePrepare},
 			wantBuilt: 1, wantIdentity: "dev",
 		},
 		{
@@ -188,29 +210,29 @@ func TestApplyStepIdentity(t *testing.T) {
 		{
 			name:    "two default identities inherit none and never build a manager",
 			section: authSection(map[string]bool{"a": true, "b": true}),
-			fake:    fakeStepAuth{env: identityEnv},
+			fake:    stepAuthScript{env: identityEnv},
 		},
 		{
 			name:    "no default identity inherits none",
 			section: authSection(map[string]bool{"a": false}),
-			fake:    fakeStepAuth{env: identityEnv},
+			fake:    stepAuthScript{env: identityEnv},
 		},
 		{
 			name: "no auth section never builds a manager",
-			fake: fakeStepAuth{env: identityEnv},
+			fake: stepAuthScript{env: identityEnv},
 		},
 		{
 			name:        "CLI identity is inherited in preference to the default",
 			section:     authSection(map[string]bool{"dev": true, "prod": false}),
 			cliIdentity: "prod",
-			fake:        fakeStepAuth{env: identityEnv},
+			fake:        stepAuthScript{env: identityEnv},
 			wantBuilt:   1, wantApplied: true, wantIdentity: "prod",
 		},
 		{
 			name:         "step identity wins over the CLI identity",
 			cliIdentity:  "prod",
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{env: identityEnv},
+			fake:         stepAuthScript{env: identityEnv},
 			wantBuilt:    1, wantApplied: true, wantIdentity: "dev",
 		},
 		{
@@ -218,20 +240,20 @@ func TestApplyStepIdentity(t *testing.T) {
 			section:      authSection(map[string]bool{"dev": true}),
 			cliIdentity:  cfg.IdentityFlagDisabledValue,
 			stepIdentity: "dev",
-			fake:         fakeStepAuth{env: identityEnv},
+			fake:         stepAuthScript{env: identityEnv},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := tt.fake
-			built := installFakeAuth(t, &fake, tt.buildErr)
+			built := installStepAuthMock(t, &fake, tt.buildErr)
 			ctx := newIdentityExecContext(tt.section, tt.cliIdentity)
 			vars := runnerstep.NewVariables()
 			vars.Env = map[string]string{"BEFORE": "1", "SHARED": "orig"}
 			step := &schema.WorkflowStep{Name: "build", Identity: tt.stepIdentity}
 
-			restore, err := applyStepIdentity(ctx, vars, step)
+			restore, err := applyStepIdentity(context.Background(), ctx, vars, step)
 
 			assert.Equal(t, tt.wantBuilt, *built, "auth manager construction count")
 			if len(tt.wantErr) > 0 {
@@ -274,14 +296,18 @@ func TestApplyStepIdentity(t *testing.T) {
 }
 
 func TestApplyStepIdentityNilInputs(t *testing.T) {
-	fake := &fakeStepAuth{env: []string{"A=1"}}
-	built := installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{env: []string{"A=1"}}
+	built := installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Identity: "dev"}
 
 	for name, call := range map[string]func() (func(), error){
-		"nil ctx":  func() (func(), error) { return applyStepIdentity(nil, runnerstep.NewVariables(), step) },
-		"nil step": func() (func(), error) { return applyStepIdentity(&ExecContext{}, runnerstep.NewVariables(), nil) },
-		"nil vars": func() (func(), error) { return applyStepIdentity(&ExecContext{}, nil, step) },
+		"nil ctx": func() (func(), error) {
+			return applyStepIdentity(context.Background(), nil, runnerstep.NewVariables(), step)
+		},
+		"nil step": func() (func(), error) {
+			return applyStepIdentity(context.Background(), &ExecContext{}, runnerstep.NewVariables(), nil)
+		},
+		"nil vars": func() (func(), error) { return applyStepIdentity(context.Background(), &ExecContext{}, nil, step) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			restore, err := call()
@@ -294,12 +320,12 @@ func TestApplyStepIdentityNilInputs(t *testing.T) {
 }
 
 func TestApplyStepIdentityInvalidAuthSection(t *testing.T) {
-	fake := &fakeStepAuth{}
-	built := installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{}
+	built := installStepAuthMock(t, fake, nil)
 	ctx := newIdentityExecContext(map[string]any{"identities": "not-a-map"}, "")
 	vars := runnerstep.NewVariables()
 
-	_, err := applyStepIdentity(ctx, vars, &schema.WorkflowStep{Name: "build"})
+	_, err := applyStepIdentity(context.Background(), ctx, vars, &schema.WorkflowStep{Name: "build"})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrInvalidAuthConfig)
 	assert.Zero(t, *built)
@@ -417,8 +443,8 @@ func newHookStepRun(t *testing.T, prober *imageProbe, step *schema.WorkflowStep)
 }
 
 func TestRunHookStepSkippedWithoutImagesNeverAuthenticates(t *testing.T) {
-	fake := &fakeStepAuth{env: []string{"DOCKER_CONFIG=/identity"}}
-	built := installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{env: []string{"DOCKER_CONFIG=/identity"}}
+	built := installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Name: "build", Identity: "dev", When: schema.MustCondition("never")}
 	run, _, _ := newHookStepRun(t, &imageProbe{}, step)
 
@@ -436,8 +462,8 @@ func TestRunHookStepSkippedWithoutImagesNeverAuthenticates(t *testing.T) {
 }
 
 func TestRunHookStepWithoutImagesAppliesIdentityAfterWhen(t *testing.T) {
-	fake := &fakeStepAuth{env: []string{"DOCKER_CONFIG=/identity"}}
-	installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{env: []string{"DOCKER_CONFIG=/identity"}}
+	installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Name: "build", Identity: "dev"}
 	run, vars, _ := newHookStepRun(t, &imageProbe{}, step)
 
@@ -466,8 +492,8 @@ func TestRunHookStepWithImages(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeStepAuth{env: []string{"DOCKER_CONFIG=/identity"}}
-			built := installFakeAuth(t, fake, nil)
+			fake := &stepAuthScript{env: []string{"DOCKER_CONFIG=/identity"}}
+			built := installStepAuthMock(t, fake, nil)
 			prober := &imageProbe{exists: tt.imageExists}
 			step := &schema.WorkflowStep{
 				Name: "build", Identity: "dev",
@@ -515,8 +541,8 @@ func TestRunHookStepWithImages(t *testing.T) {
 }
 
 func TestRunHookStepImagesIdentityFailureFailsStep(t *testing.T) {
-	fake := &fakeStepAuth{cachedErr: errFakeCached, authErr: errFakeAuth}
-	installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{cachedErr: errFakeCached, authErr: errFakeAuth}
+	installStepAuthMock(t, fake, nil)
 	prober := &imageProbe{}
 	step := &schema.WorkflowStep{Name: "build", Identity: "dev", Artifacts: &schema.Artifacts{Images: []string{"r/app:1"}}}
 	run, vars, _ := newHookStepRun(t, prober, step)

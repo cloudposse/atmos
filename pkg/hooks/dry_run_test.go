@@ -243,8 +243,8 @@ func TestRunHookStepDryRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeStepAuth{env: []string{"DOCKER_CONFIG=/identity"}}
-			installFakeAuth(t, fake, nil)
+			fake := &stepAuthScript{env: []string{"DOCKER_CONFIG=/identity"}}
+			installStepAuthMock(t, fake, nil)
 			prober := &imageProbe{exists: tt.imageExists}
 			step := &schema.WorkflowStep{Name: "build", Type: tt.stepType, Artifacts: &schema.Artifacts{Images: images}}
 			run, _, stateDir := newHookStepRun(t, prober, step)
@@ -268,8 +268,8 @@ func TestRunHookStepDryRun(t *testing.T) {
 }
 
 func TestRunHookStepDryRunSkipsWithoutAuthenticating(t *testing.T) {
-	fake := &fakeStepAuth{env: []string{"DOCKER_CONFIG=/identity"}}
-	built := installFakeAuth(t, fake, nil)
+	fake := &stepAuthScript{env: []string{"DOCKER_CONFIG=/identity"}}
+	built := installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Name: "sync", Type: "shell", Identity: "dev"}
 	run, _, _ := newHookStepRun(t, &imageProbe{}, step)
 	run.ctx.DryRun = true

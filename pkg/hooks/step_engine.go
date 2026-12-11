@@ -100,7 +100,7 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var result *runnerstep.StepResult
 	run := func(attemptCtx context.Context) error {
-		r, runErr := runHookStep(&hookStepRun{ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func() (*runnerstep.StepResult, error) {
+		r, runErr := runHookStep(&hookStepRun{runCtx: attemptCtx, ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func() (*runnerstep.StepResult, error) {
 			return executor.Execute(attemptCtx, ws)
 		})
 		result = r
@@ -109,11 +109,12 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var runErr error
 	switch {
+	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
+		// One `timeout:` deadline bounds the whole step: applying its identity, and every retry
+		// and backoff wait. Without a `retry:` the step runs once under that deadline.
+		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	case ws.Retry == nil:
 		runErr = run(runCtx)
-	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
-		// One `timeout:` deadline bounds the whole step, retries and backoff included.
-		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	default:
 		runErr = retry.Do(runCtx, ws.Retry, func() error { return run(runCtx) })
 	}
@@ -123,6 +124,16 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		return out, ApplyOnFailure(ctx, runErr)
 	}
 	return out, nil
+}
+
+// runUnderStepDeadline runs fn under the step's `timeout:` deadline when the step type enforces
+// it over its whole execution, so the deadline also bounds applying the step's identity. Other
+// step types give `timeout:` their own meaning and run fn with ctx unchanged.
+func runUnderStepDeadline(ctx context.Context, step *schema.WorkflowStep, vars *runnerstep.Variables, fn func(ctx context.Context) error) error {
+	if !runnerstep.StepTimeoutBoundsRetries(step.Type) {
+		return fn(ctx)
+	}
+	return runnerstep.RunWithStepDeadline(ctx, step, vars, fn)
 }
 
 // verifyStepHookType checks, at preflight, that a step-kind hook names a
@@ -270,8 +281,13 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 			if step.Name == "" {
 				step.Name = fmt.Sprintf("%s:%d", hookStepLabel(ctx.HookName, "steps"), i+1)
 			}
-			result, runErr := runHookStep(&hookStepRun{ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func() (*runnerstep.StepResult, error) {
-				return executor.Execute(runCtx, step)
+			var result *runnerstep.StepResult
+			runErr := runUnderStepDeadline(runCtx, step, vars, func(stepCtx context.Context) error {
+				r, stepErr := runHookStep(&hookStepRun{runCtx: stepCtx, ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func() (*runnerstep.StepResult, error) {
+					return executor.Execute(stepCtx, step)
+				})
+				result = r
+				return stepErr
 			})
 			if result != nil {
 				lastResult = result
