@@ -117,7 +117,9 @@ func TestParseISO8601CommaDecimalSign(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ParseISO8601("PT1,2,3S"); err == nil {
-		t.Fatal(`ParseISO8601("PT1,2,3S") should fail`)
+	for _, bad := range []string{"PT1,2,3S", "PT1,S", "PT,5S", "PT1.2,3S", "PT1,2.3S"} {
+		if _, err := ParseISO8601(bad); err == nil {
+			t.Errorf("ParseISO8601(%q) should fail", bad)
+		}
 	}
 }
