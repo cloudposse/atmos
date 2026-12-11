@@ -91,27 +91,29 @@ always resolves to the correct version in any shell. This setup needs no per-pro
 `.tool-versions` (the project-wide default) or `dependencies.tools` (a scoped override) and injects
 them into `PATH`. It does this only for the duration of one `atmos <subcommand>` command. If you
 run plain `terraform` in your shell, it will not use the Atmos-managed version. To use it, you must
-opt in to shell integration. This is a **supported mode**, not a limitation. Use
-`atmos toolchain env` to export the resolved `PATH` into your interactive shell:
+opt in to shell integration. This is a **supported mode**, not a limitation.
 
-**Bash** (add to `~/.bashrc`):
+Enter the directory containing the project’s `atmos.yaml`, then run the command for your
+shell. It sets `PATH` for the current session. Changing directories does not run it again.
+
+**Bash**
 ```bash
 eval "$(atmos toolchain env --format=bash)"
 ```
 
-**Zsh** (add to `~/.zshrc`):
+**Zsh**
 ```zsh
 eval "$(atmos toolchain env --format=bash)"
 ```
 Atmos has no separate `--format=zsh` option. The `bash` format emits plain POSIX
 `export PATH=...` syntax. Zsh evaluates this syntax the same way.
 
-**Fish** (add to `~/.config/fish/config.fish`):
+**Fish**
 ```fish
 atmos toolchain env --format=fish | source
 ```
 
-**PowerShell** (add to `$PROFILE`):
+**PowerShell**
 ```powershell
 Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 ```
@@ -119,9 +121,8 @@ Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 Verify the result with `which terraform`. On PowerShell, use `Get-Command terraform`. The command
 must resolve to the Atmos toolchain install directory, not the tfenv shim.
 
-Run `atmos` commands, including the shell integration commands above, from the directory that
-contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
-(short form `-C /path/to/project`) to the command.
+To select a project from another directory, pass `--chdir /path/to/project`
+(short form `-C /path/to/project`) to `atmos toolchain env`.
 
 **Switching projects.** Shell activation prepends installed tools to the current `PATH`.
 If the new project has a missing or undeclared tool, the old executable can still be found.

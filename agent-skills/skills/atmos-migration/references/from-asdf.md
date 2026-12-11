@@ -104,27 +104,29 @@ script. This works with no per-project setup.
 `.tool-versions` (the project-wide default) or `dependencies.tools` (a scoped override) into `PATH`
 only for the duration of an `atmos <subcommand>` invocation. If you run plain `terraform` in your
 shell, it will not use the Atmos-managed version. To use the Atmos-managed version in your shell,
-you must opt in to shell integration. This is a supported mode, not a limitation. Use
-`atmos toolchain env` to export the resolved `PATH` into your interactive shell:
+you must opt in to shell integration. This is a supported mode, not a limitation.
 
-**Bash** (add to `~/.bashrc`):
+Enter the directory containing the project’s `atmos.yaml`, then run the command for your
+shell. It sets `PATH` for the current session. Changing directories does not run it again.
+
+**Bash**
 ```bash
 eval "$(atmos toolchain env --format=bash)"
 ```
 
-**Zsh** (add to `~/.zshrc`):
+**Zsh**
 ```zsh
 eval "$(atmos toolchain env --format=bash)"
 ```
 Atmos has no separate `--format=zsh` option. The `bash` format emits plain POSIX
 `export PATH=...` syntax. Zsh evaluates this syntax identically to bash.
 
-**Fish** (add to `~/.config/fish/config.fish`):
+**Fish**
 ```fish
 atmos toolchain env --format=fish | source
 ```
 
-**PowerShell** (add to `$PROFILE`):
+**PowerShell**
 ```powershell
 Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 ```
@@ -132,9 +134,8 @@ Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 Verify the result with `which terraform` (`Get-Command terraform` on PowerShell). The command must
 resolve to the Atmos toolchain install directory, not the system `terraform` or an asdf shim.
 
-Run `atmos` commands, including the shell integration commands above, from the directory that
-contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
-(short form `-C /path/to/project`) to the command.
+To select a project from another directory, pass `--chdir /path/to/project`
+(short form `-C /path/to/project`) to `atmos toolchain env`.
 
 **Important: `atmos toolchain env` creates a static snapshot. It does not match asdf's dynamic
 per-directory resolution.** asdf shims read `.tool-versions` again on every command. So when you

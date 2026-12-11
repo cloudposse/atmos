@@ -97,34 +97,33 @@ mas "Xcode", id: 497799835
 
 ## Shell Integration
 
-Homebrew already uses this same pattern. Add `eval "$(/opt/homebrew/bin/brew shellenv)"` to
+Add `eval "$(/opt/homebrew/bin/brew shellenv)"` to
 `~/.bashrc` or `~/.zshrc` (use `/usr/local/bin/brew shellenv` on Intel Macs). This command puts
 Homebrew's `bin` directory on `PATH` once, permanently. Every formula's binary lives in that
 directory. Homebrew installs are global, not per-project, so each binary is the same version in
 every shell and every directory.
 
-The Atmos toolchain uses the same eval-into-rc-file pattern. But the tools it resolves are
-**project-scoped**, not global. The nearest `.tool-versions` file or `dependencies.tools` section
-drives the resolution:
+Enter the directory containing the project’s `atmos.yaml`, then run the command for your
+shell. It sets `PATH` for the current session. Changing directories does not run it again.
 
-**Bash** (add to `~/.bashrc`):
+**Bash**
 ```bash
 eval "$(atmos toolchain env --format=bash)"
 ```
 
-**Zsh** (add to `~/.zshrc`):
+**Zsh**
 ```zsh
 eval "$(atmos toolchain env --format=bash)"
 ```
 Atmos has no separate `--format=zsh` option. The `bash` format emits plain POSIX
 `export PATH=...` syntax. Zsh evaluates this syntax the same way.
 
-**Fish** (add to `~/.config/fish/config.fish`):
+**Fish**
 ```fish
 atmos toolchain env --format=fish | source
 ```
 
-**PowerShell** (add to `$PROFILE`):
+**PowerShell**
 ```powershell
 Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 ```
@@ -132,9 +131,8 @@ Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 Verify the result with `which terraform` (use `Get-Command terraform` on PowerShell). The command
 must resolve to the Atmos toolchain install directory, not Homebrew's `bin` directory.
 
-Run `atmos` commands, including the shell integration commands above, from the directory that
-contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
-(short form `-C /path/to/project`) to the command.
+To select a project from another directory, pass `--chdir /path/to/project`
+(short form `-C /path/to/project`) to `atmos toolchain env`.
 
 **Important: this is a real behavior change from Homebrew's global installs, not only a syntax
 change.** With Homebrew, `terraform` was the same version in every shell and every directory.

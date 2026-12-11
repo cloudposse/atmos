@@ -28,8 +28,7 @@ so the project pin can take effect when you invoke `atmos` without tenv.
 | `.terramate-version`    | Terramate    | `terramate <version>`      |
 | `.atmos-version`        | Atmos        | `version.use` in `atmos.yaml`          |
 
-Convert only the files that exist in the repo. Most projects use 1 or 2 of these files. Few
-projects use all 5.
+Migrate the tools the project uses, including any that rely on a tenv fallback.
 
 ## Before / After
 
@@ -42,7 +41,8 @@ projects use all 5.
 # .atmos-version
 1.234.0
 ```
-You can also set versions with commands: `tenv terraform use 1.9.8` or `tenv terragrunt use 0.67.0`.
+By default, `tenv terraform use 1.9.8` selects a fallback for projects without a pin.
+To write `.terraform-version` in this project, use `tenv terraform use --working-dir 1.9.8`.
 
 **After:**
 ```text
@@ -71,11 +71,14 @@ atmos toolchain install
 
 ## Steps
 
-1. **Identify which version files exist** in the repo. See the mapping table above. If a file is
-  missing but a version is pinned another way, run `tenv <tool> detect` to find the current
-  resolved version.
-2. **Copy each infra tool pin into `.tool-versions`.** If tenv also pins Atmos, copy its resolved
-  release into `version.use` in `atmos.yaml`. If that release lacks the toolchain commands,
+1. **Resolve each tool in the project directory while tenv is still installed.** Run
+  `tenv <tool> detect` for every tool you plan to migrate, even if its version file exists.
+  For example, if `.terraform-version` contains `latest:^1.9`, run `tenv terraform detect`.
+  If it reports Terraform 1.9.8, use `terraform 1.9.8` in `.tool-versions`. Resolve tools
+  that rely on a fallback from the same directory.
+2. **Record the exact releases.** For each infrastructure tool, put its resolved release in
+  the project's `.tool-versions`. If tenv manages Atmos, put the release reported by
+  `tenv atmos detect` in `version.use` in `atmos.yaml`. If that release lacks the toolchain commands,
   agree on and test a compatible Atmos upgrade before removing tenv.
 3. **Add the `toolchain:` block** to `atmos.yaml` if the repo does not already have one. See
   Before/After above. If OpenTofu is the primary binary for `atmos terraform` commands, add
@@ -93,17 +96,20 @@ atmos toolchain install
 
 ## Command Mapping
 
-| tenv command | Atmos toolchain equivalent |
+`atmos toolchain set` writes to the configured versions file (by default, the project’s
+`.tool-versions`). Other projects do not inherit this selection.
+
+| tenv command | Atmos project command |
 |---|---|
 | `tenv terraform install 1.9.8` | `atmos toolchain install terraform@1.9.8` |
-| `tenv terraform use 1.9.8` | `atmos toolchain set terraform 1.9.8` |
+| `tenv terraform use --working-dir 1.9.8` | `atmos toolchain set terraform 1.9.8` |
 | `tenv tofu install 1.10.3` | `atmos toolchain install opentofu@1.10.3` |
-| `tenv tofu use 1.10.3` | `atmos toolchain set opentofu 1.10.3` |
+| `tenv tofu use --working-dir 1.10.3` | `atmos toolchain set opentofu 1.10.3` |
 | `tenv terragrunt install 0.67.0` | `atmos toolchain install terragrunt@0.67.0` |
 | `tenv terramate install 1.9.0` | `atmos toolchain install terramate@1.9.0` |
 | `tenv atmos install 1.234.0` | `atmos version install 1.234.0` (preinstall the CLI release selected by `version.use`) |
 | `tenv terraform list` (installed) | `atmos toolchain list` |
-| `tenv terraform list --remote` (available) | `atmos toolchain get terraform --all --limit 0` |
+| `tenv terraform list-remote` (available) | `atmos toolchain get terraform --all --limit 0` |
 | `tenv terraform detect` | `atmos toolchain get terraform` |
 | `tenv terraform uninstall 1.9.8` | `atmos toolchain uninstall terraform@1.9.8` |
 
@@ -131,27 +137,27 @@ them into `PATH` only for the duration of an `atmos <subcommand>` invocation. If
 these tools plain in your shell, it will not use the Atmos-managed version. To use the
 Atmos-managed version in your shell, opt in to shell integration.
 
-Shell integration is a **supported mode**. It is not a limitation. Use `atmos toolchain env` to
-export the resolved `PATH` into your interactive shell:
+Enter the directory containing the project’s `atmos.yaml`, then run the command for your
+shell. It sets `PATH` for the current session. Changing directories does not run it again.
 
-**Bash** (add to `~/.bashrc`):
+**Bash**
 ```bash
 eval "$(atmos toolchain env --format=bash)"
 ```
 
-**Zsh** (add to `~/.zshrc`):
+**Zsh**
 ```zsh
 eval "$(atmos toolchain env --format=bash)"
 ```
 Atmos has no separate `--format=zsh` option. The `bash` format emits plain POSIX
 `export PATH=...` output. Zsh evaluates this output the same way.
 
-**Fish** (add to `~/.config/fish/config.fish`):
+**Fish**
 ```fish
 atmos toolchain env --format=fish | source
 ```
 
-**PowerShell** (add to `$PROFILE`):
+**PowerShell**
 ```powershell
 Invoke-Expression (atmos toolchain env --format powershell | Out-String)
 ```
@@ -160,9 +166,8 @@ Verify the setup with `which terraform` (use `Get-Command terraform` on PowerShe
 must resolve under the Atmos toolchain install directory, not a tenv shim. Repeat this check for
 `tofu`, `terragrunt`, and `terramate` as needed.
 
-Run `atmos` commands, including the shell integration commands above, from the directory that
-contains `atmos.yaml`. If your shell is in a different directory, add `--chdir /path/to/project`
-(short form `-C /path/to/project`) to the command.
+To select a project from another directory, pass `--chdir /path/to/project`
+(short form `-C /path/to/project`) to `atmos toolchain env`.
 
 **Switching projects.** Shell activation prepends installed tools to the current `PATH`.
 If the new project has a missing or undeclared tool, the old executable can still be found.
