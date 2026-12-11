@@ -527,6 +527,15 @@ func (layers inputLayers) project(object map[string]any) (map[string]any, bool) 
 }
 
 func (layers inputLayers) restore(target, original map[string]any) {
+	// A component key removed by !unset may have needed a placeholder for
+	// object conversion. Preserve its absence from the evaluated value.
+	for _, layer := range layers {
+		for key := range layer {
+			if _, present := original[key]; !present {
+				delete(target, key)
+			}
+		}
+	}
 	for key, value := range original {
 		children, overridden := layers.children(key)
 		if !overridden {
