@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	starjson "go.starlark.net/lib/json"
 	"go.starlark.net/starlark"
@@ -17,6 +18,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/api"
+	"github.com/cloudposse/atmos/pkg/browser"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/flags"
 	atmosgit "github.com/cloudposse/atmos/pkg/git"
@@ -35,6 +37,7 @@ import (
 
 // Engine contains immutable host services shared by independent invocations.
 type Engine struct {
+	browser    browser.Opener
 	gitRunner  atmosgit.Runner
 	schemaHTTP *http.Client
 	filesystem api.FileSystem
@@ -46,6 +49,9 @@ type Engine struct {
 	executable func() (string, error)
 	logger     Logger
 	commands   *flags.CommandCatalog
+	// taskDeadline arms a task's timeout; nil means context.WithTimeout. Tests replace it so a
+	// deadline can start counting at a deterministic point rather than at task creation.
+	taskDeadline func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 
 // Option configures the host services. Injected services must be concurrency safe.
@@ -83,7 +89,7 @@ func WithTaskObserver(observe func(TaskEvent)) Option {
 func New(opts ...Option) *Engine {
 	defer perf.Track(nil, "starlark.New")()
 
-	e := &Engine{schemaHTTP: &http.Client{}, filesystem: api.LocalFileSystem{}, runner: process.NewDefaultRunner(), readFile: os.ReadFile, writeFile: atomicWriteFile, executable: os.Executable}
+	e := &Engine{browser: browser.New(), schemaHTTP: &http.Client{}, filesystem: api.LocalFileSystem{}, runner: process.NewDefaultRunner(), readFile: os.ReadFile, writeFile: atomicWriteFile, executable: os.Executable}
 	for _, opt := range opts {
 		opt(e)
 	}
@@ -310,6 +316,7 @@ func (s *session) predeclared() starlark.StringDict {
 		"regex":        regexmodule.New(),
 		"steps":        s.stepsModule(),
 		"cast":         s.castModule(),
+		"browser":      s.browserModule(),
 		"digest":       digestmodule.New(),
 		"os": module("os", starlark.StringDict{
 			"arch":     starlark.String(runtime.GOARCH),

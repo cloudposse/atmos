@@ -8,14 +8,20 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
-	s "github.com/cloudposse/atmos/pkg/stack"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // CreateSpaceliftStacks takes a list of paths to YAML config files, processes and deep-merges all imports, and returns a map of Spacelift stack configs.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos call it (for example terraform-provider-utils,
+// data "utils_spacelift_stack_config"). Unevaluated YAML functions are returned as yamlsource.Unevaluated
+// values, never as Atmos's internal source transport: see yamlsource.Public. On an edition before
+// explicit YAML tags they stay "!tag argument" strings (see yamlsource.Unevaluated).
 func CreateSpaceliftStacks(
 	stacksBasePath string,
 	terraformComponentsBasePath string,
@@ -34,7 +40,7 @@ func CreateSpaceliftStacks(
 	}
 
 	if len(filePaths) > 0 {
-		_, stacks, rawStackConfigs, err := s.ProcessYAMLConfigFiles(
+		_, stacks, rawStackConfigs, _, err := e.ProcessYAMLConfigFiles(
 			&atmosConfig,
 			stacksBasePath,
 			terraformComponentsBasePath,
@@ -63,7 +69,7 @@ func CreateSpaceliftStacks(
 			rawStackConfigs,
 		)
 	} else {
-		_, stacks, rawStackConfigs, err := s.ProcessYAMLConfigFiles(
+		_, stacks, rawStackConfigs, _, err := e.ProcessYAMLConfigFiles(
 			&atmosConfig,
 			atmosConfig.StacksBaseAbsolutePath,
 			atmosConfig.TerraformDirAbsolutePath,
@@ -91,7 +97,22 @@ func CreateSpaceliftStacks(
 	}
 }
 
-// TransformStackConfigToSpaceliftStacks takes a map of stack manifests and transforms it to a map of Spacelift stacks
+// componentDeclaresDependenciesComponents reports whether a component has a `dependencies.components` section, so the
+// index of generated Spacelift stacks is only built when something needs it.
+func componentDeclaresDependenciesComponents(componentMap map[string]any) bool {
+	dependencies, ok := componentMap[cfg.DependenciesSectionName].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, ok = dependencies["components"]
+	return ok
+}
+
+// TransformStackConfigToSpaceliftStacks takes a map of stack manifests and transforms it to a map of Spacelift stacks.
+//
+// PUBLIC API - DO NOT REMOVE. Each unevaluated YAML function, carried through the pipeline as an internal
+// source transport that holds a per-process id and the manifest path, is returned as a
+// yamlsource.Unevaluated value: see yamlsource.Public.
 func TransformStackConfigToSpaceliftStacks(
 	atmosConfig *schema.AtmosConfiguration,
 	stacks map[string]any,
@@ -110,6 +131,9 @@ func TransformStackConfigToSpaceliftStacks(
 	if err != nil {
 		return nil, err
 	}
+
+	// Index of the Spacelift stacks that are actually generated, built on first use by `dependencies.components`.
+	var generatedStacks map[e.SpaceliftStackKey]string
 
 	for stackName, stackConfig := range stacks {
 		config := stackConfig.(map[string]any)
@@ -151,9 +175,9 @@ func TransformStackConfigToSpaceliftStacks(
 						continue
 					}
 
-					spaceliftExplicitLabels := []any{}
-					if i, ok2 := spaceliftSettings["labels"]; ok2 {
-						spaceliftExplicitLabels = i.([]any)
+					spaceliftExplicitLabels, labelsErr := explicitSpaceliftLabels(spaceliftSettings)
+					if labelsErr != nil {
+						return nil, fmt.Errorf("%w: component '%s' in stack '%s'", labelsErr, component, stackName)
 					}
 
 					spaceliftConfig := map[string]any{}
@@ -273,9 +297,7 @@ func TransformStackConfigToSpaceliftStacks(
 					for _, v := range componentDeps {
 						labels = append(labels, fmt.Sprintf("deps:"+stackConfigPathTemplate, v))
 					}
-					for _, v := range spaceliftExplicitLabels {
-						labels = append(labels, v.(string))
-					}
+					labels = append(labels, spaceliftExplicitLabels...)
 
 					var terraformComponentNamesInCurrentStack []string
 
@@ -308,11 +330,43 @@ func TransformStackConfigToSpaceliftStacks(
 					sort.Strings(spaceliftStackNameDependsOnLabels1)
 					labels = append(labels, spaceliftStackNameDependsOnLabels1...)
 
-					// Recommended `settings.depends_on`
+					// `dependencies.components` supersedes `settings.depends_on`. When it declares Terraform
+					// dependencies, `settings.depends_on` is ignored, matching `atmos describe dependents`.
+					if generatedStacks == nil && componentDeclaresDependenciesComponents(componentMap) {
+						generatedStacks, err = e.BuildSpaceliftGeneratedStackIndex(atmosConfig, stacks, stackNaming)
+						if err != nil {
+							return nil, err
+						}
+					}
+
+					dependenciesComponentsStackNames, dependenciesComponentsDeclared, err := e.BuildDependentStackNamesFromDependenciesComponents(
+						atmosConfig,
+						componentMap,
+						component,
+						contextPrefix,
+						generatedStacks,
+					)
+					if err != nil {
+						return nil, err
+					}
+
+					var spaceliftStackNameDependsOnLabels3 []string
+					for _, spaceliftStackNameDependsOn := range dependenciesComponentsStackNames {
+						spaceliftStackNameDependsOnLabels3 = append(spaceliftStackNameDependsOnLabels3, fmt.Sprintf("depends-on:%s", spaceliftStackNameDependsOn))
+					}
+
+					sort.Strings(spaceliftStackNameDependsOnLabels3)
+					labels = append(labels, spaceliftStackNameDependsOnLabels3...)
+
+					// Deprecated `settings.depends_on`
 					var stackComponentSettingsDependsOn schema.Settings
 					err = mapstructure.Decode(componentSettings, &stackComponentSettingsDependsOn)
 					if err != nil {
 						return nil, err
+					}
+
+					if dependenciesComponentsDeclared {
+						stackComponentSettingsDependsOn.DependsOn = nil
 					}
 
 					var spaceliftStackNameDependsOnLabels2 []string
@@ -407,5 +461,47 @@ func TransformStackConfigToSpaceliftStacks(
 		}
 	}
 
-	return res, nil
+	return yamlsource.PublicMap(res), nil
+}
+
+// explicitSpaceliftLabels returns settings.spacelift.labels as readable text, before the labels are
+// deduplicated. A label that holds a YAML function, either as the pipeline's source transport or
+// as an unevaluated function from a public result (for example from stack.ProcessYAMLConfigFiles),
+// becomes its readable text "!tag argument", so it deduplicates with an authored '!tag argument'
+// label exactly as the public result would show them. Absent or null labels are no labels; any
+// other value that is not a list of strings is an error rather than a panic.
+func explicitSpaceliftLabels(spaceliftSettings map[string]any) ([]string, error) {
+	raw, ok := spaceliftSettings["labels"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	switch items := raw.(type) {
+	case []string:
+		labels := make([]string, 0, len(items))
+		for _, label := range items {
+			labels = append(labels, yamlsource.Readable(label))
+		}
+		return labels, nil
+	case []any:
+		return readableSpaceliftLabelItems(items)
+	default:
+		return nil, fmt.Errorf("%w: got %T", errUtils.ErrSpaceliftInvalidLabels, raw)
+	}
+}
+
+// readableSpaceliftLabelItems returns the readable text of each label in a decoded YAML list, and
+// an error for an item that is neither a string nor an unevaluated YAML function.
+func readableSpaceliftLabelItems(items []any) ([]string, error) {
+	labels := make([]string, 0, len(items))
+	for i, item := range items {
+		switch label := item.(type) {
+		case string:
+			labels = append(labels, yamlsource.Readable(label))
+		case yamlsource.Unevaluated:
+			labels = append(labels, label.String())
+		default:
+			return nil, fmt.Errorf("%w: item %d is %T", errUtils.ErrSpaceliftInvalidLabels, i, item)
+		}
+	}
+	return labels, nil
 }

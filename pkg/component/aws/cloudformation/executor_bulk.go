@@ -340,12 +340,19 @@ func (c *bulkOutputCollector) record(octx *opContext, client CloudFormationClien
 		return summary, err
 	}
 	summary["outputs"] = outputs
+	// Apply --flatten and --uppercase to this component's outputs, as the single-component path does. The aggregated
+	// document keeps its stack and component nesting, so the keys are transformed here rather than in flush. A name
+	// collision fails the run before flush, so nothing is printed.
+	transformed, err := sharedoutput.TransformOutputKeys(outputs, outputFormatOptions(octx.Flags))
+	if err != nil {
+		return summary, err
+	}
 	byComponent, _ := c.docs[stack].(map[string]any)
 	if byComponent == nil {
 		byComponent = make(map[string]any)
 		c.docs[stack] = byComponent
 	}
-	byComponent[component] = outputs
+	byComponent[component] = transformed
 	return summary, nil
 }
 

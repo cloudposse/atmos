@@ -151,7 +151,8 @@ func TestSendMessageWithToolsAndHistory_NoSystemField(t *testing.T) {
 	assert.NotContains(t, *requestBody, "system")
 }
 
-// TestParseBedrockResponse_CacheUsage checks cache read and creation token counts are read from the response.
+// TestParseBedrockResponse_CacheUsage checks cache read and creation token counts are read from the response
+// and counted in InputTokens, because Claude on Bedrock reports them outside input_tokens.
 func TestParseBedrockResponse_CacheUsage(t *testing.T) {
 	responseBody := `{
 		"content": [{"type": "text", "text": "ok"}],
@@ -163,11 +164,29 @@ func TestParseBedrockResponse_CacheUsage(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, result.Usage)
-	assert.Equal(t, int64(90), result.Usage.InputTokens)
+	assert.Equal(t, int64(5916), result.Usage.InputTokens)
 	assert.Equal(t, int64(12), result.Usage.OutputTokens)
-	assert.Equal(t, int64(102), result.Usage.TotalTokens)
+	assert.Equal(t, int64(5928), result.Usage.TotalTokens)
 	assert.Equal(t, int64(5526), result.Usage.CacheReadTokens)
 	assert.Equal(t, int64(300), result.Usage.CacheCreationTokens)
+}
+
+// TestParseBedrockResponse_OnlyCacheReadUsage checks that usage is kept when the whole prompt was read
+// from the cache and input_tokens is 0.
+func TestParseBedrockResponse_OnlyCacheReadUsage(t *testing.T) {
+	responseBody := `{
+		"content": [{"type": "text", "text": "ok"}],
+		"stop_reason": "end_turn",
+		"usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 2048}
+	}`
+
+	result, err := parseBedrockResponse([]byte(responseBody))
+
+	require.NoError(t, err)
+	require.NotNil(t, result.Usage)
+	assert.Equal(t, int64(2048), result.Usage.InputTokens)
+	assert.Equal(t, int64(2048), result.Usage.TotalTokens)
+	assert.Equal(t, int64(2048), result.Usage.CacheReadTokens)
 }
 
 // TestExtractCacheConfig checks the cache settings match the Anthropic provider's defaults and overrides.
@@ -184,17 +203,27 @@ func TestExtractCacheConfig(t *testing.T) {
 		},
 		{
 			name:     "disabled",
-			settings: &schema.AICacheSettings{Enabled: false},
+			settings: &schema.AICacheSettings{Enabled: boolPtr(false)},
 			want:     cacheConfig{enabled: false},
 		},
 		{
+			name:     "omitted enabled caches both",
+			settings: &schema.AICacheSettings{},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
+		},
+		{
+			name:     "omitted enabled with system prompt only",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: true},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+		},
+		{
 			name:     "enabled without fine-grained settings caches both",
-			settings: &schema.AICacheSettings{Enabled: true},
+			settings: &schema.AICacheSettings{Enabled: boolPtr(true)},
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
 			name:     "enabled with system prompt only",
-			settings: &schema.AICacheSettings{Enabled: true, CacheSystemPrompt: true},
+			settings: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: true},
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
 		},
 	}
@@ -221,3 +250,6 @@ func TestExtractCacheConfig_NoProviderConfig(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, *defaultCacheConfig(), *got)
 }
+
+// boolPtr returns a pointer to b.
+func boolPtr(b bool) *bool { return &b }

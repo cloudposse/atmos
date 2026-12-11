@@ -112,6 +112,11 @@ type ConfigMetadata struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
+	// ComponentConfigurations belongs to this invocation and is never serialized.
+	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
+	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.
+	ComponentProviderOptions map[string]map[string]ComponentProviderOption `yaml:"-" json:"-" mapstructure:"-"`
+
 	Scaffold *ScaffoldConfiguration `yaml:"scaffold,omitempty" json:"scaffold,omitempty" mapstructure:"scaffold"`
 	// ScaffoldConfigLoaded distinguishes an empty effective catalog from a
 	// configuration constructed by a caller that still needs catalog discovery.
@@ -192,6 +197,11 @@ type AtmosConfiguration struct {
 	// FIRST --config file's directory regardless of which file actually declared it). Transient,
 	// populated during LoadConfig, never serialized.
 	ProfilesBasePathConfigDir string `yaml:"-" json:"-" mapstructure:"-"`
+	// StandaloneFragmentsLoaded reports whether LoadConfig, having found no base config file,
+	// merged the working directory's atmos.d/.atmos.d fragments over its built-in defaults.
+	// Effective-file reporting reads this decision instead of re-deriving it from the final
+	// edition pin, which a loaded fragment may have changed. Transient, never serialized.
+	StandaloneFragmentsLoaded bool `yaml:"-" json:"-" mapstructure:"-"`
 	// ActiveProfiles lists the profiles LoadConfig applied (--profile, ATMOS_PROFILE, or
 	// profiles.default), exactly as typed, without duplicates, in activation order. Transient,
 	// populated during LoadConfig, never serialized.
@@ -222,6 +232,8 @@ type AtmosConfiguration struct {
 	MCP MCPSettings `yaml:"mcp,omitempty" json:"mcp,omitempty" mapstructure:"mcp"`
 	// LSP settings.
 	LSP LSPSettings `yaml:"lsp,omitempty" json:"lsp,omitempty" mapstructure:"lsp"`
+	// Artifacts configures artifact repositories and signature verification policy.
+	Artifacts ArtifactConfig `yaml:"artifacts,omitempty" json:"artifacts,omitempty" mapstructure:"artifacts"`
 }
 
 // CastConfig configures Atmos cast recording behavior.
@@ -507,6 +519,17 @@ type Terminal struct {
 	Mask               MaskSettings       `yaml:"mask,omitempty" json:"mask,omitempty" mapstructure:"mask"`
 	Theme              string             `yaml:"theme,omitempty" json:"theme,omitempty" mapstructure:"theme"`
 	Help               HelpSettings       `yaml:"help,omitempty" json:"help,omitempty" mapstructure:"help"`
+	// Links selects how a URL the user opens by hand (such as an AWS sign-in
+	// link too long for a dialog box) is delivered: `auto` (default) uses a
+	// clickable OSC 8 hyperlink when the terminal is known to support one and
+	// the raw URL otherwise, `osc8` always uses the hyperlink, `clipboard`
+	// copies the URL to the clipboard, and `raw` always prints the full URL.
+	// Overridden by ATMOS_TERMINAL_LINKS and --links. In `auto` mode,
+	// FORCE_HYPERLINK=1 or FORCE_HYPERLINK=0 overrides terminal detection.
+	// When stderr is not a terminal (piped, redirected, or in CI), every mode,
+	// including `osc8` and `clipboard`, prints the raw URL. On a terminal, a
+	// `clipboard` copy can still fail; Atmos then prints the raw URL as well.
+	Links string `yaml:"links,omitempty" json:"links,omitempty" mapstructure:"links" jsonschema:"enum=,enum=auto,enum=osc8,enum=clipboard,enum=raw"`
 }
 
 // HelpSettings controls how `--help` output is rendered.
@@ -751,6 +774,14 @@ type SourceSettings struct {
 }
 
 type Terraform struct {
+	// ConfigurationProviders contains opt-in configuration formats such as Terragrunt.
+	ConfigurationProviders map[string]ComponentConfiguration `yaml:",inline" json:"-" mapstructure:",remain"`
+	// UnknownSections lists, sorted, the keys under `components.terraform` that are neither a
+	// built-in setting nor a mapping marked with `enabled` or `provider`. The loader drops them
+	// before decoding and records their names here, so validation can report them. They are
+	// never decoded or serialized.
+	UnknownSections []string `yaml:"-" json:"-" mapstructure:"-"`
+
 	BasePath                string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
 	ApplyAutoApprove        bool   `yaml:"apply_auto_approve" json:"apply_auto_approve" mapstructure:"apply_auto_approve"`
 	AppendUserAgent         string `yaml:"append_user_agent" json:"append_user_agent" mapstructure:"append_user_agent"`
@@ -1166,11 +1197,14 @@ type TerraformPlan struct {
 }
 
 // PlanfilesConfig contains configuration for planfile storage backends.
+//
+// The storage key layout is intentionally not configurable: stored plans are always keyed
+// `{stack}/{component}/{sha}.tfplan.tar`. Listing (S3 prefix queries), source-tree
+// references (`tree-` keys), and the `atmos terraform planfile` commands all rely on that shape.
 type PlanfilesConfig struct {
-	Default    string                       `yaml:"default" json:"default" mapstructure:"default"`
-	Priority   []string                     `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`
-	KeyPattern string                       `yaml:"key_pattern,omitempty" json:"key_pattern,omitempty" mapstructure:"key_pattern"`
-	Stores     map[string]PlanfileStoreSpec `yaml:"stores,omitempty" json:"stores,omitempty" mapstructure:"stores"`
+	Default  string                       `yaml:"default" json:"default" mapstructure:"default"`
+	Priority []string                     `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`
+	Stores   map[string]PlanfileStoreSpec `yaml:"stores,omitempty" json:"stores,omitempty" mapstructure:"stores"`
 	// Verify controls drift verification of the stored planfile on `deploy`.
 	// One of: fail | warn | off. Empty means unset (defaults to fail under CI
 	// when planfile storage is configured, otherwise off).
@@ -1606,6 +1640,12 @@ type CITemplatesConfig struct {
 
 	// Container maps a container operation name (`image`) to a template file name under base_path.
 	Container map[string]string `yaml:"container,omitempty" json:"container,omitempty" mapstructure:"container"`
+
+	// Artifacts maps an artifact operation name (`summary` for the whole report frame, or an action
+	// such as `publish`, `pull`, `copy`, `delete`, `sign`, `verify`, `inspect`, `show`, `list`, or
+	// `search` for one operation's section) to a template file name under base_path. A configured
+	// file that does not exist is an error; the built-in template is used only when the key is unset.
+	Artifacts map[string]string `yaml:"artifacts,omitempty" json:"artifacts,omitempty" mapstructure:"artifacts"`
 }
 
 type Helmfile struct {
@@ -1769,6 +1809,19 @@ type Components struct {
 //
 // Returns the configuration and true if found, nil and false otherwise.
 func (c *Components) GetComponentConfig(componentType string) (any, bool) {
+	if config, ok := c.builtinComponentConfig(componentType); ok {
+		return config, true
+	}
+
+	// Check plugin types.
+	if config, ok := c.Plugins[componentType]; ok {
+		return config, true
+	}
+	return nil, false
+}
+
+// builtinComponentConfig returns the type-safe configuration for built-in component types.
+func (c *Components) builtinComponentConfig(componentType string) (any, bool) {
 	switch componentType {
 	case "terraform":
 		return c.Terraform, true
@@ -1787,10 +1840,6 @@ func (c *Components) GetComponentConfig(componentType string) (any, bool) {
 	case "aws/cloudformation":
 		return c.CloudFormation, true
 	default:
-		// Check plugin types.
-		if config, ok := c.Plugins[componentType]; ok {
-			return config, true
-		}
 		return nil, false
 	}
 }
@@ -1911,6 +1960,9 @@ type DocsGenerate struct {
 	Template  string                      `yaml:"template,omitempty" json:"template,omitempty" mapstructure:"template"`
 	Output    string                      `yaml:"output,omitempty" json:"output,omitempty" mapstructure:"output"`
 	Terraform TerraformDocsReadmeSettings `yaml:"terraform,omitempty" json:"terraform,omitempty" mapstructure:"terraform"`
+	// Hooks declares lifecycle hooks (before.docs.generate / after.docs.generate) for this doc type.
+	// The map is decoded into hook definitions by pkg/hooks, which schema cannot import.
+	Hooks map[string]any `yaml:"hooks,omitempty" json:"hooks,omitempty" mapstructure:"hooks"`
 }
 
 type ArgsAndFlagsInfo struct {
@@ -2073,7 +2125,7 @@ type GCPAuthContext struct {
 	// ServiceAccountEmail is the service account being used (when impersonating).
 	ServiceAccountEmail string `json:"service_account_email,omitempty" yaml:"service_account_email,omitempty" mapstructure:"service_account_email"`
 	// AccessToken is the OAuth2 access token.
-	//nolint:gosec // This runtime context intentionally carries a token for SDK authentication.
+	// This runtime context intentionally carries a token for SDK authentication.
 	AccessToken string `json:"access_token,omitempty" yaml:"access_token,omitempty" mapstructure:"access_token"`
 	// TokenExpiry is when the token expires.
 	TokenExpiry time.Time `json:"token_expiry,omitempty" yaml:"token_expiry,omitempty" mapstructure:"token_expiry"`
@@ -2128,6 +2180,11 @@ type ConfigAndStacksInfo struct {
 	ComponentEnvSection       AtmosSectionMapType
 	ComponentAuthSection      AtmosSectionMapType
 	ComponentEnvList          []string
+	// SourceAuthorization is an invocation-only header for a resolved registry archive.
+	SourceAuthorization *SourceAuthorization `json:"-" yaml:"-" mapstructure:"-"`
+	// IAMSession is the invocation-only AWS session of a role the component configuration assumed.
+	// In-process source downloads use it so they run as the same principal as the component's commands.
+	IAMSession map[string]string `json:"-" yaml:"-" mapstructure:"-"`
 	// TerraformSecretVarKeys holds the set of top-level keys in ComponentVarsSection
 	// whose value contains a resolved secret (detected via the masker). These variables
 	// are excluded from the on-disk Terraform varfile and injected at runtime as
@@ -2136,11 +2193,22 @@ type ConfigAndStacksInfo struct {
 	// before auth credentials are registered) to keep the varfile-write and env-assembly
 	// steps consistent.
 	TerraformSecretVarKeys map[string]bool
+	// PreparedSensitiveInputKeys preserves plugin sensitivity even for empty input values.
+	PreparedSensitiveInputKeys map[string]bool
+	// TerraformSecretVarKeysComputed reports that TerraformSecretVarKeys was computed for the current
+	// ComponentVarsSection. An empty TerraformSecretVarKeys alone cannot tell "no secret inputs" from
+	// "not classified yet", and consumers that expose inputs must treat the latter as secret.
+	TerraformSecretVarKeysComputed bool
+	// ConfigurationSensitiveInputKeys retains provider-declared sensitivity independently of masking.
+	ConfigurationSensitiveInputKeys map[string]bool
 	// SanitizedEnv holds the sanitized process environment from auth.
 	// When set, subprocess execution uses this instead of re-reading os.Environ(),
 	// which would reintroduce problematic vars (e.g., IRSA credentials on EKS pods).
 	SanitizedEnv            []string
 	ComponentBackendSection AtmosSectionMapType
+	// BackendFileGeneration is the prepared component's invocation-local choice.
+	// Nil retains the project-wide auto_generate_backend_file default.
+	BackendFileGeneration *bool `json:"-" yaml:"-" mapstructure:"-"`
 	// ComponentRetrySection holds the per-component `retry:` block parsed from stack
 	// manifests. When non-nil and `Conditions` is populated, each subprocess invocation
 	// in the terraform execution pipeline (init, workspace, main) is retried independently
@@ -2225,6 +2293,17 @@ type ConfigAndStacksInfo struct {
 	UseTerraformPlan        bool
 	PlanFile                string
 	StoredPlanFile          string
+	// ConfigurationPlanImplicit retains implicit selection after restoration fills PlanFile.
+	ConfigurationPlanImplicit bool `yaml:"-" json:"-" mapstructure:"-"`
+	// ConfigurationPlanWorkdirExact reports that the working directory of the restored saved plan
+	// matched the reviewed digest byte for byte during this invocation, so its variable file is the
+	// reviewed one. A directory accepted only as a verified rebuild never sets it: the rebuild digest
+	// leaves the variable files out.
+	ConfigurationPlanWorkdirExact bool `yaml:"-" json:"-" mapstructure:"-"`
+	// ConfigurationPlanVarfile holds the bytes of that variable file as they were read around the
+	// digest comparison. A hook binds these bytes, never a later read of the file, so what it consumes is
+	// what the verification covered.
+	ConfigurationPlanVarfile []byte `yaml:"-" json:"-" mapstructure:"-"`
 	// VerifyPlanMode carries the explicit CLI planfile-verify override for `deploy`
 	// (--verify-plan => fail, --verify-plan=false => off; empty when the flag is unset).
 	// It is resolved against config + CI mode via planfile.ResolveVerifyMode at the
@@ -2291,11 +2370,14 @@ type ConfigAndStacksInfo struct {
 	Identity                   string
 	// RequestedIdentity preserves the CLI/environment choice before authentication
 	// stores an auto-selected identity. Nil means Identity has not been rewritten.
-	RequestedIdentity   *string
-	ClusterName         string // EKS cluster name from --cluster-name flag.
-	NeedsPathResolution bool   // True if ComponentFromArg is a path that needs resolution.
-	UIEnabled           bool   // Enable streaming UI mode for terraform commands.
-	UIFlagExplicitlySet bool   // Whether --ui flag was explicitly set (vs. config/default).
+	RequestedIdentity *string
+	// ComponentProviderOptions are the configuration provider options set on the command line or in
+	// the environment, by provider section. Unset options are absent.
+	ComponentProviderOptions map[string]map[string]ComponentProviderOption
+	ClusterName              string // EKS cluster name from --cluster-name flag.
+	NeedsPathResolution      bool   // True if ComponentFromArg is a path that needs resolution.
+	UIEnabled                bool   // Enable streaming UI mode for terraform commands.
+	UIFlagExplicitlySet      bool   // Whether --ui flag was explicitly set (vs. config/default).
 
 	// NodeHooks fires lifecycle hooks around each component in bulk Terraform
 	// and single-component Helmfile runs. Single-component Terraform commands
@@ -2363,6 +2445,12 @@ type ConfigAndStacksInfo struct {
 	// plan/apply's own output (FR-006f, research.md Decision 32). Transient
 	// runtime state — not serialized.
 	ExecMetadataRawOutput string `yaml:"-" json:"-" mapstructure:"-"`
+
+	// ComponentExecution holds hooks and extra arguments that a configuration provider
+	// evaluated for this component. The Terraform pipeline applies them per phase
+	// (implicit init and the requested command match independently). Transient
+	// runtime state — not serialized.
+	ComponentExecution *ComponentExecution `yaml:"-" json:"-" mapstructure:"-"`
 
 	// ExecMetadataRawMetrics holds a *process.ProcessMetrics (pkg/metrics/process)
 	// combining the main plan/apply/deploy subprocess tree's resource usage with
@@ -2649,6 +2737,11 @@ type AtmosVendorSource struct {
 	Tags          []string           `yaml:"tags" json:"tags" mapstructure:"tags"`
 	Retry         *RetryConfig       `yaml:"retry,omitempty" json:"retry,omitempty" mapstructure:"retry"`
 	Constraints   *VendorConstraints `yaml:"constraints,omitempty" json:"constraints,omitempty" mapstructure:"constraints"`
+	// BasePath is the directory of the vendor manifest that declared this source. Atmos sets it
+	// while reading manifests so that a relative local `source` stays anchored to the file that
+	// declares it, even after sources from imported manifests are merged into one flat list.
+	// Not part of the user-facing schema — it is never read from or written to YAML/JSON.
+	BasePath string `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // VendorConstraints controls which upstream versions `atmos vendor update` may

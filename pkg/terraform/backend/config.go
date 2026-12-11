@@ -7,6 +7,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // Config builds Terraform backend configuration, including Terraform Cloud workspace tokens.
@@ -55,6 +56,6 @@ func cloudConfig(backendConfig map[string]any, terraformWorkspace string) (map[s
 		return nil, err
 	}
 	ctx := schema.Context{TerraformWorkspace: terraformWorkspace}
-	backendConfigStrReplaced := cfg.ReplaceContextTokens(ctx, backendConfigStr)
-	return u.UnmarshalYAML[schema.AtmosSectionMapType](backendConfigStrReplaced)
+	backendConfigStrReplaced := cfg.ReplaceContextTokens(&ctx, backendConfigStr)
+	return atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](backendConfigStrReplaced)
 }

@@ -4,6 +4,9 @@ commands:
     env: !include cast-defaults.yaml .env.command
     steps:
       - type: shell
+        name: artifacts-publish-and-restore
+        command: atmos casts generate examples artifacts publish-and-restore
+      - type: shell
         name: starlark-focused-examples
         command: atmos casts generate examples starlark
       - type: shell
@@ -225,6 +228,9 @@ commands:
           sys.path.insert(0, os.getcwd())
           from cast_checks import assert_no_dumb_term_recordings
           assert_no_dumb_term_recordings()
+      - type: shell
+        name: backstage-service-catalog
+        command: atmos casts validate examples backstage service-catalog
       - type: shell
         name: native-auth-plugins-lifecycle
         command: atmos casts validate examples native-auth-plugins lifecycle

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -18,7 +19,18 @@ import (
 // was cancelled or its deadline elapsed.
 var ErrAcquire = errors.New("file lock acquisition failed")
 
-const retryDelay = 10 * time.Millisecond
+const (
+	retryDelay         = 10 * time.Millisecond
+	acquireErrorFormat = "%w: %w"
+)
+
+// newFlock opens the OS lock for a path. Tests replace it to hand back a lock whose file
+// was swapped out between open and lock, a race too narrow to reproduce on demand.
+var newFlock = flock.New
+
+// statHeld describes the file a granted lock holds. Tests replace it to simulate a held
+// descriptor that cannot be inspected.
+var statHeld = func(fl *flock.Flock) (os.FileInfo, error) { return fl.Stat() }
 
 // Lock is a cross-process advisory lock. Its path is deliberately stable and
 // is never removed: callers normally use a sibling .lock file, which remains
@@ -82,28 +94,72 @@ func (l *Lock) WithShared(ctx context.Context, fn func() error) error {
 func (l *Lock) with(ctx context.Context, shared bool, fn func() error) error {
 	releaseProcess, processErr := acquireProcessLock(ctx, l.path, shared)
 	if processErr != nil {
-		return fmt.Errorf("%w: %w", ErrAcquire, processErr)
+		return fmt.Errorf(acquireErrorFormat, ErrAcquire, processErr)
 	}
 	defer releaseProcess()
 
-	fl := flock.New(l.path)
-	var (
-		locked bool
-		err    error
-	)
-	if shared {
-		locked, err = fl.TryRLockContext(ctx, retryDelay)
-	} else {
-		locked, err = fl.TryLockContext(ctx, retryDelay)
-	}
+	fl, err := lockCurrentFile(ctx, l.path, shared)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAcquire, err)
-	}
-	if !locked {
-		return fmt.Errorf("%w: %s", ErrAcquire, l.path)
+		return err
 	}
 	defer func() { _ = fl.Unlock() }()
 	return fn()
+}
+
+// lockCurrentFile locks the file that path names when the lock is granted. Opening
+// the path and locking the descriptor are separate steps, so another process can
+// replace or delete the file in between: a lock on that file then excludes nobody.
+// When the path no longer names the locked file, the lock is released and retried.
+func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Flock, error) {
+	for {
+		fl := newFlock(path)
+		var (
+			locked bool
+			err    error
+		)
+		if shared {
+			locked, err = fl.TryRLockContext(ctx, retryDelay)
+		} else {
+			locked, err = fl.TryLockContext(ctx, retryDelay)
+		}
+		if err != nil {
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+		}
+		if !locked {
+			return nil, fmt.Errorf("%w: %s", ErrAcquire, path)
+		}
+		current, err := stillNamesLockedFile(fl, path)
+		if err != nil {
+			_ = fl.Unlock()
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+		}
+		if current {
+			return fl, nil
+		}
+		_ = fl.Unlock()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, ctx.Err())
+		}
+	}
+}
+
+// stillNamesLockedFile reports whether path still names the file fl holds locked. A held file
+// that cannot be described is an error: its identity cannot be confirmed, so the lock may
+// exclude nobody.
+func stillNamesLockedFile(fl *flock.Flock, path string) (bool, error) {
+	held, err := statHeld(fl)
+	if err != nil {
+		return false, fmt.Errorf("inspect the locked file %s: %w", path, err)
+	}
+	// A missing path means the file was deleted while locked: not current, so retry.
+	current, statErr := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path, already opened by flock; only its identity is compared.
+	if errors.Is(statErr, os.ErrNotExist) {
+		return false, nil
+	}
+	if statErr != nil {
+		return false, statErr // os.Stat includes the operation and pathname.
+	}
+	return os.SameFile(held, current), nil
 }
 
 func acquireProcessLock(ctx context.Context, path string, shared bool) (func(), error) {

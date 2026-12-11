@@ -70,6 +70,13 @@ func affectedPolicyConfig(config *schema.AtmosConfiguration, root, checkout stri
 		*path = rebased
 	}
 	copyConfig.BasePath = copyConfig.BasePathAbsolute
+	// BASE resolves provider imports in its own checkout with its own session; the HEAD session
+	// caches imports against HEAD's root and would hide changed units from input.changes.
+	if filepath.Clean(checkout) != filepath.Clean(root) {
+		if err := rebaseConfigurationDiscovery(&copyConfig); err != nil {
+			return nil, err
+		}
+	}
 	includeEmpty := true
 	copyConfig.Describe.Settings.IncludeEmpty = &includeEmpty
 	include, err := u.JoinPaths(copyConfig.StacksBaseAbsolutePath, copyConfig.Stacks.IncludedPaths)
@@ -80,13 +87,13 @@ func affectedPolicyConfig(config *schema.AtmosConfiguration, root, checkout stri
 	if err != nil {
 		return nil, err
 	}
-	pathsFound, _, _, err := cfg.FindAllStackConfigsInPathsForStack(copyConfig, "", include, exclude)
+	stackFiles, err := cfg.FindAllStackConfigsInPathsForStack(&copyConfig, "", include, exclude)
 	if err != nil && !errors.Is(err, errUtils.ErrNoStackManifestsFound) {
 		return nil, err
 	}
 	// A successful scan with no manifests is a known empty inventory, not a
 	// missing-import fallback. Import and parsing failures remain fatal.
-	copyConfig.StackConfigFilesAbsolutePaths = pathsFound
+	copyConfig.StackConfigFilesAbsolutePaths = stackFiles.AbsolutePaths
 	return &copyConfig, nil
 }
 

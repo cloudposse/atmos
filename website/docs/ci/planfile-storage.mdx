@@ -60,11 +60,28 @@ available configured name in `priority` is selected; names absent from `stores` 
 GitHub artifacts require a token. For plan uploads, priority selection also requires
 `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL`; downloads from completed runs
 can use the GitHub API token alone. S3 uses the AWS credential chain or the selected
-Atmos identity. These availability checks do not verify remote bucket permissions.
+Atmos identity, which must be an AWS identity (such as `aws/permission-set`); a store whose
+identity cannot produce AWS credentials is skipped. These availability checks do not verify
+remote bucket permissions.
 An unknown explicit default, an exhausted priority list, or a selected store that
 cannot be initialized produces an error. Atmos does not silently redirect planfiles
 to a different backend after selection. Environment-based detection is used only
 when neither `default` nor `priority` is configured.
+
+The `atmos terraform planfile` commands (`upload`, `download`, `list`, `show`, `delete`) use the
+same selection as the `--ci` hooks, so a configured `default` or `priority` applies to both, and
+a store's `identity` is used by both. The precedence is:
+
+1. `--store` (or `ATMOS_PLANFILE_STORE`), for the planfile commands only: a name from `stores`
+   (with its `identity`) or a store type such as `aws/s3`.
+2. `default`.
+3. `priority`.
+4. Environment-based detection (`ATMOS_PLANFILE_BUCKET`, then GitHub Actions).
+5. Local storage in `.atmos/planfiles`.
+
+Uploads and downloads apply different GitHub artifact checks, so with `priority: [github, local]`,
+a GitHub token, and no Actions runtime credentials, a plan upload selects `local` while a later
+download selects GitHub Artifacts. Name a single store with `default` to keep them on the same store.
 
 ## Storage Backends
 
@@ -116,7 +133,9 @@ components:
 
 The component keeps using its own identity (`azure-plan`) for Terraform operations, while the S3 planfile
 store uses `aws-backend` for storage. When `identity` is omitted, the store inherits the component's
-identity (the prior behavior), so existing single-cloud setups are unchanged.
+identity (the prior behavior), so existing single-cloud setups are unchanged. A store's own `identity`
+is used even when the component has no identity, in both the CI hooks and the `atmos terraform planfile`
+commands.
 
 The `identity` must be able to authenticate the chosen backend: an `aws/s3` store needs an AWS-capable
 identity. It is not limited to `ambient`, though - any AWS-capable identity kind or chain
@@ -221,7 +240,8 @@ on a PR can fail to apply on merge). (To replay the stored binary directly, use 
 
 ### Deploying across pull requests and merge queues {#deploying-after-a-pull-request-merges}
 
-Stored plans are keyed by the commit that was checked out when they were created. That may be a PR
+Stored plans are keyed by the commit that was checked out when they were created, using the fixed
+layout `<stack>/<component>/<sha>.tfplan.tar`. That commit may be a PR
 head, a synthetic PR merge commit, or a merge-queue commit. A subsequent deploy can check out a
 different SHA even when the source files are identical. This applies to ordinary GitHub Actions
 workflows as well as workflows dispatched by Atmos Pro.

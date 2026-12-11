@@ -17,6 +17,7 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/github"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -500,7 +501,7 @@ func downloadAndInstallArtifactToDir(
 		return "", err
 	}
 	if display != nil {
-		display.Success(fmt.Sprintf("Installed to %s", binaryPath))
+		display.Success(fmt.Sprintf("Installed to %s", filesystem.DisplayPath(binaryPath)))
 	}
 	return binaryPath, nil
 }

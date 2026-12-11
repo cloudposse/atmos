@@ -18,7 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // DescribeLocalsArgs holds the arguments for the describe locals command.
@@ -87,7 +87,7 @@ func (d *describeLocalsExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 
 	// Apply query if specified.
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, res, args.Query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(atmosConfig, res, args.Query)
 		if err != nil {
 			return err
 		}
@@ -548,7 +548,7 @@ func deriveStackNameFromPattern(
 	}
 
 	context := cfg.GetContextFromVars(varsSection)
-	stackName, err := cfg.GetContextPrefix(stackFileName, context, pattern, stackFileName)
+	stackName, err := cfg.GetContextPrefix(stackFileName, &context, pattern, stackFileName)
 	if err != nil {
 		log.Debug("Failed to evaluate name pattern for stack", "file", stackFileName, "error", err)
 		return ""

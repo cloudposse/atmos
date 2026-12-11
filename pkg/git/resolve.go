@@ -37,6 +37,7 @@ type ResolvedRepository struct {
 	Signing     SigningMode
 	Author      *Author
 	PushRetries int
+	PushRetry   *schema.RetryConfig
 	// From is the default seed source for `atmos git init` (the --from flag
 	// overrides it). Empty means init creates an empty repository.
 	From string
@@ -73,6 +74,7 @@ func ResolveRepository(cfg *schema.GitConfig, name string) (*ResolvedRepository,
 		Signing:     SigningMode(stringOrDefault(repo.Commit.Signing, string(SigningAuto))),
 		Author:      resolveAuthor(repo.Commit.Author),
 		PushRetries: resolveRetries(repo.Push.Retries),
+		PushRetry:   repo.Push.Retry,
 		From:        repo.Init.From,
 		KeepHistory: repo.Init.KeepHistory,
 	}
@@ -164,7 +166,9 @@ func mergeEnv(base []string, overlay map[string]string) []string {
 		return base
 	}
 
-	merged := make([]string, 0, len(base)+len(overlay))
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows for overlay entries.
+	merged := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, found := strings.Cut(entry, "=")
 		if found {

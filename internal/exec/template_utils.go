@@ -25,7 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/render"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -141,16 +141,24 @@ func manifestLoadOnlyContextKeys(tmplData any) []string {
 
 // processTmpl parses and executes Go templates with the Gomplate, Sprig and Atmos function sets.
 // A non-empty in.manifestLoadFile selects the manifest-load behavior.
-func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendered string, renderErr error) {
+func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (string, error) {
+	rendered, _, err := renderTemplate(atmosConfig, in)
+	return rendered, err
+}
+
+// renderTemplate is processTmpl that also returns the text text/template parsed. Before rendering, the input is
+// protected (auth, YAML literal, Starlark and encoded-literal sections are replaced with placeholders), so line and
+// column positions in a template error refer to that text, not to in.value.
+func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendered, parsedText string, renderErr error) {
 	authSource, restoreAuthSource, authErr := protectAuthTemplateSource(in)
 	if authErr != nil {
-		return "", authErr
+		return "", "", authErr
 	}
 	protectedInput := *in
 	protectedInput.value = authSource
 	protectedSource, restoreSource, protectErr := protectTemplateSource(&protectedInput)
 	if protectErr != nil {
-		return "", protectErr
+		return "", "", protectErr
 	}
 	defer func() {
 		if renderErr == nil {
@@ -176,6 +184,7 @@ func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendere
 
 	effectiveDelims := in.delims.Normalize()
 	protectedSource, restoreLiterals := literalsource.ProtectEncoded(protectedSource, effectiveDelims.Left, effectiveDelims.Right)
+	parsedText = protectedSource
 
 	result, err := render.New().Render(ctx, &render.Request{
 		Name:       in.name,
@@ -190,10 +199,10 @@ func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendere
 		Prepare:    prepareTmpl(in),
 	})
 	if err != nil {
-		return "", err
+		return "", parsedText, err
 	}
 
-	return restoreLiterals(result), nil
+	return restoreLiterals(result), parsedText, nil
 }
 
 // templateAtmosFuncs returns the Atmos template functions, with the manifest-load guard when a
@@ -534,7 +543,7 @@ func ProcessTmplWithDatasources(
 			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
 			result = protectedAuthResult
 		}
-		resultMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](result)
+		resultMap, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
 		}
