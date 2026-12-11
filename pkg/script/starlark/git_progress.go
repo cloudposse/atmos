@@ -3,6 +3,8 @@ package starlark
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/progress"
 	"go.starlark.net/starlark"
@@ -35,15 +37,33 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 		}()
 	}
 	lastPhase := ""
+	opts.MeasureStagedCheckout = live
+	opts.OnStagedSelection = func(paths []string) {
+		message := stagedSelectionMessage(paths)
+		if live {
+			activity.Println(message)
+		} else {
+			fmt.Fprintln(s.writer(t, stderrStream), message)
+		}
+	}
 	opts.OnProgress = func(update sandbox.Progress) {
 		message := update.Phase
+		stagedCheckout := update.Phase == sandbox.StagedCheckoutPhase
 		if update.Total > 0 {
-			message = fmt.Sprintf("%s · %d/%d files", message, update.Completed, update.Total)
+			unit := "files"
+			if stagedCheckout {
+				unit = "tracked paths"
+			}
+			count := fmt.Sprintf("%d/%d %s", update.Completed, update.Total, unit)
+			message = fmt.Sprintf("%s · %s", update.Phase, count)
 			if live {
-				message = fmt.Sprintf("%s %s · %d/%d files", update.Phase, bar.ViewAs(float64(update.Completed)/float64(update.Total)), update.Completed, update.Total)
+				message = fmt.Sprintf("%s %s · %s", update.Phase, bar.ViewAs(float64(update.Completed)/float64(update.Total)), count)
 			}
 		}
 		if live {
+			if stagedCheckout && update.Completed == update.Total {
+				activity.Println(message)
+			}
 			activity.Update(message)
 		} else if update.Phase != lastPhase {
 			fmt.Fprintln(s.writer(t, stderrStream), message)
@@ -51,4 +71,19 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 		lastPhase = update.Phase
 	}
 	return sandbox.Open(ctx, opts)
+}
+
+// stagedSelectionMessage bounds the persistent output and escapes characters
+// that could otherwise change how the terminal displays a Git path.
+func stagedSelectionMessage(paths []string) string {
+	const maxShown = 10
+	var message strings.Builder
+	fmt.Fprintf(&message, "Staged paths selected for checks: %d", len(paths))
+	for _, path := range paths[:min(len(paths), maxShown)] {
+		fmt.Fprintf(&message, "\n  %s", strconv.QuoteToASCII(path))
+	}
+	if remaining := len(paths) - maxShown; remaining > 0 {
+		fmt.Fprintf(&message, "\n  … and %d more", remaining)
+	}
+	return message.String()
 }

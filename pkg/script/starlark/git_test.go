@@ -61,7 +61,8 @@ git.sandbox(run=check, fixes="` + fixes + `")
 			require.ErrorContains(t, err, "another check failed")
 			require.Contains(t, log.String(), "Modified by checks")
 			require.Contains(t, log.String(), "Selecting files for isolated checks")
-			require.Contains(t, log.String(), "Copying staged files")
+			require.Contains(t, log.String(), "Staged paths selected for checks: 1\n  \"file.txt\"\n")
+			require.Contains(t, log.String(), "Preparing staged snapshot · tracked paths: 1\n")
 			require.NotContains(t, log.String(), "\x1b[?25", "captured preparation must not run an interactive renderer")
 			data, err := os.ReadFile(filepath.Join(root, "file.txt"))
 			require.NoError(t, err)
@@ -73,6 +74,18 @@ git.sandbox(run=check, fixes="` + fixes + `")
 			require.Equal(t, index, sandboxGit(t, root, "ls-files", "-s"))
 		})
 	}
+}
+
+func TestStagedSelectionMessageBoundsAndQuotesPaths(t *testing.T) {
+	paths := []string{"odd\tpath\n\x1b.txt"}
+	for range 11 {
+		paths = append(paths, "other.txt")
+	}
+	message := stagedSelectionMessage(paths)
+	require.Contains(t, message, "Staged paths selected for checks: 12\n")
+	require.Contains(t, message, `"odd\tpath\n\x1b.txt"`)
+	require.Equal(t, 9, strings.Count(message, `"other.txt"`))
+	require.Contains(t, message, "… and 2 more")
 }
 
 func TestGitSandboxParallelAndDeferredScope(t *testing.T) {

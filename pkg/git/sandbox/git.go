@@ -14,10 +14,11 @@ import (
 type (
 	servicesKey struct{}
 	gitServices struct {
-		runner   atmosgit.Runner
-		env      []string
-		stderr   io.Writer
-		progress func(Progress)
+		runner                atmosgit.Runner
+		env                   []string
+		stderr                io.Writer
+		progress              func(Progress)
+		measureStagedCheckout bool
 	}
 )
 
