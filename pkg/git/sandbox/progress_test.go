@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,8 +24,47 @@ func TestStagedSnapshotProgressIsIndeterminate(t *testing.T) {
 	require.NoError(t, err)
 	defer box.Close()
 
-	require.Contains(t, updates, Progress{Phase: "Preparing staged snapshot"})
+	require.Contains(t, updates, Progress{Phase: "Preparing staged snapshot · tracked paths: 1"})
 	require.Contains(t, updates, Progress{Phase: "Preserving file timestamps", Completed: 1, Total: 1})
+}
+
+func TestStagedSnapshotReportsCompletedBatches(t *testing.T) {
+	root := newRepo(t)
+	for i := range 1024 {
+		mustWrite(t, filepath.Join(root, fmt.Sprintf("file-%04d.txt", i)), "unchanged\n")
+	}
+	oddPath := "-staged file.txt"
+	if runtime.GOOS != "windows" {
+		oddPath = "-staged\tfile\n.txt"
+	}
+	mustWrite(t, filepath.Join(root, oddPath), "initial\n")
+	commit(t, root)
+	mustWrite(t, filepath.Join(root, oddPath), "staged\n")
+	git(t, root, "add", "--", oddPath)
+	mustWrite(t, filepath.Join(root, oddPath), "unstaged\n")
+
+	var selected []string
+	var completed []int
+	box, err := Open(t.Context(), Options{
+		Directory: root, Scope: "staged", MeasureStagedCheckout: true,
+		OnStagedSelection: func(paths []string) { selected = paths },
+		OnProgress: func(p Progress) {
+			if p.Phase == StagedCheckoutPhase {
+				require.Equal(t, 1025, p.Total)
+				completed = append(completed, p.Completed)
+			}
+		},
+	})
+	require.NoError(t, err)
+	defer box.Close()
+	require.Equal(t, []string{oddPath}, selected)
+	require.Equal(t, []int{0, 1024, 1025}, completed)
+	for path, want := range map[string]string{oddPath: "staged\n", "file-1023.txt": "unchanged\n"} {
+		data, readErr := os.ReadFile(filepath.Join(box.Path, path))
+		require.NoError(t, readErr)
+		require.Equal(t, want, string(data))
+	}
+	require.Equal(t, "staged\n", git(t, root, "show", ":"+oddPath))
 }
 
 func TestWorkingCopyProgressAndCancellation(t *testing.T) {
@@ -57,7 +99,7 @@ func TestWorkingCopyProgressAndCancellation(t *testing.T) {
 			require.NotEmpty(t, updates)
 			require.Equal(t, "Selecting files for isolated checks", updates[0].Phase)
 			for _, p := range updates {
-				require.NotEqual(t, "Preparing staged snapshot", p.Phase, "working copies must not first check out index blobs")
+				require.False(t, strings.HasPrefix(p.Phase, StagedCheckoutPhase), "working copies must not first check out index blobs")
 			}
 			require.Equal(t, before, git(t, root, "ls-files", "--stage"))
 			data, err := os.ReadFile(path)

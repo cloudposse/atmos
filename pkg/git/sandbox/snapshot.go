@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -57,15 +58,54 @@ func snapshot(ctx context.Context, root, dest, scope, baseRef string) error {
 		return err
 	}
 	if scope == "staged" {
-		// checkout-index materializes the entire index without reporting per-file progress.
-		reportProgress(ctx, "Preparing staged snapshot", 0, 0)
-		if _, err := gitOutput(ctx, dest, "checkout-index", "--all", "--force"); err != nil {
+		if err := checkoutStagedIndex(ctx, dest, entries); err != nil {
 			return err
 		}
 	}
 	// PR/all need working-tree contents only. Avoid checking out index blobs just
 	// to replace every one of them with the working copy immediately afterward.
 	return overlayFiles(ctx, root, dest, scope, entries)
+}
+
+// StagedCheckoutPhase is the progress phase for materializing the private index.
+const StagedCheckoutPhase = "Preparing staged snapshot"
+
+func checkoutStagedIndex(ctx context.Context, dest string, entries []string) error {
+	const batchSize = 1024
+	total := len(entries)
+	if !services(ctx).measureStagedCheckout || total == 0 {
+		// Bulk checkout does not report progress. Its index size is known.
+		reportProgress(ctx, fmt.Sprintf("%s · tracked paths: %d", StagedCheckoutPhase, total), 0, 0)
+		_, err := gitOutput(ctx, dest, "checkout-index", "--all", "--force")
+		return err
+	}
+
+	reportProgress(ctx, StagedCheckoutPhase, 0, total)
+	if total <= batchSize {
+		if _, err := gitOutput(ctx, dest, "checkout-index", "--all", "--force"); err != nil {
+			return err
+		}
+		reportProgress(ctx, StagedCheckoutPhase, total, total)
+		return nil
+	}
+
+	// Use Git to materialize every index path in order, including unchanged paths.
+	// NUL-delimited stdin preserves literal filenames and avoids argv limits.
+	completed := 0
+	for batch := range slices.Chunk(entries, batchSize) {
+		var paths strings.Builder
+		for _, entry := range batch {
+			_, path, _ := strings.Cut(entry, "\t")
+			paths.WriteString(path)
+			paths.WriteByte(0)
+		}
+		if _, err := gitInput(ctx, dest, strings.NewReader(paths.String()), "checkout-index", "--force", "-z", "--stdin"); err != nil {
+			return err
+		}
+		completed += len(batch)
+		reportProgress(ctx, StagedCheckoutPhase, completed, total)
+	}
+	return nil
 }
 
 func initializeRepository(ctx context.Context, root, dest, baseRef string) error {
