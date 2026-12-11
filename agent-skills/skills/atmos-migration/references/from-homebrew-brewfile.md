@@ -107,17 +107,20 @@ atmos toolchain add terraform@1.9.8
 The first command replaces both previous pins. The second appends just the release to keep,
 leaving `terraform 1.10.0 1.9.8` in the manifest. For ordinary installs, run
 `atmos toolchain install`. A frozen install requires a complete lock entry for each requested
-version and platform. When the new entry is missing, refresh the lockfile with freezing disabled
-for that command. Run these commands from the project root on each required OS and architecture.
+version and platform. For a shared lockfile, first set `lock_file: toolchain.lock.yaml` under
+`toolchain:` in the project’s `atmos.yaml`. Otherwise Atmos writes the lockfile in its install
+directory. Changing the setting later does not copy those entries into the project.
+
+From the project root, refresh the configured lockfile, then verify it with a frozen install:
 
 ```bash
 ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=false atmos toolchain lock
 ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true atmos toolchain install
 ```
 
-For a shared lockfile, set `lock_file: toolchain.lock.yaml` under `toolchain:` in `atmos.yaml`. Pass the updated lockfile from one platform to the next so each
-run adds its entries to the same file. Review and commit that lockfile with `.tool-versions`
-before CI runs its frozen install.
+Repeat on each required OS and architecture, passing the updated project lockfile to the next
+platform so each run adds its entries to the same file. Review and commit the lockfile with
+`.tool-versions` before CI runs its frozen install.
 
 ## Shell Integration
 
