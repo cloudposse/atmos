@@ -48,6 +48,9 @@ toolchain:
   # Maximum simultaneous tool installs (default: 4)
   max_concurrency: 4
 
+  # Override how long downloads can go without progress
+  download_idle_timeout: 45s
+
   # Which tools Atmos installs automatically: never | declared | auto | always (default: auto)
   install: auto
 ```
@@ -179,6 +182,7 @@ and Atmos version switching:
 | `ATMOS_TOOLCHAIN_FILE_PATH` | The version manifest path, including both `file_path` and `versions_file`. |
 | `ATMOS_TOOLCHAIN_INSTALL_PATH` | The binary installation directory, `install_path`. |
 | `ATMOS_TOOLCHAIN_INSTALL` | The automatic install policy, [`install`](#install). |
+| `ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT` | The tool download idle timeout, [`download_idle_timeout`](#download-idle-timeout). |
 
 Absolute paths are used as supplied. Relative paths resolve from the configured project base.
 Without a project, an explicit installation path is still honored; XDG storage remains the default.
@@ -192,6 +196,27 @@ ATMOS_TOOLCHAIN_INSTALL_PATH=/shared/atmos-tools atmos toolchain install
 
 The toolchain command's existing `--tool-versions` and `--toolchain-path` flags take precedence
 over these environment variables.
+
+### Download idle timeout {#download-idle-timeout}
+
+`toolchain.download_idle_timeout` sets how long a download can go without progress.
+It applies to regular tool downloads and to Atmos artifacts selected by pull request, branch,
+or commit. With the setting omitted, regular downloads use `30s` and development artifacts use
+`5m`.
+
+Atmos starts the idle window when it sends the request and renews it whenever it reads body bytes.
+Development artifact downloads also renew it at redirects and when response headers arrive.
+Atmos closes a stalled request when its idle window expires. Regular downloads follow the
+normal retry policy.
+
+Use a positive Atmos duration, such as `500ms`, `45s`, `1m30s`,
+`1d12h`, `hourly`, or ISO 8601 `PT45S`. Bare numbers, including fractional values, mean seconds.
+Set `ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT` for a single run to override the project setting.
+When both are absent, Atmos uses the default for the download type.
+
+```shell
+ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT=1m atmos toolchain install atmos@1.235.1
+```
 
 ## Package Verification
 
