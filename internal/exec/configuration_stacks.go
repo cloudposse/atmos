@@ -215,7 +215,7 @@ func (inputs boundInputs) bindImmediate(bound stackInputType, value any, overrid
 		if !ok || overrides == nil {
 			return nil
 		}
-		projected, survives := overrides.project(object)
+		projected, survives := overrides.project(object, true)
 		if !survives {
 			return nil
 		}
@@ -436,7 +436,7 @@ func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, er
 		if !ok {
 			return value, nil
 		}
-		projected, survives := layers.project(object)
+		projected, survives := layers.project(object, false)
 		if !survives {
 			return value, nil
 		}
@@ -451,12 +451,15 @@ func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, er
 	}
 }
 
-func (layers inputLayers) project(object map[string]any) (map[string]any, bool) {
+func (layers inputLayers) project(object map[string]any, beforeMerge bool) (map[string]any, bool) {
 	projected := make(map[string]any, len(object))
-	// The component may supply a required attribute absent from the bound object.
+	// Before merging, reserve required attributes supplied by the component.
+	// After evaluation the object already reflects deletions from !unset.
 	for _, layer := range layers {
 		for key := range layer {
-			projected[key] = nil
+			if _, present := object[key]; beforeMerge || present {
+				projected[key] = nil
+			}
 		}
 	}
 	survives := false
@@ -468,7 +471,7 @@ func (layers inputLayers) project(object map[string]any) (map[string]any, bool) 
 			continue
 		}
 		if nested, ok := value.(map[string]any); ok && children != nil {
-			if child, kept := children.project(nested); kept {
+			if child, kept := children.project(nested, beforeMerge); kept {
 				projected[key] = child
 				survives = true
 			}

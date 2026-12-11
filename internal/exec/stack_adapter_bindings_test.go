@@ -325,3 +325,34 @@ components:
 		})
 	}
 }
+
+func TestDeferredMapBindingHonorsUnset(t *testing.T) {
+	t.Setenv("ATMOS_DEFERRED_FLAG", "false")
+	config := bindingTestConfig(t, `name: prod
+vars:
+  payload: {enabled: !env ATMOS_DEFERRED_FLAG, extra: true}
+components:
+  terraform:
+    app:
+      vars:
+        config: {extra: !unset '', explicit_null: null}
+        options: {required: authored}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config: {name: payload, type: '["map","bool"]'}
+            options: {name: payload, type: '["object",{"enabled":"bool","required":"string"}]'}
+`)
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	wantMap := map[string]any{"enabled": false, "explicit_null": nil}
+	wantObject := map[string]any{"enabled": false, "required": "authored"}
+	require.Equal(t, wantMap, info.ComponentVarsSection["config"])
+	require.Equal(t, wantObject, info.ComponentVarsSection["options"])
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, wantMap, app["vars"].(map[string]any)["config"])
+	require.Equal(t, wantObject, app["vars"].(map[string]any)["options"])
+}
