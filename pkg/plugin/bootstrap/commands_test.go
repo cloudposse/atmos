@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/plugin/extension"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
+	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 func TestInstalledCommandShortcutReadsOnlyMetadata(t *testing.T) {
@@ -46,5 +49,69 @@ func TestCommandEnvironmentRequiresNamedGrants(t *testing.T) {
 	for _, invalid := range []any{"APPROVED", []any{"*"}, []any{true}} {
 		_, err = commandProcessEnvironment(invalid, env)
 		require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	}
+}
+
+func TestTerminalGrantMatchesOnlyTheSelectedVerb(t *testing.T) {
+	metadata := map[string]any{"terminal_subcommand": "shell", "terminal_value_flags": []any{"-n", "--namespace", "--context"}}
+	for _, args := range [][]string{{"shell", "message"}, {"--context", "east", "-n", "one", "shell", "message"}, {"--namespace=one", "shell"}, {"-none", "shell"}} {
+		require.True(t, requestsTerminal(metadata, args), args)
+	}
+	for _, args := range [][]string{{"exec", "message", "--", "shell"}, {"--namespace", "shell", "logs"}, {"--", "shell"}, {"--unknown", "shell"}, {"-n"}, {}} {
+		require.False(t, requestsTerminal(metadata, args), args)
+	}
+}
+
+func TestExplicitCallerIdentityLeavesProjectDefaultsIntact(t *testing.T) {
+	defaults := map[string]any{"identity": "reader", "namespace": "team"}
+	meta := map[string]any{"caller_identity_setting": "identity"}
+	configured, err := commandSettings(defaults, meta, "")
+	require.NoError(t, err)
+	require.Equal(t, defaults, configured)
+	unbound, err := commandSettings(defaults, nil, "writer")
+	require.NoError(t, err)
+	require.Equal(t, defaults, unbound)
+	disabled, err := commandSettings(defaults, meta, "false")
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"namespace": "team"}, disabled)
+	_, err = commandSettings(defaults, meta, "__SELECT__")
+	require.ErrorIs(t, err, errUtils.ErrInvalidArguments)
+	overridden, err := commandSettings(defaults, meta, "writer")
+	require.NoError(t, err)
+	require.Equal(t, "writer", overridden["identity"])
+	require.Equal(t, "reader", defaults["identity"])
+}
+
+func TestInteractiveArgumentsGrantOnlyDeclaredVerbs(t *testing.T) {
+	meta := map[string]any{"instance_flag": "--instance", "prompt_subcommands": []any{"reconcile", "exec"}, "terminal_value_flags": []any{"--namespace"}}
+	require.True(t, requestsTerminal(meta, []string{"--instance", "alias", "reconcile"}))
+	require.True(t, requestsTerminal(meta, []string{"--instance=alias", "reconcile"}))
+	require.True(t, requestsTerminal(meta, []string{"--interactive=true", "--namespace", "team", "reconcile"}))
+	for _, args := range [][]string{{"logs"}, {"get"}, {"--interactive=false", "reconcile"}, {"--namespace", "exec", "get"}, {"--", "reconcile"}} {
+		require.False(t, requestsTerminal(meta, args))
+	}
+}
+
+func TestInstanceSelectionRequiresSamePackageAndArtifact(t *testing.T) {
+	release := schema.PluginPackage{Source: "oci://registry.example.org/operator"}
+	first := extension.Activation{Package: "cloudposse/operator", Executable: "/cache/sha/bin", Description: &pluginv1.DescribeResponse{ManifestDigest: "same"}}
+	first.Name = "operator"
+	other := first
+	require.True(t, sameCommandSource(&release, &release, &first, &other))
+	other.Package = "unrelated/operator"
+	require.False(t, sameCommandSource(&release, &release, &first, &other))
+	other = first
+	other.Executable = "/cache/different/bin"
+	require.False(t, sameCommandSource(&release, &release, &first, &other))
+	other = first
+	other.Name = "other"
+	require.False(t, sameCommandSource(&release, &release, &first, &other))
+	unrelated := schema.PluginPackage{Source: "oci://elsewhere/operator"}
+	require.False(t, sameCommandSource(&release, &unrelated, &first, &first))
+	meta := map[string]any{"terminal_value_flags": []any{"--context"}}
+	for _, args := range [][]string{{"exec", "target", "--", "tool", "--instance", "remote"}, {"logs", "--context", "--instance"}} {
+		name, err := readInstanceFlag(args, "--instance", meta)
+		require.NoError(t, err)
+		require.Empty(t, name)
 	}
 }

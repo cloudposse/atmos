@@ -1,4 +1,4 @@
-# Record the running local demo. Lifecycle ownership stays with `atmos portal up/down`.
+# Record the running local demo. Lifecycle ownership stays with `atmos backstage up/down`.
 casts = module.load("../../casts.star")
 checks = module.load("../../cast_checks.star")
 
@@ -17,11 +17,11 @@ config["policy"] = policy
 rec = cast.recorder(title = "Backstage service catalog: provision with Atmos and Gitea", **config)
 
 rec.comment("Backstage + Gitea Actions + an AWS emulator, managed by Atmos")
-rec.run("atmos portal status", expect = "atmos-local-container-backstage", interval = "2s")
+rec.run("atmos backstage status", expect = "atmos-local-container-backstage", interval = "2s")
 rec.comment("Test the catalog, TechDocs, stack inheritance, and input validation")
 rec.comment("Then request a service: PR -> plan -> merge -> provision S3 -> register in Backstage")
 rec.run(
-    "atmos portal test --provision",
+    "atmos backstage test --provision",
     expect = ["9 passed, 0 failed", "git-to-catalog", "1 passed, 0 failed"],
     reject = ["[failed]", "panic:", "Traceback"],
     timeout = "15m",

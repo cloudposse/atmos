@@ -1,5 +1,5 @@
 # Configure the protected branch to require this check and a review of the latest push.
-name: Atmos branch plan
+name: Atmos revision plan
 on:
   pull_request:
     types: [opened, reopened, synchronize]
@@ -19,7 +19,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          atmos operator branch-plan --summary-file "$GITHUB_STEP_SUMMARY" -n platform --service-account atmos-planner platform "$REVISION" prod networking
+          atmos operator plan --summary-file "$GITHUB_STEP_SUMMARY" -n platform --service-account atmos-planner platform "$REVISION" prod networking
           if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -lt 60000 ]; then
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
           else

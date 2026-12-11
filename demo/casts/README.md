@@ -104,11 +104,11 @@ atmos casts generate examples kubernetes-operator reviewed-apply
 atmos casts validate examples kubernetes-operator reviewed-apply
 ```
 
-Generation starts disposable K3s, Gitea, and Floci emulators, publishes the example in Gitea, and records the branch plan, S3 artifacts, PR review, merge, and applied Kubernetes output. Validation checks the saved cast offline. This recording is opt-in because it builds a controller image and starts containers.
+Generation starts disposable K3s, Gitea, and Floci emulators, publishes the example in Gitea, and records the revision plan, S3 artifacts, PR review, merge, applied Kubernetes output, controller log stream and same-revision reconciliation result. Validation checks the saved cast offline. This recording is opt-in because it builds a controller image and starts containers.
 
 ## Backstage service catalog
 
-Start `examples/backstage` with `atmos portal up`, then run from this directory:
+Start `examples/backstage` with `atmos backstage up`, then run from this directory:
 
 ```sh
 atmos casts generate examples backstage service-catalog

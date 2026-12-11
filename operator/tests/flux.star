@@ -56,7 +56,7 @@ def review_kubernetes(s, sha, pr):
     # ConfigMap. An existing version must survive preview of the replacement.
     before = marker_version()
     summary = s["work"] + "/kubernetes-pr-" + str(pr) + ".md"
-    plan = operator(["branch-plan", "--kind", "kubernetes", "--service-account", "demo-manifests",
+    plan = operator(["plan", "--kind", "kubernetes", "--service-account", "demo-manifests",
                      "demo", sha, "local", "release-marker"], env={"GITHUB_STEP_SUMMARY": summary}).stdout.strip()
     check(regex.search("^plan-[a-f0-9]{64}$", plan), "Missing Kubernetes preview ID")
     check(before == marker_version(), "Kubernetes preview changed the live ConfigMap")

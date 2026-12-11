@@ -26,6 +26,28 @@ def fixture(work, name, manifests=None, action="apply"):
         fs.write_file(directory + "/manifest.yaml", manifests, mode=0o600)
     return atmos.run(["kubernetes", action, name, "-s", "test"], working_directory=project, output="capture")
 
+def prepare_diagnostic_runners(work, image):
+    # Two owned Pods emit distinguishable lines while a same-named component
+    # in another namespace emits its own. Neither namespace runs a controller.
+    namespaces = ["operator-diagnostics", "operator-neighbor"]
+    targets, pods = [], []
+    for ns in namespaces:
+        targets.append({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns}})
+        targets.append({"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent", "metadata": {"name": "probe", "namespace": ns},
+                        "spec": {"repositoryRef": {"name": "unused"}, "stack": "test", "component": "probe", "kind": "terraform", "suspend": True}})
+    fixture(work, "diagnostic-target", "\n---\n".join([json.encode(o) for o in targets]))
+    for ns in namespaces:
+        owner = {"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent", "name": "probe", "controller": True,
+                 "uid": resource("atmoscomponent", "probe", ns)["metadata"]["uid"]}
+        for name in (["diagnostic-run", "diagnostic-peer"] if ns == namespaces[0] else ["neighbor-run"]):
+            pods.append({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "namespace": ns, "ownerReferences": [owner],
+                         "labels": {"atmos.tools/component-uid": owner["uid"]}}, "spec": {"restartPolicy": "Never",
+                         "containers": [{"name": "runner", "image": image, "imagePullPolicy": "Never",
+                                         "command": ["/bin/sh", "-c", 'echo diagnostic-ready "$HOSTNAME"; sleep 600']}]}})
+    fixture(work, "diagnostic-runner", "\n---\n".join([json.encode(p) for p in pods]))
+    for p in pods:
+        kubectl(["-n", p["metadata"]["namespace"], "wait", "pod/" + p["metadata"]["name"], "--for=condition=Ready", "--timeout=1m"])
+
 def resource(kind, name, namespace="default"):
     return kubectl(["-n", namespace, "get", kind, name, "-o", "json"]).data
 
@@ -94,6 +116,21 @@ def _operator_package(root, work, directory, arch):
     fs.write_file(consumer + "/atmos.yaml", json.encode(installed), overwrite=True)
     atmos.run(["plugin", "install", "--frozen"], working_directory=consumer, output="capture")
     os.setenv("ATMOS_OPERATOR_TEST_PROJECT", consumer)
+
+def configure_instances(project, work, default_namespace, other_namespace):
+    # Bind two aliases to the same built OCI release using the ordinary installer.
+    path = project + "/atmos.yaml"
+    config = yaml.decode(fs.read_file(path))
+    package = config["plugins"]["packages"]["operator"]
+    atmos.run(["plugin", "install", package["source"], "--as", "operator-bar",
+               "--version", package["version"], "--from-layout", work + "/image/operator-layout"],
+              working_directory=project, output="capture")
+    config = yaml.decode(fs.read_file(path))
+    packages = config["plugins"]["packages"]
+    packages["operator"]["config"] = {"namespace": default_namespace}
+    packages["operator-bar"]["command_environment"] = package["command_environment"]
+    packages["operator-bar"]["config"] = {"namespace": other_namespace}
+    fs.write_file(path, json.encode(config), overwrite=True)
 
 def _runner_image(root, work, cluster, image, ip):
     directory = work + "/image"

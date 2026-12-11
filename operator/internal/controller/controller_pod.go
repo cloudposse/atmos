@@ -295,7 +295,7 @@ func (r *componentReconciliation) activePod(ctx context.Context) (*core.Pod, err
 		if !metav1.IsControlledBy(p, o) {
 			continue
 		}
-		if s.FinishedRun == p.Name && s.RunReason == reasonRunnerFailed {
+		if s.FinishedRun == p.Name && (p.Status.Phase == core.PodSucceeded || p.Status.Phase == core.PodFailed) {
 			r.retainedPod = p
 			continue
 		}

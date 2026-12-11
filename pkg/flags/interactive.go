@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	uiutils "github.com/cloudposse/atmos/internal/tui/utils"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/flags/prompt"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/terminal"
@@ -119,37 +120,13 @@ func PromptForValue(name, title string, options []string) (string, error) {
 		return "", fmt.Errorf("%w: %s", errUtils.ErrNoOptionsAvailable, name)
 	}
 
-	var choice string
-
-	// Create custom keymap that adds ESC to quit keys.
-	keyMap := huh.NewDefaultKeyMap()
-	keyMap.Quit = key.NewBinding(
-		key.WithKeys("ctrl+c", "esc"),
-		key.WithHelp("ctrl+c/esc", "quit"),
-	)
-
-	// Use Form with Group (like auth identity selector) for better cursor behavior.
-	// This approach lets the cursor move through the list instead of scrolling the list.
-	form := huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Title(title).
-				Description("Press ctrl+c or esc to cancel").
-				Options(huh.NewOptions(options...)...).
-				Value(&choice),
-		),
-	).WithKeyMap(keyMap).WithTheme(uiutils.NewAtmosHuhTheme())
-
-	// Run form.
-	if err := runForm(form); err != nil {
-		// Check if user aborted (Ctrl+C, ESC, etc.).
-		if errors.Is(err, huh.ErrUserAborted) {
+	choice, err := prompt.Value(title, options, runForm)
+	if err != nil {
+		if errors.Is(err, errUtils.ErrUserAborted) {
 			ui.Warning("Selection cancelled")
-			return "", errUtils.ErrUserAborted
 		}
-		return "", fmt.Errorf("prompt failed: %w", err)
+		return "", err
 	}
-
 	// Show what was selected for terminal history visibility.
 	ui.Infof("Selected %s `%s`", name, choice)
 

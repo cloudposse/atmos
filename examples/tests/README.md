@@ -49,7 +49,3 @@ hooks:
 `on_failure: fail` makes failed checks fail the deployment command. The test group
 itself defaults to `fail.mode: wait_all`; use `fail_fast` to cancel remaining tests
 or `best_effort` to report failures without failing the group.
-
-The recorded demo is published at
-`website/static/casts/examples/tests/tests.cast`. Regenerate it from the repository
-root with `atmos --chdir=demo/casts casts generate demo fixtures tests`.

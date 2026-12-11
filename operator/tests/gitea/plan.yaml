@@ -1,4 +1,4 @@
-name: Atmos branch plan
+name: Atmos revision plan
 on:
   pull_request:
     types: [opened, reopened, synchronize]

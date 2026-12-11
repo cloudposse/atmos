@@ -1,5 +1,5 @@
 # Run from demo/casts with the checkout's Atmos on PATH.
-load("../../../../operator/tests/cluster.star", "flux_emulators", "prepare_fixtures", "run", "until")
+load("../../../../operator/tests/cluster.star", "configure_instances", "flux_emulators", "prepare_fixtures", "run", "until")
 load("../../../../operator/tests/review.star", "ROUTE", "api", "branch_indexed", "commit", "git")
 
 def prepare_lab():
@@ -38,7 +38,8 @@ def prepare_lab():
     fs.write_file(project + "/atmos.yaml", json.encode(configuration), overwrite=True)
     run(["cp", consumer + "/.atmos.plugins.lock.yaml", project])
     command(["kubernetes", "apply", "namespace", "-s", "demo"])
-    command(["operator", "install", "-n", "operator-demo", "--image", image])
+    configure_instances(project, work, "default", "operator-demo")
+    command(["plugin", "run", "operator", "--", "install", "--instance", "operator-bar", "--image", image])
     for component in ["access", "source"]:
         command(["kubernetes", "apply", component, "-s", "demo"])
     # The sandbox is local. Keep credentials and kubeconfig outside the recording.

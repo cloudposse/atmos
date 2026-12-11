@@ -39,10 +39,10 @@ On a feature branch, edit `vars.message` for the Terraform component in `stacks/
 
 ```shell
 PR_HEAD_SHA=$(git rev-parse HEAD)
-atmos operator branch-plan --summary-file preview.md -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message
+atmos operator plan --summary-file preview.md -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message
 ```
 
-The command prints a plan ID and writes the human-readable preview to `preview.md`. Attach the preview to the PR for the reviewer. The planner also writes a receipt to Kubernetes and uploads the saved Terraform plan under `demo/message/` in the configured bucket. For GitHub Actions, copy the workflow template from `operator/github/branch-plan.yaml.in` in your Atmos checkout and configure it for the demo repository, stack, and runner service account. Require the plan check and approval of the latest commit in your branch rules.
+The command prints a plan ID and writes the human-readable preview to `preview.md`. Attach the preview to the PR for the reviewer. The planner also writes a receipt to Kubernetes and uploads the saved Terraform plan under `demo/message/` in the configured bucket. For GitHub Actions, copy the workflow template from `operator/github/plan.yaml.in` in your Atmos checkout and configure it for the demo repository, stack, and runner service account. Require the plan check and approval of the latest commit in your branch rules.
 
 ## Apply the reviewed change
 
@@ -57,6 +57,17 @@ kubectl -n operator-demo get secret demo-outputs -o go-template='{{index .data "
 
 Look for `Applied`, the merged source revision and the plan ID. The Secret contains the message from the reviewed stack. A fresh plan without a matching receipt reports `PlanMismatch`. A corrupt or unavailable stored artifact fails the run.
 
+## Inspect and retry the deployment
+
+```shell
+atmos operator logs -n operator-demo --tail 20
+atmos operator reconcile message -n operator-demo
+atmos operator logs -n operator-demo --tail 4 -f
+atmos operator get message -n operator-demo
+```
+
+Reconcile requests another run at the same commit with `approvePlan: reviewed`. Once the creation has applied, Terraform sees a converged resource. The new plan differs from the reviewed creation plan, so the component reports `PlanMismatch`. Its deployed output stays intact. Controller log lines identify the namespace, Pod and container. Follow reads every controller replica and attaches to replacements during rollouts until Ctrl+C. Use `--tail 0 -f` for new output only.
+
 ## Clean up
 
 Remove the delivery manifests from GitOps first if a GitOps controller manages them. Keep the operator, its credentials, and Terraform state available until the component's destroy finalizer finishes.
@@ -68,3 +79,48 @@ atmos kubernetes delete namespace -s demo
 ```
 
 This removes the entire demo namespace. Shared operator CRDs and the external S3 bucket remain. Use the bucket's retention policy for saved plans.
+
+## Choose an operator installation
+
+A single installation needs one package entry. The caller's Atmos identity belongs under
+`config` beside the Kubernetes namespace.
+
+```yaml
+plugins:
+  packages:
+    operator:
+      source: oci://ghcr.io/cloudposse/atmos/plugins/operator
+      version: "0.1.0"
+      config:
+        identity: platform
+        namespace: team-a
+```
+
+Run `atmos plugin run operator -- logs` to read this controller. To target a second
+installation on the same cluster, add this sibling under `plugins.packages` in the same
+file and run `atmos plugin install` to install the declared aliases.
+
+```yaml
+    operator-bar:
+      source: oci://ghcr.io/cloudposse/atmos/plugins/operator
+      version: "0.1.0"
+      config:
+        identity: platform
+        namespace: team-b
+```
+
+```shell
+atmos plugin run operator -- logs --instance operator-bar --tail 20
+atmos plugin run operator -- plan message --instance operator-bar
+atmos plugin run operator -- reconcile message --instance operator-bar
+```
+
+Use the `context` and `kubeconfig` settings when the cluster differs from the current
+kubeconfig context. Explicit flags take precedence. With an explicit Atmos identity,
+the kubeconfig must use an Atmos EKS, AKS or GKE token command. The token command uses the calling Atmos executable. Grant any additional environment
+required by your credential provider explicitly through `command_environment`. Runner Pods use Kubernetes service
+accounts. Set `planner_service_account` to choose the account for revision previews.
+
+Projects using Atmos profiles can place the same flat package settings in
+`profiles/payments/atmos.yaml` and `profiles/platform/atmos.yaml`. On a terminal,
+operations prompt for missing required inputs. Bare logs already has a complete scope.

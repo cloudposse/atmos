@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kjson "k8s.io/apimachinery/pkg/util/json"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cloudposse/atmos/operator/internal/api"
@@ -73,7 +74,14 @@ func (s *status) reportReady(ctx context.Context, c client.Client, o *unstructur
 		return err
 	}
 	next.Object["status"] = fields
-	return c.Status().Update(ctx, next)
+	if err := c.Status().Update(ctx, next); err != nil {
+		return err
+	}
+	prior := meta.FindStatusCondition(prev.Conditions, "Ready")
+	if prior == nil || prior.Reason != ready.Reason || prev.ObservedRevision != revision || prev.ObservedGeneration != s.ObservedGeneration {
+		ctrl.Log.Info("Reconciled", "kind", o.GetKind(), "name", o.GetName(), "namespace", o.GetNamespace(), "reason", ready.Reason, "revision", revision)
+	}
+	return nil
 }
 
 func readyMessage(s *status, reason string) string {

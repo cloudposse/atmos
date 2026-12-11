@@ -317,7 +317,7 @@ func (r *componentReconciliation) schedule(ctx context.Context, url string) erro
 	if blocked := r.runPolicyCondition(ctx, deleting); blocked != nil {
 		return s.reportReady(ctx, r.Client, o, spec.Revision, blocked)
 	}
-	// Keep the last preview or failed run available for inspection until a new run is due.
+	// Keep the last finished run available for inspection until a new run is due.
 	if r.retainedPod != nil {
 		return client.IgnoreNotFound(r.Delete(ctx, r.retainedPod))
 	}

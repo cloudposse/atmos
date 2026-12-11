@@ -15,3 +15,10 @@ components:
           options:
             bucket: operator-reviewed-plans
             region: us-east-1
+plugins:
+  packages:
+    operator:
+      source: oci://ghcr.io/cloudposse/atmos/plugins/operator
+      version: "0.1.0"
+      config:
+        namespace: operator-demo

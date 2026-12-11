@@ -43,3 +43,20 @@ authenticate.
 ```shell
 atmos plugin run corporate --
 ```
+
+An installed plugin can expose its command directly in Atmos. For example, when the
+OIDC starter is the only installed package exporting `about`, run its command with
+`atmos about`. Built-in and project commands have priority. Use the explicit
+package alias when two packages export the same name.
+
+A plugin can also declare a flag for selecting an installation. For a command
+that declares `instance_flag: --instance`, the following invocation reads settings
+and environment grants from `team-b`:
+
+```shell
+atmos plugin run team-a -- --instance team-b status
+```
+
+Both aliases must select the same plugin release and command. The command defines
+its own arguments, including whether it supports a `status` operation. Arguments
+after a second `--` stay with the invoked program.

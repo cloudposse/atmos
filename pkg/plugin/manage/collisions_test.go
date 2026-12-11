@@ -50,3 +50,20 @@ func TestCollisionsReportTwoOwnersAndBuiltinsDeterministically(t *testing.T) {
 		"a": {{Capability: "command", Name: "one"}}, "b": {{Capability: "command", Name: "two"}},
 	})))
 }
+
+func TestCommandAliasesRequireAnIdenticalLockedRelease(t *testing.T) {
+	entry := pluginlock.Entry{Source: "oci://acme/operator", Plugin: "acme/operator", Version: "1.0.0", IndexDigest: "sha256:123", Exports: []pluginlock.Export{{Capability: "command", Name: "operator"}}}
+	f := pluginlock.New()
+	f.Spec.Packages = map[string]pluginlock.Entry{"operator": entry, "team-b": entry}
+	require.NoError(t, checkCollisions(f))
+	for _, mutate := range []func(*pluginlock.Entry){func(e *pluginlock.Entry) { e.IndexDigest = "sha256:456" }, func(e *pluginlock.Entry) { e.Plugin = "another/operator" }, func(e *pluginlock.Entry) { e.Version = "2.0.0" }, func(e *pluginlock.Entry) { e.Source = "oci://another/operator" }} {
+		other := entry
+		mutate(&other)
+		f.Spec.Packages["team-b"] = other
+		require.ErrorIs(t, checkCollisions(f), errUtils.ErrDuplicatePluginExtension)
+	}
+	entry.Exports = []pluginlock.Export{{Capability: "auth.identity", Name: "acme/identity"}}
+	f.Spec.Packages["operator"] = entry
+	f.Spec.Packages["team-b"] = entry
+	require.ErrorIs(t, checkCollisions(f), errUtils.ErrDuplicatePluginExtension)
+}

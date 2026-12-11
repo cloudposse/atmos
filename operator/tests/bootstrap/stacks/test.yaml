@@ -16,6 +16,9 @@ components:
         uri: https://github.com/fluxcd/flux2/releases/download/v2.6.4/install.yaml
       paths: ["."]
     # The scenarios materialize these manifests in the disposable project.
+    identity-rbac: {}
+    diagnostic-target: {}
+    diagnostic-runner: {}
     runner-rbac: {}
     helm-teardown: {}
     irsa-check: {}

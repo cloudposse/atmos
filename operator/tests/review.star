@@ -71,7 +71,7 @@ def branch_indexed(s, sha):
     return response.exit_code == 0 and response.data["commit"]["id"] == sha
 
 def plan(revision, env={}):
-    result = operator(["branch-plan", "--service-account", "demo-runner", "demo", revision, "local", "example"], env=env).stdout.strip()
+    result = operator(["plan", "--service-account", "demo-runner", "demo", revision, "local", "example"], env=env).stdout.strip()
     check(regex.search("^plan-[a-f0-9]{64}$", result), "Missing reviewed plan ID")
     return result
 
