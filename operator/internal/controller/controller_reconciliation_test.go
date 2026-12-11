@@ -374,3 +374,44 @@ func TestSchedulingFailureReportsResolvedRepositoryRevision(t *testing.T) {
 	_, err = dependencyReady([]unstructured.Unstructured{*r.object}, &consumer, "", dependencyRef{Kind: "terraform", Stack: "dev", Component: "producer"})
 	require.ErrorIs(t, err, errUtils.ErrOperatorFailedDependency)
 }
+
+func TestReservedDeployChecksTrackedRevisionAtRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name, revision string
+		poll           time.Time
+	}{
+		{"fresh", strings.Repeat("a", 40), time.Now()},
+		{"advanced", strings.Repeat("b", 40), time.Now()},
+		{"stale", strings.Repeat("a", 40), time.Now().Add(-time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTeardownRun(t, &api.ComponentSpec{Kind: "terraform", RepositoryRef: api.Reference{Name: "repo"}, ApprovePlan: "auto", Destroy: true})
+			repo := api.Object(api.Repository)
+			repo.SetName("repo")
+			repo.SetNamespace(r.object.GetNamespace())
+			repo.Object[api.SpecField] = map[string]any{"url": teardownRepository}
+			repo.Object["status"] = map[string]any{"resolvedRevision": tc.revision, "lastPollTime": tc.poll.UTC().Format(time.RFC3339)}
+			ctx := t.Context()
+			require.NoError(t, r.Create(ctx, repo))
+			// The pending Pod pins the revision seen when it was scheduled.
+			r.spec.Revision = strings.Repeat("a", 40)
+			require.NoError(t, r.schedule(ctx, teardownRepository))
+			refreshTeardownRun(t, r)
+			require.NoError(t, r.observePod(ctx, teardownPod(t, r)))
+			refreshTeardownRun(t, r)
+			pod := teardownPod(t, r)
+			require.NotEmpty(t, pod.Spec.SchedulingGates)
+			require.NoError(t, r.observePod(ctx, pod))
+			switch tc.name {
+			case "fresh":
+				require.Empty(t, teardownPod(t, r).Spec.SchedulingGates)
+			case "advanced":
+				require.True(t, apierrors.IsNotFound(r.Get(ctx, client.ObjectKeyFromObject(pod), &core.Pod{})))
+			case "stale":
+				require.NotEmpty(t, teardownPod(t, r).Spec.SchedulingGates)
+				refreshTeardownRun(t, r)
+				require.Equal(t, "SourceStale", r.status.Conditions[0].Reason)
+			}
+		})
+	}
+}

@@ -26,44 +26,53 @@ Use a disposable Kubernetes cluster, the Atmos CLI, and an existing S3 planfile 
 ```shell
 atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
 atmos kubernetes apply namespace -s demo
-atmos operator install -n operator-demo
+atmos operator install
 atmos kubernetes apply access -s demo
 atmos kubernetes apply source -s demo
+atmos kubernetes apply delivery -s demo
 ```
 
 Configure workload credentials for the `demo-runner` service account so its Pods can read and write planfiles in your bucket. The example shares this account between preview and apply. A production setup can give write access to the planner and read access to the deploy runner.
 
 ## Review a change
 
-On a feature branch, edit `vars.message` for the Terraform component in `stacks/demo.yaml`, commit, push and open a pull request. Run the planner against that branch's full commit SHA. This command runs on a trusted CI runner or a workstation with access to the demo namespace.
+Configure the GitHub Actions template in `operator/github/plan.yaml.in` for repository
+`source`, stack `demo`, component `message` and service account `demo-runner` in
+`operator-demo`. Require **Reviewed plan available** and approval of the latest push.
+This is a one-time setup for a trusted CI runner with access to your cluster.
+
+Change `vars.message` in `stacks/demo.yaml`, push the feature branch and open a PR.
+CI attaches the proposed change to the PR and the planner saves its receipt in the
+namespace. To read the resource and output changes from your own checkout, run:
 
 ```shell
-PR_HEAD_SHA=$(git rev-parse HEAD)
-atmos operator plan --summary-file preview.md -n operator-demo --service-account demo-runner source "$PR_HEAD_SHA" demo message
+atmos operator plan source HEAD demo message
 ```
 
-The command prints a plan ID and writes the human-readable preview to `preview.md`. Attach the preview to the PR for the reviewer. The planner also writes a receipt to Kubernetes and uploads the saved Terraform plan under `demo/message/` in the configured bucket. For GitHub Actions, copy the workflow template from `operator/github/plan.yaml.in` in your Atmos checkout and configure it for the demo repository, stack, and runner service account. Require the plan check and approval of the latest commit in your branch rules.
+On an interactive terminal, `atmos operator plan` also prompts for the preview operation
+and its target. The planner reads the pushed commit at HEAD. Review the plan in the PR
+and merge through your Git host.
 
-## Apply the reviewed change
+## Check the deployment
 
-After approval and merge, apply the delivery resources once. Argo CD or Flux can own these same manifests in a GitOps installation. The controller watches `main`, compares its fresh plan to the receipt and the stored artifact, and applies the verified fresh plan.
+The controller watches the merged branch, verifies its fresh plan against the reviewed
+receipt and stored artifact, and writes the applied message to the `demo-outputs` Secret.
+Read the component status with:
 
 ```shell
-atmos kubernetes apply delivery -s demo
-kubectl -n operator-demo wait atmoscomponent/message --for=condition=Ready --timeout=2m
-atmos operator get message -n operator-demo
-kubectl -n operator-demo get secret demo-outputs -o go-template='{{index .data "message" | base64decode}}{{"\n"}}'
+atmos operator get message --status
 ```
 
-Look for `Applied`, the merged source revision and the plan ID. The Secret contains the message from the reviewed stack. A fresh plan without a matching receipt reports `PlanMismatch`. A corrupt or unavailable stored artifact fails the run.
+`Applied` means the deployment finished. `PlanMismatch` means the current plan needs
+a fresh review. Use `atmos operator get message` for the revision and plan identifier.
 
 ## Inspect and retry the deployment
 
 ```shell
-atmos operator logs -n operator-demo --tail 20
-atmos operator reconcile message -n operator-demo
-atmos operator logs -n operator-demo --tail 4 -f
-atmos operator get message -n operator-demo
+atmos operator logs --tail 20
+atmos operator reconcile message
+atmos operator logs --tail 4 -f
+atmos operator get message
 ```
 
 Reconcile requests another run at the same commit with `approvePlan: reviewed`. Once the creation has applied, Terraform sees a converged resource. The new plan differs from the reviewed creation plan, so the component reports `PlanMismatch`. Its deployed output stays intact. Controller log lines identify the namespace, Pod and container. Follow reads every controller replica and attaches to replacements during rollouts until Ctrl+C. Use `--tail 0 -f` for new output only.
@@ -73,8 +82,8 @@ Reconcile requests another run at the same commit with `approvePlan: reviewed`. 
 Remove the delivery manifests from GitOps first if a GitOps controller manages them. Keep the operator, its credentials, and Terraform state available until the component's destroy finalizer finishes.
 
 ```shell
-atmos operator delete message -n operator-demo
-atmos operator uninstall -n operator-demo
+atmos operator delete message
+atmos operator uninstall
 atmos kubernetes delete namespace -s demo
 ```
 
@@ -96,7 +105,7 @@ plugins:
         namespace: team-a
 ```
 
-Run `atmos plugin run operator -- logs` to read this controller. To target a second
+Run `atmos operator logs` to read this controller. To target a second
 installation on the same cluster, add this sibling under `plugins.packages` in the same
 file and run `atmos plugin install` to install the declared aliases.
 
@@ -110,9 +119,9 @@ file and run `atmos plugin install` to install the declared aliases.
 ```
 
 ```shell
-atmos plugin run operator -- logs --instance operator-bar --tail 20
-atmos plugin run operator -- plan message --instance operator-bar
-atmos plugin run operator -- reconcile message --instance operator-bar
+atmos operator logs --instance operator-bar --tail 20
+atmos operator plan message --instance operator-bar
+atmos operator reconcile message --instance operator-bar
 ```
 
 Use the `context` and `kubeconfig` settings when the cluster differs from the current

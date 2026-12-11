@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -14,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	gogit "github.com/go-git/go-git/v5"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	core "k8s.io/api/core/v1"
@@ -40,6 +44,8 @@ func operatorCommands(directory string, environment map[string]string, interacti
 	var image string
 	var allowPrompt bool
 	var previewOptions operator.PreviewOptions
+	var planFormat string
+	var statusOnly bool
 	var diff, upgrade bool
 	group := &cobra.Command{Use: "operator", Short: "Manage Atmos components on Kubernetes"}
 	group.PersistentFlags().String("instance", "", "Use a sibling package alias configured for the same Atmos operator plugin")
@@ -64,9 +70,13 @@ func operatorCommands(directory string, environment map[string]string, interacti
 	install.Flags().BoolVar(&diff, "diff", false, "Preview manifest changes (exit 0 for a match, 1 for differences)")
 	install.Flags().BoolVar(&upgrade, "upgrade", false, "Upgrade an existing installation")
 	add("uninstall", "Remove the namespace controller and its installation resources", cobra.NoArgs, func(cmd *cobra.Command, _ []string, c operator.Cluster) error { return c.Uninstall(cmd.Context()) })
-	add("get [name]", "Inspect component status", cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string, c operator.Cluster) error {
+	get := add("get [name]", "Inspect component status", cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string, c operator.Cluster) error {
+		if statusOnly {
+			return c.ListStatus(cmd.Context(), cmd.OutOrStdout(), args)
+		}
 		return c.List(cmd.Context(), cmd.OutOrStdout(), args)
 	})
+	get.Flags().BoolVar(&statusOnly, "status", false, "Show component status without revision and plan identifiers")
 	add("delete NAME", "Delete a component and wait for finalization", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, c operator.Cluster) error {
 		return c.Delete(cmd.Context(), args[0])
 	})
@@ -78,17 +88,57 @@ func operatorCommands(directory string, environment map[string]string, interacti
 		if len(args) == 1 {
 			return c.Change(cmd.Context(), args[0], map[string]any{"approvePlan": "", "reconcileRequest": time.Now().UTC().Format(time.RFC3339Nano)})
 		}
+		human, err := humanPreview(planFormat, interactive || args[1] == "HEAD")
+		if err != nil {
+			return err
+		}
+		revision, err := previewRevision(directory, args[1])
+		if err != nil {
+			return err
+		}
+		args = slices.Clone(args)
+		args[1] = revision
 		opts := previewOptions
+		opts.Human = human
 		opts.SummaryFile = callerPath(directory, opts.SummaryFile)
 		return c.PreviewComponent(cmd.Context(), cmd.OutOrStdout(), args, opts)
 	})
-	preview.Long = "With NAME, clear the registered component's approval and request a plan. With REPOSITORY REVISION STACK COMPONENT, run an isolated plan-only preview of a full commit SHA and store its review receipt in the selected namespace. On an interactive terminal, choose a plan form and supply its missing inputs."
-	preview.Example = "  atmos operator plan message -n payments\n  atmos operator plan source \"$PR_HEAD_SHA\" prod message --kind terraform -n payments --service-account planner --summary-file plan.md"
+	preview.Long = "With NAME, clear the registered component's approval and request a plan. With REPOSITORY REVISION STACK COMPONENT, run an isolated plan-only preview of a full commit SHA or HEAD from the caller checkout and store its review receipt in the selected namespace. On an interactive terminal, choose a plan form and supply its missing inputs."
+	preview.Example = "  atmos operator plan message -n payments\n  atmos operator plan source HEAD prod message"
 	preview.Flags().StringVar(&previewOptions.SummaryFile, "summary-file", environment["GITHUB_STEP_SUMMARY"], "Write the Markdown plan to this file (defaults to GITHUB_STEP_SUMMARY)")
+	preview.Flags().StringVar(&planFormat, "format", "auto", "Revision preview output: human, id, or auto (human for HEAD or interactive input)")
 	preview.Flags().StringVar(&previewOptions.Kind, "kind", "terraform", "Atmos component kind to preview")
 	preview.Flags().StringVar(&previewOptions.ServiceAccount, "service-account", settings.planner(), "Planner service account")
 	addRunnerCommands(add, interactive)
 	return group
+}
+
+func humanPreview(format string, humanDefault bool) (bool, error) {
+	switch format {
+	case "auto":
+		return humanDefault, nil
+	case "human":
+		return true, nil
+	case "id":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%w: plan format must be auto, human, or id", errUtils.ErrInvalidArguments)
+	}
+}
+
+func previewRevision(directory, revision string) (string, error) {
+	if revision != "HEAD" {
+		return revision, nil
+	}
+	repo, err := gogit.PlainOpenWithOptions(directory, &gogit.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
+	if err != nil {
+		return "", fmt.Errorf("open caller checkout to resolve HEAD: %w", err)
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return "", fmt.Errorf("resolve HEAD in caller checkout: %w", err)
+	}
+	return head.Hash().String(), nil
 }
 
 type commandBuilder struct {
@@ -144,7 +194,7 @@ func planArgs(cmd *cobra.Command, args []string) error {
 	case 4:
 		return nil
 	case 1:
-		for _, flag := range []string{"kind", "summary-file", "service-account"} {
+		for _, flag := range []string{"kind", "summary-file", "service-account", "format"} {
 			if cmd.Flags().Changed(flag) {
 				return fmt.Errorf("%w: --%s requires REPOSITORY REVISION STACK COMPONENT", errUtils.ErrInvalidArguments, flag)
 			}
@@ -206,6 +256,15 @@ func loadingRules(directory, kubeconfig, pathList string) *clientcmd.ClientConfi
 func operatorCluster(directory string, settings *operatorSettings, environment map[string]string) (operator.Cluster, error) {
 	rules := loadingRules(directory, settings.kubeconfig, environment["KUBECONFIG"])
 	cfg := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: settings.context})
+	if settings.kubeconfig != "" || environment["KUBECONFIG"] != "" {
+		raw, err := cfg.RawConfig()
+		if err != nil {
+			return operator.Cluster{}, err
+		}
+		if clientcmdapi.IsConfigEmpty(&raw) {
+			return operator.Cluster{}, clientcmd.ErrEmptyConfig
+		}
+	}
 	rc, err := cfg.ClientConfig()
 	if err != nil {
 		return operator.Cluster{}, err
@@ -254,9 +313,25 @@ func callerPath(directory, path string) string {
 	return filepath.Join(directory, path)
 }
 
+// reconciliationEvents receives complete prefixed lines from podlogs.Stream.
+type reconciliationEvents struct{ out io.Writer }
+
+func (w reconciliationEvents) Write(line []byte) (int, error) {
+	prefix, data, ok := bytes.Cut(line, []byte("] "))
+	if ok {
+		var event struct{ Msg, Kind, Name, Reason string }
+		if json.Unmarshal(data, &event) == nil && event.Msg == "Reconciled" {
+			if _, err := fmt.Fprintf(w.out, "%s] %s/%s  %s\n", prefix, event.Kind, event.Name, event.Reason); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(line), nil
+}
+
 func addRunnerCommands(add operatorCommandFactory, interactive bool) {
 	var tail int64
-	var follow bool
+	var follow, events bool
 	logArgs := cobra.MatchAll(cobra.NoArgs, func(_ *cobra.Command, _ []string) error {
 		if tail < 0 {
 			return fmt.Errorf("%w: --tail must be nonnegative", errUtils.ErrInvalidArguments)
@@ -268,8 +343,13 @@ func addRunnerCommands(add operatorCommandFactory, interactive bool) {
 		if cmd.Flags().Changed("tail") {
 			lines = &tail
 		}
-		return c.Logs(cmd.Context(), lines, follow, cmd.OutOrStdout())
+		out := cmd.OutOrStdout()
+		if events {
+			out = reconciliationEvents{out: out}
+		}
+		return c.Logs(cmd.Context(), lines, follow, out)
 	})
+	logs.Flags().BoolVar(&events, "events", false, "Show the source, target and outcome of controller reconciliation events")
 	logs.Flags().Int64Var(&tail, "tail", 0, "Read the last N lines (omit to read all)")
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "Follow controller Pods across Deployment rollouts until canceled")
 

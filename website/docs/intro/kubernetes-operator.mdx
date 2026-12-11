@@ -63,8 +63,10 @@ After merge, the runner computes the preview again. A different source tree or p
 
 ## Plan, retry and inspect a component
 
+From a pushed feature checkout, use `HEAD` to see the changes to a component. On a terminal, `atmos operator plan` prompts for the operation and required inputs. In CI, pass the full commit SHA, `--format id` and `--summary-file plan.md` for a machine-readable identifier and a Markdown attachment.
+
 ```shell
-atmos operator plan source "$PR_HEAD_SHA" prod message --kind terraform -n payments --service-account planner --summary-file plan.md
+atmos operator plan source HEAD prod message
 atmos operator logs -n payments --tail 20 -f
 atmos operator reconcile message -n payments
 atmos operator get message -n payments
@@ -95,7 +97,7 @@ plugins:
         namespace: team-a
 ```
 
-`atmos plugin run operator -- logs` reads the team-a controller. The selected
+`atmos operator logs` reads the team-a controller. The selected
 kubeconfig must use an Atmos EKS, AKS or GKE token command when an explicit caller
 identity is configured. Set `context` or `kubeconfig` to select a cluster and
 `planner_service_account` to select the Kubernetes account for revision previews.
@@ -105,8 +107,8 @@ the same source and pinned version, and put its namespace and identity in its ow
 `config`. Run `atmos plugin install`, then select it for any operation.
 
 ```shell
-atmos plugin run operator -- logs --instance operator-bar --tail 20
-atmos plugin run operator -- reconcile message --instance operator-bar
+atmos operator logs --instance operator-bar --tail 20
+atmos operator reconcile message --instance operator-bar
 ```
 
 ## Check readiness and drift

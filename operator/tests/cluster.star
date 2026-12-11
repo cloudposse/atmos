@@ -63,11 +63,13 @@ def until(description, ready, on_timeout=None):
 def _diagnostics(work):
     if not fs.exists(work + "/kubeconfig"):
         return
-    snapshot = kubectl(["get", "atmoscomponents,pods", "-o", "yaml"], check=False)
+    snapshot = kubectl(["get", "atmoscomponents,pods", "-o", "yaml", "--request-timeout=2s"], check=False)
     fs.write_file(work + "/resources.yaml", snapshot.stdout + snapshot.stderr)
-    pods = kubectl(["get", "pods", "-l", "atmos.tools/component-uid", "-o", "name"], check=False)
-    for target in pods.stdout.splitlines() + ["pod/irsa-check", "deployment/atmos-operator"]:
-        logs = kubectl(["logs", target], check=False)
+    if snapshot.exit_code != 0:
+        return
+    pods = kubectl(["get", "pods", "-l", "atmos.tools/component-uid", "-o", "name", "--request-timeout=2s"], check=False)
+    for target in pods.stdout.splitlines()[:2] + ["pod/irsa-check", "deployment/atmos-operator"]:
+        logs = kubectl(["logs", target, "--tail=100", "--pod-running-timeout=1s", "--request-timeout=1s"], check=False)
         fs.write_file(work + "/" + target.split("/")[-1] + ".log", logs.stdout + logs.stderr)
 
 def _remove_container(name):
@@ -217,8 +219,8 @@ def services_up(root, work, cluster):
                                               "-e", "GITEA__server__ROOT_URL=http://" + ip + ":3000/", "gitea/gitea:1.22"])
     endpoint = "http://" + _port(name, "4566")
     url = "http://" + _port(name, "3000")
-    until("Gitea", lambda: run(["curl", "-fsS", url + "/api/healthz"], check=False).exit_code == 0)
-    until("Floci STS", lambda: aws(endpoint, ["sts", "get-caller-identity"], check=False).exit_code == 0)
+    until("Gitea", lambda: run(["curl", "--max-time", "4", "-fsS", url + "/api/healthz"], check=False).exit_code == 0)
+    until("Floci STS", lambda: aws(endpoint, ["--cli-connect-timeout", "2", "--cli-read-timeout", "3", "sts", "get-caller-identity"], check=False).exit_code == 0)
     _setup_irsa(root, work, ip, endpoint, cluster["image"])
     return git_users(work, name + "-git", url, ip, endpoint)
 

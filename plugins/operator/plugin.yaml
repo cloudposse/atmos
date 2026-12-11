@@ -37,6 +37,6 @@ spec:
         caller_identity_setting: identity
         terminal_subcommand: shell
         prompt_subcommands: [plan, approve, delete, suspend, resume, reconcile, exec]
-        terminal_value_flags: [--namespace, -n, --identity, --context, --kubeconfig, --instance, --kind, --summary-file, --service-account, --tail, --run, --image, --plan]
+        terminal_value_flags: [--namespace, -n, --identity, --context, --kubeconfig, --instance, --kind, --format, --summary-file, --service-account, --tail, --run, --image, --plan]
         # client-go reads these settings during initialization and exec credential lookup.
         process_environment: [HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, PATH, PATHEXT, SystemRoot, KUBERNETES_SERVICE_HOST, KUBERNETES_SERVICE_PORT]

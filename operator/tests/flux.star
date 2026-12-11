@@ -157,7 +157,11 @@ def capture(s, release, revision, delivery):
     check(native["spec"]["revision"] == revision and native["status"]["observedRevision"] == revision and
           condition(native)["observedGeneration"] == native["metadata"]["generation"], "Stale Kubernetes component result")
     check(stack["status"]["components"] == 3 and condition(stack)["observedGeneration"] == stack["metadata"]["generation"], "Stale mixed stack result")
-    served = kubectl(["get", "--raw", "/api/v1/namespaces/default/services/http:dependent:http/proxy/"]).stdout.strip()
+    proxy = ["--request-timeout=3s", "get", "--raw", "/api/v1/namespaces/default/services/http:dependent:http/proxy/"]
+    expected = {"reviewed": "first", "recovered": "third"}.get(release)
+    if expected:
+        until("Service to serve " + expected, lambda: kubectl(proxy, check=False).stdout.strip() == expected)
+    served = kubectl(proxy).stdout.strip()
     result = {"stage": release, "httpResponse": served, "sourceSHA": revision, "deliverySHA": delivery, "fluxArtifact": source["status"]["artifact"]["revision"],
               "kubernetes": condition(native)["reason"], "kubernetesPlan": native["status"].get("plan"),
               "kubernetesGeneration": native["metadata"]["generation"],

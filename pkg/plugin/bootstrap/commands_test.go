@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/extension"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
+	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -113,5 +115,42 @@ func TestInstanceSelectionRequiresSamePackageAndArtifact(t *testing.T) {
 		name, err := readInstanceFlag(args, "--instance", meta)
 		require.NoError(t, err)
 		require.Empty(t, name)
+	}
+}
+
+func TestDefaultShortcutRequiresCanonicalAliasAndSameLockedExport(t *testing.T) {
+	entry := pluginlock.Entry{Plugin: "example/command", Source: "oci://example/command", IndexDigest: "digest", Version: "1", Platforms: map[string]string{"linux/amd64": "payload"}, Exports: []pluginlock.Export{{Capability: "command", Name: "command"}}}
+	canonical := CommandShortcut{Alias: "command", Name: "command", instanceFlag: "--instance"}
+	sibling := canonical
+	sibling.Alias = "another"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*pluginlock.Entry)
+		canonical bool
+		want      bool
+	}{
+		{"same release", func(*pluginlock.Entry) {}, true, true},
+		{"no default", func(*pluginlock.Entry) {}, false, false},
+		{"different release", func(e *pluginlock.Entry) { e.IndexDigest = "other" }, true, false},
+		{"different source", func(e *pluginlock.Entry) { e.Source = "oci://other" }, true, false},
+		{"different export", func(e *pluginlock.Entry) { e.Exports = nil }, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lock := pluginlock.New()
+			lock.Spec.Packages["command"] = entry
+			other := entry
+			tc.edit(&other)
+			lock.Spec.Packages["another"] = other
+			group := []CommandShortcut{sibling, canonical}
+			if !tc.canonical {
+				group[1].Alias = "secondary"
+				lock.Spec.Packages["secondary"] = entry
+			}
+			got, ok := defaultShortcut(group, &config.Selections{}, lock)
+			require.Equal(t, tc.want, ok)
+			if ok {
+				require.Equal(t, canonical, got)
+			}
+		})
 	}
 }

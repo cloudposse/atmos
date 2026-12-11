@@ -27,6 +27,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
+// Cluster runs operator lifecycle operations using the caller’s Kubernetes client and namespace.
 type Cluster struct {
 	Client    client.Client
 	Config    *rest.Config
@@ -63,6 +64,7 @@ func (c Cluster) Install(ctx context.Context, out io.Writer, image string, upgra
 	return false, c.waitInstalled(ctx, out)
 }
 
+// Uninstall removes the installation owned by this namespace.
 func (c Cluster) Uninstall(ctx context.Context) error {
 	defer perf.Track(nil, "operator.Cluster.Uninstall")()
 	sdk, err := cluster.NewManifestClient(c.Config, c.Namespace)
@@ -77,8 +79,19 @@ func (c Cluster) Uninstall(ctx context.Context) error {
 	return err
 }
 
+// List prints component status, observed revision and plan identifiers.
 func (c Cluster) List(ctx context.Context, out io.Writer, args []string) error {
 	defer perf.Track(nil, "operator.Cluster.List")()
+	return c.list(ctx, out, args, false)
+}
+
+// ListStatus reports component readiness without machine identifiers.
+func (c Cluster) ListStatus(ctx context.Context, out io.Writer, args []string) error {
+	defer perf.Track(nil, "operator.Cluster.ListStatus")()
+	return c.list(ctx, out, args, true)
+}
+
+func (c Cluster) list(ctx context.Context, out io.Writer, args []string, statusOnly bool) error {
 	list := api.Objects(api.Component)
 	if len(args) == 1 {
 		o, err := c.resolveComponent(ctx, args[0])
@@ -90,7 +103,11 @@ func (c Cluster) List(ctx context.Context, out io.Writer, args []string) error {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATUS\tREVISION\tPLAN")
+	if statusOnly {
+		fmt.Fprintln(w, "NAME\tSTATUS")
+	} else {
+		fmt.Fprintln(w, "NAME\tSTATUS\tREVISION\tPLAN")
+	}
 	for i := range list.Items {
 		o := &list.Items[i]
 		s, err := api.Field[api.Status](o, "status")
@@ -101,11 +118,16 @@ func (c Cluster) List(ctx context.Context, out io.Writer, args []string) error {
 		if cond := meta.FindStatusCondition(s.Conditions, "Ready"); cond != nil {
 			reason = cond.Reason
 		}
+		if statusOnly {
+			fmt.Fprintf(w, "%s\t%s\n", o.GetName(), reason)
+			continue
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", o.GetName(), reason, s.ObservedRevision, s.Plan)
 	}
 	return w.Flush()
 }
 
+// Change patches the selected component with an optimistic resource version.
 func (c Cluster) Change(ctx context.Context, name string, spec map[string]any) error {
 	defer perf.Track(nil, "operator.Cluster.Change")()
 	o, err := c.resolveComponent(ctx, name)
@@ -119,6 +141,7 @@ func (c Cluster) Change(ctx context.Context, name string, spec map[string]any) e
 	return c.Client.Patch(ctx, o, client.RawPatch(types.MergePatchType, raw))
 }
 
+// Delete deletes the selected component and waits for its UID to disappear.
 func (c Cluster) Delete(ctx context.Context, name string) error {
 	defer perf.Track(nil, "operator.Cluster.Delete")()
 	o, err := c.resolveComponent(ctx, name)
@@ -171,6 +194,7 @@ func (c Cluster) resolveComponent(ctx context.Context, name string) (*unstructur
 	return match, nil
 }
 
+// Approve approves a specific plan or the current pending plan.
 func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 	defer perf.Track(nil, "operator.Cluster.Approve")()
 	o, err := c.resolveComponent(ctx, name)
@@ -178,14 +202,10 @@ func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 		return err
 	}
 	if plan == "" {
-		st, err := api.Field[api.Status](o, "status")
+		plan, err = c.pendingPlan(ctx, o, name)
 		if err != nil {
 			return err
 		}
-		if st.RunReason != "PendingApproval" || st.FinishedGeneration != o.GetGeneration() || st.FinishedSync != o.GetAnnotations()[api.SyncRevision] {
-			return fmt.Errorf("%w: %s", errUtils.ErrOperatorPendingPlan, name)
-		}
-		plan = st.Plan
 	}
 	if !api.ValidPlanID(plan) {
 		return errUtils.ErrOperatorPlanID
@@ -197,6 +217,29 @@ func (c Cluster) Approve(ctx context.Context, name, plan string) error {
 	return c.Client.Patch(ctx, o, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
+func (c Cluster) pendingPlan(ctx context.Context, o *unstructured.Unstructured, name string) (string, error) {
+	st, err := api.Field[api.Status](o, "status")
+	if err != nil {
+		return "", err
+	}
+	if st.RunReason != "PendingApproval" || st.FinishedGeneration != o.GetGeneration() || st.FinishedSync != o.GetAnnotations()[api.SyncRevision] {
+		return "", fmt.Errorf("%w: %s", errUtils.ErrOperatorPendingPlan, name)
+	}
+	spec, err := api.Field[api.ComponentSpec](o, api.SpecField)
+	if err != nil {
+		return "", err
+	}
+	revision, err := api.CurrentRevision(ctx, c.Client, o, &spec)
+	if err != nil {
+		return "", err
+	}
+	if revision == "" || st.FinishedRevision != revision {
+		return "", fmt.Errorf("%w: %s needs a current plan", errUtils.ErrOperatorPendingPlan, name)
+	}
+	return st.Plan, nil
+}
+
+// SuspendStack sets the suspend flag on a namespaced stack.
 func (c Cluster) SuspendStack(ctx context.Context, name string, suspend bool) error {
 	defer perf.Track(nil, "operator.Cluster.SuspendStack")()
 	o := api.Object(api.Stack)

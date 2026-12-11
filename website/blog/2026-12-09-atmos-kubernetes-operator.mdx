@@ -15,7 +15,7 @@ The Atmos Kubernetes operator lets you offer that whole operation as part of you
 
 import CastEmbed from '@site/src/components/CastEmbed'
 
-Watch the handoff on a small Terraform change. A planner saves the plan to S3, a reviewer approves the pull request in Gitea, and a runner applies the reviewed change and writes its output to a Kubernetes Secret. The same operator CLI then follows a fresh runner at the merged commit and shows why reviewed mode holds the second apply.
+Watch the handoff on a small Terraform change. A planner saves the plan to S3, a reviewer approves the pull request in Gitea, and a runner applies the reviewed change and writes its output to a Kubernetes Secret. The team can check the result with `atmos operator get message --status`. An optional reconcile shows how the controller handles a new plan at the same commit.
 
 <CastEmbed src="/casts/examples/kubernetes-operator/reviewed-apply.cast" title="Plan a change, inspect controller logs and reconcile the merged commit" chrome controls scrubber />
 

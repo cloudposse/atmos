@@ -2,15 +2,18 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -154,4 +157,50 @@ var planID = regexp.MustCompile("^plan-[a-f0-9]{64}$")
 func ValidPlanID(plan string) bool {
 	defer perf.Track(nil, "operator.api.ValidPlanID")()
 	return planID.MatchString(plan)
+}
+
+// CurrentRevision resolves a pin or sync stamp directly, or reads the current
+// branch revision from the namespaced repository with the same freshness bound
+// used to schedule runners. An empty result means the source is not ready.
+func CurrentRevision(ctx context.Context, reader client.Reader, obj *unstructured.Unstructured, spec *ComponentSpec) (string, error) {
+	defer perf.Track(nil, "operator.api.CurrentRevision")()
+	if spec.Revision != "" {
+		return spec.Revision, nil
+	}
+	if revision := obj.GetAnnotations()[SyncRevision]; revision != "" {
+		return revision, nil
+	}
+	repo := Object(Repository)
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: obj.GetNamespace(), Name: spec.RepositoryRef.Name}, repo); err != nil {
+		return "", client.IgnoreNotFound(err)
+	}
+	return RepositoryRevision(repo)
+}
+
+// RepositoryRevision returns the current checkout only while its observation is fresh.
+func RepositoryRevision(repo *unstructured.Unstructured) (string, error) {
+	defer perf.Track(nil, "operator.api.RepositoryRevision")()
+	source, err := Field[Status](repo, "status")
+	if err != nil {
+		return "", err
+	}
+	spec, err := Field[struct {
+		Interval           string `json:"interval"`
+		StalenessThreshold string `json:"stalenessThreshold"`
+	}](repo, SpecField)
+	if err != nil {
+		return "", err
+	}
+	cadence, err := time.ParseDuration(spec.Interval)
+	if err != nil || cadence <= 0 {
+		cadence = time.Minute
+	}
+	threshold, err := time.ParseDuration(spec.StalenessThreshold)
+	if err != nil || threshold <= 0 {
+		threshold = 2 * max(5*time.Second, cadence)
+	}
+	if source.ObservedGeneration == repo.GetGeneration() && source.LastPollTime != nil && time.Since(source.LastPollTime.Time) < threshold {
+		return source.ResolvedRevision, nil
+	}
+	return "", nil
 }

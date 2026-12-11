@@ -1,6 +1,36 @@
 # Run from demo/casts with the checkout's Atmos on PATH.
-load("../../../../operator/tests/cluster.star", "configure_instances", "flux_emulators", "prepare_fixtures", "run", "until")
+load("../../../../operator/tests/cluster.star", "check", "configure_instances", "fixture", "resource", "flux_emulators", "prepare_fixtures", "run", "until")
 load("../../../../operator/tests/review.star", "ROUTE", "api", "branch_indexed", "commit", "git")
+
+def verify_shortcuts(work, consumer, image):
+    # Exercise a separate two-installation client against the same K3s fixture.
+    project = work + "/instance-client"
+    fs.mkdir(project)
+    for file in ["atmos.yaml", ".atmos.plugins.lock.yaml"]:
+        run(["cp", consumer + "/" + file, project])
+    namespaces = ["operator-demo", "operator-neighbor"]
+    configure_instances(project, work, *namespaces)
+    objects = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespaces[1]}}]
+    for ns in namespaces:
+        objects.append({"apiVersion": "atmos.tools/v1alpha1", "kind": "AtmosComponent",
+                        "metadata": {"name": "probe", "namespace": ns},
+                        "spec": {"repositoryRef": {"name": "unused"}, "stack": "test", "component": "probe",
+                                 "kind": "terraform", "suspend": True, "approvePlan": "reviewed"}})
+    fixture(work, "diagnostic-target", "\n---\n".join([json.encode(obj) for obj in objects]))
+    def invoke(args):
+        return atmos.run(args, working_directory=project, output="capture")
+    invoke(["operator", "install", "--instance", "operator-bar", "--image", image])
+    for ns in namespaces:
+        run(["kubectl", "-n", ns, "rollout", "status", "deployment/atmos-operator", "--timeout=2m"])
+    for ns, opts in [(namespaces[0], []), (namespaces[1], ["--instance", "operator-bar"])]:
+        result = invoke(["operator", "logs", "--tail", "1"] + opts)
+        check("[" + ns + "/atmos-operator-" in result.stdout, "Shortcut read logs outside " + ns)
+    invoke(["operator", "plan", "probe", "--instance", "operator-bar"])
+    invoke(["operator", "reconcile", "probe"])
+    for ns, approval in zip(namespaces, ["reviewed", ""]):
+        spec = resource("atmoscomponent", "probe", ns)["spec"]
+        check(spec["reconcileRequest"] and spec.get("approvePlan", "") == approval, "Wrong target for plan or reconcile")
+    check("[" + namespaces[1] + "/" in invoke(["plugin", "run", "operator", "--", "logs", "--instance", "operator-bar", "--tail", "1"]).stdout, "Qualified invocation failed")
 
 def prepare_lab():
     root = fs.resolve("../..")
@@ -34,13 +64,15 @@ def prepare_lab():
     # Use the same locked plugin installation that was built for this disposable cluster.
     consumer = os.getenv("ATMOS_OPERATOR_TEST_PROJECT")
     configuration = yaml.decode(fs.read_file(project + "/atmos.yaml"))
+    settings = configuration["plugins"]["packages"]["operator"]["config"]
     configuration["plugins"] = yaml.decode(fs.read_file(consumer + "/atmos.yaml"))["plugins"]
+    configuration["plugins"]["packages"]["operator"]["config"] = settings
     fs.write_file(project + "/atmos.yaml", json.encode(configuration), overwrite=True)
     run(["cp", consumer + "/.atmos.plugins.lock.yaml", project])
     command(["kubernetes", "apply", "namespace", "-s", "demo"])
-    configure_instances(project, work, "default", "operator-demo")
-    command(["plugin", "run", "operator", "--", "install", "--instance", "operator-bar", "--image", image])
-    for component in ["access", "source"]:
+    command(["operator", "install", "--image", image])
+    verify_shortcuts(work, consumer, image)
+    for component in ["access", "source", "delivery"]:
         command(["kubernetes", "apply", component, "-s", "demo"])
     # The sandbox is local. Keep credentials and kubeconfig outside the recording.
     recording_env = {
@@ -49,7 +81,7 @@ def prepare_lab():
         "PR_HEAD_SHA": head, "PR_API": s["url"] + "/api/v1/" + ROUTE + "/pulls/" + str(pr["number"]),
         "COMMENTS_API": s["url"] + "/api/v1/" + ROUTE + "/issues/" + str(pr["number"]) + "/comments",
         "AUTHOR_NETRC": work + "/author.netrc", "REVIEWER_NETRC": work + "/reviewer.netrc",
-        "GITHUB_STEP_SUMMARY": work + "/preview.md", "AWS_ENDPOINT_URL_S3": s["endpoint"],
+        "CI_PLAN": work + "/preview.md", "CI_RECEIPT": work + "/receipt", "AWS_ENDPOINT_URL_S3": s["endpoint"],
         "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_DEFAULT_REGION": "us-east-1",
     }
     fs.mkdir(work + "/demo")

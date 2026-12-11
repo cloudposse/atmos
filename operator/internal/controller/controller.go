@@ -49,6 +49,7 @@ type reconciler struct {
 	kind, image string
 }
 
+// Serve reconciles Atmos resources in the selected namespace until the context is canceled.
 func Serve(ctx context.Context, config *rest.Config, namespace, image string) error {
 	defer perf.Track(nil, "operator.Serve")()
 	if namespace == "" || image == "" {
@@ -190,16 +191,25 @@ func (r *reconciler) stack(ctx context.Context, o *unstructured.Unstructured, s 
 			continue
 		}
 		s.Components++
-		cs, err := api.Field[status](child, "status")
+		ready, err := r.childReadyAtRevision(ctx, child, &spec, o.GetAnnotations()[api.SyncRevision])
 		if err != nil {
 			return err
 		}
-		if componentReady(child, &cs, o.GetAnnotations()[api.SyncRevision]) {
+		if ready {
 			s.Ready++
 		}
 	}
 	s.Pending = s.Components - s.Ready
 	return s.report(ctx, r.Client, o, s.stackReason(stack.Suspend), "")
+}
+
+func (r *reconciler) childReadyAtRevision(ctx context.Context, child *unstructured.Unstructured, spec *api.ComponentSpec, syncRevision string) (bool, error) {
+	cs, err := api.Field[status](child, "status")
+	if err != nil || !componentReady(child, &cs, syncRevision) {
+		return false, err
+	}
+	revision, err := api.CurrentRevision(ctx, r.Client, child, spec)
+	return revision != "" && cs.ObservedRevision == revision, err
 }
 
 type componentReconciliation struct {
@@ -295,9 +305,11 @@ func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
 	if rs.SecretRef != nil {
 		spec.RepositorySecret = rs.SecretRef.Name
 	}
-	desired, err = repositoryRevision(desired, repo, &rs)
-	if err != nil {
-		return err
+	if desired == "" {
+		desired, err = api.RepositoryRevision(repo)
+		if err != nil {
+			return err
+		}
 	}
 	if !commitSHA.MatchString(desired) {
 		return s.report(ctx, r.Client, o, "SourceStale", desired)
@@ -443,20 +455,6 @@ func (s *status) stackReason(suspended bool) string {
 		return "ComponentsReady"
 	}
 	return "ComponentsPending"
-}
-
-func repositoryRevision(desired string, repo *unstructured.Unstructured, rs *repoSpec) (string, error) {
-	if desired == "" {
-		source, e := api.Field[status](repo, "status")
-		if e != nil {
-			return "", e
-		}
-		threshold := interval(rs.StalenessThreshold, 2*max(5*time.Second, interval(rs.Interval, time.Minute)))
-		if source.ObservedGeneration == repo.GetGeneration() && source.LastPollTime != nil && time.Since(source.LastPollTime.Time) < threshold {
-			desired = source.ResolvedRevision
-		}
-	}
-	return desired, nil
 }
 
 func (r *componentReconciliation) driftDue(deleting bool) bool {

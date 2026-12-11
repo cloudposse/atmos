@@ -7,7 +7,7 @@ def operator(args, **options):
                      working_directory=os.getenv("ATMOS_OPERATOR_TEST_PROJECT"), output="capture", **options)
 
 def api(s, path, method="GET", body=None, user="author", check=True):
-    args = ["curl", "--fail-with-body", "-sS", "--netrc-file", s["work"] + "/" + user + ".netrc",
+    args = ["curl", "--max-time", "8", "--fail-with-body", "-sS", "--netrc-file", s["work"] + "/" + user + ".netrc",
             "-X", method, "-H", "Content-Type: application/json", s["url"] + "/api/v1/" + path]
     if body != None:
         args += ["--data-binary", "@-"]
@@ -88,7 +88,9 @@ def review_and_merge(s, sha, on_pr=host_preview):
     on_pr(s, sha, pr)
     tree = git(s, ["rev-parse", "HEAD^{tree}"])
     objects = aws(s["endpoint"], ["s3api", "list-objects-v2", "--bucket", BUCKET]).data["Contents"]
-    check(any([tree in obj["Key"] for obj in objects]), "No planfile for the reviewed tree")
+    archive = "local/example/" + tree + ".tfplan.tar"
+    keys = [obj["Key"] for obj in objects if obj["Size"] > 0]
+    check(archive in keys and archive + ".metadata.json" in keys, "Reviewed archive or metadata is missing")
     path = ROUTE + "/pulls/" + str(pr)
     review = api(s, path + "/reviews", "POST", {"event": "APPROVED", "body": "Reviewed plan"}, user="reviewer")
     check(review.data["state"].upper() == "APPROVED", "Gitea did not record the second user's approval")

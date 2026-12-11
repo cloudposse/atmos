@@ -3,6 +3,7 @@ package operator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	typedcore "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/ptr"
@@ -31,19 +33,26 @@ import (
 
 const summaryFileMode = 0o600
 
+// PreviewOptions selects a planner identity, component kind and output for an isolated revision preview.
 type PreviewOptions struct {
+	Human          bool
 	SummaryFile    string
 	Kind           string
 	ServiceAccount string
 }
 
+// Preview plans REPOSITORY REVISION STACK COMPONENT using the supplied service account.
 func (c Cluster) Preview(ctx context.Context, out io.Writer, args []string, account string) (err error) {
 	defer perf.Track(nil, "operator.Cluster.Preview")()
 	return c.PreviewComponent(ctx, out, args, PreviewOptions{Kind: "terraform", ServiceAccount: account})
 }
 
+// PreviewComponent plans REPOSITORY REVISION STACK COMPONENT and stores its namespaced review receipt.
 func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []string, opts PreviewOptions) (err error) {
 	defer perf.Track(nil, "operator.Cluster.PreviewComponent")()
+	if len(args) != 4 {
+		return fmt.Errorf("%w: supply REPOSITORY REVISION STACK COMPONENT", errUtils.ErrInvalidArguments)
+	}
 	preview := api.Object(api.Component)
 	preview.SetNamespace(c.Namespace)
 	preview.SetGenerateName("plan-")
@@ -56,40 +65,59 @@ func (c Cluster) PreviewComponent(ctx context.Context, out io.Writer, args []str
 	if err = c.Client.Create(ctx, preview); err != nil {
 		return err
 	}
+	uid := preview.GetUID()
+	key := client.ObjectKeyFromObject(preview)
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		e := client.IgnoreNotFound(c.Client.Delete(cleanup, preview))
+		e := client.IgnoreNotFound(c.Client.Delete(cleanup, preview, client.Preconditions{UID: &uid}))
 		if err == nil {
 			err = e
 		}
 	}()
-	s, err := c.waitPreview(ctx, preview)
+	s, err := c.waitPreview(ctx, key, uid)
 	if err != nil {
 		return err
 	}
-	if err := c.writeSummary(ctx, &s, args, opts.SummaryFile); err != nil {
-		return err
+	var human io.Writer
+	if opts.Human {
+		human = out
 	}
+	summaryErr := c.writePreview(ctx, &s, args, opts.SummaryFile, human)
+	if s.RunReason != api.ReasonSkipped && (s.RunReason != "PendingApproval" || !api.ValidPlanID(s.Plan)) {
+		return errors.Join(fmt.Errorf("%w: %s ended with %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), s.RunReason), summaryErr)
+	}
+	if summaryErr != nil {
+		return summaryErr
+	}
+	return c.finishPreview(ctx, out, &s, args, opts.Human)
+}
+
+func (c Cluster) finishPreview(ctx context.Context, out io.Writer, s *api.Status, args []string, human bool) error {
 	if s.RunReason == api.ReasonSkipped {
-		_, err = fmt.Fprintf(out, "Skipped disabled component %s in stack %s.\n", args[3], args[2])
+		_, err := fmt.Fprintf(out, "Skipped disabled component %s in stack %s.\n", args[3], args[2])
 		return err
 	}
-	if s.RunReason != "PendingApproval" || !api.ValidPlanID(s.Plan) {
-		return fmt.Errorf("%w: %s ended with %s", errUtils.ErrOperatorPreviewFailed, preview.GetName(), s.RunReason)
-	}
+
 	if err := c.storeReceipt(ctx, s.Plan); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, s.Plan)
+	if human {
+		return nil
+	}
+	_, err := fmt.Fprintln(out, s.Plan)
 	return err
 }
 
-func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstructured) (api.Status, error) {
+func (c Cluster) waitPreview(ctx context.Context, key client.ObjectKey, uid types.UID) (api.Status, error) {
 	var s api.Status
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 31*time.Minute, true, func(ctx context.Context) (bool, error) {
-		if err := c.Client.Get(ctx, client.ObjectKeyFromObject(preview), preview); err != nil {
+		preview := api.Object(api.Component)
+		if err := c.Client.Get(ctx, key, preview); err != nil {
 			return false, err
+		}
+		if preview.GetUID() != uid {
+			return false, fmt.Errorf("%w: preview %s was replaced", errUtils.ErrOperatorPreviewFailed, key.Name)
 		}
 		v, err := api.Field[api.Status](preview, "status")
 		s = v
@@ -104,13 +132,26 @@ func (c Cluster) waitPreview(ctx context.Context, preview *unstructured.Unstruct
 	return s, err
 }
 
-func (c Cluster) writeSummary(ctx context.Context, s *api.Status, args []string, file string) error {
-	if file == "" {
+func (c Cluster) writePreview(ctx context.Context, s *api.Status, args []string, file string, human io.Writer) error {
+	if file == "" && human == nil {
 		return nil
 	}
 	var logs bytes.Buffer
 	if err := c.streamRunnerLogs(ctx, s.FinishedRun, nil, false, &logs); err != nil {
 		return err
+	}
+	clean := regexp.MustCompile("\x1b\\[[0-9;]*[mK]").ReplaceAllString(logs.String(), "")
+	if human != nil && s.RunReason == "PendingApproval" {
+		if _, err := fmt.Fprintf(human, "Plan for %s in stack %s (repository %s, namespace %s)\n\n%s\n", args[3], args[2], args[0], c.Namespace, readablePlan(clean, s.Plan)); err != nil {
+			return err
+		}
+	}
+	return appendPreviewSummary(s, args, file, clean)
+}
+
+func appendPreviewSummary(s *api.Status, args []string, file, clean string) error {
+	if file == "" {
+		return nil
 	}
 	root, err := os.OpenRoot(filepath.Dir(file))
 	if err != nil {
@@ -121,7 +162,7 @@ func (c Cluster) writeSummary(ctx context.Context, s *api.Status, args []string,
 	if err != nil {
 		return err
 	}
-	clean := regexp.MustCompile("\x1b\\[[0-9;]*[mK]").ReplaceAllString(logs.String(), "")
+
 	plan := s.Plan
 	if s.RunReason == api.ReasonSkipped {
 		plan = "Skipped (component disabled)"
@@ -132,6 +173,22 @@ func (c Cluster) writeSummary(ctx context.Context, s *api.Status, args []string,
 		return err
 	}
 	return closeErr
+}
+
+// Terraform writes setup diagnostics before its review text. Preserve the full
+// native change, including outputs and sensitive-value redactions. For an
+// unfamiliar format keep the runner's output instead of guessing the changes.
+func readablePlan(logs, id string) string {
+	const newline = "\n"
+	before, _, _ := strings.Cut(logs, "\nReviewed plan ID: "+id+"\n")
+	lines := strings.Split(before, newline)
+	for i, line := range lines {
+		if strings.HasPrefix(line, "Terraform will perform the following actions:") || strings.HasPrefix(line, "No changes.") || strings.HasPrefix(line, "Changes to Outputs:") {
+			native, _, _ := strings.Cut(strings.Join(lines[i:], newline), "\n▶ Completed ")
+			return strings.TrimSpace(native)
+		}
+	}
+	return strings.TrimSpace(before)
 }
 
 func (c Cluster) storeReceipt(ctx context.Context, plan string) error {

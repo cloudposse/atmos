@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,16 +19,20 @@ import (
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	typedcore "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/operator/internal/api"
+	"github.com/cloudposse/atmos/pkg/kube/podlogs"
 )
 
 func TestDisabledRevisionPlanFinishesWithoutReceipt(t *testing.T) {
@@ -297,7 +303,12 @@ func TestControllerLogsFollowConcurrentAndReplacementPods(t *testing.T) {
 	require.Equal(t, "replacement", next(started))
 	require.Equal(t, "[payments/replacement/controller] line from replacement\n", next(out.lines))
 	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("log watch did not stop after cancellation")
+	}
 	for _, name := range []string{"first", "second", "replacement"} {
 		require.Contains(t, out.String(), "[payments/"+name+"/controller] line from "+name)
 	}
@@ -349,4 +360,161 @@ func TestControllerLogSnapshotAndAuthorization(t *testing.T) {
 			require.Equal(t, "[payments/operator/controller] reconciled\n", out.String())
 		})
 	}
+}
+
+func TestControllerStreamRelistsExpiredVersionAndFollowsRestarts(t *testing.T) {
+	for _, oldEnds := range []bool{false, true} {
+		t.Run(fmt.Sprintf("old stream finished %t", oldEnds), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			var lists, logRequests atomic.Int32
+			oldStarted, newStarted := make(chan struct{}), make(chan struct{})
+			pod := core.Pod{
+				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}, ObjectMeta: metav1.ObjectMeta{Name: "controller", Namespace: "team", UID: "pod-uid", ResourceVersion: "4"},
+				Status: core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "controller", ContainerID: "containerd://first", State: core.ContainerState{Running: &core.ContainerStateRunning{}}}}},
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				q := r.URL.Query()
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/log"):
+					_, _ = fmt.Fprintln(w, "controller log")
+					w.(http.Flusher).Flush()
+					switch logRequests.Add(1) {
+					case 1:
+						close(oldStarted)
+						if oldEnds {
+							return
+						}
+					case 2:
+						close(newStarted)
+					default:
+						t.Error("duplicate log request")
+					}
+					<-r.Context().Done()
+				case q.Get("watch") != "true":
+					version := lists.Add(1)
+					assert.NoError(t, json.NewEncoder(w).Encode(core.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}, ListMeta: metav1.ListMeta{ResourceVersion: strconv.Itoa(int(version))}, Items: []core.Pod{pod}}))
+				case q.Get("resourceVersion") == "1":
+					w.WriteHeader(http.StatusGone)
+					_ = json.NewEncoder(w).Encode(metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"}, Status: metav1.StatusFailure, Code: http.StatusGone, Reason: metav1.StatusReasonExpired})
+				default:
+					select {
+					case <-oldStarted:
+					case <-r.Context().Done():
+						return
+					}
+					restarted := pod.DeepCopy()
+					restarted.Status.ContainerStatuses[0].ContainerID = "containerd://second"
+					restarted.Status.ContainerStatuses[0].RestartCount++
+					for _, version := range []string{"5", "6"} {
+						restarted.ResourceVersion = version
+						_ = json.NewEncoder(w).Encode(map[string]any{"type": "MODIFIED", "object": restarted})
+						w.(http.Flusher).Flush()
+					}
+					<-r.Context().Done()
+				}
+			}))
+			defer server.Close()
+			coreClient, err := typedcore.NewForConfig(&rest.Config{Host: server.URL})
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() {
+				done <- podlogs.Stream(ctx, coreClient.Pods("team"), podlogs.Selection{Containers: func(context.Context, *core.Pod) ([]string, error) { return []string{"controller"}, nil }}, podlogs.Options{Follow: true}, io.Discard)
+			}()
+			select {
+			case <-newStarted:
+			case <-ctx.Done():
+				t.Fatal("restart was not streamed after the expired watch")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(time.Second):
+				t.Fatal("follow did not exit")
+			}
+			require.EqualValues(t, 2, lists.Load())
+			require.EqualValues(t, 2, logRequests.Load())
+		})
+	}
+}
+
+func TestPreviewArgumentsAndHumanOutput(t *testing.T) {
+	c := Cluster{}
+	for _, n := range []int{0, 1, 2, 3, 5} {
+		require.ErrorIs(t, c.PreviewComponent(t.Context(), io.Discard, make([]string, n), PreviewOptions{}), errUtils.ErrInvalidArguments)
+	}
+	plan := "Terraform will perform the following actions:\n\n  # demo will be created\nPlan: 1 to add.\n\nChanges to Outputs:\n  + secret = (sensitive value)"
+	require.Equal(t, plan, readablePlan("Initializing\n"+plan+"\n▶ Completed demo\nReviewed plan ID: test\nUploaded archive\n", "test"))
+	require.Equal(t, "kubernetes/change", readablePlan("kubernetes/change\nReviewed plan ID: test\n", "test"))
+}
+
+func TestApproveRejectsPlanForPreviousBranchRevision(t *testing.T) {
+	old := strings.Repeat("a", 40)
+	current := strings.Repeat("b", 40)
+	plan := "plan-" + strings.Repeat("c", 64)
+	obj := api.Object(api.Component)
+	obj.SetName("message")
+	obj.SetNamespace("payments")
+	obj.SetGeneration(2)
+	obj.Object[api.SpecField] = map[string]any{"repositoryRef": map[string]any{"name": "source"}}
+	obj.Object["status"] = map[string]any{"runReason": "PendingApproval", "finishedGeneration": int64(2), "finishedRevision": old, "plan": plan}
+	repo := api.Object(api.Repository)
+	repo.SetName("source")
+	repo.SetNamespace("payments")
+	repo.Object[api.SpecField] = map[string]any{"interval": "1m"}
+	repo.Object["status"] = map[string]any{"resolvedRevision": current, "lastPollTime": time.Now().UTC().Format(time.RFC3339)}
+	cluster := Cluster{Client: fake.NewClientBuilder().WithObjects(obj, repo).Build(), Namespace: "payments"}
+	require.ErrorIs(t, cluster.Approve(t.Context(), "message", ""), errUtils.ErrOperatorPendingPlan)
+	stored := api.Object(api.Component)
+	require.NoError(t, cluster.Client.Get(t.Context(), client.ObjectKeyFromObject(obj), stored))
+	spec, err := api.Field[api.ComponentSpec](stored, api.SpecField)
+	require.NoError(t, err)
+	require.Empty(t, spec.ApprovePlan)
+}
+
+func TestPreviewReplacementIsNeverConsumedOrDeleted(t *testing.T) {
+	c := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			obj.SetName("preview")
+			obj.SetUID("created")
+			replacement := obj.DeepCopyObject().(client.Object)
+			replacement.SetUID("replacement")
+			return c.Create(ctx, replacement, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			options := (&client.DeleteOptions{}).ApplyOptions(opts)
+			require.NotNil(t, options.Preconditions)
+			require.EqualValues(t, "created", *options.Preconditions.UID)
+			return nil
+		},
+	}).Build()
+	cluster := Cluster{Client: c, Namespace: "team"}
+	err := cluster.Preview(t.Context(), io.Discard, []string{"source", strings.Repeat("a", 40), "prod", "message"}, "planner")
+	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
+	require.ErrorContains(t, err, "was replaced")
+	var receipts core.ConfigMapList
+	require.NoError(t, c.List(t.Context(), &receipts))
+	require.Empty(t, receipts.Items)
+}
+
+func TestPreviewReportsRunnerAndSummaryFailuresTogether(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "runner logs forbidden", http.StatusForbidden)
+	}))
+	defer server.Close()
+	c := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			preview := obj.(*unstructured.Unstructured)
+			preview.SetUID("created")
+			preview.SetGeneration(1)
+			preview.Object["status"] = map[string]any{"finishedGeneration": int64(1), "finishedRun": "runner", "runReason": "RunnerFailed"}
+			return c.Create(ctx, preview, opts...)
+		},
+	}).Build()
+	cluster := Cluster{Client: c, Config: &rest.Config{Host: server.URL}, Namespace: "team"}
+	err := cluster.PreviewComponent(t.Context(), io.Discard, []string{"source", strings.Repeat("b", 40), "demo", "message"}, PreviewOptions{SummaryFile: filepath.Join(t.TempDir(), "plan.md")})
+	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
+	require.True(t, apierrors.IsForbidden(err))
 }

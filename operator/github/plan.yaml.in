@@ -1,4 +1,4 @@
-# Configure the protected branch to require this check and a review of the latest push.
+# Require "Reviewed plan available" and a review of the latest push on the protected branch.
 name: Atmos revision plan
 on:
   pull_request:
@@ -15,13 +15,48 @@ jobs:
       REVISION: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
-      - name: Generate the Terraform plan and attach it to the PR
+      - name: Preview the proposed commit
+        id: preview
+        shell: bash
+        run: |
+          plan=$(mktemp "$RUNNER_TEMP/atmos-plan-XXXXXXXX")
+          echo "file=$plan" >> "$GITHUB_OUTPUT"
+          preview=$(mktemp "$RUNNER_TEMP/atmos-preview-XXXXXXXX")
+          atmos operator plan --summary-file= --format human -n platform --service-account atmos-planner platform "$REVISION" prod networking > "$preview"
+          test -s "$preview"
+          # Indent the native plan as Markdown code so values remain literal.
+          sed 's/^/    /' "$preview" > "$plan"
+          if [ "$(wc -c < "$plan")" -lt 60000 ]; then
+            echo 'inline=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attach large plans to this workflow run
+        if: steps.preview.outputs.inline != 'true'
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: atmos-reviewed-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.preview.outputs.file }}
+          if-no-files-found: error
+      - name: Post the preview for review
         env:
           GH_TOKEN: ${{ github.token }}
+          PLAN_FILE: ${{ steps.preview.outputs.file }}
+          INLINE: ${{ steps.preview.outputs.inline }}
+          ARTIFACT_URL: ${{ steps.archive.outputs.artifact-url }}
         run: |
-          atmos operator plan --summary-file "$GITHUB_STEP_SUMMARY" -n platform --service-account atmos-planner platform "$REVISION" prod networking
-          if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -lt 60000 ]; then
-            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
+          if [ "$INLINE" = true ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$PLAN_FILE"
           else
-            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Review the full Atmos plan for \`$REVISION\` in the [job summary]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            test -n "$ARTIFACT_URL"
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "Download the [review plan for commit \`$REVISION\`]($ARTIFACT_URL)."
           fi
+  reviewed-plan:
+    name: Reviewed plan available
+    needs: plan
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful plan and review attachment
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: test "$PLAN_RESULT" = success

@@ -22,3 +22,4 @@ plugins:
       version: "0.1.0"
       config:
         namespace: operator-demo
+        planner_service_account: demo-runner

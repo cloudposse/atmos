@@ -112,7 +112,7 @@ configuration model, with transparent approval and drift handling.
     bootstrap of the operator stay imperative `atmos terraform apply` via CI. The operator manages
     resources *on* the platform, never the accounts/cluster it runs *on*.
 2. **Auto-generating CRs** from a repository (Argo `ApplicationSet`-style discovery). v1 uses
-    **hand-authored** CRs. Generation is a possible future enhancement.
+    **hand-authored** CRs. The proposed component selector below describes a future opt-in.
 3. **Replacing Atmos Pro's CI-based drift/remediation** — the operator is an *additional*,
     in-cluster execution backend, not a replacement.
 
@@ -292,6 +292,42 @@ status:
       reason: ComponentPendingApproval
 ```
 
+### Proposed component discovery on AtmosStack
+
+Today teams register each component with a hand-authored `AtmosComponent`. A proposed
+optional `AtmosStack.spec.componentSelector` would let a team register matching instances
+from one logical stack in its referenced repository. For example, the following proposed
+spec would select payments components in `production` tagged either `service` or `database`.
+
+```yaml
+spec:
+  repositoryRef: {name: platform}
+  stack: production
+  componentSelector:
+    tags: [service, database]
+    labels: {team: payments}
+```
+
+At each observed Git revision, resolve the stack’s imports and inheritance and evaluate
+`metadata.tags` and `metadata.labels` with the existing Atmos matcher. Any requested tag
+may match, every requested label pair must match, and both filters apply when present.
+An omitted selector preserves manual registration. An invalid or unevaluable selector
+would report an error and preserve the last known membership. The selection rules are
+defined in the [Atmos tags and labels standard](./tags-and-labels-standard.md).
+
+Each new match would produce one namespaced `AtmosComponent` for its repository, logical
+stack, kind and component. That resource would carry the usual approval, drift and status
+history. A continuing match would reuse it. If a manual registration or another selector
+already manages the same instance, the stack would report a conflict and leave the
+existing owner and approval policy intact.
+
+When an instance stops matching, report its removal from membership and cease scheduling
+new work for that generated registration. Retain its record and deployed resources so
+the owner can transfer management, restore the label, or explicitly deprovision through
+the component’s normal deletion policy. Removing a tag is never authorization to destroy.
+Changeset previews would use this membership to identify affected instances within the
+installation.
+
 ### `AtmosComponent` — the atomic reconciled unit (~ Pod)
 
 Thin reference; polymorphic over the component-kind registry. The controller computes the rest.
@@ -406,7 +442,7 @@ runner Pods and review receipt belong to the selected namespace.
 
 ```shell
 atmos operator plan message -n payments
-atmos operator plan source "$PR_HEAD_SHA" prod message --kind terraform -n payments --service-account planner --summary-file plan.md
+atmos operator plan source HEAD prod message
 atmos operator logs -n payments --tail 20 -f
 atmos operator reconcile message -n payments
 atmos operator get message -n payments
@@ -416,7 +452,7 @@ atmos operator shell message -n payments
 
 - Planning a registered component clears its approval and requests a new plan. Planning a
   repository revision creates an isolated plan-only runner at the exact commit, writes the
-  review summary and records the plan fingerprint in the namespace. Neither form deploys.
+  review summary and records the plan fingerprint in the namespace. Use `HEAD` for a readable preview of the current checkout. CI can pass the full commit and `--format id` for the receipt identifier, with `--summary-file` for its PR comment. Both forms are plan-only.
 - Reconcile requests a fresh run at the selected revision under the component's existing
   approval policy. A converged declarative operation makes no resource changes. A changed
   fingerprint in reviewed mode requires fresh review. Action-only kinds execute their
@@ -432,7 +468,7 @@ atmos operator shell message -n payments
 ### Selecting an installation and caller
 
 The canonical single-target configuration declares the caller identity and namespace
-directly on the operator package. Run `atmos plugin run operator -- logs` from this
+directly on the operator package. Run `atmos operator logs` from this
 project to read the controller logs. It requires neither a profile nor an instance flag.
 
 ```yaml
@@ -447,10 +483,10 @@ plugins:
 ```
 
 A second installation can use a sibling package alias with the same pinned plugin.
-`atmos plugin run operator -- logs --instance operator-bar --tail 20` selects that
+`atmos operator logs --instance operator-bar --tail 20` selects that
 alias's configuration and environment grants while running the original operator binary.
 Unknown, repeated or incompatible selections fail before Kubernetes receives a request.
-The default is always the alias passed to `plugin run`.
+The shortcut uses the canonical `operator` alias by default. Explicit `atmos plugin run ALIAS -- ...` uses the named alias.
 
 The operator consumes the merged `plugins.packages.operator.config` settings. Profiles
 can select an installation by `namespace`, `context` and `kubeconfig`. Explicit flags
@@ -595,6 +631,25 @@ in-cluster preview, receipt verification and workflow's PR comment use the repos
 CI and Kubernetes identities. This flow needs outbound connectivity to Git and any configured
 state or planfile store.
 
+### Proposed changeset preview across stacks
+
+The current command previews one component instance at a specified revision. A PR changing a
+shared catalog entry can affect several components across stacks. When CI knows the PR, the
+proposed workflow would compare its base and head using the same selection as
+`atmos describe affected`. For a manual preview, `atmos operator plan --affected` is the
+proposed explicit form.
+
+Reviewers would see one PR summary with a row for each affected stack, component and kind.
+Each row would show the preview outcome and link to that instance’s plan when available.
+Each successful preview would have its own namespaced receipt. After merge, the operator
+would verify each instance against its own reviewed plan before applying it.
+
+If a dependent plan needs an output that an upstream change has yet to produce, show it as
+**Deferred**. If the upstream change invalidates an existing plan, show **Stale** and require
+review of the replacement before applying the dependent change. Include affected targets
+outside the selected operator installation as **Outside this installation**, so reviewers
+can see which targets still need a preview from another installation.
+
 ---
 
 ## Mapping to tofu-controller (reference)
@@ -631,8 +686,7 @@ state or planfile store.
 - **Phase 2:** remaining kinds (helmfile, packer, ansible, container); drift remediation; the
   `kubernetes` store provider (read secrets back, with the k8s auth profile) for the closed loop.
 - **Phase 3:** Atmos Pro approval/control-plane integration (suspend-until-approved, transparent
-  diff, audit) over an egress-only channel; the **Branch Planner** (PR-branch plan previews — the
-  runner piece can land earlier, but PR-comment posting depends on Pro).
+  diff, audit) over an egress-only channel; additional provider integrations. The CI workflow can post a revision plan on the PR using its repository token.
 - **Future (out of scope):** `ApplicationSet`-style auto-generation of CRs from `AtmosRepository`;
   optional inbound webhook receiver for low-latency reconcile.
 

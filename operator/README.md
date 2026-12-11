@@ -56,7 +56,7 @@ The controller evaluates the [example policy](demo/namespace-policy/policy.yaml)
 
 ## Review on the pull request
 
-Register an AtmosRepository in the tenant namespace. Install this Atmos CLI and GitHub CLI on a trusted CI runner with access to that namespace. Configure the repository, stack, component and service account in the [GitHub workflow](github/plan.yaml.in). Require the plan check and approval of the latest changes on the branch Argo tracks.
+Register an AtmosRepository in the tenant namespace. Install this Atmos CLI and GitHub CLI on a trusted CI runner with access to that namespace. Configure the repository, stack, component and service account in the [GitHub workflow](github/plan.yaml.in). Require the **Reviewed plan available** check and approval of the latest changes on the branch Argo tracks.
 
 ```sh
 atmos operator plan -n platform --service-account atmos-planner platform "$PR_HEAD_SHA" prod networking

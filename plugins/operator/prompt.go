@@ -18,7 +18,7 @@ const (
 )
 
 func previewFlags(cmd *cobra.Command) bool {
-	return cmd.Flags().Changed("kind") || cmd.Flags().Changed("summary-file") || cmd.Flags().Changed("service-account")
+	return cmd.Flags().Changed("format") || cmd.Flags().Changed("kind") || cmd.Flags().Changed("summary-file") || cmd.Flags().Changed("service-account")
 }
 
 func missingInputs(cmd *cobra.Command, args []string) bool {
@@ -101,7 +101,7 @@ func selectRevisionPlan(cmd *cobra.Command, args []string, ask argumentPrompt) (
 }
 
 func revisionInputs(cmd *cobra.Command, args []string, c operator.Cluster, ask argumentPrompt) ([]string, error) {
-	fields := []string{"AtmosRepository", "Full Git commit SHA", "Atmos stack", "Atmos component"}
+	fields := []string{"AtmosRepository", "Git revision (HEAD or full commit SHA)", "Atmos stack", "Atmos component"}
 	for len(args) < len(fields) {
 		var options []string
 		if len(args) == 0 {

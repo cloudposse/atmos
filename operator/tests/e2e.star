@@ -61,7 +61,7 @@ exec /bin/cat "$TEST_CREDENTIAL"
     check(rejected.exit_code != 0 and "37" in rejected.stderr, "Explicit identity did not select the token credentials")
 
 def _expect(args, working_directory):
-    result = run(args, working_directory=working_directory, check=False)
+    result = run(args, working_directory=working_directory, timeout="90s", check=False)
     check(result.exit_code == 0, "TTY assertion failed: " + result.stdout + result.stderr)
 
 def check_runner_diagnostics(work, image):
@@ -90,7 +90,7 @@ def check_runner_diagnostics(work, image):
         run(["cp", project + "/" + filename, dual])
     configure_instances(dual, work, ns, "operator-neighbor")
     def instance(args):
-        return atmos.run(["plugin", "run", "operator", "--"] + args, working_directory=dual, output="capture", check=False)
+        return atmos.run(["operator"] + args, working_directory=dual, output="capture", check=False)
     for extra, expected in [([], ns), (["--instance", "operator-bar"], "operator-neighbor")]:
         result = instance(["logs", "--tail", "1"] + extra)
         check(result.exit_code == 0 and "[" + expected + "/atmos-operator-" in result.stdout, "Named installation selection failed: " + result.stderr)
@@ -122,7 +122,10 @@ expect {
     eof {exit 1}
 }
 send "\033"
-expect eof
+expect {
+    eof {}
+    timeout {exit 1}
+}
 if {[lindex [wait] 3] == 0} {exit 1}
 """], working_directory=project)
         _expect(["expect", "-c", """set timeout 20
@@ -135,7 +138,10 @@ expect {
     eof {exit 1}
 }
 send "\033"
-expect eof
+expect {
+    eof {}
+    timeout {exit 1}
+}
 if {[lindex [wait] 3] == 0} {exit 1}
 set env(CI) true
 spawn atmos operator reconcile -n operator-diagnostics
@@ -144,7 +150,10 @@ expect {
     timeout {exit 1}
     eof {exit 1}
 }
-expect eof
+expect {
+    eof {}
+    timeout {exit 1}
+}
 if {[lindex [wait] 3] == 0} {exit 1}
 """], working_directory=project)
         check(resource("atmoscomponent", name, ns)["spec"] == before, "Canceling a prompt mutated the target")
@@ -163,7 +172,10 @@ expect {
     timeout {exit 1}
     eof {exit 1}
 }
-expect eof
+expect {
+    eof {}
+    timeout {exit 1}
+}
 exit [lindex [wait] 3]"""], working_directory=project)
         _expect(["expect", "-c", """set timeout 20
 set env(TERM) xterm
@@ -181,7 +193,10 @@ expect {
     timeout {exit 1}
     eof {exit 1}
 }
-expect eof
+expect {
+    eof {}
+    timeout {exit 1}
+}
 if {[lindex [wait] 3] != 17} {exit 1}"""], working_directory=project)
 
 def check_namespace_policy(root, work, image):

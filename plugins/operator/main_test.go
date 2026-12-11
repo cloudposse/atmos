@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/tools/remotecommand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -222,4 +225,42 @@ func TestPartialRevisionAndExecInputs(t *testing.T) {
 	for _, verb := range []string{"logs", "get", "install", "uninstall"} {
 		require.False(t, missingInputs(&cobra.Command{Use: verb}, nil))
 	}
+}
+
+func TestSelectedKubeconfigCannotFallBackWhenMissing(t *testing.T) {
+	dir := t.TempDir()
+	_, err := operatorCluster(dir, &operatorSettings{}, map[string]string{"KUBECONFIG": filepath.Join(dir, "missing")})
+	require.ErrorIs(t, err, clientcmd.ErrEmptyConfig)
+}
+
+func TestReconciliationEventsPreserveSourceAndOutcome(t *testing.T) {
+	var out bytes.Buffer
+	w := reconciliationEvents{out: &out}
+	lines := []string{"[team/pod/controller] starting\n", "[team/pod/controller] {\"msg\":\"Reconciled\",\"kind\":\"AtmosComponent\",\"name\":\"message\",\"reason\":\"Applied\",\"revision\":\"aabbcc\"}\n"}
+	for _, line := range lines {
+		n, err := io.WriteString(w, line)
+		require.NoError(t, err)
+		require.Equal(t, len(line), n)
+	}
+	require.Equal(t, "[team/pod/controller] AtmosComponent/message  Applied\n", out.String())
+}
+
+func TestRevisionPreviewUsesCallerCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := gogit.PlainInit(dir, false)
+	require.NoError(t, err)
+	tree, err := repo.Worktree()
+	require.NoError(t, err)
+	head, err := tree.Commit("fixture", &gogit.CommitOptions{AllowEmptyCommits: true, Author: &object.Signature{Name: "demo", Email: "demo@example.test"}})
+	require.NoError(t, err)
+	subdir := filepath.Join(dir, "stacks")
+	require.NoError(t, os.Mkdir(subdir, 0o700))
+	got, err := previewRevision(subdir, "HEAD")
+	require.NoError(t, err)
+	require.Equal(t, head.String(), got)
+	got, err = previewRevision(t.TempDir(), head.String())
+	require.NoError(t, err)
+	require.Equal(t, head.String(), got)
+	_, err = previewRevision(t.TempDir(), "HEAD")
+	require.ErrorContains(t, err, "caller checkout")
 }
