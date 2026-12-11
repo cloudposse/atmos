@@ -45,13 +45,13 @@ func TestNewEntry_State(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.state, NewEntry(tt.in).State)
+			assert.Equal(t, tt.state, NewEntry(&tt.in).State)
 		})
 	}
 }
 
 func TestNewEntry_CopiesIdentityAndFlags(t *testing.T) {
-	got := NewEntry(EntryInput{
+	got := NewEntry(&EntryInput{
 		Component:    "vpc",
 		Stack:        "plat-use2-dev",
 		Operation:    dtos.OperationDestroy,
@@ -75,6 +75,6 @@ func TestNewEntry_CopiesIdentityAndFlags(t *testing.T) {
 }
 
 func TestNewEntry_KeepsRawExitCode(t *testing.T) {
-	got := NewEntry(EntryInput{Operation: dtos.OperationPlan, Result: component.Result{ExitCode: 2}, Mapping: testPlanMapping})
+	got := NewEntry(&EntryInput{Operation: dtos.OperationPlan, Result: component.Result{ExitCode: 2}, Mapping: testPlanMapping})
 	assert.Equal(t, 2, got.ExitCode)
 }
