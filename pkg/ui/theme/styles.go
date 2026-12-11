@@ -2,6 +2,7 @@ package theme
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -351,6 +352,9 @@ func getHelpStyles(scheme *ColorScheme) struct {
 // CurrentStyles holds the active styles for the application.
 var CurrentStyles *StyleSet
 
+// styleCacheMu protects the active style set, theme name and color scheme as one snapshot.
+var styleCacheMu sync.RWMutex
+
 // currentThemeName tracks the currently loaded theme to avoid reloading.
 var currentThemeName string
 
@@ -360,12 +364,19 @@ var lastColorScheme *ColorScheme
 // GetCurrentStyles returns the current active styles based on the configured theme.
 // It loads the theme from configuration or environment variable.
 func GetCurrentStyles() *StyleSet {
+	styles, _ := activeStyles()
+	return styles
+}
+
+func activeStyles() (*StyleSet, *ColorScheme) {
 	// Determine the theme name from configuration or environment
 	themeName := getActiveThemeName()
+	styleCacheMu.Lock()
+	defer styleCacheMu.Unlock()
 
 	// If the theme hasn't changed and we already have styles, return them
 	if CurrentStyles != nil && currentThemeName == themeName {
-		return CurrentStyles
+		return CurrentStyles, lastColorScheme
 	}
 
 	// Load the new theme and generate styles
@@ -383,19 +394,21 @@ func GetCurrentStyles() *StyleSet {
 	CurrentStyles = GetStyles(scheme)
 	currentThemeName = themeName
 	lastColorScheme = scheme // Cache the color scheme for color getters
-	return CurrentStyles
+	return CurrentStyles, lastColorScheme
 }
 
 // GetCurrentColorScheme returns the semantic colors of the active theme.
 // Resolve styles first so callers never receive colors cached for a previous theme.
 func GetCurrentColorScheme() *ColorScheme {
-	GetCurrentStyles()
-	return lastColorScheme
+	_, scheme := activeStyles()
+	return scheme
 }
 
 // InitializeStyles initializes the styles with a specific color scheme.
 // Note: Does not clear currentThemeName to retain manually-passed scheme.
 func InitializeStyles(scheme *ColorScheme) {
+	styleCacheMu.Lock()
+	defer styleCacheMu.Unlock()
 	CurrentStyles = GetStyles(scheme)
 	lastColorScheme = scheme // Cache the color scheme for color getters
 }
@@ -408,6 +421,8 @@ func InitializeStylesFromTheme(themeName string) error {
 	if err != nil {
 		return err
 	}
+	styleCacheMu.Lock()
+	defer styleCacheMu.Unlock()
 	CurrentStyles = GetStyles(scheme)
 	currentThemeName = themeName
 	lastColorScheme = scheme // Cache the color scheme for color getters
@@ -421,6 +436,8 @@ func InitializeStylesFromTheme(themeName string) error {
 // Note: This also regenerates the deprecated theme.Styles global variable
 // to ensure backward compatibility with code still using the legacy API.
 func InvalidateStyleCache() {
+	styleCacheMu.Lock()
+	defer styleCacheMu.Unlock()
 	CurrentStyles = nil
 	currentThemeName = ""
 	lastColorScheme = nil
@@ -461,6 +478,12 @@ func getActiveThemeName() string {
 
 	// Default to atmos theme.
 	return DefaultThemeName
+}
+
+func cachedColorScheme() *ColorScheme {
+	styleCacheMu.RLock()
+	defer styleCacheMu.RUnlock()
+	return lastColorScheme
 }
 
 // Helper functions for getting theme-aware colors and styles
@@ -522,8 +545,8 @@ func GetTraceStyle() lipgloss.Style {
 // GetPrimaryColor returns the primary color from the current theme.
 func GetPrimaryColor() string {
 	// Use cached color scheme if available
-	if lastColorScheme != nil {
-		return lastColorScheme.Primary
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.Primary
 	}
 
 	// Fall back to loading from theme
@@ -537,8 +560,8 @@ func GetPrimaryColor() string {
 // GetSpinnerColor returns the spinner/loading-indicator color from the current theme.
 func GetSpinnerColor() string {
 	// Use cached color scheme if available
-	if lastColorScheme != nil {
-		return lastColorScheme.Spinner
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.Spinner
 	}
 
 	// Fall back to loading from theme
@@ -552,8 +575,8 @@ func GetSpinnerColor() string {
 // GetSuccessColor returns the success color from the current theme.
 func GetSuccessColor() string {
 	// Use cached color scheme if available
-	if lastColorScheme != nil {
-		return lastColorScheme.Success
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.Success
 	}
 
 	// Fall back to loading from theme
@@ -567,8 +590,8 @@ func GetSuccessColor() string {
 // GetErrorColor returns the error color from the current theme.
 func GetErrorColor() string {
 	// Use cached color scheme if available
-	if lastColorScheme != nil {
-		return lastColorScheme.Error
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.Error
 	}
 
 	// Fall back to loading from theme
@@ -582,8 +605,8 @@ func GetErrorColor() string {
 // GetBorderColor returns the border color from the current theme.
 func GetBorderColor() string {
 	// Use cached color scheme if available
-	if lastColorScheme != nil {
-		return lastColorScheme.Border
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.Border
 	}
 
 	// Fall back to loading from theme
@@ -597,8 +620,8 @@ func GetBorderColor() string {
 // GetHeaderTextColor returns the table header text color from the current theme.
 func GetHeaderTextColor() string {
 	// Use cached color scheme if available.
-	if lastColorScheme != nil {
-		return lastColorScheme.HeaderText
+	if cached := cachedColorScheme(); cached != nil {
+		return cached.HeaderText
 	}
 
 	// Fall back to loading from theme.

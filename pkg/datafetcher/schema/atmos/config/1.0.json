@@ -9436,6 +9436,33 @@
             }
           ]
         },
+        "command_environment": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "CommandEnvironment names caller variables explicitly granted to this package during native command execution."
+        },
         "timeout": {
           "anyOf": [
             {

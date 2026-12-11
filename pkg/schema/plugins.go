@@ -25,6 +25,8 @@ type PluginPackage struct {
 	Enabled *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
 	Config  map[string]any `yaml:"config,omitempty" json:"config,omitempty" mapstructure:"config"`
 	Command string         `yaml:"command,omitempty" json:"command,omitempty" mapstructure:"command"`
+	// CommandEnvironment names caller variables explicitly granted to this package during native command execution.
+	CommandEnvironment []string `yaml:"command_environment,omitempty" json:"command_environment,omitempty" mapstructure:"command_environment"`
 	// Timeout bounds every call into the plugin as a Go duration such as 5m; empty means no deadline.
 	Timeout string `yaml:"timeout,omitempty" json:"timeout,omitempty" mapstructure:"timeout"`
 	// InteractionTimeout bounds how long an interactive call may wait for the user to finish a
