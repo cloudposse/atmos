@@ -376,7 +376,7 @@ func resolveProfileSelectionSentinel(tempConfig *schema.AtmosConfiguration, prof
 //
 // NOTE: Global flags (like --profile) must be synced to Viper before calling this function.
 // This is done by syncGlobalFlagsToViper() in cmd/root.go PersistentPreRun.
-func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
+func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (atmosConfig schema.AtmosConfiguration, loadErr error) {
 	v := viper.New()
 
 	// Register a fresh merged-file tracker for this call's v, and publish its
@@ -385,9 +385,21 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	// registry entry -- see mergedFilesRegistry's doc comment in global_viper.go.
 	resetMergedConfigFiles(v)
 	defer func() {
-		lastLoadedFiles.set(mergedFilesReg.finish(v))
+		files := mergedFilesReg.finish(v)
+		lastLoadedFiles.set(files)
+		if loadErr == nil {
+			atmosConfig.CLIConfigSources = schema.CLIConfigSources{
+				Loaded:        slices.Clone(files),
+				SelectedFiles: slices.Clone(configAndStacksInfo.AtmosConfigFilesFromArg),
+				SelectedDirs:  slices.Clone(configAndStacksInfo.AtmosConfigDirsFromArg),
+			}
+		}
 	}()
 
+	return readConfig(v, configAndStacksInfo)
+}
+
+func readConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
 	var atmosConfig schema.AtmosConfiguration
 	v.SetConfigType("yaml")
 	v.SetTypeByDefaultValue(true)

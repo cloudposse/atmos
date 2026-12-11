@@ -25,6 +25,20 @@ func TestInScopeByTagsAndLabels(t *testing.T) {
 		wantDecidable bool
 	}{
 		{
+			name:          "tag_mismatch_excludes_unresolved_label",
+			metadata:      map[string]any{"tags": []any{"dev"}, "labels": map[string]any{"managed": "!env managed"}},
+			filterTags:    []string{"prod"},
+			filterLabels:  map[string]string{"managed": "yes"},
+			wantDecidable: true,
+		},
+		{
+			name:          "label_mismatch_excludes_unresolved_tags",
+			metadata:      map[string]any{"tags": []any{"!env stage"}, "labels": map[string]any{"managed": "no"}},
+			filterTags:    []string{"prod"},
+			filterLabels:  map[string]string{"managed": "yes"},
+			wantDecidable: true,
+		},
+		{
 			name:          "empty_selector_always_in_scope",
 			metadata:      map[string]any{},
 			wantInScope:   true,
@@ -141,7 +155,7 @@ func TestInScopeByTagsAndLabels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			inScope, decidable := matchesMetadata(tc.metadata, tc.filterTags, tc.filterLabels, "")
+			inScope, decidable := (Selector{Tags: tc.filterTags, Labels: tc.filterLabels}).MatchComponent(tc.metadata, nil, "{{", "}}")
 			assert.Equal(t, tc.wantInScope, inScope, "inScope")
 			assert.Equal(t, tc.wantDecidable, decidable, "decidable")
 		})

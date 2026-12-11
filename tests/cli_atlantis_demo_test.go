@@ -141,3 +141,59 @@ func TestCLIAtlantisDemo(t *testing.T) {
 		require.Equal(t, "Hello from QA (qa)", readMessage("qa-hello"))
 	})
 }
+
+func TestCLIAtlantisExplicitConfig(t *testing.T) {
+	ensureAtmosRunner(t)
+	repo := t.TempDir()
+	require.NoError(t, os.CopyFS(repo, os.DirFS("../examples/demo-atlantis")))
+	runGit(t, repo, "init", "--quiet")
+	const base = "custom config.yaml"
+	const overlay = "ci overlay.yaml"
+	const overlaysDir = "team overlays"
+	require.NoError(t, os.Rename(filepath.Join(repo, "atmos.yaml"), filepath.Join(repo, base)))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, overlay), []byte("logs:\n  level: Info\n"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(repo, overlaysDir), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, overlaysDir, "atmos.yaml"), []byte("logs:\n  level: Info\n"), 0o600))
+	// Directory selection reads its named config and imports; arbitrary siblings are ignored.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, overlaysDir, "unused.yaml"), []byte("invalid: ["), 0o600))
+	t.Setenv("ATMOS_CONFIG", "")
+	t.Setenv("ATMOS_CONFIG_PATH", "")
+	runner := atmosRunner.CommandContext(t.Context(), "atlantis", "generate", "repo-config", "--config", base, "--config", overlay, "--config-path", overlaysDir)
+	runner.Dir = repo
+	output, err := runner.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	data, err := os.ReadFile(filepath.Join(repo, "atlantis.yaml"))
+	require.NoError(t, err)
+	var config atlantisDemoConfig
+	require.NoError(t, yaml.Unmarshal(data, &config))
+	require.Len(t, config.Projects, 2)
+	project := config.Projects[0]
+	require.Contains(t, project.Autoplan.WhenModified, base)
+	require.Contains(t, project.Autoplan.WhenModified, overlay)
+	require.Contains(t, project.Autoplan.WhenModified, overlaysDir+"/atmos.yaml")
+	require.Contains(t, project.Autoplan.WhenModified, overlaysDir+"/.atmos.d/**/*")
+	require.NotContains(t, project.Autoplan.WhenModified, "atmos.yaml")
+	workflow := config.Workflows[project.Workflow]
+	for _, stage := range []atlantisDemoStage{workflow.Plan, workflow.Apply} {
+		require.Contains(t, stage.Steps[0].Run, base)
+		require.Contains(t, stage.Steps[0].Run, overlay)
+		require.Contains(t, stage.Steps[0].Run, "--config-path="+overlaysDir)
+		require.NotContains(t, stage.Steps[0].Run, repo)
+	}
+	t.Run("run from a fresh checkout", func(t *testing.T) {
+		terraform := RequireTerraformPath(t)
+		shell := requireExecutablePath(t, "sh", "running the generated Atlantis workflow")
+		runGit(t, repo, "add", ".")
+		runGit(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "explicit config fixture")
+		checkout := filepath.Join(t.TempDir(), "checkout")
+		runGit(t, repo, "clone", "--quiet", "--no-local", repo, checkout)
+		t.Setenv("PATH", strings.Join([]string{filepath.Dir(atmosRunner.BinaryPath()), filepath.Dir(terraform), os.Getenv("PATH")}, string(os.PathListSeparator)))
+		t.Setenv("PLANFILE", filepath.Join(t.TempDir(), "reviewed.tfplan"))
+		for _, stage := range []atlantisDemoStage{workflow.Plan, workflow.Apply} {
+			cmd := exec.CommandContext(t.Context(), shell, "-c", stage.Steps[0].Run)
+			cmd.Dir = filepath.Join(checkout, project.Dir)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+		}
+	})
+}

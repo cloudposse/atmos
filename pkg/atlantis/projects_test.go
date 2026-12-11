@@ -186,10 +186,18 @@ func TestAtlantisOutsideRepository(t *testing.T) {
 
 func TestAtlantisPathErrors(t *testing.T) {
 	paths := atlantisTestPaths(t)
+	// A relative target cannot be compared with the absolute checkout root.
+	root, err := filepath.EvalSymlinks(paths.repository)
+	require.NoError(t, err)
+	_, cause := filepath.Rel(root, "relative-target")
+	require.Error(t, cause)
+	_, err = paths.relativeToRepository("relative-target")
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	require.ErrorContains(t, err, cause.Error())
 	// An actual file blocks traversal to a manifest with the same basename.
 	require.NoError(t, os.MkdirAll(paths.stacksDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(paths.stacksDir, "blocked"), []byte(""), 0o600))
-	_, err := paths.watchPaths("components/app", "blocked/stack", nil)
+	_, err = paths.watchPaths("components/app", "blocked/stack", nil)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 	_, err = paths.watchPaths("components/app", "blocked/nested/stack", nil)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
@@ -249,4 +257,72 @@ func TestAtlantisPathsBeforeGitInit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, dir, paths.repository)
 	assert.Equal(t, dir, paths.commandDir)
+}
+
+func TestWorkflowReferenceAndDefinition(t *testing.T) {
+	local := deployment("a", "dev", "app", map[string]any{
+		"project_template":   map[string]any{"name": "defined", "workflow": "shared"},
+		"workflow_templates": map[string]any{"shared": map[string]any{"plan": "steps"}},
+	})
+	reference := deployment("b", "qa", "app", map[string]any{
+		"project_template": map[string]any{"name": "referenced", "workflow": "shared"},
+	})
+	for _, order := range [][]*schema.ConfigAndStacksInfo{{local, reference}, {reference, local}} {
+		out, err := generateProjects(&schema.AtmosConfiguration{}, atlantisTestPaths(t), TemplateOptions{}, order...)
+		require.NoError(t, err)
+		require.Len(t, out.Projects, 2)
+		require.Equal(t, map[string]any{"shared": map[string]any{"plan": "steps"}}, out.Workflows)
+	}
+}
+
+func TestManifestTemplateWatches(t *testing.T) {
+	paths := atlantisTestPaths(t)
+	require.NoError(t, os.MkdirAll(paths.stacksDir, 0o755))
+	for _, name := range []string{"base.yaml.tmpl", "shared.yml.tmpl", "common.yaml", "common.yml", "double.yaml.yaml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(paths.stacksDir, name), []byte("{}"), 0o600))
+	}
+	got, err := paths.watchManifests("base.yaml", []string{"shared.yml", "common", "double.yaml"})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"stacks/base.yaml.tmpl", "stacks/shared.yml.tmpl", "stacks/common.yaml", "stacks/common.yml", "stacks/double.yaml.yaml"}, got)
+}
+
+func TestExplicitConfigPaths(t *testing.T) {
+	paths := atlantisTestPaths(t)
+	paths.commandDir = filepath.Join(paths.repository, "deploy")
+	require.NoError(t, os.Mkdir(paths.commandDir, 0o755))
+	target := filepath.Join(paths.repository, "inputs.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("{}"), 0o600))
+	external := filepath.Join(t.TempDir(), "external.yaml")
+	require.NoError(t, os.WriteFile(external, []byte("{}"), 0o600))
+	watches, err := paths.watchConfigs([]string{target, external})
+	require.NoError(t, err)
+	require.Equal(t, []string{"../inputs.yaml"}, watches)
+	paths.configWatches = []string{"../inputs.yaml", "../.atmos.d/ops/team.yaml"}
+	patterns, err := paths.watchPaths("components/app", "dev", nil)
+	require.NoError(t, err)
+	require.Contains(t, patterns, "atmos.yaml")
+	require.Contains(t, patterns, "../inputs.yaml")
+	require.Contains(t, patterns, "../.atmos.d/**/*")
+	require.NotContains(t, patterns, "../.atmos.d/ops/team.yaml")
+	_, err = paths.configArgument("--config", external)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+
+	link := filepath.Join(paths.commandDir, "selected.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("creating config symlinks requires symlink support: %v", err)
+	}
+	watches, err = paths.watchConfigs([]string{link})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"../inputs.yaml", "selected.yaml"}, watches)
+	arg, err := paths.configArgument("--config", link)
+	require.NoError(t, err)
+	require.Equal(t, "--config=selected.yaml", arg)
+	dirAlias := filepath.Join(paths.repository, "alias")
+	require.NoError(t, os.Symlink(paths.commandDir, dirAlias))
+	arg, err = paths.configArgument("--config", filepath.Join(dirAlias, "selected.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, "--config=../alias/selected.yaml", arg)
+	watches, err = paths.watchConfigs([]string{filepath.Join(dirAlias, "selected.yaml")})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"../inputs.yaml", "selected.yaml", "../alias"}, watches)
 }

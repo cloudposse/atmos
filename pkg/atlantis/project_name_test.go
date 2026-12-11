@@ -3,6 +3,10 @@ package atlantis
 import (
 	"testing"
 
+	"github.com/go-viper/mapstructure/v2"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -98,4 +102,12 @@ func TestProjectNameFromComponentConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInvalidProjectNameTemplateClassifiesDecodeError(t *testing.T) {
+	info := &schema.ConfigAndStacksInfo{ComponentSettingsSection: map[string]any{"atlantis": map[string]any{"project_template": map[string]any{"delete_source_branch_on_merge": "invalid"}}}}
+	_, err := ProjectNameFromComponentConfig(&schema.AtmosConfiguration{}, info)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	var cause *mapstructure.DecodeError
+	require.ErrorAs(t, err, &cause)
 }

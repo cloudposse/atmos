@@ -8,63 +8,31 @@ type Selector struct {
 	Labels map[string]string
 }
 
-// matchesMetadata mirrors matchesTerraformTagsAndLabels in
-// pkg/scheduler/adapters/terraform.go (tags: any-match, labels: all-match) so the
-// early-skip gate here and that later post-filter can never disagree. Returns
-// decidable=false when metadata.tags/metadata.labels contain an unresolved Go
-// template or Atmos YAML-function marker (see SelectorUnresolved), since
-// their real value cannot be determined without the full template/YAML-function
-// evaluation this gate exists to avoid for out-of-scope components.
-func matchesMetadata(metadata map[string]any, filterTags []string, filterLabels map[string]string, leftDelim string) (inScope bool, decidable bool) {
-	if len(filterTags) == 0 && len(filterLabels) == 0 {
-		return true, true
-	}
-
-	rawTags := metadata["tags"]
-	rawLabels := metadata["labels"]
-
-	if SelectorUnresolved(rawTags, leftDelim) || SelectorUnresolved(rawLabels, leftDelim) {
-		return true, false
-	}
-
-	if len(filterTags) > 0 && !MatchesTags(ToStringSlice(rawTags), filterTags, TagModeAny) {
-		return false, true
-	}
-	if len(filterLabels) > 0 && !MatchesLabels(ToStringMap(rawLabels), filterLabels) {
-		return false, true
-	}
-	return true, true
-}
-
-// MatchComponent resolves simple selector templates against
-// the merged component configuration before applying the normal scope gate.
-// Templates that cannot be resolved stay undecidable so the caller preserves
-// the full evaluation path rather than incorrectly excluding a component.
+// MatchComponent evaluates requested tags and labels against the merged component.
+// A definite mismatch excludes the component even if its other selector needs full evaluation.
 func (s Selector) MatchComponent(metadata, data map[string]any, leftDelim, rightDelim string) (inScope bool, decidable bool) {
 	defer perf.Track(nil, "tags.Selector.MatchComponent")()
 
-	selectors := make(map[string]any, 2)
+	decidable = true
 	if len(s.Tags) > 0 {
-		rawTags := metadata["tags"]
-		if SelectorUnresolved(rawTags, leftDelim) {
-			resolvedTags, ok := ResolveSelectorValue(rawTags, data, leftDelim, rightDelim)
-			if !ok {
-				return true, false
-			}
-			rawTags = resolvedTags
+		raw := metadata["tags"]
+		known := true
+		if SelectorUnresolved(raw, leftDelim) {
+			raw, known = ResolveSelectorValue(raw, data, leftDelim, rightDelim)
 		}
-		selectors["tags"] = rawTags
+		if known && !MatchesTags(ToStringSlice(raw), s.Tags, TagModeAny) {
+			return false, true
+		}
+		decidable = known
 	}
-
 	if len(s.Labels) > 0 {
-		rawLabels, ok := resolveLabelSelector(metadata, data, s.Labels, leftDelim, rightDelim)
-		if !ok {
-			return true, false
+		raw, known := resolveLabelSelector(metadata, data, s.Labels, leftDelim, rightDelim)
+		if known && !MatchesLabels(ToStringMap(raw), s.Labels) {
+			return false, true
 		}
-		selectors["labels"] = rawLabels
+		decidable = decidable && known
 	}
-
-	return matchesMetadata(selectors, s.Tags, s.Labels, leftDelim)
+	return true, decidable
 }
 
 // resolveLabelSelector narrows metadata.labels to only the requested filter

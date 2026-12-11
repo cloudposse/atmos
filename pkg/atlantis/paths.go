@@ -19,6 +19,8 @@ import (
 type atlantisPaths struct {
 	repository, commandDir, terraformDir, stacksDir string
 	outputFile                                      string
+	configWatches, configDirs                       []string
+	explicitConfig                                  bool
 }
 
 func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error) {
@@ -28,14 +30,25 @@ func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error)
 	}
 	commandDir, err := filepath.Abs(commandDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: locating command directory: %w", errUtils.ErrAtlantisRepositoryConfig, err)
 	}
 	repository, err := atmosgit.GetRootAt(commandDir)
 	if err != nil {
 		// Generation is also useful before the project's first git init.
 		repository = commandDir
 	}
-	return &atlantisPaths{repository: repository, commandDir: commandDir, terraformDir: config.TerraformDirAbsolutePath, stacksDir: config.StacksBaseAbsolutePath}, nil
+	paths := &atlantisPaths{repository: repository, commandDir: commandDir, terraformDir: config.TerraformDirAbsolutePath, stacksDir: config.StacksBaseAbsolutePath}
+	sources := config.CLIConfigSources
+	paths.explicitConfig = len(sources.SelectedFiles)+len(sources.SelectedDirs) > 0
+	paths.configDirs = slices.Clone(sources.SelectedDirs)
+	for _, file := range sources.SelectedFiles {
+		paths.configDirs = append(paths.configDirs, filepath.Dir(file))
+	}
+	paths.configWatches, err = paths.watchConfigs(sources.Loaded)
+	if err != nil {
+		return nil, err
+	}
+	return paths, nil
 }
 
 func (p *atlantisPaths) relativeToRepository(target string) (string, error) {
@@ -44,7 +57,7 @@ func (p *atlantisPaths) relativeToRepository(target string) (string, error) {
 	root := filesystem.EvalSymlinksBestEffort(p.repository)
 	rel, err := filepath.Rel(root, filesystem.EvalSymlinksBestEffort(target))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: resolving %q against the checkout: %w", errUtils.ErrAtlantisRepositoryConfig, target, err)
 	}
 	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%w: %q is outside the repository %q", errUtils.ErrAtlantisRepositoryConfig, target, p.repository)
@@ -60,7 +73,7 @@ func (p *atlantisPaths) setOutputPath(output string) error {
 	}
 	absolute, err := filepath.Abs(output)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: resolving output path %q: %w", errUtils.ErrAtlantisRepositoryConfig, output, err)
 	}
 	if _, err := p.relativeToRepository(absolute); err == nil {
 		p.outputFile = absolute
@@ -77,24 +90,109 @@ func (p *atlantisPaths) watchPaths(componentDir, file string, imports []string) 
 	if atlantisFile == "" {
 		atlantisFile = filepath.Join(p.repository, "atlantis.yaml")
 	}
-	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), filepath.Join(p.commandDir, "atmos.yaml"), atlantisFile}
+	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), atlantisFile}
+	if !p.explicitConfig {
+		paths = append(paths, filepath.Join(p.commandDir, "atmos.yaml"))
+	}
 	patterns, err := p.relativeWatches(paths)
 	if err != nil {
 		return nil, err
 	}
 	patterns = append(patterns, manifests...)
-	for _, dir := range slices.Compact([]string{p.commandDir, p.repository}) {
+	dirs := append(slices.Clone(p.configDirs), p.commandDir, p.repository)
+	slices.Sort(dirs)
+	for _, dir := range slices.Compact(dirs) {
 		fragments, err := p.watchFragmentDirs(dir)
 		if err != nil {
 			return nil, err
 		}
 		patterns = append(patterns, fragments...)
 	}
+	// Existing recursive watches already cover conventional config fragments.
+	for _, watch := range p.configWatches {
+		if !slices.ContainsFunc(patterns, func(pattern string) bool {
+			dir, recursive := strings.CutSuffix(pattern, "/**/*")
+			return recursive && strings.HasPrefix(watch, dir+"/")
+		}) {
+			patterns = append(patterns, watch)
+		}
+	}
 	slices.Sort(patterns)
 	return slices.Compact(patterns), nil
 }
 
+// watchConfigs includes repository-local merged inputs. Machine-local and downloaded
+// configurations outside the checkout cannot be watched by Atlantis.
+func (p *atlantisPaths) watchConfigs(files []string) ([]string, error) {
+	root := filesystem.EvalSymlinksBestEffort(p.repository)
+	var paths, links []string
+	for _, path := range files {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("%w: locating config %q: %w", errUtils.ErrAtlantisRepositoryConfig, path, err)
+		}
+		rel, err := filepath.Rel(root, filesystem.EvalSymlinksBestEffort(absolute))
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		paths = append(paths, absolute)
+		_, entries, err := p.configPath(absolute)
+		if err != nil {
+			return nil, err
+		}
+		links = append(links, entries...)
+	}
+	watches, err := p.relativeWatches(paths)
+	if err != nil {
+		return nil, err
+	}
+	return append(watches, links...), nil
+}
+
+// configPath preserves the spelling of links inside the checkout. The loader
+// anchors a relative base_path to the selected filename, even when an ancestor
+// is a symlink. Resolve the checkout boundary and validate each selected prefix.
+func (p *atlantisPaths) configPath(path string) (string, []string, error) {
+	dir, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: locating config %q: %w", errUtils.ErrAtlantisRepositoryConfig, path, err)
+	}
+	local := "."
+	var links []string
+	for {
+		physical, err := p.relativeToRepository(dir)
+		if err != nil {
+			return "", nil, err
+		}
+		if physical == "." {
+			break
+		}
+		_, link, err := p.inspectWatchPath(dir)
+		if err != nil {
+			return "", nil, err
+		}
+		if link != "" {
+			links = append(links, link)
+		}
+		local = filepath.Join(filepath.Base(dir), local)
+		dir = filepath.Dir(dir)
+	}
+	project, err := p.relativeToRepository(p.commandDir)
+	if err != nil {
+		return "", nil, err
+	}
+	relative, err := filepath.Rel(project, local)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: locating project-relative config %q: %w", errUtils.ErrAtlantisRepositoryConfig, path, err)
+	}
+	return filepath.ToSlash(relative), links, nil
+}
+
 func (p *atlantisPaths) watchFragmentDirs(dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: locating fragment directory: %w", errUtils.ErrAtlantisRepositoryConfig, err)
+	}
 	var globs, links []string
 	for _, name := range []string{cfg.AtmosDefaultImportsDirName, cfg.DotAtmosDefaultImportsDirName} {
 		path := filepath.Join(dir, name)
@@ -144,8 +242,8 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 		// The loader strips extensions from manifests and imports. Both candidates
 		// can exist even when only one is selected in stacks.included_paths.
 		found := false
-		for _, ext := range []string{".yaml", ".yml"} {
-			candidate := base + ext
+		candidates := manifestCandidates(base)
+		for _, candidate := range candidates {
 			exists, link, err := p.inspectWatchPath(candidate)
 			if err != nil {
 				return nil, err
@@ -160,7 +258,7 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 			}
 		}
 		if !found {
-			paths = append(paths, base+".yaml")
+			paths = append(paths, candidates[0])
 		}
 	}
 	targets, err := p.relativeWatches(paths)
@@ -168,6 +266,17 @@ func (p *atlantisPaths) watchManifests(file string, imports []string) ([]string,
 		return nil, err
 	}
 	return append(targets, linkWatches...), nil
+}
+
+// The loader strips the final extension. For foo.yaml.tmpl this leaves foo.yaml.
+func manifestCandidates(base string) []string {
+	switch filepath.Ext(base) {
+	case ".yaml", ".yml":
+		// A regular manifest may itself have a double extension.
+		return []string{base + ".tmpl", base + ".yaml", base + ".yml"}
+	default:
+		return []string{base + ".yaml", base + ".yml", base + ".yaml.tmpl", base + ".yml.tmpl"}
+	}
 }
 
 // On Windows, looking up a child of a regular file can report "not found".
@@ -201,7 +310,7 @@ func (p *atlantisPaths) relativeWatches(paths []string) ([]string, error) {
 		}
 		rel, err := filepath.Rel(project, target)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: resolving project-relative path %q: %w", errUtils.ErrAtlantisRepositoryConfig, path, err)
 		}
 		paths[i] = filepath.ToSlash(rel)
 	}

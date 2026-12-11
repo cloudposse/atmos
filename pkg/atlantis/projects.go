@@ -1,6 +1,7 @@
 package atlantis
 
 import (
+	"encoding/csv"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -206,7 +207,11 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 		if err != nil {
 			return err
 		}
-		workflow = atlantisWorkflow(name, context.Stack)
+		args, err := g.configArguments()
+		if err != nil {
+			return err
+		}
+		workflow = atlantisWorkflow(name, context.Stack, args...)
 	} else {
 		project = renderAtlantisTemplate(template, func(s string) string {
 			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
@@ -242,17 +247,15 @@ func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflo
 }
 
 func (g *Generator) addWorkflow(name string, workflow any, source string) error {
-	if name == "" {
+	// A reference may be satisfied by another project or by the Atlantis server.
+	if name == "" || workflow == nil {
 		return nil
 	}
 	if other, seen := g.workflowSources[name]; seen && !reflect.DeepEqual(g.output.Workflows[name], workflow) {
 		return fmt.Errorf("%w: %q has different definitions in %s and %s", errUtils.ErrAtlantisWorkflowConflict, name, other, source)
 	}
 	g.workflowSources[name] = source
-	// A custom project may reference a workflow supplied by the Atlantis server.
-	if workflow != nil {
-		g.output.Workflows[name] = workflow
-	}
+	g.output.Workflows[name] = workflow
 	return nil
 }
 
@@ -274,8 +277,45 @@ func (g *Generator) defaultProject(context *schema.Context, file string, imports
 	}, nil
 }
 
-func atlantisWorkflow(component, stack string) map[string]any {
+// Built-in workflow commands run in project.dir in a different checkout. Replay
+// explicit config selections in merge order, relative to that directory.
+func (g *Generator) configArguments() ([]string, error) {
+	var args []string
+	for _, selection := range []struct {
+		flag  string
+		paths []string
+	}{
+		{"--config", g.config.CLIConfigSources.SelectedFiles},
+		{"--config-path", g.config.CLIConfigSources.SelectedDirs},
+	} {
+		for _, path := range selection.paths {
+			argument, err := g.paths.configArgument(selection.flag, path)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, argument)
+		}
+	}
+	return args, nil
+}
+
+func (p *atlantisPaths) configArgument(flag, path string) (string, error) {
+	relative, _, err := p.configPath(path)
+	if err != nil {
+		return "", err
+	}
+	var value strings.Builder
+	if err := csv.NewWriter(&value).WriteAll([][]string{{relative}}); err != nil {
+		return "", fmt.Errorf("%w: encoding %s: %w", errUtils.ErrAtlantisRepositoryConfig, flag, err)
+	}
+	return shellescape.Quote(flag + "=" + strings.TrimSuffix(value.String(), "\n")), nil
+}
+
+func atlantisWorkflow(component, stack string, configArgs ...string) map[string]any {
 	target := shellescape.Quote(component) + " -s " + shellescape.Quote(stack)
+	if len(configArgs) > 0 {
+		target += " " + strings.Join(configArgs, " ")
+	}
 	run := func(command string) map[string]any {
 		return map[string]any{"steps": []any{map[string]any{"run": command}}}
 	}
