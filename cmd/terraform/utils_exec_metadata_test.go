@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -502,6 +504,83 @@ func TestRecordExecResult_ReportsFullComponentNameForNestedComponent(t *testing.
 	data, ok := nodeHooks.results[0].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "foo/bar/baz", data["component"])
+}
+
+// TestRecordExecResult_UsesRawExitCodeWhenErrorNeutralized verifies a plan whose
+// exit 2 (changes present) was neutralized to a nil error still reports the
+// subprocess's own exit code, while a nil error with no raw code stays 0.
+func TestRecordExecResult_UsesRawExitCodeWhenErrorNeutralized(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  int
+		want int
+	}{
+		{name: "neutralized plan exit 2", raw: 2, want: 2},
+		{name: "no raw exit code", raw: 0, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: tt.raw}
+			nodeHooks.recordExecResult(info, "", nil)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, data["exit_code"])
+		})
+	}
+}
+
+// TestRecordExecResult_ClassifiesExitTwoByProvenance verifies exit 2 is out_of_sync only for a
+// genuine detailed-plan changes result and failed for a prerequisite or unmarked failure.
+func TestRecordExecResult_ClassifiesExitTwoByProvenance(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		state string
+	}{
+		{name: "neutralized changes", err: nil, state: "out_of_sync"},
+		{name: "marked changes", err: &errUtils.DetailedPlanChangesError{}, state: "out_of_sync"},
+		{name: "unmarked failure", err: errUtils.WithExitCode(errors.New("before-plan failed"), 2), state: "failed"},
+		{name: "prerequisite failure", err: errors.Join(&errUtils.DetailedPlanChangesError{}, &errUtils.PrerequisiteError{}), state: "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: 2}
+			nodeHooks.recordExecResult(info, "", tt.err)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, 2, data["exit_code"])
+			assert.Equal(t, tt.state, fmt.Sprint(data["state"]))
+		})
+	}
+}
+
+// TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply verifies `apply -destroy` is treated as a
+// destroy, which the exec data shape does not cover, while a plain apply is still recorded.
+func TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "plain apply", args: nil, want: 1},
+		{name: "apply -destroy", args: []string{"-destroy"}, want: 0},
+		{name: "apply --destroy=false", args: []string{"--destroy=false"}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", AdditionalArgsAndFlags: tt.args}
+			nodeHooks.recordExecResult(info, "", nil)
+
+			assert.Len(t, nodeHooks.results, tt.want)
+		})
+	}
 }
 
 // TestCaptureMultiComponentExecMetadata_NoOpWithoutNodeHooks verifies the

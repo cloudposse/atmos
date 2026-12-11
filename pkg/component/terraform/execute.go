@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/broker"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/execution"
 	"github.com/cloudposse/atmos/pkg/component/terragruntexec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependencies"
@@ -365,7 +366,9 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 
 	var data any
 	if params.Parser != nil {
-		data = params.Parser(subCommand, info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		// `apply -destroy` is a destroy, so the parser sees the effective command name and never
+		// records it as an apply.
+		data = params.Parser(execution.CommandName(subCommand, info.AdditionalArgsAndFlags), info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
 	}
 
 	// info.ExecMetadataRawMetrics is typed `any` (not *process.ProcessMetrics)
