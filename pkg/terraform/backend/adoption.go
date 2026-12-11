@@ -89,14 +89,25 @@ func readDeclaredLocalSettings(directory string, openTofu bool, settings map[str
 	if err != nil {
 		return err
 	}
+	block, err := effectiveBackendBlock(directory, engineConfigFiles(entries, openTofu))
+	if err != nil || block == nil {
+		return err
+	}
+	if err := readLocalBlock(block, settings); err != nil {
+		return fmt.Errorf("%s: %w", block.DefRange, err)
+	}
+	return nil
+}
+
+func effectiveBackendBlock(directory string, files []string) (*hcl.Block, error) {
 	// The engine loads primary files first, then applies whole backend blocks
 	// from override files in lexical order. Only interpret the winning block.
 	var primary, override *hcl.Block
 	parser := hclparse.NewParser()
-	for _, name := range engineConfigFiles(entries, openTofu) {
+	for _, name := range files {
 		block, err := moduleBackendBlock(parser, filepath.Join(directory, name))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if block == nil {
 			continue
@@ -106,21 +117,15 @@ func readDeclaredLocalSettings(directory string, openTofu bool, settings map[str
 		case stem == "override" || strings.HasSuffix(stem, "_override"):
 			override = block
 		case primary != nil:
-			return duplicateBackend(primary, block)
+			return nil, duplicateBackend(primary, block)
 		default:
 			primary = block
 		}
 	}
 	if override != nil {
-		primary = override
+		return override, nil
 	}
-	if primary == nil {
-		return nil
-	}
-	if err := readLocalBlock(primary, settings); err != nil {
-		return fmt.Errorf("%s: %w", primary.DefRange, err)
-	}
-	return nil
+	return primary, nil
 }
 
 func duplicateBackend(first, next *hcl.Block) error {
