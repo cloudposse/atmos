@@ -48,6 +48,11 @@ func (s *Session) importComponents(ctx context.Context, uri string, validation b
 		}
 		return nil, false, nil
 	}
+	// Capability loading and discovery share the caller's deadline and the session's lifetime.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	defer cancel()
 	key, err := s.importKey(ctx, name, template.Provider, path)
 	if err != nil {
 		return nil, true, err
@@ -165,11 +170,6 @@ func (s *Session) importKey(ctx context.Context, scheme, provider, path string) 
 
 // resolveImport asks the provider for the units under one import. The caller holds importMu.
 func (s *Session) resolveImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key string) ([]*pluginv1.DiscoveredComponent, error) {
-	// Keep caller deadlines and values while also stopping work when the session ends.
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
 	// Cancellation may have happened while this import waited for importMu.
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (s *Session) bindImport(ctx context.Context, template *pluginv1.DiscoverCom
 	}
 	data, err := json.Marshal(bindings)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: cannot encode bindings for import %q: %w", errUtils.ErrPluginInvalidConfig, uri, err)
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	template = proto.Clone(template).(*pluginv1.DiscoverComponentsRequest)
