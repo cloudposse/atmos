@@ -55,7 +55,8 @@ atmos toolchain install
 
 1. **Select the versions file.** If it is outside the project root, set `toolchain.file_path`
   in `atmos.yaml`, or export `ATMOS_TOOLCHAIN_FILE_PATH` with the file’s absolute path.
-  Both `atmos toolchain` and `atmos terraform` will use that file.
+  In Bash or Zsh, run `unset ATMOS_TOOL_VERSIONS` first. An inherited value takes precedence
+  for toolchain subcommands, while `atmos terraform` uses the configured file.
 2. **Add a minimal `toolchain:` block to `atmos.yaml`.** Add an `aliases:` entry for each tool
   whose asdf plugin name does not match an `owner/repo` value in the public Aqua registry. Also
   add the public Aqua registry itself as a fallback. See Before/After above for an example.
@@ -96,8 +97,9 @@ project, for example with `export ATMOS_TOOLCHAIN_FILE_PATH="$HOME/.tool-version
 For a nested asdf pin, explicitly select the nested manifest before changing the default.
 For example, from the project root, run
 `atmos toolchain add terraform@1.9.8 --default --tool-versions subproject/.tool-versions`.
-In a fresh shell, set `ATMOS_TOOLCHAIN_FILE_PATH` to the absolute path of that nested
-file before installing and activating its tools. Include the other pins that shell needs.
+In a fresh shell, clear any inherited `ATMOS_TOOL_VERSIONS`, then set
+`ATMOS_TOOLCHAIN_FILE_PATH` to the absolute path of that file before installing and activating its tools.
+Include the other pins that shell needs.
 See the [nested shell example](from-tenv.md#shell-integration).
 
 ## Shell Integration

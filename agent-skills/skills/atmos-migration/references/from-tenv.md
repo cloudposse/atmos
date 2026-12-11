@@ -188,6 +188,7 @@ that file (for example, the same OpenTofu pin as the root). Atmos reads the sele
 without merging in root pins. From the project root in a fresh Bash or Zsh shell, run:
 
 ```bash
+unset ATMOS_TOOL_VERSIONS
 export ATMOS_TOOLCHAIN_FILE_PATH="$PWD/components/network/.tool-versions"
 atmos toolchain install
 eval "$(atmos toolchain env --format=bash)"
@@ -196,9 +197,22 @@ terraform version
 ```
 
 Verify that the shell reports 1.9.8 before removing the nested tenv pin. In Fish or
-PowerShell, set the same environment variable to the absolute path before installation
-and use the activation command for that shell. Use a fresh shell for the root project so
-it no longer selects the nested manifest.
+PowerShell, clear any inherited `ATMOS_TOOL_VERSIONS`, set `ATMOS_TOOLCHAIN_FILE_PATH`
+to the absolute path before installation, and use the activation command for that shell.
+Use a fresh shell for the root project so it no longer selects the nested manifest.
+
+**Nested Atmos CLI pins.** The tool manifest selects infrastructure tools. Atmos selects its
+own executable separately. Keep the root CLI release in `version.use` in `atmos.yaml`.
+If a nested `.atmos-version` selects another release, run `tenv atmos detect` there before
+migration. For example, if it reports 1.234.0, use the standalone CLI in that directory:
+
+```bash
+atmos --use-version 1.234.0 version
+```
+
+Verify the reported version before removing the nested tenv pin. Pass `--use-version 1.234.0`
+to subsequent Atmos commands that need that release. The override applies to one invocation
+and leaves the root project's CLI pin intact.
 
 For Terraform and OpenTofu components, `atmos terraform` resolves the tool for each invocation.
 Run Terragrunt and Terramate through a workflow or custom command with the tool declared in

@@ -78,8 +78,8 @@ mas "Xcode", id: 497799835
   the intended release. Use the upstream tag where required: jq 1.7.1 uses `jq-1.7.1`.
 4. **Configure the registry and aliases** in `atmos.yaml` as shown above.
 5. **Pin each tool using its project key.** For the example above, run
-  `atmos toolchain add terraform@1.9.8 --default` for Terraform. Use the same key when
-  upgrading so that the new version becomes the default for that entry.
+  `atmos toolchain add terraform@1.9.8 --default` for Terraform. Use the existing key. The `--default`
+  flag replaces its entire version list, including any secondary pins.
 6. **Verify the result.** Run `atmos toolchain install`, then run `atmos toolchain list`.
 7. **Reduce the Brewfile to the out-of-scope entries only**: casks, `mas` entries, and
   source-built formulae. Continue to run `brew bundle` for these entries. Do not delete the
@@ -94,7 +94,30 @@ mas "Xcode", id: 497799835
 | `brew list --versions terraform` | `atmos toolchain list` |
 | `brew bundle dump` (generates a Brewfile from the installed state) | No direct equivalent. Build `.tool-versions` by running `atmos toolchain add` for each tool, or write the file by hand. |
 | `brew uninstall terraform` | `atmos toolchain remove terraform@1.9.8` removes that project pin. To also delete the installed copy, run `atmos toolchain uninstall terraform@1.9.8` after checking other projects that share it. |
-| `brew upgrade terraform` | `atmos toolchain add terraform@<new-version> --default`, then `atmos toolchain install`. Use the existing `terraform` key to make the new release the default. |
+| `brew upgrade terraform` | Follow the upgrade steps below to replace the default, retain selected older releases and install the result. |
+
+**Upgrade a pinned tool.** Suppose the current entry is `terraform 1.9.8 1.8.5` and you want
+1.10.0 as the default while keeping 1.9.8 available. Use the same manifest key for both commands:
+
+```bash
+atmos toolchain add terraform@1.10.0 --default
+atmos toolchain add terraform@1.9.8
+```
+
+The first command replaces both previous pins. The second appends just the release to keep,
+leaving `terraform 1.10.0 1.9.8` in the manifest. For ordinary installs, run
+`atmos toolchain install`. A frozen install requires a complete lock entry for each requested
+version and platform. When the new entry is missing, refresh the lockfile with freezing disabled
+for that command. Run these commands from the project root on each required OS and architecture.
+
+```bash
+ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=false atmos toolchain lock
+ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true atmos toolchain install
+```
+
+For a shared lockfile, set `lock_file: toolchain.lock.yaml` under `toolchain:` in `atmos.yaml`. Pass the updated lockfile from one platform to the next so each
+run adds its entries to the same file. Review and commit that lockfile with `.tool-versions`
+before CI runs its frozen install.
 
 ## Shell Integration
 
