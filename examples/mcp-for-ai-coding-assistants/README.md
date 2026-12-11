@@ -31,7 +31,7 @@ atmos mcp test atmos
 
 Other entries launch their own server processes. For example, `aws-docs` runs
 the AWS documentation server with `uvx`. To call it from the Atmos AI harness,
-see the [Atmos AI example](https://atmos.tools/examples/mcp#use-mcp-tools-from-atmos-ai).
+see “Use MCP tools from Atmos AI” in the [MCP example README](https://atmos.tools/examples/mcp#readme).
 
 ## Distribute the catalog to your client
 
