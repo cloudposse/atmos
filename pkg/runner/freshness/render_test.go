@@ -465,3 +465,71 @@ func TestPatternRendererUnresolvedReadsFailsBeforeRendering(t *testing.T) {
 	assert.Contains(t, err.Error(), "needs component configuration")
 	assert.False(t, rendered, "a pattern that reads an unresolved key is not rendered")
 }
+
+func TestChecker_DeletedArtifactMigratesRecordWithoutArtifactsHash(t *testing.T) {
+	tmpDir := t.TempDir()
+	out := filepath.Join(tmpDir, "out.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src.txt"), []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("one"), 0o644))
+	checker := NewChecker(WithGlobber(NewGlobber()), WithStateStore(newFakeStateStore()))
+	decl := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src.txt"}}, Artifacts: &schema.Artifacts{Paths: []string{"out.txt"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+	require.NoError(t, checker.RecordSuccess(decl.Inputs, tmpDir, tmpDir, id.Scope, id.StepName))
+
+	// Deleting the artifact runs the step without a sources change, and its success saves the artifacts hash.
+	require.NoError(t, os.Remove(out))
+	facts, err := checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	require.True(t, facts.ChecksumChanged, "a missing artifact runs the step")
+	require.NoError(t, os.WriteFile(out, []byte("two"), 0o644))
+	require.NoError(t, checker.RecordStepSuccess(decl, id))
+
+	facts, err = checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	require.False(t, facts.ChecksumChanged, "the step's own output is up to date")
+
+	require.NoError(t, os.WriteFile(out, []byte("three"), 0o644))
+	facts, err = checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "the migrated record compares artifacts")
+}
+
+// TestChecker_TargetsInSourcesKeepSeparateRecords runs two targets in turn. Targets whose rendered
+// sources are the same share one record and rerun each time; a target in the sources keeps its own.
+func TestChecker_TargetsInSourcesKeepSeparateRecords(t *testing.T) {
+	tests := []struct {
+		name        string
+		sources     func(target string) []string
+		wantChanged bool
+	}{
+		{name: "shared sources share one record", sources: func(string) []string { return []string{"src/*.txt"} }, wantChanged: true},
+		{name: "target in sources gets its own record", sources: func(target string) []string { return []string{"src/*.txt", "configs/" + target + ".yaml"} }, wantChanged: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for _, dir := range []string{"src", "configs", "bin"} {
+				require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, dir), 0o755))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src", "main.txt"), []byte("src"), 0o644))
+			checker := NewChecker(WithGlobber(NewGlobber()), WithStateStore(newFakeStateStore()))
+			run := func(target string) bool {
+				decl := StepDeclarations{Inputs: &schema.Inputs{Sources: tt.sources(target)}, Artifacts: &schema.Artifacts{Paths: []string{"bin/" + target}}}
+				id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "compile"}
+				require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "configs", target+".yaml"), []byte(target), 0o644))
+				facts, err := checker.Compute(checksumChangedCondition(t), decl, id)
+				require.NoError(t, err)
+				changed := facts.ChecksumChanged
+				if changed {
+					require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "bin", target), []byte(target), 0o644))
+					require.NoError(t, checker.RecordStepSuccess(decl, id))
+				}
+				return changed
+			}
+			require.True(t, run("api"))
+			require.True(t, run("web"))
+			assert.Equal(t, tt.wantChanged, run("api"), "third run, for api again")
+			assert.Equal(t, tt.wantChanged, run("web"), "fourth run, for web again")
+		})
+	}
+}
