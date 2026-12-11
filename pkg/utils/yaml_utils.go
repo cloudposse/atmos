@@ -606,13 +606,14 @@ func PrintAsYAMLSimple(atmosConfig *schema.AtmosConfiguration, data any) error {
 // `acct=$(atmos describe component ... --query .vars.acct)` captures the bare value. Maps and lists,
 // as well as non-string scalars (integers, floats, booleans, null), keep their regular YAML encoding,
 // which already prints them as plain scalars. Strings nested inside maps and lists are still quoted
-// when the quoting is required to preserve their type.
+// when the quoting is required to preserve their type. An unevaluated YAML function is printed as
+// its "!tag argument" expression, as yq prints a tagged scalar's text.
 func rawScalarOutput(data any) (string, bool) {
 	str, ok := data.(string)
 	if !ok {
 		return "", false
 	}
-	return str + "\n", true
+	return yamlsource.Expression(str) + "\n", true
 }
 
 // convertToYAMLOutput converts data to display text for a describe-style result.
