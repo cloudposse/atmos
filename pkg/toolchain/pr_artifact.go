@@ -21,6 +21,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/github"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/downloadidle"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
@@ -293,10 +294,17 @@ func allowsPRArtifactToken(u *url.URL) bool {
 func downloadPRArtifact(ctx context.Context, token string, info *github.PRArtifactInfo) (string, error) {
 	defer perf.Track(nil, "toolchain.downloadPRArtifact")()
 
-	return downloadPRArtifactWithOptions(ctx, token, info, artifactDownloadOptions{idleTimeout: prArtifactIdleTimeout})
+	return downloadPRArtifactWithOptions(ctx, token, info, artifactDownloadOptions{})
 }
 
 func downloadPRArtifactWithOptions(ctx context.Context, token string, info *github.PRArtifactInfo, opts artifactDownloadOptions) (string, error) {
+	if opts.idleTimeout <= 0 {
+		opts.idleTimeout = prArtifactIdleTimeout
+		if config := GetAtmosConfig(); config != nil && config.Toolchain.DownloadIdleTimeout > 0 {
+			opts.idleTimeout = config.Toolchain.DownloadIdleTimeout
+		}
+	}
+
 	// Create temp file for download.
 	tempFile, err := os.CreateTemp("", "atmos-pr-artifact-*.zip")
 	if err != nil {
@@ -312,8 +320,8 @@ func downloadPRArtifactWithOptions(ctx context.Context, token string, info *gith
 		}
 	}()
 
-	ctx, watchdog := newArtifactDownloadWatchdog(ctx, opts.idleTimeout)
-	defer watchdog.stop()
+	ctx, watchdog := downloadidle.New(ctx, opts.idleTimeout, errArtifactDownloadStalled)
+	defer watchdog.Stop()
 
 	resp, err := requestPRArtifact(ctx, token, info.DownloadURL, watchdog)
 	if err != nil {
@@ -330,7 +338,7 @@ func downloadPRArtifactWithOptions(ctx context.Context, token string, info *gith
 	if total <= 0 {
 		total = info.SizeInBytes
 	}
-	reader := &artifactProgressReader{reader: resp.Body, watchdog: watchdog, report: opts.progress, total: total}
+	reader := &artifactProgressReader{reader: watchdog.Reader(resp.Body), report: opts.progress, total: total}
 	if opts.progress != nil {
 		opts.progress(0, total, false)
 	}
@@ -338,7 +346,7 @@ func downloadPRArtifactWithOptions(ctx context.Context, token string, info *gith
 	if err != nil {
 		return "", artifactDownloadError(ctx, "failed to copy response body", err)
 	}
-	watchdog.stop()
+	watchdog.Stop()
 	if opts.progress != nil {
 		opts.progress(reader.downloaded, total, true)
 	}
@@ -351,7 +359,7 @@ func downloadPRArtifactWithOptions(ctx context.Context, token string, info *gith
 }
 
 // requestPRArtifact follows artifact redirects while retaining scoped authentication.
-func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog *artifactDownloadWatchdog) (*http.Response, error) {
+func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog *downloadidle.Watchdog) (*http.Response, error) {
 	// Download the artifact using the archive download URL.
 	// GitHub redirects to a pre-signed URL, so we need to follow redirects.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
@@ -374,7 +382,7 @@ func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog 
 		// or no longer an approved GitHub host -- e.g. the pre-signed S3 redirect target, or
 		// an unrelated host a compromised/misconfigured endpoint redirected to.
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-			watchdog.progress()
+			watchdog.Progress()
 			if !allowsPRArtifactToken(req.URL) {
 				req.Header.Del("Authorization")
 			}
@@ -386,7 +394,7 @@ func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog 
 	if err != nil {
 		return nil, artifactDownloadError(ctx, "failed to download", err)
 	}
-	watchdog.progress()
+	watchdog.Progress()
 
 	return resp, nil
 }
@@ -472,7 +480,7 @@ func downloadAndInstallArtifactToDir(
 ) (string, error) {
 	defer perf.Track(nil, "toolchain.downloadAndInstallArtifactToDir")()
 
-	opts := artifactDownloadOptions{idleTimeout: prArtifactIdleTimeout}
+	var opts artifactDownloadOptions
 	var display *spinner.Spinner
 	if showProgress {
 		display = spinner.New(formatArtifactDownloadProgress(info.ArtifactName, 0, info.SizeInBytes))

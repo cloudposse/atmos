@@ -545,6 +545,10 @@ func finalizeLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 }
 
 func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration) error {
+	if v.IsSet("toolchain.download_idle_timeout") && atmosConfig.Toolchain.DownloadIdleTimeout <= 0 {
+		return fmt.Errorf("%w: toolchain.download_idle_timeout (ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT) must be positive", errUtils.ErrInvalidDuration)
+	}
+
 	if err := applyPluginPolicy(v, atmosConfig); err != nil {
 		return err
 	}
@@ -889,6 +893,7 @@ func setServiceEnv(v *viper.Viper) {
 	bindEnv(v, "toolchain.file_path", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.versions_file", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.install_path", "ATMOS_TOOLCHAIN_INSTALL_PATH")
+	bindEnv(v, "toolchain.download_idle_timeout", "ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT")
 
 	// Frozen toolchain installs apply to explicit installs and automatic dependencies.
 	bindEnv(v, "toolchain.frozen_lock_file", "ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE")

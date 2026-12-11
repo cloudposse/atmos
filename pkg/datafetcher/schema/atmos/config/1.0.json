@@ -15080,6 +15080,22 @@
             }
           ]
         },
+        "download_idle_timeout": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
+            },
+            {
+              "type": "number",
+              "description": "Duration in seconds."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DownloadIdleTimeout overrides the regular release and development artifact idle timeouts.\nWhen omitted, the download path uses its own default."
+        },
         "install": {
           "anyOf": [
             {
