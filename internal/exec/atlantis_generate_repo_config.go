@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/pflag"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/atlantis"
 	"github.com/cloudposse/atmos/pkg/ci"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -44,7 +45,7 @@ func ExecuteAtlantisGenerateRepoConfigCmd(cmd *cobra.Command, args []string) err
 	}
 
 	if !ci.ModeEnabled(cmd) {
-		opts.chooseTemplate = chooseAtlantisTemplate
+		opts.templates.Choose = chooseAtlantisTemplate
 	}
 
 	affectedOnly, err := flags.GetBool("affected-only")
@@ -135,11 +136,10 @@ func atlantisOptionsFromFlags(flags *pflag.FlagSet) (*atlantisGenerationOptions,
 		return nil, err
 	}
 	return &atlantisGenerationOptions{
-		configTemplate:  configTemplateName,
-		projectTemplate: projectTemplateName,
-		stacks:          stacks,
-		components:      components,
-		selectors:       selectors,
+		templates:  atlantis.TemplateOptions{ConfigTemplate: configTemplateName, ProjectTemplate: projectTemplateName},
+		stacks:     stacks,
+		components: components,
+		selectors:  selectors,
 	}, nil
 }
 
@@ -183,7 +183,7 @@ func ExecuteAtlantisGenerateRepoConfigAffectedOnly(
 ) error {
 	defer perf.Track(atmosConfig, "exec.ExecuteAtlantisGenerateRepoConfigAffectedOnly")()
 
-	opts := &atlantisGenerationOptions{configTemplate: configTemplateName, projectTemplate: projectTemplateName}
+	opts := &atlantisGenerationOptions{templates: atlantis.TemplateOptions{ConfigTemplate: configTemplateName, ProjectTemplate: projectTemplateName}}
 	return executeAtlantisGenerateRepoConfigAffectedOnly(outputPath, opts, &DescribeAffectedCmdArgs{
 		CLIConfig:            atmosConfig,
 		Ref:                  ref,
@@ -237,7 +237,7 @@ func ExecuteAtlantisGenerateRepoConfig(
 	components []string,
 ) error {
 	return executeAtlantisGenerateRepoConfig(atmosConfig, outputPath, &atlantisGenerationOptions{
-		configTemplate: configTemplateNameArg, projectTemplate: projectTemplateNameArg, stacks: stacks, components: components,
+		templates: atlantis.TemplateOptions{ConfigTemplate: configTemplateNameArg, ProjectTemplate: projectTemplateNameArg}, stacks: stacks, components: components,
 	})
 }
 
@@ -250,14 +250,7 @@ func executeAtlantisGenerateRepoConfig(atmosConfig *schema.AtmosConfiguration, o
 	if outputPath == "" {
 		outputPath = atmosConfig.Integrations.Atlantis.Path
 	}
-	paths, err := newAtlantisPaths(atmosConfig)
-	if err != nil {
-		return err
-	}
-	if err := paths.setOutputPath(outputPath); err != nil {
-		return err
-	}
-	atlantisYaml, err := generateAtlantisProjects(atmosConfig, paths, opts, stacksMap)
+	atlantisYaml, err := generateAtlantisProjects(atmosConfig, outputPath, opts, stacksMap)
 	if err != nil {
 		return err
 	}

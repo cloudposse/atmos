@@ -1,22 +1,23 @@
-package exec
+package atlantis
 
 import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-type atlantisGenerationOptions struct {
-	configTemplate, projectTemplate string
-	stacks, components              []string
-	selectors                       AffectedFilter
-	affectedProjects                map[[2]string]bool
-	chooseTemplate                  func(string, []string) (string, error)
+// TemplateOptions selects repository and project templates. Choose is optional and
+// is called only when a default cannot be inferred.
+type TemplateOptions struct {
+	ConfigTemplate, ProjectTemplate string
+	Choose                          func(kind string, names []string) (string, error)
 }
 
 // An inferred selection is shared by deployments without an override. Inline
@@ -64,7 +65,7 @@ func (t *atlantisTemplates[T]) defaultTemplate() (*T, error) {
 		case len(names) == 1:
 			t.inferred = names[0]
 		case t.choose == nil:
-			return nil, ambiguousAtlantisTemplate(t.kind, names)
+			return nil, AmbiguousTemplate(t.kind, names)
 		default:
 			selected, err := t.choose(t.kind, names)
 			if err != nil {
@@ -102,4 +103,12 @@ func normalizeAtlantisRepoConfig(repo *schema.AtlantisRepoConfig) (*schema.Atlan
 		return nil, fmt.Errorf("%w: unsupported repository template version %d; use 2 or 3", errUtils.ErrAtlantisRepositoryConfig, *repo.Version)
 	}
 	return repo, nil
+}
+
+// AmbiguousTemplate reports the available choices for a noninteractive caller.
+func AmbiguousTemplate(kind string, names []string) error {
+	defer perf.Track(nil, "atlantis.AmbiguousTemplate")()
+
+	return fmt.Errorf("%w: multiple Atlantis %s templates are configured (%s). Select one with --%s-template",
+		errUtils.ErrMissingInput, kind, strings.Join(slices.Sorted(slices.Values(names)), ", "), kind)
 }

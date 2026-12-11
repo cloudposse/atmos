@@ -1,4 +1,4 @@
-package atlantis
+package atlantis_test
 
 import (
 	"bytes"

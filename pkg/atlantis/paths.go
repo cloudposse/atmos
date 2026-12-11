@@ -1,4 +1,4 @@
-package exec
+package atlantis
 
 import (
 	"errors"

@@ -1,0 +1,286 @@
+package atlantis
+
+import (
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"al.essio.dev/pkg/shellescape"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/perf"
+	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// ProjectRef identifies a project in the generator that produced it.
+type ProjectRef struct {
+	generator *Generator
+	index     int
+}
+
+// Generator accumulates Atlantis projects, workflows and repository settings in discovery order.
+// Discard the generator if adding a deployment fails.
+type Generator struct {
+	config           *schema.AtmosConfiguration
+	paths            *atlantisPaths
+	configs          atlantisTemplates[schema.AtlantisRepoConfig]
+	projects         atlantisTemplates[schema.AtlantisProjectConfig]
+	repo             *schema.AtlantisRepoConfig
+	deployments      map[string]string
+	sharedDirs       map[string]bool
+	workflowSources  map[string]string
+	projectLocations map[[2]string]string
+	output           schema.AtlantisConfigOutput
+}
+
+// NewGenerator validates configured paths and any explicitly selected templates.
+func NewGenerator(config *schema.AtmosConfiguration, outputPath string, options TemplateOptions) (*Generator, error) {
+	defer perf.Track(config, "atlantis.NewGenerator")()
+
+	paths, err := newAtlantisPaths(config)
+	if err != nil {
+		return nil, err
+	}
+	if err = paths.setOutputPath(outputPath); err != nil {
+		return nil, err
+	}
+	return newGenerator(config, paths, options)
+}
+
+func newGenerator(config *schema.AtmosConfiguration, paths *atlantisPaths, options TemplateOptions) (*Generator, error) {
+	integration := config.Integrations.Atlantis
+	gen := Generator{
+		config:           config,
+		paths:            paths,
+		configs:          atlantisTemplates[schema.AtlantisRepoConfig]{kind: "config", definitions: integration.ConfigTemplates, selected: options.ConfigTemplate, choose: options.Choose},
+		projects:         atlantisTemplates[schema.AtlantisProjectConfig]{kind: "project", definitions: integration.ProjectTemplates, selected: options.ProjectTemplate, choose: options.Choose},
+		deployments:      map[string]string{},
+		workflowSources:  map[string]string{},
+		sharedDirs:       map[string]bool{},
+		projectLocations: map[[2]string]string{},
+		output:           schema.AtlantisConfigOutput{Version: 3, Projects: []schema.AtlantisProjectConfig{}, Workflows: map[string]any{}},
+	}
+	if err := gen.selectExplicitTemplates(); err != nil {
+		return nil, err
+	}
+	return &gen, nil
+}
+
+// RepoConfig returns the assembled configuration after adding the selected deployments.
+func (g *Generator) RepoConfig() *schema.AtlantisConfigOutput {
+	defer perf.Track(g.config, "atlantis.Generator.RepoConfig")()
+
+	if g.repo != nil {
+		g.applyRepoSettings()
+	}
+	output := g.output
+	if len(output.Projects) == 0 {
+		output.Autodiscover = &schema.AtlantisAutodiscover{Mode: "disabled"}
+	}
+	return &output
+}
+
+func (g *Generator) checkParallelWorkdir(dir string, section map[string]any) error {
+	if (!g.repo.ParallelPlan && !g.repo.ParallelApply) || provWorkdir.IsWorkdirEnabled(section) {
+		return nil
+	}
+	if g.sharedDirs[dir] {
+		return fmt.Errorf("%w: parallel Atlantis operations share Terraform directory %q; enable provision.workdir.enabled on the deployments or disable parallel_plan and parallel_apply", errUtils.ErrAtlantisRepositoryConfig, dir)
+	}
+	g.sharedDirs[dir] = true
+	return nil
+}
+
+func (g *Generator) selectExplicitTemplates() error {
+	if g.configs.selected != "" {
+		repo, err := g.configs.lookup(g.configs.selected)
+		if err != nil {
+			return err
+		}
+		g.repo, err = normalizeAtlantisRepoConfig(repo)
+		if err != nil {
+			return err
+		}
+	}
+	if g.projects.selected != "" {
+		_, err := g.projects.lookup(g.projects.selected)
+		return err
+	}
+	return nil
+}
+
+func (g *Generator) applyRepoSettings() {
+	g.output.Version = *g.repo.Version
+	g.output.Automerge = g.repo.Automerge
+	g.output.DeleteSourceBranchOnMerge = g.repo.DeleteSourceBranchOnMerge
+	g.output.ParallelPlan = g.repo.ParallelPlan
+	g.output.ParallelApply = g.repo.ParallelApply
+	g.output.AllowedRegexpPrefixes = g.repo.AllowedRegexpPrefixes
+}
+
+// AddProject renders a selected deployment using its resolved Atmos stack and workspace.
+func (g *Generator) AddProject(info *schema.ConfigAndStacksInfo, imports []string) (ProjectRef, error) {
+	defer perf.Track(g.config, "atlantis.Generator.AddProject")()
+
+	context, err := g.projectContext(info)
+	if err != nil {
+		return ProjectRef{}, err
+	}
+	settings, _ := info.ComponentSettingsSection["atlantis"].(map[string]any)
+	if err := g.addProject(info.Stack, info.ComponentFromArg, context, imports, settings); err != nil {
+		return ProjectRef{}, err
+	}
+	_, inline := settings["project_template"].(map[string]any)
+	if len(g.projects.definitions) > 0 || inline {
+		return ProjectRef{}, nil
+	}
+	if err := g.checkParallelWorkdir(context.ComponentPath, info.ComponentSection); err != nil {
+		return ProjectRef{}, err
+	}
+	return ProjectRef{generator: g, index: len(g.output.Projects) - 1}, nil
+}
+
+// AddManifest adds watches for another equivalent deployment's source to a built-in project.
+func (project ProjectRef) AddManifest(file string, imports []string) error {
+	defer perf.Track(nil, "atlantis.ProjectRef.AddManifest")()
+
+	g := project.generator
+	if g == nil {
+		return nil
+	}
+	paths, err := g.paths.watchManifests(file, imports)
+	if err != nil {
+		return err
+	}
+	p := &g.output.Projects[project.index]
+	paths = append(paths, p.Autoplan.WhenModified...)
+	slices.Sort(paths)
+	p.Autoplan.WhenModified = slices.Compact(paths)
+	return nil
+}
+
+func (g *Generator) projectContext(info *schema.ConfigAndStacksInfo) (*schema.Context, error) {
+	physical := info.BaseComponentPath
+	if physical == "" {
+		physical = info.ComponentFromArg
+	}
+	context := info.Context
+	componentPath, err := g.paths.relativeToRepository(filepath.Join(g.paths.terraformDir, filepath.FromSlash(physical)))
+	if err != nil {
+		return nil, err
+	}
+	context.ComponentPath = componentPath
+	context.Component = strings.ReplaceAll(info.ComponentFromArg, "/", "-")
+	context.Workspace = info.TerraformWorkspace
+	context.TerraformWorkspace = info.TerraformWorkspace
+	context.Stack = info.ContextPrefix
+	return &context, nil
+}
+
+func (g *Generator) addProject(file, name string, context *schema.Context, imports []string, settings map[string]any) error {
+	repo, err := g.configs.resolve(settings)
+	if err != nil {
+		return err
+	}
+	repo, err = normalizeAtlantisRepoConfig(repo)
+	if err != nil {
+		return err
+	}
+	if g.repo != nil && !reflect.DeepEqual(g.repo, repo) {
+		return fmt.Errorf("%w: selected deployments require different repository templates; use --config-template to select one", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	g.repo = repo
+	template, err := g.projects.resolve(settings)
+	if err != nil {
+		return err
+	}
+	var project schema.AtlantisProjectConfig
+	var workflow any
+	if template == nil {
+		project, err = g.defaultProject(context, file, imports)
+		if err != nil {
+			return err
+		}
+		workflow = atlantisWorkflow(name, context.Stack)
+	} else {
+		project = renderAtlantisTemplate(template, func(s string) string {
+			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
+		})
+		local, _ := settings["workflow_templates"].(map[string]any)
+		var ok bool
+		if workflow, ok = local[project.Workflow]; !ok {
+			workflow = g.config.Integrations.Atlantis.WorkflowTemplates[project.Workflow]
+		}
+	}
+	return g.recordProject(&project, workflow, fmt.Sprintf("%s in %s (%s)", name, context.Stack, file))
+}
+
+func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
+	if other, exists := g.deployments[project.Name]; exists && project.Name != "" {
+		return fmt.Errorf("%w: %q is generated by both %s and %s; give the projects unique names", errUtils.ErrAtlantisProjectConflict, project.Name, other, source)
+	}
+	workspace := project.Workspace
+	if workspace == "" {
+		workspace = cfg.TerraformDefaultWorkspace
+	}
+	location := [2]string{filepath.ToSlash(filepath.Clean("./" + project.Dir)), workspace}
+	if other, exists := g.projectLocations[location]; exists && (other == "" || project.Name == "") {
+		return fmt.Errorf("%w: projects sharing dir %q and workspace %q must each have a unique name", errUtils.ErrAtlantisProjectConflict, project.Dir, project.Workspace)
+	}
+	g.projectLocations[location] = project.Name
+	if err := g.addWorkflow(project.Workflow, workflow, source); err != nil {
+		return err
+	}
+	g.deployments[project.Name] = source
+	g.output.Projects = append(g.output.Projects, *project)
+	return nil
+}
+
+func (g *Generator) addWorkflow(name string, workflow any, source string) error {
+	if name == "" {
+		return nil
+	}
+	if other, seen := g.workflowSources[name]; seen && !reflect.DeepEqual(g.output.Workflows[name], workflow) {
+		return fmt.Errorf("%w: %q has different definitions in %s and %s", errUtils.ErrAtlantisWorkflowConflict, name, other, source)
+	}
+	g.workflowSources[name] = source
+	// A custom project may reference a workflow supplied by the Atlantis server.
+	if workflow != nil {
+		g.output.Workflows[name] = workflow
+	}
+	return nil
+}
+
+var atlantisNameSeparator = regexp.MustCompile(`[^a-z0-9_.-]+`)
+
+func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+	name := atlantisNameSeparator.ReplaceAllString(strings.ToLower(context.Stack+"-"+context.Component), "-")
+	dir, err := g.paths.relativeToRepository(g.paths.commandDir)
+	if err != nil {
+		return schema.AtlantisProjectConfig{}, err
+	}
+	patterns, err := g.paths.watchPaths(context.ComponentPath, file, imports)
+	if err != nil {
+		return schema.AtlantisProjectConfig{}, err
+	}
+	return schema.AtlantisProjectConfig{
+		Name: name, Workspace: context.Workspace, Workflow: name, Dir: dir,
+		Autoplan: schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}, ApplyRequirements: []string{"approved"},
+	}, nil
+}
+
+func atlantisWorkflow(component, stack string) map[string]any {
+	target := shellescape.Quote(component) + " -s " + shellescape.Quote(stack)
+	run := func(command string) map[string]any {
+		return map[string]any{"steps": []any{map[string]any{"run": command}}}
+	}
+	return map[string]any{
+		"plan":  run("atmos terraform plan " + target + ` -input=false -out="$PLANFILE"`),
+		"apply": run("atmos terraform apply " + target + ` --planfile "$PLANFILE"`),
+	}
+}
