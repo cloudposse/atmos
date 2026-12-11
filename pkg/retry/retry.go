@@ -229,6 +229,18 @@ func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.
 
 const jitterFlipChance = 0.5
 
+// durationFromFloat converts a delay in nanoseconds to a time.Duration,
+// saturating at the largest Duration. Converting an out-of-range float to
+// an integer is implementation-defined in Go (on amd64 it yields a large
+// negative value), so long exponential backoffs must not overflow into a
+// negative delay that would retry immediately.
+func durationFromFloat(ns float64) time.Duration {
+	if ns >= math.MaxInt64 {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ns)
+}
+
 // calculateDelay calculates the delay for the next retry attempt.
 func (e *Executor) calculateDelay(attempt int) time.Duration {
 	// Get initial delay (nil = 0, no delay)
@@ -243,14 +255,14 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 	case schema.BackoffConstant:
 		delay = initialDelay
 	case schema.BackoffLinear:
-		delay = time.Duration(float64(initialDelay) * float64(attempt))
+		delay = durationFromFloat(float64(initialDelay) * float64(attempt))
 	case schema.BackoffExponential:
 		// Get multiplier (nil = default 2.0)
 		multiplier := 2.0
 		if e.config.Multiplier != nil {
 			multiplier = *e.config.Multiplier
 		}
-		delay = time.Duration(float64(initialDelay) * math.Pow(multiplier, float64(attempt-1)))
+		delay = durationFromFloat(float64(initialDelay) * math.Pow(multiplier, float64(attempt-1)))
 	default:
 		delay = initialDelay
 	}
@@ -268,7 +280,7 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 	if jitterFactor > 0 {
 		jitter := time.Duration(rand.Float64() * float64(delay) * jitterFactor)
 		if rand.Float64() < jitterFlipChance {
-			delay += jitter
+			delay = durationFromFloat(float64(delay) + float64(jitter))
 		} else {
 			delay -= jitter
 		}
