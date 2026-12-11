@@ -48,6 +48,11 @@ func (s *Session) importComponents(ctx context.Context, uri string, validation b
 		}
 		return nil, false, nil
 	}
+	// Capability loading and discovery share the caller's deadline and the session's lifetime.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	defer cancel()
 	key, err := s.importKey(ctx, name, template.Provider, path)
 	if err != nil {
 		return nil, true, err
@@ -55,10 +60,12 @@ func (s *Session) importComponents(ctx context.Context, uri string, validation b
 
 	cacheKey := key
 	if deployment != "" || inputs != nil {
-		template, cacheKey, err = s.bindImport(ctx, template, key, deployment, inputs)
+		var digest string
+		template, digest, err = s.bindImport(ctx, template, uri, deployment, inputs)
 		if err != nil {
 			return nil, true, err
 		}
+		cacheKey = key + "#" + digest
 	}
 	instances, err := s.resolveCachedImport(ctx, template, key, cacheKey, validation)
 	if err != nil {
@@ -163,11 +170,6 @@ func (s *Session) importKey(ctx context.Context, scheme, provider, path string) 
 
 // resolveImport asks the provider for the units under one import. The caller holds importMu.
 func (s *Session) resolveImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key string) ([]*pluginv1.DiscoveredComponent, error) {
-	// Keep caller deadlines and values while also stopping work when the session ends.
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
 	// Cancellation may have happened while this import waited for importMu.
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
@@ -255,20 +257,20 @@ func acceptsImportField(provider Provider, field string) bool {
 	return ok && p.SupportsImportField(field)
 }
 
-func (s *Session) bindImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key, deployment string, inputs map[string]any) (*pluginv1.DiscoverComponentsRequest, string, error) {
+func (s *Session) bindImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, uri, deployment string, inputs map[string]any) (*pluginv1.DiscoverComponentsRequest, string, error) {
 	provider, err := s.importProvider(ctx, template.Provider)
 	if err != nil {
 		return nil, "", err
 	}
-	bindings, err := importBindings(provider, deployment, inputs)
+	bindings, err := importBindings(provider, template.Provider, uri, deployment, inputs)
 	if err != nil {
 		return nil, "", err
 	}
 	data, err := json.Marshal(bindings)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: cannot encode bindings for import %q: %w", errUtils.ErrPluginInvalidConfig, uri, err)
 	}
-	cacheKey := fmt.Sprintf("%s#%x", key, sha256.Sum256(data))
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	template = proto.Clone(template).(*pluginv1.DiscoverComponentsRequest)
 	if template.Operation == nil {
 		template.Operation = &pluginv1.ComponentOperation{}
@@ -280,7 +282,7 @@ func (s *Session) bindImport(ctx context.Context, template *pluginv1.DiscoverCom
 	if err != nil {
 		return nil, "", err
 	}
-	return template, cacheKey, nil
+	return template, digest, nil
 }
 
 func (s *Session) cacheBoundRequest(template *pluginv1.DiscoverComponentsRequest, key, cacheKey string) {
@@ -302,15 +304,22 @@ func (s *Session) cachedInstances(cacheKey string, validation bool) ([]*pluginv1
 	return instances, resolved
 }
 
-func importBindings(provider Provider, deployment string, inputs map[string]any) (map[string]any, error) {
-	if inputs != nil && !acceptsImportField(provider, "inputs") || deployment != "" && !acceptsImportField(provider, "deployment") {
-		return nil, errUtils.ErrPluginUnsupportedExtension
-	}
+func importBindings(provider Provider, providerName, uri, deployment string, inputs map[string]any) (map[string]any, error) {
 	bindings := map[string]any{}
 	if deployment != "" {
+		if !acceptsImportField(provider, "deployment") {
+			err := fmt.Errorf("%w: import %q does not support the %q field", errUtils.ErrPluginUnsupportedExtension, uri, "deployment")
+			if providerName == "tfcomponent" {
+				return nil, errUtils.Build(err).WithHint("Use a tfdeploy:// import to select a deployment, or remove the deployment field to import the components.").Err()
+			}
+			return nil, err
+		}
 		bindings["deployment"] = deployment
 	}
 	if inputs != nil {
+		if !acceptsImportField(provider, "inputs") {
+			return nil, fmt.Errorf("%w: import %q does not support the %q field", errUtils.ErrPluginUnsupportedExtension, uri, "inputs")
+		}
 		bindings["inputs"] = inputs
 	}
 	return bindings, nil

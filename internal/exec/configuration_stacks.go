@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -24,6 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Discovered definitions are literal provider inventory data, so static inspection
@@ -133,9 +135,10 @@ func importConfigurationComponents(config *schema.AtmosConfiguration, uri string
 }
 
 type boundInputs struct {
-	values      map[string]any
-	conversions map[string]func(any, bool) (any, error)
-	delims      delimiters.Delimiters
+	values       map[string]any
+	conversions  map[string]func(any, bool) (any, error)
+	delims       delimiters.Delimiters
+	explicitTags bool
 }
 
 func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult, effectiveSettings map[string]any) (boundInputs, error) {
@@ -149,7 +152,16 @@ func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcess
 	if err != nil {
 		return boundInputs{}, err
 	}
-	inputs := boundInputs{values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any, bool) (any, error)), delims: delims}
+	explicitTags, err := u.ExplicitYAMLTags(config)
+	if err != nil {
+		return boundInputs{}, err
+	}
+	inputs := boundInputs{
+		values:       make(map[string]any, len(bindings)),
+		conversions:  make(map[string]func(any, bool) (any, error)),
+		delims:       delims,
+		explicitTags: explicitTags,
+	}
 	for key, raw := range bindings {
 		binding, ok := raw.(map[string]any)
 		if !ok {
@@ -194,7 +206,7 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 		return nil
 	}
 	constraint, _ := binding["type_constraint"].(string)
-	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint}
+	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint, explicitTags: inputs.explicitTags}
 	if deferredInput(value, inputs.delims) {
 		convertValue := bound.afterEvaluation(value, inputs.delims)
 		if !overridden {
@@ -237,10 +249,46 @@ func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimi
 			return value, nil
 		}
 		if secretsMaskOnly && mayMask {
-			return bound.convert(value, source)
+			return bound.convert(value, bound.alignSecretSource(source, value))
 		}
 		return bound.convert(value, nil)
 	}
+}
+
+// Match authored secret paths to evaluated values after edition-aware !unset
+// compaction. A list with an unexplained length change has no reliable paths.
+func (bound stackInputType) alignSecretSource(source, value any) any {
+	switch src := source.(type) {
+	case map[string]any:
+		obj, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		aligned := make(map[string]any, len(obj))
+		for key, item := range obj {
+			aligned[key] = bound.alignSecretSource(src[key], item)
+		}
+		return aligned
+	case []any:
+		list, ok := value.([]any)
+		if !ok {
+			return nil
+		}
+		if len(src) != len(list) {
+			src = slices.DeleteFunc(slices.Clone(src), func(item any) bool {
+				return configurationListItemUnset(item, nil, bound.explicitTags)
+			})
+		}
+		if len(src) != len(list) {
+			return nil
+		}
+		aligned := make([]any, len(list))
+		for i, item := range list {
+			aligned[i] = bound.alignSecretSource(src[i], item)
+		}
+		return aligned
+	}
+	return source
 }
 
 func isSecretInput(text string) bool {
@@ -277,6 +325,7 @@ func containsInputString(value any, matches func(string) bool) bool {
 
 type stackInputType struct {
 	key, name, encodedType, constraint string
+	explicitTags                       bool
 }
 
 func (b stackInputType) convert(input, secretSource any) (any, error) {

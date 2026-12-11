@@ -124,6 +124,8 @@ type AtmosConfiguration struct {
 	Plugins              PluginsConfig `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 	// PreserveStackLiterals is set only on a stack loader copy, including its nested includes.
 	PreserveStackLiterals bool `yaml:"-" json:"-" mapstructure:"-"`
+	// CompareComponentOutputs compares adapter-generated output bindings by reference during revision inspection.
+	CompareComponentOutputs bool `yaml:"-" json:"-" mapstructure:"-"`
 	// DeferStackIncludes preserves include expressions during static inspection without reading their sources.
 	DeferStackIncludes bool `yaml:"-" json:"-" mapstructure:"-"`
 	// AuthManager carries the same invocation-local manager passed by the caller.

@@ -190,7 +190,7 @@ func bindComponentOutputs(instance *pluginv1.DiscoveredComponent, config map[str
 			if !hclsyntax.ValidIdentifier(target) || !hclsyntax.ValidIdentifier(output) {
 				return errUtils.ErrPluginProtocol
 			}
-			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output}.Encode()
+			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output, ComponentOutput: true}.Encode()
 			bound[target] = true
 		}
 	}

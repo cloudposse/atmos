@@ -60,6 +60,8 @@ stacks:
 
 ## Discover deployments or import them by name
 
+`included_paths` and `excluded_paths` scope the search for `*.tfdeploy.hcl` files. A single match selects its directory as a Terraform Stack. For example, if `payments/prod.tfdeploy.hcl` matches, Atmos also loads `payments/dev.tfdeploy.hcl` and the component files beside it, even if the dev file was excluded from the search. Use `excluded_paths: ["payments/**"]` to skip the whole directory during automatic discovery. Explicit imports can still select it.
+
 The payments directory declares two components. The second takes an output of the first as a module input.
 
 ```hcl title="payments/main.tfcomponent.hcl"
