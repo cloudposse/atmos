@@ -352,6 +352,7 @@ func TestEnvReads(t *testing.T) {
 		{"printed env", "{{ .env }}", nil, true},
 		{"template call with root", `{{ define "x" }}{{ .env.A }}{{ end }}{{ template "x" . }}`, []string{"A"}, true},
 		{"template call with other data", `{{ define "x" }}{{ .env.A }}{{ end }}{{ template "x" "s" }}`, []string{"A"}, false},
+		{"template call with the env map", `{{ define "x" }}{{ .A }}{{ end }}{{ template "x" .env }}`, nil, true},
 		{"nested template calls", `{{ define "y" }}{{ .env.B }}{{ end }}{{ define "x" }}{{ template "y" "s" }}{{ end }}{{ template "x" "s" }}`, []string{"B"}, false},
 		{"recursive template call", `{{ define "x" }}{{ if .env.A }}{{ template "x" "s" }}{{ end }}{{ end }}{{ template "x" "s" }}`, []string{"A"}, false},
 		{"uncalled definition", `{{ define "unused" }}{{ .env.REGION }}{{ end }}out/*.txt`, nil, false},

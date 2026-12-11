@@ -60,7 +60,7 @@ more depth. If a name is not listed here, check that page before concluding it d
   absent/`None` gives EOF. Input is not included in command diagnostics.
   `env` values may be `None` to remove an inherited variable. `stdout_file=path` writes stdout straight to a
   file (never held in memory; `result.stdout` is `""`) with permissions `mode=` (default `0o600`, requires
-  `stdout_file`). `stdin_file=path` reads stdin from a file (exclusive with `stdin=`). On Linux/macOS it must be a regular file or character device (e.g. `/dev/null`); FIFOs, sockets, and directories raise, since a FIFO read can outlive `timeout`. Windows refuses only directories (also for `exec.pipeline`). With `background=True` a terminal (e.g. `/dev/tty`) is also refused, since a terminal reader stays in the terminal's process group and `cancel()` could not stop its descendants.
+  `stdout_file`). `stdin_file=path` reads stdin from a file (exclusive with `stdin=`). On Linux/macOS it must be a regular file or character device (e.g. `/dev/null`); FIFOs, sockets, and directories raise, since a FIFO read can outlive `timeout`. Windows refuses only directories (also for `exec.pipeline`). `background=True` also refuses a terminal, whose readers `cancel()` cannot stop.
   `expect={"stdout": [...], "stderr": [...], "output": [...]}` lists regex patterns (optionally `/.../`, multiline,
   `output` = stdout then stderr); each non-empty list needs one match, checked after exit 0. A mismatch fails and is
   retried only when `retry=` is passed, regardless of `retry.conditions`. `expect.stdout` and `expect.output`
