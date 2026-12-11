@@ -750,7 +750,7 @@ func (d *describeAffectedExec) view(a *DescribeAffectedCmdArgs, repoUrl string, 
 			return err
 		}
 	} else {
-		res, err := u.EvaluateYqExpression(d.atmosConfig, affected, a.Query)
+		res, err := u.EvaluateYqExpressionWithSources(d.atmosConfig, affected, a.Query)
 		if err != nil {
 			return err
 		}
