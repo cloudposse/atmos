@@ -31,7 +31,7 @@ atmos mcp test atmos
 
 Other entries launch their own server processes. For example, `aws-docs` runs
 the AWS documentation server with `uvx`. To call it from the Atmos AI harness,
-see the [Atmos AI example](../mcp/README.md#use-mcp-tools-from-atmos-ai).
+see the [Atmos AI example](https://atmos.tools/examples/mcp#use-mcp-tools-from-atmos-ai).
 
 ## Distribute the catalog to your client
 
@@ -49,7 +49,9 @@ the same extension and merge the server entries you want to keep.
 Launch the client from the project directory with `atmos` and `uvx` on its
 `PATH`. The public documentation servers work without AWS credentials.
 For account-specific servers, set the SSO start URL, permission set, and account
-ID in `atmos.yaml`, then run `atmos auth login`. When the team changes a server
+ID in `atmos.yaml`. Set `auth.providers.sso.region` to the region where your AWS
+IAM Identity Center instance runs, then run `atmos auth login --identity readonly`
+in a terminal before launching the client. When the team changes a server
 definition, regenerate the client configuration from the updated checkout.
 
 ## Guides

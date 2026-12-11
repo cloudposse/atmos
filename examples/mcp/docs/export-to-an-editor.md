@@ -33,7 +33,8 @@ Both files contain the same `mcpServers` entries. Export replaces the destinatio
 file, so use a separate output path when merging into existing client settings.
 Review configured environment values before sharing an export. For a server
 with `identity: readonly`, the generated command requests credentials through
-`atmos auth exec` when the client starts the server.
+`atmos auth exec` when the client starts the server. Before starting the editor,
+run `atmos auth login --identity readonly` in a terminal to cache the SSO token.
 
 Launch the client from the project directory with `atmos` and `uvx` on its
 `PATH`. After updating the shared catalog, rerun the export in each project.
