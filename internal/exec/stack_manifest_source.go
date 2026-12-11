@@ -2,10 +2,10 @@ package exec
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -21,12 +21,10 @@ func manifestKeys(inputs []stackManifestInput, stacksBasePath string) ([]string,
 	keys := make([]string, len(inputs))
 	owners := make(map[string]string, len(inputs))
 	for i, input := range inputs {
-		base := stacksBasePath
-		if base == "" {
-			base = filepath.Dir(input.path)
+		key := cfg.StackFileName(stacksBasePath, input.path)
+		if manifest.IsHCL(input.path) {
+			key = strings.TrimSuffix(key, manifest.HCLExtension)
 		}
-		relative := u.TrimBasePathFromPath(base+"/", input.path)
-		key := trimStackSuffix(relative, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
 		if input.multiple {
 			key += "#" + input.document.Name
 		}

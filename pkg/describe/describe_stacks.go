@@ -7,6 +7,9 @@ import (
 )
 
 // ExecuteDescribeStacks processes stack manifests and returns the final map of stacks and components.
+//
+// PUBLIC API - DO NOT REMOVE. Unevaluated YAML functions are returned as yamlsource.Unevaluated values
+// (on an edition with explicit YAML tags; see yamlsource.Unevaluated).
 func ExecuteDescribeStacks(
 	atmosConfig schema.AtmosConfiguration,
 	filterByStack string,
@@ -18,7 +21,7 @@ func ExecuteDescribeStacks(
 ) (map[string]any, error) {
 	defer perf.Track(&atmosConfig, "describe.ExecuteDescribeStacks")()
 
-	return e.ExecuteDescribeStacks(
+	return publicResult(e.ExecuteDescribeStacks(
 		&atmosConfig,
 		filterByStack,
 		components,
@@ -30,5 +33,5 @@ func ExecuteDescribeStacks(
 		includeEmptyStacks,
 		nil, // skip
 		nil, // authManager
-	)
+	))
 }

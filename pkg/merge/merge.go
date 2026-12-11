@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -118,6 +119,20 @@ func deepCopyValue(v any) any {
 		float64, float32, bool:
 		// Common case: immutable primitives - return as-is (no copy needed).
 		return v
+
+	case yamlsource.Unevaluated:
+		// An unevaluated YAML function in a public result (for example from the public
+		// UnmarshalYAML) is an immutable value: keep it, so it still marshals as its tag.
+		return v
+
+	case *yamlsource.Unevaluated:
+		// A caller's pointer to one is the same leaf: copy the value behind it, so the result
+		// shares no state with the input and is never merged field by field into a map.
+		if val == nil {
+			return normalizeValueReflect(v)
+		}
+		leaf := *val
+		return &leaf
 
 	default:
 		// Rare case: complex types - use reflection-based normalization.
