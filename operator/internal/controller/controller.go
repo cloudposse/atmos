@@ -202,29 +202,32 @@ func (r *reconciler) stack(ctx context.Context, o *unstructured.Unstructured, s 
 	return s.report(ctx, r.Client, o, s.stackReason(stack.Suspend), "")
 }
 
-func (r *reconciler) stackSuspended(ctx context.Context, namespace string, spec *api.ComponentSpec) (bool, error) {
-	stacks := api.Objects(api.Stack)
-	if err := r.List(ctx, stacks, client.InNamespace(namespace)); err != nil {
-		return false, err
-	}
-	for i := range stacks.Items {
-		st, err := api.Field[api.ComponentSpec](&stacks.Items[i], api.SpecField)
-		if err != nil {
-			return false, err
-		}
-		if st.Suspend && st.RepositoryRef == spec.RepositoryRef && st.Stack == spec.Stack {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 type componentReconciliation struct {
 	*reconciler
 	object      *unstructured.Unstructured
 	spec        api.ComponentSpec
 	status      status
 	retainedPod *core.Pod
+}
+
+func (r *componentReconciliation) suspensionReason(ctx context.Context) (string, error) {
+	if r.spec.Suspend {
+		return "Suspended", nil
+	}
+	stacks := api.Objects(api.Stack)
+	if err := r.List(ctx, stacks, client.InNamespace(r.object.GetNamespace())); err != nil {
+		return "", err
+	}
+	for i := range stacks.Items {
+		st, err := api.Field[api.ComponentSpec](&stacks.Items[i], api.SpecField)
+		if err != nil {
+			return "", err
+		}
+		if st.Suspend && st.RepositoryRef == r.spec.RepositoryRef && st.Stack == r.spec.Stack {
+			return "StackSuspended", nil
+		}
+	}
+	return "", nil
 }
 
 func (r *componentReconciliation) component(ctx context.Context) error {
@@ -268,15 +271,12 @@ func (r *componentReconciliation) reconcileDeletion(ctx context.Context) error {
 func (r *componentReconciliation) reconcileDesired(ctx context.Context) error {
 	o, spec, s := r.object, &r.spec, &r.status
 	desired := sourceSHA(spec, o)
-	if spec.Suspend {
-		return s.report(ctx, r.Client, o, "Suspended", desired)
-	}
-	paused, err := r.stackSuspended(ctx, o.GetNamespace(), spec)
+	reason, err := r.suspensionReason(ctx)
 	if err != nil {
 		return err
 	}
-	if paused {
-		return s.report(ctx, r.Client, o, "StackSuspended", desired)
+	if reason != "" {
+		return s.report(ctx, r.Client, o, reason, desired)
 	}
 	repo := api.Object(api.Repository)
 	err = r.Get(ctx, client.ObjectKey{Namespace: o.GetNamespace(), Name: spec.RepositoryRef.Name}, repo)

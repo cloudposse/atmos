@@ -102,6 +102,18 @@ func TestReservedDeployWaitsForStackResume(t *testing.T) {
 	require.NotEmpty(t, teardownPod(t, r).Spec.SchedulingGates)
 	stack.Object[api.SpecField].(map[string]any)["suspend"] = false
 	require.NoError(t, r.Update(ctx, stack))
+	// A temporary failure reading the resumed Stack must keep the same reservation gated.
+	real := r.Client.(client.WithWatch)
+	r.Client = interceptor.NewClient(real, interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return context.DeadlineExceeded
+		},
+	})
+	require.ErrorIs(t, r.observePod(ctx, p), context.DeadlineExceeded)
+	r.Client = real
+	refreshTeardownRun(t, r)
+	require.Equal(t, p.UID, r.status.PendingDeploy.PodUID)
+	require.NotEmpty(t, teardownPod(t, r).Spec.SchedulingGates)
 	require.NoError(t, r.observePod(ctx, teardownPod(t, r)))
 	require.Empty(t, teardownPod(t, r).Spec.SchedulingGates)
 }

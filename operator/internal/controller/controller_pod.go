@@ -156,15 +156,12 @@ func (r *componentReconciliation) releaseGatedPod(ctx context.Context, p *core.P
 	if s.PendingDeploy == nil || s.PendingDeploy.PodUID != p.UID {
 		return nil
 	}
-	if spec.Suspend {
-		return r.status.report(ctx, r.Client, live, "Suspended", sourceSHA(&spec, live))
-	}
-	paused, err := r.stackSuspended(ctx, live.GetNamespace(), &spec)
+	reason, err := r.suspensionReason(ctx)
 	if err != nil {
 		return err
 	}
-	if paused {
-		return r.status.report(ctx, r.Client, live, "StackSuspended", sourceSHA(&spec, live))
+	if reason != "" {
+		return r.status.report(ctx, r.Client, live, reason, sourceSHA(&spec, live))
 	}
 	base := p.DeepCopy()
 	p.Spec.SchedulingGates = slices.DeleteFunc(p.Spec.SchedulingGates, func(gate core.PodSchedulingGate) bool { return gate.Name == deployIdentityGate })
