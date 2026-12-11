@@ -205,6 +205,10 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 		inputs.values[key] = value
 		return nil
 	}
+	return inputs.bindImmediate(bound, value, overrides, overridden)
+}
+
+func (inputs boundInputs) bindImmediate(bound stackInputType, value any, overrides inputLayers, overridden bool) error {
 	converted, err := bound.convert(value, nil)
 	if err != nil && overridden {
 		object, ok := value.(map[string]any)
@@ -221,7 +225,7 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 	if err != nil {
 		return err
 	}
-	inputs.values[key] = converted
+	inputs.values[bound.key] = converted
 	return nil
 }
 
