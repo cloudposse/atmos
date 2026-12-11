@@ -57,7 +57,8 @@ func snapshot(ctx context.Context, root, dest, scope, baseRef string) error {
 		return err
 	}
 	if scope == "staged" {
-		reportProgress(ctx, "Copying staged files", 0, len(entries))
+		// checkout-index materializes the entire index without reporting per-file progress.
+		reportProgress(ctx, "Preparing staged snapshot", 0, 0)
 		if _, err := gitOutput(ctx, dest, "checkout-index", "--all", "--force"); err != nil {
 			return err
 		}
