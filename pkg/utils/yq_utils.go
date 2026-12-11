@@ -28,6 +28,8 @@ func EvaluateYqExpression(atmosConfig *schema.AtmosConfiguration, data any, yq s
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to convert data to YAML: %w", err)
 	}
 
+	// Decode with the public decoder: the input shows transported sources as text, so a function
+	// tag in the result came from a yamlsource.Unevaluated value and returns as one.
 	return atmosyq.Evaluate(atmosConfig, yamlData, yq, atmosyq.Decoding{Unmarshal: UnmarshalYAML[any]})
 }
 

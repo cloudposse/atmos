@@ -1191,7 +1191,7 @@ func processComponentSectionTemplates(
 		return nil, err
 	}
 
-	converted, err := u.UnmarshalYAML[schema.AtmosSectionMapType](processed)
+	converted, err := atmosYaml.UnmarshalWithSources[schema.AtmosSectionMapType](processed)
 	if err != nil {
 		if !atmosConfig.Templates.Settings.Enabled {
 			if strings.Contains(componentSectionStr, "{{") || strings.Contains(componentSectionStr, "}}") {

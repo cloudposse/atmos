@@ -29,7 +29,9 @@ func EvaluateYqExpressionWithSources(atmosConfig *schema.AtmosConfiguration, dat
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to convert data to YAML: %w", err)
 	}
-	return atmosyq.Evaluate(atmosConfig, yamlData, yq, atmosyq.Decoding{Prepare: tagsToSources, Unmarshal: u.UnmarshalYAML[any]})
+	// The result holds function sources, which the public decoder would turn into Unevaluated
+	// values, so the internal decoder keeps them and output restores each tag.
+	return atmosyq.Evaluate(atmosConfig, yamlData, yq, atmosyq.Decoding{Prepare: tagsToSources, Unmarshal: UnmarshalWithSources[any]})
 }
 
 // tagsToSources turns the explicit YAML function tags in a yq result back into function sources.

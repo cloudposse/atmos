@@ -14,7 +14,6 @@ import (
 	atmosyq "github.com/cloudposse/atmos/internal/yq"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
-	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // errWrapFmt is the format string for wrapping a sentinel error with an
@@ -324,7 +323,7 @@ func GetTyped[T any](content []byte, path string) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	decoded, err := u.UnmarshalYAML[T](raw)
+	decoded, err := UnmarshalWithSources[T](raw)
 	if err != nil {
 		return zero, fmt.Errorf(errWrapFmt, ErrParseYAML, err)
 	}
