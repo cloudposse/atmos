@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
@@ -102,8 +103,17 @@ func addScriptStackInputs(inputs []stackManifestInput, base string, config *sche
 		return config.ScriptStacks[name] != nil
 	})
 	for _, name := range slices.Sorted(maps.Keys(config.ScriptStacks)) {
+		path := filepath.Join(dir, name+".yaml")
 		doc := &manifest.Document{Name: name, Config: config.ScriptStacks[name]}
-		inputs = append(inputs, stackManifestInput{path: filepath.Join(dir, name+".yaml"), document: doc, computed: true})
+		input := stackManifestInput{path: path, document: doc, computed: true}
+		// The script has already evaluated this identifier. Protect it if static
+		// inspection would otherwise interpret it as a manifest expression.
+		if options != nil && options.StaticOnly && input.explicitName(config, options, delims) != name {
+			doc.Name = literalsource.Encode(name)
+			doc.Config = maps.Clone(doc.Config)
+			doc.Config[cfg.NameSectionName] = doc.Name
+		}
+		inputs = append(inputs, input)
 	}
 	return inputs, nil
 }
@@ -141,7 +151,7 @@ func scriptManifestDirectory(base string, inputs []stackManifestInput) (string, 
 				return dir, nil
 			}
 		} else if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: inspect computed manifest directory %q: %w", errUtils.ErrInvalidStackManifest, dir, err)
 		}
 		dir = filepath.Join(base, fmt.Sprintf(".atmos-script-%d", i))
 	}

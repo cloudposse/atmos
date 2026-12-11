@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -86,4 +87,31 @@ stack "shared" {
 			require.ErrorContains(t, err, "broken-unrelated")
 		})
 	}
+}
+
+func TestComputedStackInventoryLiteralName(t *testing.T) {
+	const name = "prod{{x}}"
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: t.TempDir(), ScriptStacks: map[string]map[string]any{
+		name: {"name": name, "components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}}},
+	}}
+	for _, static := range []bool{true, false} {
+		for _, filter := range []string{"", name} {
+			got, err := ExecuteDescribeStacksWithEvalSections(config, filter, nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			require.Contains(t, got, name)
+			require.Contains(t, got[name].(map[string]any)["components"].(map[string]any)["terraform"], "app")
+			require.Equal(t, name, config.ScriptStacks[name]["name"])
+		}
+	}
+}
+
+func TestScriptManifestDirectoryInspectionError(t *testing.T) {
+	// An embedded NUL makes Lstat fail even when running as root.
+	base := t.TempDir() + "\x00"
+	_, err := scriptManifestDirectory(base, nil)
+	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+	var cause *os.PathError
+	require.ErrorAs(t, err, &cause)
+	require.Equal(t, filepath.Join(base, ".atmos-script"), cause.Path)
 }

@@ -346,6 +346,9 @@ func (p *describeStacksProcessor) processStackFile(stackFileName string, stackMa
 		initialName := stackFileName
 		if stackManifestName != "" {
 			initialName = stackManifestName
+			if p.staticOnly {
+				initialName, _ = literalsource.Decode(stackManifestName)
+			}
 		}
 		// Skip pre-creation if filterByStack is active and this stack doesn't match.
 		if shouldFilterByStack(p.filterByStack, stackFileName, initialName) {

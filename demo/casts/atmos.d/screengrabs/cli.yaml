@@ -317,6 +317,7 @@ commands:
           atmos stack test --help
           atmos stack deploy --help
           atmos stack destroy --help
+          atmos stack convert --help
           atmos stack get --help
           atmos stack set --help
           atmos stack delete --help
@@ -843,6 +844,7 @@ commands:
           atmos stack test --help
           atmos stack deploy --help
           atmos stack destroy --help
+          atmos stack convert --help
           atmos stack get --help
           atmos stack set --help
           atmos stack delete --help

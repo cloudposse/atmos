@@ -7,10 +7,21 @@ description: Convert a stack manifest between YAML and native Atmos HCL.
 ---
 
 import Intro from '@site/src/components/Intro'
+import CastPlayer from '@site/src/components/CastPlayer'
 
 <Intro>
 Convert one source file between YAML and native Atmos HCL. The command writes to stdout by default. Use `--output` to write the complete manifest to a file.
 </Intro>
+
+<CastPlayer title="atmos stack convert --help" src="/casts/screengrabs/atmos-stack-convert--help.cast" static chrome />
+
+## Usage
+
+```shell
+atmos stack convert <manifest> --to <yaml|hcl> [--output <file>]
+```
+
+## Examples
 
 ```shell
 atmos stack convert stacks/deploy/prod.yaml --to hcl --output stacks/deploy/prod.atmos.hcl
@@ -33,6 +44,13 @@ With `stacks` as the stack base path, migrate the stack in this order.
 Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
 
 The HCL input must end in `.atmos.hcl`. Comments and layout can change, and pure HCL expressions become their resulting values. Expand YAML aliases and merge keys before converting. A multi-stack HCL input produces a YAML document stream with one document per stack. A YAML stream with multiple documents requires a distinct stack name in each document to convert to HCL.
+
+## Arguments
+
+<dl>
+  <dt>`<manifest>` (required)</dt>
+  <dd>Path to one source file. Use a `.yaml` or `.yml` file with `--to hcl`, or an `.atmos.hcl` file with `--to yaml`.</dd>
+</dl>
 
 ## Flags
 
