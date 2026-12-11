@@ -59,13 +59,9 @@ func registerPluginCommands(root *cobra.Command, config *schema.AtmosConfigurati
 		return func() {}
 	}
 	var commands []*cobra.Command
-	counts := map[string]int{}
-	for _, shortcut := range shortcuts {
-		counts[shortcut.Name]++
-	}
 	for _, shortcut := range shortcuts {
 		existing, _, _ := root.Find([]string{shortcut.Name})
-		if shortcut.Name == "help" || shortcut.Name == "completion" || existing != root || counts[shortcut.Name] != 1 {
+		if shortcut.Name == "help" || shortcut.Name == "completion" || existing != root {
 			log.Debug("Plugin command shortcut is in use", "command", shortcut.Name, "package", shortcut.Alias)
 			continue
 		}

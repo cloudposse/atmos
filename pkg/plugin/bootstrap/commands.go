@@ -3,7 +3,9 @@ package bootstrap
 
 import (
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
@@ -16,6 +18,7 @@ import (
 // CommandShortcut describes an installed native command without starting it.
 type CommandShortcut struct {
 	Name, Alias, Description string
+	instanceFlag             string
 }
 
 var shortcutName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
@@ -40,7 +43,7 @@ func CommandShortcuts(ctx context.Context, atmos *schema.AtmosConfiguration) ([]
 	if err != nil {
 		return nil, err
 	}
-	var shortcuts []CommandShortcut
+	groups := make(map[string][]CommandShortcut)
 	for _, alias := range aliases {
 		declaration := atmos.Plugins.Packages[alias]
 		if !hasCommandPackage(alias, &declaration, state, file) {
@@ -48,10 +51,49 @@ func CommandShortcuts(ctx context.Context, atmos *schema.AtmosConfiguration) ([]
 		}
 		directory := packageDirectory(alias, state, file, cache)
 		if shortcut, ok := installedShortcut(directory, alias, declaration.Command); ok {
+			groups[shortcut.Name] = append(groups[shortcut.Name], shortcut)
+		}
+	}
+	var shortcuts []CommandShortcut
+	for _, name := range slices.Sorted(maps.Keys(groups)) {
+		if shortcut, ok := defaultShortcut(groups[name], state, file); ok {
 			shortcuts = append(shortcuts, shortcut)
 		}
 	}
 	return shortcuts, nil
+}
+
+// The alias matching the export owns the default only when every sibling is an
+// instance of that same locked command. Invocation still validates the selected
+// instance and uses its own configuration and grants.
+func defaultShortcut(group []CommandShortcut, state *config.Selections, file *pluginlock.File) (CommandShortcut, bool) {
+	if len(group) == 1 {
+		return group[0], true
+	}
+	name := group[0].Name
+	canonical, found := file.Spec.Packages[name]
+	if !found || !slices.Contains(canonical.Exports, pluginlock.Export{Capability: "command", Name: name}) {
+		return CommandShortcut{}, false
+	}
+	var selected CommandShortcut
+	for _, candidate := range group {
+		entry := file.Spec.Packages[candidate.Alias]
+		_, local := state.Packages[candidate.Alias]
+		if local || candidate.instanceFlag == "" || !sameLockedCommand(&entry, &canonical, name) {
+			return CommandShortcut{}, false
+		}
+		if candidate.Alias == name {
+			selected = candidate
+		}
+	}
+	return selected, selected.Alias != ""
+}
+
+func sameLockedCommand(entry, canonical *pluginlock.Entry, name string) bool {
+	return entry.Plugin == canonical.Plugin && entry.Source == canonical.Source &&
+		entry.IndexDigest == canonical.IndexDigest && entry.Version == canonical.Version &&
+		maps.Equal(entry.Platforms, canonical.Platforms) &&
+		slices.Contains(entry.Exports, pluginlock.Export{Capability: "command", Name: name})
 }
 
 func hasCommandPackage(alias string, declaration *schema.PluginPackage, state *config.Selections, file *pluginlock.File) bool {
@@ -94,5 +136,6 @@ func installedShortcut(directory, alias, selection string) (CommandShortcut, boo
 		return CommandShortcut{}, false
 	}
 	description, _ := export.Metadata["description"].(string)
-	return CommandShortcut{Name: export.Name, Alias: alias, Description: description}, true
+	instanceFlag, _ := export.Metadata["instance_flag"].(string)
+	return CommandShortcut{Name: export.Name, Alias: alias, Description: description, instanceFlag: instanceFlag}, true
 }
