@@ -101,7 +101,16 @@ func decodeYqNode(node *yaml.Node, trimmedResult string, keepSources bool) (any,
 		return nil, fmt.Errorf("EvaluateYqExpression: failed to marshal processed node: %w", err)
 	}
 
-	res, err := UnmarshalYAML[any](string(resultBytes))
+	// Decode with the public decoder: the input shows transported sources as text, so a function
+	// tag in the result came from a yamlsource.Unevaluated value and returns as one. With
+	// keepSources, the result holds sources (see EvaluateYqExpressionWithSources), which the
+	// public decoder would turn into Unevaluated values, so the internal decoder keeps them.
+	var res any
+	if keepSources {
+		res, err = UnmarshalYAMLFromFile[any](&schema.AtmosConfiguration{}, string(resultBytes), "")
+	} else {
+		res, err = UnmarshalYAML[any](string(resultBytes))
+	}
 	if err != nil {
 		if !strings.Contains(trimmedResult, "\n") {
 			return trimmedResult, nil
