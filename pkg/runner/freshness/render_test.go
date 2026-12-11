@@ -278,6 +278,69 @@ func TestChecker_RecordWithoutArtifactsHashKeepsSourcesOnlyCheck(t *testing.T) {
 	facts, err := checker.Compute(checksumChangedCondition(t), decl, id)
 	require.NoError(t, err)
 	assert.False(t, facts.ChecksumChanged)
+
+	// A sources change runs the step, and its success saves the artifacts hash.
+	require.NoError(t, os.WriteFile(src, []byte("src2"), 0o644))
+	facts, err = checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	require.True(t, facts.ChecksumChanged)
+	require.NoError(t, checker.RecordStepSuccess(decl, id))
+
+	// From then on a rewritten artifact is detected.
+	require.NoError(t, os.WriteFile(out, []byte("three"), 0o644))
+	facts, err = checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "the migrated record compares artifacts")
+}
+
+func TestDefaultGlobber_SeesFilesReplacedAfterAnEarlierGlob(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	require.NoError(t, os.MkdirAll(outDir, 0o755))
+	first := filepath.Join(outDir, "a.txt")
+	require.NoError(t, os.WriteFile(first, []byte("a"), 0o644))
+
+	g := NewGlobber()
+	matches, err := g.Glob(tmpDir, "out/*.txt")
+	require.NoError(t, err)
+	require.Equal(t, []string{first}, matches)
+
+	// The step replaces a.txt with b.txt. The next glob must return b.txt, not the earlier list.
+	require.NoError(t, os.Remove(first))
+	second := filepath.Join(outDir, "b.txt")
+	require.NoError(t, os.WriteFile(second, []byte("b"), 0o644))
+	matches, err = g.Glob(tmpDir, "out/*.txt")
+	require.NoError(t, err)
+	assert.Equal(t, []string{second}, matches)
+}
+
+func TestChecker_RecordStepSuccessHashesReplacedArtifacts(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	require.NoError(t, os.MkdirAll(outDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src.txt"), []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "a.txt"), []byte("a"), 0o644))
+	checker := NewChecker(WithStateStore(newFakeStateStore()))
+	decl := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src.txt"}}, Artifacts: &schema.Artifacts{Paths: []string{"out/*.txt"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+
+	// The pre-run check sees a.txt; the step then replaces it with b.txt.
+	_, err := checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(outDir, "a.txt")))
+	second := filepath.Join(outDir, "b.txt")
+	require.NoError(t, os.WriteFile(second, []byte("b"), 0o644))
+	require.NoError(t, checker.RecordStepSuccess(decl, id))
+
+	facts, err := checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "the record hashes b.txt, the file the step produced")
+
+	// An edit to b.txt is detected.
+	require.NoError(t, os.WriteFile(second, []byte("edited"), 0o644))
+	facts, err = checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "an edit to the replaced artifact runs the step")
 }
 
 func TestUnresolvedEnvKeys(t *testing.T) {

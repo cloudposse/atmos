@@ -51,6 +51,20 @@ func TestValidateBackgroundSteps(t *testing.T) {
 			wantErr: "background is supported for types container and shell",
 		},
 		{
+			name: "background shell step cannot declare inputs",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "npm run dev", Inputs: &Inputs{Sources: []string{"src.txt"}}},
+			},
+			wantErr: "cannot declare `inputs` or `artifacts`",
+		},
+		{
+			name: "background container step cannot declare artifacts",
+			steps: []WorkflowStep{
+				{Name: "emulator", Type: "container", BackgroundAsync: true, Run: &ContainerRunStep{Image: "floci"}, Artifacts: &Artifacts{Paths: []string{"out"}}},
+			},
+			wantErr: "cannot declare `inputs` or `artifacts`",
+		},
+		{
 			name: "background shell step cannot be interactive",
 			steps: []WorkflowStep{
 				{Name: "server", Type: "shell", BackgroundAsync: true, Tty: true, Command: "top"},

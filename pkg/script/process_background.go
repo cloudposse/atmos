@@ -32,17 +32,20 @@ func RunStreamingProcess(ctx context.Context, runner process.Runner, call *Proce
 	if call.Stdin != nil {
 		streams.spec.Stdin = strings.NewReader(*call.Stdin)
 	}
-	if err := streams.openFiles(call); err != nil {
-		_ = streams.close()
+	defer func() { _ = streams.close() }()
+	if err := streams.openInput(call); err != nil {
 		return process.Result{ExitCode: -1}, err
 	}
-	defer func() { _ = streams.close() }()
 	if backgroundStdinIsTerminal(streams.spec.Stdin) {
 		// A child reading the terminal must stay in the terminal's foreground process group, so
 		// Atmos cannot signal its process tree as a unit. A grandchild could then outlive cancel()
 		// and keep its output open, and the child would compete with the script for the terminal.
+		// The check runs before stdout_file is opened, so a rejected call leaves that file intact.
 		return process.Result{ExitCode: -1}, serviceFailure(errUtils.ErrScriptInvalidArgument, nil,
 			"stdin_file %q is a terminal; a background process cannot read from a terminal", call.StdinFile)
+	}
+	if err := streams.openOutput(call); err != nil {
+		return process.Result{ExitCode: -1}, err
 	}
 	result := runner.Run(ctx, process.TaskSpec{
 		Command: call.Argv[0], Args: call.Argv[1:], Dir: call.Dir, Env: ProcessEnvironment(call.Env, nil),

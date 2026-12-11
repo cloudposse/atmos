@@ -161,6 +161,14 @@ func openProcessStreams(call *ProcessCall) (*processStreams, error) {
 
 // openFiles connects stdin to StdinFile and stdout to StdoutFile, when they are set.
 func (p *processStreams) openFiles(call *ProcessCall) error {
+	if err := p.openInput(call); err != nil {
+		return err
+	}
+	return p.openOutput(call)
+}
+
+// openInput connects stdin to StdinFile, when it is set.
+func (p *processStreams) openInput(call *ProcessCall) error {
 	if call.StdinFile != "" {
 		file, err := openInputFile(call.StdinFile)
 		if err != nil {
@@ -168,6 +176,12 @@ func (p *processStreams) openFiles(call *ProcessCall) error {
 		}
 		p.stdin, p.spec.Stdin = file, file
 	}
+	return nil
+}
+
+// openOutput connects stdout to StdoutFile, when it is set. Opening it truncates the file, so a
+// caller that can still reject the call checks everything else first.
+func (p *processStreams) openOutput(call *ProcessCall) error {
 	if call.StdoutFile != nil {
 		file, err := openOutputFile(call.StdoutFile)
 		if err != nil {

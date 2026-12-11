@@ -64,3 +64,15 @@ func validateReadyPlacement(steps []WorkflowStep, parent string) error {
 	}
 	return nil
 }
+
+// validateBackgroundFreshness rejects `inputs` and `artifacts` on a background step. Freshness
+// records success when the step launches, before it is ready, so a later run with unchanged
+// inputs would skip the launch and leave no service for the readiness gate to wait for. The
+// check runs before any step, so a record saved earlier cannot skip the step past it.
+func validateBackgroundFreshness(step *WorkflowStep, index int) error {
+	if step.Inputs == nil && step.Artifacts == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: background %s cannot declare `inputs` or `artifacts`; a background step must start on every run so later steps can wait for it",
+		ErrWorkflowControlStepInvalid, workflowStepLabel(step, index))
+}

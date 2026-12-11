@@ -322,3 +322,36 @@ func TestExecuteWorkflow_UnchangedInputsEnvErrorFails(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
 	assert.Equal(t, 1, countLines(t, runLog))
 }
+
+// TestExecuteWorkflow_DryRunDoesNotRecordFreshness verifies that a dry run, which executes no
+// command, does not record the step as up to date: the next live run still executes it.
+func TestExecuteWorkflow_DryRunDoesNotRecordFreshness(t *testing.T) {
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+
+	src := filepath.Join(tmpDir, "src", "a.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v1"), 0o644))
+	runLog := filepath.Join(tmpDir, "run.txt")
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{{
+			Name:             "compile",
+			Command:          appendLineCommand(t, runLog),
+			Type:             "shell",
+			WorkingDirectory: tmpDir,
+			Inputs:           &schema.Inputs{Sources: []string{`{{ "src" }}/*.txt`}},
+		}},
+	}
+
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "dry-run-freshness", "/path/to/workflow.yaml", workflowDef, true, "", "", ""))
+	assert.Equal(t, 0, countLines(t, runLog), "a dry run executes nothing")
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "dry-run-freshness", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
+	assert.Equal(t, 1, countLines(t, runLog), "the live run after a dry run must execute")
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "dry-run-freshness", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
+	assert.Equal(t, 1, countLines(t, runLog), "the live run records freshness, so the next run skips")
+}

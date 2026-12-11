@@ -479,6 +479,8 @@ You can also gate readiness explicitly with a [`wait`](/steps/type/wait) step (`
 
 Stop and remove a background service with a [`cancel`](/steps/type/cancel) step (`{ type: cancel, for: emulator }`). If you never cancel it explicitly, Atmos automatically tears down all background services when the workflow ends — including on failure — so a crashed workflow does not leave orphaned containers behind.
 
+A background service starts on every run, so a background step cannot declare [`inputs`](/steps/inputs) or [`artifacts`](/steps/artifacts).
+
 A `type: shell` step can run in the background too, with a `ready` output pattern in place of a health check. See [background processes](/steps/type/shell#background-processes).
 
 <dl>

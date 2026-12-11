@@ -22,7 +22,9 @@ steps:
       paths: ["bin/handler"]
 ```
 
-If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." `checksum.changed` also reports a change when the artifact files no longer match the ones the step's last successful run left behind, for example after the same step ran for another target and rewrote a shared output. See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
+If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." `checksum.changed` also reports a change when the artifact files no longer match the ones the step's last successful run left behind, for example after the same step ran for another target and rewrote a shared output.
+
+That protection needs a separate freshness record for each target. A step's record is keyed by its name and its rendered `inputs.sources` patterns, so targets that use the same source patterns and the same artifact path share one record. When target B runs after a source change, it replaces target A's record, and a later run for A can skip because the shared output now matches B's record. Give each target its own record by putting the target in a source pattern, for example `inputs.sources: ["src/{{ .Arguments.target }}/**"]`. If the targets must share their sources, write each target's output to its own path instead, so one target's output never matches the other target's record. See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
 
 ## Fields
 

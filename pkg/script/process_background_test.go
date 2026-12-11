@@ -114,6 +114,27 @@ func TestRunStreamingProcessRefusesTerminalStdin(t *testing.T) {
 	assert.Equal(t, input, file.Name())
 }
 
+func TestRunStreamingProcessTerminalStdinKeepsStdoutFile(t *testing.T) {
+	orig := backgroundStdinIsTerminal
+	t.Cleanup(func() { backgroundStdinIsTerminal = orig })
+	backgroundStdinIsTerminal = func(io.Reader) bool { return true }
+	dir := t.TempDir()
+	input := filepath.Join(dir, "tty")
+	require.NoError(t, os.WriteFile(input, nil, 0o600))
+	dest := filepath.Join(dir, "out.txt")
+	require.NoError(t, os.WriteFile(dest, []byte("earlier run"), 0o600))
+
+	// A refused terminal stdin must not truncate the stdout_file of an earlier run.
+	runner := NewMockRunner(gomock.NewController(t))
+	_, err := RunStreamingProcess(t.Context(), runner, &ProcessCall{
+		Argv: []string{"tool"}, StdinFile: input, StdoutFile: &OutputFile{Path: dest, Mode: 0o600},
+	})
+	require.ErrorIs(t, err, errUtils.ErrScriptInvalidArgument)
+	content, readErr := os.ReadFile(dest)
+	require.NoError(t, readErr)
+	assert.Equal(t, "earlier run", string(content))
+}
+
 func TestBackgroundStdinIsTerminalRejectsNonFiles(t *testing.T) {
 	assert.False(t, backgroundStdinIsTerminal(nil))
 	assert.False(t, backgroundStdinIsTerminal(bytes.NewBufferString("x")))

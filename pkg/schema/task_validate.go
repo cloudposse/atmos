@@ -135,7 +135,7 @@ func ValidateWorkflowSteps(steps []WorkflowStep) error {
 //   - `background: true` is supported for `type: container` and `type: shell`, and a
 //     background step must be non-interactive. A background shell step cannot set
 //     retry, expect, output: viewport, or a container, and `ready` is accepted only on
-//     a top-level background shell step.
+//     a top-level background shell step. No background step can declare inputs or artifacts.
 //   - a background step's name must be unique while it is live: the registry keys
 //     handles by name, so a duplicate would overwrite (and leak) the earlier one.
 //     Reuse is allowed only after the earlier step is `cancel`led.
@@ -177,6 +177,9 @@ func validateBackgroundStep(step *WorkflowStep, index int, stepType string) erro
 	}
 	if step.Tty || step.Interactive {
 		return fmt.Errorf("%w: background %s cannot set tty or interactive", ErrWorkflowControlStepInvalid, workflowStepLabel(step, index))
+	}
+	if err := validateBackgroundFreshness(step, index); err != nil {
+		return err
 	}
 	if stepType == TaskTypeShell {
 		return validateBackgroundShellStep(step, index)

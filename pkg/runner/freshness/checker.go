@@ -459,6 +459,11 @@ func (c *Checker) checksumChanged(result *globResult, stateDir, key string) (boo
 		return true, nil
 	}
 	if record.ArtifactsHash == "" {
+		// Migration rule: a record without an artifacts hash comes from RecordSuccess or from an
+		// Atmos release that did not record one, and keeps the sources-only comparison. Running
+		// every such step once after an upgrade would rebuild work whose sources did not change.
+		// The step's next successful run, after a sources change or a missing artifact, saves a
+		// record with the hash. Every such record has a hash, even for zero artifact files.
 		return false, nil
 	}
 	// The artifacts must still be the ones this record's run produced. Another run (for example

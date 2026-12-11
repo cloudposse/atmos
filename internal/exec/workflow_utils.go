@@ -1213,9 +1213,10 @@ func ExecuteWorkflow(
 				workflowErr = errors.Join(workflowErr, stepErr)
 			}
 			conditionStatus = schema.ConditionPredicateFailure
-		} else if step.Inputs != nil || step.Artifacts != nil {
+		} else if !dryRun && (step.Inputs != nil || step.Artifacts != nil) {
 			// Record the new sources checksum only after a successful Execute() -- a failed
-			// step must never falsely mark itself up to date. Recording failure itself is
+			// step must never falsely mark itself up to date, and a dry run executed nothing,
+			// so it must not mark the step up to date either. Recording failure itself is
 			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
 			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
 			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
