@@ -5,7 +5,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeWorkflowsArgs struct {
@@ -61,7 +61,7 @@ func (d *describeWorkflowsExec) Execute(atmosConfig *schema.AtmosConfiguration, 
 	}
 
 	if query != "" {
-		res, err = u.EvaluateYqExpressionWithSources(atmosConfig, res, query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(atmosConfig, res, query)
 		if err != nil {
 			return err
 		}

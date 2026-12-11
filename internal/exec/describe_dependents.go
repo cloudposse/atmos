@@ -12,7 +12,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeDependentsExecProps struct {
@@ -87,7 +87,7 @@ func NewDescribeDependentsExec(atmosConfig *schema.AtmosConfiguration) DescribeD
 		newPageCreator:            pager.New(),
 		isTTYSupportForStdout:     term.IsTTYSupportForStdout,
 		atmosConfig:               atmosConfig,
-		evaluateYqExpression:      u.EvaluateYqExpressionWithSources,
+		evaluateYqExpression:      atmosYaml.EvaluateYqExpressionWithSources,
 	}
 }
 

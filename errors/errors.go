@@ -242,6 +242,7 @@ var (
 	ErrReadTerraformState               = errors.New("failed to read Terraform state")
 	ErrEvaluateTerraformBackendVariable = errors.New("failed to evaluate terraform backend variable")
 	ErrEvaluateOutput                   = errors.New("failed to evaluate output expression")
+	ErrYqEvaluation                     = errors.New("yq evaluation failed")
 
 	// Recoverable YAML function errors - use YQ default if available.
 	// These errors indicate the data is not available but do not represent API failures.
