@@ -52,3 +52,13 @@ func TestRejectCollidingManifestKeys(t *testing.T) {
 		require.Nil(t, stacks)
 	}
 }
+
+func TestRecursiveImportOfMultiStackRoot(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "environments.atmos.hcl")
+	require.NoError(t, os.WriteFile(path, []byte("stack \"dev\" { import = [\"catalog.yaml\"] }\nstack \"prod\" {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "catalog.yaml"), []byte("import: [environments.atmos.hcl]\n"), 0o600))
+	_, stacks, _, _, err := ProcessYAMLConfigFiles(&schema.AtmosConfiguration{}, root, "", "", "", "", []string{path}, false, false, false)
+	require.ErrorContains(t, err, "an import must identify a single stack manifest, found 2 stacks")
+	require.Empty(t, stacks)
+}
