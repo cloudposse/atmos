@@ -219,14 +219,17 @@ func TestFinishDoesNotWaitOrEmitLate(t *testing.T) {
 
 func TestReadyResultSurvivesDeadline(t *testing.T) {
 	config, out := setup(t)
-	config.Version.Check.Timeout = 20
+	config.Version.Check.Timeout = 250
 	deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
-	done := make(chan struct{})
-	deps.update = func(context.Context, func(*cfg.CacheConfig)) error { close(done); return nil }
-	finish := start(&config, "1.100.0", deps)
-	<-done
+	finish, ready := startWithReady(&config, "1.100.0", deps)
+	select {
+	case notice := <-ready:
+		ready <- notice
+	case <-time.After(time.Second):
+		t.Fatal("notice was not published")
+	}
 	// A completed check remains useful when the command itself takes longer.
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 	finish()
 	assert.Contains(t, out.stderr.String(), "::warning")
 	assert.Empty(t, out.stdout.String())

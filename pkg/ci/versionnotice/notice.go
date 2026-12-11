@@ -69,8 +69,13 @@ type result struct {
 }
 
 func start(config *schema.AtmosConfiguration, current string, deps dependencies) func() {
+	finish, _ := startWithReady(config, current, deps)
+	return finish
+}
+
+func startWithReady(config *schema.AtmosConfiguration, current string, deps dependencies) (func(), chan result) {
 	if config == nil || !deps.isCI() || !config.Version.Check.Enabled || !config.Version.Check.CI.Enabled {
-		return func() {}
+		return func() {}, nil
 	}
 	settings, timeout := normalizeSettings(config, current)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -82,7 +87,7 @@ func start(config *schema.AtmosConfiguration, current string, deps dependencies)
 		}
 	}()
 	var once sync.Once
-	return func() {
+	finish := func() {
 		once.Do(func() {
 			// The worker never emits. Only a result already available at command exit
 			// can be shown, even if a canceled dependency finishes later.
@@ -94,6 +99,7 @@ func start(config *schema.AtmosConfiguration, current string, deps dependencies)
 			}
 		})
 	}
+	return finish, ready
 }
 
 func normalizeSettings(config *schema.AtmosConfiguration, current string) (noticeSettings, time.Duration) {

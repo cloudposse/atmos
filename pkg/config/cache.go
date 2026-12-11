@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/duration"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
@@ -68,8 +70,10 @@ func LoadCache() (CacheConfig, error) {
 
 // LoadCacheContext loads the cache with a cancellation-aware lock.
 func LoadCacheContext(ctx context.Context) (CacheConfig, error) {
+	defer perf.Track(nil, "config.LoadCacheContext")()
+
 	if err := ctx.Err(); err != nil {
-		return CacheConfig{}, err
+		return CacheConfig{}, fmt.Errorf("%w: %w", errUtils.ErrCacheCanceled, err)
 	}
 	return loadCache(ctx, false)
 }
@@ -193,12 +197,14 @@ func UpdateCache(update func(*CacheConfig)) error {
 
 // UpdateCacheContext atomically updates the cache with a cancellation-aware lock.
 func UpdateCacheContext(ctx context.Context, update func(*CacheConfig)) error {
+	defer perf.Track(nil, "config.UpdateCacheContext")()
+
 	return updateCache(ctx, false, update)
 }
 
 func updateCache(ctx context.Context, bestEffort bool, update func(*CacheConfig)) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUtils.ErrCacheCanceled, err)
 	}
 	cacheFile, err := GetCacheFilePath()
 	if err != nil {
@@ -211,7 +217,7 @@ func updateCache(ctx context.Context, bestEffort bool, update func(*CacheConfig)
 	}
 	return withLock(func() error {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errUtils.ErrCacheCanceled, err)
 		}
 		current, err := readCacheFile(cacheFile)
 		if err != nil {
@@ -261,7 +267,7 @@ func writeCacheFile(ctx context.Context, path string, current CacheConfig) error
 		return errors.Join(errUtils.ErrCacheMarshal, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUtils.ErrCacheCanceled, err)
 	}
 	fs := filesystem.NewOSFileSystem()
 	if err := fs.WriteFileAtomic(path, buf.Bytes(), cacheFilePermissions); err != nil {

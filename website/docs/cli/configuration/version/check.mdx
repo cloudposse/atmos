@@ -95,18 +95,23 @@ Both `version.check.enabled` and `version.check.ci.enabled` must be true.
 annotation. To disable only CI notices, set `ATMOS_VERSION_CHECK_CI_ENABLED=false`
 or configure:
 
+<File title="atmos.yaml">
 ```yaml
 version:
   check:
     ci:
       enabled: false
 ```
+</File>
 
-| Setting | Default | Behavior |
-| --- | --- | --- |
-| `version.check.ci.enabled` | `true` | Enable background CI notices; requires the master version-check flag. |
-| `version.check.minor_threshold` | `10` | Minimum minor-version difference within the same major. |
-| `version.check.timeout` | `1000` | Total background-check deadline in milliseconds, including authentication and installer detection. |
+<dl>
+  <dt><code>version.check.ci.enabled</code></dt>
+  <dd>Default <code>true</code>. Enable background CI notices; requires the master version-check flag.</dd>
+  <dt><code>version.check.minor_threshold</code></dt>
+  <dd>Default <code>10</code>. Minimum minor-version difference within the same major.</dd>
+  <dt><code>version.check.timeout</code></dt>
+  <dd>Default <code>1000</code>. Total background-check deadline in milliseconds, including authentication and installer detection.</dd>
+</dl>
 
 These settings accept `ATMOS_VERSION_CHECK_CI_ENABLED` and
 `ATMOS_VERSION_CHECK_MINOR_THRESHOLD` overrides. Nonpositive thresholds and
@@ -133,8 +138,11 @@ runner filesystem. Generic CI uses available job identifiers for machine-local
 markers; without usable job identity, deduplication falls back to the cache and
 inherited sentinel. Isolated containers without shared state cannot coordinate.
 
-Local help and version notices remain unchanged. Explicit `atmos version --check`
-continues to bypass the automatic-check settings.
+When automatic checks are enabled, local help and version notices retain their
+existing behavior. For configurations that omit `version.check.enabled`, the
+default is enabled starting with the December 11, 2026 edition; earlier editions
+retain the disabled default. Explicit `atmos version --check` continues to bypass
+the automatic-check settings.
 
 ## Examples
 

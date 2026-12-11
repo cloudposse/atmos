@@ -125,7 +125,7 @@ func checkRateLimitWithPolicy(ctx context.Context, client *github.Client, authen
 	if err != nil || rateLimits == nil || rateLimits.Core == nil {
 		if policy.strict {
 			if err != nil {
-				return err
+				return fmt.Errorf("%w: %w", errUtils.ErrGitHubRateLimitLookup, err)
 			}
 			return errUtils.ErrGitHubRateLimitExceeded
 		}

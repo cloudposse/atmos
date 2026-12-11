@@ -19,6 +19,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	policypkg "github.com/cloudposse/atmos/pkg/policy"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -129,6 +130,21 @@ func TestPolicyListEmptyEffectiveSet(t *testing.T) {
 			assert.Empty(t, stderr.String())
 		})
 	}
+}
+
+func TestPolicyListDisplaysRetryAndAllEvents(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	stdout := captureData(t)
+	rules := []policypkg.Rule{{
+		ID: "retry", On: "terraform.init.error",
+		Events:  []policypkg.InputKind{"terraform.init.error", "terraform.plan.error"},
+		Effects: policypkg.Effects{Retry: &schema.RetryConfig{}},
+	}}
+	require.NoError(t, writePolicyList(rules, "table"))
+	assert.Contains(t, stdout.String(), "terraform.init.error")
+	assert.Contains(t, stdout.String(), "terraform.plan.error")
+	assert.Contains(t, stdout.String(), "retry")
+	assert.NotContains(t, stdout.String(), "allow")
 }
 
 func TestPolicyListInvalidFormat(t *testing.T) {

@@ -68,7 +68,8 @@ completion, consume only an already-ready result; cancel unfinished work without
 waiting. Workers never emit annotations. All failures are debug-only and never
 change command status. Very short commands can finish before any notice is ready.
 Completed valid checks update the frequency timestamp atomically while preserving
-other cached application state; failed/canceled checks do not advance it.
+other cached application state. Cancellation can race with a completed cache
+write, so an unfinished check may still advance the timestamp.
 
 An atomic exclusive-create marker prevents concurrent emissions. GitHub markers
 live under `RUNNER_TEMP` and include repository, run, attempt, and job identity.
@@ -82,7 +83,8 @@ Generic CI uses available job identity with a machine-local marker. Without a
 reliable identity, use frequency-cache and inherited-sentinel deduplication.
 Separate containers without shared files/environment cannot guarantee job-wide
 deduplication. Marker failures skip emission. No marker is claimed for unfinished
-checks, so a later invocation can try again.
+checks, although a completed cache write can delay another attempt until the
+frequency window expires.
 
 Preserve diagnostic/discovery configuration bypasses. Local help/version checks
 and explicit `atmos version --check` retain their behavior; automatic CI checks

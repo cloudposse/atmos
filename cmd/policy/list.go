@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"sigs.k8s.io/yaml"
@@ -66,8 +68,18 @@ func writePolicyList(rules []policypkg.Rule, outputFormat string) error {
 			action = "require_approval"
 		case len(rule.Effects.Hooks) > 0:
 			action = "hooks"
+		case rule.Effects.Retry != nil:
+			action = "retry"
 		}
-		rows = append(rows, []string{rule.ID, string(rule.On), rule.Engine, action, rule.Description})
+		events := string(rule.On)
+		if len(rule.Events) > 0 {
+			selectors := make([]string, len(rule.Events))
+			for i, event := range rule.Events {
+				selectors[i] = string(event)
+			}
+			events = strings.Join(selectors, ", ")
+		}
+		rows = append(rows, []string{rule.ID, events, rule.Engine, action, rule.Description})
 	}
 	return data.Write(format.CreateStyledTable([]string{"Policy", "On", "Engine", "Action", "Description"}, rows))
 }

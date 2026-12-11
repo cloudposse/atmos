@@ -30,6 +30,7 @@ commands:
           # (slug = command with spaces/flags folded, see cast_checks.command_slug).
           COMMANDS = """
           atmos policy check --help
+          atmos policy list --help
           atmos plugin --help
           atmos plugin registry --help
           atmos plugin catalog --help
@@ -556,6 +557,7 @@ commands:
           # (slug = command with spaces/flags folded, see cast_checks.command_slug).
           COMMANDS = """
           atmos policy check --help
+          atmos policy list --help
           atmos plugin --help
           atmos plugin registry --help
           atmos plugin catalog --help

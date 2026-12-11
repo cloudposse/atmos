@@ -2,15 +2,18 @@ package github
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	gh "github.com/google/go-github/v59/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	execpkg "github.com/cloudposse/atmos/pkg/exec"
 )
 
@@ -59,6 +62,13 @@ func TestReleaseClientBudget(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
+				if tc.status != http.StatusOK || tc.body == "broken" {
+					require.ErrorIs(t, err, errUtils.ErrGitHubRateLimitLookup)
+				}
+				if tc.status == http.StatusServiceUnavailable {
+					var responseErr *gh.ErrorResponse
+					require.True(t, errors.As(err, &responseErr))
+				}
 			}
 			assert.Equal(t, 1, calls)
 		})

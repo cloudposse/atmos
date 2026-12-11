@@ -1,11 +1,26 @@
 package telemetry
 
 import (
+	"os"
 	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestPreserveCIEnvVarsAllExistGroup(t *testing.T) {
+	t.Setenv("JENKINS_URL", "https://jenkins.example")
+	t.Setenv("BUILD_ID", "123")
+	preserved := PreserveCIEnvVars()
+	t.Cleanup(func() { RestoreCIEnvVars(preserved) })
+	_, exists := os.LookupEnv("JENKINS_URL")
+	assert.False(t, exists)
+	_, exists = os.LookupEnv("BUILD_ID")
+	assert.False(t, exists)
+	RestoreCIEnvVars(preserved)
+	assert.Equal(t, "https://jenkins.example", os.Getenv("JENKINS_URL"))
+	assert.Equal(t, "123", os.Getenv("BUILD_ID"))
+}
 
 // TestCiProvider tests the ciProvider function to ensure it correctly identifies
 // various CI/CD platforms based on environment variables.
