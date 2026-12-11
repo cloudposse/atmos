@@ -218,10 +218,19 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 		return nil
 	}
 	converted, err := bound.convert(value, nil)
-	if err != nil {
-		if overridden {
+	if err != nil && overridden {
+		object, ok := value.(map[string]any)
+		if !ok || overrides == nil {
 			return nil
 		}
+		projected, survives := overrides.project(object)
+		if !survives {
+			return nil
+		}
+		// Component layers supply the replacement values in the subsequent merge.
+		converted, err = bound.convert(projected, nil)
+	}
+	if err != nil {
 		return err
 	}
 	inputs.values[key] = converted
@@ -489,6 +498,12 @@ func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, er
 
 func (layers inputLayers) project(object map[string]any) (map[string]any, bool) {
 	projected := make(map[string]any, len(object))
+	// The component may supply a required attribute absent from the bound object.
+	for _, layer := range layers {
+		for key := range layer {
+			projected[key] = nil
+		}
+	}
 	survives := false
 	for key, value := range object {
 		children, overridden := layers.children(key)
@@ -497,7 +512,6 @@ func (layers inputLayers) project(object map[string]any) (map[string]any, bool) 
 			survives = true
 			continue
 		}
-		projected[key] = nil
 		if nested, ok := value.(map[string]any); ok && children != nil {
 			if child, kept := children.project(nested); kept {
 				projected[key] = child

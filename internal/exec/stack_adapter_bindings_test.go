@@ -347,3 +347,43 @@ components:
 	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
 	require.Equal(t, want, app["vars"].(map[string]any)["config"])
 }
+
+func TestImmediateObjectBindingOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, override string
+		want                    map[string]any
+	}{
+		{"partial", "{enabled: 'false', replacement: invalid}", "{replacement: authored}", map[string]any{"enabled": false, "replacement": "authored"}},
+		{"full", "{enabled: invalid, replacement: invalid}", "{enabled: authored, replacement: authored}", map[string]any{"enabled": "authored", "replacement": "authored"}},
+		{"component supplies missing field", "{enabled: 'false'}", "{replacement: authored}", map[string]any{"enabled": false, "replacement": "authored"}},
+		{"invalid survivor", "{enabled: invalid, replacement: invalid}", "{replacement: authored}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := bindingTestConfig(t, `name: prod
+vars:
+  payload: `+tc.payload+`
+components:
+  terraform:
+    app:
+      vars:
+        config: `+tc.override+`
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config: {name: payload, type: '["object",{"enabled":"bool","replacement":"bool"}]'}
+`)
+			info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+			if tc.want == nil {
+				require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, info.ComponentVarsSection["config"])
+			stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+			require.NoError(t, err)
+			app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			require.Equal(t, tc.want, app["vars"].(map[string]any)["config"])
+		})
+	}
+}
