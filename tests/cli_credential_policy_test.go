@@ -194,12 +194,12 @@ spec:
 
 	output, err = run(t, "group", "overridden")
 	require.Error(t, err)
-	assert.Contains(t, output, "policy denied")
+	assert.Contains(t, output, "Denied by synthetic-session/require-target")
 	assert.NotContains(t, output, "child-launched")
 
 	output, err = run(t, "workflow", "boxed", "-f", "demo", "--dry-run")
 	require.Error(t, err)
-	assert.Contains(t, output, "policy denied", "host profile cannot prove a container target")
+	assert.Contains(t, output, "Denied by synthetic-session/require-target", "host profile cannot prove a container target")
 	assert.NotContains(t, output, "child-launched")
 
 	t.Run("credential variables restored by the launch environment deny the handoff", func(t *testing.T) {
@@ -208,7 +208,7 @@ spec:
 		for _, args := range [][]string{{"group"}, {"group", "relaunch"}, {"workflow", "demo", "-f", "demo"}} {
 			output, err := run(t, args...)
 			require.Error(t, err, "%v: %s", args, output)
-			assert.Contains(t, output, "policy denied")
+			assert.Contains(t, output, "Denied by synthetic-session/require-target")
 			assert.NotContains(t, output, "child-launched")
 		}
 	})
@@ -223,7 +223,7 @@ spec:
 	} {
 		output, err := run(t, args...)
 		require.Error(t, err, "%v: %s", args, output)
-		assert.Contains(t, output, "policy denied")
+		assert.Contains(t, output, "Denied by synthetic-session/require-target")
 		assert.NotContains(t, output, "child-launched")
 	}
 
@@ -235,7 +235,7 @@ spec:
 	policy("input.delivery == 'identity' && input.command_path == ['aws', 'credential-process']")
 	output, err = run(t, "aws", "credential-process", "--identity=operator")
 	require.Error(t, err)
-	assert.Contains(t, output, "policy denied")
+	assert.Contains(t, output, "Denied by synthetic-session/require-target")
 	assert.NotContains(t, output, "synthetic-secret")
 	assert.Equal(t, requests, roleCalls.Load(), "a cached denial must not retry authentication")
 }
