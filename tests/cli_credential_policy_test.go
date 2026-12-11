@@ -316,7 +316,7 @@ spec:
 		}
 		for _, workflow := range []string{"cast-session", "nested-session", "cast-shell"} {
 			output, err := run(t, "workflow", workflow, "-f", "demo")
-			require.Error(t, err)
+			require.Error(t, err, "%s: %s", workflow, output)
 			assert.Contains(t, output, "Denied by synthetic-session/require-target")
 			assert.NoFileExists(t, filepath.Join(root, "cast-shell-started"))
 		}
