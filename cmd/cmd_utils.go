@@ -1506,6 +1506,11 @@ func executeCustomCommand(
 			if atmosConfig.CaseMaps != nil {
 				stepOwnEnv = atmosConfig.CaseMaps.ApplyCase("env", stepOwnEnv)
 			}
+			if commandIdentity != "" && authManager != nil {
+				// The prepared process environment is complete. Updating the
+				// previous map would retain keys removed during auth preparation.
+				stepVars.Env = envpkg.SliceToMap(env)
+			}
 			mergedStepEnv := envpkg.SliceToMap(env)
 			workflowStep.ScriptEnv = map[string]string{}
 			for key, value := range stepOwnEnv {
@@ -1527,7 +1532,8 @@ func executeCustomCommand(
 			}
 
 			// Execute the extended step.
-			_, execErr := executor.Execute(stepCtx, &workflowStep)
+			launchCtx := auth.WithCredentialLaunch(stepCtx, authManager, commandIdentity)
+			_, execErr := executor.Execute(launchCtx, &workflowStep)
 			return execErr
 		}
 		// runContainerOverrideStep routes a step-level `container:` override through the same

@@ -805,12 +805,13 @@ func ExecuteWorkflow(
 		// One option set for every extended-step call below so toolchain PATH and the
 		// auth manager are never dropped on any dispatch path.
 		extendedOpts := extendedStepOptions{
-			Identity:      stepIdentity,
-			DryRun:        dryRun,
-			FinalStack:    finalStack,
-			AtmosConfig:   &atmosConfig,
-			ToolchainPATH: tenv.PATH(),
-			AuthManager:   authManager,
+			Identity:            stepIdentity,
+			DryRun:              dryRun,
+			FinalStack:          finalStack,
+			AtmosConfig:         &atmosConfig,
+			ToolchainPATH:       tenv.PATH(),
+			AuthManager:         authManager,
+			EnvironmentIdentity: environmentIdentity,
 		}
 		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
 		// shell, atmos, container, and script steps all resolve them the same way.
@@ -1219,12 +1220,13 @@ func ExecuteWorkflow(
 var stepExecutorState *stepPkg.StepExecutor
 
 type extendedStepOptions struct {
-	Identity      string
-	DryRun        bool
-	FinalStack    string
-	AtmosConfig   *schema.AtmosConfiguration
-	ToolchainPATH string
-	AuthManager   auth.AuthManager
+	Identity            string
+	DryRun              bool
+	FinalStack          string
+	AtmosConfig         *schema.AtmosConfiguration
+	ToolchainPATH       string
+	AuthManager         auth.AuthManager
+	EnvironmentIdentity string
 }
 
 // executeExtendedStep runs an extended step type (input, confirm, choose, etc.).
@@ -1250,7 +1252,8 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 			stepCopy.WorkingDirectory = workDir
 		}
 	}
-	_, err := stepExecutorState.Execute(ctx, &stepCopy)
+	launchCtx := auth.WithCredentialLaunch(ctx, opts.AuthManager, opts.EnvironmentIdentity)
+	_, err := stepExecutorState.Execute(launchCtx, &stepCopy)
 	return err
 }
 
@@ -1267,6 +1270,12 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	// Set workflow context for output mode inheritance.
 	stepExecutorState.SetWorkflow(workflow)
 	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.AuthManager)
+
+	// Auth preparation returns a complete environment and can remove
+	// previously inherited credential variables.
+	if opts.AuthManager != nil && opts.EnvironmentIdentity != "" {
+		stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
+	}
 
 	// Add environment variables to the executor.
 	for _, env := range envVars {

@@ -158,5 +158,18 @@ func CheckPreparedCredentialEnvironment(ctx context.Context, authManager AuthMan
 	if m, ok := authManager.(*manager); ok {
 		return m.checkCredentialHandoff(ctx, m.canonicalIdentityName(identity), guard.CredentialEnvironmentDelivery, nil, environListToMap(environment))
 	}
-	return nil
+	return guard.UnmanagedEnvironment(ctx)
+}
+
+// WithCredentialLaunch preserves the manager's identity for an executable
+// that merges environment variables at its own launch boundary.
+func WithCredentialLaunch(ctx context.Context, authManager AuthManager, identity string) context.Context {
+	defer perf.Track(nil, "auth.WithCredentialLaunch")()
+
+	if authManager == nil || identity == "" {
+		return ctx
+	}
+	return guard.WithCredentialLaunchCheck(ctx, func(ctx context.Context, env []string) error {
+		return CheckPreparedCredentialEnvironment(ctx, authManager, identity, env)
+	})
 }

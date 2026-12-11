@@ -88,3 +88,24 @@ func IsCredentialPolicyFailure(err error) bool {
 	var policyErr *credentialPolicyError
 	return errors.As(err, &policyErr)
 }
+
+type credentialLaunchCheckKey struct{}
+
+// WithCredentialLaunchCheck carries the admission check for a launcher that
+// assembles its final environment after Atmos Auth has prepared it.
+func WithCredentialLaunchCheck(ctx context.Context, check func(context.Context, []string) error) context.Context {
+	defer perf.Track(nil, "guard.WithCredentialLaunchCheck")()
+	return context.WithValue(ctx, credentialLaunchCheckKey{}, check)
+}
+
+// CheckCredentialLaunch checks the process environment immediately before launch.
+func CheckCredentialLaunch(ctx context.Context, env []string) error {
+	defer perf.Track(nil, "guard.CheckCredentialLaunch")()
+
+	if ctx != nil {
+		if check, ok := ctx.Value(credentialLaunchCheckKey{}).(func(context.Context, []string) error); ok && check != nil {
+			return check(ctx, env)
+		}
+	}
+	return UnmanagedEnvironment(ctx)
+}

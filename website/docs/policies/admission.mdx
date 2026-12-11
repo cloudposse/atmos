@@ -144,7 +144,8 @@ gates. Use them to deny a command, component, or identity chain before authentic
   several identities, including required identities for provider aliases.
 - `input.delivery == 'environment'` checks the environment Atmos supplies through
   its auth manager, including Terraform, Helmfile, Packer, workflow steps, custom
-  commands, and the auth environment and shell commands. An explicit unmanaged
+  commands, and the auth environment and shell commands. Cast sessions and recorded
+  commands are checked immediately before launching their process. An explicit unmanaged
   handoff carries no identity. An installed plugin command runs without an
   Atmos identity handoff and receives an unmanaged environment check. A read-only
   command that performs no credential preparation only uses its existing admission

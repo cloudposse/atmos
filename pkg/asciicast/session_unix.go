@@ -16,7 +16,11 @@ func startSessionShell(ctx context.Context, opts *SessionOptions) (*sessionProce
 	}
 	cmd := exec.CommandContext(ctx, launch.Executable, launch.Args...) //nolint:gosec // The shell is user/config supplied for an explicit interactive cast session.
 	cmd.Dir = opts.Dir
-	cmd.Env = sessionEnvironment(launch.environment(opts.Env))
+	cmd.Env, err = checkedSessionEnvironment(ctx, launch.environment(opts.Env))
+	if err != nil {
+		launch.release()
+		return nil, err
+	}
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: safePTYSize(opts.Width), Rows: safePTYSize(opts.Height)})
 	if err != nil {
 		launch.release()

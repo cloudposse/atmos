@@ -17,6 +17,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
@@ -138,6 +139,9 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 	}
 	env, err := h.resolveEnv(step, vars)
 	if err != nil {
+		return nil, err
+	}
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
 		return nil, err
 	}
 

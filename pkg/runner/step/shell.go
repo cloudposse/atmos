@@ -14,6 +14,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -57,6 +58,9 @@ func (h *ShellHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 
 	envVars, err := h.resolveEnv(step, vars)
 	if err != nil {
+		return nil, err
+	}
+	if err := guard.CheckCredentialLaunch(ctx, envVars); err != nil {
 		return nil, err
 	}
 

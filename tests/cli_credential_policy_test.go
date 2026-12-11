@@ -104,6 +104,57 @@ components:
       - type: env
         vars:
           EXAMPLE: value
+  managed-script:
+    steps:
+      - type: script
+        interpreter: sh
+        identity: operator
+        script: 'test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
+  managed-cast:
+    steps:
+      - type: cast
+        mode: session
+        identity: operator
+        output:
+          cast: managed.cast
+        steps:
+          - type: write
+            text: touch cast-with-identity-started
+          - type: key
+            key: enter
+  cast-session:
+    steps:
+      - type: cast
+        mode: session
+        output:
+          cast: ambient.cast
+        steps:
+          - type: write
+            text: touch cast-shell-started
+          - type: key
+            key: enter
+  cast-shell:
+    steps:
+      - type: cast
+        mode: steps
+        output:
+          cast: shell.cast
+        steps:
+          - type: shell
+            command: touch cast-shell-started
+  nested-session:
+    steps:
+      - type: cast
+        mode: steps
+        output:
+          cast: nested.cast
+        steps:
+          - type: session
+            steps:
+              - type: write
+                text: touch cast-shell-started
+              - type: key
+                key: enter
 `, 0o600)
 	write("atmos.yaml", fmt.Sprintf(`base_path: "."
 components:
@@ -124,6 +175,12 @@ commands:
     steps:
       - type: log
         content: Nothing to authenticate
+  - name: managed-script
+    identity: operator
+    steps:
+      - type: script
+        interpreter: sh
+        script: 'test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
   - name: group
     default: nested
     commands:
@@ -196,7 +253,7 @@ spec:
 	}
 
 	const target = "has(input.aws) && input.aws.account_id == '111122223333' && input.aws.permission_set == 'Operator'"
-	policy("input.delivery == 'environment' && !(input.command_path in [['auth', 'exec'], ['terraform', 'plan'], ['packer', 'build'], ['group', 'nested'], ['group', 'overridden'], ['group', 'relaunch'], ['workflow']] && " + target + ")")
+	policy("input.delivery == 'environment' && !(input.command_path in [['auth', 'exec'], ['terraform', 'plan'], ['packer', 'build'], ['group', 'nested'], ['group', 'overridden'], ['group', 'relaunch'], ['managed-script'], ['workflow']] && " + target + ")")
 	output, err := run(t, "version")
 	require.NoError(t, err, "%s", output)
 	require.Zero(t, roleCalls.Load(), "an unmanaged command must not authenticate")
@@ -220,6 +277,10 @@ spec:
 			assert.NotContains(t, output, "synthetic-secret")
 		})
 	}
+
+	output, err = run(t, "workflow", "managed-cast", "-f", "demo")
+	require.NoError(t, err, "%s", output)
+	require.FileExists(t, filepath.Join(root, "cast-with-identity-started"))
 
 	output, err = run(t, "group", "overridden")
 	require.Error(t, err)
@@ -247,6 +308,18 @@ spec:
 		}
 		output, err := run(t, "workflow", "terminal", "-f", "demo", "--dry-run")
 		require.NoError(t, err, "the terminal launcher uses the complete prepared environment: %s", output)
+
+		for _, args := range [][]string{{"managed-script"}, {"workflow", "managed-script", "-f", "demo"}} {
+			output, err := run(t, args...)
+			require.NoError(t, err, "the interpreter must receive the sanitized environment: %s", output)
+			assert.Contains(t, output, "child-launched")
+		}
+		for _, workflow := range []string{"cast-session", "nested-session", "cast-shell"} {
+			output, err := run(t, "workflow", workflow, "-f", "demo")
+			require.Error(t, err)
+			assert.Contains(t, output, "Denied by synthetic-session/require-target")
+			assert.NoFileExists(t, filepath.Join(root, "cast-shell-started"))
+		}
 	})
 
 	policy("input.delivery == 'environment' && " +
