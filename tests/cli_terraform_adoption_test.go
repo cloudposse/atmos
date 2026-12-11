@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudposse/atmos/pkg/terraform/generate"
+	"github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,4 +102,25 @@ func adoptedPriorResource(t *testing.T, plan []byte) priorResource {
 	require.Equal(t, []string{"no-op"}, resource.Change.Actions)
 	require.NotEmpty(t, resource.Change.Before.ID)
 	return resource.Change.Before
+}
+
+func TestAdoptedNumbersGenerateHCL(t *testing.T) {
+	const precise = "0.12345678901234567890123456789"
+	stack, err := utils.UnmarshalYAML[map[string]any]("components:\n  terraform:\n    net:\n      generate:\n        foo.tf:\n          locals:\n            inputs: [!!float 1.0, !!float " + precise + ", !!int 18446744073709551617, !!int 18446744073709551615]\n")
+	require.NoError(t, err)
+	components := stack["components"].(map[string]any)["terraform"].(map[string]any)
+	files := components["net"].(map[string]any)["generate"].(map[string]any)
+	dir := t.TempDir()
+	results, err := generate.GenerateFiles(files, dir, nil, generate.GenerateConfig{})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.NoError(t, results[0].Error)
+	data, err := os.ReadFile(filepath.Join(dir, "foo.tf"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "[1, "+precise+", 18446744073709551617, 18446744073709551615]")
+	files = map[string]any{"invalid.tf": map[string]any{"locals": map[string]any{"x": scalar.Number("broken")}}}
+	results, err = generate.GenerateFiles(files, dir, nil, generate.GenerateConfig{})
+	require.NoError(t, err)
+	require.Error(t, results[0].Error)
+	require.NoFileExists(t, filepath.Join(dir, "invalid.tf"))
 }

@@ -268,3 +268,19 @@ func TestUnresolvedStateImports(t *testing.T) {
 		})
 	}
 }
+
+func TestOverriddenBackendStateOwner(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	shared := filepath.ToSlash(filepath.Join(r.Project, "shared.tfstate"))
+	local := fmt.Sprintf("terraform {\n backend \"local\" { path = %q }\n}", shared)
+	write(t, filepath.Join(r.Dir, "main.tf"), local)
+	require.NoError(t, r.Save(t.Context()))
+	write(t, filepath.Join(r.Dir, "main.tf"), "terraform {\n backend \"s3\" {}\n}")
+	write(t, filepath.Join(r.Dir, "override.tf"), local)
+	r.Dir = filepath.Join(r.Project, "other")
+	write(t, filepath.Join(r.Dir, "main.tf"), local)
+	r.Stack = "other"
+	require.ErrorContains(t, r.Save(t.Context()), "--share-state")
+	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "other.yaml"))
+}

@@ -89,46 +89,76 @@ func readDeclaredLocalSettings(directory string, openTofu bool, settings map[str
 	if err != nil {
 		return err
 	}
+	// The engine loads primary files first, then applies whole backend blocks
+	// from override files in lexical order. Only interpret the winning block.
+	var primary, override *hcl.Block
 	parser := hclparse.NewParser()
 	for _, name := range engineConfigFiles(entries, openTofu) {
-		path := filepath.Join(directory, name)
-		var file *hcl.File
-		var diags hcl.Diagnostics
-		if strings.HasSuffix(name, ".json") {
-			file, diags = parser.ParseJSONFile(path)
-		} else {
-			file, diags = parser.ParseHCLFile(path)
+		block, err := moduleBackendBlock(parser, filepath.Join(directory, name))
+		if err != nil {
+			return err
 		}
-		if diags.HasErrors() {
-			return diags
+		if block == nil {
+			continue
 		}
-		if err := localSettings(file, settings); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+		stem := strings.TrimSuffix(name, configSuffix(name, []string{".tf.json", ".tofu.json", ".tf", ".tofu"}))
+		switch {
+		case stem == "override" || strings.HasSuffix(stem, "_override"):
+			override = block
+		case primary != nil:
+			return duplicateBackend(primary, block)
+		default:
+			primary = block
 		}
+	}
+	if override != nil {
+		primary = override
+	}
+	if primary == nil {
+		return nil
+	}
+	if err := readLocalBlock(primary, settings); err != nil {
+		return fmt.Errorf("%s: %w", primary.DefRange, err)
 	}
 	return nil
 }
 
-func localSettings(file *hcl.File, settings map[string]string) error {
+func duplicateBackend(first, next *hcl.Block) error {
+	return fmt.Errorf("%w: multiple backend or cloud declarations at %s and %s", errUtils.ErrInvalidStackConfig, first.DefRange, next.DefRange)
+}
+
+func moduleBackendBlock(parser *hclparse.Parser, path string) (*hcl.Block, error) {
+	var file *hcl.File
+	var diags hcl.Diagnostics
+	if strings.HasSuffix(path, ".json") {
+		file, diags = parser.ParseJSONFile(path)
+	} else {
+		file, diags = parser.ParseHCLFile(path)
+	}
+	if diags.HasErrors() {
+		return nil, diags
+	}
 	top, _, diags := file.Body.PartialContent(terraformBlockSchema)
 	if diags.HasErrors() {
-		return diags
+		return nil, diags
 	}
 	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
 		{Type: "backend", LabelNames: []string{"type"}}, {Type: "cloud"},
 	}}
+	var declared *hcl.Block
 	for _, tf := range top.Blocks {
 		content, _, diags := tf.Body.PartialContent(schema)
 		if diags.HasErrors() {
-			return diags
+			return nil, diags
 		}
 		for _, block := range content.Blocks {
-			if err := readLocalBlock(block, settings); err != nil {
-				return err
+			if declared != nil {
+				return nil, duplicateBackend(declared, block)
 			}
+			declared = block
 		}
 	}
-	return nil
+	return declared, nil
 }
 
 type cachedBackend struct {
