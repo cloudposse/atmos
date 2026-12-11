@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -113,10 +115,29 @@ func (t *BridgedTool) Parameters() []tools.Parameter {
 			p.Type = tools.ParamTypeString
 		}
 
+		if p.Type == tools.ParamTypeArray {
+			p.Items = arrayItemSchema(prop)
+		}
+
 		params = append(params, p)
 	}
 
 	return params
+}
+
+// arrayItemSchema returns the element schema declared by an external array
+// property, unchanged. It is empty (unconstrained) when none can be forwarded:
+// no object schema, or one with a $ref, whose definitions are not carried over.
+func arrayItemSchema(prop map[string]any) map[string]any {
+	items, ok := prop["items"].(map[string]any)
+	if !ok {
+		return map[string]any{}
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil || bytes.Contains(encoded, []byte(`"$ref":`)) {
+		return map[string]any{}
+	}
+	return items
 }
 
 // Execute calls the tool on the external MCP server and returns a tools.Result.
