@@ -5,11 +5,15 @@ authors: [osterman]
 tags: [feature]
 ---
 
-Your laptop uses Homebrew. Your CI runner uses apt. Both can now read the same checked-in `.tool-versions` file to find the tools and system packages your project needs. Run `atmos toolchain packages install` on either machine and Atmos checks the local package manager’s records, reuses packages that satisfy your list, and installs any missing system packages with that manager.
+When your laptop uses Homebrew and your CI runner uses apt, adding a dependency often means editing two setup scripts. Now both machines can read the same checked-in `.tool-versions` file for the tools and system packages your project needs. Run [`atmos toolchain packages install`](/cli/commands/toolchain/packages) on either machine and Atmos checks the local package manager’s records, reuses packages that satisfy your list, and installs what’s missing.
 
 <!--truncate-->
 
-## One list for your laptop and CI
+## The Problem
+
+A build that needs OpenSSL headers asks for Homebrew’s `openssl@3` on a Mac, `libssl-dev` on Debian, or `openssl-dev` on Alpine. Those are three package names for one project requirement.
+
+## The Fix
 
 Suppose your build needs jq 1.7.1 and the OpenSSL development headers. Check these two lines into `.tool-versions`.
 
@@ -18,11 +22,11 @@ mise:jq 1.7.1
 openssl-dev present
 ```
 
-With `mise:jq`, you can pin jq by its mise name without knowing its Aqua identifier. Atmos resolves it to `jqlang/jq` and verifies the download when it installs jq. [Mise registry support](/cli/commands/toolchain/registry/usage#mise-registry)
+With `mise:jq`, you can pin jq by its mise name without knowing its Aqua identifier. Atmos resolves it to `jqlang/jq` and applies your verification policy during installation. By default, it checks the upstream checksum when one is available. [Mise registry support](/cli/commands/toolchain/registry/usage#mise-registry)
 
-## Map the OpenSSL headers to each package manager
+## How to Use It
 
-The headers come with Homebrew’s `openssl@3`, Debian’s `libssl-dev`, or Alpine’s `openssl-dev`. In `atmos.yaml`, keep the mise registry for jq and give the headers one project name with a system recipe.
+In `atmos.yaml`, keep the mise registry for jq and map `openssl-dev` to each manager’s package.
 
 ```yaml
 toolchain:
@@ -52,7 +56,7 @@ atmos toolchain packages status
 atmos toolchain packages install --dry-run
 ```
 
-When you want both jq and the headers, run `atmos toolchain install` to apply the whole list. [System package commands](/cli/commands/toolchain/packages)
+When you want both jq and the headers, run [`atmos toolchain install`](/cli/commands/toolchain/install) to apply the whole list.
 
 ## Get Involved
 
