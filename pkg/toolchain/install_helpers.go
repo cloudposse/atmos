@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -87,35 +88,29 @@ func (sc *spinnerControl) restart(message string) {
 }
 
 // resolveLatestVersionWithSpinner resolves "latest" to a concrete version number.
-func resolveLatestVersionWithSpinner(owner, repo, version string, isLatest bool, spinner *spinnerControl) (string, error) {
-	if !isLatest || version != "latest" {
-		return version, nil
+func resolveLatestVersionWithSpinner(inst *Installer, tool *toolInfo, isLatest bool, spinner *spinnerControl) (*Installer, error) {
+	if !isLatest || tool.version != "latest" {
+		return inst, nil
 	}
-
-	// Resolve "latest" version (network call - can be slow).
-	registry := NewAquaRegistry()
-	latestVersion, err := registry.GetLatestVersion(owner, repo)
+	resolved, owner, repo, version, err := inst.LatestTool(tool.owner, tool.repo)
 	if err != nil {
 		spinner.stop()
-		return "", fmt.Errorf("failed to get latest version for %s/%s: %w", owner, repo, err)
+		return nil, fmt.Errorf("failed to get latest version for %s/%s: %w", tool.owner, tool.repo, err)
 	}
-
-	// Update spinner message to show actual version.
+	tool.owner, tool.repo, tool.version = owner, repo, version
 	if spinner.showingSpinner {
 		spinner.stop()
-		ui.Toastf("📦", "Using latest version `%s`", latestVersion)
-		message := fmt.Sprintf("Installing %s/%s@%s", owner, repo, latestVersion)
-		spinner.restart(message)
+		ui.Toastf("📦", "Using latest version `%s`", version)
+		spinner.restart(fmt.Sprintf("Installing %s/%s@%s", owner, repo, version))
 	}
-
-	return latestVersion, nil
+	return resolved, nil
 }
 
 // handleInstallSuccess handles post-installation tasks and displays success messages.
-func handleInstallSuccess(result installResult, installer *Installer) {
+func handleInstallSuccess(ctx context.Context, result installResult, installer *Installer) {
 	// Create latest file if this is a "latest" installation.
 	if result.isLatest {
-		if err := installer.CreateLatestFile(result.owner, result.repo, result.version); err != nil {
+		if err := installer.CreateLatestFileContext(ctx, result.owner, result.repo, result.version); err != nil {
 			if result.showMessage {
 				ui.Errorf("Failed to create latest file for %s/%s: %v", result.owner, result.repo, err)
 			}

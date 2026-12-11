@@ -1,8 +1,12 @@
 package dependencies
 
 import (
+	"path/filepath"
+
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // componentInfoSectionKey and componentTypeKey locate the component type inside
@@ -88,4 +92,44 @@ func componentTypeFromSections(sections map[string]any) string {
 	}
 	componentType, _ := info[componentTypeKey].(string)
 	return componentType
+}
+
+// ForTool keeps only declarations that provide the requested executable,
+// preserving their original selectors and constraints for subsequent resolution.
+func ForTool(config *schema.AtmosConfiguration, deps map[string]string, executable string) map[string]string {
+	defer perf.Track(config, "dependencies.ForTool")()
+
+	selected := map[string]string{}
+	if executable == "" || isPathLike(executable) {
+		return selected
+	}
+	ids := newToolIdentity(config, &envConfig{})
+	automatic, _ := InstallsAutomatically(config)
+	ids.localOnly = !automatic
+	executable = normalizeExecutable(executable)
+	for name, version := range deps {
+		if ids.providesExecutable(name, version, executable) {
+			selected[name] = version
+		}
+	}
+	return selected
+}
+
+func (t *toolIdentity) providesExecutable(name, version, executable string) bool {
+	if version == toolchain.VersionSystem {
+		s, err := toolchain.ResolvePathRequest(t.config, name, version)
+		return err == nil && normalizeExecutable(s.Package) == executable
+	}
+	if t.keyMatchesExecutable(name, executable) {
+		return true
+	}
+	recipe, err := toolchain.SystemRecipe(t.config, name)
+	if err != nil {
+		return false
+	}
+	if recipe != nil {
+		return recipe.BinaryName == executable || recipe.Name == executable
+	}
+	id, err := t.identity(name, version, t.localOnly)
+	return err == nil && filepath.Base(id) == executable
 }

@@ -57,6 +57,31 @@ func (ar *AquaRegistry) ResolveShortName(name string) (string, string, error) {
 		return "", "", err
 	}
 
+	return resolveIndexName(pkgs, name)
+}
+
+// ResolveCachedShortName uses the same scores as online discovery without fetching the index.
+func (ar *AquaRegistry) ResolveCachedShortName(name string) (string, string, error) {
+	defer perf.Track(nil, "aqua.AquaRegistry.ResolveCachedShortName")()
+	ar.pathIndexMu.RLock()
+	pkgs := ar.packageList
+	ar.pathIndexMu.RUnlock()
+	if pkgs == nil {
+		data, err := ar.cacheStore.GetIncludingExpired(indexCacheKey)
+		if err != nil {
+			return "", "", fmt.Errorf("%w: %w", registry.ErrCatalogUnavailableOffline, err)
+		}
+		if _, err := ar.parseIndexYAML(data); err != nil {
+			return "", "", fmt.Errorf("%w: %w", registry.ErrCatalogUnavailableOffline, err)
+		}
+		ar.pathIndexMu.RLock()
+		pkgs = ar.packageList
+		ar.pathIndexMu.RUnlock()
+	}
+	return resolveIndexName(pkgs, name)
+}
+
+func resolveIndexName(pkgs []indexPackageInfo, name string) (string, string, error) {
 	candidates := scoreShortName(pkgs, name)
 	if len(candidates) == 0 {
 		return "", "", fmt.Errorf("%w: short name %q not found in registry index", registry.ErrToolNotFound, name)

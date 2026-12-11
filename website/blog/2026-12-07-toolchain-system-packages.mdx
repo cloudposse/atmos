@@ -1,0 +1,59 @@
+---
+slug: toolchain-system-packages
+title: "Use local package managers with the Atmos toolchain"
+authors: [osterman]
+tags: [feature]
+---
+
+Your laptop uses Homebrew. Your CI runner uses apt. Both can now read the same checked-in `.tool-versions` file to find the tools and system packages your project needs. Run `atmos toolchain packages install` on either machine and Atmos checks the local package manager’s records, reuses packages that satisfy your list, and installs any missing system packages with that manager.
+
+<!--truncate-->
+
+## One list for your laptop and CI
+
+Suppose your build needs jq 1.7.1 and the OpenSSL development headers. Check these two lines into `.tool-versions`.
+
+```text
+mise:jq 1.7.1
+openssl-dev present
+```
+
+With `mise:jq`, you can pin jq by its mise name without knowing its Aqua identifier. Atmos resolves it to `jqlang/jq` and verifies the download when it installs jq. [Mise registry support](/cli/commands/toolchain/registry/usage#mise-registry)
+
+## Map the OpenSSL headers to each package manager
+
+The headers come with Homebrew’s `openssl@3`, Debian’s `libssl-dev`, or Alpine’s `openssl-dev`. In `atmos.yaml`, keep the mise registry for jq and give the headers one project name with a system recipe.
+
+```yaml
+toolchain:
+  aliases:
+    openssl-dev: project/openssl-headers
+  registries:
+    - name: mise-public
+      type: mise
+    - name: project
+      type: atmos
+      priority: 150
+      tools:
+        project/openssl-headers:
+          type: system
+          managers:
+            brew: openssl@3
+            apt: libssl-dev
+            apk: openssl-dev
+```
+
+The `present` requirement accepts the version recorded by the local package manager. If your Debian runner already has `libssl-dev`, Atmos reuses it. On a Mac missing the headers, Atmos selects `openssl@3`.
+
+Check what this machine has, then preview the command Atmos would run for any missing packages.
+
+```shell
+atmos toolchain packages status
+atmos toolchain packages install --dry-run
+```
+
+When you want both jq and the headers, run `atmos toolchain install` to apply the whole list. [System package commands](/cli/commands/toolchain/packages)
+
+## Get Involved
+
+Which packages do you currently install in a separate bootstrap script? Share your configuration in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

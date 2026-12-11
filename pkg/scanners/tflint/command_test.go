@@ -15,6 +15,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/dependencies"
 	"github.com/cloudposse/atmos/pkg/dependency"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -126,7 +127,7 @@ func TestScopeToTFLint(t *testing.T) {
 		Command:     "0.38.1",
 	}
 
-	scoped := scopeToTFLint(deps)
+	scoped := dependencies.ForTool(nil, deps, Command)
 
 	assert.Equal(t, map[string]string{Command: "0.38.1"}, scoped)
 }
@@ -136,7 +137,7 @@ func TestScopeToTFLint(t *testing.T) {
 func TestScopeToTFLint_NotDeclared(t *testing.T) {
 	deps := map[string]string{"terraform": "1.9.0"}
 
-	scoped := scopeToTFLint(deps)
+	scoped := dependencies.ForTool(nil, deps, Command)
 
 	assert.Empty(t, scoped)
 }

@@ -26,7 +26,7 @@ func TestInstallerLockFileConcurrentUpdatesPreserveAllTools(t *testing.T) {
 		go func(name string) {
 			defer wg.Done()
 			installer := &Installer{useLockFile: true, lockFilePath: lockPath}
-			assert.NoError(t, installer.updateLockFile(&registry.Tool{RepoOwner: "owner", RepoName: name}, "1.0.0", "https://example.com/"+name, &verification.Result{Checksum: name}))
+			assert.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{RepoOwner: "owner", RepoName: name}, "1.0.0", "https://example.com/"+name, &verification.Result{Checksum: name}))
 		}(name)
 	}
 	wg.Wait()
@@ -94,7 +94,7 @@ func TestInstallerLockFileLoadSaveAndUpdate(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "locks", "toolchain.lock.yaml")
 	installer := &Installer{useLockFile: true, lockFilePath: lockPath}
 
-	err := installer.updateLockFile(&registry.Tool{
+	err := installer.updateLockFile(t.Context(), &registry.Tool{
 		RepoOwner:  "owner",
 		RepoName:   "tool",
 		Registry:   "aqua",
@@ -124,11 +124,11 @@ func TestInstallerLockFileLoadSaveAndUpdate(t *testing.T) {
 func TestInstallerLockFileSkipsWithoutRequiredData(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "toolchain.lock.yaml")
 	installer := &Installer{useLockFile: false, lockFilePath: lockPath}
-	require.NoError(t, installer.updateLockFile(&registry.Tool{}, "1.0.0", "url", &verification.Result{Checksum: "abc"}))
+	require.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{}, "1.0.0", "url", &verification.Result{Checksum: "abc"}))
 	assert.NoFileExists(t, lockPath)
 
 	installer.useLockFile = true
-	require.NoError(t, installer.updateLockFile(&registry.Tool{}, "1.0.0", "url", &verification.Result{}))
+	require.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{}, "1.0.0", "url", &verification.Result{}))
 	assert.NoFileExists(t, lockPath)
 }
 

@@ -259,7 +259,11 @@ func RunListWithOptions(format string, installedOnly, pendingOnly bool) error {
 		return nil
 	}
 
-	rows := buildToolRows(toolVersions, installer)
+	rows, err := systemRows(toolVersions)
+	if err != nil {
+		return err
+	}
+	rows = append(rows, buildToolRows(toolVersions, installer)...)
 	rows = filterToolRowsByStatus(rows, installedOnly, pendingOnly)
 	sortToolRows(rows)
 

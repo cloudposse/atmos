@@ -1,6 +1,8 @@
 package toolchain
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -142,6 +145,13 @@ func runInstall(toolSpec string, opts installRequest) error {
 	if err != nil {
 		return err
 	}
+	pathTool, err := ResolvePathRequest(GetAtmosConfig(), tool, version)
+	if err != nil {
+		return err
+	}
+	if pathTool != nil {
+		return recordSkippedPathInstall(GetAtmosConfig(), tool, version, opts.updateVersions, opts.setAsDefault)
+	}
 	if handled, err := installDevelopmentVersion(toolSpec, version, opts.showProgressBar); handled {
 		return err
 	}
@@ -151,13 +161,25 @@ func runInstall(toolSpec string, opts installRequest) error {
 		if err != nil {
 			return err
 		}
-		tool, version = lookupResult.tool, lookupResult.version
+		version = lookupResult.version
 	}
 	// Validate tool and version.
 	if err := validateToolAndVersion(tool, version, toolSpec); err != nil {
 		return err
 	}
 	return installRelease(tool, version, opts)
+}
+
+// A PATH request delegates execution to the environment, including when the
+// executable is currently absent. Only an explicit management request records it.
+func recordSkippedPathInstall(cfg *schema.AtmosConfiguration, tool, version string, record, asDefault bool) error {
+	if record && version == VersionSystem && (cfg == nil || !cfg.Toolchain.FrozenLockFile) {
+		if err := updateToolVersionsFile(tool, version, asDefault); err != nil {
+			return err
+		}
+	}
+	ui.Infof("Skipped %s@%s (provided by PATH)", tool, VersionSystem)
+	return nil
 }
 
 // installDevelopmentVersion handles both bare specs (pr:2038, sha:ceb7526)
@@ -181,7 +203,7 @@ func installDevelopmentVersion(toolSpec, version string, showProgress bool) (boo
 func installRelease(tool, version string, opts installRequest) error {
 	// Parse tool specification to get owner/repo.
 	installer := NewInstaller()
-	owner, repo, err := installer.ParseToolSpec(tool)
+	installer, owner, repo, err := installer.BindToolSpec(tool, version)
 	if err != nil {
 		// Check if this looks like a short name (no slash) - suggest adding an alias.
 		if !strings.Contains(tool, "/") {
@@ -198,7 +220,7 @@ func installRelease(tool, version string, opts installRequest) error {
 
 	// Handle "latest" keyword - pass it to InstallSingleTool which will resolve it.
 	// Skip .tool-versions update here; updateToolVersionsFile handles it below with the original tool name.
-	err = InstallSingleTool(owner, repo, version, InstallOptions{
+	err = installSingleToolWithInstaller(context.Background(), installer, toolInfo{owner: owner, repo: repo, version: version}, InstallOptions{
 		IsLatest:               version == "latest",
 		ShowProgressBar:        opts.showProgressBar,
 		ShowInstallDetails:     opts.showProgressBar, // Single-tool mode shows verbose output.
@@ -239,31 +261,39 @@ func validateFrozenToolSpec(toolSpec string) error {
 func InstallSingleTool(owner, repo, version string, opts InstallOptions) error {
 	defer perf.Track(nil, "toolchain.InstallSingleTool")()
 
-	return installSingleToolWithInstaller(NewInstaller(), owner, repo, version, opts)
+	if version == VersionSystem {
+		name := owner + "/" + repo
+		if _, err := ResolvePathRequest(GetAtmosConfig(), name, version); err != nil {
+			return err
+		}
+		return recordSkippedPathInstall(GetAtmosConfig(), name, version, !opts.SkipToolVersionsUpdate, false)
+	}
+	return installSingleToolWithInstaller(context.Background(), NewInstaller(), toolInfo{owner: owner, repo: repo, version: version}, opts)
 }
 
 // installSingleToolWithInstaller preserves the complete single-install lifecycle
 // while allowing concurrent batches to retain their worker-specific callbacks.
-func installSingleToolWithInstaller(installer *Installer, owner, repo, version string, opts InstallOptions) error {
-	if config := GetAtmosConfig(); config != nil && config.Toolchain.FrozenLockFile && version == "latest" {
+func installSingleToolWithInstaller(ctx context.Context, installer *Installer, tool toolInfo, opts InstallOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if installer.Frozen() && tool.version == "latest" {
 		return fmt.Errorf("%w: latest is not an exact version", errUtils.ErrFrozenLockfile)
 	}
 
 	// Start spinner immediately before any potentially slow operations.
 	spinner := &spinnerControl{showingSpinner: opts.ShowProgressBar}
-	message := fmt.Sprintf("Installing %s/%s@%s", owner, repo, version)
+	message := fmt.Sprintf("Installing %s/%s@%s", tool.owner, tool.repo, tool.version)
 	spinner.start(message)
 
-	// Resolve "latest" version if needed (network call - can be slow).
-	resolvedVersion, err := resolveLatestVersionWithSpinner(owner, repo, version, opts.IsLatest, spinner)
+	installer, err := resolveLatestVersionWithSpinner(installer, &tool, opts.IsLatest, spinner)
 	if err != nil {
-		spinner.stop()
-		return err
+		return fmt.Errorf("failed to resolve latest version: %w", err)
 	}
-	version = resolvedVersion
+	owner, repo, version := tool.owner, tool.repo, tool.version
 
 	// Perform installation.
-	binaryPath, err := installer.Install(owner, repo, version)
+	binaryPath, err := installer.InstallContext(ctx, owner, repo, version)
 
 	// Stop spinner before printing any output.
 	spinner.stop()
@@ -276,7 +306,7 @@ func installSingleToolWithInstaller(installer *Installer, owner, repo, version s
 	}
 
 	// Handle post-installation tasks.
-	handleInstallSuccess(installResult{
+	handleInstallSuccess(ctx, installResult{
 		owner:                  owner,
 		repo:                   repo,
 		version:                version,
@@ -286,7 +316,7 @@ func installSingleToolWithInstaller(installer *Installer, owner, repo, version s
 		showHint:               opts.ShowHint,
 		skipToolVersionsUpdate: opts.SkipToolVersionsUpdate,
 	}, installer)
-	return nil
+	return ctx.Err()
 }
 
 // installFromToolVersions installs declared tools without rewriting the source manifest.
@@ -298,9 +328,14 @@ func installFromToolVersions(toolVersionsPath string, reinstallFlag, showHint bo
 		return fmt.Errorf("failed to load .tool-versions: %w", err)
 	}
 
-	toolList := buildToolList(installer, toolVersions)
+	toolList, err := buildToolListChecked(installer, toolVersions)
+	if err != nil {
+		return err
+	}
 	if len(toolList) == 0 {
-		ui.Writef("No tools found in %s\n", toolVersionsPath)
+		if len(toolVersions.Tools) == 0 {
+			ui.Writef("No tools found in %s\n", toolVersionsPath)
+		}
 		return nil
 	}
 	return installToolList(toolList, BatchInstallOptions{
@@ -321,9 +356,14 @@ func RunInstallFromToolVersions(reinstallFlag, showHint bool, maxConcurrency int
 	if err != nil {
 		return fmt.Errorf("failed to load .tool-versions: %w", err)
 	}
-	toolList := buildToolList(installer, toolVersions)
+	toolList, err := buildToolListChecked(installer, toolVersions)
+	if err != nil {
+		return err
+	}
 	if len(toolList) == 0 {
-		ui.Writef("No tools found in %s\n", toolVersionsPath)
+		if len(toolVersions.Tools) == 0 {
+			ui.Writef("No tools found in %s\n", toolVersionsPath)
+		}
 		return nil
 	}
 	return installToolList(toolList, BatchInstallOptions{
@@ -348,15 +388,17 @@ func installToolList(toolList []toolInfo, opts BatchInstallOptions) error {
 	progressBar := ui.NewProgress()
 
 	var installedCount, failedCount, alreadyInstalledCount int
+	var failures []error
 
-	installer := NewInstaller()
+	installer := opts.newInstaller()
 	for i, tool := range toolList {
-		result, err := installOrSkipToolWithProgress(installer, tool, opts, true)
+		result, err := installOrSkipToolWithProgress(context.Background(), installer, tool, opts, true)
 		switch result {
 		case resultInstalled:
 			installedCount++
 		case resultFailed:
 			failedCount++
+			failures = append(failures, err)
 		case resultSkipped:
 			alreadyInstalledCount++
 		}
@@ -365,35 +407,50 @@ func installToolList(toolList []toolInfo, opts BatchInstallOptions) error {
 
 	printSummary(installedCount, failedCount, alreadyInstalledCount, len(toolList), opts.ShowHint)
 	if failedCount > 0 {
-		return fmt.Errorf("%w: %d tool installation(s) failed", errUtils.ErrToolInstall, failedCount)
+		return errors.Join(fmt.Errorf("%w: %d tool installation(s) failed", errUtils.ErrToolInstall, failedCount), errors.Join(failures...))
 	}
 	return nil
 }
 
 // buildToolList expands each manifest declaration into its installable versions.
 func buildToolList(installer *Installer, toolVersions *ToolVersions) []toolInfo {
+	tools, _ := buildToolListChecked(installer, toolVersions)
+	return tools
+}
+
+func buildToolListChecked(installer *Installer, toolVersions *ToolVersions) ([]toolInfo, error) {
 	var toolList []toolInfo
+	var lookupErrors []error
 	for toolName, versions := range toolVersions.Tools {
-		owner, repo, err := installer.ParseToolSpec(toolName)
-		if err != nil {
-			continue
-		}
 		for _, version := range versions {
+			if version == VersionSystem {
+				if _, err := ResolvePathRequest(GetAtmosConfig(), toolName, version); err != nil {
+					lookupErrors = append(lookupErrors, err)
+				} else {
+					ui.Infof("Skipped %s@%s (provided by PATH)", toolName, version)
+				}
+				continue
+			}
+			owner, repo, err := installer.ParseToolSpecWithVersion(toolName, version)
+			if err != nil {
+				lookupErrors = append(lookupErrors, fmt.Errorf("%s@%s: %w", toolName, version, err))
+				continue
+			}
 			toolList = append(toolList, toolInfo{name: toolName, version: version, owner: owner, repo: repo})
 		}
 	}
-	return toolList
+	return toolList, errors.Join(lookupErrors...)
 }
 
 // installOrSkipTool installs or reuses a declared tool without changing its manifest.
 func installOrSkipTool(installer *Installer, tool toolInfo, reinstallFlag, showHint bool) (string, error) {
-	return installOrSkipToolWithProgress(installer, tool, BatchInstallOptions{
+	return installOrSkipToolWithProgress(context.Background(), installer, tool, BatchInstallOptions{
 		Reinstall: reinstallFlag, ShowHint: showHint, SkipToolVersionsUpdate: true,
 	}, true)
 }
 
 // installOrSkipToolWithProgress applies installation and declaration policy to fresh or cached tools.
-func installOrSkipToolWithProgress(installer *Installer, tool toolInfo, opts BatchInstallOptions, showProgress bool) (string, error) {
+func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, tool toolInfo, opts BatchInstallOptions, showProgress bool) (string, error) {
 	// Reject unsupported version formats (e.g. a hand-edited range/constraint in
 	// .tool-versions) before any lookup or network call, with a clear per-tool error
 	// instead of a raw HTTP 404 from treating the value as a literal release tag.
@@ -401,14 +458,25 @@ func installOrSkipToolWithProgress(installer *Installer, tool toolInfo, opts Bat
 		return resultFailed, err
 	}
 
-	_, err := installer.FindBinaryPath(tool.owner, tool.repo, tool.version)
+	if tool.name != "" {
+		scoped, owner, repo, err := installer.BindToolSpec(tool.name, tool.version)
+		if err != nil {
+			return resultFailed, err
+		}
+		installer = scoped
+		tool.owner, tool.repo = owner, repo
+	}
+	if err := installer.CheckFrozenEntry(tool.owner, tool.repo, tool.version); err != nil {
+		return resultFailed, err
+	}
+	_, err := installer.FindBinaryPathContext(ctx, tool.owner, tool.repo, tool.version)
 	if err == nil && !opts.Reinstall {
 		if err := recordBatchToolVersion(tool, opts); err != nil {
 			return resultFailed, err
 		}
 		return resultSkipped, nil
 	}
-	err = installSingleToolWithInstaller(installer, tool.owner, tool.repo, tool.version, InstallOptions{
+	err = installSingleToolWithInstaller(ctx, installer, tool, InstallOptions{
 		IsLatest:               tool.version == "latest",
 		ShowProgressBar:        showProgress,
 		ShowInstallDetails:     false, // Batch mode - showProgress handles the simple message.
@@ -546,10 +614,29 @@ func RunInstallBatch(toolSpecs []string, reinstallFlag bool) error {
 // BatchInstallOptions controls batch installation without changing the
 // long-standing RunInstallBatch API used by dependencies and integrations.
 type BatchInstallOptions struct {
+	installerFactory       func(...Option) *Installer
 	SkipToolVersionsUpdate bool
 	Reinstall              bool
 	ShowHint               bool
 	MaxConcurrency         int
+}
+
+func (opts BatchInstallOptions) newInstaller(options ...Option) *Installer {
+	if opts.installerFactory != nil {
+		return opts.installerFactory(options...)
+	}
+	return NewInstaller(options...)
+}
+
+// RunAutomaticInstallBatchForConfig installs pinned dependencies against the requesting project's policy.
+func RunAutomaticInstallBatchForConfig(cfg *schema.AtmosConfiguration, specs []string, reinstall bool) error {
+	defer perf.Track(nil, "toolchain.RunAutomaticInstallBatchForConfig")()
+
+	opts := BatchInstallOptions{
+		Reinstall: reinstall, SkipToolVersionsUpdate: true, MaxConcurrency: DefaultInstallMaxConcurrency,
+		installerFactory: func(options ...Option) *Installer { return NewInstallerForConfig(cfg, options...) },
+	}
+	return installMultipleToolsWithOptions(cfg, specs, opts)
 }
 
 // RunAutomaticInstallBatch installs execution dependencies without editing declarations.
@@ -582,36 +669,47 @@ func RunInstallBatchWithOptions(toolSpecs []string, opts BatchInstallOptions) er
 			updateVersions: !opts.SkipToolVersionsUpdate,
 		})
 	}
-	return installMultipleToolsWithOptions(toolSpecs, opts)
+	return installMultipleToolsWithOptions(GetAtmosConfig(), toolSpecs, opts)
 }
 
 // installMultipleTools handles batch installation with progress bar.
 func installMultipleTools(toolSpecs []string, reinstallFlag bool) error {
-	return installMultipleToolsWithOptions(toolSpecs, BatchInstallOptions{
+	return installMultipleToolsWithOptions(GetAtmosConfig(), toolSpecs, BatchInstallOptions{
 		Reinstall:      reinstallFlag,
 		MaxConcurrency: DefaultInstallMaxConcurrency,
 	})
 }
 
 // installMultipleToolsWithOptions resolves explicit specifications before scheduling installs.
-func installMultipleToolsWithOptions(toolSpecs []string, opts BatchInstallOptions) error {
+func installMultipleToolsWithOptions(cfg *schema.AtmosConfiguration, toolSpecs []string, opts BatchInstallOptions) error {
 	defer perf.Track(nil, "toolchain.installMultipleTools")()
 
-	installer := NewInstaller()
+	installer := opts.newInstaller()
 
 	// Parse all tool specs first.
 	var toolList []toolInfo
+	var pathTools []toolInfo
 	for _, spec := range toolSpecs {
 		tool, version, err := ParseToolVersionArg(spec)
 		if err != nil {
-			ui.Errorf("Invalid tool spec `%s`: %v", spec, err)
+			return fmt.Errorf("invalid tool spec %q: %w", spec, err)
+		}
+		s, err := ResolvePathRequest(cfg, tool, version)
+		if err != nil {
+			return err
+		}
+		if s != nil {
+			pathTools = append(pathTools, toolInfo{name: tool, version: version})
 			continue
 		}
 
-		owner, repo, err := installer.ParseToolSpec(tool)
+		owner, repo, err := installer.ParseToolSpecWithVersion(tool, version)
 		if err != nil {
-			ui.Errorf("Invalid tool `%s`: %v", tool, err)
-			continue
+			if version == "" && opts.installerFactory == nil {
+				ui.Errorf("Invalid tool %s: %v", tool, err)
+				continue
+			}
+			return fmt.Errorf("invalid tool %q: %w", tool, err)
 		}
 
 		toolList = append(toolList, toolInfo{
@@ -622,11 +720,21 @@ func installMultipleToolsWithOptions(toolSpecs []string, opts BatchInstallOption
 		})
 	}
 
-	if len(toolList) == 0 {
-		return nil
+	if len(toolList) > 0 {
+		if err := installToolList(toolList, opts); err != nil {
+			return err
+		}
 	}
+	return recordSkippedPathBatch(cfg, pathTools, !opts.SkipToolVersionsUpdate)
+}
 
-	return installToolList(toolList, opts)
+func recordSkippedPathBatch(cfg *schema.AtmosConfiguration, pathTools []toolInfo, record bool) error {
+	for _, t := range pathTools {
+		if err := recordSkippedPathInstall(cfg, t.name, t.version, record, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type batchEvent struct {
@@ -785,7 +893,7 @@ func runBatchInstallWorker(jobs <-chan toolInfo, events chan<- batchEvent, opts 
 	defer workers.Done()
 	for tool := range jobs {
 		events <- batchEvent{tool: tool, started: true}
-		installer := NewInstaller(WithDownloadProgress(func(downloaded, total int64) {
+		installer := opts.newInstaller(WithDownloadProgress(func(downloaded, total int64) {
 			select {
 			case events <- batchEvent{tool: tool, progress: &downloadProgress{downloaded: downloaded, total: total}}:
 			default:
@@ -793,7 +901,7 @@ func runBatchInstallWorker(jobs <-chan toolInfo, events chan<- batchEvent, opts 
 		}))
 		// The renderer owns batch output, including the final PATH hint.
 		opts.ShowHint = false
-		result, err := installOrSkipToolWithProgress(installer, tool, opts, false)
+		result, err := installOrSkipToolWithProgress(context.Background(), installer, tool, opts, false)
 		events <- batchEvent{tool: tool, result: result, err: err}
 	}
 }
@@ -850,6 +958,7 @@ func (d *batchDisplay) clear() {
 }
 
 type batchInstallCounts struct {
+	failures  []error
 	installed int
 	failed    int
 	skipped   int
@@ -871,6 +980,7 @@ func (c *batchInstallCounts) handle(event *batchEvent, display *batchDisplay, to
 		c.installed++
 	case resultFailed:
 		c.failed++
+		c.failures = append(c.failures, event.err)
 	case resultSkipped:
 		c.skipped++
 	}
@@ -880,7 +990,7 @@ func (c *batchInstallCounts) handle(event *batchEvent, display *batchDisplay, to
 func (c *batchInstallCounts) finish(total int, showHint bool) error {
 	printSummary(c.installed, c.failed, c.skipped, total, showHint)
 	if c.failed > 0 {
-		return fmt.Errorf("%w: %d tool installation(s) failed", errUtils.ErrToolInstall, c.failed)
+		return errors.Join(fmt.Errorf("%w: %d tool installation(s) failed", errUtils.ErrToolInstall, c.failed), errors.Join(c.failures...))
 	}
 	return nil
 }

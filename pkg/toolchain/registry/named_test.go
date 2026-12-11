@@ -73,13 +73,13 @@ func TestConfiguredRegistryInventoryDoesNotLoadCatalogs(t *testing.T) {
 	original := builtinAtmosFactory
 	t.Cleanup(func() { builtinAtmosFactory = original })
 	builtinAtmosFactory = nil
-	assert.Equal(t, []ConfiguredRegistryInfo{{Name: "aqua-public", Type: "aqua", Priority: 10}}, ConfiguredRegistries(nil))
+	assert.Equal(t, []ConfiguredRegistryInfo{{Name: defaultMiseName, Type: "mise", Priority: 50, Source: defaultMiseSource}, {Name: "aqua-public", Type: "aqua", Priority: 10}}, ConfiguredRegistries(nil))
 	builtinAtmosFactory = func() (ToolRegistry, error) {
 		t.Fatal("inventory must not load a registry")
 		return nil, ErrRegistryParse
 	}
 	builtin := ConfiguredRegistryInfo{Name: "atmos-builtin", Type: "atmos", Priority: BuiltinAtmosRegistryPriority}
-	assert.Equal(t, []ConfiguredRegistryInfo{builtin, {Name: "aqua-public", Type: "aqua", Priority: 10}}, ConfiguredRegistries(&schema.AtmosConfiguration{}))
+	assert.Equal(t, []ConfiguredRegistryInfo{builtin, {Name: defaultMiseName, Type: "mise", Priority: 50, Source: defaultMiseSource}, {Name: "aqua-public", Type: "aqua", Priority: 10}}, ConfiguredRegistries(&schema.AtmosConfiguration{}))
 	config := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Registries: []schema.ToolchainRegistry{
 		{Name: "private", Type: "atmos", Priority: 200},
 	}}}

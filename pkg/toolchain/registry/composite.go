@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -28,7 +29,7 @@ func NewCompositeRegistry(registries []PrioritizedRegistry) *CompositeRegistry {
 	// Sort by priority (highest first).
 	sorted := make([]PrioritizedRegistry, len(registries))
 	copy(sorted, registries)
-	sort.Slice(sorted, func(i, j int) bool {
+	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].Priority > sorted[j].Priority
 	})
 
@@ -66,7 +67,14 @@ func (cr *CompositeRegistry) GetToolWithVersion(owner, repo, version string) (*T
 	for _, pr := range cr.registries {
 		tool, err := pr.Registry.GetToolWithVersion(owner, repo, version)
 		if err == nil {
-			return tool, nil
+			clone := *tool
+			if clone.Registry == "" {
+				clone.Registry = pr.Name
+			}
+			return &clone, nil
+		}
+		if !errors.Is(err, ErrToolNotFound) {
+			return nil, err
 		}
 	}
 
@@ -77,14 +85,23 @@ func (cr *CompositeRegistry) GetToolWithVersion(owner, repo, version string) (*T
 func (cr *CompositeRegistry) GetLatestVersion(owner, repo string) (string, error) {
 	defer perf.Track(nil, "registry.CompositeRegistry.GetLatestVersion")()
 
-	// Try each registry in priority order.
+	var unsupported error
 	for _, pr := range cr.registries {
 		version, err := pr.Registry.GetLatestVersion(owner, repo)
-		if err == nil {
+		switch {
+		case err == nil:
 			return version, nil
+		case errors.Is(err, ErrVersionQueryUnsupported):
+			unsupported = err
+		case errors.Is(err, ErrToolNotFound):
+			continue
+		default:
+			return "", err
 		}
 	}
-
+	if unsupported != nil {
+		return "", unsupported
+	}
 	return "", fmt.Errorf("%w: %s/%s not found in %d registries", ErrToolNotFound, owner, repo, len(cr.registries))
 }
 
@@ -101,32 +118,28 @@ func (cr *CompositeRegistry) LoadLocalConfig(configPath string) error {
 func (cr *CompositeRegistry) Search(ctx context.Context, query string, opts ...SearchOption) ([]*Tool, error) {
 	defer perf.Track(nil, "registry.CompositeRegistry.Search")()
 
-	// Collect results from all registries.
-	seen := make(map[string]*Tool) // key: owner/repo
+	var config SearchConfig
+	for _, opt := range opts {
+		opt(&config)
+	}
+	// Apply pagination once, after merging all providers in priority order.
+	childOptions := []SearchOption{WithOffset(0), WithLimit(0), WithInstalledOnly(config.InstalledOnly), WithAvailableOnly(config.AvailableOnly)}
+	seen := map[string]bool{}
+	var combined []*Tool
 	for _, pr := range cr.registries {
-		results, err := pr.Registry.Search(ctx, query, opts...)
+		results, err := pr.Registry.Search(ctx, query, childOptions...)
 		if err != nil {
-			// Continue on error, try other registries.
 			continue
 		}
-
-		// Add to results, deduplicating by owner/repo.
 		for _, tool := range results {
-			key := tool.RepoOwner + "/" + tool.RepoName
-			if _, exists := seen[key]; !exists {
-				// First time seeing this tool (highest priority).
-				seen[key] = tool
+			id := tool.RepoOwner + "/" + tool.RepoName
+			if !seen[id] {
+				combined = append(combined, tool)
+				seen[id] = true
 			}
 		}
 	}
-
-	// Convert map to slice.
-	combined := make([]*Tool, 0, len(seen))
-	for _, tool := range seen {
-		combined = append(combined, tool)
-	}
-
-	return combined, nil
+	return config.RankAndPage(combined, query), nil
 }
 
 // ListAll lists tools from all registries, deduplicated.

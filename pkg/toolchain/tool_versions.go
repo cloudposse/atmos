@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -210,6 +211,11 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 	if version == "" {
 		return fmt.Errorf("%w: cannot add tool '%s' without a version", ErrInvalidToolSpec, tool)
 	}
+	if version == VersionSystem {
+		if _, err := ResolvePathRequest(GetAtmosConfig(), tool, version); err != nil {
+			return err
+		}
+	}
 	return withToolVersionsLock(filePath, func() error {
 		// Load existing tool versions while holding the lock so separate Atmos
 		// processes cannot lose each other's additions.
@@ -221,9 +227,19 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 			toolVersions = &ToolVersions{Tools: make(map[string][]string)}
 		}
 
-		installer := NewInstaller()
-		resolver := installer.GetResolver()
-		if duplicateKey := findDuplicateKey(toolVersions, tool, version, resolver); duplicateKey != "" {
+		recipe, err := SystemRecipe(GetAtmosConfig(), tool)
+		if err != nil {
+			return err
+		}
+		if recipe != nil {
+			keys := systemManifestKeys(GetAtmosConfig(), toolVersions, systemRecipeID(recipe))
+			if len(keys) == 0 {
+				keys = []string{tool}
+			}
+			return addSystemPin(filePath, toolVersions, keys, version, asDefault)
+		}
+
+		if duplicateKey := duplicateManagedVersion(toolVersions, tool, version); duplicateKey != "" {
 			// The version is already tracked under a different key (an alias vs. its
 			// canonical owner/repo form, or vice versa). Don't create a second,
 			// disconnected entry -- but when the caller wants this version to become
@@ -239,6 +255,14 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 		AddVersionToTool(toolVersions, tool, version, asDefault)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+// A PATH declaration names an executable directly and has no registry identity.
+func duplicateManagedVersion(versions *ToolVersions, tool, version string) string {
+	if version == VersionSystem {
+		return ""
+	}
+	return findDuplicateKey(versions, tool, version, NewInstaller().GetResolver())
 }
 
 func withToolVersionsLock(filePath string, fn func() error) error {
@@ -431,31 +455,15 @@ func aliasConflictsWithFullName(toolVersions *ToolVersions, tool, version string
 // For example, if "opentofu 1.10.3" already exists, adding "opentofu/opentofu 1.10.3" would be a
 // duplicate. Returns the conflicting key ("opentofu"), or "" if there is none.
 func fullNameConflictsWithAlias(toolVersions *ToolVersions, tool, version string, resolver ToolResolver) string {
-	// Check if this is a full name (e.g., "opentofu/opentofu") and if an alias exists
-	// that resolves to this full name.
 	for existingTool, versions := range toolVersions.Tools {
-		// Skip if it's the same tool.
-		if existingTool == tool {
+		// Resolving a shorthand may query a remote catalog. Only an equal
+		// version could be a duplicate, regardless of the declaration's name.
+		if existingTool == tool || !slices.Contains(versions, version) {
 			continue
 		}
-
-		// Try to resolve the existing tool as an alias.
-		existingOwner, existingRepo, err := resolver.Resolve(existingTool)
-		if err != nil || existingOwner == "" || existingRepo == "" {
-			continue
-		}
-
-		existingAliasKey := existingOwner + "/" + existingRepo
-		if existingAliasKey != tool {
-			continue
-		}
-
-		// The existing tool is an alias for this full name.
-		// Check if any version matches.
-		for _, v := range versions {
-			if v == version {
-				return existingTool // Duplicate found.
-			}
+		owner, repo, err := resolver.Resolve(existingTool)
+		if err == nil && owner != "" && repo != "" && owner+"/"+repo == tool {
+			return existingTool
 		}
 	}
 
@@ -551,4 +559,26 @@ func RemoveToolFromVersions(filePath, tool, version string) error {
 		delete(toolVersions.Tools, tool)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+func addSystemPin(filePath string, toolVersions *ToolVersions, keys []string, version string, asDefault bool) error {
+	if err := validateSystemPin(version); err != nil {
+		return err
+	}
+	changed := false
+	for _, key := range keys {
+		old := toolVersions.Tools[key]
+		if len(old) == 1 && old[0] == version {
+			continue
+		}
+		if len(old) > 0 && !asDefault {
+			return fmt.Errorf("%w: %s already requires %s; use add --default to replace it", ErrInvalidToolSpec, key, strings.Join(old, " "))
+		}
+		toolVersions.Tools[key] = []string{version}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return saveToolVersionsUnlocked(filePath, toolVersions)
 }

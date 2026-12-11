@@ -130,45 +130,122 @@ func defaultShortNameResolver() (shortNameResolver, bool) {
 }
 
 func (d *DefaultToolResolver) Resolve(toolName string) (string, string, error) {
+	defer perf.Track(nil, "installer.DefaultToolResolver.Resolve")()
+	return d.ResolveVersion(toolName, "")
+}
+
+func (d *DefaultToolResolver) ResolveVersion(toolName, version string) (string, string, error) {
 	defer perf.Track(nil, "toolchain.DefaultToolResolver.Resolve")()
 
-	// Step 1: Check if this is an alias in atmos.yaml (user-defined aliases take precedence).
-	// If atmosConfig is available and has aliases configured, resolve the alias first.
-	if d.AtmosConfig != nil && len(d.AtmosConfig.Toolchain.Aliases) > 0 {
-		if aliasedName, found := d.AtmosConfig.Toolchain.Aliases[toolName]; found {
-			toolName = aliasedName
+	selection, err := d.selectTool(toolName, version, false)
+	return selection.owner, selection.repo, err
+}
+
+var unscopedAqua = &schema.ToolchainRegistry{Type: "aqua"}
+
+type toolSelection struct {
+	owner, repo string
+	source      *schema.ToolchainRegistry
+}
+
+func (d *DefaultToolResolver) resolveAlias(toolName string) (string, error) {
+	if d.AtmosConfig != nil && !registry.IsNamedMiseLocator(toolName) {
+		aliases := d.AtmosConfig.Toolchain.Aliases
+		if target, ok := aliases[toolName]; ok {
+			seen := map[string]bool{toolName: true}
+			for next, exists := target, true; exists && !registry.IsNamedMiseLocator(next); next, exists = aliases[next] {
+				if seen[next] {
+					return "", fmt.Errorf("%w: alias cycle at %s", ErrInvalidToolSpec, next)
+				}
+				seen[next] = true
+			}
+			// Project aliases retain their existing single-hop semantics.
+			toolName = target
 		}
 	}
-
-	// Step 1b: Check built-in aliases (if not already resolved by user config).
-	if aliasedName, found := BuiltinAliases[toolName]; found {
-		toolName = aliasedName
+	if target, ok := BuiltinAliases[toolName]; ok {
+		toolName = target
 	}
+	return toolName, nil
+}
 
-	// Step 2: If already in owner/repo format, parse and return.
-	if strings.Contains(toolName, "/") {
-		parts := strings.Split(toolName, "/")
-		if len(parts) == 2 {
-			return parts[0], parts[1], nil
+func (d *DefaultToolResolver) selectTool(toolName, version string, offline bool) (toolSelection, error) {
+	name, err := d.resolveAlias(toolName)
+	if err != nil {
+		return toolSelection{}, err
+	}
+	if id, qualified := strings.CutPrefix(name, "aqua:"); qualified {
+		if !registry.ValidBackendID(id) {
+			return toolSelection{}, fmt.Errorf("%w: invalid Aqua reference %q", ErrInvalidToolSpec, id)
+		}
+		return selectionForID(id, unscopedAqua), nil
+	}
+	if strings.Contains(name, "/") && !strings.HasPrefix(name, "mise:") {
+		if !registry.ValidBackendID(name) {
+			return toolSelection{}, fmt.Errorf("%w: invalid tool specification: %s", ErrInvalidToolSpec, name)
+		}
+		return selectionForID(name, nil), nil
+	}
+	return d.selectCatalogTool(name, version, offline)
+}
+
+func (d *DefaultToolResolver) selectCatalogTool(name, version string, offline bool) (toolSelection, error) {
+	selectCatalog := registry.ResolveCatalogSelection
+	if offline {
+		selectCatalog = registry.SelectCachedCatalog
+	}
+	id, source, err := selectCatalog(d.AtmosConfig, name, version)
+	if err == nil {
+		return selectionForID(id, source), nil
+	}
+	if !errors.Is(err, registry.ErrToolNotFound) || strings.HasPrefix(name, "mise:") {
+		return toolSelection{}, err
+	}
+	return d.selectDefaultTool(name, version, offline)
+}
+
+func selectionForID(id string, source *schema.ToolchainRegistry) toolSelection {
+	owner, repo, _ := strings.Cut(id, "/")
+	return toolSelection{owner: owner, repo: repo, source: source}
+}
+
+func resolveDefaultShortName(name string, offline bool) (string, string, error) {
+	resolver, ok := defaultShortNameResolver()
+	if !ok {
+		return "", "", registry.ErrToolNotFound
+	}
+	if !offline {
+		return resolver.ResolveShortName(name)
+	}
+	cached, ok := resolver.(interface {
+		ResolveCachedShortName(string) (string, string, error)
+	})
+	if !ok {
+		return "", "", registry.ErrCatalogUnavailableOffline
+	}
+	return cached.ResolveCachedShortName(name)
+}
+
+func (d *DefaultToolResolver) selectDefaultTool(toolName, version string, offline bool) (toolSelection, error) {
+	owner, repo, err := resolveDefaultShortName(toolName, offline)
+	switch {
+	case err == nil:
+		return toolSelection{owner: owner, repo: repo}, nil
+	case errors.Is(err, errUtils.ErrToolRegistryIndexUnavailable):
+		return toolSelection{}, registryIndexUnavailableError(toolName, err)
+	case !errors.Is(err, registry.ErrToolNotFound):
+		return toolSelection{}, err
+	}
+	if d.AtmosConfig == nil || len(d.AtmosConfig.Toolchain.Registries) == 0 {
+		id, source, err := registry.ResolveCatalogSelection(d.AtmosConfig, "mise:"+toolName, version)
+		if err == nil {
+			return selectionForID(id, source), nil
+		}
+		if !errors.Is(err, registry.ErrToolNotFound) {
+			return toolSelection{}, err
 		}
 	}
-
-	// Step 3: Consult the default registry's short-name resolver (aqua-style).
-	// Aqua itself has no runtime short-name resolution — `aqua g` is the upstream
-	// discovery flow — so atmos provides this UX by searching the cached registry
-	// index for a package whose binary name matches. The type assertion keeps
-	// short-name resolution aqua-specific (matches upstream's design where short
-	// names are a discovery concern, not a registry-protocol one).
-	if resolver, ok := defaultShortNameResolver(); ok {
-		if owner, repo, err := resolver.ResolveShortName(toolName); err == nil {
-			return owner, repo, nil
-		} else if errors.Is(err, errUtils.ErrToolRegistryIndexUnavailable) {
-			return "", "", registryIndexUnavailableError(toolName, err)
-		} else if !errors.Is(err, registry.ErrToolNotFound) {
-			return "", "", err
-		}
-	}
-	return "", "", errUtils.Build(errUtils.ErrToolNotInRegistry).
+	return toolSelection{}, errUtils.Build(errUtils.ErrToolNotInRegistry).
 		WithExplanationf("Tool '%s' not found in Aqua registry", toolName).
 		WithHintf("Add an alias in atmos.yaml:\n```yaml\ntoolchain:\n  aliases:\n    %s: owner/repo\n```", toolName).
 		WithHint("Or use full format: owner/repo (e.g., hashicorp/terraform)").
@@ -202,6 +279,10 @@ type Installer struct {
 	binDir             string
 	registries         []string
 	resolver           ToolResolver
+	selectedID         string
+	selectedSpec       string
+	selectedBackend    registry.ToolRegistry
+	selectedRegistry   string
 	configuredReg      registry.ToolRegistry // Registry loaded from atmos.yaml config.
 	useConfiguredReg   bool                  // Whether to use configured registry vs builtin registry list.
 	registryFactory    RegistryFactory       // Factory for creating Aqua registry instances.
@@ -384,7 +465,13 @@ func NewInstallerWithResolver(resolver ToolResolver, binDir string) *Installer {
 func (i *Installer) Install(owner, repo, version string) (string, error) {
 	defer perf.Track(nil, "installer.Install")()
 
-	return i.installWithVersionLock(context.Background(), owner, repo, version, nil)
+	return i.InstallContext(context.Background(), owner, repo, version)
+}
+
+// InstallContext installs one version using the caller's cancellation and deadline.
+func (i *Installer) InstallContext(ctx context.Context, owner, repo, version string) (string, error) {
+	defer perf.Track(nil, "installer.InstallContext")()
+	return i.installWithVersionLock(ctx, owner, repo, version, nil)
 }
 
 // installWithVersionLock installs one tool version while holding its stable
@@ -414,7 +501,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 			return findErr
 		}
 		var installErr error
-		binaryPath, installErr = i.installFromTool(tool, version)
+		binaryPath, installErr = i.installFromTool(ctx, tool, version)
 		if installErr != nil {
 			return installErr
 		}
@@ -430,7 +517,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 }
 
 // Helper to handle the rest of the install logic.
-func (i *Installer) installFromTool(tool *registry.Tool, version string) (string, error) {
+func (i *Installer) installFromTool(ctx context.Context, tool *registry.Tool, version string) (string, error) {
 	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
 		return "", err
 	}
@@ -453,7 +540,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	}
 	log.Debug("Downloading tool", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(ctx, tool, version, assetURL)
 	if err != nil {
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}
@@ -465,7 +552,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// .tool-versions / lookup consistency.
 	tool.Version = downloadResult.effectiveVersion
 
-	verificationResult, err := i.verifyDownloadedAsset(tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
+	verificationResult, err := i.verifyDownloadedAsset(ctx, tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
 	if err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
 		return "", err
@@ -475,6 +562,13 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// changed artifact would already be installed by the time the error is returned.
 	if err := i.checkLockFileChecksumMismatch(tool, version, verificationResult); err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
+		return "", err
+	}
+	return i.installVerifiedAsset(ctx, tool, version, downloadResult, verificationResult)
+}
+
+func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Tool, version string, downloadResult downloadFallbackResult, verificationResult *verification.Result) (string, error) {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
@@ -487,7 +581,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	// Set mod time to now so install date reflects installation, not archive timestamp
 	now := time.Now()
 	_ = os.Chtimes(binaryPath, now, now)
-	if err := i.updateLockFile(tool, version, downloadResult.effectiveURL, verificationResult); err != nil {
+	if err := i.updateLockFile(ctx, tool, version, downloadResult.effectiveURL, verificationResult); err != nil {
 		return "", err
 	}
 	return binaryPath, nil
@@ -509,6 +603,7 @@ func (i *Installer) LockTool(tool *registry.Tool, version string) error {
 		return errUtils.ErrFrozenLockfile
 	}
 
+	ctx := context.Background()
 	tool.Version = version
 
 	ApplyPlatformOverrides(tool)
@@ -523,32 +618,32 @@ func (i *Installer) LockTool(tool *registry.Tool, version string) error {
 	}
 	log.Debug("Downloading tool for locking", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(ctx, tool, version, assetURL)
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}
 	tool.Version = downloadResult.effectiveVersion
 
-	verificationResult, err := i.verifyDownloadedAsset(tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
+	verificationResult, err := i.verifyDownloadedAsset(ctx, tool, version, downloadResult.effectiveURL, downloadResult.assetPath)
 	if err != nil {
 		_ = os.Remove(downloadResult.assetPath) // #nosec G703 -- assetPath is the installer-created cache file for the downloaded asset.
 		return err
 	}
 
-	return i.updateLockFile(tool, version, downloadResult.effectiveURL, verificationResult)
+	return i.updateLockFile(ctx, tool, version, downloadResult.effectiveURL, verificationResult)
 }
 
-func (i *Installer) verifyDownloadedAsset(tool *registry.Tool, version, assetURL, assetPath string) (*verification.Result, error) {
+func (i *Installer) verifyDownloadedAsset(ctx context.Context, tool *registry.Tool, version, assetURL, assetPath string) (*verification.Result, error) {
 	// Attach a GitHub token when available so checksum/signature/SLSA sidecar fetches from
 	// GitHub release assets (verification.HTTPDownloader's default is an unauthenticated
 	// http.DefaultClient) get the same rate-limit headroom as the asset download itself
 	// (downloadToCacheOnce, a few functions away in this package, already does this).
 	verifier := verification.Verifier{
 		Downloader: verification.HTTPDownloader{
-			Client: httpClient.NewGitHubAuthenticatedHTTPClient(github.GetGitHubToken()),
+			Client: httpClient.NewGitHubAuthenticatedHTTPClient(github.GetGitHubTokenContext(ctx)),
 		},
 	}
-	result, err := verifier.Verify(context.Background(), verification.Request{
+	result, err := verifier.Verify(ctx, verification.Request{
 		Tool:      tool,
 		Version:   version,
 		AssetURL:  assetURL,
@@ -701,7 +796,7 @@ func (i *Installer) resolveVerifierInstallVersion(owner, repo string) (string, e
 		}
 	}
 
-	latest, err := latestVerifierVersion(i.aquaVerifierRegistry(), owner, repo, "aqua registry")
+	latest, err := latestVerifierVersion(i.aquaRegistry(), owner, repo, "aqua registry")
 	if latest != "" {
 		return latest, nil
 	}
@@ -730,7 +825,7 @@ func fallbackVerifierInstallVersion(owner, repo string) (string, bool) {
 	return "", false
 }
 
-func (i *Installer) aquaVerifierRegistry() registry.ToolRegistry {
+func (i *Installer) aquaRegistry() registry.ToolRegistry {
 	if i.registryFactory == nil {
 		return nil
 	}
@@ -803,9 +898,30 @@ func (i *Installer) FindTool(owner, repo, version string) (*registry.Tool, error
 		"hasConfiguredReg", i.configuredReg != nil,
 		"builtinRegistryCount", len(i.registries))
 
+	if i.selectedBackend != nil && i.selectedID == owner+"/"+repo {
+		tool, err := i.selectedBackend.GetToolWithVersion(owner, repo, version)
+		if err != nil {
+			return nil, err
+		}
+		clone := *tool
+		clone.RepoOwner, clone.RepoName = owner, repo
+		clone.Backend = "aqua:" + i.selectedID
+		if i.selectedRegistry != "" {
+			clone.Registry = i.selectedRegistry
+		}
+		return &clone, nil
+	}
 	// Use configured registries from atmos.yaml if available.
-	if tool, found := i.findToolInConfiguredRegistry(owner, repo, version); found {
-		return tool, nil
+	if i.useConfiguredReg && i.configuredReg != nil {
+		tool, err := i.configuredReg.GetToolWithVersion(owner, repo, version)
+		if err == nil {
+			clone := *tool
+			clone.RepoOwner, clone.RepoName = owner, repo
+			return &clone, nil
+		}
+		if !errors.Is(err, registry.ErrToolNotFound) {
+			return nil, err
+		}
 	}
 
 	// Fallback: Search through builtin registries.
@@ -827,38 +943,6 @@ func (i *Installer) FindTool(owner, repo, version string) (*registry.Tool, error
 		WithContext("registries_searched", strings.Join(registryNames, ", ")).
 		WithExitCode(2).
 		Err()
-}
-
-// findToolInConfiguredRegistry searches for a tool in configured registries.
-func (i *Installer) findToolInConfiguredRegistry(owner, repo, version string) (*registry.Tool, bool) {
-	if !i.useConfiguredReg || i.configuredReg == nil {
-		log.Debug("No configured registries available, using builtin registries",
-			"useConfiguredReg", i.useConfiguredReg,
-			"hasConfiguredReg", i.configuredReg != nil)
-		return nil, false
-	}
-
-	log.Debug("Searching configured registries from atmos.yaml")
-	tool, err := i.configuredReg.GetToolWithVersion(owner, repo, version)
-	if err == nil {
-		log.Debug("Tool found in configured registry",
-			logFieldOwner, owner,
-			logFieldRepo, repo,
-			logFieldVersion, version,
-			"toolRegistry", tool.Registry,
-			"toolAsset", tool.Asset)
-		// Ensure RepoOwner and RepoName are set correctly.
-		tool.RepoOwner = owner
-		tool.RepoName = repo
-		return tool, true
-	}
-
-	log.Debug("Tool not found in configured registries",
-		logFieldOwner, owner,
-		logFieldRepo, repo,
-		logFieldVersion, version,
-		"error", err)
-	return nil, false
 }
 
 // findToolInBuiltinRegistries searches through builtin registries.
@@ -935,9 +1019,94 @@ func (i *Installer) loadToolFile(filePath string) (*registry.Tool, error) {
 	return nil, fmt.Errorf("%w: no tools found in %s", ErrToolNotFound, filePath)
 }
 
+// ResolveInstalledIdentity looks up a declaration without reading remote registries.
+func (i *Installer) ResolveInstalledIdentity(name, version string) (string, string, error) {
+	defer perf.Track(nil, "installer.Installer.ResolveInstalledIdentity")()
+	resolver, ok := i.resolver.(*DefaultToolResolver)
+	if !ok {
+		return "", "", registry.ErrCatalogUnavailableOffline
+	}
+	selection, err := resolver.selectTool(name, version, true)
+	return selection.owner, selection.repo, err
+}
+
+// BindToolSpec retains a selected backend for subsequent inspection or installation.
+//
+//revive:disable-next-line:function-result-limit These public results preserve the calling contract for toolchain consumers.
+func (i *Installer) BindToolSpec(name, version string) (*Installer, string, string, error) {
+	defer perf.Track(nil, "installer.Installer.BindToolSpec")()
+	resolver, ok := i.resolver.(*DefaultToolResolver)
+	if !ok || name == "" {
+		owner, repo, err := i.ParseToolSpecWithVersion(name, version)
+		return i, owner, repo, err
+	}
+	selection, err := resolver.selectTool(name, version, false)
+	owner, repo, source := selection.owner, selection.repo, selection.source
+	if err != nil || source == nil {
+		return i, owner, repo, err
+	}
+	bound, err := i.BindCandidate(ToolCandidate{Owner: owner, Repo: repo, source: source, cfg: resolver.AtmosConfig, spec: name})
+	if err != nil {
+		return nil, "", "", err
+	}
+	return bound, owner, repo, nil
+}
+
+// LatestTool resolves the release through the selected registry, then rechecks the exact version's backend bounds.
+//
+//revive:disable-next-line:function-result-limit These public results preserve the calling contract for toolchain consumers.
+func (i *Installer) LatestTool(owner, repo string) (*Installer, string, string, string, error) {
+	defer perf.Track(nil, "installer.Installer.LatestTool")()
+	source := i.selectedBackend
+	if source == nil {
+		source = i.configuredReg
+	}
+	if source == nil {
+		source = i.aquaRegistry()
+	}
+	if source == nil {
+		return nil, "", "", "", registry.ErrRegistryNotRegistered
+	}
+	v, err := source.GetLatestVersion(owner, repo)
+	// Inline recipe catalogs delegate release discovery to the historical Aqua/GitHub resolver.
+	// Backend-qualified requests retain their selected source, including its version-query errors.
+	if i.selectedBackend == nil && i.configuredReg != nil && errors.Is(err, registry.ErrVersionQueryUnsupported) {
+		if upstream := i.aquaRegistry(); upstream != nil {
+			v, err = upstream.GetLatestVersion(owner, repo)
+		}
+	}
+	if err != nil {
+		return nil, "", "", "", err
+	}
+	if i.selectedSpec == "" {
+		return i, owner, repo, v, nil
+	}
+	bound, o, r, err := i.BindToolSpec(i.selectedSpec, v)
+	return bound, o, r, v, err
+}
+
+// Frozen reports whether this installer requires an exact locked artifact.
+func (i *Installer) Frozen() bool {
+	defer perf.Track(nil, "installer.Installer.Frozen")()
+	return i.frozenLockFile
+}
+
 // ParseToolSpec parses a tool specification (owner/repo or just repo).
 func (i *Installer) ParseToolSpec(tool string) (string, string, error) {
+	defer perf.Track(nil, "installer.Installer.ParseToolSpec")()
+	return i.ParseToolSpecWithVersion(tool, "")
+}
+
+func (i *Installer) ParseToolSpecWithVersion(tool, version string) (string, string, error) {
 	defer perf.Track(nil, "installer.ParseToolSpec")()
+	if tool != "" && (strings.HasPrefix(tool, "aqua:") || strings.HasPrefix(tool, "mise:") || !strings.Contains(tool, "/")) {
+		if r, ok := i.resolver.(*DefaultToolResolver); ok {
+			return r.ResolveVersion(tool, version)
+		}
+		if registry.IsNamedMiseLocator(tool) {
+			return i.resolver.Resolve(tool)
+		}
+	}
 
 	if tool == "" {
 		return "", "", fmt.Errorf("%w: empty tool specification", ErrInvalidToolSpec)
@@ -1141,13 +1310,19 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...string) (string, error) {
 	defer perf.Track(nil, "toolchain.installBinaryFromGitHub")()
 
+	return i.FindBinaryPathContext(context.Background(), owner, repo, version, binaryName...)
+}
+
+// FindBinaryPathContext locates an executable and honors cancellation while reading the latest pointer.
+func (i *Installer) FindBinaryPathContext(ctx context.Context, owner, repo, version string, binaryName ...string) (string, error) {
+	defer perf.Track(nil, "installer.Installer.FindBinaryPathContext")()
 	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
 		return "", err
 	}
 
 	// Handle "latest" keyword
 	if version == "latest" {
-		actualVersion, err := i.ReadLatestFile(owner, repo)
+		actualVersion, err := i.readLatestFile(ctx, owner, repo)
 		if err != nil {
 			return "", fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
 		}

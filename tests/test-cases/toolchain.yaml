@@ -201,8 +201,8 @@ tests:
   - name: "atmos toolchain registry search"
     enabled: true
     snapshot: true
-    description: "Verify toolchain registry search works"
-    workdir: "fixtures/scenarios/toolchain-registry"
+    description: "Search both configured registries with deterministic package metadata"
+    workdir: "fixtures/scenarios/toolchain-search"
     env:
       ATMOS_VERSION_CHECK_ENABLED: "false"
       COLUMNS: "120"
@@ -215,6 +215,7 @@ tests:
     expect:
       stderr:
         - "hashicorp/terraform"
+        - "example/terraform-helper"
       exit_code: 0
 
   # Error handling tests

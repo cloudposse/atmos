@@ -423,6 +423,17 @@ func resolveProxyBinary(name string, proxy schema.ToolchainProxy) (string, error
 	if err != nil {
 		return "", fmt.Errorf("load tool versions for proxy %q: %w", name, err)
 	}
+	pin, err := pathManifestVersion(GetAtmosConfig(), versions, proxy.Tool)
+	if err != nil {
+		return "", err
+	}
+	if pin == VersionSystem {
+		selected, err := ResolvePathRequest(GetAtmosConfig(), proxy.Tool, pin)
+		if err != nil {
+			return "", err
+		}
+		return selected.PathExecutable()
+	}
 	installer := NewInstaller()
 	owner, repo, err := installer.GetResolver().Resolve(proxy.Tool)
 	if err != nil {

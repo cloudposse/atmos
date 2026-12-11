@@ -15,6 +15,10 @@ Display detailed information about a toolchain tool from the registry, including
 
 <CastPlayer title="atmos toolchain info --help" src="/casts/screengrabs/atmos-toolchain-info--help.cast" static chrome />
 
+Use `atmos toolchain info system:jq --output json` to inspect the effective
+request, selected manager, package, version, executable and reasons for
+skipping other providers.
+
 ## Usage
 
 Execute the `atmos toolchain info` command like this:
@@ -64,23 +68,7 @@ Tool Information: hashicorp/terraform
 ### View with JSON Output
 
 ```shell
-atmos toolchain info terraform --format json
-```
-
-Example output:
-```json
-{
-  "name": "terraform",
-  "owner": "hashicorp",
-  "repo": "terraform",
-  "type": "github_release",
-  "registry": "aqua-public",
-  "description": "Terraform enables you to safely and predictably create, change, and improve infrastructure.",
-  "url_template": "https://releases.hashicorp.com/terraform/{{.Version}}/terraform_{{.Version}}_{{.OS}}_{{.Arch}}.zip",
-  "latest_version": "1.9.8",
-  "installed_versions": ["1.9.8", "1.8.5"],
-  "configured_version": "1.9.8"
-}
+atmos toolchain info terraform --output json
 ```
 
 ### View Using Alias
@@ -111,11 +99,11 @@ atmos toolchain info kubernetes-sigs/kubectl
 ## Flags
 
 <dl>
-    <dt>`--format` <em>(optional)</em></dt>
+    <dt>`--output` <em>(optional)</em></dt>
     <dd>
         Output format: `table`, `json`, or `yaml`. Default: `table`
 
-        Environment variable: `ATMOS_TOOLCHAIN_FORMAT`
+        Environment variable: `ATMOS_TOOLCHAIN_OUTPUT`
     </dd>
 
 </dl>
@@ -146,7 +134,7 @@ Check how a tool is configured before installing:
 atmos toolchain info terraform
 
 # Check download URL
-atmos toolchain info kubectl --format json | jq '.url_template'
+atmos toolchain info kubectl --output json | jq '.url_template'
 ```
 
 ### Check Available Versions
@@ -159,7 +147,7 @@ flag needed to see what versions exist:
 atmos toolchain info terraform
 
 # Get latest version programmatically
-atmos toolchain info terraform --format json | jq -r '.latest_version'
+atmos toolchain info terraform --output json | jq -r '.latest_version'
 ```
 
 ### Debug Installation Issues
@@ -194,10 +182,10 @@ Generate tool documentation:
 
 ```shell
 # Export as YAML
-atmos toolchain info terraform --format yaml > docs/terraform-info.yaml
+atmos toolchain info terraform --output yaml > docs/terraform-info.yaml
 
 # Export as JSON for automation
-atmos toolchain info kubectl --format json > kubectl-metadata.json
+atmos toolchain info kubectl --output json > kubectl-metadata.json
 ```
 
 ## Notes

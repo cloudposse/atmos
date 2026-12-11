@@ -882,3 +882,57 @@ func TestAtmosRegistry_FilesReplacementsVersionPrefix(t *testing.T) {
 		assert.Equal(t, "darwin", tool.Overrides[0].GOOS)
 	})
 }
+
+func TestSystemPackageDiscovery(t *testing.T) {
+	definitions := map[string]any{"project/openssl-headers": map[string]any{
+		"type": "system", "managers": map[string]any{
+			"brew": "openssl@3", "apt": "libssl-dev", "apk": "openssl-dev",
+		},
+	}}
+	reg, err := NewAtmosRegistry(definitions)
+	require.NoError(t, err)
+	found, err := reg.Search(context.Background(), "LIBSSL-dev")
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.True(t, found[0].NoAsset)
+	require.Equal(t, "openssl-headers", found[0].RepoName)
+	require.Equal(t, "openssl@3", found[0].Managers["brew"])
+	all, err := reg.ListAll(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, found, all)
+}
+
+func TestInvalidSystemManagers(t *testing.T) {
+	for _, managers := range []any{nil, "apt", map[string]any{}, map[string]any{"apt": 4}, map[string]any{"apt": " "}, map[string]any{"host": "jq"}} {
+		_, err := parseToolConfig("project", "jq", map[string]any{"type": "system", "managers": managers})
+		require.ErrorIs(t, err, ErrInvalidToolConfig)
+	}
+}
+
+func TestSystemRecipeCatalogPages(t *testing.T) {
+	definitions := map[string]any{}
+	for _, id := range []string{"project/z", "project/a", "project/m"} {
+		definitions[id] = map[string]any{"type": "system", "managers": map[string]any{"apt": "libssl-dev"}}
+	}
+	reg, err := NewAtmosRegistry(definitions)
+	require.NoError(t, err)
+	rows, err := reg.Search(t.Context(), "dev", registry.WithOffset(1), registry.WithLimit(1))
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "m", rows[0].RepoName)
+	found, err := reg.Search(t.Context(), "PROJECT/M")
+	require.NoError(t, err)
+	require.Equal(t, rows, found)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = reg.Search(ctx, "dev")
+	require.ErrorIs(t, err, context.Canceled)
+
+	first, err := reg.GetToolWithVersion("project", "m", "1.0")
+	require.NoError(t, err)
+	second, err := reg.GetToolWithVersion("project", "m", "2.0")
+	require.NoError(t, err)
+	require.Equal(t, "1.0", first.Version)
+	require.Equal(t, "2.0", second.Version)
+	require.Empty(t, rows[0].Version)
+}

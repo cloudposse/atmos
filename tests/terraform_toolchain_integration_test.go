@@ -503,41 +503,9 @@ func TestTerraformToolchain_MixinLevelDependencies_PlanCommand(t *testing.T) {
 	// Preserve PATH so toolchain installer mutations don't leak to other tests.
 	t.Setenv("PATH", os.Getenv("PATH"))
 
-	// Capture stdout/stderr.
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	rOut, wOut, pipeErr := os.Pipe()
-	require.NoError(t, pipeErr)
-	rErr, wErr, pipeErr := os.Pipe()
-	require.NoError(t, pipeErr)
-	t.Cleanup(func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-		_ = wOut.Close()
-		_ = wErr.Close()
-		_ = rOut.Close()
-		_ = rErr.Close()
-	})
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	// Execute terraform - it may fail for various reasons (no init, no backend, etc.)
-	// but the key thing we verify is that the toolchain binary was installed.
+	// The fixture can fail its plan after installation. Leave stdout and stderr
+	// with the test runner so a full pipe cannot block Terraform.
 	_ = exec.ExecuteTerraform(info)
-
-	// Restore stdout/stderr and close write ends so readers can drain.
-	_ = wOut.Close()
-	_ = wErr.Close()
-	os.Stdout = oldStdout
-	os.Stderr = oldStderr
-
-	// Read captured output.
-	var bufOut, bufErr bytes.Buffer
-	_, _ = bufOut.ReadFrom(rOut)
-	_, _ = bufErr.ReadFrom(rErr)
-
-	t.Logf("Stdout:\n%s", bufOut.String())
-	t.Logf("Stderr:\n%s", bufErr.String())
 
 	// Verify toolchain binary was installed at the expected location.
 	// This is the critical assertion: before the fix, the dependencies from the

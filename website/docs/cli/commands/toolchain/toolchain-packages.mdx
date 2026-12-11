@@ -1,0 +1,101 @@
+---
+title: atmos toolchain packages
+sidebar_label: packages
+sidebar_class_name: command
+id: packages
+description: Inspect project system package requirements and preview or apply an installation.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+Inspect the system packages declared in your project, preview the selected package manager's command, or install missing requirements.
+</Intro>
+
+Declare a system package in the project's versions file with an exact version or
+`present`. For example, add jq, see which provider can supply it on this host,
+and preview the install command before running it.
+
+```shell
+atmos toolchain add system:jq@1.7.1
+atmos toolchain packages status
+atmos toolchain packages install --dry-run
+atmos toolchain packages install
+atmos toolchain which system:jq
+```
+
+`status` reads the manifest and reports the selected manager, package and
+satisfaction of each system requirement. `install` with no arguments applies
+the system requirements in the manifest. To select just one, pass its declared
+name, such as `atmos toolchain packages install system:jq`. The parent command
+`atmos toolchain install` also installs ordinary toolchain binaries. Both
+install commands accept `--max-concurrency`, which overrides
+`ATMOS_TOOLCHAIN_MAX_CONCURRENCY` and `toolchain.max_concurrency`. Use
+`--viewport` on an interactive terminal to see recent manager output.
+
+### Use a tool already on PATH
+
+If your CI image supplies jq, put `jq system` in `.tool-versions`. Atmos skips this entry during
+installation. Use `atmos toolchain which jq` to print the executable path or
+`atmos toolchain exec jq -- --version` to run it. Execution reports a missing executable when jq is
+absent from PATH. Frozen mode also uses the inherited executable and creates no artifact lock for it.
+
+Use `system:jq present` when the package manager should check that jq is installed. For an exact
+requirement such as `system:yq 4.54.3`, a configured alias like `query: system:yq` enforces the
+same version in `which` and `exec`.
+
+### Headers and platform-specific package names
+
+Configure an inline system recipe to map one declaration to different package
+names. The following recipe accepts development headers installed by either apt
+or apk.
+
+```yaml
+toolchain:
+  aliases:
+    openssl-dev: project/openssl-headers
+  registries:
+    - name: project
+      type: atmos
+      priority: 150
+      tools:
+        project/openssl-headers:
+          type: system
+          managers:
+            apt: libssl-dev
+            apk: openssl-dev
+```
+
+```shell
+atmos toolchain add openssl-dev@present
+atmos toolchain packages status
+atmos toolchain packages install openssl-dev --dry-run
+atmos toolchain info openssl-dev --output json
+```
+
+`present` accepts the version recorded in the package database. A header-only
+requirement can be installed and listed without providing an executable.
+`which` and `exec` require an executable. Removing a requirement from the
+manifest leaves the host package installed.
+
+### Provider selection
+
+The default preference is `[host, atmos]`. Set `toolchain.prefer` in
+`atmos.yaml` to change the order, for example `[nix, host, atmos]`.
+The host manager is apt on Debian and Ubuntu, apk on Alpine, brew on macOS
+and Nix on NixOS. An explicit recipe limits eligible providers to the keys in
+its `managers` map. Homebrew accepts formula names such as `openssl@3` and
+Nix accepts flake attributes such as `nixpkgs#jq`.
+
+For a reproducible Nix source, set the recipe’s `managers.nix` to
+`github:NixOS/nixpkgs/<commit>#jq`. Atmos installs into a profile under
+`<toolchain install path>/profiles/`, scoped to the project’s versions file.
+The dry run shows the exact profile path. Projects that want to remove an
+entry can use Nix’s profile commands against that path.
+
+Atmos checks the manager's installed package and available versions. A portable
+pin such as `1.7.1` can match an Alpine build of that upstream version such as
+`1.7.1-r0`. A distro-specific exact pin retains its revision. If the host cannot
+satisfy the request and the recipe allows an Atmos fallback, Atmos resolves
+the native binary recipe. Frozen installs require verifiable locked artifact
+evidence. Package database mutations require an explicit install command.

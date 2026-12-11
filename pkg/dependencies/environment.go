@@ -1,6 +1,7 @@
 package dependencies
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -27,7 +29,10 @@ type ToolchainEnvironment struct {
 	dirs []string
 
 	// resolved maps bare command names (e.g. "tofu") to absolute paths.
-	resolved map[string]string
+	resolved     map[string]string
+	declarations map[string]string
+	// external records the caller's PATH selections for the final subprocess PATH check.
+	external map[string]string
 }
 
 // ForComponent creates a ToolchainEnvironment by resolving dependencies from
@@ -69,7 +74,11 @@ func forComponent(
 	}
 
 	req := defaultsRequest{selected: selectedComponentTools(atmosConfig, componentType, componentSection)}
-	return newEnvironmentWithDefaults(atmosConfig, deps, req, opts...)
+	env, err := newEnvironmentWithDefaults(atmosConfig, deps, req, opts...)
+	if component, ok := componentSection["component"].(string); err != nil && ok {
+		return nil, fmt.Errorf("component %s: %w", component, err)
+	}
+	return env, err
 }
 
 // ForSections creates a ToolchainEnvironment from pre-loaded configuration
@@ -88,7 +97,11 @@ func ForSections(atmosConfig *schema.AtmosConfiguration, sections map[string]any
 func forSections(atmosConfig *schema.AtmosConfiguration, sections map[string]any, opts ...envOption) (*ToolchainEnvironment, error) {
 	deps := ExtractDependenciesFromConfig(sections)
 	req := defaultsRequest{selected: selectedComponentTools(atmosConfig, componentTypeFromSections(sections), sections)}
-	return newEnvironmentWithDefaults(atmosConfig, deps, req, opts...)
+	env, err := newEnvironmentWithDefaults(atmosConfig, deps, req, opts...)
+	if component, ok := sections["component"].(string); err != nil && ok {
+		return nil, fmt.Errorf("component %s: %w", component, err)
+	}
+	return env, err
 }
 
 // NewEnvironmentFromDeps creates a ToolchainEnvironment from a pre-loaded dependency map.
@@ -108,15 +121,21 @@ func newEnvironmentFromDeps(atmosConfig *schema.AtmosConfiguration, deps map[str
 	if err != nil {
 		return nil, err
 	}
-	if policy != schema.ToolchainInstallNever {
-		return newEnvironment(atmosConfig, deps, opts...)
-	}
-
 	cfg := &envConfig{}
 	for _, opt := range opts {
 		opt(cfg)
 	}
-	present := installedOnly(deps, newToolIdentity(atmosConfig, cfg))
+	ids := newToolIdentity(atmosConfig, cfg)
+	deps, err = ids.mergeScope(nil, deps)
+	if err != nil {
+		return nil, err
+	}
+	if policy != schema.ToolchainInstallNever {
+		return newEnvironment(atmosConfig, deps, opts...)
+	}
+	ids.localOnly = true
+	present := installedOnly(deps, ids)
+	opts = append(opts, ids.withInstalledSelections)
 	return newEnvironmentWithPresent(atmosConfig, nil, present, opts...)
 }
 
@@ -193,7 +212,7 @@ func (e *ToolchainEnvironment) ResolvePinned(command string) (string, bool) {
 	}
 
 	// Strip extension for cross-platform matching (e.g. "tofu.exe" → "tofu").
-	key := strings.TrimSuffix(command, filepath.Ext(command))
+	key := normalizeExecutable(command)
 	if p, ok := e.resolved[key]; ok {
 		return p, true
 	}
@@ -247,12 +266,15 @@ func (e *ToolchainEnvironment) PrependToPath(basePATH string) string {
 // envConfig holds injectable dependencies for newEnvironment.
 // Production code uses defaults; tests inject mocks via envOption.
 type envConfig struct {
-	ensureTools    func(deps map[string]string) error
-	resolveFunc    func(tool string) (owner, repo string, err error)
-	findBinaryPath func(owner, repo, version string, binaryName ...string) (string, error)
-	listInstalled  func(owner, repo string) ([]string, error)
-	entrypointDirs func(owner, repo, version string) []string
-	buildPATH      func(atmosConfig *schema.AtmosConfiguration, deps map[string]string) (string, error)
+	installedSystems map[string]*toolchain.SystemSelection
+	localIDs         map[string]string
+	config           *schema.AtmosConfiguration
+	ensureTools      func(deps map[string]string) error
+	resolveFunc      func(tool string) (owner, repo string, err error)
+	findBinaryPath   func(owner, repo, version string, binaryName ...string) (string, error)
+	listInstalled    func(owner, repo string) ([]string, error)
+	entrypointDirs   func(owner, repo, version string) []string
+	buildPATH        func(atmosConfig *schema.AtmosConfiguration, deps map[string]string) (string, error)
 }
 
 // envOption configures newEnvironment for testing.
@@ -360,9 +382,18 @@ func newEnvironmentWithPresent(atmosConfig *schema.AtmosConfiguration, install, 
 		opt(cfg)
 	}
 
-	// Initialize toolchain with atmosConfig so it uses the configured install path.
-	toolchain.SetAtmosConfig(atmosConfig)
+	cfg.config = atmosConfig
 
+	var err error
+	install, err = resolveSystemDependencies(env, atmosConfig, install, true, nil)
+	if err != nil {
+		return nil, err
+	}
+	present, err = resolveSystemDependencies(env, atmosConfig, present, false, cfg.installedSystems)
+	if err != nil {
+		return nil, err
+	}
+	systemDirs := slices.Clone(env.dirs)
 	// Install missing tools.
 	if err := installMissingTools(atmosConfig, cfg, install); err != nil {
 		return nil, err
@@ -373,17 +404,34 @@ func newEnvironmentWithPresent(atmosConfig *schema.AtmosConfiguration, install, 
 	deps := combineDeps(install, present)
 
 	// Resolve every dependency to an absolute binary path.
-	resolveBinaryPaths(env, cfg, deps)
+	if err := resolveBinaryPaths(env, cfg, deps); err != nil {
+		return nil, err
+	}
 
 	// Build the legacy augmented PATH as a fallback and retain its error
 	// contract for callers/tests that inject a builder.
-	buildPATH := cfg.buildPATH
-	if buildPATH == nil {
-		buildPATH = BuildToolchainPATH
+	var toolchainPATH string
+	if cfg.buildPATH != nil {
+		toolchainPATH, err = cfg.buildPATH(atmosConfig, deps)
+	} else {
+		toolchainPATH, err = BuildToolchainPATH(atmosConfig, nil)
+		systemDirs = slices.Clone(env.dirs)
 	}
-	toolchainPATH, err := buildPATH(atmosConfig, deps)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build toolchain PATH: %w", err)
+	}
+	if len(systemDirs) > 0 {
+		if toolchainPATH == "" {
+			toolchainPATH = getPathFromEnv()
+		}
+		if toolchainPATH != "" {
+			systemDirs = append(systemDirs, toolchainPATH)
+		}
+		toolchainPATH = strings.Join(systemDirs, string(os.PathListSeparator))
+	}
+	toolchainPATH, err = env.preserveExternalCommands(toolchainPATH)
+	if err != nil {
+		return nil, err
 	}
 	if toolchainPATH != getPathFromEnv() {
 		env.path = toolchainPATH
@@ -423,40 +471,27 @@ func combineDeps(install, present map[string]string) map[string]string {
 
 // resolveBinaryPaths resolves each dependency to an absolute binary path
 // and populates env.resolved and env.dirs. Errors are logged and skipped.
-func resolveBinaryPaths(env *ToolchainEnvironment, cfg *envConfig, deps map[string]string) {
-	resolveFunc := cfg.resolveFunc
-	findBinaryPath := cfg.findBinaryPath
-	entrypointDirsFunc := cfg.entrypointDirs
-	if resolveFunc == nil || findBinaryPath == nil || entrypointDirsFunc == nil {
-		tcInstaller := toolchain.NewInstaller()
-		if resolveFunc == nil {
-			resolver := tcInstaller.GetResolver()
-			resolveFunc = resolver.Resolve
-		}
-		if findBinaryPath == nil {
-			findBinaryPath = tcInstaller.FindBinaryPath
-		}
-		if entrypointDirsFunc == nil {
-			// Onedir-aware directory resolution — the same source of truth as
-			// `atmos toolchain env` — so multi-file packages expose every
-			// entrypoint directory, not just the primary binary's.
-			entrypointDirsFunc = func(owner, repo, version string) []string {
-				return toolchain.EntrypointDirsForVersion(tcInstaller, owner, repo, version, false)
-			}
-		}
+func resolveBinaryPaths(env *ToolchainEnvironment, cfg *envConfig, deps map[string]string) error {
+	if len(deps) == 0 {
+		return nil
 	}
+	lookup := *cfg
+	locator := lookup.prepareBinaryLookup()
 
 	seenDir := make(map[string]struct{})
 	// Tool name order keeps ToolchainDirs and same-named binaries deterministic.
 	for _, tool := range slices.Sorted(maps.Keys(deps)) {
 		version := deps[tool]
-		owner, repo, err := resolveFunc(tool)
+		owner, repo, err := lookup.resolveBinaryOwner(locator, tool, version)
 		if err != nil {
 			log.Debug("Could not resolve tool for toolchain environment", "tool", tool, "error", err)
 			continue
 		}
 
-		binaryPath, err := findBinaryPath(owner, repo, version)
+		binaryPath, err := lookup.findBinaryPath(owner, repo, version)
+		if errors.Is(err, errUtils.ErrFrozenLockfile) {
+			return err
+		}
 		if err != nil {
 			log.Debug("Could not find binary path for toolchain environment", "tool", tool, "version", version, "error", err)
 			continue
@@ -464,25 +499,21 @@ func resolveBinaryPaths(env *ToolchainEnvironment, cfg *envConfig, deps map[stri
 
 		// Convert to absolute path to ensure exec can find the binary
 		// regardless of working directory changes during execution.
-		if !filepath.IsAbs(binaryPath) {
-			if abs, err := filepath.Abs(binaryPath); err == nil {
-				binaryPath = abs
-			}
-		}
+		binaryPath = absoluteToolPath(binaryPath)
 
 		// Store by both the requested tool name and the binary basename so
 		// aliases/symlinks can still be resolved downstream.
-		env.resolved[tool] = binaryPath
-		base := filepath.Base(binaryPath)
-		key := strings.TrimSuffix(base, filepath.Ext(base))
-		env.resolved[key] = binaryPath
+		if err := env.recordSelection(tool, binaryPath); err != nil {
+			return err
+		}
 
 		// Record every entrypoint directory for PrependToPath()/ToolchainDirs().
 		// A onedir (multi-file) package exposes commands that may live in more than
 		// one directory; a flat install (or a not-installed fallback) contributes
 		// only the primary binary's directory.
-		addEntrypointDirs(env, seenDir, entrypointDirsFunc(owner, repo, version), binaryPath)
+		addEntrypointDirs(env, seenDir, lookup.entrypointDirs(owner, repo, version), binaryPath)
 	}
+	return nil
 }
 
 // addEntrypointDirs appends the unique, absolute entrypoint directories for a
@@ -494,15 +525,87 @@ func addEntrypointDirs(env *ToolchainEnvironment, seen map[string]struct{}, dirs
 		dirs = []string{filepath.Dir(primaryBinaryPath)}
 	}
 	for _, dir := range dirs {
-		if !filepath.IsAbs(dir) {
-			if abs, err := filepath.Abs(dir); err == nil {
-				dir = abs
-			}
-		}
+		dir = absoluteToolPath(dir)
 		if _, ok := seen[dir]; ok {
 			continue
 		}
 		seen[dir] = struct{}{}
 		env.dirs = append(env.dirs, dir)
 	}
+}
+
+// ForExplicitDependencies prepares only the required tools, enforcing the install policy.
+func ForExplicitDependencies(config *schema.AtmosConfiguration, tools map[string]string) (*ToolchainEnvironment, error) {
+	defer perf.Track(config, "dependencies.ForExplicitDependencies")()
+
+	policy, err := InstallPolicy(config)
+	if err != nil {
+		return nil, err
+	}
+	ids := newToolIdentity(config, &envConfig{})
+	ids.localOnly = policy == schema.ToolchainInstallNever
+	plan, err := planToolDefaults(nil, tools, planRequest{}, ids)
+	if err != nil {
+		return nil, err
+	}
+	if ids.localOnly {
+		if err := requireInstalled(plan, ids); err != nil {
+			return nil, err
+		}
+	}
+	return newEnvironmentWithPresent(config, plan.install, plan.present, ids.withInstalledSelections)
+}
+
+// recordSelection rejects two providers for the same command before launching a child.
+func (e *ToolchainEnvironment) recordSelection(tool, binary string, names ...string) error {
+	if e.declarations == nil {
+		e.declarations = map[string]string{}
+	}
+	for _, key := range append(names, tool, normalizeExecutable(filepath.Base(binary))) {
+		if old, ok := e.resolved[key]; ok && old != binary {
+			return fmt.Errorf("%w: conflicting dependencies.tools[%q] and dependencies.tools[%q] select %s and %s for %s", errUtils.ErrDependencyResolution, e.declarations[key], tool, old, binary, key)
+		}
+		e.declarations[key] = tool
+		e.resolved[key] = binary
+	}
+	return nil
+}
+
+func (cfg *envConfig) resolveBinaryOwner(locator *toolchain.Installer, tool, version string) (string, string, error) {
+	if canonical := cfg.localIDs[tool]; canonical != "" {
+		owner, repo, _ := splitOwnerRepo(canonical)
+		return owner, repo, nil
+	}
+	if cfg.resolveFunc != nil {
+		return cfg.resolveFunc(tool)
+	}
+	return locator.ParseToolSpecWithVersion(tool, version)
+}
+
+func absoluteToolPath(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return abs
+}
+
+// prepareBinaryLookup fills missing lookup callbacks on the invocation-local configuration.
+func (cfg *envConfig) prepareBinaryLookup() *toolchain.Installer {
+	if cfg.resolveFunc != nil && cfg.findBinaryPath != nil && cfg.entrypointDirs != nil {
+		return nil
+	}
+	installer := toolchain.NewInstallerForConfig(cfg.config)
+	if cfg.findBinaryPath == nil {
+		cfg.findBinaryPath = installer.FindBinaryPath
+	}
+	if cfg.entrypointDirs == nil {
+		cfg.entrypointDirs = func(owner, repo, version string) []string {
+			return toolchain.EntrypointDirsForVersion(installer, owner, repo, version, false)
+		}
+	}
+	return installer
 }

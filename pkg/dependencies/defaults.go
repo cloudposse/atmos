@@ -2,10 +2,10 @@ package dependencies
 
 import (
 	"fmt"
-	"maps"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // defaultsRequest describes the run an environment is built for. The
@@ -118,6 +118,7 @@ func newEnvironmentWithDefaults(
 		opt(cfg)
 	}
 	ids := newToolIdentity(atmosConfig, cfg)
+	ids.localOnly = req.installedOnly || policy == schema.ToolchainInstallNever
 	plan, err := planToolDefaults(manifest, explicit, planRequest{use: use, selected: req.selected}, ids)
 	if err != nil {
 		return nil, fmt.Errorf("failed to overlay tool defaults: %w", err)
@@ -127,44 +128,43 @@ func newEnvironmentWithDefaults(
 			return nil, err
 		}
 	}
-	return newEnvironmentWithPresent(atmosConfig, plan.install, plan.present, opts...)
+	return newEnvironmentWithPresent(atmosConfig, plan.install, plan.present, append(opts, ids.withInstalledSelections)...)
 }
 
 // planToolDefaults decides which manifest entries are installed, which are
 // PATH-only, and which are dropped. Neither input map is mutated, including when
 // the installer later resolves version ranges in the returned install map.
 func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids *toolIdentity) (*toolPlan, error) {
-	plan := &toolPlan{
-		install: make(map[string]string, len(explicit)),
-		present: map[string]string{},
+	install, err := ids.mergeScope(nil, explicit)
+	if err != nil {
+		return nil, err
 	}
-	maps.Copy(plan.install, explicit)
-
+	plan := &toolPlan{install: install, present: map[string]string{}}
 	usable := usableDefaults(manifest)
-	// An explicit key always overrides the manifest entry with the same key.
-	for tool := range explicit {
+	for tool := range install {
 		delete(usable, tool)
 	}
 	if len(usable) == 0 {
 		return plan, nil
 	}
-
-	overridden, err := explicitIdentities(explicit, ids)
+	hosts := ids.hostIdentities(usable, install)
+	overridden, err := explicitIdentities(install, ids, hosts)
 	if err != nil {
 		return nil, err
 	}
-	groups, err := groupDefaults(usable, overridden, ids)
+	groups, err := groupDefaults(usable, overridden, ids, req, hosts)
 	if err != nil {
 		return nil, err
 	}
 
 	for i := range groups {
 		group := &groups[i]
-		if req.use == manifestInstallAll || (req.use == manifestSelected && ids.groupSelected(group, req.selected)) {
+		needsSelected := req.use == manifestSelected || group.version == toolchain.VersionSystem
+		if req.use == manifestInstallAll || (needsSelected && ids.groupSelected(group, req.selected)) {
 			plan.install[group.key()] = group.version
 			continue
 		}
-		if version, ok := ids.installedVersion(group.identity, group.version); ok {
+		if version, ok := ids.installedKey(group.key(), group.identity, group.version); ok {
 			plan.present[group.key()] = version
 		}
 	}
@@ -174,14 +174,21 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 // explicitIdentities resolves every explicit dependency to its owner/repo
 // identity so manifest entries for the same tool can be dropped. Explicit
 // dependencies stay strict: a resolution failure is an error.
-func explicitIdentities(explicit map[string]string, ids *toolIdentity) (map[string]bool, error) {
+func explicitIdentities(explicit map[string]string, ids *toolIdentity, hosts map[string]string) (map[string]bool, error) {
 	identities := make(map[string]bool, len(explicit))
 	for tool := range explicit {
-		id, err := ids.identity(tool)
+		raw, _, _ := ids.declarationIdentity(tool)
+		if id, ok := hosts[raw]; ok {
+			identities[id] = true
+			identities[raw] = true
+			continue
+		}
+		id, err := ids.identity(tool, explicit[tool], ids.localOnly)
 		if err != nil {
 			return nil, fmt.Errorf("resolve dependency %q: %w", tool, err)
 		}
 		identities[id] = true
+		identities[raw] = true
 	}
 	return identities, nil
 }

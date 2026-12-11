@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -27,7 +28,7 @@ func TestRootCommandInheritsInstalledProjectTools(t *testing.T) {
 			config.Toolchain.Install = policy
 			manifest := "hashicorp/terraform 1.15.9 1.14.0\njqlang/jq 1.7.1\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, ".tool-versions"), []byte(manifest), 0o600))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "atmos.yaml"), []byte("{}\n"), 0o600))
+			configureProjectToolTestCatalog(t, config)
 			selected := installCommandTool(t, installPath, "hashicorp", "terraform", "1.15.9")
 			otherVersion := installCommandTool(t, installPath, "hashicorp", "terraform", "1.14.0")
 			unlisted := installCommandTool(t, installPath, "hashicorp", "packer", "1.11.0")
@@ -85,7 +86,7 @@ func TestRootCommandContinuesWithoutUsableManifest(t *testing.T) {
 			root := t.TempDir()
 			config := &schema.AtmosConfiguration{BasePathAbsolute: root}
 			installPath := useNeverInstallToolchain(t, config)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "atmos.yaml"), []byte("{}\n"), 0o600))
+			configureProjectToolTestCatalog(t, config)
 			manifest := filepath.Join(root, ".tool-versions")
 			if kind == "unreadable" {
 				require.NoError(t, os.Mkdir(manifest, 0o755))
@@ -144,6 +145,19 @@ func TestInstalledProjectToolsLeavesPathWithoutDefaults(t *testing.T) {
 			assert.Equal(t, original, os.Getenv("PATH"))
 		})
 	}
+}
+
+// configureProjectToolTestCatalog supplies the same offline shorthand mapping to startup and scoped execution.
+func configureProjectToolTestCatalog(t *testing.T, config *schema.AtmosConfiguration) {
+	t.Helper()
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	config.Toolchain.Registries = []schema.ToolchainRegistry{{
+		Name: "fixture", Type: "atmos",
+		Tools: map[string]any{"hashicorp/terraform": map[string]any{"type": "github_release", "asset": "terraform"}},
+	}}
+	data, err := yaml.Marshal(map[string]any{"toolchain": map[string]any{"registries": config.Toolchain.Registries}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(config.BasePathAbsolute, "atmos.yaml"), data, 0o600))
 }
 
 // installCommandTool creates an executable fixture for PATH resolution without downloading a tool.

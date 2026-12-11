@@ -1,9 +1,7 @@
 
 👽 test linux/amd64
 
-Install one or more CLI binaries using metadata from the registry.
-
-The tool(s) should be specified in the format: owner/repo@version
+Install tools declared in the project versions file or named on the command line. Use owner/repo@version for a registry binary or system:jq@1.7.1 for a system package. Pass --dry-run to preview the plan.
 
 USAGE
 
@@ -28,11 +26,15 @@ FLAGS
 
       --default              Set as default version in .tool-versions
 
+      --dry-run              Preview installation without changing packages
+
   -h, --help                 help for install
 
       --max-concurrency int  Maximum number of tools to install concurrently (default 4)
 
       --reinstall            Reinstall even if already installed
+
+      --viewport             Show recent package manager output on a terminal
 
 
 

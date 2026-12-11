@@ -24,7 +24,7 @@ Toolchain registries define where Atmos finds tool metadata and binaries. Atmos 
 
 ## Registry Types
 
-Atmos supports two registry types, `aqua` and `atmos`, with the following configuration forms:
+Atmos supports `aqua`, `atmos` and `mise` registry types.
 
 ### 1. Aqua Registry
 
@@ -205,7 +205,7 @@ toolchain:
 4. Public Aqua registry (priority: 10)
 5. Error if tool not found in any registry
 
-The curated `atmos-builtin` registry is always included at priority 100. Set a custom registry's priority above 100 to override its definitions. When `toolchain.registries` is omitted, Atmos adds the default `aqua-public` registry at priority 10.
+The curated `atmos-builtin` registry is always included at priority 100. Set a custom registry's priority above 100 to override its definitions. When `toolchain.registries` is omitted, Atmos adds `mise-public` at priority 50 and `aqua-public` at priority 10. Explicit registry lists control which public catalogs participate in aggregate discovery.
 
 ## Inspect Configured Registries
 
@@ -373,7 +373,11 @@ toolchain:
 </File>
 
 <Note>
-Registry definitions are cached locally for performance. Use `atmos toolchain clean --cache-only --force` to clear registry/download caches while preserving installed binaries.
+Atmos caches the mapping from Aqua shorthands to repositories per source. Once a
+configured index has been fetched, `atmos toolchain env` can resolve its installed
+tools offline. If a higher-priority index has never been fetched, Atmos reports
+that the catalog is unavailable so it cannot silently choose a different binary.
+Use `atmos toolchain clean --cache-only --dry-run` to preview cache cleanup.
 </Note>
 
 ## Related Documentation
@@ -382,3 +386,40 @@ Registry definitions are cached locally for performance. Use `atmos toolchain cl
 - [Tool Aliases](/cli/configuration/toolchain/aliases) - Define convenient tool name aliases
 - [Toolchain Commands](/cli/commands/toolchain/usage) - Full command reference
 - [Aqua Registry](https://github.com/aquaproj/aqua-registry) - Browse available tools
+
+## Mise shorthand registry
+
+Configure a named mise registry to resolve published shorthands through supported
+Aqua backends. Atmos reads the registry metadata directly. The default source
+uses a bundled snapshot. To pin your own upstream revision, set `source` and
+`ref` on the registry. A local registry directory can also serve as the source.
+
+```yaml
+toolchain:
+  registries:
+    - name: mise-public
+      type: mise
+      priority: 50
+      source: https://github.com/jdx/mise
+      ref: 9c5c584c910b698f3f1607dafb55c0e990ceb4eb
+```
+
+```shell
+atmos toolchain registry list mise-public --limit 10
+atmos toolchain registry search jq --registry mise-public
+atmos toolchain info mise:mise-public/jq --output json
+```
+
+Use `mise:<registry>/<shorthand>` to select a specific catalog. This works in
+toolchain commands, project aliases, and `.tool-versions`. The shorter
+`mise:jq` searches the configured mise catalogs in priority order.
+
+The GitHub source above pins the catalog to a commit SHA. Atmos caches each
+remote mise archive for 24 hours. Different Git refs have separate cache entries.
+After the first successful fetch, offline discovery can use that archive even
+after the 24 hours expire. The bundled
+snapshot also supports offline catalog browsing. Installing a binary still
+requires the recipe and artifact to be available.
+
+For manager-specific package names and header-only requirements, configure an
+inline Atmos system recipe. [System package configuration](../../commands/toolchain/toolchain-packages.mdx)

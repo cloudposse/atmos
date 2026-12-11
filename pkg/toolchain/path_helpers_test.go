@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
 func TestGetCurrentPath_ReadsEnv(t *testing.T) {
@@ -51,8 +53,8 @@ func TestGetCurrentPath_EmptyFallback(t *testing.T) {
 func TestConstructFinalPath_BothEmpty(t *testing.T) {
 	// Edge case: both pathEntries and currentPath are empty.
 	result := constructFinalPath([]string{}, "")
-	// Should just be the separator.
-	assert.Equal(t, string(os.PathListSeparator), result)
+	// With no additions the inherited value is preserved verbatim.
+	assert.Empty(t, result)
 }
 
 func TestResolveDirPath_RelativeReturnsDir(t *testing.T) {
@@ -90,7 +92,7 @@ func TestConstructFinalPath(t *testing.T) {
 			name:        "empty entries",
 			pathEntries: []string{},
 			currentPath: "/usr/bin",
-			expected:    sep + "/usr/bin",
+			expected:    "/usr/bin",
 		},
 		{
 			name:        "empty current path",
@@ -244,6 +246,17 @@ func TestBuildPathEntriesWithLocator_Deduplication(t *testing.T) {
 	assert.Len(t, pathEntries, 1)
 	// But toolPaths should contain both tools.
 	assert.Len(t, toolPaths, 2)
+}
+
+func TestBuildPathEntriesReportsUnavailableCatalog(t *testing.T) {
+	locator := NewMockInstallLocator(gomock.NewController(t))
+	locator.EXPECT().ParseToolSpec("scanner").Return("", "", registry.ErrCatalogUnavailableOffline)
+	manifest := &ToolVersions{Tools: map[string][]string{"scanner": {"1.0"}}}
+
+	_, _, err := buildPathEntriesWithLocator(manifest, locator, false)
+
+	require.ErrorIs(t, err, registry.ErrCatalogUnavailableOffline)
+	require.ErrorContains(t, err, "scanner")
 }
 
 // TestBuildPathEntriesWithLocator_MixedSuccessAndFailure tests when some tools resolve and some fail.

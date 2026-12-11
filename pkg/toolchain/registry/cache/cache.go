@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -59,6 +60,16 @@ func NewFileStore(baseDir string) *FileStore {
 func (fs *FileStore) Get(ctx context.Context, key string) ([]byte, error) {
 	defer perf.Track(nil, "cache.FileStore.Get")()
 
+	return fs.read(key, true)
+}
+
+// GetIncludingExpired reads the most recent evidence for offline identity lookup.
+func (fs *FileStore) GetIncludingExpired(key string) ([]byte, error) {
+	defer perf.Track(nil, "cache.FileStore.GetIncludingExpired")()
+	return fs.read(key, false)
+}
+
+func (fs *FileStore) read(key string, fresh bool) ([]byte, error) {
 	cachePath := fs.getCachePath(key)
 
 	// Read cache file.
@@ -78,7 +89,7 @@ func (fs *FileStore) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 
 	// Check expiration.
-	if time.Now().After(entry.ExpiresAt) {
+	if fresh && time.Now().After(entry.ExpiresAt) {
 		return nil, ErrCacheExpired
 	}
 
@@ -110,7 +121,7 @@ func (fs *FileStore) Set(ctx context.Context, key string, data []byte, ttl time.
 	}
 
 	// Write to file. Cache file needs to be readable by other processes/users.
-	if err := os.WriteFile(cachePath, entryData, defaultFilePermissions); err != nil {
+	if err := filesystem.NewOSFileSystem().WriteFileAtomic(cachePath, entryData, defaultFilePermissions); err != nil {
 		return fmt.Errorf("failed to write cache file: %w", err)
 	}
 

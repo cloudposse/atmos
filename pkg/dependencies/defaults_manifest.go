@@ -1,16 +1,15 @@
 package dependencies
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 const (
-	systemVersion     = "system"
 	refVersionPrefix  = "ref:"
 	pathVersionPrefix = "path:"
 
@@ -27,7 +26,8 @@ var constraintOperatorTokens = map[string]bool{
 
 // defaultGroup is the set of manifest keys that identify one tool.
 type defaultGroup struct {
-	identity string
+	identity  string
+	systemKey string
 	// keys are the manifest keys, sorted. The first is the representative key
 	// handed to the installer.
 	keys    []string
@@ -35,7 +35,12 @@ type defaultGroup struct {
 }
 
 // key returns the first sorted manifest key as the group's deterministic representative.
-func (g *defaultGroup) key() string { return g.keys[0] }
+func (g *defaultGroup) key() string {
+	if g.systemKey != "" {
+		return g.systemKey
+	}
+	return g.keys[0]
+}
 
 // sortedKeys returns the keys of m in sorted order for deterministic output.
 func sortedKeys(m map[string]string) []string {
@@ -48,15 +53,13 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // usableDefaults drops manifest entries that cannot be applied as project
-// defaults: `system`, `ref:` and `path:` versions, and bare operator tokens.
+// defaults: `ref:` and `path:` versions, and bare operator tokens.
 // Dropped entries are logged and never abort a run.
 func usableDefaults(manifest map[string]string) map[string]string {
 	usable := make(map[string]string, len(manifest))
 	for _, tool := range sortedKeys(manifest) {
 		version := strings.TrimSpace(manifest[tool])
 		switch {
-		case version == systemVersion:
-			log.Debug("Skipping .tool-versions entry: version is system", logKeyTool, tool)
 		case strings.HasPrefix(version, refVersionPrefix), strings.HasPrefix(version, pathVersionPrefix):
 			log.Debug("Skipping .tool-versions entry: version is not an installable release", logKeyTool, tool, "version", version)
 		case constraintOperatorTokens[version]:
@@ -72,32 +75,24 @@ func usableDefaults(manifest map[string]string) map[string]string {
 // groupDefaults collapses manifest entries that identify the same tool. Entries
 // whose tool cannot be resolved, or that an explicit dependency overrides, are
 // skipped. The same tool pinned to two different versions is an error.
-func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity) ([]defaultGroup, error) {
+func groupDefaults(usable map[string]string, overridden map[string]bool, ids *toolIdentity, req planRequest, hosts map[string]string) ([]defaultGroup, error) {
 	byIdentity := make(map[string]int, len(usable))
 	var groups []defaultGroup
 	for _, tool := range sortedKeys(usable) {
-		id, err := ids.identity(tool)
-		if err != nil {
-			log.Debug("Skipping .tool-versions entry: tool cannot be resolved", logKeyTool, tool, "error", err)
-			continue
-		}
-		if overridden[id] {
-			log.Debug("Skipping .tool-versions entry: overridden by an explicit dependency", logKeyTool, tool)
+		id, system := ids.defaultIdentity(tool, usable[tool], req, hosts, overridden)
+		if id == "" {
 			continue
 		}
 		version := usable[tool]
 		idx, seen := byIdentity[id]
 		if !seen {
 			byIdentity[id] = len(groups)
-			groups = append(groups, defaultGroup{identity: id, keys: []string{tool}, version: version})
-			continue
+			groups = append(groups, defaultGroup{identity: id, version: version})
+			idx = len(groups) - 1
 		}
-		group := &groups[idx]
-		if group.version != version {
-			return nil, versionConflictError(id, group.keys[0], group.version, tool, version)
+		if err := groups[idx].add(tool, version, system); err != nil {
+			return nil, err
 		}
-		group.keys = append(group.keys, tool)
-		slices.Sort(group.keys)
 	}
 	return groups, nil
 }
@@ -111,4 +106,78 @@ func versionConflictError(identity, firstKey, firstVersion, secondKey, secondVer
 		WithContext(logKeyTool, identity).
 		WithContext("entries", firstKey+", "+secondKey).
 		Err()
+}
+
+// Host-only declarations can use their declared names. A different native selector
+// needs a catalog comparison before the two can be treated as equivalent.
+func (ids *toolIdentity) hostIdentities(manifest, explicit map[string]string) map[string]string {
+	versions := make(map[string]string)
+	nativeNames := make(map[string]bool)
+	for _, scope := range []map[string]string{manifest, explicit} {
+		for _, tool := range sortedKeys(scope) {
+			raw, system, err := ids.declarationIdentity(tool)
+			if err != nil {
+				continue
+			}
+			if system {
+				versions[raw] = scope[tool]
+			} else if scope[tool] != toolchain.VersionSystem {
+				nativeNames[raw] = true
+			}
+		}
+	}
+	for name := range versions {
+		delete(nativeNames, name)
+	}
+	hosts := make(map[string]string, len(versions))
+	for name, version := range versions {
+		hosts[name] = ids.hostIdentity(name, version, len(nativeNames) > 0)
+	}
+	return hosts
+}
+
+func (ids *toolIdentity) hostIdentity(name, version string, compareNative bool) string {
+	if _, _, canonical := splitOwnerRepo(name); canonical || !compareNative {
+		return name
+	}
+	if id, err := ids.nativeIdentity(name, version, ids.localOnly); err == nil {
+		return id
+	}
+	return name
+}
+
+func (ids *toolIdentity) defaultIdentity(tool, version string, req planRequest, hosts map[string]string, overridden map[string]bool) (string, bool) {
+	raw, system, err := ids.declarationIdentity(tool)
+	if err != nil || overridden[raw] {
+		return "", false
+	}
+	id, host := hosts[raw]
+	if !host {
+		localOnly := req.use == manifestPresentOnly || (req.use == manifestSelected && len(req.selected) == 0)
+		id, err = ids.identity(tool, version, localOnly)
+	}
+	if err != nil {
+		log.Debug("Skipping .tool-versions entry: tool cannot be resolved", logKeyTool, tool, "error", err)
+		return "", false
+	}
+	if overridden[id] {
+		log.Debug("Skipping .tool-versions entry: overridden by an explicit dependency", logKeyTool, tool)
+		return "", false
+	}
+	return id, system
+}
+
+func (g *defaultGroup) add(tool, version string, system bool) error {
+	if g.version != version {
+		compatible, err := compatibleVersion(g.version, version)
+		if err != nil {
+			return versionConflictError(g.identity, g.keys[0], g.version, tool, version)
+		}
+		g.version = compatible
+	}
+	if system && g.systemKey == "" {
+		g.systemKey = tool
+	}
+	g.keys = append(g.keys, tool)
+	return nil
 }

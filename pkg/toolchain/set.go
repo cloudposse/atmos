@@ -315,6 +315,9 @@ func (m *versionListModel) View() string {
 func SetToolVersion(toolName, version string, scrollSpeed int) error {
 	defer perf.Track(nil, "toolchain.SetToolVersion")()
 
+	if version == VersionSystem {
+		return setDefaultToolVersion(toolName, version)
+	}
 	// Resolve the tool name to handle aliases.
 	installer := NewInstaller()
 	spec, err := resolveToolName(toolName, installer)
@@ -360,9 +363,12 @@ func SetToolVersion(toolName, version string, scrollSpeed int) error {
 	// .tool-versions is keyed by whatever string is already on disk (often a
 	// short alias like "jq"); writing the canonical form here would create a
 	// second, disconnected entry instead of updating the existing one.
+	return setDefaultToolVersion(toolName, version)
+}
+
+func setDefaultToolVersion(toolName, version string) error {
 	filePath := GetToolVersionsFilePath()
-	err = AddToolToVersionsAsDefault(filePath, toolName, version)
-	if err != nil {
+	if err := AddToolToVersionsAsDefault(filePath, toolName, version); err != nil {
 		return fmt.Errorf("failed to set version: %w", err)
 	}
 

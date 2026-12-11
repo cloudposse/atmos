@@ -457,6 +457,8 @@ type EditorConfig struct {
 
 // Toolchain configures the built-in CLI toolchain management system for installing and managing external tools.
 type Toolchain struct {
+	// Prefer orders eligible installers for system requirements. The default is host, then atmos.
+	Prefer          []string                  `yaml:"prefer,omitempty" json:"prefer,omitempty" mapstructure:"prefer" jsonschema:"enum=host,enum=brew,enum=apt,enum=apk,enum=nix,enum=atmos"`
 	InstallPath     string                    `yaml:"install_path" json:"install_path" mapstructure:"install_path"`
 	MaxConcurrency  int                       `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" mapstructure:"max_concurrency"`
 	FilePath        string                    `yaml:"file_path" json:"file_path" mapstructure:"file_path"`
@@ -497,7 +499,7 @@ type ToolchainVerification struct {
 // ToolchainRegistry defines a registry source for tool metadata.
 type ToolchainRegistry struct {
 	Name     string         `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
-	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, url
+	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, mise
 	Source   string         `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
 	Ref      string         `yaml:"ref,omitempty" json:"ref,omitempty" mapstructure:"ref"` // Git ref (tag, branch, or commit) to pin registry version.
 	Priority int            `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`

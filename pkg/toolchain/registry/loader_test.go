@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,4 +123,31 @@ func TestIsGitHubURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCustomBrowseSourceFetchesRawIndex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/raw/team/tools/release/registry.yaml":
+			_, _ = w.Write([]byte("packages: [{repo_owner: team, repo_name: fixture, type: http}]"))
+		case "/raw/team/tools/broken/registry.yaml":
+			_, _ = w.Write([]byte("packages: ["))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("GITHUB_SERVER_URL", srv.URL)
+	config := &schema.ToolchainRegistry{Type: "aqua", Source: srv.URL + "/team/tools/blob/release/registry.yaml"}
+	reg, err := createRegistry(config)
+	require.NoError(t, err)
+	tool, err := reg.GetTool("team", "fixture")
+	require.NoError(t, err)
+	require.Equal(t, "team", tool.RepoOwner)
+
+	config.Ref = "broken"
+	reg, err = createRegistry(config)
+	require.NoError(t, err)
+	_, err = reg.GetToolWithVersion("team", "fixture", "v1")
+	require.ErrorIs(t, err, ErrRegistryParse)
 }

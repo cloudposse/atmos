@@ -114,5 +114,11 @@ func mergeToolVersion(parentVersion, childVersion string) (string, error) {
 	if _, err := semver.NewConstraint(childVersion); err != nil {
 		return "", fmt.Errorf("%w: invalid constraint %q: %w", errUtils.ErrDependencyConstraint, childVersion, err)
 	}
-	return childVersion + ", " + parentVersion, nil
+	var branches []string
+	for _, child := range strings.Split(childVersion, "||") {
+		for _, parent := range strings.Split(parentVersion, "||") {
+			branches = append(branches, strings.TrimSpace(child)+", "+strings.TrimSpace(parent))
+		}
+	}
+	return strings.Join(branches, " || "), nil
 }

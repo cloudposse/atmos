@@ -8,6 +8,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
 // InstallPolicy returns the validated toolchain.install policy. An unset policy is
@@ -63,11 +64,19 @@ func requireInstalled(plan *toolPlan, ids *toolIdentity) error {
 	resolved := make(map[string]string, len(plan.install))
 	for _, tool := range sortedKeys(plan.install) {
 		version := plan.install[tool]
-		id, err := ids.identity(tool)
+		_, system, err := ids.declarationIdentity(tool)
+		if err != nil {
+			return err
+		}
+		if system || version == toolchain.VersionSystem {
+			resolved[tool] = version
+			continue
+		}
+		id, err := ids.identity(tool, version, true)
 		if err != nil {
 			return fmt.Errorf("resolve dependency %q: %w", tool, err)
 		}
-		installed, ok := ids.installedVersion(id, version)
+		installed, ok := ids.installedKey(tool, id, version)
 		if !ok {
 			// Use the .tool-versions "tool version" form: "tool@version" renders as an
 			// email link in markdown error output.
@@ -104,12 +113,12 @@ func notInstalledError(missing []string) error {
 func installedOnly(deps map[string]string, ids *toolIdentity) map[string]string {
 	present := make(map[string]string, len(deps))
 	for _, tool := range sortedKeys(deps) {
-		id, err := ids.identity(tool)
+		id, err := ids.identity(tool, deps[tool], true)
 		if err != nil {
 			log.Debug("Skipping tool: cannot be resolved and toolchain.install is never", logKeyTool, tool, "error", err)
 			continue
 		}
-		version, ok := ids.installedVersion(id, strings.TrimSpace(deps[tool]))
+		version, ok := ids.installedKey(tool, id, strings.TrimSpace(deps[tool]))
 		if !ok {
 			log.Debug("Skipping tool: not installed and toolchain.install is never", logKeyTool, tool)
 			continue

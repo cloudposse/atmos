@@ -38,7 +38,7 @@ func checkTFLintAvailableImpl(atmosConfig *schema.AtmosConfiguration) (string, e
 		// any real .tool-versions problem with full context.
 		deps = nil
 	}
-	env, err := dependencies.NewEnvironmentFromDeps(atmosConfig, scopeToTFLint(deps))
+	env, err := dependencies.NewEnvironmentFromDeps(atmosConfig, dependencies.ForTool(atmosConfig, deps, Command))
 	if err != nil {
 		return "", nil //nolint:nilerr // best-effort optimization; let the per-target path handle it.
 	}
@@ -59,18 +59,6 @@ func combineToolchainPATH(projectPATH, componentPATH string) string {
 	default:
 		return componentPATH + string(os.PathListSeparator) + projectPATH
 	}
-}
-
-// scopeToTFLint narrows a full .tool-versions dependency map down to tflint's own entry,
-// if declared. It exists because dependencies.NewEnvironmentFromDeps installs every tool
-// in the map it's handed, so passing the unscoped map would trigger a real install pass
-// for every other pinned tool just to answer whether tflint is available.
-func scopeToTFLint(deps map[string]string) map[string]string {
-	scoped := map[string]string{}
-	if version, ok := deps[Command]; ok {
-		scoped[Command] = version
-	}
-	return scoped
 }
 
 // AffectedOptions contains the affected-component inputs accepted by the
