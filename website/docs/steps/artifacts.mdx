@@ -22,7 +22,7 @@ steps:
       paths: ["bin/handler"]
 ```
 
-If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
+If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." `checksum.changed` also reports a change when the artifact files no longer match the ones the step's last successful run left behind, for example after the same step ran for another target and rewrote a shared output. See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
 
 ## Fields
 

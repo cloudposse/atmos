@@ -147,7 +147,7 @@ func (p hookStepPolicy) recordSuccess(step *schema.WorkflowStep, index int) {
 	if step.Inputs == nil && step.Artifacts == nil {
 		return
 	}
-	if err := p.checker.RecordSuccess(step.Inputs, hookStepFreshnessDir(step), p.stateDir, p.scope, hookStepFreshnessName(step, index)); err != nil {
+	if err := p.checker.RecordStepSuccess(freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts}, freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}); err != nil {
 		log.Debug("Failed to record freshness state for hook step", "hook", p.scope, "step", step.Name, "error", err)
 	}
 }

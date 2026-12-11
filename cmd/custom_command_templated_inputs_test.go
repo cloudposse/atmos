@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -13,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -464,6 +466,31 @@ func TestCustomCommandFreshnessEnv_GlobalEnvPrecedence(t *testing.T) {
 	env := customCommandFreshnessEnv(newFreshnessStepVars(t), params)
 	assert.Equal(t, "global", env.Env["GLOBAL_ONLY"], "process < global env")
 	assert.Equal(t, "out", env.Env["BUILD_DIR"], "global env < command env")
+}
+
+func TestCustomCommandBaseEnv_OneEntryPerKeyGlobalWins(t *testing.T) {
+	t.Setenv("BUILD_DIR", "old")
+	env := customCommandBaseEnv(&schema.AtmosConfiguration{Env: map[string]string{"BUILD_DIR": "global"}})
+
+	var entries []string
+	for _, entry := range env {
+		if key, _, _ := strings.Cut(entry, "="); key == "BUILD_DIR" {
+			entries = append(entries, entry)
+		}
+	}
+	assert.Equal(t, []string{"BUILD_DIR=global"}, entries, "the process duplicate is dropped and the global value kept")
+
+	// Execution applies the step value with envpkg.UpdateEnvVar, which replaces only the first
+	// entry; with one entry the shell and freshness both see the step value.
+	executed := envpkg.UpdateEnvVar(env, "BUILD_DIR", "new")
+	assert.Equal(t, "new", envSliceToTemplateMap(executed)["BUILD_DIR"])
+	assert.NotContains(t, executed, "BUILD_DIR=global")
+}
+
+func TestUniqueEnvEntries(t *testing.T) {
+	got := uniqueEnvEntries([]string{"A=1", "B=2", "A=3", "C=", "B=4"})
+	assert.Equal(t, []string{"A=3", "B=4", "C="}, got, "the last value wins at the key's first position")
+	assert.Empty(t, uniqueEnvEntries(nil))
 }
 
 func TestCustomCommandFreshnessEnv_SequentialCommandEnv(t *testing.T) {

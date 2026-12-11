@@ -236,18 +236,48 @@ func (c *Checker) globSourcesAndArtifacts(baseDir string, sourcePatterns, artifa
 		result.sourceMatches = matches
 	}
 	if needs.artifactGlob() && len(artifactPatterns) > 0 {
-		for _, pattern := range artifactPatterns {
-			matches, globErr := c.globber.Glob(baseDir, pattern)
-			if globErr != nil {
-				return globResult{}, globErr
-			}
-			if len(matches) == 0 {
-				result.artifactsAllExist = false
-			}
-			result.artifactMatches = append(result.artifactMatches, matches...)
+		matches, allExist, err := c.globArtifacts(baseDir, artifactPatterns)
+		if err != nil {
+			return globResult{}, err
 		}
+		result.artifactMatches, result.artifactsAllExist = matches, allExist
 	}
 	return result, nil
+}
+
+// globArtifacts resolves the artifacts patterns against baseDir. The allExist result is false when any
+// pattern matches nothing.
+func (c *Checker) globArtifacts(baseDir string, patterns []string) (matches []string, allExist bool, err error) {
+	allExist = true
+	for _, pattern := range patterns {
+		found, globErr := c.globber.Glob(baseDir, pattern)
+		if globErr != nil {
+			return nil, false, globErr
+		}
+		if len(found) == 0 {
+			allExist = false
+		}
+		matches = append(matches, found...)
+	}
+	return matches, allExist, nil
+}
+
+// artifactsHash hashes the regular artifact files among matches. Directories are left out, since
+// only file content identifies what the step produced, and so are FIFOs, sockets, and devices,
+// since opening one to read it can block.
+func (c *Checker) artifactsHash(matches []string) (string, error) {
+	files := make([]string, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	for _, m := range matches {
+		if _, ok := seen[m]; ok {
+			continue
+		}
+		seen[m] = struct{}{}
+		if info, err := os.Stat(m); err == nil && info.Mode().IsRegular() {
+			files = append(files, m)
+		}
+	}
+	return c.hasher(files)
 }
 
 // buildStructuredRecords builds the per-file {path, mtime, checksum} records exposed as the bare
@@ -275,7 +305,7 @@ func (c *Checker) computeChangedFacts(needs freshnessNeeds, result globResult, i
 	}
 	if needs.checksum {
 		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
-		if checksumChangedVal, err = c.checksumChanged(result.sourceMatches, result.artifactsAllExist, id.StateDir, key); err != nil {
+		if checksumChangedVal, err = c.checksumChanged(&result, id.StateDir, key); err != nil {
 			return false, false, err
 		}
 	}
@@ -345,11 +375,20 @@ func sourcesMatchNothing(needs freshnessNeeds, sourcePatterns []string, result g
 func (c *Checker) RecordSuccess(inputs *schema.Inputs, baseDir, stateDir, scope, stepName string) error {
 	defer perf.Track(nil, "freshness.Checker.RecordSuccess")()
 
+	return c.RecordStepSuccess(StepDeclarations{Inputs: inputs}, StepIdentity{BaseDir: baseDir, StateDir: stateDir, Scope: scope, StepName: stepName})
+}
+
+// RecordStepSuccess records a step's success like RecordSuccess, and also the hash of the files
+// declared.Artifacts matches, so a later check skips the step only while its artifacts are still
+// the ones this run produced. Pass the same rendered declarations and identity the check uses.
+func (c *Checker) RecordStepSuccess(declared StepDeclarations, id StepIdentity) error {
+	defer perf.Track(nil, "freshness.Checker.RecordStepSuccess")()
+
 	var sourcePatterns []string
-	if inputs != nil {
-		sourcePatterns = inputs.Sources
+	if declared.Inputs != nil {
+		sourcePatterns = declared.Inputs.Sources
 	}
-	sources, err := globAll(c.globber, baseDir, sourcePatterns)
+	sources, err := globAll(c.globber, id.BaseDir, sourcePatterns)
 	if err != nil {
 		return err
 	}
@@ -357,8 +396,18 @@ func (c *Checker) RecordSuccess(inputs *schema.Inputs, baseDir, stateDir, scope,
 	if err != nil {
 		return err
 	}
-	key := c.stateKey(scope, stepName, baseDir, sourcePatterns)
-	return c.store.Save(stateDir, key, Record{SourcesHash: hash})
+	record := Record{SourcesHash: hash}
+	if declared.Artifacts != nil && len(declared.Artifacts.Paths) > 0 {
+		matches, _, err := c.globArtifacts(id.BaseDir, declared.Artifacts.Paths)
+		if err != nil {
+			return err
+		}
+		if record.ArtifactsHash, err = c.artifactsHash(matches); err != nil {
+			return err
+		}
+	}
+	key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
+	return c.store.Save(id.StateDir, key, record)
 }
 
 // resolvePreconditions reports whether every declared tool resolves on PATH. An empty Tools list
@@ -394,11 +443,11 @@ func (c *Checker) buildFileFacts(paths []string) ([]condition.FileFact, error) {
 	return facts, nil
 }
 
-func (c *Checker) checksumChanged(sources []string, artifactsAllExist bool, stateDir, key string) (bool, error) {
-	if !artifactsAllExist {
+func (c *Checker) checksumChanged(result *globResult, stateDir, key string) (bool, error) {
+	if !result.artifactsAllExist {
 		return true, nil
 	}
-	hash, err := c.hasher(sources)
+	hash, err := c.hasher(result.sourceMatches)
 	if err != nil {
 		return false, err
 	}
@@ -406,10 +455,19 @@ func (c *Checker) checksumChanged(sources []string, artifactsAllExist bool, stat
 	if err != nil {
 		return false, err
 	}
-	if !found {
+	if !found || record.SourcesHash != hash {
 		return true, nil
 	}
-	return record.SourcesHash != hash, nil
+	if record.ArtifactsHash == "" {
+		return false, nil
+	}
+	// The artifacts must still be the ones this record's run produced. Another run (for example
+	// the same step for another target) may have rewritten them since.
+	artifacts, err := c.artifactsHash(result.artifactMatches)
+	if err != nil {
+		return false, err
+	}
+	return record.ArtifactsHash != artifacts, nil
 }
 
 // timestampChanged compares the newest source mtime against the oldest artifact mtime,

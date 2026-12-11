@@ -201,9 +201,83 @@ func TestRecordSuccess_KeysStateByRenderedPatterns(t *testing.T) {
 	assert.False(t, facts.ChecksumChanged, "the recorded state must match the rendered patterns the check uses")
 
 	// Selecting another target is a different state key, so its first run executes.
-	facts, err = checker.Compute(when, render("web"), id)
+	webDecl := render("web")
+	facts, err = checker.Compute(when, webDecl, id)
 	require.NoError(t, err)
 	assert.True(t, facts.ChecksumChanged)
+
+	// Recording web's success keeps api's record: with no file edited, both targets are unchanged.
+	require.NoError(t, checker.RecordSuccess(webDecl.Inputs, tmpDir, tmpDir, id.Scope, id.StepName))
+	facts, err = checker.Compute(when, webDecl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "web reads back its own record")
+	facts, err = checker.Compute(when, apiDecl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "saving web's record must not overwrite api's")
+}
+
+func TestChecker_SharedArtifactRewrittenByAnotherTargetReruns(t *testing.T) {
+	tmpDir := t.TempDir()
+	api := filepath.Join(tmpDir, "api.txt")
+	web := filepath.Join(tmpDir, "web.txt")
+	out := filepath.Join(tmpDir, "out.txt")
+	require.NoError(t, os.WriteFile(api, []byte("api"), 0o644))
+	require.NoError(t, os.WriteFile(web, []byte("web"), 0o644))
+	checker := NewChecker(
+		WithGlobber(fakeGlobber{matches: map[string][]string{"api.txt": {api}, "web.txt": {web}, "out.txt": {out}}}),
+		WithStateStore(newFakeStateStore()),
+	)
+	raw := StepDeclarations{
+		Inputs:    &schema.Inputs{Sources: []string{"{{ .t }}.txt"}},
+		Artifacts: &schema.Artifacts{Paths: []string{"out.txt"}},
+	}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+	when := checksumChangedCondition(t)
+	// run renders the step for target, writes the artifact the way the step would, and records
+	// its success.
+	run := func(target string) StepDeclarations {
+		decl, err := PatternRenderer{StepName: "build", Render: replaceRender(map[string]string{"{{ .t }}": target})}.Apply(raw)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(out, []byte("built "+target), 0o644))
+		require.NoError(t, checker.RecordStepSuccess(decl, id))
+		return decl
+	}
+
+	apiDecl := run("api")
+	facts, err := checker.Compute(when, apiDecl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "api is up to date right after it ran")
+
+	run("web")
+	facts, err = checker.Compute(when, apiDecl, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "out.txt now holds web's output, so api must run again")
+
+	run("api")
+	facts, err = checker.Compute(when, apiDecl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged, "api's own output is back, so it skips again")
+}
+
+func TestChecker_RecordWithoutArtifactsHashKeepsSourcesOnlyCheck(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "src.txt")
+	out := filepath.Join(tmpDir, "out.txt")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("one"), 0o644))
+	checker := NewChecker(
+		WithGlobber(fakeGlobber{matches: map[string][]string{"src.txt": {src}, "out.txt": {out}}}),
+		WithStateStore(newFakeStateStore()),
+	)
+	decl := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src.txt"}}, Artifacts: &schema.Artifacts{Paths: []string{"out.txt"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+
+	// A record saved without artifacts (for example by an earlier Atmos) compares sources only.
+	require.NoError(t, checker.RecordSuccess(decl.Inputs, tmpDir, tmpDir, id.Scope, id.StepName))
+	require.NoError(t, os.WriteFile(out, []byte("two"), 0o644))
+	facts, err := checker.Compute(checksumChangedCondition(t), decl, id)
+	require.NoError(t, err)
+	assert.False(t, facts.ChecksumChanged)
 }
 
 func TestUnresolvedEnvKeys(t *testing.T) {
@@ -277,10 +351,19 @@ func TestEnvReads(t *testing.T) {
 		{"env piped", "{{ .env | toJson }}", nil, true},
 		{"printed env", "{{ .env }}", nil, true},
 		{"template call with root", `{{ define "x" }}{{ .env.A }}{{ end }}{{ template "x" . }}`, []string{"A"}, true},
+		{"template call with other data", `{{ define "x" }}{{ .env.A }}{{ end }}{{ template "x" "s" }}`, []string{"A"}, false},
+		{"nested template calls", `{{ define "y" }}{{ .env.B }}{{ end }}{{ define "x" }}{{ template "y" "s" }}{{ end }}{{ template "x" "s" }}`, []string{"B"}, false},
+		{"recursive template call", `{{ define "x" }}{{ if .env.A }}{{ template "x" "s" }}{{ end }}{{ end }}{{ template "x" "s" }}`, []string{"A"}, false},
+		{"uncalled definition", `{{ define "unused" }}{{ .env.REGION }}{{ end }}out/*.txt`, nil, false},
+		{"definition named like the analysis default", `{{ define "freshness" }}unused{{ end }}{{ if eq .env.REGION "east" }}east{{ else }}west{{ end }}/*.txt`, []string{"REGION"}, false},
+		{"definition replacing an empty root", `{{ define "step-pass-1" }}{{ .env.BUILD_DIR }}{{ end }}`, []string{"BUILD_DIR"}, false},
+		{"tpl renders with the root data", `{{ tpl "{{ .env.REGION }}" }}/*.txt`, nil, true},
+		{"tpl piped", `{{ "{{ .env.REGION }}" | tpl }}/*.txt`, nil, true},
+		{"tmpl namespace", `{{ tmpl.Inline "{{ .env.REGION }}" }}/*.txt`, nil, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			keys, dynamic, err := EnvReads(tc.text, delimiters.Default())
+			keys, dynamic, err := EnvReads("step-pass-1", tc.text, delimiters.Default())
 			require.NoError(t, err)
 			assert.Equal(t, tc.keys, keys)
 			assert.Equal(t, tc.dynamic, dynamic)
@@ -289,12 +372,16 @@ func TestEnvReads(t *testing.T) {
 }
 
 func TestEnvReadsCustomDelimitersAndParseError(t *testing.T) {
-	keys, dynamic, err := EnvReads("[[ .env.A ]]/{{ .env.B }}", delimiters.Delimiters{Left: "[[", Right: "]]"})
+	keys, dynamic, err := EnvReads("step-pass-1", "[[ .env.A ]]/{{ .env.B }}", delimiters.Delimiters{Left: "[[", Right: "]]"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"A"}, keys)
 	assert.False(t, dynamic)
 
-	_, _, err = EnvReads("{{ .env.A ", delimiters.Default())
+	_, _, err = EnvReads("step-pass-1", "{{ .env.A ", delimiters.Default())
+	require.Error(t, err)
+
+	// A definition that reuses the name the renderer executes fails there, so it fails here too.
+	_, _, err = EnvReads("step-pass-1", `{{ define "step-pass-1" }}x{{ end }}{{ .env.A }}`, delimiters.Default())
 	require.Error(t, err)
 }
 

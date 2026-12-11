@@ -21,7 +21,9 @@ func customCommandBaseEnv(atmosConfig *schema.AtmosConfiguration) []string {
 	defer perf.Track(atmosConfig, "cmd.customCommandBaseEnv")()
 
 	// Start with current environment + global env from atmos.yaml to inherit PATH and other variables.
-	env := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
+	// Each key is kept once, the global value winning, so a later command or step value that
+	// replaces the key replaces the only entry and the shell cannot pick up a stale duplicate.
+	env := uniqueEnvEntries(envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env))
 
 	// Expose the absolute path of the running atmos binary so custom command steps can
 	// re-invoke the SAME binary (e.g. `"${ATMOS_CLI_PATH:-atmos}" describe ...`) instead of
@@ -34,6 +36,23 @@ func customCommandBaseEnv(atmosConfig *schema.AtmosConfiguration) []string {
 		env = envpkg.EnsureBinaryInPath(env, execPath)
 	}
 	return env
+}
+
+// uniqueEnvEntries keeps one KEY=VALUE entry per key: the last value, at the position of the
+// key's first entry. Keys compare exactly, as envpkg.UpdateEnvVar compares them.
+func uniqueEnvEntries(env []string) []string {
+	out := make([]string, 0, len(env))
+	index := make(map[string]int, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if i, ok := index[key]; ok {
+			out[i] = entry
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, entry)
+	}
+	return out
 }
 
 // envSliceToTemplateMap converts KEY=VALUE entries to a map, a later entry winning over an earlier

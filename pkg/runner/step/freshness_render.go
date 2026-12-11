@@ -92,15 +92,21 @@ func (r *FreshnessEnvResult) UnresolvedReads(keys []string, dynamic bool) []stri
 
 	if dynamic {
 		keys = slices.Collect(maps.Keys(r.Env))
-		if r.opaque != nil {
-			keys = append(keys, opaqueAnyKey)
-		}
 	}
 	var out []string
 	for _, key := range keys {
 		if r.isUnresolved(key) && !slices.Contains(out, key) {
 			out = append(out, key)
 		}
+	}
+	// A dynamic read may also reach a key that only an Opaque layer sets, which Env does not list.
+	// That case is tracked apart from the keys in Env, so a real key spelled like opaqueAnyKey is
+	// still checked for its placeholder above.
+	if dynamic && r.opaque != nil && !slices.Contains(out, opaqueAnyKey) {
+		if _, ok := r.Unresolved[opaqueAnyKey]; !ok {
+			r.Unresolved[opaqueAnyKey] = fmt.Errorf("any key: %w", r.opaque)
+		}
+		out = append(out, opaqueAnyKey)
 	}
 	sort.Strings(out)
 	return out
@@ -109,8 +115,13 @@ func (r *FreshnessEnvResult) UnresolvedReads(keys []string, dynamic bool) []stri
 // opaqueAnyKey names "any key an Opaque layer may set" in UnresolvedReads results.
 const opaqueAnyKey = "*"
 
+// firstStepPassName is the name Variables.Resolve and ResolveWith give the template of their
+// first render pass. Analyzing a pattern under the same name makes a `define` parse as it does
+// when the pattern renders.
+const firstStepPassName = "step-pass-1"
+
 func (r *FreshnessEnvResult) isUnresolved(key string) bool {
-	if key != opaqueAnyKey && len(freshness.UnresolvedEnvKeys(r.Env[key])) > 0 {
+	if len(freshness.UnresolvedEnvKeys(r.Env[key])) > 0 {
 		return true
 	}
 	if r.opaque != nil && !r.settled[key] {
@@ -122,9 +133,10 @@ func (r *FreshnessEnvResult) isUnresolved(key string) bool {
 	return false
 }
 
-// readsUnresolved reports the unresolved keys the template text reads.
-func (v *Variables) readsUnresolved(result *FreshnessEnvResult, text string) []string {
-	keys, dynamic, err := freshness.EnvReads(text, v.TemplateDelimiters())
+// readsUnresolved reports the unresolved keys the template text reads when it renders as the
+// template named name.
+func (v *Variables) readsUnresolved(result *FreshnessEnvResult, name, text string) []string {
+	keys, dynamic, err := freshness.EnvReads(name, text, v.TemplateDelimiters())
 	if err != nil {
 		// Rendering fails on the same parse error, which the caller reports.
 		return nil
@@ -193,7 +205,7 @@ func (v *Variables) FreshnessEnvRenderer(stepName string, env FreshnessEnvResult
 	renderer := v.passChecked(&env).FreshnessPatternRenderer(stepName, env.Env)
 	renderer.Unresolved = env.Unresolved
 	renderer.UnresolvedReads = func(pattern string) []string {
-		return v.readsUnresolved(&env, pattern)
+		return v.readsUnresolved(&env, firstStepPassName, pattern)
 	}
 	return renderer
 }
@@ -212,7 +224,7 @@ func (v *Variables) applyFreshnessEnvValue(result, reads *FreshnessEnvResult, sc
 	case value.Literal || !v.TemplateDelimiters().Contains(value.Value):
 		result.Env[value.Key] = value.Value
 	default:
-		if keys := v.readsUnresolved(reads, value.Value); len(keys) > 0 {
+		if keys := v.readsUnresolved(reads, firstStepPassName, value.Value); len(keys) > 0 {
 			result.markUnresolved(value.Key, readsUnresolvedCause(reads, layerName, value.Key, keys))
 			return
 		}
@@ -246,7 +258,7 @@ func readsUnresolvedCause(reads *FreshnessEnvResult, layerName, key string, keys
 func (v *Variables) passChecked(result *FreshnessEnvResult) *Variables {
 	checked := *v
 	checked.templateRenderer = func(name, input string, data any) (string, error) {
-		if keys := v.readsUnresolved(result, input); len(keys) > 0 {
+		if keys := v.readsUnresolved(result, name, input); len(keys) > 0 {
 			return "", &freshness.UnresolvedReadsError{Keys: keys}
 		}
 		tree, _ := data.(map[string]any)

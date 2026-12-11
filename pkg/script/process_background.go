@@ -2,7 +2,11 @@ package script
 
 import (
 	"context"
+	"io"
+	"os"
 	"strings"
+
+	"golang.org/x/term"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -33,11 +37,25 @@ func RunStreamingProcess(ctx context.Context, runner process.Runner, call *Proce
 		return process.Result{ExitCode: -1}, err
 	}
 	defer func() { _ = streams.close() }()
+	if backgroundStdinIsTerminal(streams.spec.Stdin) {
+		// A child reading the terminal must stay in the terminal's foreground process group, so
+		// Atmos cannot signal its process tree as a unit. A grandchild could then outlive cancel()
+		// and keep its output open, and the child would compete with the script for the terminal.
+		return process.Result{ExitCode: -1}, serviceFailure(errUtils.ErrScriptInvalidArgument, nil,
+			"stdin_file %q is a terminal; a background process cannot read from a terminal", call.StdinFile)
+	}
 	result := runner.Run(ctx, process.TaskSpec{
 		Command: call.Argv[0], Args: call.Argv[1:], Dir: call.Dir, Env: ProcessEnvironment(call.Env, nil),
 		Streams: streams.spec,
 	})
 	return result, streams.close()
+}
+
+// backgroundStdinIsTerminal reports whether the stdin a background process would read is a
+// terminal. It is a variable so tests can stub the check.
+var backgroundStdinIsTerminal = func(stdin io.Reader) bool {
+	file, ok := stdin.(*os.File)
+	return ok && term.IsTerminal(int(file.Fd()))
 }
 
 // StreamingProcessError applies call's exit policy to a process run by RunStreamingProcess, as

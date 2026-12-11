@@ -259,24 +259,42 @@ func TemplatedPatterns(declared StepDeclarations, delims delimiters.Delimiters) 
 // found even though the value never appears in the result. Keys lists the keys read through
 // static references: `.env.KEY`, `$.env.KEY`, and `index .env "KEY"` (`Env` works the same). Dynamic reports that the
 // template may read any key, because it uses the `env` map or the root data as a whole (for
-// example `index .env $key`, `range .env`, or passing `.` to a function or template). A template
-// that does not parse returns the parse error; rendering it fails the same way.
-func EnvReads(text string, delims delimiters.Delimiters) (keys []string, dynamic bool, err error) {
+// example `index .env $key`, `range .env`, passing `.` to a function or template, or calling
+// `tpl` or a `tmpl` function, which render inline templates with the root data by default).
+//
+// The name argument is the name the renderer gives the template it executes, so a `define` parses here exactly
+// as it does there. Only the templates that name reaches through `template` calls are walked; a
+// definition that is never called does not run. A template that does not parse returns the parse
+// error; rendering it under the same name fails the same way.
+func EnvReads(name, text string, delims delimiters.Delimiters) (keys []string, dynamic bool, err error) {
 	defer perf.Track(nil, "freshness.EnvReads")()
 
 	delims = delims.Normalize()
-	tree := parse.New("freshness")
+	tree := parse.New(name)
 	tree.Mode = parse.SkipFuncCheck
 	treeSet := map[string]*parse.Tree{}
 	if _, err := tree.Parse(text, delims.Left, delims.Right, treeSet); err != nil {
 		return nil, false, err
 	}
 	walker := &envReadWalker{}
-	for _, t := range treeSet {
-		// A defined template can be called with the root data, so its dot counts as the root.
-		walker.list(t.Root, true)
+	// A definition named name replaces an empty root, as it does when the template executes.
+	root := tree
+	if named := treeSet[name]; named != nil {
+		root = named
 	}
-	walker.list(tree.Root, true)
+	walker.list(root.Root, true)
+	walked := map[string]bool{name: true}
+	for i := 0; i < len(walker.calls); i++ {
+		called := walker.calls[i]
+		if walked[called] {
+			continue
+		}
+		walked[called] = true
+		if t := treeSet[called]; t != nil {
+			// A called template can receive the root data, so its dot counts as the root.
+			walker.list(t.Root, true)
+		}
+	}
 	sort.Strings(walker.keys)
 	return walker.keys, walker.dynamic, nil
 }
@@ -285,6 +303,8 @@ func EnvReads(text string, delims delimiters.Delimiters) (keys []string, dynamic
 type envReadWalker struct {
 	keys    []string
 	dynamic bool
+	// calls lists the templates named by `template` actions, in the order they were found.
+	calls []string
 }
 
 // envOperand classifies a template operand by what it refers to.
@@ -336,6 +356,7 @@ func (w *envReadWalker) node(node parse.Node, dotIsRoot bool) {
 		w.list(n.List, false)
 		w.list(n.ElseList, dotIsRoot)
 	case *parse.TemplateNode:
+		w.calls = append(w.calls, n.Name)
 		w.escape(w.pipe(n.Pipe, dotIsRoot))
 	case *parse.ListNode:
 		w.list(n, dotIsRoot)
@@ -366,6 +387,11 @@ func (w *envReadWalker) pipe(pipe *parse.PipeNode, dotIsRoot bool) envOperand {
 // command walks one pipeline command and returns what its value refers to. Passing the root data
 // or the env map as a whole to a function or method makes the template dynamic.
 func (w *envReadWalker) command(cmd *parse.CommandNode, dotIsRoot bool) envOperand {
+	if rendersWithRootData(cmd.Args[0]) {
+		// The inline template is a string, so its reads cannot be seen here, and it renders with
+		// the root data unless another context is passed.
+		w.dynamic = true
+	}
 	if ident, ok := cmd.Args[0].(*parse.IdentifierNode); ok && ident.Ident == "index" && len(cmd.Args) > 1 {
 		return w.index(cmd.Args[1:], dotIsRoot)
 	}
@@ -433,6 +459,19 @@ func (w *envReadWalker) operand(node parse.Node, dotIsRoot bool) envOperand {
 		return w.pipe(n, dotIsRoot)
 	}
 	return operandOther
+}
+
+// rendersWithRootData reports whether fn names a function that renders a template with the root
+// data by default: `tpl`, or a function of the `tmpl` namespace (for example `tmpl.Inline`).
+func rendersWithRootData(fn parse.Node) bool {
+	switch n := fn.(type) {
+	case *parse.IdentifierNode:
+		return n.Ident == "tpl" || n.Ident == "tmpl"
+	case *parse.ChainNode:
+		ident, ok := n.Node.(*parse.IdentifierNode)
+		return ok && ident.Ident == "tmpl"
+	}
+	return false
 }
 
 // isEnvRoot reports whether name is a root data key that holds the env map (`env` or `Env`).

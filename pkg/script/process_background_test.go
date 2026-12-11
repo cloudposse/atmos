@@ -91,3 +91,34 @@ func TestStreamingProcessErrorAppliesCheck(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrScriptProcessFailed)
 	assert.Contains(t, err.Error(), "failed to start server")
 }
+
+func TestRunStreamingProcessRefusesTerminalStdin(t *testing.T) {
+	orig := backgroundStdinIsTerminal
+	t.Cleanup(func() { backgroundStdinIsTerminal = orig })
+	var checked io.Reader
+	backgroundStdinIsTerminal = func(stdin io.Reader) bool {
+		checked = stdin
+		return true
+	}
+	input := filepath.Join(t.TempDir(), "tty")
+	require.NoError(t, os.WriteFile(input, nil, 0o600))
+
+	// The runner is never called: a terminal stdin is refused before the process starts.
+	runner := NewMockRunner(gomock.NewController(t))
+	result, err := RunStreamingProcess(t.Context(), runner, &ProcessCall{Argv: []string{"tool"}, StdinFile: input})
+	require.ErrorIs(t, err, errUtils.ErrScriptInvalidArgument)
+	assert.Contains(t, err.Error(), "terminal")
+	assert.Equal(t, -1, result.ExitCode)
+	file, ok := checked.(*os.File)
+	require.True(t, ok, "the opened stdin_file is what is checked")
+	assert.Equal(t, input, file.Name())
+}
+
+func TestBackgroundStdinIsTerminalRejectsNonFiles(t *testing.T) {
+	assert.False(t, backgroundStdinIsTerminal(nil))
+	assert.False(t, backgroundStdinIsTerminal(bytes.NewBufferString("x")))
+	file, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	assert.False(t, backgroundStdinIsTerminal(file), "a character device that is not a terminal is accepted")
+}

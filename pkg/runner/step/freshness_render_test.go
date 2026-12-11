@@ -379,6 +379,54 @@ func TestFreshnessEnv_OpaqueLayer(t *testing.T) {
 	}
 }
 
+func TestFreshnessEnv_DefinitionsMatchTheRenderedTemplate(t *testing.T) {
+	request := func(pattern string) *FreshnessEnvRequest {
+		return &FreshnessEnvRequest{
+			Layers: []FreshnessEnvLayer{{
+				Name:       "command env",
+				Sequential: true,
+				Values:     []FreshnessEnvValue{{Key: "REGION", Deferred: true}},
+			}},
+			Declared: sourcesOf(pattern),
+		}
+	}
+
+	t.Run("a definition the analysis could confuse with its root still finds the branch read", func(t *testing.T) {
+		_, err := renderFreshness(NewVariables(), request(
+			`{{ define "freshness" }}unused{{ end }}{{ if eq .env.REGION "east" }}east{{ else }}west{{ end }}/*.txt`,
+		))
+		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+		assert.Contains(t, err.Error(), `"REGION"`)
+	})
+
+	t.Run("an uncalled definition does not make the pattern depend on its reads", func(t *testing.T) {
+		got, err := renderFreshness(NewVariables(), request(`{{ define "unused" }}{{ .env.REGION }}{{ end }}out/*.txt`))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"out/*.txt"}, got.Inputs.Sources)
+	})
+
+	t.Run("a called definition still fails", func(t *testing.T) {
+		_, err := renderFreshness(NewVariables(), request(`{{ define "dir" }}{{ .env.REGION }}{{ end }}{{ template "dir" . }}/*.txt`))
+		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	})
+}
+
+func TestFreshnessEnv_KeyNamedLikeTheOpaqueWildcard(t *testing.T) {
+	// A real env key spelled "*" is checked like any other key, so its placeholder cannot steer a
+	// branch without failing.
+	_, err := renderFreshness(NewVariables(), &FreshnessEnvRequest{
+		Layers: []FreshnessEnvLayer{{
+			Name:       "command env",
+			Sequential: true,
+			Values:     []FreshnessEnvValue{{Key: "*", Deferred: true}},
+		}},
+		Declared: sourcesOf(`{{ if eq (index .env "*") "east" }}east{{ else }}west{{ end }}/*.txt`),
+	})
+	require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvDeferred)
+	assert.NotContains(t, err.Error(), "west/*.txt")
+}
+
 func TestFreshnessEnv_SequentialValueReadingOwnKeyAfterOpaqueLayer(t *testing.T) {
 	_, err := renderFreshness(NewVariables(), &FreshnessEnvRequest{
 		Base: map[string]string{"PATH": "/usr/bin"},

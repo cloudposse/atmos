@@ -55,7 +55,7 @@ exec.run(argv, working_directory = ..., env = ..., output = "stream", check = Tr
     <dt>`stdin_file`</dt>
     <dd>
         (Optional) A path whose contents become the program's standard input, streamed from disk. It resolves like
-        [`fs.read_file`](/functions/automation/fs.read_file) and cannot be combined with `stdin`. On Linux and macOS it must be a regular file or a character device such as `/dev/null`; a FIFO, socket, or directory raises an error, because reading a FIFO can wait for a writer past the call's timeout. On Windows only a directory is refused.
+        [`fs.read_file`](/functions/automation/fs.read_file) and cannot be combined with `stdin`. On Linux and macOS it must be a regular file or a character device such as `/dev/null`; a FIFO, socket, or directory raises an error, because reading a FIFO can wait for a writer past the call's timeout. On Windows only a directory is refused. With `background = True`, a terminal such as `/dev/tty` is also refused: a program that reads the terminal must stay in its foreground process group, where `cancel()` could not stop the programs it starts.
     </dd>
 
     <dt>`stdout_file`</dt>

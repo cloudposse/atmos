@@ -1219,7 +1219,7 @@ func ExecuteWorkflow(
 			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
 			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
 			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(declared.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, step.Name); recErr != nil {
+			if recErr := freshnessChecker.RecordStepSuccess(declared, freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}); recErr != nil {
 				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
 			}
 		}
