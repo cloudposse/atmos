@@ -327,8 +327,8 @@ func TestDestroyVerifiesBackendState(t *testing.T) {
 	const empty = `{"version":4,"resources":[]}`
 	const deposed = `{"version":4,"resources":[{"module":"module.child","mode":"managed","instances":[{"deposed":"old"}]}]}`
 	for _, tc := range []struct {
-		name, state, show            string
-		destroyErr, readErr, wantErr error
+		name, state, show                     string
+		destroyErr, readErr, showErr, wantErr error
 	}{
 		{name: "ignored failure with surviving instance", state: deposed, wantErr: errUtils.ErrOperatorDestroyIncomplete},
 		{name: "empty remote state", state: empty},
@@ -339,7 +339,8 @@ func TestDestroyVerifiesBackendState(t *testing.T) {
 		{name: "plan is not state", show: `{"format_version":"1.0","planned_values":{}}`, wantErr: errUtils.ErrOperatorDestroyIncomplete},
 		{name: "unknown state", state: `{"version":5,"resources":[]}`, wantErr: errUtils.ErrOperatorDestroyIncomplete},
 		{name: "invalid state", state: "invalid", wantErr: errUtils.ErrOperatorDestroyIncomplete},
-		{name: "failed state read", readErr: context.Canceled, wantErr: context.Canceled},
+		{name: "failed state read", readErr: context.Canceled, wantErr: errUtils.ErrOperatorDestroyIncomplete},
+		{name: "failed empty-state verification", showErr: context.DeadlineExceeded, wantErr: errUtils.ErrOperatorDestroyIncomplete},
 		{name: "failed destroy", destroyErr: context.Canceled, wantErr: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -360,7 +361,8 @@ func TestDestroyVerifiesBackendState(t *testing.T) {
 				case "show":
 					require.Equal(t, []string{"terraform", "show", "app", "-s", "dev", "--", "-json"}, args)
 					_, err := io.WriteString(out, tc.show)
-					return err
+					require.NoError(t, err)
+					return tc.showErr
 				default:
 					t.Fatalf("unexpected command %v", args)
 					return nil
@@ -368,6 +370,12 @@ func TestDestroyVerifiesBackendState(t *testing.T) {
 			}
 			err := r.reconcileKind(t.Context(), true)
 			require.ErrorIs(t, err, tc.wantErr)
+			if tc.readErr != nil {
+				require.ErrorIs(t, err, tc.readErr)
+			}
+			if tc.showErr != nil {
+				require.ErrorIs(t, err, tc.showErr)
+			}
 			if tc.destroyErr != nil {
 				require.Equal(t, []string{"destroy"}, calls)
 			}

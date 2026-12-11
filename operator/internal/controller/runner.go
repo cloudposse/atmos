@@ -152,14 +152,14 @@ func (r *runner) destroyTerraform(ctx context.Context) error {
 	var state bytes.Buffer
 	err := r.command(ctx, &state, nil, cfg.AtmosCommand, "terraform", "state", "pull", r.spec.Component, "-s", r.spec.Stack)
 	if err != nil {
-		return fmt.Errorf("verify Terraform state after destroy: %w", err)
+		return fmt.Errorf("%w: verify Terraform state after destroy: %w", errUtils.ErrOperatorDestroyIncomplete, err)
 	}
 	if len(bytes.TrimSpace(state.Bytes())) == 0 {
 		// A never-created state and an ignored state-read error can both have
 		// empty stdout. Require the engine's structured empty-state response.
 		state.Reset()
 		if err := r.terraform(ctx, &state, "show", terraformArgsSeparator, "-json"); err != nil {
-			return fmt.Errorf("verify absent Terraform state: %w", err)
+			return fmt.Errorf("%w: verify absent Terraform state: %w", errUtils.ErrOperatorDestroyIncomplete, err)
 		}
 		var empty map[string]string
 		if json.Unmarshal(state.Bytes(), &empty) != nil || len(empty) != 1 || empty["format_version"] != "1.0" {
