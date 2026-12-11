@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 )
 
 // sep is the OS-specific path list separator (: on Unix, ; on Windows).
@@ -166,4 +168,37 @@ func TestPrependPathList(t *testing.T) {
 	assert.Equal(t, "b"+sep+"a"+sep+"c", prependPathList("a"+sep+"b"+sep+"c", "b"), "moved to the front, listed once")
 	assert.Equal(t, "x"+sep+"y"+sep+"a", prependPathList("a"+sep+"y", "x"+sep+"y"), "a list keeps its own order")
 	assert.Equal(t, "b"+sep+"a", prependPathList("a"+sep, "b"), "empty entries are dropped")
+}
+
+// The environment `atmos auth exec` and `atmos auth shell` prepare starts from the shell's
+// variables merged with the `env` section of atmos.yaml. When both set KUBECONFIG, the
+// atmos.yaml value is the inherited one: the integration's path goes ahead of it and the
+// shell's own paths are not in the list.
+func TestOverlayIntegrationEnvironment_GlobalKubeconfigReplacesShellKubeconfig(t *testing.T) {
+	shellPath := filepath.Join("home", "user", ".kube", "config")
+	globalPath := filepath.Join("repo", "kube", "config")
+	atmosPath := filepath.Join("xdg", "atmos", "kube", "config")
+
+	base := environListToMap(envpkg.MergeGlobalEnv(
+		[]string{"KUBECONFIG=" + shellPath},
+		map[string]string{"KUBECONFIG": globalPath},
+	))
+	result := overlayIntegrationEnvironment(base, map[string]string{"KUBECONFIG": atmosPath})
+
+	assert.Equal(t, atmosPath+sep+globalPath, result["KUBECONFIG"])
+	assert.NotContains(t, result["KUBECONFIG"], shellPath)
+}
+
+// With only the shell setting KUBECONFIG, the shell's paths are the inherited ones and stay.
+func TestOverlayIntegrationEnvironment_ShellKubeconfigKeptWithoutGlobal(t *testing.T) {
+	shellPath := filepath.Join("home", "user", ".kube", "config")
+	atmosPath := filepath.Join("xdg", "atmos", "kube", "config")
+
+	base := environListToMap(envpkg.MergeGlobalEnv(
+		[]string{"KUBECONFIG=" + shellPath},
+		map[string]string{"AWS_REGION": "us-east-2"},
+	))
+	result := overlayIntegrationEnvironment(base, map[string]string{"KUBECONFIG": atmosPath})
+
+	assert.Equal(t, atmosPath+sep+shellPath, result["KUBECONFIG"])
 }

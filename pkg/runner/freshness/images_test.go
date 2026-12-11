@@ -288,3 +288,44 @@ func TestComputeWithContext_CancelledContextFailsProbe(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrOCIRegistry)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+// A probe that ignores its context, as a stalled credential helper does, cannot hold Compute
+// past the caller's deadline. The answer is a registry error, never a "does not exist".
+func TestComputeWithContext_DeadlineEndsProbeThatIgnoresContext(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	stalled := func(context.Context, string, map[string]string) (bool, error) {
+		<-release
+		return false, nil
+	}
+	c := NewChecker(WithGlobber(fakeGlobber{}), WithStateStore(newFakeStateStore()), WithImageProber(stalled))
+	declared := StepDeclarations{Artifacts: &schema.Artifacts{Images: []string{"registry.example.com/app:1"}}}
+	dir := t.TempDir()
+	id := StepIdentity{BaseDir: dir, StateDir: dir, Scope: "wf", StepName: "build"}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := c.ComputeWithContext(ctx, checksumChangedCondition(t), declared, id)
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrOCIRegistry)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), 10*time.Second)
+}
+
+// A probe that answers before the deadline keeps its own answer, including "does not exist".
+func TestComputeWithContext_ProbeAnswerWinsBeforeDeadline(t *testing.T) {
+	missing := func(context.Context, string, map[string]string) (bool, error) { return false, nil }
+	c := NewChecker(WithGlobber(fakeGlobber{}), WithStateStore(newFakeStateStore()), WithImageProber(missing))
+	declared := StepDeclarations{Artifacts: &schema.Artifacts{Images: []string{"registry.example.com/app:1"}}}
+	dir := t.TempDir()
+	id := StepIdentity{BaseDir: dir, StateDir: dir, Scope: "wf", StepName: "build"}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	facts, err := c.ComputeWithContext(ctx, checksumChangedCondition(t), declared, id)
+
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged)
+}

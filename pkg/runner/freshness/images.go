@@ -13,9 +13,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// imageProbeTimeout bounds all registry probes for one Compute call, so an unreachable registry
-// cannot hang a step forever. A caller's shorter deadline (see ComputeWithContext) ends the
-// probes earlier.
+// imageProbeTimeout bounds how long one Compute call waits for all registry probes, so an
+// unreachable registry or a stalled credential helper cannot hang a step forever. A caller's
+// shorter deadline (see ComputeWithContext) ends the wait earlier.
 const imageProbeTimeout = 60 * time.Second
 
 // ImageProber reports whether a container image reference exists in its registry. The env
@@ -66,7 +66,7 @@ func (c *Checker) probeImages(parent context.Context, declared StepDeclarations,
 		if image == "" {
 			return fmt.Errorf("%w: artifacts.images entry %d is empty", errUtils.ErrOCIRegistry, i)
 		}
-		exists, err := c.imageProber(ctx, image, id.Env)
+		exists, err := c.probeWithin(ctx, image, id.Env)
 		if err != nil {
 			return errors.Join(errUtils.ErrOCIRegistry, fmt.Errorf("cannot check artifacts.images entry %q: %w", image, err))
 		}
@@ -75,4 +75,34 @@ func (c *Checker) probeImages(parent context.Context, declared StepDeclarations,
 		}
 	}
 	return nil
+}
+
+// imageProbeAnswer is one ImageProber result, carried out of the probe goroutine.
+type imageProbeAnswer struct {
+	exists bool
+	err    error
+}
+
+// probeWithin runs the ImageProber and stops waiting for it when ctx ends.
+//
+// The registry request honors ctx, but credential resolution before it does not: a Docker
+// credential helper is started without a context. Waiting on ctx here keeps the deadline true
+// for the whole probe. A probe that outlives ctx finishes in the background and its answer is
+// dropped; the caller gets ctx's error, never a "does not exist" answer.
+func (c *Checker) probeWithin(ctx context.Context, image string, env map[string]string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	// Buffered, so a probe that answers after ctx ended does not block forever.
+	answers := make(chan imageProbeAnswer, 1)
+	go func() {
+		exists, err := c.imageProber(ctx, image, env)
+		answers <- imageProbeAnswer{exists: exists, err: err}
+	}()
+	select {
+	case answer := <-answers:
+		return answer.exists, answer.err
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 }

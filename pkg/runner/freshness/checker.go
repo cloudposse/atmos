@@ -319,8 +319,10 @@ func (c *Checker) Compute(effectiveWhen schema.Condition, declared StepDeclarati
 }
 
 // ComputeWithContext is Compute for a caller that runs the step under a deadline or can cancel
-// it: ctx bounds the `artifacts.images` registry probes, so a step `timeout:` shorter than the
-// registry cap also ends the probes. The probes never run longer than the registry cap.
+// it: ctx bounds how long this call waits for the `artifacts.images` registry probes, credential
+// lookup included, so a step `timeout:` shorter than the registry cap also ends the wait. The
+// wait is never longer than the registry cap. A credential helper that does not answer in time
+// is not stopped; the call returns the deadline error without it.
 func (c *Checker) ComputeWithContext(ctx context.Context, effectiveWhen schema.Condition, declared StepDeclarations, id StepIdentity) (Facts, error) {
 	defer perf.Track(nil, "freshness.Checker.ComputeWithContext")()
 
