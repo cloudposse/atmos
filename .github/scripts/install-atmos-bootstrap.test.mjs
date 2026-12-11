@@ -13,6 +13,17 @@ async function fixture(t, runnerOS = 'Linux', runnerArch = 'X64') {
   t.after(() => rm(tempDir, { recursive: true, force: true }));
   return { version: '1.223.0', runnerOS, runnerArch, tempDir, pathFile: join(tempDir, 'path'), sleep: async () => {} };
 }
+test('installs a v-prefixed tracked release', async t => {
+  const options = await fixture(t);
+  options.version = 'v1.223.0';
+  const urls = [];
+  options.fetchImpl = async url => {
+    urls.push(url);
+    return new Response(url.endsWith('SHA256SUMS') ? `${digest}  atmos_1.223.0_linux_amd64\n` : binary);
+  };
+  await installAtmos(options);
+  assert.equal(urls[1], 'https://github.com/cloudposse/atmos/releases/download/v1.223.0/atmos_1.223.0_linux_amd64');
+});
 for (const [os, arch, target] of [
   ['Linux', 'X64', 'linux_amd64'], ['Linux', 'ARM64', 'linux_arm64'],
   ['macOS', 'X64', 'darwin_amd64'], ['macOS', 'ARM64', 'darwin_arm64'],

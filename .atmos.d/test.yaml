@@ -93,7 +93,6 @@ commands:
                       fail("No Python action test suites found")
                   for action in sorted(actions):
                       exec.run(["python", "-m", "unittest", "discover", "-s", action, "-p", "test_*.py", "-v"])
-                  exec.run(["python", "-m", "unittest", "discover", "-s", ".github/scripts", "-p", "test_*.py", "-v"])
 
           - name: packages
             description: Install, test, and typecheck packaged JavaScript and TypeScript actions

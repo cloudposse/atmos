@@ -233,11 +233,12 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Keeps the plugin manifests and explicitly managed current Atmos pins in
-  # step with stable releases. Runs inside the image the
+  # Keeps the Claude Code plugin manifests (agent-skills/.claude-plugin/plugin.json
+  # and .claude-plugin/marketplace.json) and current CI pins in step with each stable release, so
+  # `claude plugin update` can see new skills (#2895). Runs inside the image the
   # `docker` job just pushed: `atmos version track update` resolves the latest
-  # release (version.dependencies.atmos in atmos.yaml), verifies its assets and
-  # rewrites the manifests and current pins, then a single PR carries the change.
+  # release (version.dependencies.atmos in atmos.yaml) and `apply` rewrites the
+  # manifests and marked pins, then a PR carries the change.
   #
   # A sibling job rather than a workflow triggered by the image's
   # `registry_package` event: the image is pushed with the default GITHUB_TOKEN,
@@ -265,41 +266,21 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: "Update manifests and pins from the latest stable Atmos release"
+      - name: "Update manifests and CI pins from the resolved atmos version"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           previous=$(atmos version track get atmos)
-          previous=$(python3 .github/scripts/update-atmos-release-pins.py --choose "$previous" "$previous")
           atmos version track update
-          resolved=$(atmos version track get atmos)
-          current=$(python3 .github/scripts/update-atmos-release-pins.py --choose "$previous" "$resolved")
-          pending=$(python3 .github/scripts/update-atmos-release-pins.py --previous-pr)
-          if [ -n "$pending" ] && [ "$(python3 .github/scripts/update-atmos-release-pins.py --choose "$current" "$pending")" != "$current" ]; then
-            echo "An existing update branch already contains a newer release; preserving it."
-            git restore -- versions.lock.yaml
-            exit 0
-          fi
-          # The resolver refreshes resolved_at even when the version is unchanged.
-          # Preserve the committed lock in that case so reruns are genuine no-ops.
+          current=$(atmos version track get atmos)
+          # Avoid timestamp-only changes when the tracked version is unchanged.
           if [ "$previous" = "$current" ]; then
             git restore -- versions.lock.yaml
           fi
-          python3 .github/scripts/update-atmos-release-pins.py "$current"
           atmos version track apply
-          echo "ATMOS_RELEASE_VERSION=$current" >> "$GITHUB_ENV"
-
-      - name: "Check for changes"
-        id: changes
-        run: |
-          if git diff --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          echo "PLUGIN_VERSION=$current" >> "$GITHUB_ENV"
 
       - name: "Generate a token"
-        if: steps.changes.outputs.changed == 'true'
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: github-app
         with:
@@ -310,12 +291,11 @@ jobs:
           permission-workflows: write
 
       - name: "Create or update PR"
-        if: steps.changes.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
           token: ${{ steps.github-app.outputs.token }}
           branch: "chore/update-plugin-version"
-          title: "chore: update Atmos release pins to ${{ env.ATMOS_RELEASE_VERSION }}"
+          title: "chore: update Atmos release pins to ${{ env.PLUGIN_VERSION }}"
           delete-branch: true
           sign-commits: true
           add-paths: |
@@ -330,9 +310,7 @@ jobs:
             .github/workflows/native-ci.yml
             .github/workflows/local-action-tests.yml
             .oss-scanner/Dockerfile
-            examples/devcontainer-build/Dockerfile
-            examples/backstage/Dockerfile
           commit-message: |
-            chore: update Atmos release pins to ${{ env.ATMOS_RELEASE_VERSION }}
+            chore: update Atmos release pins to ${{ env.PLUGIN_VERSION }}
           base: ${{ github.event.repository.default_branch }}
           labels: "no-release"
