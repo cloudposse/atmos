@@ -435,7 +435,7 @@ func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
 		}
 	}
 	components := map[string]any{
-		"vpc":          component(stage, map[string]any{"component": "implicit", "stage": "dev"}),
+		"vpc":          component(stage+"-prod", map[string]any{"component": "implicit", "stage": "dev"}),
 		"explicit":     component("prod", map[string]any{"component": "vpc", "stage": "dev"}),
 		"implicit":     component("dev", map[string]any{"component": "vpc"}),
 		"other-tenant": component("dev", map[string]any{"component": "vpc", "tenant": "other"}),
@@ -457,6 +457,20 @@ func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{"explicit", "implicit"}, names)
+}
+
+func TestMatchContextFieldWithEmbeddedOutput(t *testing.T) {
+	t.Parallel()
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "env .namespace", ComponentOutput: true}.Encode()
+	ordinary := yamlsource.Source{Tag: "!terraform.state", Argument: "env .namespace"}.Encode()
+	nested := yamlsource.Source{Tag: "!template", Argument: output}.Encode()
+	for _, value := range []string{output, "prefix-" + output, ordinary + output + "-prod", nested + "-prod"} {
+		require.True(t, matchContextField("blue-prod", value, ""))
+		require.True(t, matchContextField(value, "blue-prod", ""))
+		require.True(t, matchContextField("", "blue-prod", value))
+	}
+	require.False(t, matchContextField("blue-prod", ordinary+"-prod", ""))
+	require.False(t, matchContextField("blue-prod", "green-prod", ""))
 }
 
 func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
