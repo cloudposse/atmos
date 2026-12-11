@@ -408,7 +408,7 @@ func TestBuildBinary(t *testing.T) {
 
 		require.NoError(t, Build{}.Binary("linux", "v1.2.3"))
 
-		wantDate, err := testutil.ExecGitOutput(root, "show", "-s", "--format=%cI", "HEAD")
+		wantDate, err := testutil.ExecGitOutput(root, "show", "--no-show-signature", "-s", "--format=%cI", "HEAD")
 		require.NoError(t, err)
 		_, err = time.Parse(time.RFC3339, wantDate)
 		require.NoError(t, err)
