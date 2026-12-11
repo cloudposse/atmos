@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,4 +216,75 @@ func TestCompute_ImageMissingMakesTimestampChanged(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, !exists, facts.TimestampChanged)
 	}
+}
+
+// ctxProber records the context each probe receives.
+type ctxProber struct {
+	deadlines []time.Time
+	errs      []error
+}
+
+func (p *ctxProber) probe(ctx context.Context, _ string, _ map[string]string) (bool, error) {
+	deadline, _ := ctx.Deadline()
+	p.deadlines = append(p.deadlines, deadline)
+	p.errs = append(p.errs, ctx.Err())
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func computeImagesWithContext(ctx context.Context, t *testing.T, p *ctxProber) error {
+	t.Helper()
+	c := NewChecker(WithGlobber(fakeGlobber{}), WithStateStore(newFakeStateStore()), WithImageProber(p.probe))
+	declared := StepDeclarations{Artifacts: &schema.Artifacts{Images: []string{"registry.example.com/app:1"}}}
+	dir := t.TempDir()
+	id := StepIdentity{BaseDir: dir, StateDir: dir, Scope: "wf", StepName: "build"}
+	if ctx == nil {
+		_, err := c.Compute(checksumChangedCondition(t), declared, id)
+		return err
+	}
+	_, err := c.ComputeWithContext(ctx, checksumChangedCondition(t), declared, id)
+	return err
+}
+
+// A caller deadline shorter than the registry cap bounds the image probes.
+func TestComputeWithContext_ShorterDeadlineBoundsImageProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	p := &ctxProber{}
+
+	require.NoError(t, computeImagesWithContext(ctx, t, p))
+
+	require.Len(t, p.deadlines, 1)
+	assert.WithinDuration(t, time.Now().Add(time.Second), p.deadlines[0], 2*time.Second)
+}
+
+// Without a caller deadline, and through Compute, the probes keep the registry cap.
+func TestComputeWithContext_KeepsRegistryCapWithoutShorterDeadline(t *testing.T) {
+	longer, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	for name, ctx := range map[string]context.Context{"Compute": nil, "background": context.Background(), "longer deadline": longer} {
+		t.Run(name, func(t *testing.T) {
+			p := &ctxProber{}
+
+			require.NoError(t, computeImagesWithContext(ctx, t, p))
+
+			require.Len(t, p.deadlines, 1)
+			assert.WithinDuration(t, time.Now().Add(imageProbeTimeout), p.deadlines[0], 5*time.Second)
+		})
+	}
+}
+
+// A cancelled caller context ends the probe with a registry error, never a "does not exist".
+func TestComputeWithContext_CancelledContextFailsProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p := &ctxProber{}
+
+	err := computeImagesWithContext(ctx, t, p)
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrOCIRegistry)
+	assert.ErrorIs(t, err, context.Canceled)
 }

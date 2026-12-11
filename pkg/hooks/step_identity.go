@@ -301,7 +301,7 @@ func (r *hookStepRun) shouldRun() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return r.policy.shouldRun(r.ctx, r.step, r.index, env)
+	return r.policy.shouldRun(r.runCtx, r.ctx, r.step, r.index, env)
 }
 
 // skipsForDryRun reports whether the step must not run because the component operation is a dry

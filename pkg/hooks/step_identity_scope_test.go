@@ -3,6 +3,7 @@ package hooks
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -247,6 +249,9 @@ func TestStepEnginesBoundIdentityByStepTimeout(t *testing.T) {
 		{name: "step without timeout", ctx: stepExecContext(&Hook{Kind: stepKindName, Type: schema.TaskTypeShell, With: shellStep("")}), run: stepEngine{}.Run},
 		{name: "steps with timeout", ctx: stepsExecContext(&Hook{Kind: stepsKindName, With: listStep("1h")}), run: stepsEngine{}.Run, wantDeadline: true},
 		{name: "steps without timeout", ctx: stepsExecContext(&Hook{Kind: stepsKindName, With: listStep("")}), run: stepsEngine{}.Run},
+		// A `kind: steps` child that omits `type:` is a shell step, so its timeout bounds identity too.
+		{name: "steps with timeout and omitted type", ctx: stepsExecContext(&Hook{Kind: stepsKindName, With: []any{shellStep("1h")}}), run: stepsEngine{}.Run, wantDeadline: true},
+		{name: "steps without timeout and omitted type", ctx: stepsExecContext(&Hook{Kind: stepsKindName, With: []any{shellStep("")}}), run: stepsEngine{}.Run},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -287,4 +292,78 @@ func TestStepEngineWithoutRetryReturnsStepErrorUnwrapped(t *testing.T) {
 			assert.NotErrorIs(t, err, errUtils.ErrStepTimeout)
 		})
 	}
+}
+
+// runUnderStepDeadline starts the `timeout:` deadline for the types that enforce it over the whole
+// step, including a step whose omitted type defaults to shell. Types that give `timeout:` another
+// meaning, such as sleep and http, run without that deadline.
+func TestRunUnderStepDeadlineByStepType(t *testing.T) {
+	tests := []struct {
+		stepType     string
+		wantDeadline bool
+	}{
+		{stepType: "", wantDeadline: true},
+		{stepType: schema.TaskTypeShell, wantDeadline: true},
+		{stepType: "sleep"},
+		{stepType: "http"},
+	}
+	for _, tt := range tests {
+		t.Run("type "+tt.stepType, func(t *testing.T) {
+			step := &schema.WorkflowStep{Name: "s", Type: tt.stepType, Timeout: "1h"}
+			called := false
+			err := runUnderStepDeadline(context.Background(), step, runnerstep.NewVariables(), func(ctx context.Context) error {
+				called = true
+				_, ok := ctx.Deadline()
+				assert.Equal(t, tt.wantDeadline, ok)
+				return nil
+			})
+			require.NoError(t, err)
+			assert.True(t, called)
+		})
+	}
+}
+
+// The registry check for `artifacts.images` runs under the step context, so a step deadline
+// also ends a registry that does not answer. Without a step context it keeps its own cap.
+func TestHookStepShouldRunPassesStepContextToRegistryProbe(t *testing.T) {
+	for name, withDeadline := range map[string]bool{"step deadline": true, "no step context": false} {
+		t.Run(name, func(t *testing.T) {
+			probe := &contextProbe{}
+			step := &schema.WorkflowStep{Name: "build", Artifacts: &schema.Artifacts{Images: []string{"registry.example.com/app:1"}}}
+			run, _, _ := newHookStepRun(t, &imageProbe{}, step)
+			run.policy.checker = freshness.NewChecker(freshness.WithImageProber(probe.probe))
+
+			limit := time.Now().Add(time.Hour)
+			if withDeadline {
+				stepCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Second))
+				defer cancel()
+				run.runCtx = stepCtx
+				limit = time.Now().Add(2 * time.Second)
+			}
+
+			_, err := run.shouldRun()
+			require.NoError(t, err)
+			require.Len(t, probe.deadlines, 1)
+			if withDeadline {
+				assert.True(t, probe.deadlines[0].Before(limit), "the probe must end with the step deadline")
+			} else {
+				assert.True(t, probe.deadlines[0].After(time.Now().Add(30*time.Second)), "the probe keeps the registry cap")
+				assert.True(t, probe.deadlines[0].Before(limit))
+			}
+		})
+	}
+}
+
+// contextProbe records the deadline each registry probe runs under.
+type contextProbe struct {
+	deadlines []time.Time
+}
+
+func (p *contextProbe) probe(ctx context.Context, _ string, _ map[string]string) (bool, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return false, errors.New("registry probe has no deadline")
+	}
+	p.deadlines = append(p.deadlines, deadline)
+	return true, nil
 }

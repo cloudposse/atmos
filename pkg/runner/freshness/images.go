@@ -13,9 +13,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// imageProbeTimeout bounds all registry probes for one Compute call. Compute has no context
-// parameter (its signature is shared with every caller), so the probes run on a fresh
-// background context; the timeout keeps an unreachable registry from hanging a step forever.
+// imageProbeTimeout bounds all registry probes for one Compute call, so an unreachable registry
+// cannot hang a step forever. A caller's shorter deadline (see ComputeWithContext) ends the
+// probes earlier.
 const imageProbeTimeout = 60 * time.Second
 
 // ImageProber reports whether a container image reference exists in its registry. The env
@@ -51,14 +51,14 @@ func declaredImages(artifacts *schema.Artifacts) []string {
 // When no inputs are declared and at least one image is, result.existenceOnly is set. An image
 // is remote state, and a fresh CI runner has no local state record, so requiring one would
 // rebuild an image that already exists; checksum.changed then depends on existence alone.
-func (c *Checker) probeImages(declared StepDeclarations, needs freshnessNeeds, id StepIdentity, result *globResult) error {
+func (c *Checker) probeImages(parent context.Context, declared StepDeclarations, needs freshnessNeeds, id StepIdentity, result *globResult) error {
 	images := declaredImages(declared.Artifacts)
 	if len(images) == 0 || !needs.artifactGlob() {
 		return nil
 	}
 	result.existenceOnly = declared.Inputs == nil
 
-	ctx, cancel := context.WithTimeout(context.Background(), imageProbeTimeout)
+	ctx, cancel := context.WithTimeout(parent, imageProbeTimeout)
 	defer cancel()
 
 	for i, entry := range images {

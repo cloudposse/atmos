@@ -1,6 +1,7 @@
 package freshness
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -314,6 +315,15 @@ func (c *Checker) computeChangedFacts(needs freshnessNeeds, result globResult, i
 func (c *Checker) Compute(effectiveWhen schema.Condition, declared StepDeclarations, id StepIdentity) (Facts, error) {
 	defer perf.Track(nil, "freshness.Checker.Compute")()
 
+	return c.ComputeWithContext(context.Background(), effectiveWhen, declared, id)
+}
+
+// ComputeWithContext is Compute for a caller that runs the step under a deadline or can cancel
+// it: ctx bounds the `artifacts.images` registry probes, so a step `timeout:` shorter than the
+// registry cap also ends the probes. The probes never run longer than the registry cap.
+func (c *Checker) ComputeWithContext(ctx context.Context, effectiveWhen schema.Condition, declared StepDeclarations, id StepIdentity) (Facts, error) {
+	defer perf.Track(nil, "freshness.Checker.ComputeWithContext")()
+
 	var facts Facts
 
 	if declared.Preconditions != nil {
@@ -331,7 +341,7 @@ func (c *Checker) Compute(effectiveWhen schema.Condition, declared StepDeclarati
 		return Facts{}, err
 	}
 
-	if err = c.probeImages(declared, needs, id, &result); err != nil {
+	if err = c.probeImages(ctx, declared, needs, id, &result); err != nil {
 		return Facts{}, err
 	}
 

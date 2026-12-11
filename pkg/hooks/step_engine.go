@@ -113,7 +113,7 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		// The step runs once. Its `timeout:` deadline starts here, so it also bounds applying
 		// the step's identity, and the step's own error is returned as it is.
 		runErr = runUnderStepDeadline(runCtx, ws, vars, run)
-	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
+	case runnerstep.StepTimeoutBoundsRetries(effectiveStepType(ws.Type)):
 		// One `timeout:` deadline bounds the whole step, retries and backoff included.
 		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	default:
@@ -131,10 +131,19 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 // it over its whole execution, so the deadline also bounds applying the step's identity. Other
 // step types give `timeout:` their own meaning and run fn with ctx unchanged.
 func runUnderStepDeadline(ctx context.Context, step *schema.WorkflowStep, vars *runnerstep.Variables, fn func(ctx context.Context) error) error {
-	if !runnerstep.StepTimeoutBoundsRetries(step.Type) {
+	if !runnerstep.StepTimeoutBoundsRetries(effectiveStepType(step.Type)) {
 		return fn(ctx)
 	}
 	return runnerstep.RunWithStepDeadline(ctx, step, vars, fn)
+}
+
+// effectiveStepType returns the type the executor runs for a step: a `kind: steps` child that
+// omits `type:` is a shell step.
+func effectiveStepType(stepType string) string {
+	if strings.TrimSpace(stepType) == "" {
+		return schema.TaskTypeShell
+	}
+	return stepType
 }
 
 // verifyStepHookType checks, at preflight, that a step-kind hook names a
