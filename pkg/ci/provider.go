@@ -10,6 +10,12 @@ type Provider = provider.Provider
 // LabelReader is an optional CI capability for reading current review labels.
 type LabelReader = provider.LabelReader
 
+// EventMetadata is the read-only identity of the CI event that triggered the run.
+type EventMetadata = provider.EventMetadata
+
+// EventMetadataReader is an optional CI capability for reading event metadata without resolving a base.
+type EventMetadataReader = provider.EventMetadataReader
+
 // BaseResolution contains the resolved base commit for affected detection.
 type BaseResolution = provider.BaseResolution
 

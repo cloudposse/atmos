@@ -50,16 +50,31 @@ func terraformMapping(op dtos.Operation) component.ExitCodeMapping {
 // applyTerraformEntry adds the shared entry fields to a Terraform execution entry:
 // the operation, the raw exit code and the classified state.
 // A subcommand that is not an operation leaves the entry unchanged.
-func applyTerraformEntry(execData map[string]any, subCommand string, exitCode int) {
+// notChanges marks an exit code 2 that is not a genuine detailed-plan "changes present"
+// result, such as a before-plan prerequisite failure. It classifies as failed while the
+// raw exit code is preserved.
+func applyTerraformEntry(execData map[string]any, subCommand string, exitCode int, notChanges bool) {
 	op, ok := terraformOperation(subCommand)
 	if !ok {
 		return
 	}
 
+	mapping := terraformMapping(op)
+	if notChanges && exitCode == 2 {
+		codes := make(map[int]dtos.State, len(mapping.Codes))
+		for code, state := range mapping.Codes {
+			if code != 2 {
+				codes[code] = state
+			}
+		}
+		mapping.Codes = codes
+		mapping.Default = dtos.StateFailed
+	}
+
 	entry := proexec.NewEntry(&proexec.EntryInput{
 		Operation: op,
 		Result:    component.Result{ExitCode: exitCode},
-		Mapping:   terraformMapping(op),
+		Mapping:   mapping,
 	})
 	entry.ApplyTo(execData)
 }
