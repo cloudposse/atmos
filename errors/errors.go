@@ -102,6 +102,7 @@ var (
 	ErrWorkdirSourceKeyInvalid               = errors.New("workdir source map keys must be strings")
 	ErrUnsafeVendorTarget                    = errors.New("unsafe vendor target directory")
 	ErrInvalidConfig                         = errors.New("invalid configuration")
+	ErrUnknownTerraformSection               = errors.New("unknown section under components.terraform")
 	ErrStackBasePathMissing                  = errors.New("stack base path must be provided in 'stacks.base_path' config or ATMOS_STACKS_BASE_PATH' ENV variable")
 	ErrStackIncludedPathsMissing             = errors.New("at least one path must be provided in 'stacks.included_paths' config or ATMOS_STACKS_INCLUDED_PATHS' ENV variable")
 	ErrSpecifiedConfigNotFound               = errors.New("specified config file not found")
@@ -241,8 +242,25 @@ var (
 	// These errors indicate the data is not available but do not represent API failures.
 	ErrTerraformStateNotProvisioned = errors.New("terraform state not provisioned")
 	ErrTerraformOutputNotFound      = errors.New("terraform output not found")
-	ErrTerraformOutputFailed        = errors.New("failed to retrieve terraform outputs")
-	ErrParseTerraformOutput         = errors.New("failed to parse terraform output")
+
+	// ErrTerraformStateInaccessible marks a Terraform state read that failed because the
+	// current environment is not allowed to read the backend: access denied (HTTP 403),
+	// credentials that are expired, invalid, or empty, or an AWS profile that is not configured
+	// locally. A credential chain that finds nothing at all is not included. Backends attach
+	// it only to failures on that allow-list, so a misspelled bucket, a wrong region,
+	// throttling, or a network error never carries it. In a multi-account repository it is an expected condition, which
+	// is why warn/silent error mode may degrade it to `(computed)` (edition-gated).
+	ErrTerraformStateInaccessible = errors.New("terraform state backend is not accessible with the current credentials")
+
+	// ErrStaticRemoteStateOutputMissing marks a `!terraform.state` read against a `static`
+	// remote-state backend whose declared outputs do not contain the requested key. The
+	// outputs of a static backend are written in the stack manifest, so a missing key is a
+	// manifest typo, never an environmental condition. It is deliberately distinct from
+	// ErrTerraformOutputNotFound, which means "not provisioned yet" and is recoverable.
+	ErrStaticRemoteStateOutputMissing = errors.New("static remote state output not declared")
+
+	ErrTerraformOutputFailed = errors.New("failed to retrieve terraform outputs")
+	ErrParseTerraformOutput  = errors.New("failed to parse terraform output")
 
 	// Terraform output component configuration errors.
 	ErrMissingExecutable      = errors.New("component does not have 'command' (executable) defined")
@@ -394,6 +412,11 @@ var (
 	ErrInvalidFormat        = errors.New("invalid format")
 	ErrOutputFormat         = errors.New("output format error")
 
+	// ErrHCLInvalidAttributeName is returned when HCL output would need a top-level attribute name that is not an
+	// HCL identifier (for example a --flatten name built from a nested map key with a space). HCL cannot quote
+	// top-level attribute names, so the file would not parse.
+	ErrHCLInvalidAttributeName = errors.New("output name is not a valid HCL attribute name")
+
 	// File operation errors.
 	ErrRefusingToDeleteSymlink = ErrRefuseDeleteSymbolicLink
 
@@ -417,6 +440,9 @@ var (
 
 	ErrReadFile    = errors.New("error reading file")
 	ErrInvalidFlag = errors.New("invalid flag")
+
+	// Output key transformation errors (--flatten, --uppercase).
+	ErrOutputKeyCollision = errors.New("two outputs map to the same name")
 
 	// ErrForbiddenSelectorFunction enforces the selector purity contract:
 	// metadata.tags/metadata.labels drive scoping decisions before evaluation,

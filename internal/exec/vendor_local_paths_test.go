@@ -25,11 +25,11 @@ func TestVendorLocalFileURL(t *testing.T) {
 			require.NoError(t, os.Mkdir(path, 0o700))
 		}
 		uri := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}).String()
-		oci, local, file, err := determineSourceType(&uri, root)
+		st, err := determineSourceType(&uri, root)
 		require.NoError(t, err)
-		require.False(t, oci)
-		require.True(t, local)
-		require.Equal(t, singleFile, file)
+		require.False(t, st.UseOciScheme)
+		require.True(t, st.UseLocalFileSystem)
+		require.Equal(t, singleFile, st.SourceIsLocalFile)
 		require.Equal(t, path, uri)
 	}
 }
@@ -39,11 +39,12 @@ func TestVendorAbsoluteTarget(t *testing.T) {
 	target := filepath.Join(root, "destination")
 	for _, declared := range []string{target, "destination"} {
 		packages, err := processTargets(&processTargetsParams{
-			AtmosConfig:          &schema.AtmosConfiguration{},
-			VendorConfigFilePath: root,
-			URI:                  filepath.Join(root, "source"),
-			PkgType:              install.PkgTypeLocal,
-			Source:               &schema.AtmosVendorSource{Targets: schema.AtmosVendorTargets{{Path: declared}}},
+			AtmosConfig:    &schema.AtmosConfiguration{},
+			SourceBasePath: root,
+			TargetBasePath: root,
+			URI:            filepath.Join(root, "source"),
+			PkgType:        install.PkgTypeLocal,
+			Source:         &schema.AtmosVendorSource{Targets: schema.AtmosVendorTargets{{Path: declared}}},
 		})
 		require.NoError(t, err)
 		require.Len(t, packages, 1)
@@ -64,11 +65,11 @@ func TestVendorFixtureLocalSources(t *testing.T) {
 		checked++
 		t.Run(source.Component, func(t *testing.T) {
 			uri := source.Source
-			oci, local, file, err := determineSourceType(&uri, manifestDir)
+			st, err := determineSourceType(&uri, manifestDir)
 			require.NoError(t, err)
-			require.False(t, oci)
-			require.True(t, local)
-			require.False(t, file)
+			require.False(t, st.UseOciScheme)
+			require.True(t, st.UseLocalFileSystem)
+			require.False(t, st.SourceIsLocalFile)
 			base := t.TempDir()
 			target := filepath.Join(base, "component")
 			pkg := install.NewAtmosVendorPackage(&install.AtmosPackageParams{
@@ -112,12 +113,12 @@ func TestVendorRelativeFileURL(t *testing.T) {
 					expected = filepath.Join(sourceDir, "main.tf")
 				}
 				uri := (&url.URL{Scheme: "file", Host: host, Path: path}).String()
-				oci, local, file, err := determineSourceType(&uri, manifestDir)
+				st, err := determineSourceType(&uri, manifestDir)
 				require.NoError(t, err)
-				require.False(t, oci)
-				require.True(t, local)
+				require.False(t, st.UseOciScheme)
+				require.True(t, st.UseLocalFileSystem)
 				require.Equal(t, expected, uri)
-				require.Equal(t, singleFile, file)
+				require.Equal(t, singleFile, st.SourceIsLocalFile)
 				if singleFile {
 					continue
 				}

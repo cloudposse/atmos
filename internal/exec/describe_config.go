@@ -48,7 +48,7 @@ func (d *describeConfigExec) ExecuteDescribeConfigCmd(query, format, output stri
 	var res any = d.atmosConfig
 	var err error
 	if query != "" {
-		res, err = u.EvaluateYqExpression(d.atmosConfig, d.atmosConfig, query)
+		res, err = u.EvaluateYqExpressionWithSources(d.atmosConfig, d.atmosConfig, query)
 		if err != nil {
 			return err
 		}

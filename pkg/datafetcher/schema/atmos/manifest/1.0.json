@@ -42,6 +42,9 @@
     "packer": {
       "$ref": "#/definitions/packer"
     },
+    "ansible": {
+      "$ref": "#/definitions/ansible"
+    },
     "vars": {
       "$ref": "#/definitions/vars"
     },
@@ -71,6 +74,9 @@
     },
     "secrets": {
       "$ref": "#/definitions/component_secrets"
+    },
+    "auth": {
+      "$ref": "#/definitions/component_auth"
     },
     "overrides": {
       "$ref": "#/definitions/overrides"
@@ -416,7 +422,7 @@
     },
     "components": {
       "title": "components",
-      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, packer) and custom component types defined in custom commands.",
+      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, aws/cloudformation, packer, ansible, container, emulator) and custom component types defined in custom commands.",
       "oneOf": [
         {
           "type": "string",
@@ -444,6 +450,9 @@
             "packer": {
               "$ref": "#/definitions/packer_components"
             },
+            "ansible": {
+              "$ref": "#/definitions/ansible_components"
+            },
             "container": {
               "$ref": "#/definitions/container_components"
             },
@@ -469,6 +478,9 @@
           "properties": {
             "vars": {
               "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
@@ -684,6 +696,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -865,6 +880,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "driver": {
               "type": "string",
               "description": "Built-in emulator driver, e.g. `floci/aws`, `k3s`, `openbao`, `registry`, `gitea`."
@@ -952,6 +970,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "composition": {
               "type": "string",
               "description": "Name of the composition this component is a member of (must be declared under the top-level `compositions` section)."
@@ -1198,6 +1219,9 @@
           "properties": {
             "vars": {
               "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "env": {
               "$ref": "#/definitions/env"
@@ -1780,6 +1804,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -1831,6 +1858,116 @@
     "packer_component_manifest": {
       "title": "packer_component_manifest",
       "description": "packer component manifest",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "metadata": {
+              "$ref": "#/definitions/metadata"
+            },
+            "component": {
+              "$ref": "#/definitions/component"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "locals": {
+              "$ref": "#/definitions/locals"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible": {
+      "title": "ansible",
+      "description": "Ansible section. Defaults merged into every Ansible component in the stack.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible_components": {
+      "title": "ansible_components",
+      "description": "Ansible components section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[/a-zA-Z0-9-_{}. ]+$": {
+              "$ref": "#/definitions/ansible_component_manifest"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ansible_component_manifest": {
+      "title": "ansible_component_manifest",
+      "description": "Ansible component manifest. The playbook and inventory are configured under `settings.ansible`.",
       "oneOf": [
         {
           "type": "string",
@@ -3392,7 +3529,9 @@
     },
     "depends_on": {
       "title": "depends_on",
-      "description": "Depends_on section",
+      "description": "Depends_on section. Deprecated: use `dependencies.components` instead, which uses a simpler list syntax with append merge behavior. Still supported for backward compatibility.",
+      "deprecated": true,
+      "x-atmos-replacement": "dependencies.components",
       "oneOf": [
         {
           "type": "string",
@@ -3452,26 +3591,37 @@
         {
           "type": "object",
           "properties": {
+            "stack": {
+              "type": "string",
+              "description": "Atmos stack where the `component` is provisioned (e.g. `tenant1-ue2-prod`). Supports Go templates."
+            },
             "namespace": {
-              "type": "string"
+              "type": "string",
+              "description": "The `namespace` where the `component` is provisioned."
             },
             "tenant": {
-              "type": "string"
+              "type": "string",
+              "description": "The `tenant` where the `component` is provisioned."
             },
             "environment": {
-              "type": "string"
+              "type": "string",
+              "description": "The `environment` where the `component` is provisioned."
             },
             "stage": {
-              "type": "string"
+              "type": "string",
+              "description": "The `stage` where the `component` is provisioned."
             },
             "component": {
-              "type": "string"
+              "type": "string",
+              "description": "An Atmos component that the current component depends on."
             },
             "file": {
-              "type": "string"
+              "type": "string",
+              "description": "A file on the local filesystem that the current component depends on."
             },
             "folder": {
-              "type": "string"
+              "type": "string",
+              "description": "A folder on the local filesystem that the current component depends on."
             }
           },
           "oneOf": [
@@ -5202,7 +5352,7 @@
     },
     "component_auth": {
       "title": "component_auth",
-      "description": "Component-level authentication configuration. Allows overriding or extending global auth providers and identities for specific components.",
+      "description": "Authentication configuration. Overrides or extends the global auth providers and identities from atmos.yaml. In a component it applies to that component. At the stack level it is merged into every component of the built-in types (terraform, helmfile, packer, ansible, kubernetes, helm, aws/cloudformation), and in a component-type section into every component of that type. Container and emulator components do not receive stack-level `auth`; they use their own `auth` and any `auth` inherited from a base component through `metadata.inherits`. The most specific `default: true` identity wins.",
       "oneOf": [
         {
           "type": "string",
