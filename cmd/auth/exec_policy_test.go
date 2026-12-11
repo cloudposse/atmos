@@ -109,6 +109,31 @@ auth:
 
 	child, err := os.Executable()
 	require.NoError(t, err)
+	runChild := func(t *testing.T, flags []string, identityEnv string, denied bool) {
+		t.Helper()
+		resetAuthCmdFlags(t, authExecCmd)
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		t.Setenv("ATMOS_IDENTITY", identityEnv)
+		report := filepath.Join(t.TempDir(), "child.json")
+		t.Setenv(authExecChildEnv, "1")
+		t.Setenv(authExecChildReportEnv, report)
+		t.Setenv(authExecChildExitEnv, "0")
+		require.NoError(t, authExecCmd.ParseFlags(append(flags, "--", child)))
+		err := executeAuthExecCommand(authExecCmd, authExecCmd.Flags().Args())
+		if denied {
+			require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+			require.NoFileExists(t, report)
+		} else {
+			require.NoError(t, err)
+			require.FileExists(t, report)
+		}
+		assert.Equal(t, int32(1), roleCalls.Load())
+	}
+
+	// Check fresh credentials and populate the cache even when go test selects
+	// just one of the subtests below.
+	runChild(t, nil, "", false)
 	for _, tc := range []struct {
 		name          string
 		account       string
@@ -117,7 +142,6 @@ auth:
 		flags         []string
 		denied        bool
 	}{
-		{name: "fresh credentials with default identity"},
 		{name: "cached credentials with explicit canonicalized identity", flags: []string{"--identity=OPERATOR"}},
 		{name: "cached credentials with environment identity", identityEnv: "operator"},
 		{name: "disabled authentication", flags: []string{"--identity=false"}, denied: true},
@@ -125,27 +149,10 @@ auth:
 		{name: "retargeted permission set under the same cached name", account: "name: operations", permissionSet: "Other", denied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resetAuthCmdFlags(t, authExecCmd)
-			viper.Reset()
-			t.Cleanup(viper.Reset)
 			if tc.account != "" {
 				writeConfig(tc.account, tc.permissionSet)
 			}
-			t.Setenv("ATMOS_IDENTITY", tc.identityEnv)
-			report := filepath.Join(t.TempDir(), "child.json")
-			t.Setenv(authExecChildEnv, "1")
-			t.Setenv(authExecChildReportEnv, report)
-			t.Setenv(authExecChildExitEnv, "0")
-			require.NoError(t, authExecCmd.ParseFlags(append(tc.flags, "--", child)))
-			err := executeAuthExecCommand(authExecCmd, authExecCmd.Flags().Args())
-			if tc.denied {
-				require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
-				require.NoFileExists(t, report)
-			} else {
-				require.NoError(t, err)
-				require.FileExists(t, report)
-			}
-			assert.Equal(t, int32(1), roleCalls.Load())
+			runChild(t, tc.flags, tc.identityEnv, tc.denied)
 		})
 	}
 }

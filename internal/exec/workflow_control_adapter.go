@@ -46,7 +46,7 @@ func executeWorkflowControlStep(ctx context.Context, control *workflowControlCon
 		CommandLineIdentity: control.commandLineIdentity,
 		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			envCtx := auth.WithCredentialEnvironmentDefaults(ctx, control.atmosConfig.Env)
-			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.authManager, workflowEnv, control.persistentEnv, stepEnv)
+			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.authManager, workflowEnv, control.persistentEnv, stepEnv, true)
 		},
 		RunCommand: func(request *workflow.ControlCommandRequest) error {
 			return ExecuteShellCommand(

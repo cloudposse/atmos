@@ -84,6 +84,26 @@ components:
         command: echo child-launched
         container:
           image: example.invalid/synthetic:local
+  script-override:
+    steps:
+      - type: script
+        interpreter: sh
+        identity: operator
+        script: echo child-launched
+        env:
+          AWS_ACCESS_KEY_ID: another-key
+          AWS_SECRET_ACCESS_KEY: another-secret
+  terminal:
+    steps:
+      - type: shell
+        tty: true
+        identity: operator
+        command: echo child-launched
+  bookkeeping:
+    steps:
+      - type: env
+        vars:
+          EXAMPLE: value
 `, 0o600)
 	write("atmos.yaml", fmt.Sprintf(`base_path: "."
 components:
@@ -100,6 +120,10 @@ stacks:
 workflows:
   base_path: workflows
 commands:
+  - name: display
+    steps:
+      - type: log
+        content: Nothing to authenticate
   - name: group
     default: nested
     commands:
@@ -176,6 +200,11 @@ spec:
 	output, err := run(t, "version")
 	require.NoError(t, err, "%s", output)
 	require.Zero(t, roleCalls.Load(), "an unmanaged command must not authenticate")
+	output, err = run(t, "display")
+	require.NoError(t, err, "%s", output)
+	output, err = run(t, "workflow", "bookkeeping", "-f", "demo")
+	require.NoError(t, err, "%s", output)
+	require.Zero(t, roleCalls.Load(), "steps that do not deliver credentials must not authenticate")
 
 	for _, args := range [][]string{
 		{"auth", "exec", "--", "/bin/echo", "child-launched"},
@@ -202,6 +231,11 @@ spec:
 	assert.Contains(t, output, "Denied by synthetic-session/require-target", "host profile cannot prove a container target")
 	assert.NotContains(t, output, "child-launched")
 
+	output, err = run(t, "workflow", "script-override", "-f", "demo")
+	require.Error(t, err)
+	assert.Contains(t, output, "Denied by synthetic-session/require-target")
+	assert.NotContains(t, output, "child-launched")
+
 	t.Run("credential variables restored by the launch environment deny the handoff", func(t *testing.T) {
 		extraEnv = []string{"AWS_ACCESS_KEY_ID=other-key", "AWS_SECRET_ACCESS_KEY=other-secret"}
 		t.Cleanup(func() { extraEnv = nil })
@@ -211,6 +245,8 @@ spec:
 			assert.Contains(t, output, "Denied by synthetic-session/require-target")
 			assert.NotContains(t, output, "child-launched")
 		}
+		output, err := run(t, "workflow", "terminal", "-f", "demo", "--dry-run")
+		require.NoError(t, err, "the terminal launcher uses the complete prepared environment: %s", output)
 	})
 
 	policy("input.delivery == 'environment' && " +
@@ -238,4 +274,10 @@ spec:
 	assert.Contains(t, output, "Denied by synthetic-session/require-target")
 	assert.NotContains(t, output, "synthetic-secret")
 	assert.Equal(t, requests, roleCalls.Load(), "a cached denial must not retry authentication")
+
+	policy("input.delivery == 'identity' && input.command_path == ['auth', 'whoami']")
+	output, err = run(t, "auth", "whoami", "--identity=operator")
+	require.Error(t, err)
+	assert.Contains(t, output, "Denied by synthetic-session/require-target")
+	assert.Equal(t, requests, roleCalls.Load(), "whoami must return the cached policy denial")
 }

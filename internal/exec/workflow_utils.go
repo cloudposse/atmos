@@ -183,6 +183,7 @@ func prepareStepEnvironment(
 	workflowEnvMap map[string]string,
 	persistentEnvMap map[string]string,
 	stepEnvMap map[string]string,
+	deliversEnvironment bool,
 ) ([]string, error) {
 	// Make a copy of baseEnv to avoid modifying the caller's slice.
 	stepEnv := make([]string, len(baseEnv))
@@ -215,7 +216,10 @@ func prepareStepEnvironment(
 
 	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
 	if stepIdentity == "" {
-		return stepEnv, guard.UnmanagedEnvironment(ctx)
+		if deliversEnvironment {
+			return stepEnv, guard.UnmanagedEnvironment(ctx)
+		}
+		return stepEnv, nil
 	}
 
 	if authManager == nil {
@@ -730,8 +734,8 @@ func ExecuteWorkflow(
 		}
 		containerStep := workflowPkg.StepContainerOverride(&step) ||
 			workflowDefinition.Container.IsEnabled() && !workflowPkg.StepContainerDisabled(&step)
-		envCtx := StepCredentialContext(context.Background(), commandType, atmosConfig.Env, containerStep)
-		stepEnv, err := prepareStepEnvironment(envCtx, baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
+		envCtx := StepCredentialContext(context.Background(), &step, commandType, atmosConfig.Env, containerStep)
+		stepEnv, err := prepareStepEnvironment(envCtx, baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv, StepDeliversEnvironment(commandType))
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err

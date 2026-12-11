@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
@@ -329,22 +330,55 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 
 // StepCredentialContext reflects environment layers reapplied by the shell
 // and nested Atmos launchers. Host credential files cannot prove a container target.
-func StepCredentialContext(ctx context.Context, stepType string, globalEnv map[string]string, containerStep bool) context.Context {
+func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepType string, globalEnv map[string]string, containerStep bool) context.Context {
 	defer perf.Track(nil, "exec.StepCredentialContext")()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if containerStep && (stepType == schema.TaskTypeShell || stepType == schema.TaskTypeScript) {
-		return auth.WithUnverifiedCredentialEnvironment(ctx)
-	}
 	switch stepType {
 	case schema.TaskTypeShell:
+		if containerStep {
+			return auth.WithUnverifiedCredentialEnvironment(ctx)
+		}
+		if step.Tty || step.Interactive {
+			return ctx
+		}
 		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
+	case schema.TaskTypeScript:
+		// ScriptHandler resolves and reapplies the declared env at execution.
+		// A credential selector in that layer can replace the prepared profile.
+		if containerStep || scriptCanOverrideAWSEnvironment(step.Env) {
+			return auth.WithUnverifiedCredentialEnvironment(ctx)
+		}
 	case schema.TaskTypeAtmos:
 		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.SliceToMap(envpkg.MergeGlobalEnv(os.Environ(), globalEnv)))
+	}
+	return ctx
+}
+
+func scriptCanOverrideAWSEnvironment(environment map[string]string) bool {
+	for key := range environment {
+		switch strings.ToUpper(key) {
+		case "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
+			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
+			"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",
+			"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI":
+			return true
+		}
+	}
+	return false
+}
+
+// StepDeliversEnvironment reports steps that receive a child environment.
+func StepDeliversEnvironment(stepType string) bool {
+	defer perf.Track(nil, "exec.StepDeliversEnvironment")()
+
+	switch stepType {
+	case schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeExec, schema.TaskTypeScript, "container":
+		return true
 	default:
-		return ctx
+		return false
 	}
 }
 

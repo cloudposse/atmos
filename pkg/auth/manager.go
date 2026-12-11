@@ -567,7 +567,7 @@ func (m *manager) Whoami(ctx context.Context, identityName string) (*types.Whoam
 	// First, try to get cached credentials (passive check).
 	info, err := m.GetCachedCredentials(ctx, identityName)
 	if err == nil || guard.IsCredentialPolicyFailure(err) {
-		return info, nil
+		return info, err
 	}
 
 	log.Debug("GetCachedCredentials failed, attempting chain authentication", logKeyIdentity, identityName, "error", err)

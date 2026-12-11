@@ -157,7 +157,8 @@ gates. Use them to deny a command, component, or identity chain before authentic
 
 The event carries no credentials, child arguments, or environment values. An older cached
 session, a replaced session, or an AWS profile that can redirect credential selection may
-leave the AWS target absent. The AWS target is also absent for a containerized
+leave the AWS target absent. This also applies to relative AWS profile paths and
+script environment overrides that can replace the credential selection. The AWS target is also absent for a containerized
 step when Atmos can only inspect the host credential files. Atmos checks the identity or environment it prepares. A tool
 can independently choose credentials through its own provider configuration, credential
 process, ambient SDK chain, role assumption, or profile flag. Use IAM controls to constrain

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"maps"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -20,8 +21,8 @@ func WithCredentialEnvironmentDefaults(ctx context.Context, defaults map[string]
 	return context.WithValue(ctx, credentialEnvironmentDefaultsKey{}, defaults)
 }
 
-// WithUnverifiedCredentialEnvironment omits the AWS target when the prepared
-// paths are used in a filesystem whose credential files Atmos cannot verify.
+// WithUnverifiedCredentialEnvironment omits the AWS target when a later
+// launch layer can change the credential selection Atmos prepared.
 func WithUnverifiedCredentialEnvironment(ctx context.Context) context.Context {
 	defer perf.Track(nil, "auth.WithUnverifiedCredentialEnvironment")()
 	return context.WithValue(ctx, unverifiedCredentialEnvironmentKey{}, true)
@@ -95,7 +96,13 @@ func permissionSetHandoffTarget(identityName string, creds types.ICredentials, e
 	if profile != identityName || overridesAWSProfile(env, profile) || ambiguousWindowsAWSKeys(env) {
 		return nil
 	}
-	return awsCloud.ReadPermissionSetTarget(env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"], profile)
+	credentialsPath, configPath := env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"]
+	// The child can start in another directory. Relative paths cannot
+	// identify the same files from Atmos's working directory.
+	if !filepath.IsAbs(credentialsPath) || !filepath.IsAbs(configPath) {
+		return nil
+	}
+	return awsCloud.ReadPermissionSetTarget(credentialsPath, configPath, profile)
 }
 
 func overridesAWSProfile(env map[string]string, profile string) bool {

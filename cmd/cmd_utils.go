@@ -1372,7 +1372,7 @@ func executeCustomCommand(
 		}
 
 		workflowStep := step.ToWorkflowStep()
-		envCtx := e.StepCredentialContext(cmd.Context(), stepType, atmosConfig.Env, workflowPkg.StepContainerOverride(&workflowStep))
+		envCtx := e.StepCredentialContext(cmd.Context(), &workflowStep, stepType, atmosConfig.Env, workflowPkg.StepContainerOverride(&workflowStep))
 
 		// Prepare shell environment with authentication credentials if identity is specified.
 		if commandIdentity != "" && authManager != nil {
@@ -1383,9 +1383,11 @@ func executeCustomCommand(
 				return
 			}
 			log.Debug("Prepared environment with identity for custom command step", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
-		} else if err := guard.UnmanagedEnvironment(envCtx); err != nil {
-			exitOrRecordDependencyErr(cmd, err, "", "")
-			return
+		} else if e.StepDeliversEnvironment(stepType) {
+			if err := guard.UnmanagedEnvironment(envCtx); err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
 		}
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)
