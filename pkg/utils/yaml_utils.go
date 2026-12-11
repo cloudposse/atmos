@@ -988,23 +988,33 @@ func decodeVariableNumbers[T any](node *yaml.Node, dst *T) error {
 	if !hasExactNumber(node) {
 		return node.Decode(dst)
 	}
-	// The parsed tree can be shared or cached. Rewrite only this private copy.
-	node = deepCopyYAMLNode(node)
-	var nodes []*yaml.Node
-	collectExactNumbers(node, &nodes)
-	prefix := rand.Text()
-	numbers := make(map[string]scalar.Number, len(nodes))
-	for _, n := range nodes {
-		text := n.Value
-		n.Value = prefix + text
-		numbers[n.Value] = scalar.Number(text)
-		n.Tag = "!!str"
-	}
+	node, numbers := prepareNumberDecode(node)
 	err := node.Decode(dst)
 	if err == nil && any(*dst) != nil {
 		*dst = restoreNumbers(*dst, numbers).(T)
 	}
 	return err
+}
+
+func prepareNumberDecode(node *yaml.Node) (*yaml.Node, map[string]scalar.Number) {
+	copies := make(map[*yaml.Node]*yaml.Node)
+	root := copyYAMLNodeGraph(node, copies)
+	prefix := rand.Text()
+	numbers := make(map[string]scalar.Number)
+	for original, copied := range copies {
+		// Decode keys against the original graph, even when a key aliases a
+		// rewritten value. Value aliases stay on the copy to preserve precision.
+		if original.Kind == yaml.MappingNode {
+			for i := 0; i < len(original.Content); i += 2 {
+				copied.Content[i] = original.Content[i]
+			}
+		} else if isExactNumber(original) {
+			copied.Tag = "!!str"
+			copied.Value = prefix + original.Value
+			numbers[copied.Value] = scalar.Number(original.Value)
+		}
+	}
+	return root, numbers
 }
 
 func hasExactNumber(node *yaml.Node) bool {
@@ -1017,18 +1027,6 @@ func hasExactNumber(node *yaml.Node) bool {
 		}
 	}
 	return false
-}
-
-func collectExactNumbers(node *yaml.Node, nodes *[]*yaml.Node) {
-	if isExactNumber(node) {
-		*nodes = append(*nodes, node)
-		return
-	}
-	for i, child := range node.Content {
-		if node.Kind != yaml.MappingNode || i%2 == 1 {
-			collectExactNumbers(child, nodes)
-		}
-	}
 }
 
 func restoreNumbers(v any, numbers map[string]scalar.Number) any {
@@ -1060,7 +1058,10 @@ func isExactNumber(n *yaml.Node) bool {
 		return false
 	}
 	var number json.Number
-	if len(n.Value) == 0 || n.Value[0] == '"' || json.Unmarshal([]byte(n.Value), &number) != nil || number == "" {
+	if json.Unmarshal([]byte(n.Value), &number) != nil || number == "" || number.String() != n.Value {
+		return false
+	}
+	if n.Tag == "!!int" && strings.ContainsAny(n.Value, ".eE") {
 		return false
 	}
 	_, exact := scalar.NativeNumber(number).(scalar.Number)

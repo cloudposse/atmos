@@ -57,3 +57,38 @@ func TestExactNumberUnrelatedValues(t *testing.T) {
 	require.NoError(t, decodeVariableNumbers(&node, &value))
 	require.Nil(t, value)
 }
+
+func TestExactNumberAliasInMappingKey(t *testing.T) {
+	const input = "value: &n !!float 1.0\nlookup: {*n: *n}\ncopy: *n\n"
+	var native map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(input), &native))
+	require.Equal(t, map[any]any{float64(1): float64(1)}, native["lookup"])
+	var node yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(input), &node))
+	for range 2 {
+		var got map[string]any
+		require.NoError(t, decodeVariableNumbers(&node, &got))
+		require.Equal(t, scalar.Number("1.0"), got["value"])
+		require.Equal(t, got["value"], got["copy"])
+		require.Equal(t, map[any]any{float64(1): got["value"]}, got["lookup"])
+	}
+}
+
+func TestExactNumberAliasFromMappingKey(t *testing.T) {
+	got, err := UnmarshalYAML[map[string]any]("lookup: {&n !!float 1.0: *n}\n")
+	require.NoError(t, err)
+	require.Equal(t, map[any]any{float64(1): scalar.Number("1.0")}, got["lookup"])
+}
+
+func TestExactNumberInvalidIntegerTag(t *testing.T) {
+	for _, value := range []string{"1.0", "1e3", "-1.50", `" 18446744073709551617 "`} {
+		t.Run(value, func(t *testing.T) {
+			input := "value: !!int " + value
+			var native map[string]any
+			nativeErr := yaml.Unmarshal([]byte(input), &native)
+			require.Error(t, nativeErr)
+			_, err := UnmarshalYAML[map[string]any](input)
+			require.EqualError(t, err, nativeErr.Error())
+		})
+	}
+}
