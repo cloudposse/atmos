@@ -178,9 +178,12 @@ commands:
   - name: managed-script
     identity: operator
     steps:
+      - type: env
+        vars:
+          SCRIPT_GREETING: hello
       - type: script
         interpreter: sh
-        script: 'test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
+        script: 'test "$SCRIPT_GREETING" = hello && test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
   - name: group
     default: nested
     commands:

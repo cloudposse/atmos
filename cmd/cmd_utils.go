@@ -80,6 +80,7 @@ const (
 	customCommandKeyCommand  = "command"
 	customCommandKeyIdentity = "identity"
 	customCommandKeyStep     = "step"
+	customCommandEnvStepType = "env"
 	annotationDefaultChain   = "atmos.custom.default.chain"
 	// The annotationResolvedArgs annotation carries the JSON-encoded positional arguments, merged with
 	// their defaults, from the pre-run hook to the executor.
@@ -1173,6 +1174,7 @@ func executeCustomCommand(
 	var commandErr error
 	commandErrorsReported := true
 	conditionStatus := schema.ConditionPredicateSuccess
+	exportedStepEnv := map[string]string{}
 	for i, step := range commandConfig.Steps {
 		// Resolved ahead of the when: check (non-fatally -- an invalid working_directory on a
 		// step `when:` would otherwise skip is still caught later, at the authoritative
@@ -1280,6 +1282,11 @@ func executeCustomCommand(
 		// ENV var values support Go templates and have access to {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables
 		// Start with current environment + global env from atmos.yaml to inherit PATH and other variables.
 		env := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
+		if commandIdentity != "" && authManager != nil {
+			// Carry forward only explicitly exported values. The current
+			// environment has precedence, and auth sanitizes the merged input.
+			env = append(envpkg.ConvertMapToSlice(exportedStepEnv), env...)
+		}
 
 		// Expose the absolute path of the running atmos binary so custom command steps can
 		// re-invoke the SAME binary (e.g. `"${ATMOS_CLI_PATH:-atmos}" describe ...`) instead of
@@ -1534,6 +1541,11 @@ func executeCustomCommand(
 			// Execute the extended step.
 			launchCtx := auth.WithCredentialLaunch(stepCtx, authManager, commandIdentity)
 			_, execErr := executor.Execute(launchCtx, &workflowStep)
+			if execErr == nil && stepType == customCommandEnvStepType && (workflowStep.Export == nil || *workflowStep.Export) {
+				for key := range workflowStep.Vars {
+					exportedStepEnv[key] = stepVars.Env[key]
+				}
+			}
 			return execErr
 		}
 		// runContainerOverrideStep routes a step-level `container:` override through the same

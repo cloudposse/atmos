@@ -141,9 +141,6 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 	if err != nil {
 		return nil, err
 	}
-	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
-		return nil, err
-	}
 
 	// Render a templated `output:` before anything runs, so an unknown mode fails the step.
 	step, err = resolveOutputStep(step, vars)
@@ -159,6 +156,9 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 	}
 	defer deadline.Stop()
 	ctx = deadline.Context()
+	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
+		return nil, deadline.Wrap(err)
+	}
 
 	// Script steps share the command-step output defaults: raw mode and no step labels unless
 	// the step or workflow opts in through output or show.labels.
