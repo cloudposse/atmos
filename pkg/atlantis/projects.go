@@ -200,29 +200,27 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	if err != nil {
 		return err
 	}
-	var project schema.AtlantisProjectConfig
-	var workflow any
-	if template == nil {
-		project, err = g.defaultProject(context, file, imports)
-		if err != nil {
-			return err
-		}
-		args, err := g.configArguments()
-		if err != nil {
-			return err
-		}
-		workflow = atlantisWorkflow(name, context.Stack, args...)
-	} else {
-		project = renderAtlantisTemplate(template, func(s string) string {
+	source := fmt.Sprintf("%s in %s (%s)", name, context.Stack, file)
+	if template != nil {
+		project := renderAtlantisTemplate(template, func(s string) string {
 			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
 		})
 		local, _ := settings["workflow_templates"].(map[string]any)
-		var ok bool
-		if workflow, ok = local[project.Workflow]; !ok {
+		workflow, ok := local[project.Workflow]
+		if !ok {
 			workflow = g.config.Integrations.Atlantis.WorkflowTemplates[project.Workflow]
 		}
+		return g.recordProject(&project, workflow, source)
 	}
-	return g.recordProject(&project, workflow, fmt.Sprintf("%s in %s (%s)", name, context.Stack, file))
+	project, err := g.defaultProject(context, file, imports)
+	if err != nil {
+		return err
+	}
+	args, err := g.configArguments()
+	if err != nil {
+		return err
+	}
+	return g.recordProject(&project, atlantisWorkflow(name, context.Stack, args...), source)
 }
 
 func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
