@@ -296,7 +296,8 @@ func TestFailedRunnerReservationAndRetry(t *testing.T) {
 		retain  bool
 	}{
 		{"dependency wait", `{"reason":"DependencyWaitFailed"}`, true, false},
-		{"checkout", `{"reason":"CheckoutFailed"}`, false, false},
+		{"checkout", `{"reason":"CheckoutFailed"}`, true, false},
+		{"checkout after deploy started", `{"reason":"CheckoutFailed","deployStarted":true}`, false, true},
 		{"lost diagnostic", "", false, true},
 		{"incomplete diagnostic", `{"reason":"CheckoutFailed","deployStarted":"invalid"}`, false, true},
 		{"deployment started", `{"deployStarted":true}`, false, true},

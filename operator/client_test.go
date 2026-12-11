@@ -499,6 +499,17 @@ func TestPreviewReplacementIsNeverConsumedOrDeleted(t *testing.T) {
 	require.Empty(t, receipts.Items)
 }
 
+// Capture the client deadline before net/http crosses the server boundary.
+type previewLogTransport struct {
+	http.RoundTripper
+	deadline time.Time
+}
+
+func (rt *previewLogTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.deadline, _ = req.Context().Deadline()
+	return rt.RoundTripper.RoundTrip(req)
+}
+
 func TestPreviewReportsRunnerAndSummaryFailuresTogether(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "runner logs forbidden", http.StatusForbidden)
@@ -513,8 +524,13 @@ func TestPreviewReportsRunnerAndSummaryFailuresTogether(t *testing.T) {
 			return c.Create(ctx, preview, opts...)
 		},
 	}).Build()
-	cluster := Cluster{Client: c, Config: &rest.Config{Host: server.URL}, Namespace: "team"}
+	transport := &previewLogTransport{RoundTripper: server.Client().Transport}
+	started := time.Now()
+	cluster := Cluster{Client: c, Config: &rest.Config{Host: server.URL, Transport: transport}, Namespace: "team"}
 	err := cluster.PreviewComponent(t.Context(), io.Discard, []string{"source", strings.Repeat("b", 40), "demo", "message"}, PreviewOptions{SummaryFile: filepath.Join(t.TempDir(), "plan.md")})
 	require.ErrorIs(t, err, errUtils.ErrOperatorPreviewFailed)
 	require.True(t, apierrors.IsForbidden(err))
+	require.False(t, transport.deadline.IsZero())
+	require.False(t, transport.deadline.Before(started))
+	require.False(t, transport.deadline.After(time.Now().Add(previewLogTimeout)))
 }

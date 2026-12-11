@@ -469,7 +469,7 @@ func (r *componentReconciliation) reuseFinishedRun(url string, deleting bool) bo
 		return false
 	}
 	// Keep the failed Pod for diagnosis until the persisted backoff expires.
-	if s.RunReason == reasonRunnerFailed && (deleting || s.DependencyWaitFailed) {
+	if s.RunReason == reasonRunnerFailed && (deleting || s.DependencyWaitFailed || s.CheckoutFailed) {
 		return s.FinishedAt != nil && time.Since(s.FinishedAt.Time) < failedRunRetryDelay
 	}
 	return !r.driftDue(deleting)

@@ -53,8 +53,9 @@ def resource(kind, name, namespace="default"):
 
 def until(description, ready, on_timeout=None):
     for _ in range(120):
-        if ready():
-            return
+        value = ready()
+        if value:
+            return value
         run(["sleep", "2"])
     if on_timeout:
         on_timeout()

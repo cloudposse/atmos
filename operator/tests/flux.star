@@ -141,6 +141,11 @@ def condition(obj, kind="Ready"):
 def flux(name):
     return resource("kustomization.kustomize.toolkit.fluxcd.io", name, "flux-system")
 
+def ready_releases(expected=None):
+    pods = kubectl(["--request-timeout=5s", "get", "pods", "-l", "app=dependent", "-o", "json"]).data["items"]
+    releases = [p["metadata"]["labels"]["release"] for p in pods if condition(p).get("status") == "True" and not p["metadata"].get("deletionTimestamp")]
+    return releases if expected == None or releases == [expected] else None
+
 def capture(s, release, revision, delivery):
     source = resource("gitrepository.source.toolkit.fluxcd.io", "deliveries", "flux-system")
     infra, workload = flux("infrastructure"), flux("workload")
@@ -149,8 +154,6 @@ def capture(s, release, revision, delivery):
     stack = resource("atmosstack", "local")
     marker = resource("configmap", "operator-release-marker")
     deploy = resource("deployment", "dependent")
-    pods = kubectl(["get", "pods", "-l", "app=dependent", "-o", "json"]).data["items"]
-    running = [p["metadata"]["labels"]["release"] for p in pods if condition(p).get("status") == "True" and not p["metadata"].get("deletionTimestamp")]
     check(source["status"]["artifact"]["revision"].endswith(":" + delivery), "Flux did not fetch the expected Gitea commit")
     status = component["status"]
     check(status["observedGeneration"] == component["metadata"]["generation"] and status["observedRevision"] == revision, "Stale operator result")
@@ -162,6 +165,7 @@ def capture(s, release, revision, delivery):
     if expected:
         until("Service to serve " + expected, lambda: kubectl(proxy, check=False).stdout.strip() == expected)
     served = kubectl(proxy).stdout.strip()
+    running = until("ready Pods for " + expected, lambda: ready_releases(expected)) if expected else ready_releases()
     result = {"stage": release, "httpResponse": served, "sourceSHA": revision, "deliverySHA": delivery, "fluxArtifact": source["status"]["artifact"]["revision"],
               "kubernetes": condition(native)["reason"], "kubernetesPlan": native["status"].get("plan"),
               "kubernetesGeneration": native["metadata"]["generation"],

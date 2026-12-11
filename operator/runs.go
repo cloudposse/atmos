@@ -31,7 +31,10 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
-const summaryFileMode = 0o600
+const (
+	summaryFileMode   = 0o600
+	previewLogTimeout = 30 * time.Second
+)
 
 // PreviewOptions selects a planner identity, component kind and output for an isolated revision preview.
 type PreviewOptions struct {
@@ -136,8 +139,10 @@ func (c Cluster) writePreview(ctx context.Context, s *api.Status, args []string,
 	if file == "" && human == nil {
 		return nil
 	}
+	logCtx, cancel := context.WithTimeout(ctx, previewLogTimeout)
+	defer cancel()
 	var logs bytes.Buffer
-	if err := c.streamRunnerLogs(ctx, s.FinishedRun, nil, false, &logs); err != nil {
+	if err := c.streamRunnerLogs(logCtx, s.FinishedRun, nil, false, &logs); err != nil {
 		return err
 	}
 	clean := regexp.MustCompile("\x1b\\[[0-9;]*[mK]").ReplaceAllString(logs.String(), "")

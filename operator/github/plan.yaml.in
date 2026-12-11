@@ -25,7 +25,10 @@ jobs:
           atmos operator plan --summary-file= --format human -n platform --service-account atmos-planner platform "$REVISION" prod networking > "$preview"
           test -s "$preview"
           # Indent the native plan as Markdown code so values remain literal.
-          sed 's/^/    /' "$preview" > "$plan"
+          {
+            printf 'Plan for commit %s\n\n' "$REVISION"
+            sed 's/^/    /' "$preview"
+          } > "$plan"
           if [ "$(wc -c < "$plan")" -lt 60000 ]; then
             echo 'inline=true' >> "$GITHUB_OUTPUT"
           fi

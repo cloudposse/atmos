@@ -246,7 +246,9 @@ func (s *status) recordFinishedPod(p *core.Pod, result *runResult, reason string
 	executed := checkout.Spec
 	s.FinishedRepository = checkout.Repository
 	s.FinishedDestroy = destroy
-	s.DependencyWaitFailed = !destroy && reason == reasonRunnerFailed && result.Reason == reasonDependencyWaitFailed && !result.DeployStarted
+	retryable := !destroy && reason == reasonRunnerFailed && result.failedBeforeDeploy()
+	s.DependencyWaitFailed = retryable && result.Reason == reasonDependencyWaitFailed
+	s.CheckoutFailed = retryable && result.Reason == reasonCheckoutFailed
 	generation, err := strconv.ParseInt(p.Annotations["atmos.tools/generation"], decimalBase, generationBits)
 	if err != nil {
 		return err

@@ -91,6 +91,9 @@ func readyMessage(s *status, reason string) string {
 	case "PlanMismatch":
 		return fmt.Sprintf("No matching approval for %s. Review a fresh plan for this revision.", s.Plan)
 	case reasonRunnerFailed:
+		if s.CheckoutFailed {
+			return fmt.Sprintf("Runner Pod %s failed during checkout. The controller will retry.", s.FinishedRun)
+		}
 		if s.DependencyWaitFailed {
 			return fmt.Sprintf("Runner Pod %s failed while waiting for dependencies. The controller will retry.", s.FinishedRun)
 		}

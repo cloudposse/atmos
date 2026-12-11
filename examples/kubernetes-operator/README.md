@@ -21,7 +21,7 @@ Use a disposable Kubernetes cluster, the Atmos CLI, and an existing S3 planfile 
 
 1. Copy this example to the **root** of a Git repository with a `main` branch. Use a repository the cluster can clone. The example assumes anonymous read access. For a private HTTPS repository, set `AtmosRepository.spec.secretRef.name` to a `kubernetes.io/basic-auth` Secret in the same namespace. Give each runner service account permission to get that Secret. The controller also needs that permission when polling a branch.
 2. Set `spec.url` in `components/kubernetes/source/repository.yaml` to your repository's clone URL. Set the S3 bucket and region under `components.terraform.planfiles.stores.reviews` in `atmos.yaml`. Commit these files to `main`.
-3. From the repository root, run the following with the disposable cluster selected in your default kubeconfig. For a separate kubeconfig, pass its path with the operator’s `--kubeconfig` flag. The plugin selects its matching controller and runner image.
+3. Use a shell with `KUBECONFIG` unset and select the disposable cluster as the current context in your default kubeconfig. Run setup and cleanup in that same shell. From the repository root, install the plugin and its matching controller and runner image.
 
 ```shell
 atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
@@ -75,14 +75,15 @@ atmos operator logs --tail 4 -f
 atmos operator get message
 ```
 
-Reconcile requests another run at the same commit with `approvePlan: reviewed`. Once the creation has applied, Terraform sees a converged resource. The new plan differs from the reviewed creation plan, so the component reports `PlanMismatch`. Its deployed output stays intact. Controller log lines identify the namespace, Pod and container. Follow reads every controller replica and attaches to replacements during rollouts until Ctrl+C. Use `--tail 0 -f` for new output only.
+Reconcile requests a fresh run with `approvePlan: reviewed`. The controller uses the revision currently resolved for `main`. If the branch advances, the runner plans the newer commit and checks that plan against its review receipt. In this recording, `main` stays at the merged commit and Terraform sees the resource it already created. The new plan differs from the reviewed creation plan, so the component reports `PlanMismatch`. Its deployed output stays intact. Controller log lines identify the namespace, Pod and container. Follow reads every controller replica and attaches to replacements during rollouts until Ctrl+C. Use `--tail 0 -f` for new output only.
 
 ## Clean up
 
-Remove the delivery manifests from GitOps first if a GitOps controller manages them. Keep the operator, its credentials, and Terraform state available until the component's destroy finalizer finishes.
+Keep the operator, its credentials, and Terraform state available while the component's destroy finalizer runs. If GitOps manages the delivery manifests, remove them from Git and wait for pruning to finish. Confirm that `message` has disappeared from `atmos operator get`. For a manually installed delivery, run `atmos operator delete message` and wait for it to finish.
+
+Once the component is gone, remove the installation and demo namespace.
 
 ```shell
-atmos operator delete message
 atmos operator uninstall
 atmos kubernetes delete namespace -s demo
 ```
