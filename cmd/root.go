@@ -1827,7 +1827,6 @@ func Execute() error {
 	}
 	stopProgress := startInitProgress(RootCmd, os.Args[1:])
 	defer stopProgress()
-	preprocessHelpTopicArgs()
 
 	// InitCliConfig finds and merges CLI configurations in the following order:
 	// system dir, home dir, current dir, ENV vars, command-line arguments
@@ -1917,27 +1916,32 @@ func Execute() error {
 			return err
 		}
 
+		removePluginCommands := registerPluginCommands(RootCmd, &atmosConfig)
+		defer removePluginCommands()
+
 		// Provider options come from static package metadata and must exist before Cobra parses flags.
 		if err = terraformcmd.RegisterProviderFlags(&atmosConfig, os.Args[1:]); err != nil {
 			return err
 		}
 	}
 
-	// Custom commands and configured aliases can now use inherited discovery metadata.
-	if handled, err := dispatchCommandDiscovery(RootCmd, os.Args[1:]); handled {
-		return err
+	// Native exports parse their own flags, including everything after "--".
+	// Consume only root flags preceding the command name.
+	effectiveArgs, nativeShortcut := pluginShortcutArgs(RootCmd, os.Args[1:])
+	if nativeShortcut {
+		prefix := os.Args[1 : len(os.Args)-len(effectiveArgs)]
+		if err := RootCmd.ParseFlags(preprocessNativeFlags(prefix)); err != nil {
+			return err
+		}
+		RootCmd.SetArgs(effectiveArgs)
+	} else {
+		preprocessHelpTopicArgs()
+		if handled, err := dispatchCommandDiscovery(RootCmd, os.Args[1:]); handled {
+			return err
+		}
+		effectiveArgs = preprocessArgs()
 	}
-
-	// All package init functions, custom commands, and configured aliases have
-	// registered by now. Snapshot only once the host command tree is complete.
 	registerScriptCommands(RootCmd)
-
-	// Boa styling is already applied via RootCmd.SetHelpFunc() which is inherited by all subcommands.
-	// No need to recursively set UsageFunc as that would override Boa's handling.
-
-	// Preprocess args before Cobra parses.
-	// This orchestrates multiple preprocessing steps in the correct order.
-	effectiveArgs := preprocessArgs()
 
 	// Set up AI output capture if --ai flag is present (flag parsing in cmd/ai,
 	// orchestration in pkg/ai/analyze, skill loading in pkg/ai/skills).
