@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,7 +60,7 @@ func TestBoundObjectDefaults(t *testing.T) {
 		{map[string]any{"region": nil}, "us-east-1"},
 		{map[string]any{"region": "us-west-2"}, "us-west-2"},
 	} {
-		got, err := convertBoundInput(tc.input, `["object",{"region":"string"},["region"]]`, constraint)
+		got, err := convertBoundInput(tc.input, `["object",{"region":"string"},["region"]]`, constraint, nil)
 		require.NoError(t, err)
 		require.Equal(t, map[string]any{"region": tc.want}, got)
 	}
@@ -176,8 +177,12 @@ components:
 
 func TestDescribeStacksMasksTypedSecretBinding(t *testing.T) {
 	require.NoError(t, iolib.Initialize())
+	t.Setenv("TYPED_PUBLIC_FLAG", "false")
 	config := bindingTestConfig(t, `name: prod
 vars:
+  payload:
+    enabled: !env TYPED_PUBLIC_FLAG
+    pins: [!secret FEATURE_FLAG, "7"]
   flag: !secret FEATURE_FLAG
 components:
   terraform:
@@ -190,11 +195,16 @@ components:
           provider: adapter
           stack_variable_inputs:
             enabled: {name: flag, type: '"bool"'}
+            config: {name: payload, type: '["object",{"enabled":"bool","pins":["list","number"]}]'}
 `)
 	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
 	require.NoError(t, err)
 	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
 	require.Equal(t, iolib.GetContext().Masker().Replacement(), app["vars"].(map[string]any)["enabled"])
+	require.Equal(t, map[string]any{
+		"enabled": false,
+		"pins":    []any{iolib.GetContext().Masker().Replacement(), json.Number("7")},
+	}, app["vars"].(map[string]any)["config"])
 }
 
 func TestBoundTemplateUsesComponentDelimiterOverride(t *testing.T) {
@@ -233,6 +243,11 @@ func TestBoundSecretConversionDistinguishesRealValues(t *testing.T) {
 	env := bound.afterEvaluation(yamlsource.Source{Tag: "!env", Argument: "FEATURE_FLAG"}.Encode(), delimiters.Default())
 	_, err = env(mask, true)
 	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a real environment value matching the mask must still be converted")
+
+	mixed := stackInputType{encodedType: `["object",{"password":"number","flag":"bool"}]`}
+	authored := map[string]any{"password": "!secret PASS", "flag": "!env FLAG"}
+	_, err = mixed.afterEvaluation(authored, delimiters.Default())(map[string]any{"password": mask, "flag": mask}, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig, "a masked sibling must not exempt the non-secret flag")
 }
 
 func TestPartiallyMaskedObjectConversion(t *testing.T) {
@@ -260,7 +275,7 @@ func TestMaskedBooleanListValidatesOtherElements(t *testing.T) {
 		input := []any{mask, "false"}
 		got, err := convert(input, true)
 		require.NoError(t, err)
-		require.Equal(t, []any{mask, "false"}, got)
+		require.Equal(t, []any{mask, false}, got)
 		input[1] = mask
 		_, err = convert(input, true)
 		require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
@@ -292,7 +307,7 @@ components:
 			stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
 			require.NoError(t, err)
 			app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
-			require.Equal(t, []any{iolib.GetContext().Masker().Replacement(), "false"}, app["vars"].(map[string]any)["enabled"])
+			require.Equal(t, []any{iolib.GetContext().Masker().Replacement(), false}, app["vars"].(map[string]any)["enabled"])
 		})
 	}
 }
@@ -331,4 +346,75 @@ components:
 	require.NoError(t, err)
 	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
 	require.Equal(t, want, app["vars"].(map[string]any)["config"])
+}
+
+func TestImmediateObjectBindingOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload, override string
+		want                    map[string]any
+	}{
+		{"partial", "{enabled: 'false', replacement: invalid}", "{replacement: authored}", map[string]any{"enabled": false, "replacement": "authored"}},
+		{"full", "{enabled: invalid, replacement: invalid}", "{enabled: authored, replacement: authored}", map[string]any{"enabled": "authored", "replacement": "authored"}},
+		{"component supplies missing field", "{enabled: 'false'}", "{replacement: authored}", map[string]any{"enabled": false, "replacement": "authored"}},
+		{"invalid survivor", "{enabled: invalid, replacement: invalid}", "{replacement: authored}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := bindingTestConfig(t, `name: prod
+vars:
+  payload: `+tc.payload+`
+components:
+  terraform:
+    app:
+      vars:
+        config: `+tc.override+`
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config: {name: payload, type: '["object",{"enabled":"bool","replacement":"bool"}]'}
+`)
+			info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+			if tc.want == nil {
+				require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, info.ComponentVarsSection["config"])
+			stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+			require.NoError(t, err)
+			app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			require.Equal(t, tc.want, app["vars"].(map[string]any)["config"])
+		})
+	}
+}
+
+func TestDeferredMapBindingHonorsUnset(t *testing.T) {
+	t.Setenv("ATMOS_DEFERRED_FLAG", "false")
+	config := bindingTestConfig(t, `name: prod
+vars:
+  payload: {enabled: !env ATMOS_DEFERRED_FLAG, extra: true}
+components:
+  terraform:
+    app:
+      vars:
+        config: {extra: !unset '', explicit_null: null}
+        options: {required: authored, extra: !unset ''}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            config: {name: payload, type: '["map","bool"]'}
+            options: {name: payload, type: '["object",{"enabled":"bool","required":"string","extra":"bool"}]'}
+`)
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	wantMap := map[string]any{"enabled": false, "explicit_null": nil}
+	wantObject := map[string]any{"enabled": false, "required": "authored"}
+	require.Equal(t, wantMap, info.ComponentVarsSection["config"])
+	require.Equal(t, wantObject, info.ComponentVarsSection["options"])
+	stacks, err := ExecuteDescribeStacks(&config, "prod", nil, nil, []string{"vars"}, false, true, true, false, nil, nil)
+	require.NoError(t, err)
+	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, wantMap, app["vars"].(map[string]any)["config"])
+	require.Equal(t, wantObject, app["vars"].(map[string]any)["options"])
 }

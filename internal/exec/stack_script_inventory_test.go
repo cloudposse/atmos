@@ -89,6 +89,25 @@ stack "shared" {
 	}
 }
 
+func TestComputedStackInventoryPreservesNameEndingInYML(t *testing.T) {
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: t.TempDir(), ScriptStacks: map[string]map[string]any{}}
+	for _, name := range []string{"prod", "prod.yml"} {
+		config.ScriptStacks[name] = map[string]any{
+			"name": name, "components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}},
+		}
+	}
+	for _, static := range []bool{true, false} {
+		stacks, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: static}, nil)
+		require.NoError(t, err)
+		require.Len(t, stacks, 2)
+		for _, name := range []string{"prod", "prod.yml"} {
+			require.Contains(t, stacks, name)
+			component := stacks[name].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+			require.Equal(t, ".atmos-script/"+name, component["atmos_manifest"])
+		}
+	}
+}
+
 func TestComputedStackInventoryLiteralName(t *testing.T) {
 	const name = "prod{{x}}"
 	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: t.TempDir(), ScriptStacks: map[string]map[string]any{
