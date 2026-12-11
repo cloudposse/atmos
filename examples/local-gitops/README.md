@@ -49,7 +49,7 @@ not needed here — only the container runtime. Then:
 ```shell
 cd examples/local-gitops
 
-# The whole loop in one command:
+# Start the loop and print the message Flux deployed:
 atmos gitops up
 ```
 
@@ -66,32 +66,25 @@ atmos emulator up kubernetes -s local
 #    The flux component pulls its install manifest just-in-time from the pinned
 #    Flux release (via its `source:` field) the first time it is applied.
 atmos kubernetes apply flux -s local --identity local-k3s
+atmos emulator exec kubernetes -s local -- kubectl wait --for=condition=Established --timeout=2m \
+  crd/gitrepositories.source.toolkit.fluxcd.io crd/kustomizations.kustomize.toolkit.fluxcd.io
 atmos kubernetes apply flux-sync -s local --identity local-k3s
 
 # 4. Render the demo app's manifests and PUSH them to Gitea (no cluster contact)
 atmos kubernetes apply demo-app -s local --target deployments
+
+# 5. Wait for Flux to apply the published Git revision and print the live ConfigMap message.
+atmos gitops wait
 ```
 
-Now watch the round trip complete — Flux pulls the commit Atmos just pushed and
-applies it:
-
-```shell
-# Browse the pushed commit in Gitea's UI (login atmos / atmos)
-open http://localhost:3000/atmos/deployments
-
-# Confirm Flux reconciled it INTO the cluster (it appears within ~30s once Flux is
-# ready). `emulator exec` runs a command inside the k3s container, which bundles kubectl:
-atmos emulator exec kubernetes -s local -- kubectl get ns gitops-demo
-atmos emulator exec kubernetes -s local -- kubectl -n gitops-demo get configmap demo-app -o yaml
-atmos emulator exec kubernetes -s local -- kubectl -n flux-system get gitrepository,kustomization
-```
+Once `up` returns successfully, you can inspect the commit in your local Gitea repository at `http://localhost:3000/atmos/deployments`. Sign in with `atmos` as both the username and password.
 
 Make a change and push again to see it flow around:
 
 ```shell
 # Edit vars.message in stacks/catalog/demo-app.yaml, then:
 atmos kubernetes apply demo-app -s local --target deployments
-# Flux reconciles the new commit; the ConfigMap updates in-cluster.
+atmos gitops wait
 ```
 
 Tear it all down:

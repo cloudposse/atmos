@@ -1,28 +1,24 @@
 package kubernetes
 
 import (
-	"bytes"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/kustomize/api/krusty"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
 	sigsyaml "sigs.k8s.io/yaml"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/kube/manifest"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
+	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 )
-
-// yamlDecodeBufferSize is the buffer size used by the YAML/JSON stream decoder.
-const yamlDecodeBufferSize = 4096
 
 type manifestLoader struct {
 	componentPath string
@@ -112,7 +108,7 @@ func (l manifestLoader) loadPath(path string) ([]*unstructured.Unstructured, err
 	}
 
 	if !info.IsDir() {
-		return loadManifestFile(resolved)
+		return l.loadManifestFile(resolved)
 	}
 
 	if l.provider == ProviderKustomize && hasKustomizationFile(resolved) {
@@ -126,7 +122,7 @@ func (l manifestLoader) loadPath(path string) ([]*unstructured.Unstructured, err
 
 	objects := make([]*unstructured.Unstructured, 0)
 	for _, file := range files {
-		loaded, err := loadManifestFile(file)
+		loaded, err := l.loadManifestFile(file)
 		if err != nil {
 			return nil, err
 		}
@@ -151,54 +147,37 @@ func renderKustomize(path string) ([]*unstructured.Unstructured, error) {
 	return decodeObjects(data)
 }
 
-func loadManifestFile(path string) ([]*unstructured.Unstructured, error) {
+func (l manifestLoader) loadManifestFile(path string) ([]*unstructured.Unstructured, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read Kubernetes manifest %q: %w", path, err)
 	}
+	if l.isProvisioningRecord(path, data) {
+		return nil, nil
+	}
 	return decodeObjects(data)
 }
 
-func decodeObjects(data []byte) ([]*unstructured.Unstructured, error) {
-	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), yamlDecodeBufferSize)
-	objects := make([]*unstructured.Unstructured, 0)
-
-	for {
-		var raw map[string]any
-		if err := decoder.Decode(&raw); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return nil, fmt.Errorf("failed to decode Kubernetes manifest: %w", err)
-		}
-		if len(raw) == 0 {
-			continue
-		}
-
-		obj := &unstructured.Unstructured{Object: raw}
-		if obj.GetAPIVersion() == "" || obj.GetKind() == "" {
-			return nil, errUtils.ErrManifestMissingAPIVersionKind
-		}
-
-		if obj.IsList() {
-			if err := obj.EachListItem(func(item runtime.Object) error {
-				itemObj, ok := item.(*unstructured.Unstructured)
-				if !ok {
-					return errUtils.ErrManifestListItemNotObject
-				}
-				objects = append(objects, itemObj)
-				return nil
-			}); err != nil {
-				return nil, err
-			}
-			continue
-		}
-
-		objects = append(objects, obj)
+// Only the component root contains provisioner-owned records. A component may
+// also ship Kubernetes manifests with these names, including under .atmos.
+func (l manifestLoader) isProvisioningRecord(path string, data []byte) bool {
+	if filepath.Dir(path) != filepath.Join(l.componentPath, workdir.AtmosDir) {
+		return false
 	}
-
-	return objects, nil
+	switch filepath.Base(path) {
+	case source.ProvenanceFile, workdir.MetadataFile:
+		var header struct {
+			Component  string `json:"component"`
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+		}
+		return json.Unmarshal(data, &header) == nil && header.Component != "" && header.APIVersion == "" && header.Kind == ""
+	default:
+		return false
+	}
 }
+
+func decodeObjects(data []byte) ([]*unstructured.Unstructured, error) { return manifest.Decode(data) }
 
 func manifestFilesInDir(root string) ([]string, error) {
 	files := make([]string, 0)

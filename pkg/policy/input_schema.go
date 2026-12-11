@@ -37,6 +37,20 @@ type ComponentCommandInput struct {
 	Capabilities  []string `json:"capabilities"`
 }
 
+// OperatorRunInput describes the runner the controller is about to create.
+type OperatorRunInput struct {
+	Namespace      string `json:"namespace"`
+	Name           string `json:"name"`
+	Repository     string `json:"repository"`
+	Stack          string `json:"stack"`
+	Component      string `json:"component"`
+	ComponentType  string `json:"component_type"`
+	Revision       string `json:"revision"`
+	ServiceAccount string `json:"service_account"`
+	Action         string `json:"action"`
+	ApprovalMode   string `json:"approval_mode"`
+}
+
 // OperationInput describes a concrete lifecycle event.
 type OperationInput struct {
 	Event         string `json:"event"`
@@ -49,36 +63,32 @@ type OperationInput struct {
 	DryRun        bool   `json:"dry_run"`
 }
 
+// Each value supplies the Go type reflected in its event's public input schema.
+var inputSchemaTypes = map[InputKind]any{
+	Command:          CommandInput{},
+	ComponentCommand: ComponentCommandInput{},
+	OperatorRun:      OperatorRunInput{},
+	Auth:             AuthInput{},
+	Operation:        OperationInput{},
+	Function:         FunctionInput{},
+	Plugin:           PluginInput{},
+	AtmosAffected:    AffectedInput{},
+	TerraformPlan:    tfjson.Plan{},
+	Source: struct {
+		SourceInput
+		WithinAllowedRoots *bool `json:"within_allowed_roots,omitempty"`
+	}{},
+}
+
 // InputSchema returns the schema for an implemented input, never a proposed capability.
 func InputSchema(kind InputKind) (*jsonschema.Schema, error) {
 	defer perf.Track(nil, "policy.InputSchema")()
 
-	var value any
-	switch kind {
-	case File:
+	if kind == File {
 		return &jsonschema.Schema{Title: "file policy input"}, nil
-	case Command:
-		value = CommandInput{}
-	case ComponentCommand:
-		value = ComponentCommandInput{}
-	case Auth:
-		value = AuthInput{}
-	case Operation:
-		value = OperationInput{}
-	case Function:
-		value = FunctionInput{}
-	case Plugin:
-		value = PluginInput{}
-	case Source:
-		value = struct {
-			SourceInput
-			WithinAllowedRoots *bool `json:"within_allowed_roots,omitempty"`
-		}{}
-	case AtmosAffected:
-		value = AffectedInput{}
-	case TerraformPlan:
-		value = tfjson.Plan{}
-	default:
+	}
+	value, ok := inputSchemaTypes[kind]
+	if !ok {
 		if !IsErrorEvent(kind) {
 			return nil, fmt.Errorf("%w: unsupported input kind %q", errUtils.ErrPolicyInvalid, kind)
 		}

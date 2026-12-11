@@ -87,6 +87,9 @@ through the masked UI stream; chart hook container logs are not streamed automat
   <dt>`--target` <em>(optional)</em></dt>
   <dd>Provision target to deliver to (e.g. a Git deployment repository). Defaults to `provision.default`, otherwise the cluster.</dd>
 
+  <dt>`--require-review-digest=<sha256>` <em>(optional)</em></dt>
+  <dd>Apply one release directly to the cluster using the digest from <code>helm plan --review-digest-file</code>. The Helm action checks its rendered resources and hooks against the reviewed release before modifying the cluster. Set the intended lifecycle policy in stack configuration before previewing, or pass matching lifecycle flags to both commands. For example, using <code>--timeout=10m</code> on apply requires the same effective timeout during the preview.</dd>
+
   <dt>`--dependency-update` <em>(optional)</em></dt>
   <dd>Fetch declared chart dependencies when they are missing. This may access dependency repositories and update the chart's <code>charts/</code> directory and lock file.</dd>
 

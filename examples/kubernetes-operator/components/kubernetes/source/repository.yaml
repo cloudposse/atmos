@@ -1,0 +1,12 @@
+apiVersion: atmos.tools/v1alpha1
+kind: AtmosRepository
+metadata:
+  name: source
+  namespace: operator-demo
+spec:
+  # Set this to the clone URL reachable from the cluster.
+  url: https://example.org/platform/operator-demo.git
+  ref:
+    branch: main
+  interval: 5s
+  planfileStore: reviews

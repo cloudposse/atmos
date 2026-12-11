@@ -1,0 +1,24 @@
+vars:
+  stage: local
+components:
+  terraform:
+    seed:
+      vars:
+        aws_region: us-east-1
+        aws_endpoint_url: FLOCI_URL
+        test_id: operator
+        marker_key: seed
+        marker_value: ready
+    example:
+      dependencies:
+        components:
+          - component: seed
+      vars:
+        message: Hello from Atmos
+  kubernetes:
+    release-marker:
+      dependencies:
+        components:
+          - component: example
+            kind: terraform
+      paths: [configmap.yaml]

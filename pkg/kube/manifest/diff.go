@@ -1,4 +1,4 @@
-package kubernetes
+package manifest
 
 import (
 	"fmt"
@@ -72,7 +72,7 @@ func diffName(primary, fallback *unstructured.Unstructured) string {
 		return "object.yaml"
 	}
 	if ns := obj.GetNamespace(); ns != "" {
-		return fmt.Sprintf("%s_%s_%s.yaml", resourceID(obj), ns, obj.GetName())
+		return fmt.Sprintf("%s_%s_%s.yaml", ResourceID(obj), ns, obj.GetName())
 	}
-	return fmt.Sprintf("%s_%s.yaml", resourceID(obj), obj.GetName())
+	return fmt.Sprintf("%s_%s.yaml", ResourceID(obj), obj.GetName())
 }

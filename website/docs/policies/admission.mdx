@@ -18,12 +18,56 @@ restrictions to component instances using literal tags and labels.
 | `function` | Before YAML function execution and Go-template calls, including configuration loading | `name`: canonical YAML name without `!` or template function/namespace; `engine`: `yaml` or `go-template` | No; instance metadata may not exist yet |
 | `command` | Before a runnable CLI command's argument validator and pre-run hooks | `command`: command path string; `command_path`: array of command names, excluding `atmos`; `path`: deprecated alias of `command_path`; `destroy`: boolean, see [Destroy detection](#destroy-detection) | No |
 | `component.command` | During shared stack resolution, before component template/function evaluation and tool execution | `command`: the subcommand, such as `apply` or `shell`; `command_path`: array of command names, excluding `atmos`, such as `["terraform", "apply"]` or `["secret", "shell"]`; `component_type`, `component`, `stack`, `dry_run`, `destroy` (see [Destroy detection](#destroy-detection)), `capabilities`, `agents` | Yes; literal inherited metadata |
+| `operator.run` | Before the Kubernetes controller creates a runner Pod | `namespace`, `name`, `repository`, `stack`, `component`, `component_type`, `revision`, `service_account`, `action`, `approval_mode` | Use predicates on the input fields |
 | `auth` | Before auth-manager authentication and credential cache access | `identity`, `provider`, `identities` (the complete resolved identity chain) | No |
 
 These gates do not require `--affected`. Function arguments and CLI argument/flag values are not
 exposed: they can contain secrets. The one exception is `destroy`, a boolean Atmos derives from the arguments.
-These kinds support native policy engines, denial,
-and [GitHub approval requirements](/policies/approvals).
+All these gates support denial. The CLI gates also support [GitHub approval requirements](/policies/approvals).
+
+## Restrict an operator run to a namespace
+
+The Kubernetes controller emits `operator.run` before it creates a runner Pod. The following rule lets the controller schedule the `payments-prod` stack only in the Kubernetes namespace of the same name. Running Atmos directly from a shell or CI does not emit this event.
+
+```yaml title="policy.yaml"
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: payments
+spec:
+  policies:
+    require-namespace:
+      on: operator.run
+      action: deny
+      rule: input.stack == 'payments-prod' && input.namespace != 'payments-prod'
+      reason: The payments-prod stack must run in the payments-prod namespace.
+```
+
+The controller takes `namespace` and `name` from the Kubernetes metadata of the `AtmosComponent`. The runner Pod is created in that namespace. A Helm release or another workload the runner deploys can target a different namespace.
+
+| Field | What the controller evaluates |
+|---|---|
+| `repository`, `revision` | Name of the namespace-local `AtmosRepository` and the resolved Git commit to execute |
+| `stack`, `component`, `component_type` | Atmos stack, component name, and kind, such as `helm` or `terraform` |
+| `service_account` | Requested runner service account, or `default` when omitted |
+| `action` | `preview` for a branch plan or a run awaiting approval, `apply` for an apply-capable run, and `destroy` for teardown |
+| `approval_mode` | Requested `approvePlan` selection. An empty value yields `pending`, a plan ID yields `explicit`, and `auto` and `reviewed` retain their names. |
+
+To require PR review for production applies, add this rule under `spec.policies`. A branch preview can still run to produce the plan for review.
+
+```yaml
+require-reviewed-apply:
+  on: operator.run
+  action: deny
+  rule: input.stack == 'payments-prod' && input.action == 'apply' && input.approval_mode != 'reviewed'
+  reason: Production applies require a reviewed plan.
+```
+
+The controller evaluates the requested mode before scheduling the Pod. The runner verifies the review receipt against the current plan before applying it.
+
+Teardown uses the target, revision, service account, and approval mode recorded for the checkout being destroyed. A denial leaves the finalizer in place. For a new run, a matching rule sets `Ready=False` with reason `PolicyDenied` and the first denying rule's name and static explanation. An evaluation error sets `PolicyEvaluationFailed`. Both outcomes block Pod creation. Policy changes take effect for new Pods when the controller restarts.
+
+Mount the platform-owned policy in the controller Deployment and set its `ATMOS_POLICY_DIR` to that directory. The example overlay mounts each ConfigMap key as a read-only file using `subPath`. Kustomize changes the ConfigMap name when its contents change, triggering a controller rollout. Restrict writes to the policy ConfigMap and controller Deployment to the platform team. [Kustomize overlay](https://github.com/cloudposse/atmos/tree/main/operator/demo/namespace-policy)
 
 ## Disable `!exec`
 

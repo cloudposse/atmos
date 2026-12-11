@@ -33,6 +33,7 @@ const helmXDGSubdir = "helm"
 // chartSpec is the resolved input needed to render or deploy a Helm chart.
 type chartSpec struct {
 	recovery *recovery.Runner
+	review   *releaseReview
 	// Chart is the chart reference: a local path, an OCI ref (oci://...),
 	// a "repo/name" reference (resolved via Repositories), or a bare chart name
 	// used with RepoURL.
@@ -191,6 +192,11 @@ func runInstall(ctx context.Context, client *action.Install, settings *cli.EnvSe
 		return "", err
 	}
 
+	if spec.review != nil {
+		if err := spec.review.guardInstall(client, loaded); err != nil {
+			return "", err
+		}
+	}
 	operationCtx, cancel := releaseOperationContext(ctx, spec.Lifecycle.Policy.Timeout)
 	defer cancel()
 	client.WaitOptions = releaseWaitOptions(operationCtx)

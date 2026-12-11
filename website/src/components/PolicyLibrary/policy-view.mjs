@@ -65,6 +65,7 @@ export function inputLabel(kind) {
       command: "CLI command",
       function: "Function call",
       source: "Source access",
+      "operator.run": "Kubernetes operator run",
       "component.command": "Component command",
     }[kind] ?? kind
   );

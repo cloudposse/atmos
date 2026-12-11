@@ -111,7 +111,16 @@ func applyRelease(ctx context.Context, spec *chartSpec, dryRun bool) (releaseAct
 
 	histClient := action.NewHistory(actx.cfg)
 	histClient.Max = 1
-	if _, historyErr := histClient.Run(spec.ReleaseName); errors.Is(historyErr, driver.ErrReleaseNotFound) {
+	history, historyErr := histClient.Run(spec.ReleaseName)
+	if spec.review != nil {
+		spec.review.releases = actx.cfg.Releases
+		if historyErr == nil {
+			if err := spec.review.setBaseline(history); err != nil {
+				return releaseActionResult{}, err
+			}
+		}
+	}
+	if errors.Is(historyErr, driver.ErrReleaseNotFound) {
 		lifecycle, resolveErr := resolveReleaseLifecycleWithFlags(spec.Release, releaseOperationInstall, spec.LifecycleFlags)
 		if resolveErr != nil {
 			return releaseActionResult{Operation: releaseOperationInstall}, resolveErr
@@ -167,7 +176,7 @@ func installRelease(ctx context.Context, actx *actionContext, spec *chartSpec, d
 		// nothing to inspect or remove, so recovery would be a pointless no-op (and
 		// `uninstall <name>` must not fire for an install that never applied anything).
 		diagnostics := ""
-		if !dryRun && releaseRecordExists(actx, spec.ReleaseName) {
+		if !dryRun && spec.review.permitsRecovery() && releaseRecordExists(actx, spec.ReleaseName) {
 			// Capture crash-looping pod diagnostics BEFORE the uninstall deletes the
 			// failed first-install resources, then perform the uninstall Atmos owns.
 			diagnostics = diagnoseReleaseFailure(ctx, actx, spec)
@@ -207,6 +216,9 @@ func upgradeRelease(ctx context.Context, actx *actionContext, spec *chartSpec, d
 	client.SetRegistryClient(actx.cfg.RegistryClient)
 	client.Namespace = spec.Namespace
 	client.Version = spec.Version
+	if spec.review != nil {
+		client.PostRenderer = spec.review
+	}
 	configureUpgradeLifecycle(client, spec.Lifecycle.Policy)
 	if dryRun {
 		client.DryRunStrategy = action.DryRunServer
@@ -236,7 +248,7 @@ func upgradeRelease(ctx context.Context, actx *actionContext, spec *chartSpec, d
 		// Capture crash-looping pod diagnostics BEFORE the rollback replaces the
 		// failing pods, then perform the rollback Atmos now owns.
 		diagnostics := ""
-		if !dryRun {
+		if !dryRun && spec.review.permitsRecovery() {
 			diagnostics = diagnoseReleaseFailure(ctx, actx, spec)
 			if spec.Lifecycle.Policy.OnFailure == failurePolicyRollback {
 				err = rollbackFailedUpgrade(actx, spec, err)

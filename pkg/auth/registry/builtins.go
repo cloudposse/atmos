@@ -43,6 +43,7 @@ func builtinIdentities() map[string]IdentityConfigConstructor {
 		"aws/assume-role":         identityConstructor(awsIdentities.NewAssumeRoleIdentity),
 		"aws/assume-root":         identityConstructor(awsIdentities.NewAssumeRootIdentity),
 		"ambient":                 identityConstructor(ambientIdentities.NewAmbientIdentity),
+		"aws/irsa":                identityConstructor(awsIdentities.NewIRSAIdentity),
 		"aws/ambient":             identityConstructor(awsIdentities.NewAWSAmbientIdentity),
 		"aws/user":                identityConstructor(awsIdentities.NewUserIdentity),
 		types.IdentityKindOCIUser: identityConstructor(ociIdentities.NewIdentity),

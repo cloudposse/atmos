@@ -229,6 +229,8 @@ func TestPlanDirectoryRejectsInvalidDeclarations(t *testing.T) {
 		"tool with blank version":           "apiVersion: atmos/v1\nkind: Policy\nmetadata: {name: platform}\nspec:\n  tools: {opa: ' '}\n  policies:\n    p: {on: operation, action: deny, rule: 'true'}\n",
 		"tool with blank name":              "apiVersion: atmos/v1\nkind: Policy\nmetadata: {name: platform}\nspec:\n  tools: {' ': '1.0'}\n  policies:\n    p: {on: operation, action: deny, rule: 'true'}\n",
 		"unknown input kind":                policy("      on: bogus\n      action: deny\n      rule: 'true'\n"),
+		"operator selector":                 policy("      on: operator.run\n      action: deny\n      rule: 'true'\n      match: {stacks: [prod]}\n"),
+		"operator approval":                 policy("      on: operator.run\n      action: require_approval\n      rule: 'true'\n      approvals: [{id: review, provider: github-actions, spec: {reviewers: [alice], minimum: 1}}]\n"),
 		"selector on an input without any":  policy("      on: source\n      action: deny\n      rule: 'true'\n      match: {stacks: [prod]}\n"),
 		"policy document is not a document": "- not\n- a\n- mapping\n",
 	} {

@@ -406,6 +406,9 @@ commands:
         name: kubernetes-lifecycle
         command: atmos casts validate examples kubernetes lifecycle
       - type: shell
+        name: kubernetes-operator-reviewed-apply
+        command: atmos casts validate examples kubernetes-operator reviewed-apply
+      - type: shell
         name: kustomize-lifecycle
         command: atmos casts validate examples kustomize lifecycle
       - type: shell

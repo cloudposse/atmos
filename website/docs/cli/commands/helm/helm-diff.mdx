@@ -12,7 +12,7 @@ import Intro from "@site/src/components/Intro";
 <Intro>
   Show a real unified diff between the chart Atmos would render and a baseline —
   the currently deployed release, a local manifest file, or the manifests in your
-  GitOps deployment repository. The chart is rendered client-side with the Helm Go
+  GitOps deployment repository. By default the chart is rendered client-side with the Helm Go
   SDK and compared with the [helm-diff](https://github.com/databus23/helm-diff)
   engine, so changes read as familiar `+`/`-` lines. Secret values are redacted.
 </Intro>
@@ -83,6 +83,12 @@ comparisons continue to include the chart's full CRD manifests.
 
   <dt>`--context=<n>` <em>(optional)</em></dt>
   <dd>Number of unchanged context lines shown around each change. Defaults to <code>3</code>.</dd>
+
+  <dt>`--review-digest-file=<path>` <em>(optional)</em></dt>
+  <dd>Preview one release with a server-side Helm install or upgrade. The diff reflects the actual operation and revision. Atmos writes a SHA-256 digest covering the release baseline, lifecycle policy, resources and chart hooks. An upgrade needs a deployed release. For a first install with CRDs in the root chart or an enabled dependency’s <code>crds/</code> directory, manage the CRDs separately and configure <code>release.install.crds: skip</code> or pass <code>--skip-crds</code> to both preview and apply. Use the digest with <code>helm apply --require-review-digest</code>.</dd>
+
+  <dt>Release lifecycle overrides <em>(with <code>--review-digest-file</code>)</em></dt>
+  <dd>The preview accepts the release lifecycle flags from [`apply`](/cli/commands/helm/apply#flags), including <code>--timeout</code>, <code>--wait</code>, and <code>--on-failure</code>. Use the same overrides when deploying. To share the policy across runs, set it under <code>release</code> in the stack.</dd>
 
   <dt>`--dependency-update` <em>(optional)</em></dt>
   <dd>Fetch declared chart dependencies when they are missing. This may access dependency repositories and update the chart's <code>charts/</code> directory and lock file.</dd>

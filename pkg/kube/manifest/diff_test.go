@@ -1,4 +1,4 @@
-package kubernetes
+package manifest
 
 import (
 	"strings"

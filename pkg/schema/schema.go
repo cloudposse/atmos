@@ -2819,9 +2819,18 @@ type ListColumnConfig struct {
 	Width int    `yaml:"width,omitempty" json:"width,omitempty" mapstructure:"width"`
 }
 
+// DependenciesListConfig configures structured output for "atmos list dependencies".
+type DependenciesListConfig struct {
+	// IncludeKind adds each component's kind to JSON and YAML dependency references.
+	IncludeKind bool `yaml:"include_kind,omitempty" json:"include_kind,omitempty" mapstructure:"include_kind"`
+}
+
 // TopLevelListConfig holds command-specific list configurations.
 // This is a top-level configuration that separates settings for different list commands.
 type TopLevelListConfig struct {
+	// Dependencies configures the "atmos list dependencies" command output.
+	Dependencies *DependenciesListConfig `yaml:"dependencies,omitempty" json:"dependencies,omitempty" mapstructure:"dependencies"`
+
 	// Components configures the "atmos list components" command output.
 	// Shows unique component definitions (deduplicated across stacks).
 	Components ListConfig `yaml:"components,omitempty" json:"components,omitempty" mapstructure:"components"`

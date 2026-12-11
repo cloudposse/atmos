@@ -167,7 +167,7 @@ func runServerValidate(ctx context.Context, objects []*unstructured.Unstructured
 	defer cancel()
 
 	if len(runners) > 0 {
-		client.recovery = runners[0]
+		client.Recovery = runners[0]
 	}
 	results, err := client.Validate(ctx, objects)
 	if err != nil {

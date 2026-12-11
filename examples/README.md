@@ -53,6 +53,10 @@ Think of each demo folder as representing an example of a standalone repository.
 17. └── backend-provisioning/     # Manage a Terraform state backend directly with `atmos terraform backend` (create/update/delete), against a local AWS emulator.
 ```
 
+## Kubernetes operator
+
+The [Kubernetes operator example](kubernetes-operator/) runs Terraform in a runner Pod, uploads a PR plan to S3, and reconciles the merged Git revision after review.
+
 ## Backstage Developer Portal
 
 The [`backstage`](backstage/) example runs a local service catalog with Git and AWS

@@ -1,0 +1,42 @@
+apiVersion: atmos/v1
+kind: AtmosPluginConfig
+metadata:
+  name: cloudposse/operator
+  version: 0.1.0
+  display_name: Atmos Kubernetes operator
+  description: Manage Atmos stacks and components on Kubernetes
+  author: Cloud Posse
+  repository: https://github.com/cloudposse/atmos
+spec:
+  runtime:
+    type: native
+    protocol: 1
+    executable: bin/plugin.exe
+  platforms:
+    linux/amd64:
+      executable: bin/linux-amd64/plugin
+    linux/arm64:
+      executable: bin/linux-arm64/plugin
+    darwin/amd64:
+      executable: bin/darwin-amd64/plugin
+    darwin/arm64:
+      executable: bin/darwin-arm64/plugin
+    windows/amd64:
+      executable: bin/windows-amd64/plugin.exe
+    windows/arm64:
+      executable: bin/windows-arm64/plugin.exe
+  compatibility:
+    protocol: '>=1 <2'
+    contracts:
+      command: '>=1'
+  capabilities:
+    commands:
+      operator:
+        description: Manage Atmos components on Kubernetes
+        instance_flag: --instance
+        caller_identity_setting: identity
+        terminal_subcommand: shell
+        prompt_subcommands: [plan, approve, delete, suspend, resume, reconcile, exec]
+        terminal_value_flags: [--namespace, -n, --identity, --context, --kubeconfig, --instance, --kind, --format, --summary-file, --service-account, --tail, --run, --image, --plan]
+        # client-go reads these settings during initialization and exec credential lookup.
+        process_environment: [HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, PATH, PATHEXT, SystemRoot, KUBERNETES_SERVICE_HOST, KUBERNETES_SERVICE_PORT]

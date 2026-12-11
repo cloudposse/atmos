@@ -5579,6 +5579,26 @@
       "type": "object",
       "description": "Dependencies declares required tools and component dependencies.\n\nThe canonical (v2) input surface has four sibling keys: `tools`,\n`components`, `files`, `folders`. The legacy v1 surface (which still\nparses) puts file/folder entries inside `components[]` discriminated by\n`kind: file` / `kind: folder`. After unmarshaling from a stack manifest,\ncallers MUST invoke Normalize so both surfaces are reconciled into a\nsingle internal representation: `Components` ends up holding every\ndependency entry (component, file, and folder kinds), which is what the\ndownstream describe-affected / describe-dependents pipelines consume."
     },
+    "DependenciesListConfig": {
+      "properties": {
+        "include_kind": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "IncludeKind adds each component's kind to JSON and YAML dependency references."
+        }
+      },
+      "type": "object",
+      "description": "DependenciesListConfig configures structured output for \"atmos list dependencies\"."
+    },
     "Describe": {
       "properties": {
         "settings": {
@@ -15266,6 +15286,20 @@
     },
     "TopLevelListConfig": {
       "properties": {
+        "dependencies": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DependenciesListConfig"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Dependencies configures the \"atmos list dependencies\" command output."
+        },
         "components": {
           "anyOf": [
             {

@@ -31,6 +31,7 @@ type DependenciesOptions struct {
 	Direction        string
 	Stack            string
 	Component        string
+	IncludeKind      bool
 	ProcessTemplates bool
 	ProcessFunctions bool
 	Skip             []string
@@ -97,6 +98,7 @@ func parseDependenciesOptions(cmd *cobra.Command, v *viper.Viper, args []string)
 	}
 
 	return &DependenciesOptions{
+		IncludeKind:      v.GetBool(flagIncludeKind),
 		Flags:            flags.ParseGlobalFlags(cmd, v),
 		Format:           v.GetString("format"),
 		Direction:        v.GetString("direction"),
@@ -113,6 +115,7 @@ func parseDependenciesOptions(cmd *cobra.Command, v *viper.Viper, args []string)
 func init() {
 	dependenciesParser = NewListParser(
 		WithDependenciesFormatFlag,
+		WithIncludeKindFlag,
 		WithDirectionFlag,
 		WithStackFlag,
 		WithTagsFlag,
@@ -146,16 +149,20 @@ func executeListDependenciesCmd(cmd *cobra.Command, args []string, opts *Depende
 		return nil
 	}
 
+	if settings := describeCtx.atmosConfig.List.Dependencies; settings != nil && settings.IncludeKind && !dependenciesParser.IsFlagExplicitlySet(cmd, flagIncludeKind) {
+		opts.IncludeKind = true
+	}
 	leftDelim, rightDelim := describeCtx.delims()
 	output, err := dependencies.Render(graph, dependencies.Options{
-		Format:     opts.Format,
-		Direction:  dependencies.Direction(opts.Direction),
-		Component:  opts.Component,
-		Stack:      opts.Stack,
-		Tags:       opts.Tags,
-		Labels:     opts.Labels,
-		LeftDelim:  leftDelim,
-		RightDelim: rightDelim,
+		Format:      opts.Format,
+		IncludeKind: opts.IncludeKind,
+		Direction:   dependencies.Direction(opts.Direction),
+		Component:   opts.Component,
+		Stack:       opts.Stack,
+		Tags:        opts.Tags,
+		Labels:      opts.Labels,
+		LeftDelim:   leftDelim,
+		RightDelim:  rightDelim,
 	})
 	if err != nil {
 		return err

@@ -20,7 +20,7 @@ const TOOLS = [
   { label: 'Ansible', to: '/components/ansible' },
   { label: 'Helmfile', to: '/components/helmfile' },
   { label: 'Helm', to: '/stacks/components/helm' },
-  { label: 'Kubernetes', to: '/stacks/components/kubernetes' },
+  { label: 'Kubernetes', to: '/kubernetes' },
   { label: 'Containers', to: '/components/container' },
   { label: 'Emulators', to: '/components/emulator' },
   { label: 'Bring your own', to: '/components/custom' },

@@ -1,0 +1,62 @@
+---
+slug: atmos-kubernetes-operator
+title: "Turn Your Atmos Catalog into a Self-Service Platform with Kubernetes"
+authors: [osterman]
+tags: [feature]
+cast: "/casts/examples/kubernetes-operator/reviewed-apply.cast"
+castTitle: "Preview a pull request and apply its reviewed Terraform change"
+---
+
+Your platform team has already decided how a production service should run. There’s a Terraform component for a database with backups enabled and a Helm chart for deploying the application. Yet the next team launching a service still opens a ticket. Who can provision the database? Which runner can reach production? How will the team know when it can ship?
+
+The Atmos Kubernetes operator lets you offer that whole operation as part of your internal platform. An application team requests the database and release in its Atmos stack. Its cluster picks up the change from Git, runs the existing components under the identities you assign, and reports what was applied. The team that wrote the database component can support every team that uses it without having to run every database change. [Atmos on Kubernetes](/kubernetes#reconcile-atmos-stacks-and-components-with-the-operator)
+
+<!--truncate-->
+
+import CastEmbed from '@site/src/components/CastEmbed'
+
+Watch the handoff on a small Terraform change. A planner saves the plan to S3, a reviewer approves the pull request in Gitea, and a runner applies the reviewed change and writes its output to a Kubernetes Secret. The team can check the result with [`atmos operator get message --status`](/kubernetes/operator#plan-retry-and-inspect-a-component). An optional reconcile shows how the controller handles a new plan at the same commit.
+
+<CastEmbed src="/casts/examples/kubernetes-operator/reviewed-apply.cast" title="Plan a change, inspect controller logs and reconcile the merged commit" chrome controls scrubber />
+
+[Run the example](/examples/kubernetes-operator)
+
+## The Problem
+
+A catalog answers “What can our teams reuse?” Someone still has to answer “Who operates it?” A platform engineer can run Atmos on request, but a routine database resize then competes for the same engineer’s time as improving backups for every service. Giving each team its own deployment pipeline moves that work to application engineers. They now own the credentials, private network access, and recovery steps for a database they picked from a shared catalog.
+
+That cost shows up again after launch. Suppose someone changes the database during an incident. Last week’s successful CI run tells the on-call engineer what happened last week. To find out whether production still matches Git, someone has to run a new plan. Until then, the engineer deciding whether to release has an old plan and a live database that may have diverged.
+
+## The Fix
+
+Kubernetes already runs a control loop for the application. Give it a Deployment and it keeps checking whether the requested replicas are available. The operator extends that model to the infrastructure described in Atmos. You register the Git repository and point to each stack component the cluster should manage. Atmos still resolves the catalog imports, environment overrides, and dependencies. A database can stay in your cloud provider while Kubernetes takes responsibility for running its Terraform component. [Operator guide](/kubernetes/operator)
+
+### Launch a service from a standard stack
+
+Put a database, a Helm release, and their dependency in a starter stack. Include the operator resources for those components in your service template. The next team can open a pull request with its service name and environment settings. After the configured approvals, a Terraform runner provisions the database and the Helm runner waits for it before deploying the application. If you already offer a “create a service” form in a developer portal, it can open that same pull request. The portal can read readiness from the Kubernetes API to show the service owner which component is holding up launch. The platform team can add a new database option to the catalog without teaching the portal how to run Terraform.
+
+The same approach works for other things your platform supplies. An image team can publish a Packer component to build a machine image. An operations team can offer an Ansible playbook to configure hosts. Each uses its native operation and runs in its own Pod, so independent work can run concurrently. The operator also supports Helmfile, Kustomize overlays, and CloudFormation. [Supported operations by component kind](/kubernetes/operator#supported-component-operations)
+
+### Let teams operate private environments with scoped access
+
+For a production cluster in a private network, the cluster pulls the source and runs Atmos where the private endpoints are reachable. A platform team can constrain a production stack to its namespace, give its planner read access, and reserve infrastructure write access for the deploy runner. An application engineer can propose a database change through Git without needing production write credentials. The same catalog can serve a second private environment with its own network access and identities. [Operator policies](/policies/admission#restrict-an-operator-run-to-a-namespace)
+
+### Make the cluster answer what is running now
+
+Configure periodic Terraform plans to detect drift after deployment. For reviewed changes, the operator compares the plan after merge with the one reviewed on the pull request. If the database changed during the incident and the plan now differs, the apply waits for a fresh review. The component reports its status for the requested revision. Argo CD or Flux can use that status to hold a dependent release, and the on-call engineer has a specific component to investigate. [Review and reconciliation](/kubernetes/operator#review-a-change-on-a-pull-request)
+
+## How to Use It
+
+Start with one recurring request your platform team handles today and one existing cluster that can reach the target. Keep using your current CLI or CI workflow to bootstrap the network and the cluster itself. Preview the operator installation in an existing namespace, then install it. The diff command exits with code `1` when it finds changes.
+
+```shell
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/operator --as operator --version 0.1.0
+atmos operator install --namespace platform --diff
+atmos operator install --namespace platform
+```
+
+Register the source with an `AtmosRepository` and declare an `AtmosComponent` for each component you want the cluster to run. An `AtmosStack` reports their combined readiness. To try this before connecting a cloud account, the runnable example uses local Gitea, K3s, and S3-compatible storage. Make a change, review its plan, merge it, and read back the applied value from the cluster. [Try the reviewed deployment](/examples/kubernetes-operator)
+
+## Get Involved
+
+What infrastructure request still lands in your platform team’s queue after you’ve published a component for it? Share your use case in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).

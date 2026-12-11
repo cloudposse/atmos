@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/component"
+	nativehelm "github.com/cloudposse/atmos/pkg/component/helm"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -130,7 +131,7 @@ func TestHelmValueOverrideFlagsPreserveRepeatedRawValues(t *testing.T) {
 }
 
 func TestBareWaitDoesNotConsumeComponentArgument(t *testing.T) {
-	for _, operation := range []string{"apply", "deploy", "delete"} {
+	for _, operation := range []string{"apply", "deploy", "diff", "plan", "delete"} {
 		t.Run(operation, func(t *testing.T) {
 			cmd := newOperationCommand(operation, operation)
 			require.NoError(t, cmd.ParseFlags([]string{"--wait", "app"}))
@@ -141,7 +142,7 @@ func TestBareWaitDoesNotConsumeComponentArgument(t *testing.T) {
 }
 
 func TestGetOperationFlagsIncludesOnlyExplicitLifecycleFlags(t *testing.T) {
-	cmd := configuredOperationCommand(t, "apply", map[string]string{
+	flagValues := map[string]string{
 		"namespace":          "incident-ns",
 		"on-failure":         "rollback",
 		"cleanup-on-failure": "true",
@@ -152,9 +153,24 @@ func TestGetOperationFlagsIncludesOnlyExplicitLifecycleFlags(t *testing.T) {
 		"no-hooks":           "true",
 		"skip-crds":          "true",
 		"dependency-update":  "true",
-	})
+		"force-conflicts":    "true",
+		"server-side-apply":  "true",
+	}
+	cmd := configuredOperationCommand(t, "apply", flagValues)
 
 	actual := getOperationFlags(cmd)
+	for _, verb := range []string{"plan", "diff", "deploy"} {
+		invocation := configuredOperationCommand(t, verb, flagValues)
+		opts := getOperationFlags(invocation)
+		for _, name := range []string{
+			cfg.HelmOnFailureSectionName, cfg.HelmCleanupOnFailureSectionName,
+			cfg.HelmWaitStrategySectionName, cfg.HelmWaitJobsSectionName, cfg.HelmTimeoutSectionName,
+			cfg.HelmHistoryMaxSectionName, cfg.HelmChartHooksSectionName, cfg.HelmCRDsSectionName,
+			cfg.HelmForceConflictsSectionName, cfg.HelmServerSideApplySectionName,
+		} {
+			assert.Equal(t, actual[name], opts[name], "expected equivalent %s on %s", name, verb)
+		}
+	}
 	assert.Equal(t, "incident-ns", actual["namespace"])
 	assert.Equal(t, "rollback", actual[cfg.HelmOnFailureSectionName])
 	assert.Equal(t, true, actual[cfg.HelmCleanupOnFailureSectionName])
@@ -599,4 +615,18 @@ func TestGetOperationFlagsMapsCapabilityFlags(t *testing.T) {
 	defaults := getOperationFlags(newOperationCommand("template", "Template"))
 	assert.NotContains(t, defaults, cfg.HelmKubeVersionSectionName)
 	assert.NotContains(t, defaults, cfg.HelmAPIVersionsSectionName)
+}
+
+func TestOperationResultFileIsSingleReleaseOnly(t *testing.T) {
+	for _, op := range []string{"plan", "diff", "apply", "deploy", "delete"} {
+		cmd := newOperationCommand(op, op)
+		flag := cmd.Flag(nativehelm.OperationResultFileFlag)
+		require.NotNil(t, flag)
+		require.True(t, flag.Hidden)
+		require.NoError(t, cmd.Flags().Set(nativehelm.OperationResultFileFlag, "out.json"))
+		require.Equal(t, "out.json", getOperationFlags(cmd)[nativehelm.OperationResultFileFlag])
+		require.NoError(t, validateOperationArgs(cmd, []string{"app"}))
+		require.NoError(t, cmd.Flags().Set("all", "true"))
+		require.Error(t, validateOperationArgs(cmd, nil))
+	}
 }

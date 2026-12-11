@@ -99,85 +99,48 @@ func TestLocalGitOpsPushE2E(t *testing.T) {
 	require.Contains(t, message, "Atmos-Component: demo-app", "commit should carry the component provenance trailer")
 }
 
-// TestLocalGitOpsRoundTripE2E proves the FULL loop: Atmos pushes the demo app to
-// the Gitea emulator, Flux (running in the k3s emulator) watches the repository and
-// reconciles the manifests back into the cluster. The assertion polls the cluster
-// until the pushed resource appears — the round trip closed without anyone running
-// `kubectl apply`.
-//
-// Opt-in and runtime-gated; it also needs a privileged-capable runtime for k3s and
-// network egress to provision the Flux install manifest (pulled JIT by the flux
-// component's `source:` field) and pull controller images.
+// TestLocalGitOpsRoundTripE2E drives the same up and wait commands as the walkthrough.
+// Each command must return with the published message already readable from K3s.
 func TestLocalGitOpsRoundTripE2E(t *testing.T) {
 	requireGitOpsRuntime(t)
 	ensureAtmosRunner(t)
 
 	workdir := copyFlociScenarioFixture(t, localGitOpsExampleDir)
 	env := gitOpsE2EEnv(workdir)
-
 	run := func(timeout time.Duration, args ...string) (string, string, error) {
 		return runFlociAtmosInDir(t, workdir, env, timeout, args...)
 	}
-	const id = "--identity"
-	const k3sIdentity = "local-k3s"
-
-	// No vendor step: the flux component provisions its install manifest just-in-time
-	// from the pinned release asset (its `source:` field) on the apply below.
-
-	// Bring up both emulators (Git server + k3s). Always tear them down.
-	for _, emulatorName := range []string{gitServerEmulator, k8sEmulator} {
-		_, stderr, err := run(5*time.Minute, "emulator", "up", emulatorName, "-s", localGitOpsStack)
-		require.NoErrorf(t, err, "emulator up %s failed: %s", emulatorName, stderr)
-		name := emulatorName
-		t.Cleanup(func() {
+	t.Cleanup(func() {
+		for _, name := range []string{k8sEmulator, gitServerEmulator} {
 			_, _, _ = run(2*time.Minute, "emulator", "down", name, "-s", localGitOpsStack)
-		})
+		}
+	})
+
+	readMessage := func() string {
+		t.Helper()
+		stdout, stderr, err := run(time.Minute, "emulator", "exec", k8sEmulator, "-s", localGitOpsStack,
+			"--", "kubectl", "-n", "gitops-demo", "get", "configmap", "demo-app", "-o", "jsonpath={.data.message}")
+		require.NoError(t, err, stderr)
+		return strings.TrimSpace(stdout)
 	}
 
-	// Install Flux (controllers + CRDs), then the Git source/sync custom resources.
-	_, stderr, err := run(5*time.Minute, "kubernetes", "apply", "flux", "-s", localGitOpsStack, id, k3sIdentity)
-	require.NoErrorf(t, err, "apply flux failed: %s", stderr)
+	_, stderr, err := run(15*time.Minute, "gitops", "up")
+	require.NoError(t, err, stderr)
+	const original = "Delivered by Atmos -> Gitea -> Flux"
+	require.Equal(t, original, readMessage())
 
-	// The CRDs Flux just installed must be established before its custom resources
-	// apply; retry the sync apply briefly to absorb that propagation window.
-	require.Eventuallyf(t, func() bool {
-		_, _, err := run(2*time.Minute, "kubernetes", "apply", "flux-sync", "-s", localGitOpsStack, id, k3sIdentity)
-		return err == nil
-	}, 3*time.Minute, 10*time.Second, "flux-sync (GitRepository/Kustomization) never applied cleanly")
+	const updated = "Delivered the second revision"
+	catalog := filepath.Join(workdir, "stacks", "catalog", "demo-app.yaml")
+	data, err := os.ReadFile(catalog)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(catalog, []byte(strings.Replace(string(data), original, updated, 1)), 0o600))
 
-	// Flux's source-controller does the actual clone from Gitea; wait until it is
-	// Ready so the subsequent reconcile is bounded by Flux's interval, not by cold
-	// controller startup (image pulls are slow on a memory-constrained runner).
-	require.Eventuallyf(t, func() bool {
-		stdout := kubectlInCluster(t, run, "-n", "flux-system", "get", "deploy", "source-controller",
-			"-o", "jsonpath={.status.readyReplicas}")
-		return strings.Contains(stdout, "1")
-	}, 6*time.Minute, 15*time.Second, "Flux source-controller never became Ready")
-
-	// Push the demo app to the Gitea `deployments` repository.
 	_, stderr, err = run(3*time.Minute, "kubernetes", "apply", "demo-app", "-s", localGitOpsStack, "--target", "deployments")
-	require.NoErrorf(t, err, "apply demo-app --target deployments failed: %s", stderr)
-
-	// Close the loop: poll the cluster until Flux has reconciled the pushed ConfigMap
-	// into the demo namespace. The k3s image bundles `kubectl`, reached via
-	// `emulator exec` (use `kubectl` directly — `k3s kubectl` misparses under exec).
-	require.Eventuallyf(t, func() bool {
-		stdout := kubectlInCluster(t, run, "-n", "gitops-demo", "get", "configmap", "demo-app", "-o", "name")
-		return strings.Contains(stdout, "configmap/demo-app")
-	}, 5*time.Minute, 15*time.Second, "Flux never reconciled the pushed demo-app ConfigMap into the cluster")
-}
-
-// kubectlInCluster runs `kubectl <args>` inside the k3s emulator container via
-// `atmos emulator exec` and returns its stdout (empty on error, so callers can
-// poll with require.Eventually).
-func kubectlInCluster(t *testing.T, run func(time.Duration, ...string) (string, string, error), args ...string) string {
-	t.Helper()
-	execArgs := append([]string{"emulator", "exec", k8sEmulator, "-s", localGitOpsStack, "--", "kubectl"}, args...)
-	stdout, _, err := run(time.Minute, execArgs...)
-	if err != nil {
-		return ""
-	}
-	return stdout
+	require.NoError(t, err, stderr)
+	stdout, stderr, err := run(10*time.Minute, "gitops", "wait")
+	require.NoError(t, err, stderr)
+	require.Contains(t, stdout, updated)
+	require.Equal(t, updated, readMessage())
 }
 
 // requireGitBinary skips the test when the git CLI is unavailable (the verification

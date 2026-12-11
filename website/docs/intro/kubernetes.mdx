@@ -1,0 +1,98 @@
+---
+title: Kubernetes operations with Atmos
+slug: /kubernetes
+sidebar_label: Kubernetes
+description: Deploy Helm charts, Kubernetes manifests, and Kustomize overlays by stack. Preview live changes, deliver through GitOps, or gate GitOps delivery on Atmos stack readiness.
+---
+
+import Intro from '@site/src/components/Intro'
+import TryExample from '@site/src/components/TryExample'
+
+<Intro>
+Use an Atmos stack to describe what runs in each environment. For example, development and production can share a Helm chart while choosing different chart versions, replica counts, and namespaces. From your laptop or CI, you can preview a stack against a live cluster or publish its rendered manifests for Argo CD or Flux.
+</Intro>
+
+## Choose how to describe the workload
+
+| What you maintain | How Atmos uses it | Example |
+| --- | --- | --- |
+| **Helm charts** | Configure a local, repository, or OCI chart as a release. Override values and the target namespace per stack. [Native Helm guide](/components/helm) | [Deploy a chart](/examples/helm) |
+| **Helmfile releases** | Keep multi-release state files, selectors, and `needs` ordering. Pass stack-specific values into Helmfile. [Helmfile guide](/components/helmfile) | [Run a Helmfile project](/examples/demo-helmfile) |
+| **Kubernetes manifests** | Combine YAML files with objects declared in the stack. Render the result or apply it through the Kubernetes API. [Kubernetes component guide](/components/kubernetes) | [Apply raw manifests](/examples/kubernetes) |
+| **Kustomize overlays** | Share a base and configure each stack to build its overlay with `provider: kustomize`. The rendered objects use the same diff and deploy commands as raw manifests. [Provider configuration](/stacks/components/kubernetes#providers) | [Build a dev overlay](/examples/kustomize) |
+
+## Preview and deploy to a cluster
+
+The [native Helm example](/examples/helm) includes a chart, a dev stack, and a local K3s identity. From the example directory, render the chart offline, start the test cluster, then compare and apply the release.
+
+```shell
+atmos helm template demo -s dev
+atmos emulator up kubernetes -s dev
+atmos helm diff demo -s dev --identity local-k3s
+atmos helm apply demo -s dev --identity local-k3s
+atmos emulator exec kubernetes -s dev -- kubectl -n demo get deployment demo
+atmos emulator down kubernetes -s dev
+```
+
+For manifests and overlays, use `atmos kubernetes render`, `diff`, and `apply`. To deploy several Kubernetes components, declare dependencies such as an application requiring its namespace. Then `atmos kubernetes apply --all -s dev` walks the stack in dependency order. [Kubernetes CLI guide](/cli/commands/kubernetes/usage)
+
+## Deliver through Git with Argo CD or Flux
+
+When a controller owns the cluster, configure a Git delivery target on the component. Atmos renders the manifests and commits them to the configured path in the deployment repository. Enable `pull_request.enabled` to review the rendered YAML before merge. Argo CD or Flux watches that path and applies the merged revision. [Configure a Git target and pull requests](/stacks/components/kubernetes#publishing-through-a-pull-request)
+
+<TryExample example="local-gitops" label="Try Flux on K3s">
+
+With Docker or Podman running, start Gitea and K3s and publish the demo app. The command waits for Flux to apply the published revision and prints the message from the live ConfigMap.
+
+```shell
+atmos gitops up
+```
+
+To deliver another change, edit the message in `stacks/catalog/demo-app.yaml`, then publish it and wait for the updated message.
+
+```shell
+atmos kubernetes apply demo-app -s local --target deployments
+atmos gitops wait
+```
+
+When you're finished, remove the local cluster and Git server.
+
+```shell
+atmos gitops down
+```
+
+</TryExample>
+
+## Reconcile Atmos stacks and components with the operator
+
+Declare an `AtmosRepository` for the Git source and an `AtmosComponent` for each component in the stack that Kubernetes should reconcile. An `AtmosStack` reports how many of those components are ready. Argo CD or Flux can wait for readiness at the requested revision before releasing a dependent workload.
+
+Platform teams can restrict a stack to a runner namespace before the controller creates a Pod. [Operator admission policies](/policies/admission#restrict-an-operator-run-to-a-namespace)
+
+Follow the [reviewed Terraform example](/examples/kubernetes-operator) to run the operator against a Git repository and an S3 planfile store.
+
+### How component runs scale
+
+One controller Pod watches the namespace and creates a separate runner Pod for each component run. Each runner checks out the requested Git revision and executes Atmos with the component's service account. Kubernetes can schedule independent runners on different nodes.
+
+```mermaid
+flowchart TB
+    accTitle: One controller schedules three component runs
+    accDescr: The controller creates a Terraform runner to provision a database, a Helm runner to deploy an application, and a Packer runner to build an image. Helm waits for the database component to become ready. Packer can build independently.
+    subgraph ns["Team namespace"]
+        controller["Atmos controller Pod"]
+        tf["Terraform runner Pod<br/>Provision database"]
+        helm["Helm runner Pod<br/>Deploy application"]
+        packer["Packer runner Pod<br/>Build machine image"]
+        controller -->|creates| tf
+        controller -->|creates| helm
+        controller -->|creates| packer
+        tf -.->|database component Ready| helm
+    end
+```
+
+In this stack, the Helm runner can start while Terraform is still running. It checks the database component's status through the Kubernetes API and waits before deploying the application. The Packer component has no dependency on the database, so its image build can proceed in parallel.
+
+To set up the controller, follow the [operator installation guide](/kubernetes/operator#install-and-upgrade). Before choosing an approval policy, check which operations your component supports. Terraform supports saved plans, and Kubernetes, Helm, and Helmfile support reviewed diffs. [Supported component operations](/kubernetes/operator#supported-component-operations)
+
+For PR-based delivery, configure a branch preview and require approval before merge. The deploy runner compares the merged change with the reviewed preview before applying it. [Review a change on a pull request](/kubernetes/operator#review-a-change-on-a-pull-request)

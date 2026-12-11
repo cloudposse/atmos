@@ -15,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/kube"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/helm/operation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
@@ -39,6 +40,15 @@ const (
 	flagFromManifest = "from-manifest"
 	flagContext      = "context"
 	againstRelease   = "release"
+)
+
+// Single-component operation results used by the operator to distinguish a
+// successful Helm action from a disabled component.
+const (
+	OperationResultFileFlag = operation.OperationResultFileFlag
+	OperationCompleted      = operation.OperationCompleted
+	OperationSkipped        = operation.OperationSkipped
+	operationResultFileMode = 0o600
 )
 
 // Seams for testing.
@@ -111,7 +121,7 @@ func executeSingle(
 	}
 	if !info.ComponentIsEnabled {
 		log.Info("Component is not enabled and skipped", "component", info.ComponentFromArg)
-		return nil
+		return writeOperationResult(ctx.Flags, OperationSkipped)
 	}
 
 	if err := (&ComponentProvider{}).ValidateComponent(info.ComponentSection); err != nil {
@@ -148,7 +158,21 @@ func executeSingle(
 	}
 	defer restoreEnvironment()
 
-	return runWithPreparedHooks(ctx, atmosConfig, info, operation, componentPath, hookSet)
+	if err := runWithPreparedHooks(ctx, atmosConfig, info, operation, componentPath, hookSet); err != nil {
+		return err
+	}
+	return writeOperationResult(ctx.Flags, OperationCompleted)
+}
+
+func writeOperationResult(flags map[string]any, outcome string) error {
+	path, ok := flags[OperationResultFileFlag].(string)
+	if !ok {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(outcome), operationResultFileMode); err != nil {
+		return fmt.Errorf("%w: write operation result: %w", errUtils.ErrHelmReleaseOperation, err)
+	}
+	return nil
 }
 
 // setupExecutionEnvironment composes component, toolchain, auth, and endpoint-guard
@@ -293,6 +317,12 @@ func prepareChartSpec(
 	}
 	if operation == OperationApply {
 		spec.LifecycleFlags = ctx.Flags
+		if digest, ok := ctx.Flags[RequireReviewDigestFlag].(string); ok {
+			if !validReviewDigest(digest) {
+				return nil, fmt.Errorf("%w: --%s requires a SHA-256 digest", errUtils.ErrInvalidConfig, RequireReviewDigestFlag)
+			}
+			spec.review = newReleaseReview(spec, digest)
+		}
 	}
 	if operation == OperationDelete {
 		spec.Lifecycle, err = resolveReleaseLifecycleWithFlags(spec.Release, releaseOperationDelete, ctx.Flags)
@@ -415,11 +445,7 @@ func runDiff(
 	ctx, cancel := context.WithTimeout(callerCtx, renderTimeout)
 	defer cancel()
 
-	baseline, renderSpec, err := prepareDiff(ctx, atmosConfig, info, flags, spec)
-	if err != nil {
-		return "", err
-	}
-	desired, err := renderChartManifest(ctx, renderSpec)
+	baseline, desired, err := diffManifests(ctx, atmosConfig, info, flags, spec)
 	if err != nil {
 		return "", err
 	}

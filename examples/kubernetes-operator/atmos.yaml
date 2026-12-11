@@ -1,0 +1,25 @@
+base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["*.yaml"]
+  name_template: "{{ .vars.stage }}"
+components:
+  kubernetes:
+    base_path: components/kubernetes
+  terraform:
+    base_path: components/terraform
+    planfiles:
+      stores:
+        reviews:
+          type: aws/s3
+          options:
+            bucket: operator-reviewed-plans
+            region: us-east-1
+plugins:
+  packages:
+    operator:
+      source: oci://ghcr.io/cloudposse/atmos/plugins/operator
+      version: "0.1.0"
+      config:
+        namespace: operator-demo
+        planner_service_account: demo-runner

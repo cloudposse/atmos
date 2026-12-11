@@ -1,0 +1,8 @@
+base_path: .
+components:
+  kubernetes:
+    base_path: components/kubernetes
+stacks:
+  base_path: stacks
+  included_paths: ["*"]
+  name_template: "{{ .vars.stage }}"

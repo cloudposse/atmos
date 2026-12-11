@@ -292,7 +292,7 @@ func TestTestErrorMatches(t *testing.T) {
 }
 
 func TestImplementedInputSchemas(t *testing.T) {
-	for _, kind := range []InputKind{Function, Source, Plugin, Command, ComponentCommand, Auth, File, TerraformPlan, Operation, AtmosAffected} {
+	for _, kind := range []InputKind{Function, Source, Plugin, Command, ComponentCommand, OperatorRun, Auth, File, TerraformPlan, Operation, AtmosAffected} {
 		schema, err := InputSchema(kind)
 		require.NoError(t, err)
 		require.NotEmpty(t, schema.Title)

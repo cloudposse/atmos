@@ -1,0 +1,42 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../config
+configMapGenerator:
+  - name: atmos-operator-policy
+    files:
+      - policy.yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: atmos-operator
+      spec:
+        template:
+          spec:
+            containers:
+              - name: controller
+                env:
+                  - name: ATMOS_POLICY_DIR
+                    value: /etc/atmos/operator-policies
+                volumeMounts:
+                  - name: policies
+                    mountPath: /etc/atmos/operator-policies/policy.yaml
+                    subPath: policy.yaml
+                    readOnly: true
+            volumes:
+              - name: policies
+                configMap:
+                  name: atmos-operator-policy
+replacements:
+  - source:
+      kind: Deployment
+      name: atmos-operator
+      fieldPath: spec.template.spec.containers.[name=controller].image
+    targets:
+      - select:
+          kind: Deployment
+          name: atmos-operator
+        fieldPaths:
+          - spec.template.spec.containers.[name=controller].env.[name=ATMOS_OPERATOR_IMAGE].value
