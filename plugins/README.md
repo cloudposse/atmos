@@ -1,6 +1,6 @@
 # Official Atmos plugins
 
-Official plugins are independently versioned native packages in this monorepo. Consumers install precompiled binaries from `oci://ghcr.io/cloudposse/atmos/plugins/<name>`; they do not need Go or this repository. The first package is [auth-secrets](auth-secrets/README.md).
+Official plugins are independently versioned native packages in this monorepo. Consumers install precompiled binaries from `oci://ghcr.io/cloudposse/atmos/plugins/<name>`; they do not need Go or this repository. Packages include [auth-secrets](auth-secrets/README.md), [Terragrunt](terragrunt/README.md), and [Stack Adapter](stack-adapter/README.md).
 
 ## Versions and declared inputs
 

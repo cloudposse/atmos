@@ -10,6 +10,7 @@ import (
 	"text/template/parse"
 
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // templateOpenDelim is the default Go-template opening delimiter, used as a cheap pre-check
@@ -280,11 +281,19 @@ func ExtractAllFieldRefsByPrefix(templateStr string, prefix string) ([]string, e
 func ExtractPlainFieldRef(templateStr string) (FieldRef, bool, error) {
 	defer perf.Track(nil, "template.ExtractPlainFieldRef")()
 
-	if !strings.Contains(templateStr, templateOpenDelim) {
+	return ExtractPlainFieldRefWithDelimiters(templateStr, delimiters.Default())
+}
+
+// ExtractPlainFieldRefWithDelimiters recognizes a single field action in the
+// manifest's template syntax, preserving the resolved value's native type.
+func ExtractPlainFieldRefWithDelimiters(templateStr string, delims delimiters.Delimiters) (FieldRef, bool, error) {
+	defer perf.Track(nil, "template.ExtractPlainFieldRefWithDelimiters")()
+
+	if !delims.Contains(templateStr) {
 		return FieldRef{}, false, nil
 	}
 
-	tmpl, err := template.New("").Parse(templateStr)
+	tmpl, err := template.New("").Delims(delims.Left, delims.Right).Parse(templateStr)
 	if err != nil {
 		return FieldRef{}, false, nil
 	}

@@ -300,3 +300,25 @@ func TestProcessYAMLConfigFilesPairsDocumentsWithStacksByName(t *testing.T) {
 	}
 	assert.Equal(t, yamlsource.Unevaluated{Tag: "!env", Arg: "PROD_REGION"}, appVars(t, stacks["prod"].(map[string]any))["region"])
 }
+
+func TestPublicStackDocumentsAfterHCLExpansion(t *testing.T) {
+	project := sourcetest.WriteProject(t)
+	atmosConfig := loadProjectConfig(t, project)
+	path := filepath.Join(project.StacksDir, "environments.atmos.hcl")
+	require.NoError(t, os.WriteFile(path, []byte(`stack "first" { import = ["dev.yaml"] }
+stack "second" { import = ["dev.yaml"] }
+`), 0o600))
+
+	documents, stacks, _, err := ProcessYAMLConfigFiles(&atmosConfig, project.StacksDir, project.ComponentsDir,
+		"", "", "", []string{path, project.StackFile}, false, false, false)
+	require.NoError(t, err)
+	require.Len(t, documents, 3)
+	for i, key := range []string{"environments#first", "environments#second", "dev"} {
+		config := stacks[key].(map[string]any)
+		sourcetest.RequireExpectedVars(t, appVars(t, config))
+		doc, err := u.UnmarshalYAML[map[string]any](documents[i])
+		require.NoError(t, err)
+		require.Equal(t, config["name"], doc["name"])
+		sourcetest.RequireExpectedVars(t, appVars(t, doc))
+	}
+}

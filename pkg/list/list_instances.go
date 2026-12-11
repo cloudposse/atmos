@@ -14,6 +14,7 @@ import (
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/edition"
@@ -660,6 +661,10 @@ func processInstancesWithDeps(
 		labelsFilter,
 		evalSections,
 	)
+	return instancesFromDescription(atmosConfig, stacksMap, stackPattern, err)
+}
+
+func instancesFromDescription(atmosConfig *schema.AtmosConfiguration, stacksMap map[string]any, stackPattern string, err error) ([]schema.Instance, map[string]any, error) {
 	if err != nil {
 		log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
 		return nil, nil, errors.Join(errUtils.ErrExecuteDescribeStacks, err)
@@ -848,19 +853,21 @@ func processInstances(
 	labelsFilter map[string]string,
 	evalSections []string,
 ) ([]schema.Instance, map[string]any, error) {
-	return processInstancesWithDeps(
-		atmosConfig,
-		&e.DefaultStacksProcessor{},
-		authManager,
-		processTemplates,
-		processYamlFunctions,
-		skip,
-		stackPattern,
-		authDisabled,
-		tagsFilter,
-		labelsFilter,
-		evalSections,
-	)
+	kinds, err := custom.RegisterDeclaredKinds(atmosConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(kinds) == 0 {
+		return processInstancesWithDeps(atmosConfig, &e.DefaultStacksProcessor{}, authManager,
+			processTemplates, processYamlFunctions, skip, stackPattern, authDisabled, tagsFilter, labelsFilter, evalSections)
+	}
+	if authDisabled && !authdeferred.AuthDisabled(authManager) {
+		authManager = authdeferred.NewManager(authdeferred.AuthOptions{Disabled: true})
+	}
+	stacksMap, err := e.ExecuteDescribeStacksWithEvalSections(atmosConfig, "", nil, nil, nil,
+		false, processTemplates, processYamlFunctions, false, skip, authManager, tagsFilter, labelsFilter,
+		e.DescribeStacksErrorOptions{ExtraComponentTypes: kinds}, evalSections)
+	return instancesFromDescription(atmosConfig, stacksMap, stackPattern, err)
 }
 
 // applyConfigDefaultedInstancesFormat applies list.instances.format from atmos.yaml when

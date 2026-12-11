@@ -2,7 +2,6 @@ package stack
 
 import (
 	"github.com/cloudposse/atmos/internal/exec"
-	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -38,7 +37,7 @@ func ProcessYAMLConfigFiles(
 	// Deliberately discards internal/exec.ProcessYAMLConfigFiles' deferred-contexts return value:
 	// this package re-exports a stable public API, and internal/exec.ComponentDeferredContexts is
 	// an internal-only type callers outside the module could never meaningfully use.
-	listResult, mapResult, rawStackConfigs, _, err := exec.ProcessYAMLConfigFiles(
+	documents, mapResult, rawStackConfigs, _, err := exec.ProcessYAMLConfigFiles(
 		atmosConfig,
 		stacksBasePath,
 		terraformComponentsBasePath,
@@ -51,11 +50,15 @@ func ProcessYAMLConfigFiles(
 		ignoreMissingFiles,
 	)
 	if err != nil {
-		return listResult, mapResult, rawStackConfigs, err
+		return nil, mapResult, rawStackConfigs, err
 	}
-	names := make([]string, len(filePaths))
-	for i, filePath := range filePaths {
-		names[i] = cfg.StackFileName(stacksBasePath, filePath)
+	// HCL files can expand into several documents. Each document carries the
+	// exact key assigned by the processor, in manifest order.
+	names := make([]string, len(documents))
+	listResult := make([]string, len(documents))
+	for i, document := range documents {
+		names[i] = document.Name
+		listResult[i] = document.YAML
 	}
 	publicStacks := yamlsource.PublicMap(mapResult)
 	listResult, err = publicStackDocuments(listResult, names, mapResult, publicStacks)
