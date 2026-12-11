@@ -181,18 +181,20 @@ func TestEffectiveConfigFilesAscending_FragmentOrderWithinDir(t *testing.T) {
 		"00-base must precede 99-local so the later file is highest precedence")
 }
 
-// TestEffectiveConfigFilesAscending_SkipsCWDWithoutRootConfig confirms the CWD
-// atmos.d is excluded when the CWD has no root atmos.yaml of its own, because the
-// loader would not merge it (cloudposse/atmos#3270 review).
-func TestEffectiveConfigFilesAscending_SkipsCWDWithoutRootConfig(t *testing.T) {
+// TestEffectiveConfigFilesAscending_SkipsCWDWithExternalConfig confirms the CWD
+// atmos.d is excluded when an external base config is loaded and the CWD has
+// no root atmos.yaml of its own (cloudposse/atmos#3270 review).
+func TestEffectiveConfigFilesAscending_SkipsCWDWithExternalConfig(t *testing.T) {
 	dir := t.TempDir()
 	// No root atmos.yaml in the CWD, only a fragment.
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".atmos.d"), 0o755))
 	fragment := filepath.Join(dir, ".atmos.d", "mcp.yaml")
 	require.NoError(t, os.WriteFile(fragment, []byte("mcp:\n  servers: {}\n"), 0o644))
 
+	external := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(external, AtmosConfigFileName), []byte("{}"), 0o644))
 	chdirForTest(t, dir)
-	files := EffectiveConfigFilesAscending(nil)
+	files := EffectiveConfigFilesAscending(&schema.AtmosConfiguration{CliConfigPath: external})
 	for _, f := range files {
 		assert.NotEqual(t, evalSymlinks(t, fragment), evalSymlinks(t, f),
 			"a CWD fragment must not be included when the CWD has no root atmos.yaml")

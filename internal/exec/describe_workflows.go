@@ -61,7 +61,7 @@ func (d *describeWorkflowsExec) Execute(atmosConfig *schema.AtmosConfiguration, 
 	}
 
 	if query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, res, query)
+		res, err = u.EvaluateYqExpressionWithSources(atmosConfig, res, query)
 		if err != nil {
 			return err
 		}
