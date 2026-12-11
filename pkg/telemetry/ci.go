@@ -92,7 +92,8 @@ func IsCI() bool {
 // The function handles three categories of CI environment variables:
 // 1. Variables from ciProvidersEnvVarsExists (existence-based detection)
 // 2. Variables from ciProvidersEnvVarsEquals (value-based detection)
-// 3. The general "CI" environment variable
+// 3. Variables from ciProvidersEnvVarsAllExist (group-based detection)
+// 4. The general "CI" environment variable
 //
 // Returns a map of preserved environment variable names to their original values.
 func PreserveCIEnvVars() map[string]string {
@@ -113,6 +114,15 @@ func PreserveCIEnvVars() map[string]string {
 			if isEnvVarExists(valueKey) {
 				envVars[valueKey] = os.Getenv(valueKey)
 				os.Unsetenv(valueKey)
+			}
+		}
+	}
+	// Some providers are detected only when all variables in a group exist.
+	for _, group := range ciProvidersEnvVarsAllExist {
+		for _, envVar := range group {
+			if isEnvVarExists(envVar) {
+				envVars[envVar] = os.Getenv(envVar) //nolint:forbidigo // Preserve and restore the process environment for tests.
+				os.Unsetenv(envVar)
 			}
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"path/filepath" // For resolving absolute paths
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1493,6 +1494,17 @@ func runCLICommandTest(t *testing.T, testCase *TestCase) {
 	if _, exists := tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"]; !exists {
 		tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"] = ""
 	}
+	// Help and version commands can trigger live release lookups. Isolate those
+	// unless a case explicitly selects a value; leave other commands' configuration
+	// untouched so describe-config tests still exercise the real defaults.
+	if len(tc.Args) == 0 || slices.ContainsFunc(tc.Args, func(arg string) bool {
+		return arg == "help" || arg == "--help" || arg == "-h" || arg == "version" || arg == "--version" ||
+			strings.HasPrefix(arg, "--help=") || strings.HasPrefix(arg, "--version=")
+	}) {
+		if _, exists := tc.Env["ATMOS_VERSION_CHECK_ENABLED"]; !exists {
+			tc.Env["ATMOS_VERSION_CHECK_ENABLED"] = "false"
+		}
+	}
 
 	// Standardize the terraform binary on OpenTofu for the whole suite so the
 	// runtime is deterministic and host-independent (a dev box may have
@@ -1570,12 +1582,13 @@ func runCLICommandTest(t *testing.T, testCase *TestCase) {
 	// This ensures test reproducibility between local and CI environments.
 	// Only allow vars explicitly set in tc.Env.
 	varsToFilter := []string{
-		"ATMOS_LOGS_LEVEL", // Can change log verbosity and affect snapshot output
-		"ATMOS_CHDIR",      // Can change working directory resolution
-		"ATMOS_LOGS_FILE",  // Can redirect logs to unexpected locations
-		"ATMOS_PAGER",      // Can change settings.terminal.pager in snapshots
-		"PAGER",            // Can change settings.terminal.pager in snapshots
-		"NO_PAGER",         // Can change settings.terminal.pager in snapshots
+		"ATMOS_LOGS_LEVEL",            // Can change log verbosity and affect snapshot output
+		"ATMOS_CHDIR",                 // Can change working directory resolution
+		"ATMOS_LOGS_FILE",             // Can redirect logs to unexpected locations
+		"ATMOS_PAGER",                 // Can change settings.terminal.pager in snapshots
+		"ATMOS_VERSION_CHECK_ENABLED", // Can change effective config and release lookups
+		"PAGER",                       // Can change settings.terminal.pager in snapshots
+		"NO_PAGER",                    // Can change settings.terminal.pager in snapshots
 	}
 
 	for _, envVarToFilter := range varsToFilter {

@@ -180,7 +180,40 @@ func TestNoExitCleanupRemainsAfterClose(t *testing.T) {
 
 func TestCallTimeoutStopsPluginAndReportsDeadline(t *testing.T) {
 	handle, directory := startFake(t, t.Context(), fakeplugin.ModeHang, WithCallTimeout(500*time.Millisecond))
-	pids, result := runHanging(t, handle, directory, t.Context())
+	deadlines := make(chan *expiringContext, 1)
+	fakeNow := time.Now().Add(time.Hour)
+	handle.deadlineNow = func() time.Time { return fakeNow }
+	configured := make(chan time.Time, 1)
+	handle.deadlineContext = func(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+		ctx := newExpiringContext(parent)
+		ctx.deadline = deadline
+		configured <- deadline
+		deadlines <- ctx
+		return ctx, func() {}
+	}
+	allowCommand := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- handle.Invoke(t.Context(), bridge.Invocation{Namespace: "test"}, func(ctx context.Context, invocation *pluginv1.Invocation) error {
+			<-allowCommand
+			return handle.Command(ctx, &pluginv1.CommandRequest{Invocation: invocation, Name: "hang"}, nopWriter{}, nopWriter{})
+		})
+	}()
+	deadline := <-deadlines
+	require.Equal(t, fakeNow.Add(500*time.Millisecond), <-configured)
+	// Model startup taking longer than the configured 500ms without expiring the test clock.
+	time.Sleep(600 * time.Millisecond)
+	close(allowCommand)
+	require.Eventually(t, func() bool {
+		pids, err := fakeplugin.PIDs(directory)
+		return err == nil && len(pids) > 0
+	}, eventually, 20*time.Millisecond, "the plugin must start its long-running command")
+	pids, err := fakeplugin.PIDs(directory)
+	require.NoError(t, err)
+	for _, pid := range pids {
+		require.True(t, processAlive(pid), "pid %d must be running before the deadline")
+	}
+	deadline.expire()
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, errUtils.ErrPluginTimeout)

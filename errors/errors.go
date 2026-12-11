@@ -131,6 +131,7 @@ var (
 	ErrSignalReceived                        = errors.New("signal received")
 	ErrInterruptUnsupported                  = errors.New("this platform cannot interrupt a child process")
 	ErrGitHubRateLimitExceeded               = errors.New("GitHub API rate limit exceeded")
+	ErrGitHubRateLimitLookup                 = errors.New("GitHub API rate limit lookup failed")
 	ErrInvalidLimit                          = errors.New("limit must be between 1 and 100")
 	ErrInvalidOffset                         = errors.New("offset must be >= 0")
 	ErrDuplicateFlagRegistration             = errors.New("duplicate flag registration")
