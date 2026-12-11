@@ -51,7 +51,8 @@ func TestConvertToYAMLKeepsEmbeddedSources(t *testing.T) {
 	// Internal template passes parse ConvertToYAML's result again and must keep every source.
 	out, err := u.ConvertToYAML(functionExpressionsTestData())
 	require.NoError(t, err)
-	parsed, err := u.UnmarshalYAML[map[string]any](out)
+	// They decode with the internal decoder; the public UnmarshalYAML returns Unevaluated values.
+	parsed, err := UnmarshalWithSources[map[string]any](out)
 	require.NoError(t, err)
 	assert.True(t, yamlsource.Embedded(parsed["embedded"].(string)), "the embedded source is kept")
 	_, whole := yamlsource.Decode(parsed["tagged"].(string))
