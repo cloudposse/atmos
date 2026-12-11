@@ -71,15 +71,19 @@ atmos toolchain install
 
 ## Steps
 
-1. **Resolve each tool in the project directory while tenv is still installed.** Run
-  `tenv <tool> detect` for every tool you plan to migrate, even if its version file exists.
+1. **Resolve each tool where it runs, while tenv is still installed.** Inventory version
+  files in the project root and its subdirectories. In each directory with a distinct
+  selection, run `tenv <tool> detect` for the tools used there. Check for temporary shell
+  overrides first. For example, `TFENV_TERRAFORM_VERSION` takes precedence over
+  `.terraform-version`. Clear a temporary override before detecting the project pin.
   For example, if `.terraform-version` contains `latest:^1.9`, run `tenv terraform detect`.
   If it reports Terraform 1.9.8, use `terraform 1.9.8` in `.tool-versions`. Resolve tools
   that rely on a fallback from the same directory.
 2. **Record the exact releases.** For each infrastructure tool, put its resolved release in
-  the project's `.tool-versions`. If tenv manages Atmos, put the release reported by
-  `tenv atmos detect` in `version.use` in `atmos.yaml`. If that release lacks the toolchain commands,
-  agree on and test a compatible Atmos upgrade before removing tenv.
+  the project's `.tool-versions`. Preserve a component-specific release in that component’s
+  `dependencies.tools` before removing its nested version file. If tenv manages Atmos, put
+  the release reported by `tenv atmos detect` in `version.use` in `atmos.yaml`. If that release
+  lacks the toolchain commands, agree on and test a compatible Atmos upgrade before removing tenv.
 3. **Add the `toolchain:` block** to `atmos.yaml` if the repo does not already have one. See
   Before/After above. If OpenTofu is the primary binary for `atmos terraform` commands, add
   `components.terraform.command: tofu` too.
