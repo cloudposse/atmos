@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
@@ -67,22 +68,35 @@ func setup(t *testing.T) (schema.AtmosConfiguration, streams) {
 	return config, output
 }
 
-type fakeClient struct {
+type releaseFixture struct {
 	budgetErr error
 	latest    string
-	calls     int
+	calls     atomic.Int64
+	mock      *MockreleaseClient
 }
 
-func (c *fakeClient) CheckBudget(context.Context) error { return c.budgetErr }
-func (c *fakeClient) Latest(context.Context, string, string) (string, error) {
-	c.calls++
-	return c.latest, nil
+func newReleaseFixture(t *testing.T, latest string) *releaseFixture {
+	t.Helper()
+	fixture := &releaseFixture{latest: latest, mock: NewMockreleaseClient(gomock.NewController(t))}
+	fixture.mock.EXPECT().CheckBudget(gomock.Any()).DoAndReturn(func(context.Context) error {
+		return fixture.budgetErr
+	}).AnyTimes()
+	fixture.mock.EXPECT().Latest(gomock.Any(), "cloudposse", "atmos").DoAndReturn(func(context.Context, string, string) (string, error) {
+		fixture.calls.Add(1)
+		return fixture.latest, nil
+	}).AnyTimes()
+	return fixture
 }
 
-func fakeDependencies(c *fakeClient) dependencies {
+func fakeDependencies(c *releaseFixture) dependencies {
 	return dependencies{
-		isCI:   func() bool { return true },
-		client: func(context.Context) (releaseClient, bool) { return c, true },
+		isCI: func() bool { return true },
+		client: func(context.Context) (releaseClient, bool) {
+			if c == nil {
+				return nil, false
+			}
+			return c.mock, true
+		},
 		load:   func(context.Context) (cfg.CacheConfig, error) { return cfg.CacheConfig{}, nil },
 		update: func(context.Context, func(*cfg.CacheConfig)) error { return nil },
 		hint:   func(context.Context, string, string) string { return "Run brew upgrade atmos." },
@@ -97,7 +111,7 @@ func TestGates(t *testing.T) {
 	for _, name := range []string{"not CI", "master disabled", "CI disabled", "unauthenticated", "sentinel", "marker", "frequency", "cache error", "budget"} {
 		t.Run(name, func(t *testing.T) {
 			config, out := setup(t)
-			client := &fakeClient{latest: "v1.110.0"}
+			client := newReleaseFixture(t, "v1.110.0")
 			deps := fakeDependencies(client)
 			switch name {
 			case "not CI":
@@ -107,7 +121,7 @@ func TestGates(t *testing.T) {
 			case "CI disabled":
 				config.Version.Check.CI.Enabled = false
 			case "unauthenticated":
-				deps.client = func(context.Context) (releaseClient, bool) { return client, false }
+				deps.client = func(context.Context) (releaseClient, bool) { return client.mock, false }
 			case "sentinel":
 				t.Setenv(sentinel, "1")
 			case "marker":
@@ -126,14 +140,14 @@ func TestGates(t *testing.T) {
 			if !deps.isCI() || !config.Version.Check.Enabled || !config.Version.Check.CI.Enabled {
 				deps.client = func(context.Context) (releaseClient, bool) {
 					t.Error("auth lookup before enable gates")
-					return client, true
+					return client.mock, true
 				}
 				start(&config, "1.100.0", deps)()
 			} else {
 				_, ok := prepare(context.Background(), settings(), deps)
 				assert.False(t, ok)
 			}
-			assert.Zero(t, client.calls)
+			assert.Zero(t, client.calls.Load())
 			assert.Empty(t, out.stdout.String())
 			assert.Empty(t, out.stderr.String())
 		})
@@ -159,7 +173,7 @@ func TestComparisonAndOutput(t *testing.T) {
 	} {
 		t.Run(tc.current+"_"+tc.latest, func(t *testing.T) {
 			_, out := setup(t)
-			deps := fakeDependencies(&fakeClient{latest: tc.latest})
+			deps := fakeDependencies(newReleaseFixture(t, tc.latest))
 			s := settings()
 			s.current = tc.current
 			notice, ok := prepare(context.Background(), s, deps)
@@ -189,11 +203,11 @@ func TestFinishDoesNotWaitOrEmitLate(t *testing.T) {
 	for _, phase := range []string{"auth", "installer"} {
 		t.Run(phase, func(t *testing.T) {
 			config, out := setup(t)
-			deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
+			deps := fakeDependencies(newReleaseFixture(t, "1.110.0"))
 			entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			block := func() { close(entered); <-release; close(exited) }
 			if phase == "auth" {
-				deps.client = func(context.Context) (releaseClient, bool) { block(); return &fakeClient{}, false }
+				deps.client = func(context.Context) (releaseClient, bool) { block(); return nil, false }
 			} else {
 				deps.hint = func(context.Context, string, string) string { block(); return "upgrade" }
 			}
@@ -220,7 +234,7 @@ func TestFinishDoesNotWaitOrEmitLate(t *testing.T) {
 func TestReadyResultSurvivesDeadline(t *testing.T) {
 	config, out := setup(t)
 	config.Version.Check.Timeout = 250
-	deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
+	deps := fakeDependencies(newReleaseFixture(t, "1.110.0"))
 	finish, ready := startWithReady(&config, "1.100.0", deps)
 	select {
 	case notice := <-ready:
@@ -239,7 +253,7 @@ func TestHardDeadline(t *testing.T) {
 	config, out := setup(t)
 	config.Version.Check.Timeout = 10
 	canceled := make(chan struct{})
-	deps := fakeDependencies(&fakeClient{})
+	deps := fakeDependencies(newReleaseFixture(t, ""))
 	deps.client = func(ctx context.Context) (releaseClient, bool) { <-ctx.Done(); close(canceled); return nil, false }
 	finish := start(&config, "1.100.0", deps)
 	select {
@@ -361,7 +375,7 @@ func TestSlowServerDoesNotDelayExit(t *testing.T) {
 func TestNestedInvocationSentinel(t *testing.T) {
 	if os.Getenv("ATMOS_TEST_VERSION_NOTICE_CHILD") == "1" {
 		require.Equal(t, "1", os.Getenv(sentinel), "prerequisite: subprocess inherited sentinel")
-		deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
+		deps := fakeDependencies(newReleaseFixture(t, "1.110.0"))
 		deps.load = func(context.Context) (cfg.CacheConfig, error) {
 			t.Fatal("nested invocation reached cache")
 			return cfg.CacheConfig{}, nil
@@ -371,7 +385,7 @@ func TestNestedInvocationSentinel(t *testing.T) {
 		return
 	}
 	_, out := setup(t)
-	deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
+	deps := fakeDependencies(newReleaseFixture(t, "1.110.0"))
 	notice, ok := prepare(context.Background(), settings(), deps)
 	require.True(t, ok)
 	emit(&notice)
@@ -448,7 +462,7 @@ func TestInvalidSettingsAndCacheFailure(t *testing.T) {
 	assert.Equal(t, time.Second, timeout)
 	assert.EqualValues(t, 10, gotSettings.threshold)
 	assert.Equal(t, filepath.Join(config.BasePathAbsolute, "tools"), gotSettings.nativeRoot)
-	deps := fakeDependencies(&fakeClient{latest: "1.110.0"})
+	deps := fakeDependencies(newReleaseFixture(t, "1.110.0"))
 	// A failed cache save must not discard a completed result or fail the command.
 	deps.update = func(context.Context, func(*cfg.CacheConfig)) error { return errors.New("read-only cache") }
 	notice, ok := prepare(context.Background(), gotSettings, deps)

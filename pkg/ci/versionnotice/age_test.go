@@ -36,9 +36,9 @@ func TestPreparedNoticeIncludesEmbeddedAge(t *testing.T) {
 	s := settings()
 	// Use elapsed days, with margin above four 30-day months, regardless of DST.
 	s.buildDate = time.Now().Add(-121 * 24 * time.Hour).Format(time.RFC3339)
-	client := &fakeClient{latest: "1.110.0"}
+	client := newReleaseFixture(t, "1.110.0")
 	notice, ok := prepare(t.Context(), s, fakeDependencies(client))
 	require.True(t, ok)
 	assert.Equal(t, "Atmos 1.100.0 is 10 releases behind (about 4 months old)", notice.annotation.Title)
-	assert.Equal(t, 1, client.calls, "age must not require another release request")
+	assert.EqualValues(t, 1, client.calls.Load(), "age must not require another release request")
 }

@@ -30,6 +30,7 @@ const (
 	defaultThreshold = 10
 )
 
+//go:generate go run go.uber.org/mock/mockgen -source=notice.go -destination=mock_release_client_test.go -package=versionnotice
 type releaseClient interface {
 	CheckBudget(context.Context) error
 	Latest(context.Context, string, string) (string, error)
