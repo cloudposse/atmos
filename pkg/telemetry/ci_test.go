@@ -22,6 +22,19 @@ func TestPreserveCIEnvVarsAllExistGroup(t *testing.T) {
 	assert.Equal(t, "123", os.Getenv("BUILD_ID"))
 }
 
+func TestPreservedCIEnvRestoredAfterSetenvCleanup(t *testing.T) {
+	t.Setenv("JENKINS_URL", "https://inherited.example")
+	t.Setenv("BUILD_ID", "original")
+	t.Run("isolated", func(t *testing.T) {
+		preserved := PreserveCIEnvVars()
+		t.Cleanup(func() { RestoreCIEnvVars(preserved) })
+		t.Setenv("JENKINS_URL", "https://test.example")
+		t.Setenv("BUILD_ID", "temporary")
+	})
+	assert.Equal(t, "https://inherited.example", os.Getenv("JENKINS_URL"))
+	assert.Equal(t, "original", os.Getenv("BUILD_ID"))
+}
+
 // TestCiProvider tests the ciProvider function to ensure it correctly identifies
 // various CI/CD platforms based on environment variables.
 func TestCiProvider(t *testing.T) {
@@ -238,7 +251,7 @@ func TestCiProvider(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			currentEnvVars := PreserveCIEnvVars()
-			defer RestoreCIEnvVars(currentEnvVars)
+			t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 			// Set test environment variables.
 			for key, value := range tc.envVars {
@@ -288,7 +301,7 @@ func TestIsCI(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			currentEnvVars := PreserveCIEnvVars()
-			defer RestoreCIEnvVars(currentEnvVars)
+			t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 			var envVarsOrdered []string
 			for key := range tc.envVars {

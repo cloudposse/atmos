@@ -132,8 +132,26 @@ func TestPolicyListEmptyEffectiveSet(t *testing.T) {
 	}
 }
 
+func stabilizePolicyTableWidth(t *testing.T) {
+	t.Helper()
+	t.Setenv("COLUMNS", "160")
+	t.Setenv("ATMOS_CAST_RECORDING_WIDTH", "")
+	// Width detection prefers a real stdout TTY over COLUMNS; use a pipe so
+	// this test's layout is stable even when the test runner has a narrow TTY.
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	originalStdout := os.Stdout
+	os.Stdout = writer
+	t.Cleanup(func() {
+		os.Stdout = originalStdout
+		_ = writer.Close()
+		_ = reader.Close()
+	})
+}
+
 func TestPolicyListDisplaysRetryAndAllEvents(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
+	stabilizePolicyTableWidth(t)
 	stdout := captureData(t)
 	rules := []policypkg.Rule{{
 		ID: "retry", On: "terraform.init.error",
@@ -148,6 +166,7 @@ func TestPolicyListDisplaysRetryAndAllEvents(t *testing.T) {
 }
 
 func TestPolicyListTableActionPrecedence(t *testing.T) {
+	stabilizePolicyTableWidth(t)
 	for _, tc := range []struct {
 		name    string
 		effects policypkg.Effects
