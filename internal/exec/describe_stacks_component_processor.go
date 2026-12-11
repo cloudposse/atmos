@@ -626,13 +626,14 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 			p.evaluationSections(&info),
 		)
 		if err != nil {
-			return err
+			return p.explainRepositoryWideYAMLFunctionFailure(err, componentName, stackName)
 		}
 		info.ComponentSection = componentSection
 
 		componentSection, err = p.resolveDeferredForComponent(&info, secs.settings, stackFileName, typeName, componentName, componentSection, skip)
 		if err != nil {
-			return err
+			// A `!terraform.state` merged across manifests resolves here, after the main pass.
+			return p.explainRepositoryWideYAMLFunctionFailure(err, componentName, stackName)
 		}
 		if err := finishValues(); err != nil {
 			return err
@@ -1190,7 +1191,7 @@ func processComponentSectionTemplates(
 		return nil, err
 	}
 
-	converted, err := u.UnmarshalYAML[schema.AtmosSectionMapType](processed)
+	converted, err := atmosYaml.UnmarshalWithSources[schema.AtmosSectionMapType](processed)
 	if err != nil {
 		if !atmosConfig.Templates.Settings.Enabled {
 			if strings.Contains(componentSectionStr, "{{") || strings.Contains(componentSectionStr, "}}") {

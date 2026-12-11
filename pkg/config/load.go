@@ -455,6 +455,7 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	if err != nil {
 		return atmosConfig, err
 	}
+	recordUnknownTerraformSections(v, &atmosConfig)
 
 	if atmosConfig.Settings.Functions.Exec.Concurrency() < 1 {
 		return atmosConfig, fmt.Errorf("%w: settings.functions.exec.max_concurrency must be at least 1", errUtils.ErrInvalidConfig)
@@ -614,9 +615,11 @@ func loadConventionalConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAn
 	if err := loadConfigSources(v, configAndStacksInfo); err != nil {
 		return err
 	}
-	if err := loadMissingConfigDefaults(v); err != nil {
+	standaloneLoaded, err := loadMissingConfigDefaults(v)
+	if err != nil {
 		return err
 	}
+	atmosConfig.StandaloneFragmentsLoaded = standaloneLoaded
 	if v.ConfigFileUsed() != "" {
 		// get dir of atmosConfigFilePath
 		atmosConfigDir := filepath.Dir(v.ConfigFileUsed())
@@ -633,10 +636,12 @@ func loadConventionalConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAn
 	return nil
 }
 
-func loadMissingConfigDefaults(v *viper.Viper) error {
+// loadMissingConfigDefaults falls back to the built-in defaults and standalone fragments when no
+// config file was found. It reports whether the working directory's fragments were merged.
+func loadMissingConfigDefaults(v *viper.Viper) (bool, error) {
 	// If no config file is used, fall back to the default CLI config.
 	if v.ConfigFileUsed() != "" {
-		return nil
+		return false, nil
 	}
 
 	log.Debug("'atmos.yaml' CLI config was not found", "paths", "system dir, home dir, current dir, parent dirs, ENV vars")
@@ -644,24 +649,17 @@ func loadMissingConfigDefaults(v *viper.Viper) error {
 	log.Debug("Using the default CLI config")
 
 	if err := mergeDefaultConfig(v); err != nil {
-		return err
+		return false, err
 	}
 
-	// Also search git root for .atmos.d even with default config.
-	// This enables custom commands defined in .atmos.d at the repo root
-	// to work when running from any subdirectory.
-	if gitRoot := defaultConfigGitRootDir(""); gitRoot != "" {
-		log.Debug("Loading .atmos.d from git root", "path", gitRoot)
-		if err := mergeDefaultImports(gitRoot, v); err != nil {
-			if !errors.Is(err, errUtils.ErrAtmosDirConfigNotFound) {
-				return err
-			}
-			log.Trace("Failed to load .atmos.d from git root", "path", gitRoot, "error", err)
-			// Non-fatal: directory doesn't exist, continue with default config.
-		}
+	// Load standalone fragments: the Git root's first, then the working directory's when the
+	// edition enables it. This keeps custom commands defined in .atmos.d at the repo root
+	// working from any subdirectory.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false, err
 	}
-
-	return nil
+	return mergeStandaloneImports(cwd, v)
 }
 
 func applyProfileSelectionFallback(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) {

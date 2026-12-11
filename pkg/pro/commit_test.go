@@ -239,56 +239,58 @@ func TestFilterPaths(t *testing.T) {
 }
 
 func TestCollectFileContents(t *testing.T) {
-	t.Run("reads and encodes files", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "test.tf")
-		content := []byte("resource \"aws_vpc\" \"main\" {}")
-		err := os.WriteFile(filePath, content, 0o644)
-		require.NoError(t, err)
+	initTestIO(t)
 
-		result, err := collectFileContents([]string{filePath})
-		require.NoError(t, err)
-		require.Len(t, result, 1)
-		assert.Equal(t, filePath, result[0].Path)
+	t.Run("reads and encodes staged files", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			content := "resource \"aws_vpc\" \"main\" {}"
+			writeFile(t, dir, filepath.Join("modules", "test.tf"), content)
+			runGit(t, dir, "add", "-A")
 
-		decoded, err := base64.StdEncoding.DecodeString(result[0].Contents)
-		require.NoError(t, err)
-		assert.Equal(t, content, decoded)
+			// Paths are relative to the repository root, with forward slashes as git reports them, and are sent unchanged.
+			result, err := collectStagedContents([]string{"modules/test.tf"})
+			require.NoError(t, err)
+			require.Len(t, result, 1)
+			assert.Equal(t, "modules/test.tf", result[0].Path)
+
+			decoded, err := base64.StdEncoding.DecodeString(result[0].Contents)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(decoded))
+		})
 	})
 
 	t.Run("skips files exceeding size limit", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "large.bin")
-		// Create a file just over 2 MiB.
-		largeContent := make([]byte, maxFileSizeBytes+1)
-		err := os.WriteFile(filePath, largeContent, 0o644)
-		require.NoError(t, err)
+		withTempGitRepo(t, func(dir string) {
+			writeFile(t, dir, "large.bin", string(make([]byte, maxFileSizeBytes+1)))
+			runGit(t, dir, "add", "-A")
 
-		result, err := collectFileContents([]string{filePath})
-		require.NoError(t, err)
-		assert.Empty(t, result)
+			result, err := collectStagedContents([]string{"large.bin"})
+			require.NoError(t, err)
+			assert.Empty(t, result)
+		})
 	})
 
 	t.Run("file at max size is included", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		filePath := filepath.Join(tmpDir, "exact.bin")
-		content := make([]byte, maxFileSizeBytes)
-		err := os.WriteFile(filePath, content, 0o644)
-		require.NoError(t, err)
+		withTempGitRepo(t, func(dir string) {
+			writeFile(t, dir, "exact.bin", string(make([]byte, maxFileSizeBytes)))
+			runGit(t, dir, "add", "-A")
 
-		result, err := collectFileContents([]string{filePath})
-		require.NoError(t, err)
-		require.Len(t, result, 1)
+			result, err := collectStagedContents([]string{"exact.bin"})
+			require.NoError(t, err)
+			require.Len(t, result, 1)
+		})
 	})
 
-	t.Run("nonexistent file returns error", func(t *testing.T) {
-		result, err := collectFileContents([]string{filepath.Join(t.TempDir(), "nope.tf")})
-		require.Error(t, err)
-		assert.Nil(t, result)
+	t.Run("path not in the index returns error", func(t *testing.T) {
+		withTempGitRepo(t, func(_ string) {
+			result, err := collectStagedContents([]string{"nope.tf"})
+			require.ErrorIs(t, err, errUtils.ErrFailedToDetectChanges)
+			assert.Nil(t, result)
+		})
 	})
 
 	t.Run("empty input", func(t *testing.T) {
-		result, err := collectFileContents([]string{})
+		result, err := collectStagedContents([]string{})
 		require.NoError(t, err)
 		assert.Empty(t, result)
 	})
@@ -329,23 +331,23 @@ func TestResolveBranch(t *testing.T) {
 
 func TestValidateChangeCount(t *testing.T) {
 	t.Run("under limit", func(t *testing.T) {
-		err := validateChangeCount(make([]string, 100), make([]string, 50))
+		err := validateChangeCount(make([]string, 100), make([]string, 50), nil)
 		assert.NoError(t, err)
 	})
 
 	t.Run("at limit", func(t *testing.T) {
-		err := validateChangeCount(make([]string, 150), make([]string, 50))
+		err := validateChangeCount(make([]string, 150), make([]string, 50), nil)
 		assert.NoError(t, err)
 	})
 
 	t.Run("over limit", func(t *testing.T) {
-		err := validateChangeCount(make([]string, 150), make([]string, 51))
+		err := validateChangeCount(make([]string, 150), make([]string, 51), nil)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, errUtils.ErrTooManyChanges)
 	})
 
 	t.Run("zero changes", func(t *testing.T) {
-		err := validateChangeCount(nil, nil)
+		err := validateChangeCount(nil, nil, nil)
 		assert.NoError(t, err)
 	})
 }
@@ -441,6 +443,37 @@ func TestDetectChanges(t *testing.T) {
 			assert.Equal(t, "new.tf", additions[0])
 			require.Len(t, deletions, 1)
 			assert.Equal(t, "old.tf", deletions[0])
+		})
+	})
+
+	t.Run("rename", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			// Git detects renames by default, other values come from the user config.
+			runGit(t, dir, "config", "diff.renames", "true")
+
+			writeFile(t, dir, "old.tf", "resource {}")
+			runGit(t, dir, "add", "old.tf")
+			runGit(t, dir, "commit", "-m", "initial")
+			runGit(t, dir, "mv", "old.tf", "new.tf")
+
+			additions, deletions, err := detectChanges()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"new.tf"}, additions)
+			assert.Equal(t, []string{"old.tf"}, deletions)
+		})
+	})
+
+	t.Run("non-ASCII name", func(t *testing.T) {
+		withTempGitRepo(t, func(dir string) {
+			runGit(t, dir, "config", "core.quotePath", "true")
+
+			writeFile(t, dir, "café.tf", "resource {}")
+			runGit(t, dir, "add", "-A")
+
+			additions, deletions, err := detectChanges()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"café.tf"}, additions)
+			assert.Empty(t, deletions)
 		})
 	})
 }

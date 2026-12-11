@@ -39,7 +39,7 @@ list:
 			require.NoError(t, err)
 			rendered, err := ProcessTmplWithDatasources(config, &schema.ConfigAndStacksInfo{}, schema.Settings{}, "literal", serialized, map[string]any{"name": "resolved"}, false)
 			require.NoError(t, err)
-			parsed, err := u.UnmarshalYAML[map[string]any](rendered)
+			parsed, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 			require.NoError(t, err)
 			result, err := ProcessCustomYamlTags(config, parsed, "", nil, nil)
 			require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestLiteralScalarsWithTemplateControlFlow(t *testing.T) {
 				input := "{{ if .enabled }}\nvalue: " + value + "\n{{ else }}\nvalue: disabled\n{{ end }}\n"
 				rendered, err := ProcessTmplWithDatasources(config, &schema.ConfigAndStacksInfo{}, schema.Settings{}, "control", input, map[string]any{"enabled": enabled}, false)
 				require.NoError(t, err)
-				parsed, err := u.UnmarshalYAML[map[string]any](rendered)
+				parsed, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 				require.NoError(t, err)
 				result, err := ProcessCustomYamlTags(config, parsed, "", nil, nil)
 				require.NoError(t, err)
@@ -107,7 +107,7 @@ func TestLiteralTemplateControlFlowContexts(t *testing.T) {
 			data := map[string]any{"enabled": true, "items": []int{1, 2}, "name": "resolved"}
 			rendered, err := ProcessTmplWithDatasources(config, &schema.ConfigAndStacksInfo{}, schema.Settings{}, "control", tc.input, data, false)
 			require.NoError(t, err)
-			parsed, err := u.UnmarshalYAML[map[string]any](rendered)
+			parsed, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 			require.NoError(t, err)
 			result, err := ProcessCustomYamlTags(config, parsed, "", nil, nil)
 			require.NoError(t, err)
