@@ -41,6 +41,7 @@ toolchain:
   aliases:
     terraform: hashicorp/terraform
     kubectl: kubernetes/kubectl
+    jq: jqlang/jq
   registries:
     - name: aqua
       type: aqua
@@ -52,7 +53,7 @@ toolchain:
 # .tool-versions
 terraform 1.9.8
 kubectl 1.28.0
-jq 1.7.1
+jq jq-1.7.1
 ```
 ```bash
 atmos toolchain install
@@ -73,12 +74,12 @@ mas "Xcode", id: 497799835
   maps to `kubernetes/kubectl`, and `hashicorp/tap/terraform` maps to `hashicorp/terraform`.
   You must do this step manually. If the mapping is not obvious, check the formula's `homepage` or
   `url` field with `brew info <formula>`.
-3. **Pick a version to pin.** A Brewfile has no native per-project version pinning. `brew bundle`
-  always installs the current version in the tap. Ask the user which version to pin. Or use the
-  currently installed version as a starting point: run `brew list --versions <formula>`.
-4. **Add each tool.** Run `atmos toolchain add owner/repo@version` for each resolved candidate.
-5. **Add the `toolchain:` block to `atmos.yaml`** if the repository does not already have one.
-  See the Before/After section above.
+3. **Pick a release for each tool.** Start with `brew list --versions <formula>` and confirm
+  the intended release. Use the upstream tag where required: jq 1.7.1 uses `jq-1.7.1`.
+4. **Configure the registry and aliases** in `atmos.yaml` as shown above.
+5. **Pin each tool using its project key.** For the example above, run
+  `atmos toolchain add terraform@1.9.8 --default` for Terraform. Use the same key when
+  upgrading so that the new version becomes the default for that entry.
 6. **Verify the result.** Run `atmos toolchain install`, then run `atmos toolchain list`.
 7. **Reduce the Brewfile to the out-of-scope entries only**: casks, `mas` entries, and
   source-built formulae. Continue to run `brew bundle` for these entries. Do not delete the
@@ -89,11 +90,11 @@ mas "Xcode", id: 497799835
 | Homebrew command | Atmos toolchain equivalent |
 |---|---|
 | `brew bundle` (installs everything in the Brewfile) | `atmos toolchain install` (installs everything in `.tool-versions`). This covers only the CLI-tool subset, not casks or `mas` entries. |
-| `brew install terraform` | `atmos toolchain add hashicorp/terraform@<version>`, then `atmos toolchain install`. Or run `atmos toolchain install hashicorp/terraform@<version>` for a one-time install. |
+| `brew install terraform` | `atmos toolchain install terraform@1.9.8` installs the binary and normally records the pin in `.tool-versions` for subsequent installs. Frozen lockfile mode leaves the manifest unchanged. |
 | `brew list --versions terraform` | `atmos toolchain list` |
 | `brew bundle dump` (generates a Brewfile from the installed state) | No direct equivalent. Build `.tool-versions` by running `atmos toolchain add` for each tool, or write the file by hand. |
-| `brew uninstall terraform` | `atmos toolchain uninstall hashicorp/terraform@<version>` |
-| `brew upgrade terraform` | `atmos toolchain add hashicorp/terraform@<new-version>`, then `atmos toolchain install`. Atmos pins exact versions. It does not track "latest" implicitly. |
+| `brew uninstall terraform` | `atmos toolchain remove terraform@1.9.8` removes that project pin. To also delete the installed copy, run `atmos toolchain uninstall terraform@1.9.8` after checking other projects that share it. |
+| `brew upgrade terraform` | `atmos toolchain add terraform@<new-version> --default`, then `atmos toolchain install`. Use the existing `terraform` key to make the new release the default. |
 
 ## Shell Integration
 
@@ -134,13 +135,15 @@ must resolve to the Atmos toolchain install directory, not Homebrew's `bin` dire
 To select a project from another directory, pass `--chdir /path/to/project`
 (short form `-C /path/to/project`) to `atmos toolchain env`.
 
-**Important: this is a real behavior change from Homebrew's global installs, not only a syntax
-change.** With Homebrew, `terraform` was the same version in every shell and every directory.
-`atmos toolchain env` sets `PATH` from the current directory's resolved paths at eval time. If you
-switch to a project with a different pinned version, you must re-run the `eval` line. Or use
-`atmos terraform ...` instead of bare `terraform`. The `atmos terraform ...` command always
-resolves the version per invocation, regardless of shell state. Tell the user about this
-tradeoff. It is the cost of the per-project reproducibility that the Brewfile never provided.
+**Switching projects.** Activating a second project prepends its installed tools and leaves
+earlier entries on `PATH`. A missing pin can expose the first project’s Terraform. Start a
+fresh shell or restore your pre-activation `PATH`, enter the second project, install its pins,
+then activate it. Check `terraform version` against the pin as well as the executable path.
+
+For `atmos terraform` with a project pin and no explicit Terraform dependency,
+`toolchain.install: auto` or `always` installs a missing pinned executable. With `declared`
+or `never`, an uninstalled pin can leave the Terraform from `PATH` in use. Run
+`atmos toolchain install` first to make the project’s pinned version available.
 
 ## Functional Gaps
 

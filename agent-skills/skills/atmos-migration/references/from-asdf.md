@@ -14,7 +14,7 @@ file usually needs no changes.
 
 Two things change: the tool download source and the install method. Atmos downloads tools from an
 Atmos or Aqua registry. asdf downloads tools from an asdf plugin. asdf installs tools with the
-`asdf install` command. Atmos installs tools automatically when you run an `atmos` command.
+`asdf install` command. Run `atmos toolchain install` to install the project pins.
 
 ## Before / After
 
@@ -53,8 +53,9 @@ atmos toolchain install
 
 ## Steps
 
-1. **Leave `.tool-versions` in its current location.** If the file is not at the repo root, set
-  `toolchain.versions_file` (or `ATMOS_TOOL_VERSIONS`) to its path. Do not move the file.
+1. **Select the versions file.** If it is outside the project root, set `toolchain.file_path`
+  in `atmos.yaml`, or export `ATMOS_TOOLCHAIN_FILE_PATH` with the file’s absolute path.
+  Both `atmos toolchain` and `atmos terraform` will use that file.
 2. **Add a minimal `toolchain:` block to `atmos.yaml`.** Add an `aliases:` entry for each tool
   whose asdf plugin name does not match an `owner/repo` value in the public Aqua registry. Also
   add the public Aqua registry itself as a fallback. See Before/After above for an example.
@@ -78,20 +79,26 @@ atmos toolchain install
 | `asdf plugin add terraform` | No plugin step needed. Add the tool to `toolchain.aliases`/`registries` only if the public Aqua registry does not already resolve it. |
 | `asdf install` | `atmos toolchain install` |
 | `asdf install terraform 1.9.8` | `atmos toolchain install terraform@1.9.8` |
-| `asdf set -u terraform 1.9.8` (home-level default, asdf 0.16+; `asdf global` on older asdf) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" terraform 1.9.8` (writes the default version to the home-level `.tool-versions` file) |
-| `asdf set terraform 1.9.8` (current-directory pin, asdf 0.16+; `asdf local` on older asdf) | `atmos toolchain add terraform@1.9.8` (adds/updates the project `.tool-versions` entry) |
+| `asdf set -u terraform 1.9.8` (home-level default, asdf 0.16+; `asdf global` on older asdf) | `atmos toolchain set --tool-versions "$HOME/.tool-versions" terraform 1.9.8` (writes the home file only) |
+| `asdf set terraform 1.9.8` (project-root pin, asdf 0.16+; `asdf local` on older asdf) | `atmos toolchain add terraform@1.9.8 --default` (selects 1.9.8 even if an older pin is already listed) |
 | `asdf current` | `atmos toolchain list` |
 | `asdf current terraform` | `atmos toolchain get terraform` |
 | `asdf which terraform` | `atmos toolchain which terraform` |
 | `asdf uninstall terraform 1.9.8` | `atmos toolchain uninstall terraform@1.9.8` |
 | `asdf plugin list all` (browse every short-name plugin) | No exact equivalent. `atmos toolchain registry list aqua` browses every entry in the public Aqua registry. `atmos toolchain registry search <name>` matches a specific query instead of browsing everything. |
 | `asdf shell terraform 1.9.8` (session-only override) | `atmos toolchain exec terraform@1.9.8 -- <args>` (one-off pinned run of the raw binary) |
-| `. ~/.asdf/asdf.sh` in shell rc (shim-based, automatic) | `eval "$(atmos toolchain env --format=bash)"` in shell rc |
+| `. ~/.asdf/asdf.sh` in shell rc (shim-based, automatic) | `eval "$(atmos toolchain env --format=bash)"` after entering the project |
 
-Note: `atmos terraform`, `atmos helmfile`, and other Atmos commands do not need any of these
-steps. These commands resolve and inject declared tool versions automatically. The table above
-maps commands for direct, asdf-style interactive use: installing, listing, pinning, and running a
-raw third-party binary.
+A home-level `.tool-versions` written by Atmos does not automatically supply defaults to
+other projects. Give each project its own pin, or explicitly select the home file for that
+project, for example with `export ATMOS_TOOLCHAIN_FILE_PATH="$HOME/.tool-versions"`.
+
+For a nested asdf pin, explicitly select the nested manifest before changing the default.
+For example, from the project root, run
+`atmos toolchain add terraform@1.9.8 --default --tool-versions subproject/.tool-versions`.
+In a fresh shell, set `ATMOS_TOOLCHAIN_FILE_PATH` to the absolute path of that nested
+file before installing and activating its tools. Include the other pins that shell needs.
+See the [nested shell example](from-tenv.md#shell-integration).
 
 ## Shell Integration
 
@@ -137,14 +144,11 @@ resolve to the Atmos toolchain install directory, not the system `terraform` or 
 To select a project from another directory, pass `--chdir /path/to/project`
 (short form `-C /path/to/project`) to `atmos toolchain env`.
 
-**Important: `atmos toolchain env` creates a static snapshot. It does not match asdf's dynamic
-per-directory resolution.** asdf shims read `.tool-versions` again on every command. So when you
-change directory (`cd`) into a different project, asdf automatically switches versions. `atmos
-toolchain env` sets the resolved paths for the current directory into `PATH` one time, at eval
-time. It does not update automatically when you change directory. Run the `eval` line again after
-you switch projects. Alternatively, use `atmos terraform ...` instead of bare `terraform` when you
-work across multiple projects. `atmos terraform ...` always resolves tools per invocation,
-regardless of shell state.
+**Switching projects.** Activation prepends installed tools to the existing `PATH`. If the
+next project omits Terraform, activating it again can leave the previous Terraform available.
+Start a fresh shell or restore your pre-activation `PATH`, enter the next project, run
+`atmos toolchain install`, then activate it. For a declared Terraform pin, verify both
+`command -v terraform` (PowerShell: `Get-Command terraform`) and `terraform version`.
 
 ## Functional Gaps
 

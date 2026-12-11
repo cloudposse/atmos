@@ -81,8 +81,9 @@ atmos toolchain install
   that rely on a fallback from the same directory.
 2. **Record the exact releases.** For each infrastructure tool, put its resolved release in
   the project's `.tool-versions`. Preserve a component-specific release in that component’s
-  `dependencies.tools` before removing its nested version file. If tenv manages Atmos, put
-  the release reported by `tenv atmos detect` in `version.use` in `atmos.yaml`. If that release
+  `dependencies.tools` for Atmos component execution. For bare shell commands, also preserve
+  the nested pin as described under [Shell Integration](#shell-integration). If tenv manages
+  Atmos, put the release reported by `tenv atmos detect` in `version.use` in `atmos.yaml`. If that release
   lacks the toolchain commands, agree on and test a compatible Atmos upgrade before removing tenv.
 3. **Add the `toolchain:` block** to `atmos.yaml` if the repo does not already have one. See
   Before/After above. If OpenTofu is the primary binary for `atmos terraform` commands, add
@@ -178,6 +179,26 @@ If the new project has a missing or undeclared tool, the old executable can stil
 Start a fresh terminal without the previous project's tool paths, or restore your pre-activation
 `PATH`. In the new project, run `atmos toolchain install`, activate using the command for your
 shell above, and verify each executable with `command -v` (PowerShell: `Get-Command`).
+
+**Nested shell pins.** A component’s `dependencies.tools` does not change the versions
+exported by `atmos toolchain env`. If the root pins Terraform 1.8.5 and a nested directory
+needs 1.9.8 for bare commands, give it a separate versions file, for example
+`components/network/.tool-versions` containing `terraform 1.9.8`. Include any other tools the nested shell needs in
+that file (for example, the same OpenTofu pin as the root). Atmos reads the selected file
+without merging in root pins. From the project root in a fresh Bash or Zsh shell, run:
+
+```bash
+export ATMOS_TOOLCHAIN_FILE_PATH="$PWD/components/network/.tool-versions"
+atmos toolchain install
+eval "$(atmos toolchain env --format=bash)"
+cd components/network
+terraform version
+```
+
+Verify that the shell reports 1.9.8 before removing the nested tenv pin. In Fish or
+PowerShell, set the same environment variable to the absolute path before installation
+and use the activation command for that shell. Use a fresh shell for the root project so
+it no longer selects the nested manifest.
 
 For Terraform and OpenTofu components, `atmos terraform` resolves the tool for each invocation.
 Run Terragrunt and Terramate through a workflow or custom command with the tool declared in
