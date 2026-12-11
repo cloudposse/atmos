@@ -26,7 +26,7 @@ components:
       enabled: true
 ```
 
-Run `atmos list instances` to see the inventory. The discovery globs select Stack directories containing a matching `*.tfdeploy.hcl` file. Once selected, a directory contributes all of its `*.tfdeploy.hcl` and `*.tfcomponent.hcl` files. To omit a Stack from automatic discovery, exclude its directory. Excluding one file still allows a sibling deployment file to select the directory. A deployment named `prod` contributes the stack `prod`. The component catalog provider serves explicit imports only. Both schemes work when automatic discovery is disabled.
+Run `atmos list instances` to see the inventory. Discovery reads all component and deployment files together within each Stack directory. A deployment named `prod` contributes the stack `prod`. The component catalog provider serves explicit imports only. Both schemes work when automatic discovery is disabled.
 
 ## Place HCL components into a YAML stack
 

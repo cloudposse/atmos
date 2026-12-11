@@ -624,6 +624,7 @@ func convertToYAMLOutput(data any, opts YAMLOptions) (string, error) {
 	if raw, ok := rawScalarOutput(data); ok {
 		return raw, nil
 	}
+	opts.EmbeddedFunctionExpressions = true
 	return ConvertToYAML(data, opts)
 }
 
@@ -642,7 +643,7 @@ func GetHighlightedYAML(atmosConfig *schema.AtmosConfiguration, data any) (strin
 		return raw, nil
 	}
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig)})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig), EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return "", err
 	}
@@ -662,7 +663,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 	}
 
 	indent := getIndentFromConfig(atmosConfig)
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -678,7 +679,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 func WriteToFileAsYAML(filePath string, data any, fileMode os.FileMode) error {
 	defer perf.Track(nil, "utils.WriteToFileAsYAML")()
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -700,7 +701,7 @@ func WriteToFileAsYAMLWithConfig(atmosConfig *schema.AtmosConfiguration, filePat
 	indent := getIndentFromConfig(atmosConfig)
 	log.Debug("WriteToFileAsYAMLWithConfig", "tabWidth", indent, "filePath", filePath)
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -716,6 +717,11 @@ type YAMLOptions struct {
 	Indent int
 	// PreserveFunctionSources is for internal template/serialization passes only.
 	PreserveFunctionSources bool
+	// EmbeddedFunctionExpressions writes each unevaluated YAML function that is left inside larger
+	// text, which cannot be a tag, as its "!tag argument" expression instead of the internal source
+	// transport. Set it for YAML that leaves Atmos (command output and files that Atmos writes);
+	// Atmos must not parse such YAML again to evaluate functions, so internal passes leave it unset.
+	EmbeddedFunctionExpressions bool
 }
 
 // LongString is a string type that encodes as a YAML folded scalar (>).
@@ -821,6 +827,9 @@ func ConvertToYAML(data any, opts ...YAMLOptions) (string, error) {
 		}
 	}
 	yamlsource.RestoreTags(outputNode)
+	if len(opts) > 0 && opts[0].EmbeddedFunctionExpressions {
+		yamlsource.ShowEmbedded(outputNode)
+	}
 	if err := encoder.Encode(outputNode); err != nil {
 		return "", err
 	}

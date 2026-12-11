@@ -1,0 +1,58 @@
+---
+slug: computed-starlark-stacks
+title: "Plan a computed Starlark stack and convert manifests between YAML and HCL"
+authors: [osterman]
+tags: [feature]
+---
+
+When a preview environment gets its name at runtime, your script may need to write a manifest under the stacks directory, run a plan, and clean up the file. A standalone Atmos script can now define the stack in memory and plan it in the same invocation. For stacks you keep in source control, you can also convert existing manifests between YAML and native Atmos HCL.
+
+<!--truncate-->
+
+## The Problem
+
+Suppose each pull request gets its own network. Every preview uses the same Terraform component, but the stack name changes with the pull request number. Two jobs sharing a checkout would also have to keep their generated manifests out of each other’s inventory.
+
+## The Fix
+
+Declare the component once with `stack.new` and supply the stack name as a script argument. The returned stack has its own `plan`, `test`, `deploy`, and `destroy` methods. The declaration lasts for this invocation. Keep a version-controlled manifest for stacks you want to compare across revisions with `atmos describe affected`.
+
+## How to Use It
+
+In an Atmos project with a Terraform component called `vpc`, save this script as `preview-network`. The dry run shows which command Atmos would execute for the network.
+
+```python title="preview-network"
+#!/usr/bin/env atmos
+
+def main(args, flags):
+    preview = stack.new(args["name"], config = {
+        "components": {
+            "terraform": {"network": {"metadata": {"component": "vpc"}}},
+        },
+    })
+    return preview.plan(flags = {"component": "network", "dry-run": True})
+
+cli.command(run = main, args = [cli.arg("name")])
+```
+
+```shell
+chmod +x preview-network
+./preview-network pr-42
+```
+
+Atmos prints `Would plan terraform/pr-42/network`. Inside the same command you can inspect the computed stack with `atmos.describe`. [Computed stack lifecycle guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack)
+
+### Convert a manifest you already maintain
+
+To try native Atmos HCL on a version-controlled stack, write a preview outside your stacks directory. Convert it back to YAML on stdout to compare with the original.
+
+```shell
+atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
+atmos stack convert prod-preview.atmos.hcl --to yaml
+```
+
+Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")` in HCL. Comments and formatting can change. When you adopt the HCL file, update imports and discovery patterns so Atmos selects a single manifest for the stack. [Stack conversion guide](/cli/commands/stack/stack-convert)
+
+## Get Involved
+
+How does your team name and configure preview stacks? Share an example in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).

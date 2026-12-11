@@ -2,7 +2,9 @@ package configuration
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -398,7 +400,7 @@ func TestValidationImportsDoNotChangeRunningDiscovery(t *testing.T) {
 }
 
 func TestImportInProgressCancellation(t *testing.T) {
-	for _, phase := range []string{"loader", "discovery"} {
+	for _, phase := range []string{"loader", "bound loader", "discovery"} {
 		for _, origin := range []string{"session", "caller", "deadline"} {
 			t.Run(phase+"/"+origin, func(t *testing.T) {
 				sessionCtx, cancelSession := context.WithCancel(t.Context())
@@ -426,7 +428,7 @@ func TestImportInProgressCancellation(t *testing.T) {
 					})
 				}
 				session, err := New(sessionCtx, importOnlyConfig(t), "list", func(ctx context.Context, _ []string) (map[string]Provider, error) {
-					if phase == "loader" {
+					if phase != "discovery" {
 						return nil, block(ctx)
 					}
 					return map[string]Provider{"terragrunt": provider}, nil
@@ -434,6 +436,11 @@ func TestImportInProgressCancellation(t *testing.T) {
 				require.NoError(t, err)
 				done := make(chan error, 1)
 				go func() {
+					if phase == "bound loader" {
+						_, _, err := session.ImportWithBindings(callerCtx, "terragrunt://live", "", map[string]any{})
+						done <- err
+						return
+					}
 					_, _, err := session.ImportComponents(callerCtx, "terragrunt://live")
 					done <- err
 				}()
@@ -798,4 +805,26 @@ func TestImportBindingDiagnostics(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrPluginUnsupportedExtension)
 	require.ErrorContains(t, err, "terragrunt://network")
 	require.ErrorContains(t, err, "inputs")
+}
+
+type importInputsProvider struct{ Provider }
+
+func (importInputsProvider) SupportsImportField(field string) bool { return field == "inputs" }
+
+func TestImportBindingSerializationError(t *testing.T) {
+	provider := NewMockProvider(gomock.NewController(t))
+	provider.EXPECT().ComponentType().Return("terraform")
+	session, err := New(t.Context(), importOnlyConfig(t), "list", func(context.Context, []string) (map[string]Provider, error) {
+		return map[string]Provider{"terragrunt": importInputsProvider{provider}}, nil
+	})
+	require.NoError(t, err)
+
+	const uri = "terragrunt://live"
+	_, handled, err := session.ImportWithBindings(t.Context(), uri, "", map[string]any{"value": math.NaN()})
+	require.True(t, handled)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+	var cause *json.UnsupportedValueError
+	require.ErrorAs(t, err, &cause)
+	require.ErrorContains(t, err, uri)
+	require.Empty(t, session.importResults)
 }

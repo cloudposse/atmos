@@ -7,12 +7,13 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/list/dependencies"
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeDependentsExecProps struct {
@@ -87,7 +88,7 @@ func NewDescribeDependentsExec(atmosConfig *schema.AtmosConfiguration) DescribeD
 		newPageCreator:            pager.New(),
 		isTTYSupportForStdout:     term.IsTTYSupportForStdout,
 		atmosConfig:               atmosConfig,
-		evaluateYqExpression:      u.EvaluateYqExpressionWithSources,
+		evaluateYqExpression:      atmosYaml.EvaluateYqExpressionWithSources,
 	}
 }
 
@@ -406,7 +407,7 @@ func matchContextField(depValue, providedValue, stackValue string) bool {
 		depValue = stackValue
 	}
 	// Revision comparisons can rule out a legacy edge only when both values are known.
-	return providedValue == depValue || isUnresolvedComponentOutput(providedValue) || isUnresolvedComponentOutput(depValue)
+	return providedValue == depValue || yamlsource.ContainsComponentOutput(providedValue) || yamlsource.ContainsComponentOutput(depValue)
 }
 
 // hasDependencyEntries reports whether a `dependencies` section declares any

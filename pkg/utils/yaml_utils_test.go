@@ -1649,3 +1649,15 @@ func TestIsRemoteIncludePath(t *testing.T) {
 	assert.False(t, IsRemoteIncludePath("scripts/a.star"))
 	assert.False(t, IsRemoteIncludePath("./a.star"))
 }
+
+func TestRawScalarOutputShowsSourceExpression(t *testing.T) {
+	source := yamlsource.Source{Tag: "!env", Argument: "TAGCHECK_VAR", File: "/stacks/dev.yaml"}.Encode()
+
+	out, err := convertToYAMLOutput(source, YAMLOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "!env TAGCHECK_VAR\n", out)
+
+	highlighted, err := GetHighlightedYAML(&schema.AtmosConfiguration{}, source)
+	require.NoError(t, err)
+	assert.Equal(t, "!env TAGCHECK_VAR\n", highlighted)
+}

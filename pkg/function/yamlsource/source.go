@@ -215,13 +215,29 @@ func Comparable(value string) string {
 //
 //nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
 func ContainsTag(value, tag string) bool {
-	found := false
-	// The resolver below never fails.
-	_, _ = Replace(value, func(token string, source Source) (string, error) {
-		found = found || source.Tag == tag || ContainsTag(source.Argument, tag)
-		return token, nil
-	})
-	return found
+	return containsSource(value, func(s Source) bool { return s.Tag == tag })
+}
+
+// ContainsComponentOutput reports whether any interpolated or nested source is
+// an adapter-generated reference to a component's applied output.
+//
+//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
+func ContainsComponentOutput(value string) bool {
+	return containsSource(value, func(s Source) bool { return s.ComponentOutput })
+}
+
+func containsSource(value string, match func(Source) bool) bool {
+	for {
+		start, end, ok := locate(value)
+		if !ok {
+			return false
+		}
+		source, valid := parse(value[start:end])
+		if valid && (match(source) || containsSource(source.Argument, match)) {
+			return true
+		}
+		value = value[end:]
+	}
 }
 
 // Contains reports whether text includes loader-preserved source, including
