@@ -560,13 +560,13 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	}
 
 	info.Stack = stackName
-	// Generated identity fields pass through component templates alongside authored values.
+	// Computed identities are already final. Keep them literal through every component
+	// rendering pass, even when the component changes the template delimiters.
 	metadataName, metadataFile := stackName, stackFileName
-	if p.atmosConfig.ScriptStacks[stackName] != nil {
-		metadataName = computedManifestName(p.atmosConfig, stackFileName, stackName)
-		if metadataName != stackName {
-			metadataFile = literalsource.Encode(stackFileName)
-		}
+	computed := p.atmosConfig.ScriptStacks[stackName] != nil
+	if computed {
+		metadataName = literalsource.Encode(stackName)
+		metadataFile = literalsource.Encode(stackFileName)
 	}
 	setAtmosComponentMetadata(componentSection, componentName, metadataName, metadataFile)
 	setAtmosComponentMetadata(info.ComponentSection, componentName, metadataName, metadataFile)
@@ -575,12 +575,14 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 
 	// Terraform-only: build and attach the Terraform workspace.
 	if opts.buildWorkspace && !p.staticOnly {
-		workspace, wsErr := BuildTerraformWorkspace(p.atmosConfig, info)
+		workspaceInfo := info
+		if computed {
+			// Protect the default workspace at its source so an authored override can still render.
+			workspaceInfo.StackManifestName = metadataName
+		}
+		workspace, wsErr := NamingResolver().BuildTerraformWorkspace(p.atmosConfig, &workspaceInfo)
 		if wsErr != nil {
 			return wsErr
-		}
-		if metadataName != stackName && (workspace == stackName || workspace == stackName+"-"+componentName) {
-			workspace = literalsource.Encode(workspace)
 		}
 		componentSection["workspace"] = workspace
 		info.ComponentSection["workspace"] = workspace

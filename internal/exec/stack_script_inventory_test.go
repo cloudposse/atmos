@@ -118,6 +118,25 @@ func TestComputedStackInventoryNameWithLocals(t *testing.T) {
 			}}},
 		},
 	}}
+	checkComputedStackRegion(t, config, name, expression, map[string]string{"app": name})
+}
+
+func TestComputedStackInventoryComponentDelimiters(t *testing.T) {
+	const expr = "[[ .vars.stage ]]"
+	const name = "prod-" + expr
+	settings := map[string]any{"templates": map[string]any{"settings": map[string]any{"delimiters": []string{"[[", "]]"}}}}
+	vars := map[string]any{"stage": "west", "region": expr}
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: t.TempDir(), ScriptStacks: map[string]map[string]any{
+		name: {"name": name, "components": map[string]any{"terraform": map[string]any{
+			"app":      map[string]any{"settings": settings, "vars": vars},
+			"override": map[string]any{"settings": settings, "vars": vars, "metadata": map[string]any{"terraform_workspace": name}},
+		}}},
+	}}
+	checkComputedStackRegion(t, config, name, expr, map[string]string{"app": name, "override": "prod-west"})
+}
+
+func checkComputedStackRegion(t *testing.T, config *schema.AtmosConfiguration, name, expression string, workspaces map[string]string) {
+	t.Helper()
 	config.Templates.Settings.Enabled = true
 	for _, tc := range []struct {
 		mode       string
@@ -134,15 +153,18 @@ func TestComputedStackInventoryNameWithLocals(t *testing.T) {
 				require.Len(t, got, 1)
 				require.Contains(t, got, name)
 				components := got[name].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
-				app := components["app"].(map[string]any)
-				require.Equal(t, name, app["atmos_stack"])
-				require.Equal(t, name, app["stack"])
-				require.Equal(t, filepath.ToSlash(filepath.Join(".atmos-script", name)), app["atmos_manifest"])
-				if !tc.static {
-					require.Equal(t, name, app["workspace"])
+				for component, workspace := range workspaces {
+					app := components[component].(map[string]any)
+					require.Equal(t, name, app["atmos_stack"])
+					require.Equal(t, name, app["stack"])
+					require.Equal(t, ".atmos-script/"+name, app["atmos_manifest"])
+					require.Equal(t, ".atmos-script/"+name, app["atmos_stack_file"])
+					if !tc.static {
+						require.Equal(t, workspace, app["workspace"])
+					}
+					vars := app["vars"].(map[string]any)
+					require.Equal(t, tc.wantRegion, vars["region"])
 				}
-				vars := app["vars"].(map[string]any)
-				require.Equal(t, tc.wantRegion, vars["region"])
 				require.Equal(t, name, config.ScriptStacks[name]["name"])
 			}
 		})
