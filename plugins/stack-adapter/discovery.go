@@ -100,7 +100,7 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 					return nil, err
 				}
 				if encoded := r.GetOperation().GetOptions()["import_bindings"]; encoded != nil && len(overrides) > 0 {
-					unit.Source += fmt.Sprintf("#%x", sha256.Sum256(encoded.Msgpack))
+					unit.Source += fmt.Sprintf("#%x", bindingDigest(encoded))
 				}
 				unit.Engine = s.engine
 				out.Components = append(out.Components, unit)
@@ -111,6 +111,15 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 		return nil, err
 	}
 	return out, nil
+}
+
+// TypeJson is a complete JSON value. The NUL separator cannot occur in its text.
+func bindingDigest(binding *pb.ComponentValue) []byte {
+	digest := sha256.New()
+	digest.Write(binding.TypeJson)
+	digest.Write([]byte{0})
+	digest.Write(binding.Msgpack)
+	return digest.Sum(nil)
 }
 
 func importBindings(operation *pb.ComponentOperation) (string, map[string]cty.Value, error) {

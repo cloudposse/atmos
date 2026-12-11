@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
@@ -16,18 +18,23 @@ type stackManifestInput struct {
 	multiple bool
 }
 
+func (input stackManifestInput) key(base string) string {
+	key := cfg.StackFileName(base, input.path)
+	if manifest.IsHCL(input.path) {
+		key = strings.TrimSuffix(key, manifest.HCLExtension)
+	}
+	if input.multiple {
+		key += "#" + input.document.Name
+	}
+	return key
+}
+
 // manifestKeys checks file identity before workers write caches or provenance.
 func manifestKeys(inputs []stackManifestInput, stacksBasePath string) ([]string, error) {
 	keys := make([]string, len(inputs))
 	owners := make(map[string]string, len(inputs))
 	for i, input := range inputs {
-		key := cfg.StackFileName(stacksBasePath, input.path)
-		if manifest.IsHCL(input.path) {
-			key = strings.TrimSuffix(key, manifest.HCLExtension)
-		}
-		if input.multiple {
-			key += "#" + input.document.Name
-		}
+		key := input.key(stacksBasePath)
 		if previous, found := owners[key]; found && previous != input.path {
 			return nil, fmt.Errorf("%w: %q and %q share stack manifest key %q", errUtils.ErrInvalidStackManifest, previous, input.path, key)
 		}
@@ -89,8 +96,8 @@ func (input stackManifestInput) options(base *StackLoadOptions) *StackLoadOption
 func manifestSource(path string, uncached bool, options *StackLoadOptions) (string, u.PositionMap, error) {
 	if options != nil && options.input.path == path && options.input.document != nil {
 		doc := options.input.document
-		text, err := u.ConvertToYAML(doc.Config)
-		return text, doc.Positions, err
+		text, err := yaml.Marshal(doc.Config)
+		return string(text), doc.Positions, err
 	}
 	source, err := readManifestSource(path, uncached, options)
 	if err != nil || !manifest.IsHCL(path) {
@@ -103,8 +110,8 @@ func manifestSource(path string, uncached bool, options *StackLoadOptions) (stri
 	if len(docs) != 1 {
 		return "", nil, fmt.Errorf("%w: %s: an import must identify a single stack manifest, found %d stacks", errUtils.ErrInvalidStackManifest, path, len(docs))
 	}
-	text, err := u.ConvertToYAML(docs[0].Config)
-	return text, docs[0].Positions, err
+	text, err := yaml.Marshal(docs[0].Config)
+	return string(text), docs[0].Positions, err
 }
 
 func trimStackSuffix(path string, suffixes ...string) string {

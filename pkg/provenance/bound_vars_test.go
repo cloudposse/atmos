@@ -58,3 +58,20 @@ func TestBoundInputProvenance(t *testing.T) {
 		})
 	}
 }
+
+func TestAppendedBoundListProvenance(t *testing.T) {
+	data := map[string]any{
+		"atmos_component": "app",
+		"vars":            map[string]any{"items": []any{"default", "local"}},
+		"settings": map[string]any{"list_merge_strategy": "append", "configuration": map[string]any{
+			schema.ConfigurationOwnedKey: true,
+			"stack_variable_inputs":      map[string]any{"items": map[string]any{"name": "values", "default": []any{"default"}, "default_origin": map[string]any{"file": "defaults.tfcomponent.hcl", "line": 2}}},
+		}},
+	}
+	ctx := m.NewMergeContext()
+	ctx.EnableProvenance()
+	ctx.RecordProvenance("components.terraform.app.vars.items[0]", m.ProvenanceEntry{File: "prod.yaml", Line: 8})
+	text := RenderComponentProvenance(data, ctx, nil, "prod.yaml", data)
+	require.Regexp(t, `- default[^\n]*\[default\] defaults.tfcomponent.hcl:2`, text)
+	require.NotRegexp(t, `- local[^\n]*\[default\]`, text)
+}

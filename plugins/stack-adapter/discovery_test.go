@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -55,6 +56,9 @@ func TestDiscoveryAndImports(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(r.RootDirectory, "src", name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Mkdir(filepath.Join(r.RootDirectory, "src/archive.tfcomponent.hcl"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	p := &provider{}
 	found, err := p.Discover(t.Context(), r)
@@ -176,6 +180,15 @@ func TestProviderBinding(t *testing.T) {
 	file, err := stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil)
 	if err != nil || !strings.Contains(string(file), `provider "random"`) || !strings.Contains(string(file), `alias = "replica"`) {
 		t.Fatalf("provider file: %s %v", file, err)
+	}
+	if err := os.WriteFile(filepath.Join(module, "existing.tf"), []byte(`provider "random" { alias = "replica" }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil); err == nil || !strings.Contains(err.Error(), "module already configures random.replica") {
+		t.Fatalf("unexpected duplicate slot result: %v", err)
+	}
+	if err := os.Remove(filepath.Join(module, "existing.tf")); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(module, "main.tf"), []byte(strings.ReplaceAll(requirement, "3.7", "4.0")), 0o600); err != nil {
 		t.Fatal(err)
@@ -439,5 +452,45 @@ func checkPreparedLock(t *testing.T, discovery *pb.DiscoverComponentsRequest, un
 	}
 	if withLock {
 		t.Error("preparation omitted the root lock file")
+	}
+}
+
+func TestImportBindingIdentityIncludesType(t *testing.T) {
+	number, err := cty.ParseNumberVal("0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(v cty.Value) *pb.ComponentValue {
+		t.Helper()
+		b, err := component.Encode(cty.ObjectVal(map[string]cty.Value{"inputs": cty.ObjectVal(map[string]cty.Value{"range": v})}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	n, s := encode(number), encode(cty.StringVal("0.1"))
+	if !bytes.Equal(n.Msgpack, s.Msgpack) {
+		t.Fatal("fixture must exercise equal value encodings")
+	}
+	root := fixture(t)
+	req := &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: "tfcomponent", Imports: []string{"tfcomponent://src"}}
+	source := func(binding *pb.ComponentValue) string {
+		t.Helper()
+		req.Operation = &pb.ComponentOperation{Options: map[string]*pb.ComponentValue{"import_bindings": binding}}
+		result, err := (&provider{}).Discover(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range result.Components {
+			if c.Address.Component == "network" {
+				return c.Source
+			}
+		}
+		t.Fatal("network component missing")
+		return ""
+	}
+	a := source(n)
+	if a == source(s) || a != source(encode(number)) {
+		t.Fatal("binding identity must distinguish import types and remain stable")
 	}
 }

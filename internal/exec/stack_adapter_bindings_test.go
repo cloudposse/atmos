@@ -74,6 +74,7 @@ func TestSelectPhysicalHCLManifest(t *testing.T) {
 		filter string
 		want   []string
 	}{
+		{"environments#dev-stack", []string{"dev-stack"}},
 		{"environments", []string{"dev-stack", "staging-stack"}},
 		{"dev-stack", []string{"dev-stack"}},
 	} {
@@ -355,4 +356,55 @@ components:
 	app := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
 	require.Equal(t, wantMap, app["vars"].(map[string]any)["config"])
 	require.Equal(t, wantObject, app["vars"].(map[string]any)["options"])
+}
+
+func TestDeferredBindingKeepsOptionalDefaultsAfterOverride(t *testing.T) {
+	config := bindingTestConfig(t, `name: prod
+vars:
+  payload: {enabled: !env TEST_BOUND_FLAG}
+components:
+  terraform:
+    app:
+      vars:
+        options: {enabled: true}
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            options: {name: payload, type: '["object",{"enabled":"bool","region":"string"},["region"]]', type_constraint: 'object({enabled=bool,region=optional(string,"east")})'}
+`)
+	t.Setenv("TEST_BOUND_FLAG", "false")
+	info, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"enabled": true, "region": "east"}, info.ComponentVarsSection["options"])
+}
+
+func TestExplicitLiteralBangBindingIsTypeChecked(t *testing.T) {
+	config := bindingTestConfig(t, `name: prod
+vars:
+  flag: "!env TEST_BOUND_FLAG"
+components:
+  terraform:
+    app:
+      settings:
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            enabled: {name: flag, type: '"bool"'}
+`)
+	config.Edition = ""
+	_, err := ProcessStacks(&config, schema.ConfigAndStacksInfo{ComponentFromArg: "app", Stack: "prod", ComponentType: "terraform"}, true, true, true, nil, nil)
+	require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+}
+
+func TestHCLManifestPreservesLiteralIndexedKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "base.atmos.hcl")
+	require.NoError(t, os.WriteFile(path, []byte(`vars = { payload = { steps = ["a"], "steps[0]" = "b" } }`), 0o600))
+	inputs, err := expandManifestInputs([]string{path}, false, false, nil)
+	require.NoError(t, err)
+	for _, opts := range []*StackLoadOptions{nil, inputs[0].options(nil)} {
+		text, _, err := manifestSource(path, true, opts)
+		require.NoError(t, err)
+		require.Contains(t, text, "steps[0]")
+	}
 }
