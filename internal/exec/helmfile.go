@@ -456,15 +456,12 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 		envVars = append(envVars, v)
 	}
 
-	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars)
+	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars, atmosConfig.Env)
 	if err != nil {
 		return err
 	}
 
-	log.Debug("Using ENV vars:")
-	for _, v := range envVars {
-		log.Debug(v)
-	}
+	log.Debug("Prepared Helmfile environment", "variable_count", len(envVars))
 
 	// Provision-target delivery: when a non-cluster target is selected (e.g. a git
 	// deployment repository), render the helmfile to manifests with `helmfile

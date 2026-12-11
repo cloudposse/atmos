@@ -32,6 +32,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
@@ -213,7 +214,7 @@ func prepareStepEnvironment(
 
 	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
 	if stepIdentity == "" {
-		return stepEnv, nil
+		return stepEnv, guard.UnmanagedEnvironment(context.Background())
 	}
 
 	if authManager == nil {
@@ -229,6 +230,9 @@ func prepareStepEnvironment(
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
 	if _, err := authManager.GetCachedCredentials(ctx, stepIdentity); err != nil {
+		if guard.IsCredentialPolicyFailure(err) {
+			return nil, err
+		}
 		log.Debug("No valid cached credentials found, authenticating", "identity", stepIdentity, "error", err)
 		// No valid cached credentials - perform full authentication.
 		if _, err = authManager.Authenticate(ctx, stepIdentity); err != nil {

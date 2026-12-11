@@ -13,6 +13,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -245,6 +246,9 @@ func (m *manager) EnsureIdentityEnvironment(ctx context.Context, identityName st
 
 	// Prefer cached credentials; only authenticate when none are valid.
 	whoami, err := m.GetCachedCredentials(ctx, identityName)
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		log.Debug("No valid cached credentials for identity, authenticating", logKeyIdentity, identityName, "error", err)
 		// Authenticate runs login-time integration triggers itself, so the returned whoami

@@ -24,6 +24,7 @@ var invocation struct {
 	bundle      *policy.Bundle
 	agents      []string
 	environment map[string]string
+	commandPath []string
 }
 
 // BeginInvocation pins governing definitions before configuration can change the
@@ -36,7 +37,8 @@ func BeginInvocation() (func(), error) {
 		return nil, err
 	}
 	invocation.Lock()
-	previous, active, agents, environment := invocation.bundle, invocation.active, invocation.agents, invocation.environment
+	previous, active, agents, environment, commandPath := invocation.bundle, invocation.active, invocation.agents, invocation.environment, invocation.commandPath
+	invocation.commandPath = nil
 	invocation.bundle, invocation.active = bundle, true
 	invocation.agents = policy.DetectAgents()
 	invocation.environment = env.EnvironToMap()
@@ -46,8 +48,27 @@ func BeginInvocation() (func(), error) {
 		invocation.bundle, invocation.active = previous, active
 		invocation.agents = agents
 		invocation.environment = environment
+		invocation.commandPath = commandPath
 		invocation.Unlock()
 	}, nil
+}
+
+// SetCommandPath binds the canonical path for code using the serialized CLI
+// invocation, including execution layers that create their own contexts.
+func SetCommandPath(path []string) func() {
+	defer perf.Track(nil, "admission.SetCommandPath")()
+
+	invocation.Lock()
+	previous := invocation.commandPath
+	if invocation.active {
+		invocation.commandPath = slices.Clone(path)
+	}
+	invocation.Unlock()
+	return func() {
+		invocation.Lock()
+		invocation.commandPath = previous
+		invocation.Unlock()
+	}
 }
 
 // AgentNames returns markers captured before configuration can change the environment.
@@ -134,8 +155,34 @@ func Function(ctx context.Context, name string) error {
 func init() {
 	guard.SetEnabled(func(kind string) (bool, error) { return HasRules(policy.InputKind(kind)) })
 	guard.SetEvaluator(func(ctx context.Context, kind string, input json.RawMessage) error {
+		if kind == string(policy.Credentials) {
+			var err error
+			input, err = withInvocationCommandPath(input)
+			if err != nil {
+				return err
+			}
+		}
 		return Check(ctx, &policy.Request{Kind: policy.InputKind(kind), Input: input})
 	})
+}
+
+// withInvocationCommandPath covers components that reconstruct the Go context.
+func withInvocationCommandPath(input json.RawMessage) (json.RawMessage, error) {
+	invocation.RLock()
+	path := slices.Clone(invocation.commandPath)
+	invocation.RUnlock()
+	if len(path) == 0 {
+		return input, nil
+	}
+	var credentials policy.CredentialsInput
+	if err := json.Unmarshal(input, &credentials); err != nil {
+		return nil, err
+	}
+	if len(credentials.CommandPath) > 0 {
+		return input, nil
+	}
+	credentials.CommandPath = path
+	return json.Marshal(credentials)
 }
 
 // FunctionAt checks a YAML function with its parser-provided source file.

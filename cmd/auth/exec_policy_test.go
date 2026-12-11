@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 )
 
 const authExecPolicyFixture = `apiVersion: atmos/v1
@@ -24,9 +25,10 @@ metadata: {name: restricted-exec}
 spec:
   policies:
     wrong-target:
-      on: auth.exec
+      on: credentials
       action: deny
       rule: >-
+        input.delivery == 'environment' &&
         !(input.command_path == ['auth', 'exec'] &&
         has(input.aws) && input.identity == 'operator' &&
         input.aws.account_id == '111122223333' &&
@@ -36,6 +38,9 @@ spec:
 func TestAuthExecPolicyUsesEffectivePermissionSet(t *testing.T) {
 	setupMockAuthFixture(t)
 	commandRoot := &cobra.Command{Use: "atmos"}
+	previousContext := authExecCmd.Context()
+	authExecCmd.SetContext(guard.WithCommandPath(t.Context(), []string{"auth", "exec"}))
+	t.Cleanup(func() { authExecCmd.SetContext(previousContext) })
 	commandRoot.AddCommand(authCmd)
 	t.Cleanup(func() { commandRoot.RemoveCommand(authCmd) })
 	root, err := os.Getwd()

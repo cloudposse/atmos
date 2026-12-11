@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
@@ -14,7 +15,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/auth/validation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
@@ -47,7 +50,7 @@ func TerraformPreHook(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.
 	// Check if authentication has been explicitly disabled BEFORE doing any auth setup.
 	if isAuthenticationDisabled(stackInfo.Identity) {
 		log.Debug("Authentication explicitly disabled, skipping identity authentication")
-		return nil
+		return guard.UnmanagedEnvironment(context.Background())
 	}
 
 	authConfig, err := decodeAuthConfigFromStack(stackInfo)
@@ -57,7 +60,7 @@ func TerraformPreHook(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.
 
 	// Skip if no auth config (check the merged config, not the original).
 	if len(authConfig.Providers) == 0 && len(authConfig.Identities) == 0 {
-		return nil
+		return guard.UnmanagedEnvironment(context.Background())
 	}
 
 	authManager, err := newAuthManager(&authConfig, stackInfo, atmosConfig.CliConfigPath)
@@ -148,7 +151,9 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 
 	// Authenticate additional required identities so their profiles exist in the shared credentials file.
 	// This is needed for Terraform components that use multiple AWS provider aliases.
-	authenticateAdditionalIdentities(ctx, authManager, identityName)
+	if err := authenticateAdditionalIdentities(ctx, authManager, identityName); err != nil {
+		return err
+	}
 
 	// Build base env: os.Environ() + existing stack env vars from ComponentEnvSection.
 	// Including os.Environ() ensures PrepareShellEnvironment can delete problematic vars
@@ -159,7 +164,13 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 	// Prepare shell environment with auth credentials.
 	// This configures file-based credentials (AWS_SHARED_CREDENTIALS_FILE, AWS_PROFILE, etc.)
 	// and removes problematic credential vars (IRSA, direct credentials).
-	envList, err := authManager.PrepareShellEnvironment(ctx, identityName, baseEnvList)
+	// The Terraform launcher reapplies global and component overrides. Keys
+	// stripped by the identity but retained by those layers cannot prove the target.
+	launchDefaults := make(map[string]string, len(atmosConfig.Env)+len(stackInfo.ComponentEnvSection))
+	maps.Copy(launchDefaults, atmosConfig.Env)
+	maps.Copy(launchDefaults, envpkg.SliceToMap(componentEnvSectionToList(stackInfo.ComponentEnvSection)))
+	handoffCtx := WithCredentialEnvironmentDefaults(ctx, launchDefaults)
+	envList, err := authManager.PrepareShellEnvironment(handoffCtx, identityName, baseEnvList)
 	if err != nil {
 		return fmt.Errorf("failed to prepare environment variables: %w", err)
 	}
@@ -266,7 +277,7 @@ func isAuthManagedVar(key string) bool {
 }
 
 // authenticateAdditionalIdentities authenticates non-primary identities marked as required.
-// Failures are non-fatal: errors are logged as warnings but don't fail the hook.
+// Ordinary authentication failures remain non-fatal; a credential policy rejection is fatal.
 // This ensures all required profiles exist in the shared credentials file for Terraform
 // components that use multiple AWS provider aliases (e.g., hub-spoke networking).
 //
@@ -277,17 +288,21 @@ func isAuthManagedVar(key string) bool {
 // support becomes a requirement.
 func authenticateAdditionalIdentities(ctx context.Context, authManager types.AuthManager,
 	primaryIdentity string,
-) {
+) error {
 	for name, identity := range authManager.GetIdentities() {
 		if !identity.Required || strings.EqualFold(name, primaryIdentity) {
 			continue
 		}
 		log.Debug("Authenticating additional required identity", identityKey, name)
 		if _, err := authManager.Authenticate(ctx, name); err != nil {
+			if guard.IsCredentialPolicyFailure(err) {
+				return err
+			}
 			log.Warn("Failed to authenticate additional identity (non-fatal)",
 				identityKey, name, "error", err)
 		}
 	}
+	return nil
 }
 
 // componentEnvSectionToList converts ComponentEnvSection map to environment variable list.

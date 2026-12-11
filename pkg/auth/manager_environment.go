@@ -11,6 +11,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 )
 
 // GetEnvironmentVariables returns the environment variables for an identity
@@ -44,6 +45,9 @@ func (m *manager) GetEnvironmentVariables(identityName string) (map[string]strin
 	// Compose integration environment variables.
 	env = m.composeIntegrationEnvironment(identityName, env)
 
+	if err := m.checkCredentialHandoff(context.Background(), identityName, guard.CredentialEnvironmentDelivery, nil, env); err != nil {
+		return nil, err
+	}
 	return env, nil
 }
 
@@ -81,6 +85,10 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 
 	// Compose integration environment variables.
 	preparedEnvMap = m.composeIntegrationEnvironment(identityName, preparedEnvMap)
+
+	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialEnvironmentDelivery, nil, preparedEnvMap); err != nil {
+		return nil, err
+	}
 
 	// Convert map back to list for subprocess execution.
 	return mapToEnvironList(preparedEnvMap), nil

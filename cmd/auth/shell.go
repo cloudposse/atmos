@@ -19,6 +19,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -171,6 +172,9 @@ func prepareShellEnvironment(authManager auth.AuthManager, identityName string, 
 	// Only authenticate if cached credentials are not available or expired.
 	ctx := context.Background()
 	_, err := authManager.GetCachedCredentials(ctx, identityName)
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, "", err
+	}
 	if err != nil {
 		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
 		// No valid cached credentials - perform full authentication.

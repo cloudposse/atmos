@@ -526,6 +526,11 @@ func (i *permissionSetIdentity) LoadCredentials(ctx context.Context) (types.ICre
 		return nil, err
 	}
 
+	if env["AWS_PROFILE"] == i.name {
+		creds.PermissionSetTarget = awsCloud.ReadPermissionSetTargetForSession(
+			env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"], i.name, creds,
+		)
+	}
 	return creds, nil
 }
 

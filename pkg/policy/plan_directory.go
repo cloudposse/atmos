@@ -478,7 +478,7 @@ func (p *planPolicyItem) validateEffects(name string) error {
 	if strings.TrimSpace(name) == "" || !p.supportsInputAndAction() {
 		return fmt.Errorf("%w: unsupported policy input kind or action", errUtils.ErrPolicyInvalid)
 	}
-	if slices.Contains([]InputKind{AtmosAffected, Function, Command, Source, Plugin, File, Auth, AuthExec}, p.On) && p.Match != nil {
+	if slices.Contains([]InputKind{AtmosAffected, Function, Command, Source, Plugin, File, Auth, Credentials}, p.On) && p.Match != nil {
 		return fmt.Errorf("%w: this input has no instance selector; use component.command for instance admission", errUtils.ErrPolicyInvalid)
 	}
 	if (p.Action == "require_approval") != (len(p.Approvals) > 0) {
@@ -491,7 +491,7 @@ func (p *planPolicyItem) validateEffects(name string) error {
 }
 
 func (p *planPolicyItem) supportsInputAndAction() bool {
-	supportedInput := slices.Contains([]InputKind{TerraformPlan, Operation, AtmosAffected, Function, Command, ComponentCommand, Source, Plugin, File, Auth, AuthExec}, p.On) || IsErrorEvent(p.On)
+	supportedInput := slices.Contains([]InputKind{TerraformPlan, Operation, AtmosAffected, Function, Command, ComponentCommand, Source, Plugin, File, Auth, Credentials}, p.On) || IsErrorEvent(p.On)
 	return supportedInput && slices.Contains([]string{"deny", "hooks", "require_approval", "retry"}, p.Action)
 }
 

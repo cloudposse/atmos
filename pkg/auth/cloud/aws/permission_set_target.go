@@ -40,6 +40,11 @@ func writePermissionSetTarget(section *ini.Section, creds *types.AWSCredentials)
 // that contains the session. Older sessions and profiles with credential
 // overrides do not carry sufficient evidence.
 func ReadPermissionSetTarget(credentialsPath, configPath, profile string) *types.AWSPermissionSetTarget {
+	return ReadPermissionSetTargetForSession(credentialsPath, configPath, profile, nil)
+}
+
+// ReadPermissionSetTargetForSession also requires an exact match to the loaded session when supplied.
+func ReadPermissionSetTargetForSession(credentialsPath, configPath, profile string, creds *types.AWSCredentials) *types.AWSPermissionSetTarget {
 	defer perf.Track(nil, "aws.ReadPermissionSetTarget")()
 
 	if !isDirectAWSProfile(configPath, profile) {
@@ -55,6 +60,9 @@ func ReadPermissionSetTarget(credentialsPath, configPath, profile string) *types
 	}
 	keys := section.KeysHash()
 	if !matchesStoredPermissionSetSession(keys) {
+		return nil
+	}
+	if creds != nil && keys[permissionSetSessionHashKey] != permissionSetSessionHash(creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken) {
 		return nil
 	}
 	target := types.AWSPermissionSetTarget{

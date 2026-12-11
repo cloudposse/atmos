@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/extension"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
 	"github.com/cloudposse/atmos/pkg/plugin/runtime/native"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -52,6 +53,9 @@ func Run(ctx context.Context, atmos *schema.AtmosConfiguration, alias string, ar
 	}
 	timeout, err := pluginconfig.PackageTimeout(atmos.Plugins.Packages[alias])
 	if err != nil {
+		return err
+	}
+	if err := guard.UnmanagedEnvironment(ctx); err != nil {
 		return err
 	}
 	handle, err := native.Start(ctx, activation.Executable, native.WithDirectory(activation.Directory), native.WithDescription(activation.Description), native.WithCallTimeout(timeout))

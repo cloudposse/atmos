@@ -299,12 +299,12 @@ func ExecutePacker(
 	// Inject Atmos Auth credentials for the resolved identity into the subprocess
 	// environment (file-based creds, region, emulator/static creds). No-op when auth
 	// is disabled or no identity is configured. Mirrors helmfile's credential injection.
-	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars)
+	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars, atmosConfig.Env)
 	if err != nil {
 		return err
 	}
 
-	log.Debug("Using ENV", "variables", envVars)
+	log.Debug("Prepared Packer environment", "variable_count", len(envVars))
 
 	// With --dry-run, print the masked command that would run instead of running Packer.
 	if info.DryRun {

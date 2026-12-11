@@ -17,7 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
-	"github.com/cloudposse/atmos/pkg/policy"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/shell"
 	"github.com/cloudposse/atmos/pkg/telemetry"
@@ -29,7 +29,6 @@ type authExecContext struct {
 	authManager         auth.AuthManager
 	identity            string
 	revokeOnExitDefault *bool
-	policyInput         policy.AuthExecInput
 }
 
 // execParser handles flags for the exec command.
@@ -113,10 +112,6 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) error {
 	// set revoke_on_exit: false to keep credentials for a separate step.
 	defer revokeEphemeralAuthExec(execCtx)
 
-	if err := checkAuthExecPolicy(cmd, &execCtx.policyInput); err != nil {
-		return err
-	}
-
 	// Execute the command with authentication environment.
 	return shell.RunCommand(commandArgs, execCtx.envList)
 }
@@ -165,7 +160,14 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 	// `--identity=false` / `ATMOS_IDENTITY=false` disables Atmos authentication:
 	// run the command with the ambient environment so cloud SDKs use their own
 	// default credential resolution.
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if resolveIdentityRequest(cmd, v).disabled() {
+		if err := guard.UnmanagedEnvironment(ctx); err != nil {
+			return nil, err
+		}
 		return unauthenticatedExecContext(&atmosConfig), nil
 	}
 
@@ -180,7 +182,6 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
-	ctx := context.Background()
 
 	// Get identity from flag or use default.
 	identityName, err := resolveIdentityNameForExec(cmd, v, authManager)
@@ -188,11 +189,14 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 		return nil, maybeOfferProfileFallbackOnAuthConfigError(ctx, authManager, err)
 	}
 
-	whoami, err := authManager.GetCachedCredentials(ctx, identityName)
+	_, err = authManager.GetCachedCredentials(ctx, identityName)
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
 		// No valid cached credentials - perform full authentication.
-		whoami, err = authManager.Authenticate(ctx, identityName)
+		_, err = authManager.Authenticate(ctx, identityName)
 		if err != nil {
 			// Check for user cancellation - return clean error without wrapping.
 			if errors.Is(err, errUtils.ErrUserAborted) {
@@ -207,22 +211,19 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 	// PrepareShellEnvironment configure auth. The returned env list is already
 	// sanitised (IRSA/credential leaks removed) — pass it through verbatim.
 	baseEnv := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
-	envList, err := authManager.PrepareShellEnvironment(ctx, identityName, baseEnv)
-	if err != nil {
-		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPrepareShellEnvironment, err)
-	}
-
-	input, err := collectAuthExecPolicyInput(&atmosConfig.Auth, whoami, envList)
-	if err != nil {
-		return nil, err
-	}
-	return &authExecContext{
-		policyInput:         input,
-		envList:             envList,
+	result := &authExecContext{
 		authManager:         authManager,
 		identity:            identityName,
 		revokeOnExitDefault: revokeOnExitDefault,
-	}, nil
+	}
+	envList, err := authManager.PrepareShellEnvironment(ctx, identityName, baseEnv)
+	if err != nil {
+		revokeEphemeralAuthExec(result)
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPrepareShellEnvironment, err)
+	}
+
+	result.envList = envList
+	return result, nil
 }
 
 // resolveIdentityNameForExec resolves the identity name from flags, viper, or prompts for selection.

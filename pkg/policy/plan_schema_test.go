@@ -27,7 +27,7 @@ func TestPlanManifestSchema(t *testing.T) {
 	rule["match"] = map[string]any{"tag_mode": "invalid"}
 	require.Error(t, schema.Validate(document))
 	delete(rule, "match")
-	for _, event := range []string{"atmos.affected", "plugin", "auth.exec"} {
+	for _, event := range []string{"atmos.affected", "plugin", "credentials"} {
 		rule["on"] = event
 		require.NoError(t, schema.Validate(document))
 		rule["match"] = map[string]any{}

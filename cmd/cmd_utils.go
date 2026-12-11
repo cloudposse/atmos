@@ -42,6 +42,7 @@ import (
 	l "github.com/cloudposse/atmos/pkg/list"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/reexec"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
@@ -481,6 +482,13 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
+
+	restoreAdmission, err := internal.BeginNestedCommandAdmission(subcommand, trailingArgs)
+	errUtils.CheckErrorPrintAndExit(err, "", "")
+	if err != nil {
+		return true
+	}
+	defer restoreAdmission()
 
 	if subcommand.PreRunE != nil {
 		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, trailingArgs), "", "")
@@ -1367,6 +1375,9 @@ func executeCustomCommand(
 				return
 			}
 			log.Debug("Prepared environment with identity for custom command step", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+		} else if err := guard.UnmanagedEnvironment(cmd.Context()); err != nil {
+			exitOrRecordDependencyErr(cmd, err, "", "")
+			return
 		}
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)
@@ -1388,6 +1399,12 @@ func executeCustomCommand(
 			}
 			for key, value := range resolvedStepEnv {
 				env = envpkg.UpdateEnvVar(env, key, value)
+			}
+			if commandIdentity != "" && authManager != nil {
+				if err := auth.CheckPreparedCredentialEnvironment(cmd.Context(), authManager, commandIdentity, env); err != nil {
+					exitOrRecordDependencyErr(cmd, err, "", "")
+					return
+				}
 			}
 		}
 
@@ -1879,6 +1896,10 @@ func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIde
 		return authManager, commandIdentity
 	}
 
+	if guard.IsCredentialPolicyFailure(err) {
+		errUtils.CheckErrorPrintAndExit(err, "", "")
+		return nil, ""
+	}
 	log.Debug("No valid cached credentials found, authenticating", customCommandKeyIdentity, commandIdentity, "error", err)
 	if _, err = authManager.Authenticate(ctx, commandIdentity); err == nil {
 		log.Debug("Authenticated with identity for custom command", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandName)

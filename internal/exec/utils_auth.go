@@ -18,9 +18,11 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -332,9 +334,9 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 // It is a no-op when there is no auth manager or when auth is explicitly disabled,
 // mirroring the terraform pre-hook's disabled-identity short-circuit. An empty or
 // "select" identity falls back to the stack's default identity.
-func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity string, envVars []string) ([]string, error) {
+func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity string, envVars []string, globalEnv ...map[string]string) ([]string, error) {
 	if authManager == nil {
-		return envVars, nil
+		return envVars, guard.UnmanagedEnvironment(context.Background())
 	}
 	if identity == "" || identity == cfg.IdentityFlagSelectValue {
 		resolved, err := resolveDefaultIdentity(authManager, identity)
@@ -344,9 +346,17 @@ func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity stri
 		identity = resolved
 	}
 	if identity == "" || identity == cfg.IdentityFlagDisabledValue {
-		return envVars, nil
+		return envVars, guard.UnmanagedEnvironment(context.Background())
 	}
-	preparedEnv, err := authManager.PrepareShellEnvironment(context.Background(), identity, envVars)
+	ctx := context.Background()
+	if len(globalEnv) > 0 {
+		defaults := envpkg.EnvironToMap()
+		for k, v := range globalEnv[0] {
+			defaults[envpkg.CanonicalEnvKey(k)] = v
+		}
+		ctx = auth.WithCredentialEnvironmentDefaults(ctx, defaults)
+	}
+	preparedEnv, err := authManager.PrepareShellEnvironment(ctx, identity, envVars)
 	if err != nil {
 		return nil, fmt.Errorf("%w: prepare component environment for identity %q: %w", errUtils.ErrAuthenticationFailed, identity, err)
 	}
