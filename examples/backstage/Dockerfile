@@ -52,6 +52,7 @@ COPY atmos.yaml /demo/atmos.yaml
 COPY stacks /demo/stacks
 COPY components /demo/components
 COPY scripts /demo/scripts
+COPY backstage/healthcheck.mjs /demo/scripts/healthcheck.mjs
 COPY scaffolds /demo/scaffolds
 COPY --from=techdocs /site /demo/techdocs-site/default/component/payments
 

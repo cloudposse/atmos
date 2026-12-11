@@ -100,12 +100,14 @@ func releaseBoundaryViolations(entries []Entry, boundary *releaseBoundary) []str
 		}
 		violations = append(violations, fmt.Sprintf(
 			"unreleased journal entry %s is dated on or before %s (%s); date it after the latest published release",
-			id, boundary.Version, boundary.Date))
+			id, boundary.Version, boundary.Date,
+		))
 	}
 	for _, entry := range boundary.Entries {
 		if !present[entry] {
 			violations = append(violations, fmt.Sprintf(
-				"journal entry %s shipped in %s and must keep its date", entry, boundary.Version))
+				"journal entry %s shipped in %s and must keep its date", entry, boundary.Version,
+			))
 		}
 	}
 	return violations
