@@ -106,16 +106,24 @@ func addScriptStackInputs(inputs []stackManifestInput, base string, config *sche
 		path := filepath.Join(dir, name+".yaml")
 		doc := &manifest.Document{Name: name, Config: config.ScriptStacks[name]}
 		input := stackManifestInput{path: path, document: doc, computed: true}
-		// The script has already evaluated this identifier. Protect it if static
-		// inspection would otherwise interpret it as a manifest expression.
-		if options != nil && options.StaticOnly && input.explicitName(config, options, delims) != name {
-			doc.Name = literalsource.Encode(name)
+		// The script has already evaluated this identifier. Protect it while
+		// the rest of the manifest passes through template processing.
+		if protected := computedManifestName(config, path, name); protected != name {
+			doc.Name = protected
 			doc.Config = maps.Clone(doc.Config)
 			doc.Config[cfg.NameSectionName] = doc.Name
 		}
 		inputs = append(inputs, input)
 	}
 	return inputs, nil
+}
+
+// computedManifestName preserves identifiers that manifest evaluation could reinterpret.
+func computedManifestName(config *schema.AtmosConfiguration, path, name string) string {
+	if resolved, err := cfg.StaticStackManifestName(config, path, name); err != nil || resolved != name {
+		return literalsource.Encode(name)
+	}
+	return name
 }
 
 // Keep inputs with unresolved names or unreadable source so normal loader

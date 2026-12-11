@@ -106,6 +106,49 @@ func TestComputedStackInventoryLiteralName(t *testing.T) {
 	}
 }
 
+func TestComputedStackInventoryNameWithLocals(t *testing.T) {
+	const expression = "{{ .locals.stage }}"
+	const name = "prod-" + expression
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: t.TempDir(), ScriptStacks: map[string]map[string]any{
+		name: {
+			"name":   name,
+			"locals": map[string]any{"stage": "west"},
+			"components": map[string]any{"terraform": map[string]any{"app": map[string]any{
+				"vars": map[string]any{"region": expression},
+			}}},
+		},
+	}}
+	config.Templates.Settings.Enabled = true
+	for _, tc := range []struct {
+		mode       string
+		static     bool
+		wantRegion string
+	}{
+		{"static", true, expression},
+		{"evaluated", false, "west"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			for _, filter := range []string{"", name} {
+				got, err := ExecuteDescribeStacksWithEvalSections(config, filter, nil, nil, nil, false, !tc.static, !tc.static, true, nil, nil, nil, nil, DescribeStacksErrorOptions{StaticOnly: tc.static}, nil)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				require.Contains(t, got, name)
+				components := got[name].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+				app := components["app"].(map[string]any)
+				require.Equal(t, name, app["atmos_stack"])
+				require.Equal(t, name, app["stack"])
+				require.Equal(t, filepath.ToSlash(filepath.Join(".atmos-script", name)), app["atmos_manifest"])
+				if !tc.static {
+					require.Equal(t, name, app["workspace"])
+				}
+				vars := app["vars"].(map[string]any)
+				require.Equal(t, tc.wantRegion, vars["region"])
+				require.Equal(t, name, config.ScriptStacks[name]["name"])
+			}
+		})
+	}
+}
+
 func TestScriptManifestDirectoryInspectionError(t *testing.T) {
 	// An embedded NUL makes Lstat fail even when running as root.
 	base := t.TempDir() + "\x00"

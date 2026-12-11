@@ -22,6 +22,7 @@ import (
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -1420,6 +1421,11 @@ func processYAMLConfigFileWithContextInternal(
 		}
 	}
 
+	// Evaluated callers consume the declared name after manifest rendering.
+	// Static callers retain its literal marker until static name resolution.
+	if loadOptions != nil && !loadOptions.StaticOnly && loadOptions.input.computed && loadOptions.input.path == filePath {
+		stackConfigMap[cfg.NameSectionName], _ = literalsource.Decode(loadOptions.input.document.Name)
+	}
 	if hclPositions != nil {
 		positions = hclPositions
 	}

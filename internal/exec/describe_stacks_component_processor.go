@@ -560,8 +560,16 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	}
 
 	info.Stack = stackName
-	setAtmosComponentMetadata(componentSection, componentName, stackName, stackFileName)
-	setAtmosComponentMetadata(info.ComponentSection, componentName, stackName, stackFileName)
+	// Generated identity fields pass through component templates alongside authored values.
+	metadataName, metadataFile := stackName, stackFileName
+	if p.atmosConfig.ScriptStacks[stackName] != nil {
+		metadataName = computedManifestName(p.atmosConfig, stackFileName, stackName)
+		if metadataName != stackName {
+			metadataFile = literalsource.Encode(stackFileName)
+		}
+	}
+	setAtmosComponentMetadata(componentSection, componentName, metadataName, metadataFile)
+	setAtmosComponentMetadata(info.ComponentSection, componentName, metadataName, metadataFile)
 
 	ensureComponentEntryInMap(p.finalStacksMap, stackName, typeName, componentName)
 
@@ -570,6 +578,9 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 		workspace, wsErr := BuildTerraformWorkspace(p.atmosConfig, info)
 		if wsErr != nil {
 			return wsErr
+		}
+		if metadataName != stackName && (workspace == stackName || workspace == stackName+"-"+componentName) {
+			workspace = literalsource.Encode(workspace)
 		}
 		componentSection["workspace"] = workspace
 		info.ComponentSection["workspace"] = workspace
