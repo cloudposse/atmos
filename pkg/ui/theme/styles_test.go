@@ -2,6 +2,7 @@ package theme
 
 import (
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -295,4 +296,25 @@ func TestStyleSetStructure(t *testing.T) {
 		assert.NotNil(t, styles.Help.ExampleBlock)
 		assert.NotNil(t, styles.Help.Code)
 	})
+}
+
+// Concurrent package restore operations can both render their progress before
+// any other command has initialized the theme cache.
+func TestConcurrentThemeCacheInitialization(t *testing.T) {
+	t.Cleanup(InvalidateStyleCache)
+	InvalidateStyleCache()
+	start := make(chan struct{})
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			<-start
+			for range 12 {
+				assert.NotNil(t, GetCurrentStyles())
+				assert.NotNil(t, GetCurrentColorScheme())
+				assert.NotEmpty(t, GetSpinnerColor())
+			}
+		})
+	}
+	close(start)
+	group.Wait()
 }

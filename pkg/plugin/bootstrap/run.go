@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/spf13/viper"
 	"golang.org/x/term"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -27,6 +26,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/runtime/native"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/signals"
+	"github.com/cloudposse/atmos/pkg/viperguard"
 )
 
 // Output selects command data and diagnostic streams.
@@ -53,7 +53,7 @@ func Run(ctx context.Context, atmos *schema.AtmosConfiguration, alias string, ar
 		return err
 	}
 	declaration := atmos.Plugins.Packages[alias]
-	settings, err := commandSettings(declaration.Config, activation.Metadata, viper.GetString("identity"))
+	settings, err := commandSettings(declaration.Config, activation.Metadata, viperguard.GetString("identity"))
 	if err != nil {
 		return err
 	}
