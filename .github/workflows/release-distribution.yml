@@ -267,20 +267,63 @@ jobs:
           persist-credentials: false
 
       - name: "Update manifests and CI pins from the resolved atmos version"
+        id: update-pins
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           previous=$(atmos version track get atmos)
           atmos version track update
           current=$(atmos version track get atmos)
-          # Avoid timestamp-only changes when the tracked version is unchanged.
-          if [ "$previous" = "$current" ]; then
+          previous_number=${previous#v}
+          current_number=${current#v}
+          stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          printf '%s\n%s\n' "$previous_number" "$current_number" | while IFS= read -r version; do
+            printf '%s\n' "$version" | grep -Eq "$stable" || exit 1
+          done
+          newest=$(printf '%s\n%s\n' "$previous_number" "$current_number" | LC_ALL=C sort -V | tail -n 1)
+          if [ "$newest" = "$previous_number" ]; then
+            # Keep the main lock if the resolver has not advanced it.
             git restore -- versions.lock.yaml
+            current=$previous
+            current_number=$previous_number
+          fi
+
+          # The Marketplace action owns this fixed branch. Never overwrite a
+          # newer pending PR with an older version observed by a delayed run.
+          if git ls-remote --exit-code --heads origin refs/heads/chore/update-plugin-version >/dev/null; then
+            git fetch --no-tags origin refs/heads/chore/update-plugin-version
+            pending_dir=$(mktemp -d "${RUNNER_TEMP}/atmos-pending.XXXXXX")
+            git show FETCH_HEAD:versions.lock.yaml > "$pending_dir/versions.lock.yaml"
+            cat > "$pending_dir/atmos.yaml" <<'CONFIG'
+          version:
+            lock_file: versions.lock.yaml
+            dependencies:
+              atmos:
+                ecosystem: github
+                datasource: github-releases
+                package: cloudposse/atmos
+                desired: latest
+          CONFIG
+            pending=$(ATMOS_VERSION_CHECK_ENABLED=false atmos --chdir "$pending_dir" version track get atmos)
+            pending_number=${pending#v}
+            printf '%s\n' "$pending_number" | grep -Eq "$stable"
+            newest=$(printf '%s\n%s\n' "$current_number" "$pending_number" | LC_ALL=C sort -V | tail -n 1)
+            if [ "$newest" != "$current_number" ]; then
+              echo "A newer Atmos version is already pending; preserving its PR."
+              git restore -- versions.lock.yaml
+              echo 'skip=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            status=$?
+            # A missing branch is normal; a network or authentication failure is not.
+            [ "$status" -eq 2 ] || exit "$status"
           fi
           atmos version track apply
           echo "PLUGIN_VERSION=$current" >> "$GITHUB_ENV"
 
       - name: "Generate a token"
+        if: steps.update-pins.outputs.skip != 'true'
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: github-app
         with:
@@ -291,6 +334,7 @@ jobs:
           permission-workflows: write
 
       - name: "Create or update PR"
+        if: steps.update-pins.outputs.skip != 'true'
         uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
           token: ${{ steps.github-app.outputs.token }}
