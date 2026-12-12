@@ -26,6 +26,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/tests/testhelpers"
 )
 
 const (
@@ -434,7 +435,15 @@ func pinFlociToolDependencies(t *testing.T, stackPath string, paths ...[]string)
 	var document yaml.Node
 	require.NoError(t, yaml.Unmarshal(content, &document))
 	require.Len(t, document.Content, 1)
-	repositories := map[string]string{"terraform": "hashicorp/terraform", "opentofu": "opentofu/opentofu"}
+	tofu, ok := toolchain.GetDefaultVersion(versions, "opentofu/opentofu")
+	require.True(t, ok)
+	pins := map[string]string{"opentofu": tofu}
+	if TerraformTestCommand() == "terraform" {
+		pins["terraform"] = testhelpers.TerraformCompatibilityVersion
+		if version, ok := toolchain.GetDefaultVersion(versions, "hashicorp/terraform"); ok {
+			pins["terraform"] = version
+		}
+	}
 	for _, path := range paths {
 		node := document.Content[0]
 		for _, key := range path {
@@ -452,15 +461,13 @@ func pinFlociToolDependencies(t *testing.T, stackPath string, paths ...[]string)
 		require.Equal(t, yaml.MappingNode, node.Kind, "expected dependencies.tools mapping in %s", stackPath)
 		pinned := 0
 		for i := 0; i < len(node.Content); i += 2 {
-			repository, ok := repositories[node.Content[i].Value]
+			pin, ok := pins[node.Content[i].Value]
 			if !ok {
 				continue
 			}
-			pins := versions.Tools[repository]
-			require.NotEmpty(t, pins, "missing repository pin for %s", repository)
 			version := node.Content[i+1]
 			require.Equal(t, yaml.ScalarNode, version.Kind)
-			version.Tag, version.Value = "!!str", pins[0]
+			version.Tag, version.Value = "!!str", pin
 			pinned++
 		}
 		require.Positive(t, pinned, "no Terraform/OpenTofu dependency found at %v in %s", path, stackPath)
@@ -473,6 +480,7 @@ func pinFlociToolDependencies(t *testing.T, stackPath string, paths ...[]string)
 }
 
 func TestPinFlociToolDependencies(t *testing.T) {
+	t.Setenv("ATMOS_TEST_TERRAFORM_COMPATIBILITY", "true")
 	versions, err := toolchain.LoadToolVersions(filepath.Join(repoRoot, ".tool-versions"))
 	require.NoError(t, err)
 	stackPath := filepath.Join(t.TempDir(), "stack.yaml")
@@ -504,7 +512,11 @@ components:
 	)
 	content, err := os.ReadFile(stackPath)
 	require.NoError(t, err)
-	expected := strings.ReplaceAll(source, `"latest"`, `"`+versions.Tools["hashicorp/terraform"][0]+`"`)
+	terraformVersion, ok := toolchain.GetDefaultVersion(versions, "hashicorp/terraform")
+	if !ok {
+		terraformVersion = testhelpers.TerraformCompatibilityVersion
+	}
+	expected := strings.ReplaceAll(source, `"latest"`, `"`+terraformVersion+`"`)
 	expected = strings.ReplaceAll(expected, `"^1.10.0"`, `"`+versions.Tools["opentofu/opentofu"][0]+`"`)
 	var got, want yaml.Node
 	require.NoError(t, yaml.Unmarshal(content, &got))

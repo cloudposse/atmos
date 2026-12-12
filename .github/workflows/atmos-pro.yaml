@@ -44,13 +44,6 @@ jobs:
           go install "mvdan.cc/gofumpt@${GOFUMPT_VERSION}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Install toolchain dependencies
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          atmos toolchain install
-          atmos toolchain env --format=github
-
       # gofumpt
       - name: Get changed Go files
         id: changed-files
@@ -84,9 +77,12 @@ jobs:
 
       # Format HCL files in test fixtures and examples
       - name: Format HCL
+        env:
+          ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: "true"
         run: |
-          atmos toolchain exec -- tofu fmt -recursive tests/fixtures/components/terraform
-          atmos toolchain exec -- tofu fmt -recursive examples/
+          ./build/atmos toolchain install --reinstall opentofu/opentofu
+          ./build/atmos toolchain exec -- tofu fmt -recursive tests/fixtures/components/terraform
+          ./build/atmos toolchain exec -- tofu fmt -recursive examples/
 
       # README generation uses Python for JSON configuration edits. Previously
       # pre-commit's package installation supplied it indirectly.

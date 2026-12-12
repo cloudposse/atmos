@@ -3,6 +3,7 @@ package testhelpers
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,8 +25,9 @@ func TestDefaultTools(t *testing.T) {
 		name            string
 		withGitDir      bool
 		toolVersions    string // Written to .tool-versions when non-empty; omitted entirely when "".
-		wantOpentofu    string
+		compatibility   bool
 		wantTerraform   string
+		wantOpentofu    string
 		wantAllFallback bool // True when every tool should resolve to defaultToolVersions.
 	}{
 		{
@@ -55,6 +57,27 @@ func TestDefaultTools(t *testing.T) {
 			wantOpentofu:  pinnedTofu,
 			wantTerraform: pinnedTerraform,
 		},
+		{
+			name:         "default run uses only OpenTofu when Terraform is unpinned",
+			withGitDir:   true,
+			toolVersions: "opentofu/opentofu " + pinnedTofu + "\n",
+			wantOpentofu: pinnedTofu,
+		},
+		{
+			name:            "compatibility run with no Terraform pin uses the reviewed version",
+			withGitDir:      true,
+			compatibility:   true,
+			wantTerraform:   "1.15.8",
+			wantAllFallback: true,
+		},
+		{
+			name:          "compatibility run honors the repository Terraform pin",
+			withGitDir:    true,
+			compatibility: true,
+			toolVersions:  "hashicorp/terraform " + pinnedTerraform + "\n",
+			wantTerraform: pinnedTerraform,
+			wantOpentofu:  defaultToolVersions["opentofu/opentofu"],
+		},
 	}
 
 	const (
@@ -73,12 +96,18 @@ func TestDefaultTools(t *testing.T) {
 			}
 			t.Chdir(dir)
 
+			t.Setenv("ATMOS_TEST_TERRAFORM_COMPATIBILITY", strconv.FormatBool(tt.compatibility))
 			tools := DefaultTools()
 			byRepo := make(map[string]Tool, len(tools))
 			for _, tool := range tools {
 				byRepo[tool.Repo] = tool
 			}
 
+			if tt.wantTerraform == "" {
+				assert.NotContains(t, byRepo, "hashicorp/terraform")
+			} else {
+				assert.Equal(t, Tool{Repo: "hashicorp/terraform", Version: tt.wantTerraform, Binary: "terraform"}, byRepo["hashicorp/terraform"])
+			}
 			if tt.wantAllFallback {
 				for repo, wantVersion := range defaultToolVersions {
 					assert.Equal(t, wantVersion, byRepo[repo].Version, "repo %s should fall back to defaultToolVersions", repo)
@@ -87,7 +116,6 @@ func TestDefaultTools(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantOpentofu, byRepo["opentofu/opentofu"].Version)
-			assert.Equal(t, tt.wantTerraform, byRepo["hashicorp/terraform"].Version)
 			// Everything not explicitly pinned in this case's .tool-versions still falls back.
 			assert.Equal(t, defaultToolVersions["hashicorp/packer"], byRepo["hashicorp/packer"].Version)
 			assert.Equal(t, defaultToolVersions["helmfile/helmfile"], byRepo["helmfile/helmfile"].Version)

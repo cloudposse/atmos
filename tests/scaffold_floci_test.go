@@ -116,7 +116,7 @@ func runScaffoldTerraformE2E(t *testing.T, tc *scaffoldTerraformE2E) {
 	t.Helper()
 
 	requireScaffoldE2ERuntime(t)
-	RequireTerraformOrTofu(t)
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	target := filepath.Join(t.TempDir(), "project")
@@ -130,7 +130,7 @@ func runScaffoldTerraformE2E(t *testing.T, tc *scaffoldTerraformE2E) {
 		"init", tc.Template, target,
 		"--no-git",
 		"--set", "project_name="+tc.Project,
-		"--set", "terraform_command="+terraformCommandForScaffoldE2E(t),
+		"--set", "terraform_command="+TerraformTestCommand(),
 	)
 	pinFlociToolDependencies(t, filepath.Join(target, "stacks", "_defaults.yaml"), []string{"dependencies", "tools"})
 	runAtmosForScaffoldTest(t, target, env, 2*time.Minute, "validate", "stacks")
@@ -184,19 +184,6 @@ func scaffoldE2EEnv(t *testing.T, target string, extra map[string]string) map[st
 		env[key] = value
 	}
 	return env
-}
-
-func terraformCommandForScaffoldE2E(t *testing.T) string {
-	t.Helper()
-
-	if _, err := exec.LookPath("terraform"); err == nil {
-		return "terraform"
-	}
-	if _, err := exec.LookPath("tofu"); err == nil {
-		return "tofu"
-	}
-	t.Skip("terraform or tofu is required for scaffold Floci E2E tests")
-	return ""
 }
 
 func waitForTCP(t *testing.T, address string, timeout time.Duration) {

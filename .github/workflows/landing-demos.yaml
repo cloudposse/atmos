@@ -15,6 +15,7 @@ jobs:
     env:
       ATMOS_CONTAINER_RUNTIME: docker
       ATMOS_EXPERIMENTAL: silence
+      ATMOS_COMPONENTS_TERRAFORM_COMMAND: tofu
       ATMOS_PAGER: "false"
     steps:
       - name: Harden Runner
@@ -35,9 +36,11 @@ jobs:
           mkdir -p .context/bin
           go build -o .context/bin/atmos .
           echo "${{ github.workspace }}/.context/bin" >> "$GITHUB_PATH"
-      - name: Install Terraform
+      - name: Install OpenTofu
+        env:
+          ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE: "true"
         run: |
-          atmos toolchain install hashicorp/terraform
+          atmos toolchain install --reinstall opentofu/opentofu
           atmos toolchain env --format=github
       - name: Generate and validate homepage casts
         working-directory: demo/casts

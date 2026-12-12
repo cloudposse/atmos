@@ -3,7 +3,7 @@ base_path: "./"
 components:
   terraform:
     base_path: "components/terraform"
-    command: terraform
+    command: tofu
     apply_auto_approve: false
     deploy_run_init: true
     init_run_reconfigure: true

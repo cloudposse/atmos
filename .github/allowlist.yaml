@@ -36,10 +36,8 @@ go-checksums:
 sigstore:
   - rekor.sigstore.dev:443
   - tuf-repo-cdn.sigstore.dev:443
-terraform:
-  - checkpoint-api.hashicorp.com:443
+terraform-registry:
   - registry.terraform.io:443
-  - releases.hashicorp.com:443
 opentofu:
   - registry.opentofu.org:443
 helm:
@@ -109,6 +107,7 @@ go-toolchain:
 go-vanity:
   - google.golang.org:443
   - modernc.org:443
+# Packer archives and their checksum manifests share this host with other HashiCorp tools.
 hashicorp-releases:
   - releases.hashicorp.com:443
 go-analysis:

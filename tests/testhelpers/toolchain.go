@@ -12,6 +12,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
+// TerraformCompatibilityVersion is the reviewed fallback for explicit BSL compatibility runs.
+const TerraformCompatibilityVersion = "1.15.8"
+
 // Tool describes an external binary the CLI test suite shells out to, pinned to
 // a specific version.
 type Tool struct {
@@ -30,11 +33,10 @@ type Tool struct {
 // avoids the exact drift this function exists to fix: DefaultTools used to hardcode
 // versions that silently fell behind .tool-versions (see docs/fixes).
 var defaultToolVersions = map[string]string{
-	"opentofu/opentofu":   "1.12.2",
-	"hashicorp/terraform": "1.15.6",
-	"hashicorp/packer":    "1.14.2",
-	"helmfile/helmfile":   "v1.1.0",
-	"helm/helm":           "v3.19.2",
+	"opentofu/opentofu": "1.12.6",
+	"hashicorp/packer":  "1.16.0",
+	"helmfile/helmfile": "v1.7.4",
+	"helm/helm":         "v3.21.4",
 }
 
 // DefaultTools lists the external binaries the CLI suite depends on, with versions
@@ -46,7 +48,6 @@ func DefaultTools() []Tool {
 		binary string
 	}{
 		{"opentofu/opentofu", "tofu"},
-		{"hashicorp/terraform", "terraform"},
 		{"hashicorp/packer", "packer"},
 		{"helmfile/helmfile", "helmfile"},
 		{"helm/helm", "helm"},
@@ -61,6 +62,14 @@ func DefaultTools() []Tool {
 			version = defaultToolVersions[r.repo]
 		}
 		tools = append(tools, Tool{Repo: r.repo, Version: version, Binary: r.binary})
+	}
+	// Terraform is optional. An explicit repository pin wins over the compatibility-run fallback.
+	terraformVersion := versions["hashicorp/terraform"]
+	if terraformVersion == "" && envpkg.EnvironToMap()["ATMOS_TEST_TERRAFORM_COMPATIBILITY"] == "true" {
+		terraformVersion = TerraformCompatibilityVersion
+	}
+	if terraformVersion != "" {
+		tools = append(tools, Tool{Repo: "hashicorp/terraform", Version: terraformVersion, Binary: "terraform"})
 	}
 	return tools
 }
@@ -133,8 +142,15 @@ func ProvisionToolchain(logger *log.AtmosLogger, tools []Tool) {
 	// across runs and never dirties the working tree.
 	installPath := filepath.Join(cacheDir, "atmos", "test-toolchain")
 
+	repoRoot, err := FindRepoRoot()
+	if err != nil {
+		logger.Warn("test toolchain provisioning skipped: cannot locate repository lockfile", "error", err)
+		return
+	}
 	atmosConfig := &schema.AtmosConfiguration{}
 	atmosConfig.Toolchain.InstallPath = installPath
+	atmosConfig.Toolchain.LockFile = filepath.Join(repoRoot, "toolchain.lock.yaml")
+	atmosConfig.Toolchain.FrozenLockFile = true
 	atmosConfig.Toolchain.VersionsFile = filepath.Join(installPath, "test-tool-versions")
 
 	// NewEnvironmentFromDeps installs the missing tools (idempotent) and returns

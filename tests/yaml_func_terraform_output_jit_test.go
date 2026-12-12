@@ -25,7 +25,7 @@ import (
 // Regression test for https://github.com/cloudposse/atmos/issues/2167.
 func TestTerraformOutputJITWorkdir(t *testing.T) {
 	// Skip if neither terraform nor tofu is available.
-	RequireTerraformOrTofu(t)
+	UseTerraformTestCLI(t)
 
 	t.Chdir("./fixtures/scenarios/terraform-output-jit-workdir")
 

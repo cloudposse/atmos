@@ -3,12 +3,20 @@ commands:
     description: Regenerate the "deploy everywhere" docs screengrab cast
     dependencies:
       tools:
-        hashicorp/terraform: "1.15.6"
-    env: !include cast-defaults.yaml .env.command
+        opentofu/opentofu: "1.12.6"
+    env:
+      PATH: !include cast-defaults.yaml .env.command.PATH
+      ATMOS_COMPONENTS_TERRAFORM_COMMAND: tofu
+      TF_CLI_ARGS_init: "-lockfile=readonly"
     steps:
       - type: shell
         name: setup
         command: atmos casts setup
+      # The example locks Terraform registry builds. The recording uses the
+      # same provider versions rebuilt and released by OpenTofu on May 13, 2026.
+      - type: shell
+        name: install-provider-lock
+        command: cp fixtures/demo-stacks/providers.lock.hcl ../../.context/cast-fixtures/demo-stacks/components/terraform/myapp/.terraform.lock.hcl
       - type: script
         name: start-weather-server
         working_directory: &demo_stacks_fixture "../../.context/cast-fixtures/demo-stacks"

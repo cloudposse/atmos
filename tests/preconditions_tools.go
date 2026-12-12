@@ -22,11 +22,11 @@ type cachedTestTool struct {
 }
 
 var cachedTestTools = []cachedTestTool{
-	{Repo: "opentofu/opentofu", Version: "1.12.2", Binary: "tofu"},
-	{Repo: "hashicorp/terraform", Version: "1.15.6", Binary: "terraform"},
-	{Repo: "hashicorp/packer", Version: "1.14.2", Binary: "packer"},
-	{Repo: "helmfile/helmfile", Version: "v1.1.0", Binary: "helmfile"},
-	{Repo: "helm/helm", Version: "v3.19.2", Binary: "helm"},
+	{Repo: "opentofu/opentofu", Version: "1.12.6", Binary: "tofu"},
+	{Repo: "hashicorp/terraform", Version: "1.15.8", Binary: "terraform"},
+	{Repo: "hashicorp/packer", Version: "1.16.0", Binary: "packer"},
+	{Repo: "helmfile/helmfile", Version: "v1.7.4", Binary: "helmfile"},
+	{Repo: "helm/helm", Version: "v3.21.4", Binary: "helm"},
 }
 
 // RequireExecutable checks if an executable is available in PATH.
