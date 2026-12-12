@@ -3,6 +3,7 @@ package base
 
 import (
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -85,6 +86,31 @@ func ValidateProviderBaseURL(baseURL string, hasAPIKey bool) error {
 		return errUtils.Build(errUtils.ErrAIInsecureBaseURL).
 			WithContext("base_url", baseURL).
 			WithHint("Use an https:// endpoint, or omit the API key for a local (loopback) provider such as Ollama.").
+			Err()
+	}
+	return nil
+}
+
+// maxProviderRedirects mirrors the net/http default redirect limit.
+const maxProviderRedirects = 10
+
+// NewProviderHTTPClient returns an HTTP client for AI provider SDKs that refuses to follow a
+// redirect to cleartext http on a non-loopback host. The default client copies custom headers
+// such as x-api-key or x-goog-api-key to the redirect target, so an https base_url that answers
+// with an http:// Location would otherwise leak the API key in cleartext (CWE-319).
+func NewProviderHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: checkProviderRedirect}
+}
+
+// checkProviderRedirect allows https and loopback http redirects and rejects the rest.
+func checkProviderRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxProviderRedirects {
+		return errUtils.ErrAITooManyRedirects
+	}
+	if strings.EqualFold(req.URL.Scheme, "http") && !isLoopbackHost(req.URL.Hostname()) {
+		return errUtils.Build(errUtils.ErrAIInsecureRedirect).
+			WithContext("location", req.URL.Redacted()).
+			WithHint("Configure base_url with the final https:// endpoint of the gateway.").
 			Err()
 	}
 	return nil
