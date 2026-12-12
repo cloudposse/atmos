@@ -14950,7 +14950,8 @@
               "$ref": "#/$defs/yamlFunction"
             },
             {
-              "type": "string"
+              "type": "string",
+              "pattern": "^(?:(?:host|brew|apt|apk|nix|atmos)(?:,(?:host|brew|apt|apk|nix|atmos))*)?$"
             }
           ],
           "description": "Prefer orders eligible installers for system requirements. The default is host, then atmos."
