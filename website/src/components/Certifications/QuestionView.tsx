@@ -64,7 +64,7 @@ export default function QuestionView({ question, order, selected, onToggle, reve
         <div className={styles.explanation}>
           {correct !== undefined && (
             <p className={correct ? styles.resultRight : styles.resultWrong} role="status">
-              <span aria-hidden="true">{correct ? '✓' : '✗'}</span> {correct ? 'Correct' : 'Incorrect'}
+              <span aria-hidden="true">{correct ? '✓' : '✗'}</span> {correct ? 'Correct' : selected.length === 0 ? 'Not answered' : 'Incorrect'}
             </p>
           )}
           <RichText>{question.explanation}</RichText>

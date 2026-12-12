@@ -161,6 +161,8 @@
 
 .cardFacts dd {
   margin: 0;
+  font-style: normal;
+  color: var(--ifm-font-color-base);
   font-weight: 600;
 }
 
@@ -179,6 +181,8 @@
 
 .facts dd {
   margin: 0;
+  font-style: normal;
+  color: var(--ifm-font-color-base);
   font-weight: 600;
 }
 
