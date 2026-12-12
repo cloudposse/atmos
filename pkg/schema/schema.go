@@ -110,10 +110,18 @@ type ConfigMetadata struct {
 	Deprecated bool `yaml:"deprecated,omitempty" json:"deprecated,omitempty" mapstructure:"deprecated"`
 }
 
+// CLIConfigSources identifies the actual local inputs of one configuration load.
+type CLIConfigSources struct {
+	Loaded        []string
+	SelectedFiles []string
+	SelectedDirs  []string
+}
+
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
 	// ScriptStacks contains invocation-scoped standalone declarations.
-	ScriptStacks map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
+	ScriptStacks     map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
+	CLIConfigSources CLIConfigSources          `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentConfigurations belongs to this invocation and is never serialized.
 	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.
@@ -459,6 +467,9 @@ type EditorConfig struct {
 	DisableTrimTrailingWhitespace bool `yaml:"disable_trim_trailing_whitespace,omitempty" json:"disable_trim_trailing_whitespace,omitempty" mapstructure:"disable_trim_trailing_whitespace"`
 }
 
+// DefaultToolchainDownloadIdleTimeout bounds inactivity during a regular tool download.
+const DefaultToolchainDownloadIdleTimeout = 30 * time.Second
+
 // Toolchain configures the built-in CLI toolchain management system for installing and managing external tools.
 type Toolchain struct {
 	InstallPath     string                    `yaml:"install_path" json:"install_path" mapstructure:"install_path"`
@@ -474,6 +485,9 @@ type Toolchain struct {
 	Registries      []ToolchainRegistry       `yaml:"registries,omitempty" json:"registries,omitempty" mapstructure:"registries"`
 	Aliases         map[string]string         `yaml:"aliases,omitempty" json:"aliases,omitempty" mapstructure:"aliases"`
 	Proxies         map[string]ToolchainProxy `yaml:"proxies,omitempty" json:"proxies,omitempty" mapstructure:"proxies"`
+	// DownloadIdleTimeout overrides the regular release and development artifact idle timeouts.
+	// When omitted, the download path uses its own default.
+	DownloadIdleTimeout time.Duration `yaml:"download_idle_timeout,omitempty" json:"download_idle_timeout,omitempty" mapstructure:"download_idle_timeout"`
 	// Install controls which tools Atmos installs automatically when a command, workflow,
 	// hook, or component run needs them: `never` installs nothing, `declared` installs only
 	// explicit `dependencies.tools` (and, for workflows, every `.tool-versions` tool), `auto`

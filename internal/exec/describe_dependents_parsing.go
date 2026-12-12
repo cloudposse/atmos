@@ -36,7 +36,7 @@ func getComponentDependenciesWithError(componentMap map[string]any, leftDelims .
 	if len(leftDelims) > 0 {
 		leftDelim = leftDelims[0]
 	}
-	// Get settings section for later use (Spacelift/Atlantis config and IncludeSettings).
+	// Get settings section for later use (Terraform integrations and IncludeSettings).
 	settingsSection, _ := componentMap["settings"].(map[string]any)
 
 	dependenciesValue, exists := componentMap[cfg.DependenciesSectionName]

@@ -10,7 +10,7 @@ type Atlantis struct {
 }
 
 type AtlantisRepoConfig struct {
-	Version                   int      `yaml:"version" json:"version" mapstructure:"version"`
+	Version                   *int     `yaml:"version,omitempty" json:"version,omitempty" mapstructure:"version"`
 	Automerge                 bool     `yaml:"automerge" json:"automerge" mapstructure:"automerge"`
 	DeleteSourceBranchOnMerge bool     `yaml:"delete_source_branch_on_merge,omitempty" json:"delete_source_branch_on_merge,omitempty" mapstructure:"delete_source_branch_on_merge,omitempty"`
 	ParallelPlan              bool     `yaml:"parallel_plan" json:"parallel_plan" mapstructure:"parallel_plan"`
@@ -19,7 +19,7 @@ type AtlantisRepoConfig struct {
 }
 
 type AtlantisProjectConfig struct {
-	Name                      string                        `yaml:"name" json:"name" mapstructure:"name"`
+	Name                      string                        `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
 	Workspace                 string                        `yaml:"workspace" json:"workspace" mapstructure:"workspace"`
 	Workflow                  string                        `yaml:"workflow,omitempty" json:"workflow,omitempty" mapstructure:"workflow"`
 	Dir                       string                        `yaml:"dir" json:"dir" mapstructure:"dir"`
@@ -34,7 +34,12 @@ type AtlantisProjectAutoplanConfig struct {
 	WhenModified []string `yaml:"when_modified" json:"when_modified" mapstructure:"when_modified"`
 }
 
+type AtlantisAutodiscover struct {
+	Mode string `yaml:"mode" json:"mode" mapstructure:"mode"`
+}
+
 type AtlantisConfigOutput struct {
+	Autodiscover              *AtlantisAutodiscover   `yaml:"autodiscover,omitempty" json:"autodiscover,omitempty" mapstructure:"autodiscover"`
 	Version                   int                     `yaml:"version" json:"version" mapstructure:"version"`
 	Automerge                 bool                    `yaml:"automerge" json:"automerge" mapstructure:"automerge"`
 	DeleteSourceBranchOnMerge bool                    `yaml:"delete_source_branch_on_merge,omitempty" json:"delete_source_branch_on_merge,omitempty" mapstructure:"delete_source_branch_on_merge,omitempty"`

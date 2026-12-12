@@ -276,6 +276,9 @@ var (
 	ErrInvalidVersionConstraint = errors.New("invalid version constraint")
 
 	// Atlantis errors.
+	ErrAtlantisProjectConflict       = errors.New("conflicting Atlantis projects")
+	ErrAtlantisWorkflowConflict      = errors.New("conflicting Atlantis workflows")
+	ErrAtlantisRepositoryConfig      = errors.New("invalid Atlantis repository configuration")
 	ErrAtlantisInvalidFlags          = errors.New("incompatible atlantis flags")
 	ErrAtlantisProjectTemplateNotDef = errors.New("atlantis project template is not defined")
 	ErrAtlantisConfigTemplateNotDef  = errors.New("atlantis config template is not defined")
@@ -475,6 +478,7 @@ var (
 	ErrStepEmptyCommand              = errors.New("empty command for step")
 	ErrStepNoFilesFound              = errors.New("no files found matching criteria")
 	ErrStepFieldRequired             = errors.New("required field missing for step")
+	ErrStepFieldInvalid              = errors.New("invalid value for step field")
 	ErrStepExecutionFailed           = errors.New("step execution failed")
 	ErrStepTTYRequired               = errors.New("interactive terminal required for step")
 	ErrStepTimeout                   = errors.New("step timed out")

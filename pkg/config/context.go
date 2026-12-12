@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -43,6 +44,24 @@ func GetContextFromVars(vars map[string]any) schema.Context {
 	}
 
 	return context
+}
+
+// IntegrationNameContext preserves a symbolic attributes binding until the naming pattern is applied.
+func IntegrationNameContext(vars map[string]any) schema.Context {
+	context := GetContextFromVars(vars)
+	attributes, _ := vars["attributes"].(string)
+	if source, ok := yamlsource.Decode(attributes); ok && source.ComponentOutput {
+		context.Attributes = []any{attributes}
+	}
+	return context
+}
+
+// ResolvedIntegrationName omits names that still contain an unevaluated YAML source.
+func ResolvedIntegrationName(name string) string {
+	if yamlsource.Contains(name) || yamlsource.Transformed(name) {
+		return ""
+	}
+	return name
 }
 
 // GetContextPrefix calculates context prefix from the context.
