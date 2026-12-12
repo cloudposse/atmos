@@ -667,7 +667,7 @@ as an alternative; a new folder keeps one bank per folder and keeps the plugin s
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | 0 | This PRD; decisions on the open items | decisions recorded |
-| 1 | Infrastructure: `certifications/` with the schemas, the plugin, the components, the validator, the fixture test and workflow, CI for the `cert_bank.py` tests (next to the existing `unittest discover` step in `.github/workflows/test.yml`), and a 10-question sample certification (`status: draft`) | website build green; draft hidden in production and shown in the preview; `node --test` and `go test` suites green |
+| 1 | Infrastructure: `certifications/` with the schemas, the plugin, the components, the validator, the fixture test and workflow, CI in `.github/workflows/certifications.yml` (the `cert_bank.py` tests, `cert_bank.py check` on every bank, and the fixture test; on changes to the banks and weekly), and a 10-question sample certification (`status: draft`) | website build green; draft hidden in production and shown in the preview; `node --test` and `go test` suites green |
 | 2 | ACA-001 content (guide steps 0-3), `beta` then `live`; landing page, footer link, announcement, changelog post, roadmap milestone | `check --strict` green; every scenario question has a fixture; manual sample reviewed |
 | 3 | ACAP-001 | same |
 | 4 | Wave 2: SEC and CI/CD | same |
