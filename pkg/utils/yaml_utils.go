@@ -2,6 +2,8 @@ package utils
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -1010,6 +1012,98 @@ func UnmarshalYAMLFromFile[T any](atmosConfig *schema.AtmosConfiguration, input 
 	return decodeYAMLNode[T](atmosConfig, &node, file)
 }
 
+// decodeVariableNumbers lets yaml.v3 handle aliases, merges, duplicate keys and expansion limits.
+// During a dynamic decode it carries otherwise lossy explicit numbers through
+// the native decoder as private strings and restores them before returning.
+func decodeVariableNumbers[T any](node *yaml.Node, dst *T) error {
+	switch any(dst).(type) {
+	case *map[string]any, *[]any, *any:
+	default:
+		return node.Decode(dst)
+	}
+	if !hasExactNumber(node) {
+		return node.Decode(dst)
+	}
+	node, numbers := prepareNumberDecode(node)
+	err := node.Decode(dst)
+	if err == nil && any(*dst) != nil {
+		*dst = restoreNumbers(*dst, numbers).(T)
+	}
+	return err
+}
+
+func prepareNumberDecode(node *yaml.Node) (*yaml.Node, map[string]scalar.Number) {
+	copies := make(map[*yaml.Node]*yaml.Node)
+	root := copyYAMLNodeGraph(node, copies)
+	prefix := rand.Text()
+	numbers := make(map[string]scalar.Number)
+	for original, copied := range copies {
+		// Decode keys against the original graph, even when a key aliases a
+		// rewritten value. Value aliases stay on the copy to preserve precision.
+		if original.Kind == yaml.MappingNode {
+			for i := 0; i < len(original.Content); i += 2 {
+				copied.Content[i] = original.Content[i]
+			}
+		} else if isExactNumber(original) {
+			copied.Tag = "!!str"
+			copied.Value = prefix + original.Value
+			numbers[copied.Value] = scalar.Number(original.Value)
+		}
+	}
+	return root, numbers
+}
+
+func hasExactNumber(node *yaml.Node) bool {
+	if isExactNumber(node) {
+		return true
+	}
+	for _, child := range node.Content {
+		if hasExactNumber(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func restoreNumbers(v any, numbers map[string]scalar.Number) any {
+	switch value := v.(type) {
+	case string:
+		if n, ok := numbers[value]; ok {
+			return n
+		}
+	case map[string]any:
+		for k, c := range value {
+			value[k] = restoreNumbers(c, numbers)
+		}
+	case map[any]any:
+		for k, c := range value {
+			value[k] = restoreNumbers(c, numbers)
+		}
+	case []any:
+		for i, c := range value {
+			value[i] = restoreNumbers(c, numbers)
+		}
+	}
+	return v
+}
+
+// isExactNumber reports whether decoding this explicitly typed numeric scalar into
+// native YAML types would alter its JSON value.
+func isExactNumber(n *yaml.Node) bool {
+	if n.Kind != yaml.ScalarNode || n.Style&yaml.TaggedStyle == 0 || (n.Tag != "!!float" && n.Tag != "!!int") {
+		return false
+	}
+	var number json.Number
+	if json.Unmarshal([]byte(n.Value), &number) != nil || number == "" || number.String() != n.Value {
+		return false
+	}
+	if n.Tag == "!!int" && strings.ContainsAny(n.Value, ".eE") {
+		return false
+	}
+	_, exact := scalar.NativeNumber(number).(scalar.Number)
+	return exact
+}
+
 // UnmarshalYAMLFromNode decodes an already parsed YAML node into a Go type, resolving Atmos YAML
 // function tags (such as !include) exactly like UnmarshalYAMLFromFile. Callers that must adjust
 // the parsed tree first (for example, to give !include its own resolution scope) use it to keep
@@ -1038,7 +1132,7 @@ func decodeYAMLNode[T any](atmosConfig *schema.AtmosConfiguration, node *yaml.No
 
 	// Decode the yaml.Node into the desired type T.
 	var data T
-	if err := node.Decode(&data); err != nil {
+	if err := decodeVariableNumbers(node, &data); err != nil {
 		return zeroValue, err
 	}
 
@@ -1121,7 +1215,7 @@ func UnmarshalYAMLFromFileWithPositions[T any](atmosConfig *schema.AtmosConfigur
 
 	// Decode the yaml.Node into the desired type T.
 	var data T
-	if err := node.Decode(&data); err != nil {
+	if err := decodeVariableNumbers(node, &data); err != nil {
 		return zeroValue, nil, err
 	}
 

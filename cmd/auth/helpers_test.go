@@ -339,13 +339,10 @@ func resetAuthCmdFlags(t *testing.T, cmd *cobra.Command) {
 			if !ok {
 				return
 			}
-			// Best-effort restore: Set may fail for some custom Value types,
-			// but in that case we still reset Changed which is the more
-			// important pollution vector.
 			if sv, ok := f.Value.(pflag.SliceValue); ok && snap.isSlice {
-				_ = sv.Replace(snap.slice)
-			} else {
-				_ = f.Value.Set(snap.value)
+				assert.NoError(t, sv.Replace(snap.slice), "restore --%s", f.Name)
+			} else if f.Value.String() != snap.value {
+				assert.NoError(t, f.Value.Set(snap.value), "restore --%s", f.Name)
 			}
 			f.Changed = snap.changed
 		})
@@ -365,6 +362,28 @@ func visitLocalAndInheritedFlags(cmd *cobra.Command, fn func(*pflag.Flag)) {
 	}
 	cmd.InheritedFlags().VisitAll(visit)
 	cmd.Flags().VisitAll(visit)
+}
+
+func TestResetAuthCmdFlagsRestoresFirstParse(t *testing.T) {
+	parent := &cobra.Command{Use: "auth"}
+	identity := parent.PersistentFlags().String(IdentityFlagName, "", "")
+	child := &cobra.Command{Use: "exec"}
+	format := child.Flags().String("format", "", "")
+	parent.AddCommand(child)
+	// A local flag that was already set should stay marked as changed.
+	assert.NoError(t, child.Flags().Set("format", "json"))
+
+	t.Run("parse flags", func(t *testing.T) {
+		resetAuthCmdFlags(t, child)
+		assert.NoError(t, child.ParseFlags([]string{"--identity=false", "--format=text"}))
+		assert.Equal(t, "false", *identity)
+		assert.Equal(t, "text", *format)
+	})
+
+	assert.Empty(t, *identity)
+	assert.False(t, parent.PersistentFlags().Changed(IdentityFlagName))
+	assert.Equal(t, "json", *format)
+	assert.True(t, child.Flags().Changed("format"))
 }
 
 // captureStdout redirects os.Stdout to an os.Pipe for the duration of the
