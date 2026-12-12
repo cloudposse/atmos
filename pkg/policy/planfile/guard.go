@@ -80,6 +80,9 @@ func (g *Guard) Execute(ctx context.Context, invocation *Invocation, run func([]
 	if err := g.evaluate(ctx, invocation, privatePath); err != nil {
 		return result, err
 	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if err := publish(privatePath, selection.path); err != nil {
 		return result, fmt.Errorf("%w: publish approved plan: %w", errUtils.ErrPolicyPlan, err)
 	}

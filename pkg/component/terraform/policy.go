@@ -172,6 +172,9 @@ func (e *Executor) executeGovernedTerraformCommand( //nolint:revive // argument-
 		if err == nil && receipt.Gated() {
 			return fmt.Errorf("%w: enable CI outputs to publish policy output %q", errUtils.ErrPolicyPlan, key)
 		}
+		if err == nil && receipt.OutputUnavailable {
+			return fmt.Errorf("%w: configure an output destination for CI provider %q to publish policy output %q", errUtils.ErrPolicyPlan, receipt.Provider, key)
+		}
 		return err
 	}
 	result, gateErr := gate.Execute(ctx, &invocation, func(privateArgs []string) process.Result {

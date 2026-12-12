@@ -262,6 +262,15 @@ func TestTerraformPolicyPublishesGitHubOutput(t *testing.T) {
 		require.Equal(t, "environment=prod-destroy\n", string(data))
 	})
 
+	t.Run("missing destination", func(t *testing.T) {
+		t.Setenv("GITHUB_OUTPUT", "")
+		planPath := filepath.Join(execCtx.componentPath, "missing-destination.plan")
+		err := executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + planPath}, execCtx.componentPath, false, guard)
+		require.ErrorIs(t, err, errUtils.ErrPolicyPlan)
+		require.ErrorContains(t, err, "configure an output destination")
+		require.NoFileExists(t, planPath)
+	})
+
 	t.Run("disabled", func(t *testing.T) {
 		t.Setenv("ATMOS_CI_OUTPUT", "")
 		config.CI.Output.Enabled = new(false)

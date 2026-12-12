@@ -30,7 +30,8 @@
         "stack": "prod"
       }
     },
-    "status": "allow"
+    "status": "allow",
+    "outputs": {"environment": "prod-destroy"}
   },
   {
     "name": "destroy then create",
@@ -66,7 +67,8 @@
         "stack": "prod"
       }
     },
-    "status": "allow"
+    "status": "allow",
+    "outputs": {"environment": "prod-destroy"}
   },
   {
     "name": "create then destroy",
@@ -102,7 +104,8 @@
         "stack": "prod"
       }
     },
-    "status": "allow"
+    "status": "allow",
+    "outputs": {"environment": "prod-destroy"}
   },
   {
     "name": "in-place update",
@@ -137,7 +140,8 @@
         "stack": "prod"
       }
     },
-    "status": "not_applicable"
+    "status": "not_applicable",
+    "outputs": {}
   },
   {
     "name": "no resource changes",
@@ -153,7 +157,8 @@
         "stack": "prod"
       }
     },
-    "status": "not_applicable"
+    "status": "not_applicable",
+    "outputs": {}
   },
   {
     "name": "development delete",
@@ -186,6 +191,7 @@
         "stack": "dev"
       }
     },
-    "status": "not_applicable"
+    "status": "not_applicable",
+    "outputs": {}
   }
 ]

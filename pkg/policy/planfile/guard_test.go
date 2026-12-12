@@ -299,3 +299,28 @@ func TestPlanGateCanceledAfterEvaluation(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "reviewed.plan"))
 	assertClean(t, dir)
 }
+
+func TestPlanGateCanceledDuringOutputWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	guard, runner := newTestGuard(t, "true")
+	guard.Rules[0].Effects = policy.Effects{Outputs: map[string]string{"environment": "prod-destroy"}}
+	expectShow(t, runner, validPlan)
+	dir := t.TempDir()
+	invocation := Invocation{
+		Dir: dir, Args: []string{"plan", "-out", "reviewed.plan"},
+		WriteOutput: func(key, value string) error {
+			require.Equal(t, "environment", key)
+			require.Equal(t, "prod-destroy", value)
+			cancel()
+			return nil
+		},
+	}
+	_, err := guard.Execute(ctx, &invocation, func(args []string) process.Result {
+		require.NoError(t, os.WriteFile(args[2], []byte("saved"), 0o600))
+		return process.Result{Started: true}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoFileExists(t, filepath.Join(dir, "reviewed.plan"))
+	assertClean(t, dir)
+}
