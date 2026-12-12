@@ -1233,6 +1233,17 @@
           ],
           "description": "Google Custom Search Engine ID"
         },
+        "google_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Custom Search JSON API URL (default: https://www.googleapis.com/customsearch/v1)"
+        },
         "max_results": {
           "anyOf": [
             {
@@ -2013,6 +2024,33 @@
             }
           ],
           "description": "Paths lists glob patterns for this step's expected output files. Named Paths, not Files,\nsince artifacts aren't always known file-by-file (e.g. a directory glob)."
+        },
+        "images": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Images lists container image references (`registry/repository:tag`) this step is expected\nto publish. An image that does not resolve in its registry is a missing artifact, exactly\nlike a Paths pattern that matches nothing. Unlike Paths, an image is remote state: with no\nInputs declared, existence alone decides freshness and no local checksum record is needed,\nso a fresh CI runner skips the step when another run already published the image."
         }
       },
       "type": "object",
@@ -5499,10 +5537,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/$defs/DependencyPath"
                   },
                   {
                     "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
                   }
                 ]
               },
@@ -5513,12 +5554,9 @@
             },
             {
               "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
             }
           ],
-          "description": "Files lists file paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(the file path) or, in the future, an object with additional options."
+          "description": "Files lists file paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(a path pattern) or an object containing a literal path."
         },
         "folders": {
           "anyOf": [
@@ -5526,10 +5564,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/$defs/DependencyPath"
                   },
                   {
                     "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
                   }
                 ]
               },
@@ -5540,12 +5581,9 @@
             },
             {
               "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
             }
           ],
-          "description": "Folders lists folder paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(the folder path) or, in the future, an object with additional options."
+          "description": "Folders lists folder paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(a path pattern) or an object containing a literal path."
         },
         "commands": {
           "anyOf": [
@@ -5578,6 +5616,26 @@
       },
       "type": "object",
       "description": "Dependencies declares required tools and component dependencies.\n\nThe canonical (v2) input surface has four sibling keys: `tools`,\n`components`, `files`, `folders`. The legacy v1 surface (which still\nparses) puts file/folder entries inside `components[]` discriminated by\n`kind: file` / `kind: folder`. After unmarshaling from a stack manifest,\ncallers MUST invoke Normalize so both surfaces are reconciled into a\nsingle internal representation: `Components` ends up holding every\ndependency entry (component, file, and folder kinds), which is what the\ndownstream describe-affected / describe-dependents pipelines consume."
+    },
+    "DependencyPath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "literal": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "literal"
+          ]
+        }
+      ]
     },
     "Describe": {
       "properties": {
@@ -15048,6 +15106,22 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "download_idle_timeout": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
+            },
+            {
+              "type": "number",
+              "description": "Duration in seconds."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DownloadIdleTimeout overrides the regular release and development artifact idle timeouts.\nWhen omitted, the download path uses its own default."
         },
         "install": {
           "anyOf": [

@@ -2585,11 +2585,15 @@ func (x *ComponentSource) GetReason() string {
 }
 
 type ComponentDependency struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	Target        *ComponentAddress        `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	Kind          ComponentDependency_Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=atmos.plugin.v1.ComponentDependency_Kind" json:"kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState   `protogen:"open.v1"`
+	Target *ComponentAddress        `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	Kind   ComponentDependency_Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=atmos.plugin.v1.ComponentDependency_Kind" json:"kind,omitempty"`
+	// On an OUTPUT edge, Atmos resolves component_output_inputs using the producer's
+	// state. If the provider also reads that producer it must report a separate
+	// OUTPUT edge with host_reads_output unset for the provider's state guard.
+	HostReadsOutput bool `protobuf:"varint,3,opt,name=host_reads_output,json=hostReadsOutput,proto3" json:"host_reads_output,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ComponentDependency) Reset() {
@@ -2634,6 +2638,13 @@ func (x *ComponentDependency) GetKind() ComponentDependency_Kind {
 		return x.Kind
 	}
 	return ComponentDependency_KIND_UNSPECIFIED
+}
+
+func (x *ComponentDependency) GetHostReadsOutput() bool {
+	if x != nil {
+		return x.HostReadsOutput
+	}
+	return false
 }
 
 type DiscoveredComponent struct {
@@ -4451,10 +4462,11 @@ const file_atmos_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\b\n" +
 	"\x04FILE\x10\x01\x12\r\n" +
 	"\tDIRECTORY\x10\x02\x12\b\n" +
-	"\x04GLOB\x10\x03\"\xc4\x01\n" +
+	"\x04GLOB\x10\x03\"\xf0\x01\n" +
 	"\x13ComponentDependency\x129\n" +
 	"\x06target\x18\x01 \x01(\v2!.atmos.plugin.v1.ComponentAddressR\x06target\x12=\n" +
-	"\x04kind\x18\x02 \x01(\x0e2).atmos.plugin.v1.ComponentDependency.KindR\x04kind\"3\n" +
+	"\x04kind\x18\x02 \x01(\x0e2).atmos.plugin.v1.ComponentDependency.KindR\x04kind\x12*\n" +
+	"\x11host_reads_output\x18\x03 \x01(\bR\x0fhostReadsOutput\"3\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\t\n" +
 	"\x05ORDER\x10\x01\x12\n" +

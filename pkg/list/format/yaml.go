@@ -3,12 +3,12 @@ package format
 import (
 	"fmt"
 
-	"github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // Format implements the Formatter interface for YAMLFormatter.
 func (f *YAMLFormatter) Format(data map[string]interface{}, options FormatOptions) (string, error) {
-	yamlBytes, err := utils.ConvertToYAML(data)
+	yamlBytes, err := atmosyaml.ConvertToYAMLWithFunctionExpressions(data)
 	if err != nil {
 		return "", fmt.Errorf("error formatting YAML output: %w", err)
 	}

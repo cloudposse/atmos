@@ -27,6 +27,7 @@ type Registry struct{ providers map[string]*Provider }
 
 // Provider owns the verified definition of one configuration provider.
 type Provider struct {
+	importFields                                                  map[string]bool
 	name, componentType, owner, directory, executable, schemaPath string
 	expected                                                      *pluginv1.DescribeResponse
 	timeout                                                       time.Duration
@@ -53,11 +54,20 @@ func (r *Registry) add(activation *extension.Activation) error {
 	}
 	componentType := activation.Metadata["component_type"].(string)
 	schemaPath := activation.Metadata["schema"].(string)
+	fields := map[string]bool{}
+	if items, ok := activation.Metadata["import_fields"].([]any); ok {
+		for _, item := range items {
+			fields[item.(string)] = true
+		}
+	}
 	if existing := r.providers[activation.Name]; existing != nil {
 		if !existing.sameOwner(activation, componentType, schemaPath) || existing.capabilities[activation.Capability] {
 			return fmt.Errorf("%w: configuration provider %s", errUtils.ErrDuplicatePluginExtension, activation.Name)
 		}
 		existing.capabilities[activation.Capability] = true
+		if len(fields) > 0 {
+			existing.importFields = fields
+		}
 		return nil
 	}
 	compiled, err := extension.CompileSchema(activation.Directory, schemaPath)
@@ -68,7 +78,7 @@ func (r *Registry) add(activation *extension.Activation) error {
 		name: activation.Name, componentType: componentType, owner: activation.Package, directory: activation.Directory,
 		executable: activation.Executable, schemaPath: schemaPath, timeout: activation.Timeout,
 		expected: proto.Clone(activation.Description).(*pluginv1.DescribeResponse), schema: compiled,
-		capabilities: map[string]bool{activation.Capability: true},
+		capabilities: map[string]bool{activation.Capability: true}, importFields: fields,
 	}
 	return nil
 }
@@ -187,4 +197,10 @@ func settingsObject(encoded *pluginv1.ComponentValue) (map[string]any, error) {
 		return nil, errUtils.ErrPluginInvalidConfig
 	}
 	return settings, nil
+}
+
+// SupportsImportField reports which bound import options this provider understands.
+func (p *Provider) SupportsImportField(name string) bool {
+	defer perf.Track(nil, "component.Provider.SupportsImportField")()
+	return p.importFields[name]
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -133,13 +134,20 @@ func collectStackAuthDefaults(atmosConfig *schema.AtmosConfiguration, stackFiles
 	for _, filePath := range stackFiles {
 		// Each top-level stack file gets its own visited set so import cycles
 		// in one file tree don't poison another.
-		visited := make(map[string]bool)
-		fileDefaults, _ := loadAuthWithMetadataScope(filePath, atmosConfig.StacksBaseAbsolutePath, visited, stackimports.MetadataScope{Config: atmosConfig}, atmosConfig.Templates.Settings.Delimiters)
-
-		for identity, isDefault := range fileDefaults {
-			if isDefault {
-				allDefaults = append(allDefaults, defaultSource{identity: identity, file: filePath})
-				log.Debug("Found default identity in stack config", logKeyIdentity, identity, "file", filePath)
+		absPath, err := filepath.Abs(filePath)
+		if err != nil {
+			continue
+		}
+		for _, parsed := range readStackAuthDocuments(absPath, atmosConfig.Templates.Settings.Delimiters) {
+			traversal := authImportTraversal{
+				file: absPath, basePath: atmosConfig.StacksBaseAbsolutePath,
+				visited: map[string]bool{absPath: true}, delimiters: atmosConfig.Templates.Settings.Delimiters,
+			}
+			fileDefaults, _ := authDocumentDefaults(parsed, stackimports.MetadataScope{Config: atmosConfig}, &traversal)
+			for identity, isDefault := range fileDefaults {
+				if isDefault {
+					allDefaults = append(allDefaults, defaultSource{identity: identity, file: filePath})
+				}
 			}
 		}
 	}
@@ -260,12 +268,16 @@ func loadAuthWithMetadataScope(filePath, stacksBasePath string, visited map[stri
 	}
 	// A file can legitimately be imported again under a different metadata scope.
 	defer delete(visited, absPath)
-	parsed, ok := readStackAuthFile(absPath, delimiters)
-	if !ok {
+	docs := readStackAuthDocuments(absPath, delimiters)
+	if len(docs) != 1 {
 		return nil, schema.StackImportMetadata{}
 	}
+	return authDocumentDefaults(docs[0], scope, &authImportTraversal{file: absPath, basePath: stacksBasePath, visited: visited, delimiters: delimiters})
+}
+
+func authDocumentDefaults(parsed stackAuthFileWithImports, scope stackimports.MetadataScope, traversal *authImportTraversal) (map[string]bool, schema.StackImportMetadata) {
 	result := make(map[string]bool)
-	importedMetadata, err := mergeImportedAuthDefaults(parsed, result, scope, &authImportTraversal{file: absPath, basePath: stacksBasePath, visited: visited, delimiters: delimiters})
+	importedMetadata, err := mergeImportedAuthDefaults(parsed, result, scope, traversal)
 	if err != nil {
 		return nil, schema.StackImportMetadata{}
 	}
@@ -292,30 +304,46 @@ func markVisited(filePath string, visited map[string]bool) (string, bool) {
 	return absPath, true
 }
 
-// readStackAuthFile reads a YAML stack file and parses its top-level `import:`
-// and `auth:` sections. Returns the parsed struct and true on success, or zero
-// value and false for non-YAML extensions, unreadable files, or parse errors
-// (which often just mean the file contains Go templates).
-func readStackAuthFile(absPath string, delimiters []string) (stackAuthFileWithImports, bool) {
-	var zero stackAuthFileWithImports
-
-	ext := filepath.Ext(absPath)
-	if ext != yamlExt && ext != ymlExt {
-		return zero, false
+// readStackAuthDocuments extracts the sections needed before full stack resolution.
+func readStackAuthDocuments(path string, delimiters []string) []stackAuthFileWithImports {
+	hclFile := manifest.IsHCL(path)
+	ext := filepath.Ext(path)
+	if !hclFile && ext != yamlExt && ext != ymlExt {
+		return nil
 	}
-
-	content, err := os.ReadFile(absPath)
+	content, err := os.ReadFile(path)
 	if err != nil {
-		return zero, false
+		return nil
 	}
+	sources := [][]byte{content}
+	if hclFile {
+		docs, err := manifest.DecodeHCL(path, string(content))
+		if err != nil {
+			return nil
+		}
+		sources = nil
+		for _, doc := range docs {
+			body, err := yaml.Marshal(doc.Config)
+			if err != nil {
+				return nil
+			}
+			sources = append(sources, body)
+		}
+	}
+	return parseStackAuthSources(sources, delimiters)
+}
 
-	var parsed stackAuthFileWithImports
-	if err := yaml.Unmarshal(content, &parsed); err != nil {
-		// Non-fatal: file may contain Go templates that prevent raw YAML parsing.
-		return zero, false
+func parseStackAuthSources(sources [][]byte, delimiters []string) []stackAuthFileWithImports {
+	var result []stackAuthFileWithImports
+	for _, source := range sources {
+		var parsed stackAuthFileWithImports
+		if err := yaml.Unmarshal(source, &parsed); err != nil {
+			return nil
+		}
+		parsed.Metadata = stackimports.ReadMetadata(string(source), delimiters)
+		result = append(result, parsed)
 	}
-	parsed.Metadata = stackimports.ReadMetadata(string(content), delimiters)
-	return parsed, true
+	return result
 }
 
 type authImportTraversal struct {

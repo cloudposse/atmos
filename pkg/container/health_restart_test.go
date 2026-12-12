@@ -93,6 +93,38 @@ func TestBuildCreateArgs_HealthAndRestart(t *testing.T) {
 	}, result)
 }
 
+// The `never` pull policy must reach the runtime's create command: Docker and
+// Podman pull a missing image during `create` by default.
+func TestBuildCreateArgs_PullPolicy(t *testing.T) {
+	tests := []struct {
+		policy string
+		want   []string
+	}{
+		{PullNever, []string{"create", "--name", "svc", "-it", "--pull=never", "nginx:alpine"}},
+		// The caller pulls explicitly for these, so the layout stays as it was.
+		{PullMissing, []string{"create", "--name", "svc", "-it", "nginx:alpine"}},
+		{PullAlways, []string{"create", "--name", "svc", "-it", "nginx:alpine"}},
+		{"", []string{"create", "--name", "svc", "-it", "nginx:alpine"}},
+	}
+	for _, tt := range tests {
+		t.Run("policy="+tt.policy, func(t *testing.T) {
+			got := buildCreateArgs(&CreateConfig{Name: "svc", Image: "nginx:alpine", PullPolicy: tt.policy})
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A named container carries its pull policy into the create config, so a
+// `never` policy is enforced by the runtime and not only after a failed create.
+func TestBuildNamedCreateConfig_CarriesPullPolicy(t *testing.T) {
+	cfg := &NamedConfig{Stack: "dev", ComponentType: "emulator", Component: "k3s", Image: "img:1", PullPolicy: PullNever}
+
+	got := buildNamedCreateConfig(cfg, "name")
+
+	assert.Equal(t, PullNever, got.PullPolicy)
+	assert.Contains(t, buildCreateArgs(got), "--pull=never")
+}
+
 func TestParseHealth(t *testing.T) {
 	tests := []struct {
 		status string

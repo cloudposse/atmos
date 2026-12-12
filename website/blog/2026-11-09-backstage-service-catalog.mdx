@@ -56,15 +56,13 @@ theme, navigation, CI/CD content, and TechDocs addon.
 
 ## Try It Locally
 
-Install Docker, Git, Go, and Terraform. From a checkout of the Atmos repository, build the CLI
-so the demo and runner use the features included with the example:
+Install Atmos, Docker, Git, and Terraform, then initialize the example.
 
 ```shell
-go build -o build/atmos .
-export PATH="$PWD/build:$PATH"
-cd examples/backstage
-atmos portal up
-atmos portal status
+atmos init examples/backstage
+cd backstage
+atmos backstage up
+atmos backstage status
 ```
 
 The first build takes several minutes and needs internet access to download dependencies.
@@ -76,7 +74,7 @@ Once Backstage is healthy, open **http://localhost:3000** and enter as a guest. 
 
 This is a disposable local development example, with guest access and throwaway credentials.
 See the [example guide](/examples/backstage) for the request walkthrough, configuration, and
-reset behavior. `atmos portal down` resets the demo, including its ephemeral Git and AWS services.
+reset behavior. `atmos backstage down` resets the demo, including its ephemeral Git and AWS services.
 
 ## Test the Whole Flow
 
@@ -84,13 +82,13 @@ The example includes native Atmos tests for the dashboard, catalog, TechDocs, st
 and input validation:
 
 ```shell
-atmos portal test
+atmos backstage test
 ```
 
 To exercise provisioning as well:
 
 ```shell
-atmos portal test --provision
+atmos backstage test --provision
 ```
 
 The opt-in test creates and merges its own PR, waits for the Gitea jobs, checks the actual S3

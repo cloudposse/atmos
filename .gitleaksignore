@@ -18,3 +18,7 @@ pkg/io/masker_test.go:private-key:272
 pkg/env/output_test.go:github-oauth:209
 # A fake Docker auth value (base64 of user:token) in the bind-mount config test.
 pkg/auth/cloud/docker/config_inplace_test.go:generic-api-key:40
+# Fake unsigned workload JWTs in tests of the workload-jwt/v1 credential contract (#3855). The current
+# lines carry gitleaks:allow; these commit-scoped fingerprints cover the earlier PR commits.
+8b1a0f157a0c2a9af09a4bb3133aa91aa9ff3f3d:pkg/plugin/adapter/auth/workload_jwt_test.go:generic-api-key:36
+8ba8d52f533b7083496691635476f5534461b4e9:pkg/plugin/credential/workload_jwt_test.go:generic-api-key:84

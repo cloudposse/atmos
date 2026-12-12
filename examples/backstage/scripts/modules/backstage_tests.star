@@ -94,7 +94,7 @@ def provision():
     output = run_template("request-atmos-service", {"name": name}, token)
     pull_url = output["links"][0]["url"]
     pull_number = pull_url.rsplit("/", 1)[1]
-    unmerged = atmos.portal("plan", flags = {"service": name}, check = False, output = "capture")
+    unmerged = atmos.backstage("plan", flags = {"service": name}, check = False, output = "capture")
     check(unmerged.exit_code != 0, "An unmerged request must not be provisionable")
     ui.success("PASS unmerged request blocked")
     # Readiness of Gitea's mergeability calculation is asynchronous.

@@ -25,11 +25,25 @@ type Registry struct {
 	encoders map[reflect.Type]Encoder
 }
 
-// New registers the first release's AWS and OIDC credential contracts.
+// New registers the built-in credential contracts: AWS, the OAuth session oidc/v1, workload
+// identity tokens (workload-jwt/v1), secret values, and environment variables.
 func New() *Registry {
 	defer perf.Track(nil, "credential.New")()
 
-	return &Registry{decoders: map[string]Decoder{"aws/v1": decodeAWS, "oidc/v1": decodeOIDC, "secret-values/v1": decodeStrings, "environment/v1": decodeStrings}, encoders: map[reflect.Type]Encoder{reflect.TypeOf(&types.AWSCredentials{}): encodeAWS, reflect.TypeOf(&types.PluginCredentials{}): encodePlugin}}
+	return &Registry{
+		decoders: map[string]Decoder{
+			"aws/v1":            decodeAWS,
+			"oidc/v1":           decodeOIDC,
+			WorkloadJWTContract: decodeWorkloadJWT,
+			"secret-values/v1":  decodeStrings,
+			"environment/v1":    decodeStrings,
+		},
+		encoders: map[reflect.Type]Encoder{
+			reflect.TypeOf(&types.AWSCredentials{}):    encodeAWS,
+			reflect.TypeOf(&types.OIDCCredentials{}):   encodeWorkloadJWT,
+			reflect.TypeOf(&types.PluginCredentials{}): encodePlugin,
+		},
+	}
 }
 
 // Register adds a credential contract without replacing a built-in decoder.

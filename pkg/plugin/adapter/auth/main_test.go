@@ -77,6 +77,9 @@ func (*identityFixture) Authenticate(request *pluginv1.IdentityAuthenticateReque
 	if identity.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), identity.Invocation)
 	}
+	if identity.Name == workloadBrokerFixtureName {
+		return exchangeWorkloadToken(request, stream)
+	}
 	if identity.Name != "broker" || identity.Kind != "plugin/broker" || identity.Realm != "fixture" ||
 		identity.Principal.GetFields()["endpoint"].GetStringValue() != "https://broker.example" ||
 		identity.Spec.GetFields()["tenant"].GetStringValue() != "test" ||

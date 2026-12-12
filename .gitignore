@@ -87,6 +87,7 @@ credentials
 .tool-versions
 **/.tool-versions.lock
 !examples/toolchain/.tool-versions
+!examples/terragrunt/.tool-versions
 !examples/mcp-for-ai-coding-assistants/.tool-versions
 !demo/casts/.tool-versions
 

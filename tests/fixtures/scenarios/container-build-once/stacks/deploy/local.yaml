@@ -1,0 +1,12 @@
+vars:
+  stage: local
+
+components:
+  emulator:
+    registry:
+      driver: registry
+      # The conventional 5000 is reserved by macOS (AirPlay Receiver).
+      container:
+        ports:
+          - host: 15501
+            container: 5000
