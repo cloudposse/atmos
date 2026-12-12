@@ -1,7 +1,6 @@
 package pro
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -147,14 +146,27 @@ func buildChanges() (*dtos.CommitChanges, error) {
 		return nil, nil
 	}
 
-	if err := validateChangeCount(additions, deletions); err != nil {
+	renames, err := detectStagedRenames()
+	if err != nil {
+		return nil, fmt.Errorf("%w: renames: %w", errUtils.ErrFailedToDetectChanges, err)
+	}
+
+	if err := validateChangeCount(additions, deletions, renames); err != nil {
 		return nil, err
 	}
 
+	stagedAdditions := additions
 	additions = filterPaths(additions)
 	deletions = filterPaths(deletions)
 
-	fileAdditions, err := collectFileContents(additions)
+	// Contents come from the index, so exactly what was staged is committed, from any directory in the repository.
+	fileAdditions, err := collectStagedContents(additions)
+	if err != nil {
+		return nil, err
+	}
+
+	// A rename whose new path was skipped must not turn into a bare deletion of the old path.
+	deletions, err = resolveSkippedRenames(stagedAdditions, fileAdditions, renames, deletions)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +217,10 @@ func submitCommit(atmosConfig *schema.AtmosConfiguration, branch, message, comme
 	return nil
 }
 
-// validateChangeCount checks that the total number of changes does not exceed the limit.
-func validateChangeCount(additions, deletions []string) error {
-	totalChanges := len(additions) + len(deletions)
+// validateChangeCount checks that the total number of changed files does not exceed the limit.
+// A staged rename is reported as a deletion and an addition but is one changed file, so it counts once.
+func validateChangeCount(additions, deletions []string, renames map[string]stagedRename) error {
+	totalChanges := len(additions) + len(deletions) - countRenamePairs(additions, deletions, renames)
 	if totalChanges > maxChanges {
 		return errUtils.Build(errUtils.ErrTooManyChanges).
 			WithCausef("%d changed files exceeds the limit of %d", totalChanges, maxChanges).
@@ -297,8 +310,10 @@ func stageFiles(addPattern string, stageAll bool) error {
 }
 
 // detectChanges returns lists of added/modified and deleted file paths from the git index.
+// Type changes (T, for example a regular file replaced by a symlink) are reported as additions, so the new content
+// is considered like any other change.
 func detectChanges() (additions []string, deletions []string, err error) {
-	additions, err = gitDiffCachedNames("AM")
+	additions, err = gitDiffCachedNames("AMT")
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: additions: %w", errUtils.ErrFailedToDetectChanges, err)
 	}
@@ -312,20 +327,23 @@ func detectChanges() (additions []string, deletions []string, err error) {
 }
 
 // gitDiffCachedNames runs git diff --cached --name-only with the given filter.
+// A rename is reported as a deletion and an addition (--no-renames), and paths
+// are read unquoted (-z) and relative to the repository root even when
+// diff.relative is set (--no-relative).
 func gitDiffCachedNames(filter string) ([]string, error) {
-	args := []string{"diff", "--cached", "--name-only", "--diff-filter=" + filter}
+	args := []string{"diff", "--cached", "--name-only", "--no-relative", "--no-renames", "-z", "--diff-filter=" + filter}
 	cmd := exec.Command("git", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	names := strings.Split(string(out), "\x00")
 	// Filter empty strings from split.
-	result := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if line != "" {
-			result = append(result, line)
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		if name != "" {
+			result = append(result, name)
 		}
 	}
 
@@ -365,34 +383,4 @@ func validatePath(p string) error {
 	}
 
 	return nil
-}
-
-// collectFileContents reads each file and base64-encodes its contents.
-// Files exceeding 2 MiB are skipped with a warning.
-func collectFileContents(paths []string) ([]dtos.CommitFileAddition, error) {
-	result := make([]dtos.CommitFileAddition, 0, len(paths))
-
-	for _, p := range paths {
-		info, err := os.Stat(p)
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat file %s: %w", p, err)
-		}
-
-		if info.Size() > maxFileSizeBytes {
-			ui.Warning(fmt.Sprintf("Skipping %s: file size %d bytes exceeds 2 MiB limit", p, info.Size()))
-			continue
-		}
-
-		contents, err := os.ReadFile(p)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read file %s: %w", p, err)
-		}
-
-		result = append(result, dtos.CommitFileAddition{
-			Path:     p,
-			Contents: base64.StdEncoding.EncodeToString(contents),
-		})
-	}
-
-	return result, nil
 }

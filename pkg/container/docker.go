@@ -71,9 +71,9 @@ func (d *DockerRuntime) Build(ctx context.Context, config *BuildConfig) error {
 
 	cmd := d.command(ctx, args...)
 	applyCommandEnv(cmd, bakeCommandEnv(d.env, config))
-	output, err := cmd.CombinedOutput()
+	output, err := runBuildCommand(ctx, cmd, config.Output)
 	if err != nil {
-		return fmt.Errorf("%w: docker build failed: %w: %s", errUtils.ErrContainerRuntimeOperation, err, string(output))
+		return dockerBuildError(err, output)
 	}
 
 	log.Debug("Built docker image", "tags", config.Tags)
@@ -479,7 +479,11 @@ func parseDockerPort(portStr string) (PortBinding, bool) {
 	if !ok {
 		return PortBinding{}, false
 	}
-	return PortBinding{ContainerPort: containerPort, HostPort: hostPort, Protocol: protocol}, true
+	bind := ""
+	if idx := strings.LastIndex(strings.TrimSpace(left), ":"); idx >= 0 {
+		bind = strings.Trim(strings.TrimSpace(left)[:idx], "[]")
+	}
+	return PortBinding{Bind: bind, ContainerPort: containerPort, HostPort: hostPort, Protocol: protocol}, true
 }
 
 func parseDockerContainerPort(portStr string) (int, string, bool) {
@@ -627,4 +631,11 @@ func (d *DockerRuntime) Info(ctx context.Context) (*RuntimeInfo, error) {
 		Version: strings.TrimSpace(string(output)),
 		Running: true,
 	}, nil
+}
+
+// dockerBuildError wraps a failed `docker build` with its captured output. The output starts on
+// its own line so a terminal "ERROR:" line that is the first output line (for example with
+// BUILDKIT_PROGRESS=quiet) still starts a line and is recognised by IsBuildPushRejection.
+func dockerBuildError(err error, output []byte) error {
+	return fmt.Errorf("%w: docker build failed: %w:\n%s", errUtils.ErrContainerRuntimeOperation, err, string(output))
 }

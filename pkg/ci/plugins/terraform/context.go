@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
+	"github.com/cloudposse/atmos/pkg/duration"
 	metricsprocess "github.com/cloudposse/atmos/pkg/metrics/process"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/version"
@@ -91,9 +92,9 @@ func newTerraformMetricsSummary(m *metricsprocess.ProcessMetrics) *TerraformMetr
 	}
 
 	summary := &TerraformMetricsSummary{
-		WallTime: metricsprocess.FormatDuration(m.WallTime),
-		CPUUser:  metricsprocess.FormatDuration(m.UserCPUTime),
-		CPUSys:   metricsprocess.FormatDuration(m.SystemCPUTime),
+		WallTime: duration.Format(m.WallTime),
+		CPUUser:  duration.Format(m.UserCPUTime),
+		CPUSys:   duration.Format(m.SystemCPUTime),
 	}
 	if m.MaxRSSBytes > 0 {
 		summary.PeakMemory = metricsprocess.FormatBytes(m.MaxRSSBytes)
@@ -156,6 +157,22 @@ func (c *TerraformTemplateContext) HasResourceChanges() bool {
 		c.Resources.Change > 0 ||
 		c.Resources.Replace > 0 ||
 		c.Resources.Destroy > 0
+}
+
+// HasStateChanges returns true if resources are imported or moved. Such a plan
+// rewrites state even when it adds, changes and destroys nothing.
+func (c *TerraformTemplateContext) HasStateChanges() bool {
+	defer perf.Track(nil, "terraform.TerraformTemplateContext.HasStateChanges")()
+
+	return c.ImportCount() > 0 || len(c.MovedResources) > 0
+}
+
+// ImportCount returns the number of resources to import: the summary count
+// when the output reported one, otherwise the number of import addresses found.
+func (c *TerraformTemplateContext) ImportCount() int {
+	defer perf.Track(nil, "terraform.TerraformTemplateContext.ImportCount")()
+
+	return max(c.Resources.Import, len(c.ImportedResources))
 }
 
 // TotalChanges returns the total number of resource changes.

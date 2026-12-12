@@ -16,6 +16,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/duration"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -108,8 +109,8 @@ func (i *assumeRoleIdentity) buildAssumeRoleInput() *sts.AssumeRoleInput {
 		input.ExternalId = aws.String(externalID)
 	}
 	if durationStr, ok := i.config.Principal[principalDurationKey].(string); ok && durationStr != "" {
-		if duration, err := time.ParseDuration(durationStr); err == nil {
-			input.DurationSeconds = aws.Int32(int32(duration.Seconds()))
+		if parsed, err := duration.ParseDuration(durationStr); err == nil {
+			input.DurationSeconds = aws.Int32(int32(parsed.Seconds()))
 		} else {
 			log.Warn("Invalid duration specified for assume role", principalDurationKey, durationStr)
 		}
@@ -293,8 +294,8 @@ func (i *assumeRoleIdentity) buildAssumeRoleWithWebIdentityInput(oidcCreds *type
 
 	// Add duration if specified.
 	if durationStr, ok := i.config.Principal[principalDurationKey].(string); ok && durationStr != "" {
-		if duration, err := time.ParseDuration(durationStr); err == nil {
-			input.DurationSeconds = aws.Int32(int32(duration.Seconds()))
+		if parsed, err := duration.ParseDuration(durationStr); err == nil {
+			input.DurationSeconds = aws.Int32(int32(parsed.Seconds()))
 		} else {
 			log.Warn("Invalid duration specified for assume role with web identity", principalDurationKey, durationStr)
 		}
@@ -373,7 +374,7 @@ func (i *assumeRoleIdentity) Environment() (map[string]string, error) {
 	}
 
 	// Get AWS file environment variables.
-	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
 	}
@@ -417,7 +418,7 @@ func (i *assumeRoleIdentity) PrepareEnvironment(ctx context.Context, environ map
 		return environ, fmt.Errorf("failed to get provider name: %w", err)
 	}
 
-	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return environ, fmt.Errorf("failed to create AWS file manager: %w", err)
 	}
@@ -532,7 +533,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 
 	// Setup AWS files using shared AWS cloud package.
 	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, "", params.Realm); err != nil {
+	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, filesBasePath(params.Manager, params.IdentityName), params.Realm); err != nil {
 		return errors.Join(errUtils.ErrAwsAuth, err)
 	}
 
@@ -543,7 +544,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 		ProviderName: params.ProviderName,
 		IdentityName: params.IdentityName,
 		Credentials:  params.Credentials,
-		BasePath:     "",
+		BasePath:     filesBasePath(params.Manager, params.IdentityName),
 		Manager:      params.Manager,
 		Realm:        params.Realm,
 	}); err != nil {
@@ -622,7 +623,7 @@ func (i *assumeRoleIdentity) CredentialsExist() (bool, error) {
 		return false, err
 	}
 
-	mgr, err := awsCloud.NewAWSFileManager("", i.realm)
+	mgr, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return false, err
 	}
@@ -679,10 +680,9 @@ func (i *assumeRoleIdentity) Logout(ctx context.Context) error {
 
 	log.Debug("Logout assume-role identity", "identity", i.name, "provider", i.rootProviderName)
 
-	// Get base_path from provider spec if configured (requires manager to lookup provider config).
-	// For now, use empty string (default XDG path) since SetupFiles uses empty string too.
+	// Use the root provider's spec.files.base_path, where PostAuthenticate wrote the files.
 	// Uses realm for credential isolation between different repositories.
-	basePath := ""
+	basePath := filesBasePath(i.manager, i.name)
 
 	fileManager, err := awsCloud.NewAWSFileManager(basePath, i.realm)
 	if err != nil {

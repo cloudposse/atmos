@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -20,10 +21,7 @@ func printLocalFlagsOnly(w io.Writer, cmd *cobra.Command, atmosConfig *schema.At
 		return
 	}
 
-	fmt.Fprintln(w, styles.heading.Render("FLAGS"))
-	fmt.Fprintln(w)
-	renderFlags(w, localFlags, styles.commandName, styles.flagName, styles.flagDesc, getTerminalWidth(), atmosConfig)
-	fmt.Fprintln(w)
+	renderLocalFlagSections(w, localFlags, styles, getTerminalWidth(), atmosConfig)
 }
 
 func commandSpecificFlagSet(cmd *cobra.Command) *pflag.FlagSet {
@@ -54,11 +52,12 @@ func isRootPersistentFlag(cmd *cobra.Command, name string) bool {
 }
 
 func printHelpForTopic(ctx *helpRenderContext, cmd *cobra.Command, topic helpTopicRequest) {
+	defer printCommandDocumentation(ctx.writer, cmd)
 	if topic.explicit && !topic.valid {
 		errUtils.CheckErrorPrintAndExit(
 			fmt.Errorf("%w: %q", errUtils.ErrUnknownHelpTopic, topic.raw),
 			"Invalid Help Topic",
-			"Valid help topics: "+validHelpTopics(),
+			"Valid help topics: "+validHelpTopics()+"\n\nDocumentation: "+internal.ResolveCommandMetadata(cmd).DocumentationURL,
 		)
 		return
 	}
@@ -83,6 +82,7 @@ func printCommonHelpSections(ctx *helpRenderContext, cmd *cobra.Command) {
 	printLogoAndVersion(ctx.writer, ctx.styles)
 	printDescription(ctx.writer, cmd, ctx.styles)
 	printUsageSection(ctx.writer, cmd, ctx.renderer, ctx.styles)
+	printCustomCommandArguments(ctx.writer, cmd, ctx.styles)
 	printAliases(ctx.writer, cmd, ctx.styles)
 	printSubcommandAliases(ctx, cmd)
 	printExamples(ctx.writer, cmd, ctx.renderer, ctx.styles)

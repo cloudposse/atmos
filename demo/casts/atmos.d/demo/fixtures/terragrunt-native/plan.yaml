@@ -1,0 +1,51 @@
+commands:
+  - name: casts generate demo fixtures terragrunt-native plan
+    description: Record native Terragrunt discovery and an OpenTofu plan
+    env:
+      PATH: '{{ env "PWD" }}/../../build:{{ env "PATH" }}'
+      ATMOS_TELEMETRY_ENABLED: 'false'
+    steps:
+      - type: workdir
+        name: fixture
+        source: ../../examples/terragrunt
+        path: ../../.context/cast-fixtures/terragrunt-native
+        reset: true
+      - type: cast
+        name: plan
+        working_directory: ../../.context/cast-fixtures/terragrunt-native
+        title: Discover and plan a Terragrunt unit with Atmos
+        mode: steps
+        defaults:
+          cast: !include cast-defaults.yaml .cast
+          simulate: !include cast-defaults.yaml .simulate
+        show:
+          labels: false
+        output:
+          mode: raw
+          cast: ../../website/static/casts/demo/fixtures/terragrunt-native/plan.cast
+        env: !include cast-defaults.yaml .env.recording
+        steps:
+          - type: simulate
+            text: '# From the terragrunt example directory, discover the unit and install its declared plugin.'
+          - type: simulate
+            text: &instances atmos list instances
+          - type: shell
+            command: *instances
+          - type: simulate
+            text: '# HCL evaluates the greeting; Atmos runs OpenTofu. No cloud credentials needed.'
+          - type: simulate
+            text: &plan atmos terraform plan demo -s live
+          - type: shell
+            command: *plan
+            interval: 2s
+      - type: script
+        name: validate
+        interpreter: starlark
+        script: !include scripts/validate-terragrunt-native.star
+  - name: casts validate demo fixtures terragrunt-native plan
+    description: Validate native Terragrunt discovery and plan evidence
+    steps:
+      - type: script
+        name: validate
+        interpreter: starlark
+        script: !include scripts/validate-terragrunt-native.star

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/cmd/terraform/shared"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
@@ -414,7 +415,9 @@ func resolveTfmigrateComponentPath(atmosConfig *schema.AtmosConfiguration, info 
 }
 
 func buildTfmigrateEnv(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) ([]string, error) {
-	env := make([]string, 0, len(info.ComponentEnvSection)+22)
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows for the Atmos, Terraform and history variables appended below.
+	env := make([]string, 0, len(info.ComponentEnvSection))
 	for k, v := range info.ComponentEnvSection {
 		env = append(env, fmt.Sprintf("%s=%v", k, v))
 	}
@@ -492,7 +495,15 @@ func init() {
 		flags.WithEnvVars("backend-config", "ATMOS_TFMIGRATE_BACKEND_CONFIG"),
 	)
 
+	internal.RegisterCommandMetadata(
+		migratePlanCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/migrate-plan"),
+	)
 	migrateParser.RegisterFlags(migratePlanCmd)
+	internal.RegisterCommandMetadata(
+		migrateApplyCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/migrate-apply"),
+	)
 	migrateParser.RegisterFlags(migrateApplyCmd)
 	if err := migrateParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
@@ -522,6 +533,14 @@ func init() {
 	shared.RegisterCompletions(migrateListCmd)
 
 	migrateCmd.AddCommand(migratePlanCmd, migrateApplyCmd, migrateListCmd)
+	internal.RegisterCommandMetadata(
+		migrateCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/migrate"),
+	)
+	internal.RegisterCommandMetadata(
+		migrateListCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/migrate-list"),
+	)
 }
 
 // GetCommand returns the migrate command for parent registration.

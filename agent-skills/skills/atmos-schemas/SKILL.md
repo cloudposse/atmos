@@ -203,12 +203,14 @@ The manifest schema defines these top-level properties:
 - `terraform` -- Global Terraform settings (vars, env, settings, backend, etc.)
 - `helmfile` -- Global Helmfile settings
 - `packer` -- Global Packer settings
+- `ansible` -- Global Ansible settings
+- `auth` -- Stack-level auth (providers and identities, e.g. the stack's default identity)
 - `vars` -- Global variables
 - `hooks` -- Lifecycle hooks
 - `env` -- Environment variables
 - `settings` -- Settings including validation, atlantis, templates, and custom metadata
 - `locals` -- File-scoped local variables for templates (do not inherit across imports)
-- `components` -- Component definitions (terraform, helmfile, packer)
+- `components` -- Component definitions (terraform, helmfile, packer, ansible, and the other component types)
 - `overrides` -- Override section
 - `workflows` -- Workflow definitions
 - `dependencies` -- Tool dependencies (tools with versions)

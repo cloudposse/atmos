@@ -143,24 +143,47 @@ func NewGSMStore(options GSMStoreOptions, identityName string) (store.Store, err
 
 // SetAuthContext implements store.IdentityAwareStore.
 // If identityName is non-empty, it overrides the store's identity. Otherwise, the existing identity is preserved.
+// The client is dropped when the identity or, for an identity-bound store, the resolver changes (store.Rebind).
 func (s *GSMStore) SetAuthContext(resolver store.AuthContextResolver, identityName string) {
+	identity, reset := store.Rebind(s.identityName, s.authResolver, identityName, resolver)
 	s.authResolver = resolver
-	if identityName != "" && s.identityName != identityName {
+	s.identityName = identity
+	if reset {
 		if s.client != nil {
 			if err := s.client.Close(); err != nil {
-				log.Trace("Failed to close Google Secret Manager client during identity switch", "error", err)
+				log.Trace("Failed to close Google Secret Manager client during rebind", "error", err)
 			}
 		}
-		s.identityName = identityName
 		s.client = nil
 		s.initOnce = sync.Once{}
 		s.initErr = nil
 	}
 }
 
+// ResetAuthContext clears all runtime authentication and cached client state.
+func (s *GSMStore) ResetAuthContext() {
+	defer perf.Track(nil, "providers.GSMStore.ResetAuthContext")()
+
+	if s.client != nil {
+		if err := s.client.Close(); err != nil {
+			log.Trace("Failed to close Google Secret Manager client during auth reset", "error", err)
+		}
+	}
+	s.authResolver = nil
+	s.identityName = ""
+	s.client = nil
+	s.initOnce = sync.Once{}
+	s.initErr = nil
+}
+
 // IdentityName returns the configured identity name, if any.
 func (s *GSMStore) IdentityName() string {
 	return s.identityName
+}
+
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *GSMStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
 }
 
 // initDefaultClient initializes the GCP client using store-level credentials or default credential chain.

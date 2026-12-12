@@ -84,25 +84,25 @@ func readGitRootConfig() {
 **Current test isolation mechanisms:**
 
 1. **`TEST_GIT_ROOT` environment variable** (`pkg/utils/git.go:24`)
-   ```go
-   if testGitRoot := os.Getenv("TEST_GIT_ROOT"); testGitRoot != "" {
-       return testGitRoot, nil  // Override git detection
-   }
-   ```
-   - Set in `tests/cli_test.go:802` to mock git repository root
-   - Each test gets isolated temporary directory
+    ```go
+    if testGitRoot := os.Getenv("TEST_GIT_ROOT"); testGitRoot != "" {
+        return testGitRoot, nil  // Override git detection
+    }
+    ```
+    - Set in `tests/cli_test.go:802` to mock git repository root
+    - Each test gets isolated temporary directory
 
 2. **`TEST_EXCLUDE_ATMOS_D` environment variable** (`pkg/config/load.go:467`)
-   ```go
-   excludePaths := os.Getenv("TEST_EXCLUDE_ATMOS_D")
-   ```
-   - Set in `tests/cli_test.go:807` to prevent loading `.atmos.d` from actual repo
-   - Prevents test interference from repository-level configuration
+    ```go
+    excludePaths := os.Getenv("TEST_EXCLUDE_ATMOS_D")
+    ```
+    - Set in `tests/cli_test.go:807` to prevent loading `.atmos.d` from actual repo
+    - Prevents test interference from repository-level configuration
 
 3. **Test fixtures with `base_path: !repo-root`**
-   - `tests/fixtures/scenarios/atmos-repo-root-yaml-function/`
-   - Demonstrates that `!repo-root` works correctly in user configs
-   - Tests in `pkg/config/config_test.go:245-278`
+    - `tests/fixtures/scenarios/atmos-repo-root-yaml-function/`
+    - Demonstrates that `!repo-root` works correctly in user configs
+    - Tests in `pkg/config/config_test.go:245-278`
 
 **Why tests break:**
 - Tests rely on default `BasePath: "."` from `defaultCliConfig` (line 23 of `default.go`)
@@ -641,7 +641,7 @@ There are two viable approaches, each with different trade-offs:
 
 **Priority:**
 1. Current directory Atmos config (highest priority - local override)
-   - `atmos.yaml`, `.atmos.yaml`, `.atmos/`, `.atmos.d/`, `atmos.d/`
+    - `atmos.yaml`, `.atmos.yaml`, `.atmos/`, `.atmos.d/`, `atmos.d/`
 2. System directory
 3. Home directory
 4. Git repository root (NEW - fallback)
@@ -712,12 +712,17 @@ If ANY of these exist in current directory, user has intentionally set up local 
 |----------|-------------------|-----------|--------|
 | `/repo/` | ✓ Yes (`atmos.yaml`) | ✓ Yes | Use `/repo/atmos.yaml` with `base_path` from config |
 | `/repo/experiments/` | ✓ Yes (`atmos.yaml`) | ✓ Yes | Use `/repo/experiments/atmos.yaml` (local override) |
-| `/repo/experiments/` | ✓ Yes (`.atmos.d/`) | ✓ Yes | Use local `.atmos.d/`, don't search git root |
+| `/repo/experiments/` | ✓ Yes (`.atmos.d/`) | ✓ Yes | Keep local `base_path`; on built-in defaults, merge Git-root fragments before local fragments |
 | `/repo/components/terraform/vpc/` | ✗ No | ✓ Yes | Use git root `/repo/` as base path |
 | `/repo/components/terraform/vpc/` | ✗ No | ✗ No | Use current dir `.` as base path (fallback) |
+| `~` | ✓ Yes (`.atmos.d/` only) | ✗ No | Load home’s working-directory fragments over built-in defaults. The default `base_path` resolves to `~`. |
 | `/tmp/standalone/` | ✗ No | ✗ No | Use current dir `.` as base path (fallback) |
 
 **Note:** "Has Atmos Config" means ANY of: `atmos.yaml`, `.atmos.yaml`, `.atmos/`, `.atmos.d/`, `atmos.d/`
+
+When discovery finds no base config file, Atmos loads the built-in defaults and then reads `atmos.d/` and `.atmos.d/` in the working directory. For example, running Atmos from a non-Git home directory loads `~/.atmos.d/commands.yaml` without a `~/atmos.yaml`. Running from another directory uses that directory for this lookup. The separate user-wide config lookup checks `~/.atmos/atmos.yaml`.
+
+**Edition gate:** the working-directory lookup is the `config.standalone_fragments` behavior transition (journal date 2026-12-05). Projects pinned to an earlier edition keep the previous fallback, which loads only the Git root's `atmos.d/` and `.atmos.d/` and no fragments outside a Git repository. Unpinned projects and pins on or after the transition date load the working directory's fragments after the Git root's. The pin comes from `--edition`, `ATMOS_EDITION`, or an `edition:` key in a Git-root fragment. A pin declared only in a working-directory fragment is read after that fragment loads, so it cannot exclude it. LoadConfig records whether the working directory's fragments loaded, and effective-file reporting uses that record. Config candidate discovery (`atmos doctor`) does not parse configuration, so it selects the path from `--edition` and `ATMOS_EDITION` only; with an earlier pin declared only in a Git-root fragment, it still lists working-directory fragments the loader skips.
 
 ### Decision: Start with Approach A, Consider B Later
 
@@ -1207,26 +1212,26 @@ components:
 ## Open Questions
 
 1. **Should we add a config option to disable instead of env var?**
-   ```yaml
-   settings:
-     git_root_basepath: false  # Explicit config option
-   ```
-   **Answer:** No - chicken-and-egg problem. Need to load config to read setting, but setting affects config loading.
+    ```yaml
+    settings:
+      git_root_basepath: false  # Explicit config option
+    ```
+    **Answer:** No - chicken-and-egg problem. Need to load config to read setting, but setting affects config loading.
 
 2. **Should we warn users when falling back to current directory?**
-   ```
-   WARN: Not in git repository, using current directory as base path
-   ```
-   **Answer:** No - this is expected behavior for non-git users. Use DEBUG log instead.
+    ```
+    WARN: Not in git repository, using current directory as base path
+    ```
+    **Answer:** No - this is expected behavior for non-git users. Use DEBUG log instead.
 
 3. **Should we support `.git` file (git worktrees)?**
-   **Answer:** Yes - go-git library already handles this. No code changes needed.
+    **Answer:** Yes - go-git library already handles this. No code changes needed.
 
 4. **Should git root discovery respect `.gitignore` or git submodules?**
-   **Answer:** No - just find repository root. Submodules have their own `.git` directories.
+    **Answer:** No - just find repository root. Submodules have their own `.git` directories.
 
 5. **Should we cache git root across commands (daemon mode)?**
-   **Answer:** Out of scope - current architecture doesn't support daemon mode.
+    **Answer:** Out of scope - current architecture doesn't support daemon mode.
 
 ## Alternatives Considered
 

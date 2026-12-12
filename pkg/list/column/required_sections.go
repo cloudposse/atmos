@@ -33,8 +33,16 @@ var derivedFields = map[string]struct{}{
 	"atmos_component_type": {}, "enabled": {}, "locked": {}, "abstract": {},
 	"file": {}, "name": {}, "workflow": {}, "description": {}, "steps": {},
 	"components": {}, "atmos_vendor_type": {}, "atmos_vendor_file": {}, "atmos_vendor_target": {},
-	"status": {}, "status_text": {}, "component_type": {}, "component_folder": {},
+	"engine": {}, "status": {}, "status_text": {}, "component_type": {}, "component_folder": {},
 	"component_base": {}, "inherits": {}, "type": {}, "tags": {}, "labels": {}, "stack_count": {},
+}
+
+// derivedFieldInputs lists the component fields a derived field is computed from. RequiredPaths
+// evaluates exactly these fields, so a templated input never decides the value raw, without
+// requiring (and fully evaluating) the sections that contain them. The engine comes from
+// settings.configuration.engine or the component command.
+var derivedFieldInputs = map[string][][]string{
+	"engine": {{"settings", "configuration", "engine"}, {"command"}},
 }
 
 // RequiredSections statically determines which top-level Atmos component sections (vars,
@@ -55,7 +63,7 @@ var derivedFields = map[string]struct{}{
 // section is required" — and is distinct from a nil slice. Callers MUST preserve that
 // distinction (e.g. by passing the returned slice through unchanged, never coalescing an empty
 // result to nil) since downstream evaluation-gating treats nil as "no filter" (see
-// internal/exec's isSectionRequired).
+// pkg/deferred.IsSectionRequired).
 func RequiredSections(columns []Config) (sections []string, ok bool) {
 	defer perf.Track(nil, "list.column.RequiredSections")()
 
@@ -91,8 +99,34 @@ func RequiredSections(columns []Config) (sections []string, ok bool) {
 	return result, true
 }
 
+// RequiredPaths narrows statically known columns to individual fields. Nil means
+// dynamic access requires full evaluation; an empty slice means no fields are read.
+func RequiredPaths(columns []Config) [][]string {
+	defer perf.Track(nil, "list.column.RequiredPaths")()
+
+	if _, ok := RequiredSections(columns); !ok {
+		return nil
+	}
+	paths := make([][]string, 0)
+	for _, col := range columns {
+		refs, err := atmostemplate.ExtractFieldRefs(col.Value)
+		if err != nil {
+			return nil
+		}
+		for _, ref := range refs {
+			if len(ref.Path) > 0 {
+				if _, ok := sectionBackedFields[ref.Path[0]]; ok {
+					paths = append(paths, ref.Path)
+				}
+				paths = append(paths, derivedFieldInputs[ref.Path[0]]...)
+			}
+		}
+	}
+	return paths
+}
+
 // EnsureSection returns sections with name added if not already present, preserving a non-nil
-// result: an empty (but non-nil) input slice stays non-nil, matching isSectionRequired's contract
+// result: an empty (but non-nil) input slice stays non-nil, matching deferred.IsSectionRequired's contract
 // that a non-nil filter -- even an empty one -- means "gating is active," never "no filter".
 //
 // Callers use this to fold in a section their row-extraction pipeline always needs regardless of

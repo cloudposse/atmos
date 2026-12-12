@@ -34,7 +34,8 @@ func TestWorkflowEndpointLists(t *testing.T) {
 		}
 		var document yaml.Node
 		if err := yaml.Unmarshal(data, &document); err != nil {
-			return err
+			t.Errorf("%s: %v", path, err)
+			return nil
 		}
 		checked += checkEndpointNodes(t, path, &document, endpoint)
 		return nil
@@ -53,6 +54,11 @@ func checkEndpointNodes(t *testing.T, path string, node *yaml.Node, endpoint *re
 	for index, child := range node.Content {
 		if node.Kind == yaml.MappingNode && index%2 == 0 && child.Value == "allowed-endpoints" {
 			value := node.Content[index+1].Value
+			// The shared action renders reviewed endpoint groups at runtime.
+			if filepath.ToSlash(path) == filepath.ToSlash(filepath.Join("..", "..", "..", ".github", "actions", "harden-runner", "action.yml")) &&
+				value == "${{ env.ATMOS_HARDEN_RUNNER_ENDPOINTS }}" {
+				continue
+			}
 			for _, item := range strings.Split(strings.TrimSpace(value), " ") {
 				if item != "" && !endpoint.MatchString(item) {
 					t.Errorf("%s:%d: endpoint is not space-delimited: %q", path, child.Line, item)

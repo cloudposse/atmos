@@ -4,7 +4,7 @@
 # These commands create CLI wizards using choose, confirm, input, filter, and more.
 #
 # Run examples:
-#   atmos deploy-wizard
+#   atmos deploy wizard
 #   atmos select-components
 #   atmos create-ticket
 #
@@ -12,7 +12,7 @@
 
 commands:
   # Interactive deployment wizard with environment selection and confirmation.
-  - name: deploy-wizard
+  - name: deploy wizard
     description: Interactive deployment wizard with environment selection
     steps:
       # Welcome message with markdown formatting.

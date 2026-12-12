@@ -59,6 +59,8 @@ type EnvSetter interface {
 
 // BuildConfig represents container image build configuration.
 type BuildConfig struct {
+	// Output receives live build diagnostics; nil keeps capture-only behavior.
+	Output     io.Writer
 	Dockerfile string
 	Context    string
 	Engine     string
@@ -68,9 +70,13 @@ type BuildConfig struct {
 	NoCache    bool
 	Pull       bool
 	Load       bool
-	Bake       *BakeConfig
-	Driver     *DriverConfig
-	Cache      *CacheConfig
+	// Push publishes the built image to the registry named by Tags (Buildx only).
+	Push bool
+	// Platforms lists the target platforms, for example linux/amd64 (Buildx only).
+	Platforms []string
+	Bake      *BakeConfig
+	Driver    *DriverConfig
+	Cache     *CacheConfig
 }
 
 // DriverConfig represents the Buildx builder instance used for build/bake.
@@ -152,6 +158,11 @@ type CreateConfig struct {
 	SecurityOpt     []string       // Security options
 	Restart         *RestartPolicy // Restart policy (nil = runtime default)
 	HealthCheck     *HealthCheck   // Health check (nil = inherit image healthcheck)
+
+	// PullPolicy is the image pull policy applied by the runtime's create command.
+	// Only PullNever is emitted (as `--pull=never`); any other value leaves the
+	// runtime default in place, because the caller pulls explicitly.
+	PullPolicy string
 }
 
 // RestartPolicy is the resolved restart policy for a long-lived container.
@@ -185,6 +196,7 @@ type Mount struct {
 
 // PortBinding represents a port mapping.
 type PortBinding struct {
+	Bind          string // optional host interface for publishing (IPv4 or IPv6)
 	ContainerPort int
 	HostPort      int
 	Protocol      string // tcp, udp

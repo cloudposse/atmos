@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/pflag"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/flags"
 	git "github.com/cloudposse/atmos/pkg/git"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -114,7 +115,7 @@ func CaptureAsync(cmd *cobra.Command, err error) {
 
 	reportedCommand, args, flags := commandArgsAndFlags(cmd)
 
-	in := &ExecRecordInput{Command: reportedCommand, Args: args, Flags: flags, ExitCode: exitCode, Data: data}
+	in := &ExecRecordInput{ExecutionID: ExecutionID(), Command: reportedCommand, Args: args, Flags: flags, ExitCode: exitCode, Data: data}
 	done := make(chan error, 1)
 	go func() {
 		done <- uploadExecMetadata(in, client, git.NewDefaultGitRepo())
@@ -198,6 +199,9 @@ func FlagsFromCommand(cmd *cobra.Command) []string {
 func flagAsTyped(f *pflag.Flag) []string {
 	if f.Value.Type() == "bool" {
 		return []string{"--" + f.Name}
+	}
+	if len(f.Annotations[flags.SensitiveMetadataAnnotation]) > 0 {
+		return []string{"--" + f.Name, "[REDACTED]"}
 	}
 	return []string{"--" + f.Name, f.Value.String()}
 }

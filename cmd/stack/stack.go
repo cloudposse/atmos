@@ -7,6 +7,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // atmosConfigPtr is set by SetAtmosConfig from root.go before command execution.
@@ -22,17 +23,41 @@ func SetAtmosConfig(config *schema.AtmosConfiguration) {
 // preserve comments, anchors, YAML functions, and templates.
 var stackCmd = &cobra.Command{
 	Use:   "stack",
-	Short: "Read and edit stack manifests for a component",
-	Long: `Read and edit values for a component in a stack using dot-notation paths.
+	Short: "Manage stack definitions, configuration, and component lifecycles",
+	Long: `Create stack manifests, edit configuration, and plan, test, deploy, or destroy components
+across component kinds in dependency order.
 
-Edits are component-relative (e.g. vars.region) and Atmos uses provenance to find
+Configuration edits are component-relative (e.g. vars.region) and Atmos uses provenance to find
 the manifest file that actually defines the effective value, then edits that file
 in place — preserving comments, anchors/aliases, Atmos YAML functions, and Go
 templates. Use --file to target a specific manifest explicitly.`,
 	Args: cobra.NoArgs,
 }
 
+// legacyReplacementAnnotation records the command that replaces a deprecated legacy command.
+const legacyReplacementAnnotation = "atmos.stack.replacement"
+
+// deprecateLegacyCommand hides a legacy command and reports its replacement on the UI channel
+// (stderr) when it runs. Cobra's Deprecated field is deliberately not used: Cobra prints that
+// notice to the command's output stream, which Atmos routes to stdout for help templates, so
+// `value=$(atmos stack get ...)` and JSON output would start with the notice.
+func deprecateLegacyCommand(command *cobra.Command, replacement string) {
+	command.Hidden = true
+	if command.Annotations == nil {
+		command.Annotations = map[string]string{}
+	}
+	command.Annotations[legacyReplacementAnnotation] = replacement
+	run := command.RunE
+	command.RunE = func(cmd *cobra.Command, args []string) error {
+		ui.Warningf("Command %q is deprecated, use `%s` instead", cmd.Name(), replacement)
+		return run(cmd, args)
+	}
+}
+
 func init() {
+	for _, command := range []*cobra.Command{stackGetCmd, stackSetCmd, stackDeleteCmd, stackFormatCmd} {
+		deprecateLegacyCommand(command, "atmos stack config "+command.Name())
+	}
 	stackCmd.AddCommand(stackGetCmd)
 	stackCmd.AddCommand(stackSetCmd)
 	stackCmd.AddCommand(stackDeleteCmd)
@@ -41,7 +66,11 @@ func init() {
 	stackCmd.AddCommand(stackSchemaCmd)
 	stackCmd.AddCommand(stackValidateCmd)
 
-	internal.Register(&CommandProvider{})
+	internal.Register(
+		&CommandProvider{},
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/stack/usage"),
+		internal.WithExample("examples/demo-stacks", "Stacks"),
+	)
 }
 
 // CommandProvider implements the registry CommandProvider interface.

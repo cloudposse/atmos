@@ -14,6 +14,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+
+	"github.com/cloudposse/atmos/pkg/auth/cloud/aws/autherrors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -119,10 +121,12 @@ func NewSSMStore(options SSMStoreOptions, identityName string) (store.Store, err
 
 // SetAuthContext implements store.IdentityAwareStore.
 // If identityName is non-empty, it overrides the store's identity. Otherwise, the existing identity is preserved.
+// The client is dropped when the identity or, for an identity-bound store, the resolver changes (store.Rebind).
 func (s *SSMStore) SetAuthContext(resolver store.AuthContextResolver, identityName string) {
+	identity, reset := store.Rebind(s.identityName, s.authResolver, identityName, resolver)
 	s.authResolver = resolver
-	if identityName != "" && s.identityName != identityName {
-		s.identityName = identityName
+	s.identityName = identity
+	if reset {
 		s.client = nil
 		s.awsConfig = nil
 		s.initOnce = sync.Once{}
@@ -130,9 +134,26 @@ func (s *SSMStore) SetAuthContext(resolver store.AuthContextResolver, identityNa
 	}
 }
 
+// ResetAuthContext clears all runtime authentication and cached client state.
+func (s *SSMStore) ResetAuthContext() {
+	defer perf.Track(nil, "providers.SSMStore.ResetAuthContext")()
+
+	s.authResolver = nil
+	s.identityName = ""
+	s.client = nil
+	s.awsConfig = nil
+	s.initOnce = sync.Once{}
+	s.initErr = nil
+}
+
 // IdentityName returns the configured identity name, if any.
 func (s *SSMStore) IdentityName() string {
 	return s.identityName
+}
+
+// AuthResolver returns the resolver the store obtains credentials from, if bound.
+func (s *SSMStore) AuthResolver() store.AuthContextResolver {
+	return s.authResolver
 }
 
 // SetSecret implements store.SecretAwareStore. When true, writes use the SecureString type.
@@ -454,7 +475,7 @@ func (s *SSMStore) GetRaw(stack string, component string, key string) (string, e
 		WithDecryption: aws.Bool(true),
 	})
 	if err != nil {
-		return "", fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, err)
+		return "", fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, autherrors.Normalize(err))
 	}
 	if output == nil || output.Parameter == nil || output.Parameter.Value == nil {
 		return "", fmt.Errorf("%w: incomplete response for %q", store.ErrGetParameter, paramName)
@@ -511,7 +532,7 @@ func (s *SSMStore) GetKey(key string) (any, error) {
 		WithDecryption: aws.Bool(true),
 	})
 	if err != nil {
-		return nil, fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, err)
+		return nil, fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, autherrors.Normalize(err))
 	}
 
 	return s.decodeParameterValue(*output.Parameter.Value), nil
@@ -617,7 +638,7 @@ func (s *SSMStore) Has(stack string, component string, key string) (bool, error)
 		if isParameterNotFound(err) {
 			return false, nil
 		}
-		return false, fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, err)
+		return false, fmt.Errorf(errWrapFormatWithID, store.ErrGetParameter, paramName, autherrors.Normalize(err))
 	}
 	return true, nil
 }

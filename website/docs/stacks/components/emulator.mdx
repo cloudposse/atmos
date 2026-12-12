@@ -8,13 +8,10 @@ id: emulator
 ---
 import File from '@site/src/components/File'
 import Intro from '@site/src/components/Intro'
-import Experimental from '@site/src/components/Experimental'
 
 <Intro>
 Emulator components are stack-scoped, long-running containers that stand in for a cloud API (AWS, GCP, Azure), Kubernetes, or a backing service (Vault/OpenBao, 1Password Connect, an OCI/Terraform registry) during local development and testing. You declare them with the same stack-based configuration used for Terraform, Helmfile, Packer, and Ansible, and operate them with the [`atmos emulator`](/cli/commands/emulator/usage) command group — letting the rest of your stack run offline, with no cloud account.
 </Intro>
-
-<Experimental />
 
 An emulator container outlives the `atmos` process and is discovered by labels derived from the canonical component instance address, so `atmos emulator ps`, `logs`, `exec`, and `down` reattach to the already-running container.
 
@@ -42,7 +39,7 @@ Emulator components are declared under `components.emulator` and support these f
   <dd>Set to `true` to run the emulator **without persisting state** — all data is discarded on `down`. Defaults to `false`, so emulators persist state by default (see [Persistence](#persistence)). The CLI `--ephemeral` flag overrides this for a single `up`.</dd>
 
   <dt>`container`</dt>
-  <dd>Container overrides for the emulator — `image`, `command`, `ports`, `mounts`, `pull`, `user`, `run_args`, `restart`, `healthcheck`, and more. Reuses the same schema as the [container component](/components/container), so emulator and container configuration stay consistent. Anything you don't set falls back to the driver's defaults (see [Health Checks & Restart Policies](#health-checks--restart-policies)).</dd>
+  <dd>Container overrides for the emulator — `image`, `command`, `ports`, `mounts`, `pull`, `user`, `run_args`, `restart`, `healthcheck`, and more. Reuses the same schema as the [container component](/components/container), so emulator and container configuration stay consistent. Anything you don't set falls back to the driver's defaults (see [Health Checks & Restart Policies](#health-checks--restart-policies)). A `command` replaces the driver's default command and is passed to the image entrypoint as arguments, without a shell. The `k3s` driver replaces the entrypoint and command under a rootless runtime, so `command` is rejected there. `pull` is `missing` (the default), `always`, or `never`. `run_args` are added after any arguments the driver sets.</dd>
 
   <dt>[`metadata`](/stacks/components/component-metadata)</dt>
   <dd>Component behavior and inheritance (e.g. `metadata.type: abstract` for catalog base components).</dd>
@@ -65,6 +62,20 @@ With the configuration above, `atmos emulator up aws --stack=plat-ue2-dev` start
 ## Supported Drivers & Targets
 
 Each driver maps to one target and supplies a default image and port. The host port is auto-assigned unless you pin it with `container.ports`.
+
+A nonempty `container.ports` list **replaces** the driver's default port list. Include the
+API port alongside additional service ports. For `k3s`, Atmos validates that port `6443/tcp`
+is present before starting the container; a mapping for only port 80 is invalid.
+Omitting `host` lets the runtime assign a host port automatically:
+
+```yaml
+container:
+  ports:
+    - container: 6443
+    - container: 80
+      host: 8080
+```
+
 
 | Driver | Target | Default image | Container port |
 | --- | --- | --- | --- |
@@ -254,6 +265,8 @@ vars:
 
 The available keys are `endpoint`/`url`, `host`, `port`, `region`, `project`, `kubeconfig`, and `env.<VAR>`. The emulator must be running (`atmos emulator up`) for the function to resolve.
 
+The `endpoint`/`url` value uses the scheme the emulator serves: `https` for a `kubernetes` target, whose API server accepts TLS only, and `http` for every other target. A Kubernetes API URL also needs credentials, so use the emulator identity or the `kubeconfig` key to connect to the cluster.
+
 ## Health Checks & Restart Policies
 
 Emulators are long-lived local services, so they support the same `healthcheck` and `restart` configuration as the [container component](/components/container) — set under the `container` block (the shape is shared between the two kinds):
@@ -423,7 +436,7 @@ Each target publishes the connection environment its SDKs and tools expect. The 
   <dd>Azure target (Azurite-compatible).</dd>
 
   <dt>`KUBECONFIG`</dt>
-  <dd>Kubernetes target — path to the kubeconfig harvested from the k3s container.</dd>
+  <dd>Kubernetes target — path to the kubeconfig harvested from the k3s container. When the shell already exports `KUBECONFIG`, the emulator file is placed first in the list, so its current context is the one `kubectl`, Helm, and Terraform providers select. The inherited files stay in the list after it.</dd>
 
   <dt>`VAULT_ADDR`, `VAULT_TOKEN`</dt>
   <dd>Vault/OpenBao target — the server address and the root token harvested from the running emulator.</dd>

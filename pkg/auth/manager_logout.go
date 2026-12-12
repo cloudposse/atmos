@@ -16,6 +16,14 @@ import (
 // Provider and chain credentials are preserved for use by other identities.
 // If deleteKeychain is true, also removes credentials from system keychain.
 func (m *manager) Logout(ctx context.Context, identityName string, deleteKeychain bool) error {
+	chain, err := m.buildAuthenticationChain(identityName)
+	if err != nil {
+		return m.logoutIdentity(ctx, identityName, deleteKeychain)
+	}
+	return m.credentialTransaction(ctx, chain[0], func(ctx context.Context) error { return m.logoutIdentity(ctx, identityName, deleteKeychain) })
+}
+
+func (m *manager) logoutIdentity(ctx context.Context, identityName string, deleteKeychain bool) error {
 	defer perf.Track(nil, "auth.Manager.Logout")()
 
 	// Validate identity exists in configuration.
@@ -34,7 +42,12 @@ func (m *manager) Logout(ctx context.Context, identityName string, deleteKeychai
 	// keyring, the normal state at logout is that no entry exists. A forced delete that
 	// misses is therefore expected, and must not be reported as a partial logout the way
 	// an explicitly requested `--keychain` delete would be.
-	ambientForced := m.identityChainRootIsAmbient(identityName)
+	//
+	// Identities that never persist credentials in the keyring (aws/credential-process: the
+	// helper owns the credentials) are forced the same way. Any entry for them can only have
+	// been written by an older Atmos version and would otherwise survive logout and keep being
+	// reused, so logout must remove it without requiring `--keychain`.
+	ambientForced := m.identityChainRootIsAmbient(identityName) || !types.PersistsCredentialsInKeyring(identity)
 	bestEffort := ambientForced && !deleteKeychain
 	deleteKeychain = deleteKeychain || ambientForced
 
@@ -43,8 +56,17 @@ func (m *manager) Logout(ctx context.Context, identityName string, deleteKeychai
 	// Step 1: Delete keyring entry ONLY if deleteKeychain flag is set.
 	errs := m.deleteIdentityKeyringEntries(identityName, deleteKeychain, bestEffort)
 
-	// Step 2: Clean up linked integrations (non-fatal).
-	m.cleanupIntegrations(ctx, identityName)
+	// The configuration digest record describes the credential files Step 3 removes, so it is
+	// removed whether or not the keyring entry is kept.
+	m.deleteExternalStepDigest(identityName)
+
+	// Step 2: Clean up linked integrations. A failure does not stop the logout, but it makes
+	// it partial: a registry credential left in Docker's config.json is reported, not hidden.
+	errs = append(errs, m.cleanupIntegrations(ctx, identityName)...)
+
+	// Bind the auth chain and manager so AWS materializers resolve the root provider's
+	// spec.files.base_path in a fresh process; otherwise cleanup targets the default location.
+	_ = m.ensureIdentityHasManager(identityName)
 
 	// Step 3: Call identity-specific cleanup (each identity type handles its own file cleanup).
 	if err := identity.Logout(ctx); err != nil {
@@ -96,6 +118,9 @@ func (m *manager) deleteIdentityKeyringEntries(identityName string, deleteKeycha
 		log.Debug("Deleted keyring entry", logKeyIdentity, identityName, logKeyRealm, m.realm.Value)
 	}
 
+	// Also delete the identity's ambiguous previous-layout entry, which v1.234.1 deleted as its own.
+	errs = append(errs, m.deleteAmbiguousLegacyKeyringEntry(identityName, logKeyIdentity, bestEffort)...)
+
 	// Also delete legacy entry (pre-realm format) for backward compatibility cleanup.
 	if m.realm.Value != "" {
 		if err := m.credentialStore.Delete(identityName, ""); err != nil {
@@ -109,17 +134,23 @@ func (m *manager) deleteIdentityKeyringEntries(identityName string, deleteKeycha
 }
 
 // cleanupIntegrations runs Cleanup() on all integrations linked to the identity.
-// Failures are non-fatal and logged as warnings to avoid blocking logout.
-func (m *manager) cleanupIntegrations(ctx context.Context, identityName string) {
+// Failures never block the logout: every integration is still cleaned up, and the
+// cleanup errors are returned so the caller reports a partial logout instead of
+// success (for example when an ECR or ACR credential could not be removed from
+// Docker's config.json). An integration that cannot be created from its config is
+// only logged, as before.
+func (m *manager) cleanupIntegrations(ctx context.Context, identityName string) []error {
 	defer perf.Track(nil, "auth.Manager.cleanupIntegrations")()
 
 	// Find all integrations that reference this identity (not just auto_provision ones).
 	linkedIntegrations := m.findIntegrationsForIdentity(identityName, false)
 	if len(linkedIntegrations) == 0 {
-		return
+		return nil
 	}
 
 	log.Debug("Cleaning up linked integrations", logKeyIdentity, identityName, "count", len(linkedIntegrations))
+
+	var errs []error
 
 	for _, integrationName := range linkedIntegrations {
 		integrationConfig, exists := m.config.Integrations[integrationName]
@@ -128,9 +159,10 @@ func (m *manager) cleanupIntegrations(ctx context.Context, identityName string) 
 		}
 
 		integration, err := integrations.Create(&integrations.IntegrationConfig{
-			Name:   integrationName,
-			Config: &integrationConfig,
-			Realm:  m.realm.Value,
+			Name:        integrationName,
+			Config:      &integrationConfig,
+			Realm:       m.realm.Value,
+			RealmSource: m.integrationRealmSource(),
 		})
 		if err != nil {
 			log.Warn("Failed to create integration for cleanup", "integration", integrationName, "error", err)
@@ -138,11 +170,13 @@ func (m *manager) cleanupIntegrations(ctx context.Context, identityName string) 
 		}
 
 		if err := integration.Cleanup(ctx); err != nil {
-			log.Warn("Integration cleanup failed", "integration", integrationName, "error", err)
+			log.Debug("Integration cleanup failed", "integration", integrationName, "error", err)
+			errs = append(errs, fmt.Errorf(errFormatWrapTwo, errUtils.ErrIntegrationCleanup, integrationName, err))
 		} else {
 			log.Debug("Integration cleanup succeeded", "integration", integrationName)
 		}
 	}
+	return errs
 }
 
 // resolveProviderForIdentity follows the Via chain to find the root provider for an identity.
@@ -253,6 +287,9 @@ func (m *manager) deleteProviderKeyringEntries(providerName string, deleteKeycha
 		}
 	}
 
+	// Also delete the provider's ambiguous previous-layout entry, which v1.234.1 deleted as its own.
+	errs = append(errs, m.deleteAmbiguousLegacyKeyringEntry(providerName, logKeyProvider, bestEffort)...)
+
 	// Also delete legacy entry (pre-realm format) for backward compatibility cleanup.
 	if m.realm.Value != "" {
 		if err := m.credentialStore.Delete(providerName, ""); err != nil {
@@ -267,7 +304,11 @@ func (m *manager) deleteProviderKeyringEntries(providerName string, deleteKeycha
 
 // LogoutProvider removes all credentials for the specified provider and all identities that use it.
 // If deleteKeychain is true, also removes credentials from system keychain.
-func (m *manager) LogoutProvider(ctx context.Context, providerName string, deleteKeychain bool) error { //nolint:revive
+func (m *manager) LogoutProvider(ctx context.Context, providerName string, deleteKeychain bool) error {
+	return m.credentialTransaction(ctx, providerName, func(ctx context.Context) error { return m.logoutProvider(ctx, providerName, deleteKeychain) })
+}
+
+func (m *manager) logoutProvider(ctx context.Context, providerName string, deleteKeychain bool) error { //nolint:revive
 	defer perf.Track(nil, "auth.Manager.LogoutProvider")()
 
 	// Validate provider exists in configuration.
@@ -360,32 +401,12 @@ func (m *manager) LogoutAll(ctx context.Context, deleteKeychain bool) error {
 		}
 	}
 
-	// Logout each provider.
-	for providerName, provider := range m.providers {
-		// Delete provider credentials from keyring if the deleteKeychain flag is set, or
-		// unconditionally for ambient providers — see Logout for the rationale.
-		ambientForced := types.ProviderIsAmbient(provider)
-		errs = append(errs, m.deleteProviderKeyringEntries(
-			providerName, deleteKeychain || ambientForced, ambientForced && !deleteKeychain,
-		)...)
-
-		// Call provider-specific cleanup (deletes all provider files).
-		if err := provider.Logout(ctx); err != nil {
-			// ErrLogoutNotSupported is a successful no-op (exit 0).
-			if !errors.Is(err, errUtils.ErrLogoutNotSupported) {
-				log.Debug("Provider logout failed", logKeyProvider, providerName, "error", err)
-				errs = append(errs, fmt.Errorf("%w for provider %q: %w", errUtils.ErrProviderLogout, providerName, err))
-			} else {
-				log.Debug("Provider logout not supported (no-op)", logKeyProvider, providerName)
-			}
-		} else {
-			log.Debug("Provider logout succeeded", logKeyProvider, providerName)
-		}
-
-		// Clean up auto-provisioned identities cache file if it exists.
-		if err := m.removeProvisionedIdentitiesCache(providerName); err != nil {
-			log.Debug("Failed to remove provisioned identities cache", logKeyProvider, providerName, "error", err)
-			errs = append(errs, fmt.Errorf("failed to remove provisioned identities cache for provider %q: %w", providerName, err))
+	// Logout each provider under the same transaction used for login publication.
+	for providerName := range m.providers {
+		if err := m.credentialTransaction(ctx, providerName, func(ctx context.Context) error {
+			return m.cleanupProviderLogout(ctx, providerName, deleteKeychain)
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("%w for provider %q: %w", errUtils.ErrProviderLogout, providerName, err))
 		}
 	}
 
@@ -396,6 +417,39 @@ func (m *manager) LogoutAll(ctx context.Context, deleteKeychain bool) error {
 	}
 
 	return nil
+}
+
+// Cleanup runs inside the provider credential transaction, including derived cache removal.
+func (m *manager) cleanupProviderLogout(ctx context.Context, providerName string, deleteKeychain bool) error {
+	provider := m.providers[providerName]
+	var errs []error
+
+	// Delete provider credentials from keyring if the deleteKeychain flag is set, or
+	// unconditionally for ambient providers — see Logout for the rationale.
+	ambientForced := types.ProviderIsAmbient(provider)
+	errs = append(errs, m.deleteProviderKeyringEntries(
+		providerName, deleteKeychain || ambientForced, ambientForced && !deleteKeychain,
+	)...)
+
+	// Call provider-specific cleanup (deletes all provider files).
+	if err := provider.Logout(ctx); err != nil {
+		// ErrLogoutNotSupported is a successful no-op (exit 0).
+		if !errors.Is(err, errUtils.ErrLogoutNotSupported) {
+			log.Debug("Provider logout failed", logKeyProvider, providerName, "error", err)
+			errs = append(errs, fmt.Errorf("%w for provider %q: %w", errUtils.ErrProviderLogout, providerName, err))
+		} else {
+			log.Debug("Provider logout not supported (no-op)", logKeyProvider, providerName)
+		}
+	} else {
+		log.Debug("Provider logout succeeded", logKeyProvider, providerName)
+	}
+
+	// Clean up auto-provisioned identities cache file if it exists.
+	if err := m.removeProvisionedIdentitiesCache(providerName); err != nil {
+		log.Debug("Failed to remove provisioned identities cache", logKeyProvider, providerName, "error", err)
+		errs = append(errs, fmt.Errorf("failed to remove provisioned identities cache for provider %q: %w", providerName, err))
+	}
+	return errors.Join(errs...)
 }
 
 // removeProvisionedIdentitiesCache removes the auto-provisioned identities cache file for a provider.

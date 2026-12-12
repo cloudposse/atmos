@@ -3,7 +3,6 @@ package step
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/duration"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/retry"
@@ -206,7 +206,7 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 		return reqErr
 	}
 
-	retryErr := retry.WithPredicate(ctx, step.Retry, doRequest, shouldRetryHTTP(step.Retry))
+	retryErr := retry.WithPredicate(ctx, step.Retry, doRequest, shouldRetryHTTP(step.Retry, expect, req.method))
 
 	if lastResult != nil {
 		lastResult.WithMetadata(metaAttempts, attempts).
@@ -214,7 +214,7 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 	}
 
 	if retryErr != nil {
-		return lastResult, buildHTTPError(step, req, retryErr)
+		return lastResult, buildHTTPError(step, req, retryErr, attempts)
 	}
 
 	if lastResult != nil {
@@ -245,7 +245,7 @@ func performHTTPRequest(ctx context.Context, client *http.Client, req *httpReque
 		httpReq.Header.Set(key, value)
 	}
 
-	resp, err := client.Do(httpReq) //nolint:gosec // G704: the URL is operator-provided workflow configuration; calling it is the step's purpose.
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, &httpError{transport: true, cause: err}
 	}
@@ -302,8 +302,16 @@ func (e *httpExpect) check(statusCode int, body string) failureReason {
 }
 
 // shouldRetryHTTP builds the retry predicate: retry on transport errors, 5xx, 429,
-// or anything matching the configured retry.conditions regexes; never on other failures.
-func shouldRetryHTTP(cfg *schema.RetryConfig) func(error) bool {
+// anything matching the configured retry.conditions regexes, and -- when the
+// step declared its own `expect:` -- safe-method responses that fail it.
+// The last rule is what makes an `http` step with `expect` and `retry` a poller:
+// a readiness endpoint that returns 404 or an unexpected body while warming up is
+// retried until it satisfies the expectation or `max_attempts` runs out. Without
+// an explicit `expect`, a 4xx still fails fast. Write methods do not gain
+// automatic expectation retries: a successful response may already represent
+// a completed write, even if its status or body differs from the expectation.
+func shouldRetryHTTP(cfg *schema.RetryConfig, expect *httpExpect, method string) func(error) bool {
+	safeMethod := isHTTPPollingMethod(method)
 	return func(err error) bool {
 		var httpErr *httpError
 		if !errors.As(err, &httpErr) {
@@ -315,8 +323,35 @@ func shouldRetryHTTP(cfg *schema.RetryConfig) func(error) bool {
 		if httpErr.statusCode >= httpServerErrorMin || httpErr.statusCode == http.StatusTooManyRequests {
 			return true
 		}
+		if safeMethod && expect.explicit() && (httpErr.reason == reasonStatus || httpErr.reason == reasonResponse) {
+			return true
+		}
 		return matchesRetryConditions(cfg, httpErr)
 	}
+}
+
+// isHTTPPollingMethod identifies supported methods whose expectation failures
+// can be polled without repeating a write.
+func isHTTPPollingMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// explicit reports whether the step declared success criteria of its own
+// (`expect.status` or `expect.response`), as opposed to the implicit 2xx default.
+func (e *httpExpect) explicit() bool {
+	return e != nil && (len(e.statuses) > 0 || len(e.responses) > 0)
+}
+
+// expectedStatusText renders the statuses the step expects, for error messages.
+func expectedStatusText(step *schema.WorkflowStep) string {
+	if step.Expect != nil && len(step.Expect.Status) > 0 {
+		parts := make([]string, 0, len(step.Expect.Status))
+		for _, code := range step.Expect.Status {
+			parts = append(parts, strconv.Itoa(code))
+		}
+		return strings.Join(parts, ", ")
+	}
+	return "2xx"
 }
 
 // matchesRetryConditions reports whether the response matches any retry.conditions regex.
@@ -338,8 +373,9 @@ func matchesRetryConditions(cfg *schema.RetryConfig, httpErr *httpError) bool {
 	return false
 }
 
-// buildHTTPError converts the retry loop's final error into a user-facing error.
-func buildHTTPError(step *schema.WorkflowStep, req *httpRequest, retryErr error) error {
+// buildHTTPError converts the retry loop's final error into a user-facing error
+// that states what the endpoint actually returned and how many attempts were made.
+func buildHTTPError(step *schema.WorkflowStep, req *httpRequest, retryErr error, attempts int) error {
 	var httpErr *httpError
 	if !errors.As(retryErr, &httpErr) {
 		return retryErr
@@ -348,26 +384,32 @@ func buildHTTPError(step *schema.WorkflowStep, req *httpRequest, retryErr error)
 	if httpErr.transport {
 		return errUtils.Build(errUtils.ErrHTTPStepRequestFailed).
 			WithCause(httpErr.cause).
+			WithExplanationf("No response was received after %d attempt(s).", attempts).
 			WithContext("step", step.Name).
 			WithContext("url", sanitizeHTTPDestination(req.url)).
+			WithContext("attempts", strconv.Itoa(attempts)).
 			WithHint("Verify the URL is reachable and the timeout is large enough").
 			Err()
 	}
 
 	if httpErr.reason == reasonResponse {
 		return errUtils.Build(errUtils.ErrHTTPStepUnexpectedResponse).
+			WithExplanationf("The endpoint returned %s, but the body did not match expect.response after %d attempt(s).", httpErr.status, attempts).
 			WithContext("step", step.Name).
 			WithContext("url", sanitizeHTTPDestination(req.url)).
 			WithContext("status", httpErr.status).
-			WithHint("Adjust 'expect.response' or fix the endpoint so the body matches").
+			WithContext("attempts", strconv.Itoa(attempts)).
+			WithHint("Adjust 'expect.response' or fix the endpoint so the body matches; GET, HEAD, and OPTIONS can poll with a retry policy").
 			Err()
 	}
 
 	return errUtils.Build(errUtils.ErrHTTPStepUnexpectedStatus).
+		WithExplanationf("The endpoint returned %s after %d attempt(s); expected status %s.", httpErr.status, attempts, expectedStatusText(step)).
 		WithContext("step", step.Name).
 		WithContext("url", sanitizeHTTPDestination(req.url)).
 		WithContext("status", httpErr.status).
-		WithHint("Set 'expect.status' to the codes the endpoint returns, or add a retry policy for transient failures").
+		WithContext("attempts", strconv.Itoa(attempts)).
+		WithHint("Set 'expect.status' to the codes the endpoint returns; GET, HEAD, and OPTIONS can poll with a retry policy").
 		Err()
 }
 
@@ -377,140 +419,6 @@ func sanitizeHTTPDestination(rawURL string) string {
 		return rawURL
 	}
 	return parsed.Host
-}
-
-// buildHTTPRequest resolves templates and assembles the request spec.
-func buildHTTPRequest(step *schema.WorkflowStep, vars *Variables) (*httpRequest, error) {
-	rawURL, err := resolveField(vars, step.Name, "url", step.URL)
-	if err != nil {
-		return nil, err
-	}
-
-	parsedURL, err := url.Parse(rawURL)
-	if err != nil {
-		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).
-			WithCause(err).
-			WithContext("step", step.Name).
-			WithContext("url", rawURL).
-			WithHint("Provide a valid absolute URL (e.g. https://example.com/hook)").
-			Err()
-	}
-
-	// url.Parse accepts relative URLs; reject them here so they fail fast with clear
-	// config feedback instead of surfacing later as retryable transport errors.
-	if parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).
-			WithContext("step", step.Name).
-			WithContext("url", rawURL).
-			WithHint("Provide a valid absolute URL (e.g. https://example.com/hook)").
-			Err()
-	}
-
-	if err := applyQueryParams(parsedURL, step, vars); err != nil {
-		return nil, err
-	}
-
-	headers, err := vars.ResolveEnvMap(step.Headers)
-	if err != nil {
-		return nil, errUtils.Build(errUtils.ErrTemplateEvaluation).
-			WithCause(err).
-			WithContext("step", step.Name).
-			WithContext("field", "headers").
-			Err()
-	}
-	if headers == nil {
-		headers = make(map[string]string)
-	}
-
-	body, err := buildHTTPBody(step, vars, headers)
-	if err != nil {
-		return nil, err
-	}
-
-	method := http.MethodGet
-	if step.Method != "" {
-		method = strings.ToUpper(strings.TrimSpace(step.Method))
-	}
-
-	return &httpRequest{
-		method:  method,
-		url:     parsedURL.String(),
-		headers: headers,
-		body:    body,
-	}, nil
-}
-
-// applyQueryParams resolves and appends query-string parameters to the URL.
-func applyQueryParams(parsedURL *url.URL, step *schema.WorkflowStep, vars *Variables) error {
-	if len(step.Query) == 0 {
-		return nil
-	}
-	query := parsedURL.Query()
-	for key, value := range step.Query {
-		resolved, err := vars.Resolve(value)
-		if err != nil {
-			return errUtils.Build(errUtils.ErrTemplateEvaluation).
-				WithCause(err).
-				WithContext("step", step.Name).
-				WithContext("field", "query").
-				WithContext("param", key).
-				Err()
-		}
-		query.Set(key, resolved)
-	}
-	parsedURL.RawQuery = query.Encode()
-	return nil
-}
-
-// buildHTTPBody resolves the raw body or form params, setting a default Content-Type
-// header for form payloads when none was provided.
-func buildHTTPBody(step *schema.WorkflowStep, vars *Variables, headers map[string]string) ([]byte, error) {
-	if step.Body != "" {
-		resolved, err := vars.Resolve(step.Body)
-		if err != nil {
-			return nil, errUtils.Build(errUtils.ErrTemplateEvaluation).
-				WithCause(err).
-				WithContext("step", step.Name).
-				WithContext("field", "body").
-				Err()
-		}
-		return []byte(resolved), nil
-	}
-
-	if len(step.Form) == 0 {
-		return nil, nil
-	}
-
-	resolvedForm, err := vars.ResolveEnvMap(step.Form)
-	if err != nil {
-		return nil, errUtils.Build(errUtils.ErrTemplateEvaluation).
-			WithCause(err).
-			WithContext("step", step.Name).
-			WithContext("field", "form").
-			Err()
-	}
-
-	existingCT := findHeader(headers, contentTypeHeader)
-	if strings.Contains(strings.ToLower(existingCT), contentTypeJSON) {
-		encoded, err := json.Marshal(resolvedForm)
-		if err != nil {
-			return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).
-				WithCause(err).
-				WithContext("step", step.Name).
-				WithContext("field", "form").
-				Err()
-		}
-		return encoded, nil
-	}
-
-	values := url.Values{}
-	for key, value := range resolvedForm {
-		values.Set(key, value)
-	}
-	if existingCT == "" {
-		headers[contentTypeHeader] = contentTypeForm
-	}
-	return []byte(values.Encode()), nil
 }
 
 // compileHTTPExpect compiles the success criteria. Patterns are validated in Validate,
@@ -547,7 +455,7 @@ func resolveHTTPTimeout(step *schema.WorkflowStep, vars *Variables) (time.Durati
 			WithContext("field", "timeout").
 			Err()
 	}
-	parsed, err := time.ParseDuration(resolved)
+	parsed, err := duration.ParseNonNegative(resolved)
 	if err != nil {
 		return 0, errUtils.Build(errUtils.ErrInvalidDuration).
 			WithCause(err).

@@ -39,6 +39,35 @@ configuration. You can optionally add `if: github.actor != 'atmos-pro[bot]'` to 
 for efficiency.
 :::
 
+:::note What Gets Committed
+The command commits the staged version of each file (from the Git index), not the working tree. With `--add` or
+`--all`, the matching files are staged first, so their current edits are included; any edit that is still unstaged
+when the index is read is not sent. It works from any directory in the repository.
+
+Some staged files are not sent, each with a warning: files larger than 2 MiB; paths that are absolute, contain `..`,
+or are under `.github/` (to prevent workflow injection); and entries that are not regular files, such as symlinks and
+submodules, which the commit API cannot write. The rest of the staged changes are still committed.
+
+A skipped file never turns a move into a bare deletion:
+
+- If the new path of a staged rename or move is skipped, the rename is not committed and the original file is kept.
+- If a skipped file sits next to a staged deletion that Git does not confidently pair with it, Atmos cannot tell a
+  moved and edited file from an unrelated deletion. This includes a deletion that shares only part of its content
+  with the skipped file, and one that shares none at all (a move whose content was completely rewritten). The command
+  fails without submitting anything and lists the paths.
+  - If it is a move, unstage both paths (`git restore --staged <old> <new>`) to keep the file at its old path, or
+    move it to a path that can be committed. Unstaging only the new path would leave the deletion staged. Do not run
+    the command again with an `--add` pattern that matches the old path but not the new one: it stages the deletion
+    again without the skipped file, so the deletion would be committed alone. `--all`, or a pattern that matches both
+    paths, stages both again, and the command fails the same way, unless Git ignores the new path
+    (through `.gitignore`, `.git/info/exclude` or `core.excludesFile`): then only the deletion is staged.
+  - If the deletion is unrelated, unstage only the skipped file (`git restore --staged <new>`) and run the command
+    again without `--all` or an `--add` pattern that matches the skipped file, which would stage it again.
+
+A rename that Git detects with its default similarity (50% or more) counts as one changed file toward the limit of
+200. A weaker pairing counts as a deletion and an addition.
+:::
+
 ## Examples
 
 ```shell

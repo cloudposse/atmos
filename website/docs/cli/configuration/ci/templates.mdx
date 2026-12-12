@@ -7,14 +7,11 @@ description: Customize CI job summary and PR comment templates
 
 import Intro from '@site/src/components/Intro'
 import File from '@site/src/components/File'
-import Experimental from '@site/src/components/Experimental'
 
 <Intro>
 The `ci.templates` section configures custom Markdown templates for job summaries and PR comments.
 Templates use Go template syntax with access to plan/apply context data.
 </Intro>
-
-<Experimental />
 
 ## Configuration
 
@@ -26,6 +23,7 @@ ci:
     terraform:
       plan: "plan.md"
       apply: "apply.md"
+      destroy: "destroy.md"
     helm:
       template: "helm-template.md"
       diff: "helm-diff.md"
@@ -36,15 +34,23 @@ ci:
       diff: "helmfile-diff.md"
       apply: "helmfile-apply.md"
       destroy: "helmfile-destroy.md"
+    container:
+      image: "image.md"
+    artifacts:
+      summary: "artifacts-summary.md"
+      publish: "artifacts-publish.md"
 ```
 </File>
 
 <dl>
   <dt>`ci.templates.base_path`</dt>
   <dd>
-    Directory containing custom template files, relative to the repository root.
+    Directory containing custom template files. A relative path resolves against the Atmos
+    [`base_path`](/cli/configuration#base-path), not against the repository root or the working directory. An
+    absolute path is used as written. The `.atmos/ci/templates` value in the examples on this page is a suggested
+    location, not a default.
 
-    **Default:** `.atmos/ci/templates`
+    **Default:** None. Without it, only files named by absolute path and the built-in templates are used.
   </dd>
 
   <dt>`ci.templates.terraform.plan`</dt>
@@ -59,6 +65,13 @@ ci:
     Filename of the custom apply summary template within the base path.
 
     **Default:** Built-in template
+  </dd>
+
+  <dt>`ci.templates.terraform.destroy`</dt>
+  <dd>
+    Filename of the custom Terraform destroy summary template within the base path.
+
+    **Default:** `destroy.md` (built-in)
   </dd>
 
   <dt>`ci.templates.helm.template`</dt>
@@ -84,6 +97,34 @@ ci:
 
   <dt>`ci.templates.helmfile.destroy`</dt>
   <dd>Filename of the custom Helmfile destroy summary template within the base path.</dd>
+
+  <dt>`ci.templates.container.image`</dt>
+  <dd>
+    Filename of the custom container image summary template within the base path. A configured file that does not
+    exist is an error, so a typo cannot silently revert to the built-in template. Without the key, Atmos uses
+    `<base_path>/container/image.md` when that file exists, and the built-in template otherwise. The same
+    Markdown is used for the job summary and for the per-image comment, keyed `container:image:<registry/repository>`.
+    The comment targets the pull request when one is known, or the commit otherwise. GitHub commit comments require
+    `contents: write` permission.
+
+    The template receives these fields, all already escaped Markdown: `.Image`, `.Badges`, `.Description`,
+    `.Tag`, `.Digest`, `.ID`, `.Revision`, `.Source`, `.Entrypoint`, `.Command`, `.StopSignal`, `.StorageDriver`,
+    `.ExposedPorts`, `.Env` (rows with `.Name` and `.Value`), `.Labels` (rows with `.Name` and `.Value`),
+    `.Layers` (rows with `.Index` and `.Digest`), and `.RawJSON`.
+  </dd>
+
+  <dt>`ci.templates.artifacts.summary`</dt>
+  <dd>
+    Filename of the custom template for the whole artifact report (the heading, the overview table, and the
+    per-operation sections) within the base path. See [Artifacts](#artifacts).
+  </dd>
+
+  <dt>`ci.templates.artifacts.<action>`</dt>
+  <dd>
+    Filename of the custom template for the section of one artifact operation, where `<action>` is `publish`,
+    `pull`, `copy`, `inspect`, `list`, `search`, `delete`, `show`, `sign`, `verify`, or `pin`. The other
+    operations keep the built-in section. A configured file that does not exist is an error.
+  </dd>
 </dl>
 
 ## Template Context
@@ -179,6 +220,70 @@ reaches the job summary.
 | `.Diff` | string | Aggregated unified diff across changed objects (Secrets omitted, truncated) |
 | `.Error` | string | Command error message, if any |
 
+## Artifacts
+
+[Artifact operations](/cli/commands/artifacts/usage#ci-summaries-and-outputs) write one report per command,
+workflow, custom command, or hook. The report is two layers of templates, each resolved in the usual order: the
+file named under `ci.templates.artifacts`, then `<base_path>/artifacts/<name>.md`, then the built-in template.
+
+- `summary` is the frame: the heading, the overview table, and where the operation sections go.
+- `<action>` (`publish`, `pull`, `copy`, and so on) is the section of one operation. Every action has the same
+  built-in section, so you can override one action without touching the others.
+
+A file named under `ci.templates.artifacts` that does not exist fails the report with an error that names the
+resolved path, so a typo never silently reverts to the built-in template. The failure is logged as a warning and
+never changes the exit status of the artifact operation. Output variables do not depend on the template and are
+still written.
+
+<File title="atmos.yaml">
+```yaml
+ci:
+  templates:
+    base_path: ".atmos/ci/templates"   # artifacts/summary.md and artifacts/<action>.md are found here
+    artifacts:
+      publish: "my-publish-section.md"   # replaces only the publish section
+```
+</File>
+
+Every string the templates receive is already escaped Markdown, with secrets masked and URL credentials and query
+strings removed. Print the fields as they are. Strings shown here as code spans arrive wrapped in backticks.
+
+The `summary` template receives:
+
+| Variable | Type | Description |
+|----------|------|-------------|
+| `.Heading` | string | The report heading text |
+| `.Overview` | string | One-line count of operations and outcomes |
+| `.Total`, `.Succeeded`, `.Unchanged`, `.Failed`, `.Canceled` | int | Operation counts. An unchanged operation counts once, as unchanged |
+| `.Rows` | []object | Overview rows: `.Number`, `.Operation`, `.Icon`, `.Status`, `.Artifact`, `.Repository`, `.Destination`, `.Digest`, `.Size`, `.Duration` |
+| `.Sections` | []string | The rendered per-operation sections, in report order |
+| `.Omitted` | int | Sections left out to fit the size limit |
+| `.Notice` | string | Visible note about a size-reduced report, empty for a complete one |
+
+An `<action>` template receives one operation:
+
+| Variable | Type | Description |
+|----------|------|-------------|
+| `.Number`, `.Title`, `.Summary` | | Position in the report, the heading text, and a one-sentence statement |
+| `.Action`, `.ActionLabel`, `.Step` | string | The action, its title-cased form, and the step name (empty outside a step) |
+| `.Icon`, `.Status`, `.Kind` | string | Status symbol, wording such as `Published`, and the kind: `success`, `unchanged`, `dry-run`, `unchecked`, `incomplete`, `failed`, or `canceled` |
+| `.Repository`, `.Requested`, `.Ref`, `.Destination` | string | Code spans. `.Requested` is empty when it equals `.Ref` |
+| `.Aliases` | []string | Other locations or tags that resolve to the same content |
+| `.Size`, `.ExactSize`, `.Duration` | string | Human-readable values, empty when the operation has none |
+| `.Attempts` | int | Attempts taken; the report shows the final one |
+| `.Lock` | object | `.Scope` (`host`, `repository`, or `none`) and `.Guarantee`; empty for reads |
+| `.Digests` | []object | `.Label` (`Resolved`, `Record`, `Content`, `Representation`), `.Meaning`, `.Value`, `.Short` |
+| `.Integrity` | string | What the digests prove and what they do not |
+| `.Signature` | object | `.Status` (`signed`, `verified`, `unchecked`, `failed`), `.Statement`, `.SubjectKind`, `.SubjectDigest`, `.Policy`, `.Claims` (`.Identity`, `.Issuer`, `.KeyID`), `.Evidence` (`.Format`, `.Digest`); empty unless the operation signed or verified |
+| `.Error` | string | A fenced code block with the error of a failed operation |
+| `.Diagnostics`, `.DiagnosticsMore` | []object, int | Non-fatal messages (`.Severity`, `.Code`, `.Message`) and how many more were not shown |
+| `.Description`, `.Labels`, `.Inventory` | | Record metadata and the payload listing (`.Count`, `.Bytes`, `.Files`, `.More`) |
+| `.Collection` | object | For `list` and `search`: `.Count`, `.Incomplete`, `.Repositories`, `.Artifacts`, `.More` |
+
+Summaries stay within 1 MiB, the GitHub step summary limit, with room for content that earlier steps wrote.
+A larger report first drops the inventory and metadata details, then trailing operation sections, and only then cuts the text. Each step is announced in a visible
+notice, and the overview table always lists every operation.
+
 ## Customizing the Kubernetes Summary
 
 Kubernetes summaries resolve by the base-path convention rather than the `terraform`/`helmfile`
@@ -214,6 +319,51 @@ No changes. Infrastructure is up-to-date.
 ```
 </File>
 
+## Script report templates
+
+Scripts that call [`ci.summary`](/functions/automation/ci.summary) or [`ci.comment`](/functions/automation/ci.comment)
+can render their text from a template file instead of building the Markdown in code. The call names the template, and
+the configuration only says where template files live. Scripts have no configured default template.
+
+<File title="atmos.yaml">
+```yaml
+ci:
+  templates:
+    base_path: ".atmos/ci/templates"
+```
+</File>
+
+```python
+ci.summary(template = "deploy.md", data = {"stack": "prod", "count": 2, "services": ["api", "web"]})
+ci.comment(template = "release.md", data = {"version": "1.4.0"}, key = "release")
+```
+
+A call that passes `data` must also pass `template`. A call with `data` and no `template` fails with an argument error
+that asks for `template=`.
+
+A template name resolves against `ci.templates.base_path`, so `deploy.md` above is read from
+`.atmos/ci/templates/deploy.md`. An absolute path is used as written. When no file has exactly that name, the name with
+a `.md` suffix is tried, so `deploy` finds `deploy.md`. The `data` dict that the script passes is the template context,
+and keys are read as `.key`. A key that the template reads but `data` does not contain fails the render and names the
+key, so a typo never renders `<no value>`. A template that cannot be found fails the script with the resolved path and
+the value of `ci.templates.base_path`.
+
+<File title=".atmos/ci/templates/deploy.md">
+```markdown
+## Deploy to {{ .stack }}
+
+{{ .count }} services deployed.
+{{ range .services }}
+- {{ . }}
+{{ end }}
+```
+</File>
+
+The [`ci.summary.template`](/cli/configuration/ci/summary) key belongs to the native commands. They read it as the
+name of a summary template for the component type (for example `<base_path>/kubernetes/summary.md`), and scripts never
+read it, so setting it cannot change what a script renders. There is no comment counterpart: native plan comments
+reuse the rendered plan summary, and scripts name their comment template in the call.
+
 ## Built-in Templates
 
 The default templates are embedded in the Atmos binary:
@@ -222,6 +372,7 @@ The default templates are embedded in the Atmos binary:
 - Helm: `pkg/ci/plugins/helm/templates/`
 - Helmfile: `pkg/ci/plugins/helmfile/templates/`
 - Kubernetes: `pkg/ci/plugins/kubernetes/templates/`
+- Artifacts: `pkg/artifact/report/templates/`
 
 You can use these as a starting point for customization.
 
@@ -230,4 +381,5 @@ You can use these as a starting point for customization.
 - [CI Configuration](/cli/configuration/ci) - Full configuration reference
 - [Summary](/cli/configuration/ci/summary) - Job summary configuration
 - [Comments](/cli/configuration/ci/comments) - PR comment configuration
+- [`ci.summary`](/functions/automation/ci.summary) and [`ci.comment`](/functions/automation/ci.comment) - Script functions that render these templates
 - [Job Summaries](/ci/job-summaries) - Summary format and template customization

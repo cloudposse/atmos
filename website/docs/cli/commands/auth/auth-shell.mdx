@@ -27,6 +27,10 @@ Use `shell` for interactive sessions where you'll run multiple commands. Use [`e
 atmos auth shell [--identity <name>] [--shell <path>] [-- <shell-args>...]
 ```
 
+:::note Justification for privileged identities
+Authenticating an [`azure/pim-role`](/cli/configuration/auth/identities#pim-role-activation) identity activates the role and requires a justification. Supply it with the [`--justification`](/cli/global-flags#authentication-flags) global flag or the `ATMOS_AUTH_JUSTIFICATION` environment variable (resolution order: `--justification` > `ATMOS_AUTH_JUSTIFICATION` > the identity's `principal.justification` > interactive prompt). In a non-interactive context with none supplied, the command fails fast.
+:::
+
 ## Examples
 
 ```shell
@@ -104,3 +108,5 @@ Atmos never exposes sensitive credentials directly in environment variables. Ins
 - The shell can be nested; `ATMOS_SHLVL` tracks the nesting depth
 - Use `--` to separate Atmos flags from shell-specific arguments
 - Environment variables from authentication take precedence over existing values
+- `atmos auth shell` exits with the shell's exit status. On Linux and macOS, a shell terminated by a signal exits with `128+N`, like a POSIX shell (for example `137` for `SIGKILL`, `143` for `SIGTERM`)
+- Ctrl-C belongs to the shell while it runs, so pressing it at the prompt does not end the Atmos session. When Atmos receives `SIGTERM`, it forwards `SIGTERM` to the shell and, because an interactive shell ignores `SIGTERM`, `SIGHUP` two seconds later. Atmos waits up to 30 seconds for the shell to exit before Atmos exits

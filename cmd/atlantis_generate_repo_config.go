@@ -3,7 +3,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/cmd/internal"
 )
 
 // atlantisGenerateRepoConfigCmd generates repository configuration for Atlantis.
@@ -19,8 +19,7 @@ var atlantisGenerateRepoConfigCmd = &cobra.Command{
 		}
 		// Check Atmos configuration
 		checkAtmosConfig()
-		err := e.ExecuteAtlantisGenerateRepoConfigCmd(cmd, args)
-		return err
+		return runAtlantisGenerateRepoConfig(cmd, args)
 	},
 }
 
@@ -33,11 +32,20 @@ func init() {
 
 	atlantisGenerateRepoConfigCmd.PersistentFlags().String("stacks", "", "Generate Atlantis projects for the specified stacks only (comma-separated values).")
 
-	atlantisGenerateRepoConfigCmd.PersistentFlags().String("components", "",
+	atlantisGenerateRepoConfigCmd.PersistentFlags().String(
+		"components", "",
 		"Generate Atlantis projects for the specified components only (comma-separated values).",
 	)
 
-	atlantisGenerateRepoConfigCmd.PersistentFlags().Bool("affected-only", false,
+	// Share flag values so aliases can be mixed and repeated in command-line order.
+	flags := atlantisGenerateRepoConfigCmd.PersistentFlags()
+	flags.StringArray("labels", nil, "Select components matching every metadata label (repeatable, key=value or key:value)")
+	flags.Var(flags.Lookup("labels").Value, "label", "Alias for --labels, for example --label=atlantis:true")
+	flags.StringSlice("tags", nil, "Select components matching any metadata tag (repeatable or comma-separated)")
+	flags.Var(flags.Lookup("tags").Value, "tag", "Alias for --tags")
+
+	atlantisGenerateRepoConfigCmd.PersistentFlags().Bool(
+		"affected-only", false,
 		"Generate Atlantis projects only for the Atmos components changed between two Git commits.",
 	)
 
@@ -50,4 +58,8 @@ func init() {
 	atlantisGenerateRepoConfigCmd.PersistentFlags().Bool("clone-target-ref", false, "Clone the target reference for comparison with the current branch. Only used when `--affected-only=true`. Defaults to false, which checks out the target reference instead.")
 
 	atlantisGenerateCmd.AddCommand(atlantisGenerateRepoConfigCmd)
+	internal.RegisterCommandMetadata(
+		atlantisGenerateRepoConfigCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/atlantis/generate-repo-config"),
+	)
 }

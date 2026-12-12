@@ -14,7 +14,6 @@ import (
 	atmosyq "github.com/cloudposse/atmos/internal/yq"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
-	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // errWrapFmt is the format string for wrapping a sentinel error with an
@@ -324,7 +323,7 @@ func GetTyped[T any](content []byte, path string) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	decoded, err := u.UnmarshalYAML[T](raw)
+	decoded, err := UnmarshalWithSources[T](raw)
 	if err != nil {
 		return zero, fmt.Errorf(errWrapFmt, ErrParseYAML, err)
 	}
@@ -529,6 +528,19 @@ func FormatFile(filePath string) error {
 	defer perf.Track(nil, "yaml.FormatFile")()
 
 	return mutateFile(filePath, fileMutationFormat, formatWithOptions)
+}
+
+// Stage evaluates an edit without writing, preserving the source file's style.
+// The logical path is retained for EditorConfig lookup. Callers own verification,
+// concurrency checks, and committing the returned bytes.
+func Stage(filePath string, content []byte, expression string) ([]byte, error) {
+	defer perf.Track(nil, "yaml.Stage")()
+	style := resolveEditorConfigStyle(filePath)
+	out, err := evalWithOptions(content, expression, editOptionsForFile(content, style, fileMutationPreserve))
+	if err != nil {
+		return nil, err
+	}
+	return applyFileStyle(content, out, style, fileMutationPreserve), nil
 }
 
 // mutateFile reads a file, applies fn, and writes the result back atomically

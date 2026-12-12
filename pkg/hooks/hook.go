@@ -46,8 +46,9 @@ type Hook struct {
 	// SARIF is read from $ATMOS_OUTPUT_FILE.
 	Results string `yaml:"results,omitempty"`
 
-	// OnFailure is the failure mode. "warn" (default for tool kinds),
-	// "fail" (propagate non-zero exit), or "ignore" (swallow).
+	// OnFailure is the failure mode. "warn" (default for tool kinds, and for step and steps
+	// kinds on after.* events), "fail" (propagate non-zero exit; the default for step and steps
+	// kinds on before.* events, see defaultOnFailure), or "ignore" (swallow).
 	OnFailure string `yaml:"on_failure,omitempty"`
 
 	// Tfmigrate-kind specific fields.
@@ -174,7 +175,7 @@ func (h Hook) MatchesEvent(event HookEvent) bool {
 	}
 	normalizedEvent := event.Normalize()
 	for _, e := range h.Events {
-		if HookEvent(strings.ReplaceAll(e, "-", ".")).Normalize() == normalizedEvent {
+		if HookEvent(e).Normalize() == normalizedEvent || HookEvent(strings.ReplaceAll(e, "-", ".")).Normalize() == normalizedEvent {
 			return true
 		}
 	}

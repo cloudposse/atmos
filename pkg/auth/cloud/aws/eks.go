@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	smithymiddleware "github.com/aws/smithy-go/middleware"
@@ -33,6 +35,9 @@ const (
 
 	// eksPresignLifetimeSeconds is the presigned URL lifetime (60 seconds).
 	eksPresignLifetimeSeconds = 60
+
+	// The eksUserPrefix constant distinguishes EKS exec-plugin usernames in a kubeconfig.
+	eksUserPrefix = "eks"
 )
 
 // EKSClusterInfo contains cluster data needed for kubeconfig generation.
@@ -76,6 +81,19 @@ func DescribeCluster(ctx context.Context, client EKSClient, clusterName, region 
 
 	if output.Cluster == nil {
 		return nil, fmt.Errorf("%w: %s", errUtils.ErrEKSClusterNotFound, clusterName)
+	}
+
+	// The SDK may resolve the region from credentials or shared configuration.
+	// In that case the caller's region is empty; recover it from the cluster ARN.
+	if region == "" {
+		clusterARN, err := arn.Parse(aws.ToString(output.Cluster.Arn))
+		if err != nil {
+			return nil, fmt.Errorf("%w: cannot determine cluster region: %w", errUtils.ErrEKSDescribeCluster, err)
+		}
+		if clusterARN.Region == "" {
+			return nil, fmt.Errorf("%w: cluster ARN has no region", errUtils.ErrEKSDescribeCluster)
+		}
+		region = clusterARN.Region
 	}
 
 	var caData string
@@ -136,8 +154,10 @@ func GetToken(ctx context.Context, creds types.ICredentials, clusterName, region
 
 // BuildKubeClusterInfo adapts an EKSClusterInfo + identity name into the
 // cloud-agnostic kube.ClusterInfo, building the "aws eks token" exec-plugin
-// command line that kube.BuildClusterConfig embeds verbatim.
-func BuildKubeClusterInfo(info *EKSClusterInfo, identityName string) *kube.ClusterInfo {
+// command line that kube.BuildClusterConfig embeds verbatim. It captures the
+// effective working directory for subsequent token requests and returns an error
+// if that directory cannot be resolved.
+func BuildKubeClusterInfo(info *EKSClusterInfo, identityName string) (*kube.ClusterInfo, error) {
 	defer perf.Track(nil, "aws.BuildKubeClusterInfo")()
 
 	execArgs := []string{
@@ -150,6 +170,12 @@ func BuildKubeClusterInfo(info *EKSClusterInfo, identityName string) *kube.Clust
 		info.Region,
 	}
 
+	// Capture the effective directory after Atmos processes --chdir/ATMOS_CHDIR.
+	// An absolute path lets kubectl invoke Atmos from any working directory.
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWorkingDirAccessFailed, err)
+	}
 	var execEnv []clientcmdapi.ExecEnvVar
 	if identityName != "" {
 		execArgs = append(execArgs, "--identity="+identityName)
@@ -159,16 +185,98 @@ func BuildKubeClusterInfo(info *EKSClusterInfo, identityName string) *kube.Clust
 		})
 	}
 
+	execEnv = append(execEnv, clientcmdapi.ExecEnvVar{Name: "ATMOS_CHDIR", Value: workingDir})
+
 	return &kube.ClusterInfo{
 		Name:                     info.Name,
 		Endpoint:                 info.Endpoint,
 		CertificateAuthorityData: info.CertificateAuthorityData,
 		ID:                       info.ARN,
 		Region:                   info.Region,
-		UserPrefix:               "eks",
+		UserPrefix:               eksUserPrefix,
+		AccountID:                clusterAccountID(info.ARN),
+		Identity:                 identityName,
+		LegacyUserNames:          []string{LegacyEKSKubeUserName(info.Name, info.Region)},
 		ExecArgs:                 execArgs,
 		ExecEnv:                  execEnv,
+	}, nil
+}
+
+// EKSKubeUserName returns the kubeconfig exec-plugin username that
+// BuildKubeClusterInfo produces for the cluster with the given ARN, name and
+// region when authenticating as identityName from realm:
+// atmos-[<realm>-]eks-<name>-<region>-<account>-<identity>. The realm, account
+// ID and identity keep contexts for different repositories, accounts or
+// identities from sharing one user.
+func EKSKubeUserName(clusterARN, clusterName, region, identityName, realm string) string {
+	defer perf.Track(nil, "aws.EKSKubeUserName")()
+
+	return kube.UserName(eksUserInfo(clusterARN, clusterName, region, identityName, realm))
+}
+
+// eksUserInfo returns the ClusterInfo fields that make up an EKS user name.
+func eksUserInfo(clusterARN, clusterName, region, identityName, realm string) *kube.ClusterInfo {
+	return &kube.ClusterInfo{
+		Name:       clusterName,
+		Region:     region,
+		UserPrefix: eksUserPrefix,
+		AccountID:  clusterAccountID(clusterARN),
+		Identity:   identityName,
+		Realm:      realm,
 	}
+}
+
+// EKSKubeUserNames returns EKSKubeUserName followed by the names older
+// versions wrote for the same entry, so cleanup can remove any of them: the
+// name without the realm (when realm is set), the names under each of
+// legacyRealms (see kube.ClusterInfo.LegacyRealms) and the legacy
+// atmos-eks-<name>-<region> name. Realm- or identity-scoped names also list
+// their unhashed form (see kube.UserName).
+func EKSKubeUserNames(clusterARN, clusterName, region, identityName string, scope kube.RealmScope) []string {
+	defer perf.Track(nil, "aws.EKSKubeUserNames")()
+
+	// Each realm variant also lists its unhashed form, which earlier builds wrote.
+	names := kube.UserNameForms(eksUserInfo(clusterARN, clusterName, region, identityName, scope.Realm))
+	if scope.Realm != "" {
+		names = append(names, kube.UserNameForms(eksUserInfo(clusterARN, clusterName, region, identityName, ""))...)
+	}
+	for _, legacyRealm := range scope.LegacyRealms {
+		names = append(names, kube.UserNameForms(eksUserInfo(clusterARN, clusterName, region, identityName, legacyRealm))...)
+	}
+	return append(names, LegacyEKSKubeUserName(clusterName, region))
+}
+
+// LegacyEKSKubeUserName returns the atmos-eks-<name>-<region> username that
+// versions before the account ID and identity were added wrote, so cleanup can
+// still remove entries those versions left in a kubeconfig.
+func LegacyEKSKubeUserName(clusterName, region string) string {
+	defer perf.Track(nil, "aws.LegacyEKSKubeUserName")()
+
+	return kube.UserName(&kube.ClusterInfo{Name: clusterName, Region: region, UserPrefix: eksUserPrefix})
+}
+
+// clusterAccountID returns the account ID in an EKS cluster ARN, or "" when
+// the ARN cannot be parsed.
+func clusterAccountID(clusterARN string) string {
+	parsed, err := arn.Parse(clusterARN)
+	if err != nil {
+		return ""
+	}
+	return parsed.AccountID
+}
+
+// IsEKSClusterARN reports whether id is the ARN of the EKS cluster with the
+// given name in the given region.
+func IsEKSClusterARN(id, clusterName, region string) bool {
+	defer perf.Track(nil, "aws.IsEKSClusterARN")()
+
+	parsed, err := arn.Parse(id)
+	if err != nil {
+		return false
+	}
+	return parsed.Service == "eks" &&
+		parsed.Region == region &&
+		parsed.Resource == "cluster/"+clusterName
 }
 
 // addPresignExpiry returns a middleware that adds X-Amz-Expires to the presigned URL query string.

@@ -12,6 +12,7 @@ import (
 
 	"helm.sh/helm/v4/pkg/action"
 	helmchart "helm.sh/helm/v4/pkg/chart"
+	"helm.sh/helm/v4/pkg/chart/common"
 	"helm.sh/helm/v4/pkg/chart/loader"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/downloader"
@@ -21,6 +22,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/recovery"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
@@ -30,6 +32,7 @@ const helmXDGSubdir = "helm"
 
 // chartSpec is the resolved input needed to render or deploy a Helm chart.
 type chartSpec struct {
+	recovery *recovery.Runner
 	// Chart is the chart reference: a local path, an OCI ref (oci://...),
 	// a "repo/name" reference (resolved via Repositories), or a bare chart name
 	// used with RepoURL.
@@ -48,10 +51,20 @@ type chartSpec struct {
 	// pre-existing namespace instead, so an identity that lacks cluster-level
 	// namespace-create permission can run the install.
 	CreateNamespace bool
+	// KubeVersion is the Kubernetes version a client-side render reports as
+	// .Capabilities.KubeVersion (`helm template --kube-version`). Nil keeps
+	// Helm's built-in default.
+	KubeVersion *common.KubeVersion
+	// APIVersions are extra API versions a client-side render reports through
+	// .Capabilities.APIVersions (`helm template --api-versions`).
+	APIVersions []string
 	// Values is the merged Helm values map.
 	Values map[string]any
 	// IncludeCRDs includes CRDs from the chart's crds/ directory in the output.
 	IncludeCRDs bool
+	// planCRDs appends only missing install-only CRDs during a live install plan.
+	// It is nil for upgrades, offline renders, and actual release actions.
+	planCRDs func(context.Context, helmchart.Charter) (string, error)
 	// DependencyUpdate fetches missing dependencies before loading the chart.
 	DependencyUpdate bool
 	// Repositories lists declarative chart repositories for "repo/name" refs.
@@ -112,6 +125,7 @@ func renderManifest(ctx context.Context, spec *chartSpec) (string, error) {
 	}
 	client.DryRunStrategy = action.DryRunClient
 	client.IncludeCRDs = spec.IncludeCRDs
+	applyRenderCapabilities(client, spec)
 
 	manifest, err := runInstall(ctx, client, settings, spec)
 	if err != nil {
@@ -132,6 +146,7 @@ func newInstallAction(spec *chartSpec) (*action.Install, *cli.EnvSettings, error
 	settings := newSettingsForNamespace(spec.Namespace)
 
 	cfg := new(action.Configuration)
+	configureRecoveryTransport(settings, spec.recovery)
 	if err := cfg.Init(settings.RESTClientGetter(), spec.Namespace, os.Getenv("HELM_DRIVER")); err != nil { //nolint:forbidigo
 		return nil, nil, fmt.Errorf("failed to initialize Helm configuration: %w", err)
 	}
@@ -164,12 +179,14 @@ func runInstall(ctx context.Context, client *action.Install, settings *cli.EnvSe
 	}
 	chartRef := resolveChartRef(client, spec)
 
-	chartPath, err := client.LocateChart(chartRef, settings)
+	chartPath, err := recovery.Call(ctx, spec.recovery, "chart", func() (string, error) { return client.LocateChart(chartRef, settings) })
 	if err != nil {
 		return "", fmt.Errorf("%w: failed to locate Helm chart %q: %w", errUtils.ErrHelmRenderFailed, spec.Chart, err)
 	}
 
-	loaded, err := loadChartForAction(ctx, chartPath, settings, client.GetRegistryClient(), spec.DependencyUpdate)
+	loaded, err := recovery.Call(ctx, spec.recovery, "dependencies", func() (helmchart.Charter, error) {
+		return loadChartForAction(ctx, chartPath, settings, client.GetRegistryClient(), spec.DependencyUpdate)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +204,15 @@ func runInstall(ctx context.Context, client *action.Install, settings *cli.EnvSe
 	if !ok {
 		return "", fmt.Errorf("%w: unexpected release type %T", errUtils.ErrHelmRenderFailed, rel)
 	}
-	return renderReleaseManifest(rendered), nil
+	manifest := renderReleaseManifest(rendered)
+	if spec.planCRDs != nil {
+		crds, err := spec.planCRDs(operationCtx, loaded)
+		if err != nil {
+			return "", err
+		}
+		manifest += crds
+	}
+	return manifest, nil
 }
 
 // loadChart loads a chart and verifies that every declared dependency is present.
@@ -275,6 +300,12 @@ func renderReleaseManifest(rendered *release.Release) string {
 // bare chart name when a matching repository is configured. Local paths and OCI
 // refs pass through unchanged.
 func resolveChartRef(client *action.Install, spec *chartSpec) string {
+	return resolveChartPathOptions(&client.ChartPathOptions, spec)
+}
+
+// resolveChartPathOptions preserves repository authentication and TLS settings
+// when mapping a named repository to the explicit URL used by LocateChart.
+func resolveChartPathOptions(client *action.ChartPathOptions, spec *chartSpec) string {
 	if spec.RepoURL != "" {
 		client.RepoURL = spec.RepoURL
 		return spec.Chart
@@ -287,6 +318,13 @@ func resolveChartRef(client *action.Install, spec *chartSpec) string {
 	if name, chart, ok := cutRepoRef(spec.Chart); ok {
 		if repo, found := findRepository(spec.Repositories, name); found {
 			client.RepoURL = repo.URL
+			client.Username = repo.Username
+			client.Password = repo.Password
+			client.PassCredentialsAll = repo.PassCredentialsAll
+			client.CaFile = repo.CAFile
+			client.CertFile = repo.CertFile
+			client.KeyFile = repo.KeyFile
+			client.InsecureSkipTLSVerify = repo.InsecureSkipTLSVerify
 			return chart
 		}
 	}

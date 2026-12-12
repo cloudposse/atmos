@@ -1,21 +1,27 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/pkg/errors"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/configuration"
+	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	terminalenv "github.com/cloudposse/atmos/pkg/terminal/env"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version"
 )
 
 const (
+	configTrue = "true"
+
 	// BasePathSourceRuntime indicates the base path came from a runtime source
 	// (env var ATMOS_BASE_PATH, CLI flag --base-path, or provider param atmos_base_path).
 	basePathSourceRuntime = "runtime"
@@ -36,6 +42,15 @@ const (
 //
 //nolint:gocritic
 func InitCliConfig(configAndStacksInfo schema.ConfigAndStacksInfo, processStacks bool) (schema.AtmosConfiguration, error) {
+	return InitCliConfigWithContext(context.Background(), configAndStacksInfo, processStacks)
+}
+
+// InitCliConfigWithContext retains cancellation for invocation-owned configuration providers.
+//
+//nolint:gocritic // Copy invocation options; initialization must not mutate the caller.
+func InitCliConfigWithContext(ctx context.Context, configAndStacksInfo schema.ConfigAndStacksInfo, processStacks bool) (schema.AtmosConfiguration, error) {
+	defer perf.Track(nil, "config.InitCliConfigWithContext")()
+
 	atmosConfig, err := processAtmosConfigs(&configAndStacksInfo)
 	if err != nil {
 		return atmosConfig, err
@@ -55,7 +70,7 @@ func InitCliConfig(configAndStacksInfo schema.ConfigAndStacksInfo, processStacks
 	}
 
 	// Check config
-	err = checkConfig(atmosConfig, processStacks)
+	err = checkConfig(&atmosConfig, processStacks)
 	if err != nil {
 		return atmosConfig, err
 	}
@@ -66,6 +81,8 @@ func InitCliConfig(configAndStacksInfo schema.ConfigAndStacksInfo, processStacks
 	}
 
 	setAuthRealm(&atmosConfig)
+	// The auth manager receives only the auth config, so it carries the edition pin with it.
+	atmosConfig.Auth.Edition = atmosConfig.Edition
 
 	// Set log config BEFORE processing stacks so pre-hooks (including auth) see the correct log level.
 	setLogConfig(&atmosConfig)
@@ -77,67 +94,41 @@ func InitCliConfig(configAndStacksInfo schema.ConfigAndStacksInfo, processStacks
 		}
 	}
 
+	atmosConfig.ComponentProviderOptions = configAndStacksInfo.ComponentProviderOptions
+	if err := configuration.Attach(ctx, &atmosConfig, configAndStacksInfo.SubCommand); err != nil {
+		return atmosConfig, err
+	}
 	atmosConfig.Initialized = true
 	return atmosConfig, nil
 }
 
+// setLogConfig applies early logging, color, and pager overrides before stack processing.
+// It also configures the global log level so authentication pre-hooks honor those settings.
 func setLogConfig(atmosConfig *schema.AtmosConfiguration) {
 	// TODO: This is a quick patch to mitigate the issue we can look for better code later
 	// Issue: https://linear.app/cloudposse/issue/DEV-3093/create-a-cli-command-core-library
-	if os.Getenv("ATMOS_LOGS_LEVEL") != "" {
-		atmosConfig.Logs.Level = os.Getenv("ATMOS_LOGS_LEVEL")
+	if configEnvValue("ATMOS_LOGS_LEVEL") != "" {
+		atmosConfig.Logs.Level = configEnvValue("ATMOS_LOGS_LEVEL")
 	}
 	flagKeyValue := parseFlags()
 	if v, ok := flagKeyValue["logs-level"]; ok {
 		atmosConfig.Logs.Level = v
 	}
-	if os.Getenv("ATMOS_LOGS_FILE") != "" {
-		atmosConfig.Logs.File = os.Getenv("ATMOS_LOGS_FILE")
+	if configEnvValue("ATMOS_LOGS_FILE") != "" {
+		atmosConfig.Logs.File = configEnvValue("ATMOS_LOGS_FILE")
 	}
 	if v, ok := flagKeyValue["logs-file"]; ok {
 		atmosConfig.Logs.File = v
 	}
 	// Handle ATMOS_VERBOSE environment variable (lower precedence than --logs-level flag).
-	if os.Getenv("ATMOS_VERBOSE") == "true" {
+	if configEnvValue("ATMOS_VERBOSE") == configTrue {
 		atmosConfig.Logs.Level = "Debug"
 	}
 	// Handle verbose flag (higher precedence than environment).
-	if v, ok := flagKeyValue["verbose"]; ok && v == "true" {
+	if v, ok := flagKeyValue["verbose"]; ok && v == configTrue {
 		atmosConfig.Logs.Level = "Debug"
 	}
-	if val, ok := flagKeyValue["no-color"]; ok {
-		valLower := strings.ToLower(val)
-		switch valLower {
-		case "true":
-			atmosConfig.Settings.Terminal.NoColor = true
-			atmosConfig.Settings.Terminal.Color = false
-		case "false":
-			atmosConfig.Settings.Terminal.NoColor = false
-			atmosConfig.Settings.Terminal.Color = true
-		}
-		// If value is neither "true" nor "false", leave defaults unchanged
-	}
-
-	// Handle --pager global flag
-	if v, ok := flagKeyValue["pager"]; ok {
-		atmosConfig.Settings.Terminal.Pager = v
-	}
-
-	// Handle NO_PAGER environment variable (standard CLI convention)
-	// Check this after --pager flag so CLI flag takes precedence
-	//nolint:forbidigo // NO_PAGER is a standard CLI convention that requires direct env access.
-	// We intentionally don't use viper.BindEnv() here because:
-	// 1. NO_PAGER uses negative logic (NO_PAGER=true disables pager)
-	// 2. Atmos config convention uses positive boolean names (pager: true enables pager)
-	// 3. We don't want a configurable "no_pager" field that would confuse the config schema
-	// 4. NO_PAGER should remain an environment-only standard, not a config file setting
-	if os.Getenv("NO_PAGER") != "" {
-		// Check if --pager flag was explicitly provided
-		if _, hasPagerFlag := flagKeyValue["pager"]; !hasPagerFlag {
-			// NO_PAGER is set, and no explicit --pager flag was provided, disable the pager
-			atmosConfig.Settings.Terminal.Pager = "false"
-		}
-	}
+	setTerminalOverrides(atmosConfig, flagKeyValue)
 
 	// Configure the global logger with the log level from flags/env/config.
 	// This ensures auth pre-hooks (executed during processStackConfigs) respect the log level.
@@ -150,6 +141,30 @@ func setLogConfig(atmosConfig *schema.AtmosConfiguration) {
 	log.SetLevel(log.ConvertLogLevel(logLevel))
 }
 
+func setTerminalOverrides(atmosConfig *schema.AtmosConfiguration, flagKeyValue map[string]string) {
+	// Resolve boolean color flags without consuming the following command name.
+	if options := terminalenv.ColorOptionsFromArgs(os.Args[1:]); options.NoColorSet {
+		atmosConfig.Settings.Terminal.NoColor = options.NoColor
+		atmosConfig.Settings.Terminal.Color = !options.NoColor
+	}
+
+	// Handle --pager global flag
+	if v, ok := flagKeyValue["pager"]; ok {
+		atmosConfig.Settings.Terminal.Pager = v
+	}
+
+	// Handle NO_PAGER environment variable (standard CLI convention)
+	// Check this after --pager flag so CLI flag takes precedence
+	// NO_PAGER is environment-only and disables the pager unless explicitly overridden.
+	if configEnvValue("NO_PAGER") != "" {
+		// Check if --pager flag was explicitly provided
+		if _, hasPagerFlag := flagKeyValue["pager"]; !hasPagerFlag {
+			// NO_PAGER is set, and no explicit --pager flag was provided, disable the pager
+			atmosConfig.Settings.Terminal.Pager = "false"
+		}
+	}
+}
+
 // TODO: This function works well, but we should generally avoid implementing manual flag parsing,
 // as Cobra typically handles this.
 
@@ -159,6 +174,22 @@ func setLogConfig(atmosConfig *schema.AtmosConfiguration) {
 // Function to manually parse flags with double dash "--" like Cobra.
 func parseFlags() map[string]string {
 	return parseFlagsFromArgs(os.Args)
+}
+
+// rootBoolFlags lists the global boolean flags (without the leading dashes) that
+// parseFlagsFromArgs must not let consume the next argument unless it is an explicit
+// true/false literal.
+var rootBoolFlags = map[string]bool{
+	"ai":               true,
+	"force-color":      true,
+	"force-tty":        true,
+	"heatmap":          true,
+	"interactive":      true,
+	"logs-color":       true,
+	"mask":             true,
+	"no-color":         true,
+	"profiler-enabled": true,
+	"verbose":          true,
 }
 
 // parseFlagsFromArgs parses flags from the given args slice.
@@ -178,13 +209,21 @@ func parseFlagsFromArgs(args []string) map[string]string {
 			// Case like --flag=value
 			parts := strings.SplitN(arg, "=", 2)
 			flags[parts[0]] = parts[1]
+		case rootBoolFlags[arg]:
+			// Boolean flag: only an explicit true/false literal is its value, so that
+			// "--verbose version" does not swallow the command name.
+			flags[arg] = configTrue
+			if i+1 < len(args) && terminalenv.IsBoolLiteral(args[i+1]) {
+				flags[arg] = strings.ToLower(args[i+1])
+				i++ // Skip the next argument as it's the value.
+			}
 		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "--"):
 			// Case like --flag value
 			flags[arg] = args[i+1]
 			i++ // Skip the next argument as it's the value
 		default:
-			// Case where flag has no value, e.g., --flag (we set it to "true")
-			flags[arg] = "true"
+			// Case where flag has no value, e.g., --flag (we set it to configTrue)
+			flags[arg] = configTrue
 		}
 	}
 	return flags
@@ -234,6 +273,12 @@ func processAtmosConfigs(configAndStacksInfo *schema.ConfigAndStacksInfo) (schem
 // Bare paths ("foo", "stacks") always go through git root search regardless of source.
 // See docs/prd/base-path-resolution-semantics.md for the full convention.
 func resolveAbsolutePath(path string, cliConfigPath string, source string) (string, error) {
+	return resolveAbsolutePathFrom("", path, cliConfigPath, source)
+}
+
+// resolveAbsolutePathFrom is resolveAbsolutePath anchored to wd instead of the process working
+// directory. An empty wd means the process working directory.
+func resolveAbsolutePathFrom(wd, path string, cliConfigPath string, source string) (string, error) {
 	// If already absolute, return as-is.
 	if filepath.IsAbs(path) {
 		return path, nil
@@ -253,17 +298,17 @@ func resolveAbsolutePath(path string, cliConfigPath string, source string) (stri
 
 	// For dot-prefixed paths: resolve based on source.
 	if isExplicitRelative {
-		return resolveDotPrefixPath(path, cliConfigPath, source)
+		return resolveDotPrefixPath(wd, path, cliConfigPath, source)
 	}
 
 	// For empty path or simple relative paths (like "stacks", "components/terraform"):
 	// Try git root first, passing source so fallback paths are source-aware.
-	return tryResolveWithGitRoot(path, cliConfigPath, source)
+	return tryResolveWithGitRoot(wd, path, cliConfigPath, source)
 }
 
 // absPathOrError resolves a path to absolute form, wrapping any error with ErrPathResolution.
-func absPathOrError(path, context string) (string, error) {
-	absPath, err := filepath.Abs(path)
+func absPathOrError(wd, path, context string) (string, error) {
+	absPath, err := absoluteFrom(wd, path)
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrPathResolution).
 			WithCause(err).
@@ -275,30 +320,30 @@ func absPathOrError(path, context string) (string, error) {
 
 // resolveDotPrefixPath resolves dot-prefixed paths (".", "./foo", "..", "../foo").
 // The anchor depends on the source: runtime → CWD, config → config directory.
-func resolveDotPrefixPath(path, cliConfigPath, source string) (string, error) {
+func resolveDotPrefixPath(wd, path, cliConfigPath, source string) (string, error) {
 	if source == basePathSourceRuntime {
 		// Runtime source: dot means CWD (shell convention).
-		return absPathOrError(path, fmt.Sprintf(cwdResolutionErrFmt, path))
+		return absPathOrError(wd, path, fmt.Sprintf(cwdResolutionErrFmt, path))
 	}
 
 	// Config source: dot means config directory (config-file convention).
 	if cliConfigPath != "" {
-		return absPathOrError(filepath.Join(cliConfigPath, path),
+		return absPathOrError(wd, filepath.Join(cliConfigPath, path),
 			fmt.Sprintf("Cannot resolve path %q relative to config %q", path, cliConfigPath))
 	}
 
 	// No config path: fall back to CWD (last resort).
-	return absPathOrError(path, fmt.Sprintf("Cannot resolve path %q", path))
+	return absPathOrError(wd, path, fmt.Sprintf("Cannot resolve path %q", path))
 }
 
 // tryResolveWithGitRoot attempts to resolve a path using git root as the base.
 // If git root is unavailable, falls back to tryResolveWithConfigPath (which is
 // source-aware). This function only handles empty and bare paths — dot-prefixed
 // paths are routed to resolveDotPrefixPath() before reaching here.
-func tryResolveWithGitRoot(path string, cliConfigPath string, source string) (string, error) {
-	gitRoot := getGitRootOrEmpty()
+func tryResolveWithGitRoot(wd, path string, cliConfigPath string, source string) (string, error) {
+	gitRoot := getGitRootOrEmptyFrom(wd)
 	if gitRoot == "" {
-		return tryResolveWithConfigPath(path, cliConfigPath, source)
+		return tryResolveWithConfigPath(wd, path, cliConfigPath, source)
 	}
 
 	// Git root available - resolve relative to it.
@@ -321,7 +366,7 @@ func tryResolveWithGitRoot(path string, cliConfigPath string, source string) (st
 	}
 
 	// Git root path doesn't exist — try CWD-relative.
-	cwdJoined, err := absPathOrError(path, fmt.Sprintf(cwdResolutionErrFmt, path))
+	cwdJoined, err := absPathOrError(wd, path, fmt.Sprintf(cwdResolutionErrFmt, path))
 	if err != nil {
 		return "", err
 	}
@@ -344,50 +389,45 @@ func tryResolveWithGitRoot(path string, cliConfigPath string, source string) (st
 // tryResolveWithConfigPath resolves a path using cliConfigPath as the base,
 // with os.Stat validation and CWD fallback. For runtime sources, CWD is tried
 // first (user expectation on CI). For config sources, config dir is tried first.
-func tryResolveWithConfigPath(path, cliConfigPath, source string) (string, error) {
+func tryResolveWithConfigPath(wd, path, cliConfigPath, source string) (string, error) {
 	// For runtime sources, try CWD first — the user set a relative path in a shell
 	// context (env var, CLI flag, provider param), so they expect CWD-relative.
 	if source == basePathSourceRuntime && path != "" {
-		if resolved, ok := tryCWDRelative(path); ok {
+		if resolved, ok := tryCWDRelative(wd, path); ok {
 			return resolved, nil
 		}
 	}
 
-	// Try config-dir-relative (atmos.yaml dir).
-	if cliConfigPath != "" {
-		if path == "" {
-			return absPathOrError(cliConfigPath, fmt.Sprintf("Cannot resolve config path %q", cliConfigPath))
-		}
+	if cliConfigPath == "" {
+		return absPathOrError(wd, path, fmt.Sprintf("Cannot resolve path %q", path))
+	}
+	return resolveFromConfigDirectory(wd, path, cliConfigPath, source)
+}
 
-		configJoined, err := absPathOrError(filepath.Join(cliConfigPath, path),
-			fmt.Sprintf("Cannot resolve path %q relative to config %q", path, cliConfigPath))
-		if err != nil {
-			return "", err
-		}
-
-		if _, statErr := os.Stat(configJoined); statErr == nil {
-			return configJoined, nil
-		}
-
-		// Config-dir path doesn't exist — try CWD-relative (if not already tried for runtime).
-		if source != basePathSourceRuntime {
-			if resolved, ok := tryCWDRelative(path); ok {
-				return resolved, nil
-			}
-		}
-
-		// Neither exists — return config-dir path for consistent error messages.
+func resolveFromConfigDirectory(wd, path, cliConfigPath, source string) (string, error) {
+	if path == "" {
+		return absPathOrError(wd, cliConfigPath, fmt.Sprintf("Cannot resolve config path %q", cliConfigPath))
+	}
+	configJoined, err := absPathOrError(wd, filepath.Join(cliConfigPath, path), fmt.Sprintf("Cannot resolve path %q relative to config %q", path, cliConfigPath))
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(configJoined); err == nil {
 		return configJoined, nil
 	}
-
-	// No config path: resolve relative to CWD.
-	return absPathOrError(path, fmt.Sprintf("Cannot resolve path %q", path))
+	if source != basePathSourceRuntime {
+		if resolved, ok := tryCWDRelative(wd, path); ok {
+			return resolved, nil
+		}
+	}
+	// Neither exists; retain the config-relative path for consistent diagnostics.
+	return configJoined, nil
 }
 
 // tryCWDRelative attempts to resolve a path relative to CWD and returns it if it exists on disk.
 // Permission/access errors are logged (matching tryResolveWithGitRoot behavior) rather than silently ignored.
-func tryCWDRelative(path string) (string, bool) {
-	cwdJoined, err := absPathOrError(path, fmt.Sprintf(cwdResolutionErrFmt, path))
+func tryCWDRelative(wd, path string) (string, bool) {
+	cwdJoined, err := absPathOrError(wd, path, fmt.Sprintf(cwdResolutionErrFmt, path))
 	if err != nil {
 		return "", false
 	}
@@ -403,13 +443,17 @@ func tryCWDRelative(path string) (string, bool) {
 // getGitRootOrEmpty returns the git repository root path, or empty string if not in a git repo.
 // This is used for base path resolution to anchor simple relative paths to the repo root.
 func getGitRootOrEmpty() string {
+	return getGitRootOrEmptyFrom("")
+}
+
+// getGitRootOrEmptyFrom is getGitRootOrEmpty anchored to wd; an empty wd means the process working directory.
+func getGitRootOrEmptyFrom(wd string) string {
 	// Check if git root discovery is disabled.
-	//nolint:forbidigo // ATMOS_GIT_ROOT_BASEPATH is bootstrap config, not application configuration.
-	if os.Getenv("ATMOS_GIT_ROOT_BASEPATH") == "false" {
+	if configEnvValue("ATMOS_GIT_ROOT_BASEPATH") == "false" {
 		return ""
 	}
 
-	gitRoot, err := u.ProcessTagGitRoot("!repo-root")
+	gitRoot, err := processGitRoot(wd, "!repo-root")
 	if err != nil {
 		log.Trace("Git root detection failed", "error", err)
 		return ""
@@ -419,7 +463,7 @@ func getGitRootOrEmpty() string {
 	// We need to convert it to an absolute path.
 	if gitRoot == "" || gitRoot == "." {
 		// Get absolute path of current directory as fallback.
-		cwd, err := os.Getwd()
+		cwd, err := workingDirOrProcess(wd)
 		if err != nil {
 			return ""
 		}
@@ -431,6 +475,21 @@ func getGitRootOrEmpty() string {
 	}
 
 	return gitRoot
+}
+
+// ResolveBasePath resolves a base_path value to an absolute directory with the same convention
+// AtmosConfigAbsolutePaths applies to atmos.yaml's base_path, anchored to workingDir instead of the
+// process working directory (an empty workingDir means the process working directory). The configDir
+// argument is the directory of the configuration file that declared basePath, and source is "runtime"
+// when the value came from a flag or environment variable.
+func ResolveBasePath(workingDir, basePath, configDir, source string) (string, error) {
+	defer perf.Track(nil, "config.ResolveBasePath")()
+
+	resolved, err := resolveAbsolutePathFrom(workingDir, basePath, configDir, source)
+	if err != nil {
+		return "", err
+	}
+	return u.CleanDuplicatedPath(resolved), nil
 }
 
 func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
@@ -486,6 +545,10 @@ func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
 	}
 	atmosConfig.ExcludeStackAbsolutePaths = excludeStackAbsPaths
 
+	return resolveComponentAbsolutePaths(atmosConfig, atmosBasePathAbs)
+}
+
+func resolveComponentAbsolutePaths(atmosConfig *schema.AtmosConfiguration, atmosBasePathAbs string) error {
 	// Convert Terraform dir to an absolute path.
 	terraformBasePath := u.JoinPath(atmosBasePathAbs, atmosConfig.Components.Terraform.BasePath)
 	terraformDirAbsPath, err := filepath.Abs(terraformBasePath)
@@ -534,6 +597,10 @@ func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
 	}
 	atmosConfig.HelmDirAbsolutePath = helmDirAbsPath
 
+	return resolvePublishingAbsolutePaths(atmosConfig, atmosBasePathAbs)
+}
+
+func resolvePublishingAbsolutePaths(atmosConfig *schema.AtmosConfiguration, atmosBasePathAbs string) error {
 	// Convert Container dir to an absolute path. Unlike Terraform/Helmfile/etc.,
 	// components.container.base_path is a brand-new field: existing atmos.yaml
 	// files never set it, and defaultCliConfig's own default only applies via
@@ -545,18 +612,35 @@ func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
 		atmosConfig.Components.Container.BasePath = "components/container"
 	}
 	containerBasePath := u.JoinPath(atmosBasePathAbs, atmosConfig.Components.Container.BasePath)
-	containerDirAbsPath, err := absPathOrError(containerBasePath, "container base path")
+	containerDirAbsPath, err := absPathOrError("", containerBasePath, "container base path")
 	if err != nil {
 		return err
 	}
 	atmosConfig.ContainerDirAbsolutePath = containerDirAbsPath
+
+	// Convert aws/cloudformation dir to an absolute path. Mirrors the Container fix above:
+	// components."aws/cloudformation".base_path is a brand-new field, so existing atmos.yaml
+	// files never set it, and defaultCliConfig's own default only applies via
+	// mergeDefaultConfig when no config file is found at all. Default it defensively here so
+	// CloudFormationDirAbsolutePath (and any other reader of Components.CloudFormation.BasePath)
+	// always sees "components/cloudformation" instead of silently falling back to the bare
+	// project root.
+	if atmosConfig.Components.CloudFormation.BasePath == "" {
+		atmosConfig.Components.CloudFormation.BasePath = "components/cloudformation"
+	}
+	cloudFormationBasePath := u.JoinPath(atmosBasePathAbs, atmosConfig.Components.CloudFormation.BasePath)
+	cloudFormationDirAbsPath, err := absPathOrError("", cloudFormationBasePath, "aws/cloudformation base path")
+	if err != nil {
+		return err
+	}
+	atmosConfig.CloudFormationDirAbsolutePath = cloudFormationDirAbsPath
 
 	// Convert Vendor base path to an absolute path. Consumers previously re-joined the raw
 	// (possibly still-relative) atmosConfig.BasePath at call time instead of using a
 	// precomputed absolute path -- the same bug shape #2864 fixed for the top-level
 	// base_path itself, just not yet applied here.
 	vendorBasePath := u.JoinPath(atmosBasePathAbs, atmosConfig.Vendor.BasePath)
-	vendorDirAbsPath, err := absPathOrError(vendorBasePath, "vendor base path")
+	vendorDirAbsPath, err := absPathOrError("", vendorBasePath, "vendor base path")
 	if err != nil {
 		return err
 	}
@@ -564,7 +648,7 @@ func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
 
 	// Convert Workflows base path to an absolute path (same rationale as Vendor above).
 	workflowsBasePath := u.JoinPath(atmosBasePathAbs, atmosConfig.Workflows.BasePath)
-	workflowsDirAbsPath, err := absPathOrError(workflowsBasePath, "workflows base path")
+	workflowsDirAbsPath, err := absPathOrError("", workflowsBasePath, "workflows base path")
 	if err != nil {
 		return err
 	}
@@ -575,17 +659,17 @@ func AtmosConfigAbsolutePaths(atmosConfig *schema.AtmosConfiguration) error {
 
 func processStackConfigs(atmosConfig *schema.AtmosConfiguration, configAndStacksInfo *schema.ConfigAndStacksInfo, includeStackAbsPaths, excludeStackAbsPaths []string) error {
 	// If the specified stack name is a logical name, find all stack manifests in the provided paths
-	stackConfigFilesAbsolutePaths, stackConfigFilesRelativePaths, stackIsPhysicalPath, err := FindAllStackConfigsInPathsForStack(
-		*atmosConfig,
+	stackFiles, err := FindAllStackConfigsInPathsForStack(
+		atmosConfig,
 		configAndStacksInfo.Stack,
 		includeStackAbsPaths,
 		excludeStackAbsPaths,
 	)
-	if err != nil {
+	if err != nil && (!atmosConfig.AllowsEmptyStackInventory() || !errors.Is(err, errUtils.ErrNoStackManifestsFound)) {
 		return err
 	}
 
-	if len(stackConfigFilesAbsolutePaths) < 1 {
+	if len(stackFiles.AbsolutePaths) < 1 && !atmosConfig.AllowsEmptyStackInventory() {
 		j, err := u.ConvertToYAML(includeStackAbsPaths)
 		if err != nil {
 			return err
@@ -593,16 +677,16 @@ func processStackConfigs(atmosConfig *schema.AtmosConfiguration, configAndStacks
 		errorMessage := fmt.Sprintf("\nno stack manifests found in the provided "+
 			"paths:\n%s\n\nCheck if `base_path`, 'stacks.base_path', 'stacks.included_paths' and 'stacks.excluded_paths' are correctly set in CLI config "+
 			"files or ENV vars.", j)
-		return errors.New(errorMessage)
+		return fmt.Errorf("%w: %s", errUtils.ErrNoStackManifestsFound, errorMessage)
 	}
 
-	atmosConfig.StackConfigFilesAbsolutePaths = stackConfigFilesAbsolutePaths
-	atmosConfig.StackConfigFilesRelativePaths = stackConfigFilesRelativePaths
+	atmosConfig.StackConfigFilesAbsolutePaths = stackFiles.AbsolutePaths
+	atmosConfig.StackConfigFilesRelativePaths = stackFiles.RelativePaths
 
-	if stackIsPhysicalPath {
+	if stackFiles.Physical {
 		log.Debug("The stack matches the stack manifest",
 			"stack", configAndStacksInfo.Stack,
-			"manifest", stackConfigFilesRelativePaths[0])
+			"manifest", stackFiles.RelativePaths[0])
 		atmosConfig.StackType = "Directory"
 	} else {
 		// The stack is a logical name

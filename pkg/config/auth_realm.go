@@ -3,10 +3,10 @@ package config
 import (
 	"crypto/sha256"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -22,25 +22,25 @@ func setAuthRealm(atmosConfig *schema.AtmosConfiguration) {
 		return
 	}
 
-	if envRealm := os.Getenv(authRealmEnvVar); envRealm != "" {
+	if envRealm := configEnvValue(authRealmEnvVar); envRealm != "" {
 		atmosConfig.Auth.Realm = envRealm
-		atmosConfig.Auth.RealmSource = "env"
+		atmosConfig.Auth.RealmSource = realm.SourceEnv
 		return
 	}
 
 	if atmosConfig.Auth.Realm != "" {
-		atmosConfig.Auth.RealmSource = "config"
+		atmosConfig.Auth.RealmSource = realm.SourceConfig
 		return
 	}
 
 	if atmosConfig.CliConfigPath != "" {
 		atmosConfig.Auth.Realm = hashRealmFromPath(atmosConfig.CliConfigPath)
-		atmosConfig.Auth.RealmSource = "config-path"
+		atmosConfig.Auth.RealmSource = realm.SourceConfigPath
 		return
 	}
 
 	atmosConfig.Auth.Realm = "default"
-	atmosConfig.Auth.RealmSource = "default"
+	atmosConfig.Auth.RealmSource = realm.SourceDefault
 }
 
 func hashRealmFromPath(path string) string {

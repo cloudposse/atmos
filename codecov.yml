@@ -13,15 +13,17 @@ coverage:
           - "**/*.go"
     patch:
       default:
-        target: 85% # Target at least 85% test coverage on new/changed lines
+        target: 90% # Target at least 90% test coverage on new/changed lines
         informational: true # Make patch coverage informational only
         base: auto
         paths:            # Only track Go files for coverage calculations
           - "**/*.go"
   ignore:
+    - "**/*.pb.go" # Generated protobuf and gRPC bindings; gate authored code.
     - "**/mock_*.go"  # Adjust this pattern based on your project structure
     - "mock_*.go"  # Adjust this pattern based on your project structure
     - "**/mock/*.go" # Adjust interface required for mocking
+    - "**/mocks/*.go" # Generated mocks in mocks/ directories (e.g. the vendored saml2aws testify mocks)
     - "**/*_test_helpers.go" # Test helper files (not test files but used only by tests)
     - "**/testhelpers/**" # Test helper packages (used only by tests)
 

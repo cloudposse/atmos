@@ -10,6 +10,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
+	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	metricsprocess "github.com/cloudposse/atmos/pkg/metrics/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -23,9 +24,9 @@ func TestPlugin_GetHookBindings(t *testing.T) {
 	p := &Plugin{}
 	bindings := p.GetHookBindings()
 
-	// Should have 14 bindings: before/after for plan/apply/test/deploy plus
+	// Should have 16 bindings: before/after for plan/apply/test/deploy/destroy plus
 	// before/after aggregate hooks for graph-backed plan/apply/destroy runs.
-	require.Len(t, bindings, 14)
+	require.Len(t, bindings, 16)
 
 	// Verify all bindings have handlers.
 	expectedEvents := []string{
@@ -41,6 +42,8 @@ func TestPlugin_GetHookBindings(t *testing.T) {
 		"after.terraform.test",
 		"before.terraform.deploy",
 		"after.terraform.deploy",
+		"before.terraform.destroy",
+		"after.terraform.destroy",
 		"before.terraform.destroy.aggregate",
 		"after.terraform.destroy.aggregate",
 	}
@@ -424,6 +427,18 @@ func TestPlugin_GetArtifactKey(t *testing.T) {
 		key, err := p.getArtifactKey(info, ciCtx)
 		require.NoError(t, err)
 		assert.Equal(t, "dev-us-east-1/vpc/abc123.tfplan.tar", key)
+	})
+
+	t.Run("source-tree reference key keeps the fixed layout and is recognized as a reference", func(t *testing.T) {
+		info := &schema.ConfigAndStacksInfo{
+			ComponentFromArg: "vpc",
+			Stack:            "dev-us-east-1",
+		}
+		ciCtx := &provider.Context{SHA: "tree-0123abcd-fedcba98"}
+		key, err := p.getArtifactKey(info, ciCtx)
+		require.NoError(t, err)
+		assert.Equal(t, "dev-us-east-1/vpc/tree-0123abcd-fedcba98.tfplan.tar", key)
+		assert.True(t, planfile.IsSourceReference(key))
 	})
 
 	t.Run("nil info returns error", func(t *testing.T) {

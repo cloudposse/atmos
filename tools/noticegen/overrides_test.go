@@ -88,3 +88,31 @@ func TestApplyOverridesSkipsModuleNotInEntries(t *testing.T) {
 	assert.Equal(t, 0, calls, "moduleVersion must not be called for modules with no override rule")
 	assert.Equal(t, "https://original.example/LICENSE", entries[0].URL)
 }
+
+func TestApplyOverridesResolvesPackageLicenseFromParentModule(t *testing.T) {
+	for _, original := range []string{"Unknown", "https://upstream.example/LICENSE"} {
+		t.Run(original, func(t *testing.T) {
+			entries := []LicenseEntry{{Module: "sigs.k8s.io/controller-runtime/pkg", URL: original, License: "Apache-2.0"}}
+			applyOverrides(entries, func(module string) (string, error) {
+				assert.Equal(t, "sigs.k8s.io/controller-runtime", module)
+				return "v0.24.1", nil
+			})
+			assert.Equal(t, "https://github.com/kubernetes-sigs/controller-runtime/blob/v0.24.1/LICENSE", entries[0].URL)
+		})
+	}
+}
+
+// A version whose upstream tag was deleted resolves to the commit the module
+// proxy recorded, so its license URL still works; any other version of the
+// same module falls back to the tag.
+func TestApplyOverridesUsesPinnedCommitForDeletedTag(t *testing.T) {
+	entries := []LicenseEntry{
+		{Module: "github.com/hashicorp/consul/api/v2", URL: "unknown", License: "MPL-2.0"},
+	}
+	applyOverrides(entries, func(string) (string, error) { return "v2.0.0", nil })
+	assert.Equal(t, "https://github.com/hashicorp/consul/blob/782793ebb720f9798e49b125351fba1cd89406b4/api/LICENSE", entries[0].URL)
+
+	entries[0].URL = "unknown"
+	applyOverrides(entries, func(string) (string, error) { return "v2.1.0", nil })
+	assert.Equal(t, "https://github.com/hashicorp/consul/blob/api/v2.1.0/api/LICENSE", entries[0].URL)
+}

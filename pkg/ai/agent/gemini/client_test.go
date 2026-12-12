@@ -3,6 +3,7 @@ package gemini
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func TestExtractConfig(t *testing.T) {
 			},
 			expectedConfig: &base.Config{
 				Enabled:   false,
-				Model:     "gemini-2.5-flash",
+				Model:     DefaultModel,
 				APIKey:    "",
 				MaxTokens: 8192,
 			},
@@ -104,7 +105,7 @@ func TestExtractConfig(t *testing.T) {
 			},
 			expectedConfig: &base.Config{
 				Enabled:   true,
-				Model:     "gemini-2.5-flash",
+				Model:     DefaultModel,
 				APIKey:    "my-gemini-api-key-value",
 				MaxTokens: 8192,
 			},
@@ -123,7 +124,7 @@ func TestExtractConfig(t *testing.T) {
 			},
 			expectedConfig: &base.Config{
 				Enabled:   true,
-				Model:     "gemini-2.5-flash",
+				Model:     DefaultModel,
 				APIKey:    "",
 				MaxTokens: 32768,
 			},
@@ -192,7 +193,7 @@ func TestClientGetters(t *testing.T) {
 func TestDefaultConstants(t *testing.T) {
 	assert.Equal(t, "gemini", ProviderName)
 	assert.Equal(t, 8192, DefaultMaxTokens)
-	assert.Equal(t, "gemini-2.5-flash", DefaultModel)
+	assert.Equal(t, "gemini-3.8-flash", DefaultModel)
 	assert.Equal(t, "GEMINI_API_KEY", DefaultAPIKeyEnvVar)
 }
 
@@ -802,4 +803,72 @@ func TestGeminiMaxTokensVariations(t *testing.T) {
 			assert.Equal(t, tt.expected, client.GetMaxTokens())
 		})
 	}
+}
+
+// Compile-time sentinels: a rename of any schema field used by the timeout tests fails the build.
+var (
+	_ = schema.AtmosConfiguration{AI: schema.AISettings{
+		Enabled:        true,
+		TimeoutSeconds: 1,
+		Providers:      map[string]*schema.AIProviderConfig{"gemini": {ApiKey: "k"}},
+	}}
+)
+
+func TestRequestTimeout(t *testing.T) {
+	assert.Equal(t, base.DefaultRequestTimeout, requestTimeout(nil))
+	assert.Equal(t, base.DefaultRequestTimeout, requestTimeout(&schema.AtmosConfiguration{}))
+	cfg := &schema.AtmosConfiguration{AI: schema.AISettings{TimeoutSeconds: 5}}
+	assert.Equal(t, 5*time.Second, requestTimeout(cfg))
+}
+
+func TestNewClient_PassesConfiguredTimeoutToSDK(t *testing.T) {
+	var got *genai.ClientConfig
+	orig := newGenaiClient
+	newGenaiClient = func(_ context.Context, cc *genai.ClientConfig) (*genai.Client, error) {
+		got = cc
+		return &genai.Client{}, nil
+	}
+	t.Cleanup(func() { newGenaiClient = orig })
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			Enabled:        true,
+			TimeoutSeconds: 7,
+			Providers: map[string]*schema.AIProviderConfig{
+				"gemini": {ApiKey: "test-key"},
+			},
+		},
+	}
+
+	client, err := NewClient(context.Background(), atmosConfig)
+	require.NoError(t, err)
+	require.NotNil(t, client)
+	require.NotNil(t, got)
+	require.NotNil(t, got.HTTPOptions.Timeout)
+	assert.Equal(t, 7*time.Second, *got.HTTPOptions.Timeout)
+}
+
+func TestParseGeminiResponse_CountsThoughtsTokensAsOutput(t *testing.T) {
+	response := &genai.GenerateContentResponse{
+		Candidates: []*genai.Candidate{
+			{
+				Content:      &genai.Content{Parts: []*genai.Part{{Text: "Answer"}}},
+				FinishReason: genai.FinishReasonStop,
+			},
+		},
+		UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount:     10,
+			CandidatesTokenCount: 5,
+			ThoughtsTokenCount:   20,
+			TotalTokenCount:      35,
+		},
+	}
+
+	result, err := parseGeminiResponse(response)
+
+	require.NoError(t, err)
+	require.NotNil(t, result.Usage)
+	assert.Equal(t, int64(10), result.Usage.InputTokens)
+	assert.Equal(t, int64(25), result.Usage.OutputTokens)
+	assert.Equal(t, int64(35), result.Usage.TotalTokens)
 }

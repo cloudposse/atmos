@@ -1,0 +1,14 @@
+name: qa
+vars:
+  stage: qa
+components:
+  terraform:
+    hello:
+      metadata:
+        terraform_workspace: default
+      backend_type: local
+      backend:
+        local:
+          path: qa-hello.tfstate
+      vars:
+        greeting: Hello from QA

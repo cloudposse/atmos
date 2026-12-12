@@ -3,6 +3,7 @@ package step
 import (
 	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ func init() {
 func (h *ContainerHandler) Validate(step *schema.WorkflowStep) error {
 	defer perf.Track(nil, "step.ContainerHandler.Validate")()
 
+	if err := h.ValidateOutput(step); err != nil {
+		return err
+	}
 	action := containerStepAction(step)
 	switch action {
 	case containerActionBuild:
@@ -66,6 +70,12 @@ func (h *ContainerHandler) Execute(ctx context.Context, step *schema.WorkflowSte
 // ExecuteWithWorkflow runs the container step with workflow output inheritance.
 func (h *ContainerHandler) ExecuteWithWorkflow(ctx context.Context, step *schema.WorkflowStep, vars *Variables, workflow *schema.WorkflowDefinition) (*StepResult, error) {
 	defer perf.Track(nil, "step.ContainerHandler.ExecuteWithWorkflow")()
+
+	// Render a templated `output:` before anything runs, so an unknown mode fails the step.
+	step, err := resolveOutputStep(step, vars)
+	if err != nil {
+		return nil, err
+	}
 
 	switch containerStepAction(step) {
 	case containerActionBuild:
@@ -168,9 +178,18 @@ func firstString(values []string) string {
 	return values[0]
 }
 
-func (h *ContainerHandler) writeOutput(step *schema.WorkflowStep, workflow *schema.WorkflowDefinition, stdout, stderr string) {
+func (h *ContainerHandler) writeOutput(step *schema.WorkflowStep, workflow *schema.WorkflowDefinition, stdout, stderr string, writers ...OutputWriters) {
 	mode := GetOutputMode(step, workflow)
 	if mode == OutputModeNone {
+		return
+	}
+	if len(writers) > 0 && (writers[0].Stdout != nil || writers[0].Stderr != nil) {
+		writer := &OutputModeWriter{mode: mode, writers: writers[0]}
+		_, _, _ = writer.executeScoped(func(out, diagnostic io.Writer) error {
+			_, _ = io.WriteString(out, stdout)
+			_, _ = io.WriteString(diagnostic, stderr)
+			return nil
+		})
 		return
 	}
 	if stdout != "" {
@@ -197,12 +216,28 @@ func isValidContainerCleanup(value string) bool {
 	return value == "" || value == container.CleanupAlways || value == container.CleanupOnSuccess || value == container.CleanupNever
 }
 
-func invalidContainerField(step *schema.WorkflowStep, field, value, explanation string) error {
+// invalidContainerField reports a field whose value is not acceptable. The explanation names the
+// step, the field and (when there is one) the offending value; hint says how to fix it.
+func invalidContainerField(step *schema.WorkflowStep, field, value, hint string) error {
+	builder := errUtils.Build(errUtils.ErrStepFieldInvalid).
+		WithContext("step", step.Name).
+		WithContext("field", field)
+	if value == "" {
+		builder = builder.WithExplanationf("Step `%s` has an invalid `%s`.", step.Name, field)
+	} else {
+		builder = builder.WithContext("value", value).
+			WithExplanationf("Step `%s` has an invalid `%s` (got `%s`).", step.Name, field, value)
+	}
+	return builder.WithHint(hint).Err()
+}
+
+// missingContainerField reports a required field that is not set.
+func missingContainerField(step *schema.WorkflowStep, field, hint string) error {
 	return errUtils.Build(errUtils.ErrStepFieldRequired).
 		WithContext("step", step.Name).
 		WithContext("field", field).
-		WithContext("value", value).
-		WithExplanationf("%s (got `%s`)", explanation, value).
+		WithExplanationf("Step `%s` is missing required field `%s`.", step.Name, field).
+		WithHint(hint).
 		Err()
 }
 

@@ -41,7 +41,7 @@ atmos terraform planfile upload <component> [flags]
   <dd>Git SHA for metadata. Default: current HEAD.</dd>
 
   <dt>`--store`</dt>
-  <dd>Storage backend to use (default from config).</dd>
+  <dd>Storage backend to use: a store name from `components.terraform.planfiles.stores` (with its `identity`) or a store type such as `aws/s3`. Overrides `planfiles.default` and `planfiles.priority`; when omitted, the store is selected the same way as for the `--ci` hooks. See [Planfile Storage](/ci/planfile-storage). Can also be set with `ATMOS_PLANFILE_STORE`.</dd>
 </dl>
 
 ## Examples

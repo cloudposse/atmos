@@ -49,7 +49,9 @@ Terraform components and Atmos stacks. Almost everything in Atmos is configurabl
 Below is the minimum recommended configuration for Atmos to work with Terraform and to configure [Atmos components](/components)
 and [Atmos stacks](/learn/stacks). Copy this YAML config below into your `atmos.yaml` file.
 
-<EmbedFile filePath="examples/demo-stacks/atmos.yaml" />
+<EmbedFile filePath="examples/quick-start-simple/atmos.yaml" />
+
+This configuration selects OpenTofu (`tofu`). The station catalog declares its version in `dependencies.tools`, so Atmos installs it when a Terraform command needs it.
 
 <Note>For the description of all the sections, refer to [CLI Configuration](/cli/configuration).</Note>
 </Step>
@@ -70,12 +72,11 @@ And here's what all that means...
     Atmos matches the slug `dev` by evaluating the template `{{ .vars.stage }}` against stack configuration
     in the stacks directory.
   </dd>
-
-  <dt>`logs.level`</dt>
-  <dd>
-    Set to `Info` to see the most helpful logs. You can also set it to `Trace` to see all the logs, which is helpful for debugging.
-  </dd>
 </dl>
+
+No logging configuration is needed. Atmos displays user-facing status messages independently of the
+log level, which defaults to `Warning`. For troubleshooting, temporarily set `ATMOS_LOGS_LEVEL=Debug`
+when running a command.
 
 ### Path Configuration
 
@@ -97,23 +98,14 @@ Well-known paths are how Atmos finds all your stack configurations, components, 
   <dt>`stacks.excluded_paths`</dt>
   <dd>List of file paths to the top-level stacks in the `stacks` directory to exclude from search when Atmos searches for the stack where the component is defined when executing `atmos` commands</dd>
 
-  <dt>`workflows.base_path`</dt>
-  <dd>The base path to Atmos [Workflows](/workflows) files</dd>
 </dl>
 
 
 <details>
 <summary>Advanced Options</summary>
 <dl>
-  <dt>`components.terraform.apply_auto_approve`</dt>
-  <dd>if set to `true`, Atmos automatically adds the `-auto-approve` option to instruct Terraform to apply the plan without
-  asking for confirmation when executing `terraform apply` command</dd>
-
   <dt>`components.terraform.deploy_run_init`</dt>
   <dd>if set to `true`, Atmos runs `terraform init` before executing [`atmos terraform deploy`](/cli/commands/terraform/deploy) command</dd>
-
-  <dt>`components.terraform.init_run_reconfigure`</dt>
-  <dd>if set to `true`, Atmos automatically adds the `-reconfigure` option to update the backend configuration when executing `terraform init` command</dd>
 
   <dt>`components.terraform.auto_generate_backend_file`</dt>
   <dd>if set to `true`, Atmos automatically generates the Terraform backend file from the component configuration when executing `terraform plan` and `terraform apply` commands</dd>

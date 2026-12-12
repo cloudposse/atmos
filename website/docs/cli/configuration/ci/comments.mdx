@@ -7,15 +7,12 @@ description: Configure GitHub pull-request comments with Terraform plan summarie
 
 import Intro from '@site/src/components/Intro'
 import File from '@site/src/components/File'
-import Experimental from '@site/src/components/Experimental'
 
 <Intro>
 The `ci.comments` section configures automatic GitHub pull-request comments with Terraform plan
 summaries, similar to tools like tfcmt and Atlantis. Comments are opt-in and are posted only when
 `atmos terraform plan` runs in a pull-request context with a rendered summary available.
 </Intro>
-
-<Experimental />
 
 ## Configuration
 
@@ -55,6 +52,35 @@ ci:
     **Default:** `upsert`
   </dd>
 </dl>
+
+## Comments without a pull request
+
+The [`ci.comment`](/functions/automation/ci.comment) function in a script takes a `target` of `auto`, `pr`, or
+`commit`. With the default `auto`, a run that has a pull request comments on it, and any other run (a `push`, for
+example) comments on the commit. Commit comments need the `contents: write` permission instead of
+`pull-requests: write`. Both kinds are gated by `ci.comments.enabled`.
+
+## Link to the full run
+
+When the CI provider reports a run URL (GitHub Actions, Gitea Actions, or `ATMOS_CI_RUN_URL`, `CI_JOB_URL`, or
+`BUILD_URL` for other systems), each Terraform plan comment ends with a "View full run" link to the run, whose job
+summary and logs hold the complete output. GitHub limits a comment to 65,536 bytes; when a plan comment exceeds it, Atmos
+truncates the body and the truncation notice at the top of the comment links to the run as well. Without a run URL, the
+comment is unchanged.
+
+## Container image comments
+
+The `atmos container build` and `atmos container push` commands post one image summary comment per
+`registry/repository`, so pushing a new tag updates the existing comment instead of adding another. The comment is
+attempted only when `ci.comments.enabled` is on; with comments off, nothing is previewed in the log. A comment body
+longer than 65,000 characters is truncated with a note, and a failed post is logged as a warning without failing the
+build. See [container components](/stacks/components/container).
+
+## Fork pull requests
+
+Comments are held for a pull request from a fork under the elevated `pull_request_target` and `workflow_run` events.
+Native Terraform plan comments go through the same gate as comments from scripts. See the
+[fork posting gate](/cli/configuration/ci#fork-posting-gate).
 
 ## Environment Variables
 

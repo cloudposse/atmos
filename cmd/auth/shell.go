@@ -67,6 +67,10 @@ func init() {
 
 	// Add to parent command.
 	authCmd.AddCommand(authShellCmd)
+	internal.RegisterCommandMetadata(
+		authShellCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/auth/shell"),
+	)
 }
 
 // executeAuthShellCommand is the main execution function for auth shell command.
@@ -137,6 +141,12 @@ func resolveIdentityNameForShell(cmd *cobra.Command, v *viper.Viper, authManager
 		identityName = v.GetString(IdentityFlagName)
 	}
 
+	// `--identity=false` disables authentication; an unauthenticated shell is
+	// just the user's own shell, so reject it instead of looking up "false".
+	if err := checkIdentityNotDisabled("shell", identityName); err != nil {
+		return "", err
+	}
+
 	// Check if user wants to interactively select identity.
 	forceSelect := identityName == IdentityFlagSelectValue
 
@@ -170,7 +180,7 @@ func prepareShellEnvironment(authManager auth.AuthManager, identityName string, 
 			if errors.Is(err, errUtils.ErrUserAborted) {
 				return nil, "", errUtils.ErrUserAborted
 			}
-			return nil, "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrAuthenticationFailed, err)
+			return nil, "", errUtils.EnsureAuthenticationFailed(err)
 		}
 	}
 

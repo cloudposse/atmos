@@ -96,6 +96,10 @@ atmos invalid-command           # Unknown command → usage message
 - Renders using: `showUsageAndExit()` or `showFlagUsageAndExit()`
 - Output: stderr (errors should go to stderr, not stdout)
 
+**Missing subcommand in a custom group**
+
+Given a custom `secrets` command with children `scan` and `report`, no positional arguments, no steps, and no default subcommand, `atmos secrets` exits with status 1 and uses the shared incorrect-usage renderer. The message identifies the group, lists its children, and suggests `atmos secrets --help`. Groups with runnable steps or a configured default subcommand retain their execution behavior.
+
 ### Color Rendering Architecture
 
 #### Color Profile System

@@ -206,6 +206,12 @@ Implemented in `toolchain/installer.go`:
 - PATH bomb protection (validates paths during extraction)
 - Decompression size limits (prevents zip bombs)
 
+**Install destination in success messages**
+
+When an install reports the binary’s location, display a path relative to the working directory if the binary is beneath it. Otherwise, abbreviate the user’s home directory as `~` when applicable. Use the absolute path for destinations outside both directories. This follows the [profile path display convention](../../pkg/profile/profile.go) and applies to both direct installs and automatic dependency installs.
+
+For example, installing TruffleHog from the home directory displays `.cache/atmos/toolchain/bin/trufflesecurity/trufflehog/v3.100.1/trufflehog`. From a project elsewhere, the same install displays `~/.cache/atmos/toolchain/bin/trufflesecurity/trufflehog/v3.100.1/trufflehog`.
+
 #### 6. HTTP Client with GitHub Authentication
 
 Implemented in `toolchain/http_client.go`:

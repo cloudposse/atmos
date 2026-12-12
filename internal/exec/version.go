@@ -1,9 +1,11 @@
 package exec
 
 import (
+	"context"
 	"crypto/fips140"
 	_ "embed"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -13,9 +15,11 @@ import (
 	tuiUtils "github.com/cloudposse/atmos/internal/tui/utils"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
+	"github.com/cloudposse/atmos/pkg/installer"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/upgrade"
 	u "github.com/cloudposse/atmos/pkg/utils"
 
 	"github.com/cloudposse/atmos/pkg/version"
@@ -44,7 +48,17 @@ func NewVersionExec(atmosConfig *schema.AtmosConfiguration) *versionExec {
 			return u.GetLatestGitHubRepoRelease("cloudposse", "atmos")
 		},
 		printMessage: func(s string) { _ = data.Writeln(s) },
-		printMessageToUpgradeToAtmosLatestRelease: u.PrintMessageToUpgradeToAtmosLatestRelease,
+		printMessageToUpgradeToAtmosLatestRelease: func(latestVersion string) {
+			root := ""
+			if atmosConfig != nil {
+				root = atmosConfig.Toolchain.InstallPath
+				if root != "" && !filepath.IsAbs(root) {
+					root = filepath.Join(atmosConfig.BasePathAbsolute, root)
+				}
+			}
+			installation := installer.Detect(context.Background(), installer.WithNativeRoots(root))
+			upgrade.PrintNotice(version.Version, latestVersion, installation.UpgradeHint(latestVersion))
+		},
 		loadCacheConfig:       cfg.LoadCache,
 		shouldCheckForUpdates: cfg.ShouldCheckForUpdates,
 	}
@@ -77,7 +91,7 @@ func (v versionExec) Execute(checkFlag bool, format string) error {
 	}
 
 	if updatedVersion, ok := v.GetLatestVersion(false); ok {
-		u.PrintMessageToUpgradeToAtmosLatestRelease(updatedVersion)
+		v.printMessageToUpgradeToAtmosLatestRelease(updatedVersion)
 	}
 	return nil
 }
@@ -161,14 +175,9 @@ func (v versionExec) GetLatestVersion(forceCheck bool) (string, bool) {
 		return "", false
 	}
 
-	// Trim "v" prefix to compare versions.
-	latestVersion := strings.TrimPrefix(latestReleaseTag, "v")
-	currentVersion := strings.TrimPrefix(version.Version, "v")
-
-	if latestVersion != currentVersion {
-		return latestVersion, true
-	}
-	return "", false
+	// Compare semantically (accepting a "v" prefix) so a newer build or prerelease is never
+	// told to "update" to an older release.
+	return upgrade.NewerRelease(version.Version, latestReleaseTag)
 }
 
 func (v versionExec) displayVersionInFormat(forceCheck bool, format string) error {
@@ -217,15 +226,17 @@ func (v versionExec) checkRelease() {
 		log.Debug("Did not get release tag", "err", err, "latestReleaseTag", latestReleaseTag)
 		return
 	}
-	latestRelease := strings.TrimPrefix(latestReleaseTag, "v")
-	currentRelease := strings.TrimPrefix(version.Version, "v")
-
-	if latestRelease == currentRelease {
+	order, ok := upgrade.CompareVersions(version.Version, latestReleaseTag)
+	switch {
+	case !ok:
+		// An unparsable version (such as a development build) cannot be ordered, so suggest nothing.
+		log.Debug("Skipped version check", "version", version.Version, "latestReleaseTag", latestReleaseTag)
+	case order < 0:
+		v.printMessageToUpgradeToAtmosLatestRelease(strings.TrimPrefix(latestReleaseTag, "v"))
+	default:
 		ui.Writeln("")
 		ui.Success("You are running the latest version of Atmos")
 		ui.Writeln("")
-		log.Debug("Version check completed", "version", latestRelease)
-	} else {
-		v.printMessageToUpgradeToAtmosLatestRelease(latestRelease)
+		log.Debug("Version check completed", "version", version.Version, "latestReleaseTag", latestReleaseTag)
 	}
 }

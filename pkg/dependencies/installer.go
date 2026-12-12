@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	execPkg "os/exec"
 	"path/filepath"
@@ -142,17 +143,20 @@ func NewInstaller(atmosConfig *schema.AtmosConfiguration, opts ...InstallerOptio
 	toolsDir := toolchain.GetInstallPath()
 	if atmosConfig != nil && atmosConfig.Toolchain.InstallPath != "" {
 		toolsDir = atmosConfig.Toolchain.InstallPath
+		if atmosConfig.BasePathAbsolute != "" && !filepath.IsAbs(toolsDir) {
+			toolsDir = filepath.Join(atmosConfig.BasePathAbsolute, toolsDir)
+		}
 	}
 	binDir := filepath.Join(toolsDir, "bin")
 
 	// Create toolchain installer with correct binDir for binary path detection.
-	tcInstaller := toolchain.NewInstallerWithBinDir(binDir)
+	tcInstaller := toolchain.NewInstaller(toolchain.WithBinDir(binDir), toolchain.WithAtmosConfig(atmosConfig))
 
 	inst := &Installer{
 		atmosConfig:            atmosConfig,
 		resolver:               tcInstaller.GetResolver(),
-		installFunc:            toolchain.RunInstall,
-		batchInstallFunc:       toolchain.RunInstallBatch,
+		installFunc:            func(spec string, _, _, _, _ bool) error { return toolchain.RunAutomaticInstall(spec) },
+		batchInstallFunc:       toolchain.RunAutomaticInstallBatch,
 		fileExistsFunc:         fileExists,
 		binaryPathFinder:       tcInstaller, // Uses FindBinaryPath() for proper binary detection.
 		versionLister:          aqua.NewAquaRegistry(),
@@ -582,6 +586,9 @@ func BuildToolchainPATH(atmosConfig *schema.AtmosConfiguration, dependencies map
 	toolsDir := toolchain.GetInstallPath()
 	if atmosConfig != nil && atmosConfig.Toolchain.InstallPath != "" {
 		toolsDir = atmosConfig.Toolchain.InstallPath
+		if atmosConfig.BasePathAbsolute != "" && !filepath.IsAbs(toolsDir) {
+			toolsDir = filepath.Join(atmosConfig.BasePathAbsolute, toolsDir)
+		}
 	}
 	binDir := filepath.Join(toolsDir, "bin")
 
@@ -621,7 +628,10 @@ func collectToolchainDirs(locator *toolchain.Installer, resolver toolchain.ToolR
 
 	var paths []string
 	seen := make(map[string]struct{})
-	for tool, version := range dependencies {
+	// Visit tools in name order: directory order decides which same-named executable runs,
+	// so it must not depend on map iteration order.
+	for _, tool := range slices.Sorted(maps.Keys(dependencies)) {
+		version := dependencies[tool]
 		// Resolve tool to owner/repo using the shared resolver.
 		owner, repo, err := resolver.Resolve(tool)
 		if err != nil {

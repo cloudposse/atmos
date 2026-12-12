@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/downloader"
-	"github.com/cloudposse/atmos/pkg/oci"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/vendor"
@@ -27,8 +27,12 @@ const (
 type VendorSourceOption func(*vendorSourceOptions)
 
 type vendorSourceOptions struct {
-	replaceTarget bool
-	baseDir       string
+	replaceTarget   bool
+	baseDir         string
+	preserveRuntime bool
+	componentConfig map[string]any
+	artifact        *downloader.ResolvedArtifact
+	metadata        func(string) error
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.
@@ -52,11 +56,7 @@ func WithBaseDir(baseDir string) VendorSourceOption {
 
 // VendorSource vendors a component source to the target directory.
 // It uses go-getter via the existing downloader infrastructure.
-// Note: Authentication is not yet supported - credentials must be configured
-// via environment variables or cloud provider credential chains.
-// The context bounds the OCI download path (downloadOCISource derives a
-// DefaultVendorTimeout deadline from it); go-getter downloads keep their own
-// explicit timeout parameter independent of it.
+// Downloads preserve caller cancellation and scoped source credentials.
 func VendorSource(
 	ctx context.Context,
 	atmosConfig *schema.AtmosConfiguration,
@@ -71,6 +71,36 @@ func VendorSource(
 		option(&vendorOpts)
 	}
 
+	if vendorOpts.preserveRuntime {
+		return vendorSourcePreserving(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
+	}
+	return vendorSource(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
+}
+
+func vendorSource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, sourceSpec *schema.VendorComponentSource, targetDir string, vendorOpts vendorSourceOptions) error {
+	if err := validateVendorSource(sourceSpec, targetDir); err != nil {
+		return err
+	}
+
+	uri, err := normalizedSourceURI(sourceSpec, vendorOpts.baseDir)
+	if err != nil {
+		return err
+	}
+
+	if localDir, ok, err := localDirectorySource(uri); err != nil {
+		return err
+	} else if ok {
+		if err := copySourceToTarget(localDir, targetDir, sourceSpec, vendorOpts); err != nil {
+			return err
+		}
+		return vendorOpts.captureArtifact(ctx, atmosConfig, uri, targetDir, downloader.FetchMetadata{})
+	}
+
+	return vendorRemoteSource(ctx, atmosConfig, sourceSpec, targetDir, vendorResolvedOptions{vendorSourceOptions: vendorOpts, uri: uri})
+}
+
+// validateVendorSource checks the source specification and the target directory before vendoring.
+func validateVendorSource(sourceSpec *schema.VendorComponentSource, targetDir string) error {
 	if sourceSpec == nil {
 		return errUtils.Build(errUtils.ErrNilParam).
 			WithExplanation("source specification cannot be nil").
@@ -82,186 +112,43 @@ func VendorSource(
 			WithExplanation("source URI is required").
 			Err()
 	}
-	if err := validateVendorTargetDir(targetDir); err != nil {
-		return err
+	return validateVendorTargetDir(targetDir)
+}
+
+func resolveLocalSubdirURI(uri, baseDir string) (string, error) {
+	root, subdir, ok := vendor.LocalRootSubdir(uri)
+	if !ok {
+		return uri, nil
 	}
-
-	// Resolve version into URI if specified separately.
-	uri := resolveSourceURI(sourceSpec)
-
-	// Normalize the URI for go-getter using the same logic as regular vendoring.
-	uri = vendor.NormalizeURI(uri)
-	if vendor.IsLocalPath(uri) && !filepath.IsAbs(uri) {
-		absURI, err := resolveLocalSourcePath(uri, vendorOpts.baseDir)
+	if err := validateLocalSubdir(subdir); err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(root) {
+		absolute, err := resolveLocalSourcePath(root, baseDir)
 		if err != nil {
-			return errUtils.Build(errUtils.ErrSourceInvalidSpec).
-				WithCause(err).
-				WithExplanation("Failed to resolve local source path").
-				WithContext("uri", uri).
-				Err()
+			return "", err
 		}
-		uri = absURI
+		root = absolute
 	}
-
-	if localDir, ok, err := localDirectorySource(uri); err != nil {
-		return err
-	} else if ok {
-		return copySourceToTarget(localDir, targetDir, sourceSpec, vendorOpts)
-	}
-
-	if !vendorOpts.replaceTarget {
-		if _, err := os.Stat(targetDir); err == nil {
-			return errUtils.Build(errUtils.ErrSourceCopyFailed).
-				WithExplanation("Target directory already exists").
-				WithContext("target", targetDir).
-				WithHint("Remove the target directory or enable replacement before provisioning").
-				Err()
-		} else if err != nil && !os.IsNotExist(err) {
-			return errUtils.Build(errUtils.ErrSourceCopyFailed).
-				WithCause(err).
-				WithExplanation("Failed to inspect target directory").
-				WithContext("target", targetDir).
-				Err()
-		} else if targetPathBlockedByFile(targetDir) {
-			// os.Stat(targetDir) alone isn't enough: when an ancestor of targetDir is a
-			// regular file (not a directory), Unix reports ENOTDIR (distinct from
-			// ErrNotExist, caught above), but Windows reports the equivalent stat error
-			// as ErrNotExist, so it would otherwise fall through to a doomed download.
-			return errUtils.Build(errUtils.ErrSourceCopyFailed).
-				WithExplanation("Failed to inspect target directory").
-				WithContext("target", targetDir).
-				WithHint("An ancestor of the target directory is a file, not a directory").
-				Err()
-		}
-	}
-
-	// Generate a unique temp path for the download staging area.
-	//
-	// We use os.MkdirTemp to reserve a unique name, then immediately remove the
-	// directory before passing the path to go-getter. This is necessary for
-	// file:// URIs: go-getter's FileGetter.Get creates a symlink at dst (rather
-	// than copying files), which requires dst to not already exist. If dst is
-	// a pre-created real directory, FileGetter returns "destination exists and is
-	// not a symlink". Removing the empty directory before the fetch lets FileGetter
-	// create the symlink; the subsequent vendor.CopyToTarget then copies through it.
-	// For remote sources, go-getter creates the directory itself when needed.
-	tempDir, err := os.MkdirTemp("", "atmos-source-*")
-	if err != nil {
-		return errUtils.Build(errUtils.ErrCreateTempDir).
-			WithCause(err).
-			WithExplanation("Failed to create temporary directory for download").
-			Err()
-	}
-	// Remove the empty directory so go-getter can create it as a symlink (for
-	// file:// URIs) or recreate it as a real directory (for remote URIs).
-	if removeErr := os.Remove(tempDir); removeErr != nil && !os.IsNotExist(removeErr) {
-		return errUtils.Build(errUtils.ErrCreateTempDir).
-			WithCause(removeErr).
-			WithExplanation("Failed to prepare temporary directory for download").
-			Err()
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Download the source into tempDir. OCI registries aren't a go-getter scheme
-	// (there is no getter.Getter implementation for them, and go-getter's model
-	// doesn't fit pulling registry layers), so oci:// sources go through pkg/oci
-	// directly; everything else still goes through go-getter.
-	if err := downloadSource(ctx, atmosConfig, sourceSpec, uri, tempDir); err != nil {
-		return err
-	}
-
-	// Ensure target parent directory exists.
-	if err := os.MkdirAll(filepath.Dir(targetDir), TargetDirPermissions); err != nil {
-		return errUtils.Build(errUtils.ErrSourceCopyFailed).
-			WithCause(err).
-			WithExplanation("Failed to create target parent directory").
-			WithContext("target", targetDir).
-			Err()
-	}
-
-	// Remove existing target directory if it exists and replacement is allowed.
-	if _, err := os.Stat(targetDir); err == nil {
-		if !vendorOpts.replaceTarget {
-			return errUtils.Build(errUtils.ErrSourceCopyFailed).
-				WithExplanation("Target directory already exists").
-				WithContext("target", targetDir).
-				WithHint("Remove the target directory or enable replacement before provisioning").
-				Err()
-		}
-		if err := os.RemoveAll(targetDir); err != nil {
-			return errUtils.Build(errUtils.ErrSourceCopyFailed).
-				WithCause(err).
-				WithExplanation("Failed to remove existing target directory").
-				WithContext("target", targetDir).
-				Err()
-		}
-	} else if err != nil && !os.IsNotExist(err) {
-		return errUtils.Build(errUtils.ErrSourceCopyFailed).
-			WithCause(err).
-			WithExplanation("Failed to inspect target directory").
-			WithContext("target", targetDir).
-			Err()
-	}
-
-	// Copy from temp to target using the same code path as regular vendoring.
-	err = vendor.CopyToTarget(tempDir, targetDir, vendor.CopyOptions{
-		IncludedPaths: sourceSpec.IncludedPaths,
-		ExcludedPaths: sourceSpec.ExcludedPaths,
-	})
-	if err != nil {
-		return errUtils.Build(errUtils.ErrSourceCopyFailed).
-			WithCause(err).
-			WithExplanation("Failed to copy source to target directory").
-			WithContext("source", tempDir).
-			WithContext("target", targetDir).
-			Err()
-	}
-
-	return nil
+	return root + "//" + subdir, nil
 }
 
-// downloadSource populates tempDir from uri, branching between the OCI-native
-// path (oci.ProcessImage) and go-getter for everything else.
-func downloadSource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, sourceSpec *schema.VendorComponentSource, uri, tempDir string) error {
-	if vendor.IsOCIURI(uri) {
-		return downloadOCISource(ctx, atmosConfig, uri, tempDir)
-	}
-	return downloadGoGetterSource(atmosConfig, sourceSpec, uri, tempDir)
-}
-
-// downloadOCISource pulls an oci:// source directly via pkg/oci. Go-containerregistry
-// doesn't understand the "oci://" scheme prefix itself, so it's trimmed first (mirroring
-// the legacy vendor pull path in internal/exec/vendor_component_utils.go). The pull is
-// bounded to DefaultVendorTimeout, matching the go-getter path's explicit timeout.
-func downloadOCISource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, uri, tempDir string) error {
-	ctx, cancel := context.WithTimeout(ctx, DefaultVendorTimeout)
-	defer cancel()
-
-	imageRef := strings.TrimPrefix(uri, "oci://")
-	if err := oci.ProcessImage(ctx, atmosConfig, imageRef, tempDir); err != nil {
-		return errUtils.Build(errUtils.ErrSourceProvision).
-			WithCause(err).
-			WithExplanation("Failed to download OCI source").
-			WithContext("uri", uri).
-			WithHint("Verify the source URI is accessible and credentials are configured").
-			Err()
-	}
-	return nil
-}
-
-// downloadGoGetterSource fetches a non-OCI source via the go-getter downloader.
-func downloadGoGetterSource(atmosConfig *schema.AtmosConfiguration, sourceSpec *schema.VendorComponentSource, uri, tempDir string) error {
+// downloadSourceWithMetadata populates tempDir from uri through the shared go-getter downloader
+// and returns its fetch receipt. OCI sources (oci://) need no special handling: the downloader
+// registers an OCI getter alongside the other protocols.
+func downloadSourceWithMetadata(ctx context.Context, atmosConfig *schema.AtmosConfiguration, sourceSpec *schema.VendorComponentSource, uri, tempDir string) (downloader.FetchMetadata, error) {
 	downloadOpts := []downloader.GoGetterOption{downloader.WithRetryConfig(effectiveRetryConfig(sourceSpec))}
 	dl := downloader.NewGoGetterDownloader(atmosConfig, downloadOpts...)
-	if err := dl.Fetch(uri, tempDir, downloader.ClientModeAny, DefaultVendorTimeout); err != nil {
-		return errUtils.Build(errUtils.ErrSourceProvision).
+	metadata, err := dl.(downloader.ContextFileDownloader).FetchWithMetadataContext(ctx, uri, tempDir, downloader.ClientModeAny, DefaultVendorTimeout)
+	if err != nil {
+		return downloader.FetchMetadata{}, errUtils.Build(errUtils.ErrSourceProvision).
 			WithCause(err).
 			WithExplanation("Failed to download source").
 			WithContext("uri", uri).
 			WithHint("Verify the source URI is accessible and credentials are configured").
 			Err()
 	}
-	return nil
+	return metadata, nil
 }
 
 // Bounded default retry policy for source downloads that do not configure
@@ -306,7 +193,11 @@ func effectiveRetryConfig(sourceSpec *schema.VendorComponentSource) *schema.Retr
 	return defaultSourceRetryConfig()
 }
 
+// localDirectorySource recognizes existing local directories while leaving remote URIs to the downloader.
 func localDirectorySource(uri string) (string, bool, error) {
+	if root, subdir, ok := vendor.LocalRootSubdir(uri); ok {
+		return localSubdirectorySource(root, subdir)
+	}
 	switch {
 	case vendor.IsFileURI(uri):
 		path, err := fileURIPath(uri)
@@ -321,6 +212,24 @@ func localDirectorySource(uri string) (string, bool, error) {
 	}
 }
 
+func validateLocalSubdir(subdir string) error {
+	if subdir == "" || filepath.IsAbs(subdir) || filepath.VolumeName(subdir) != "" || strings.HasPrefix(subdir, "/") || strings.HasPrefix(subdir, `\`) {
+		return errUtils.Build(errUtils.ErrSourceInvalidSpec).WithExplanation("Local module subdirectory must stay inside its source root").Err()
+	}
+	for _, part := range strings.Split(filepath.ToSlash(subdir), "/") {
+		if part == "" || part == "." || part == ".." {
+			return errUtils.Build(errUtils.ErrSourceInvalidSpec).WithExplanation("Local module subdirectory must stay inside its source root").Err()
+		}
+	}
+	return nil
+}
+
+func localSubdirWithin(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// validateVendorTargetDir rejects empty, parent-relative, and filesystem-root provisioning destinations.
 func validateVendorTargetDir(targetDir string) error {
 	trimmed := strings.TrimSpace(targetDir)
 	cleaned := filepath.Clean(trimmed)
@@ -334,6 +243,7 @@ func validateVendorTargetDir(targetDir string) error {
 	return nil
 }
 
+// isFilesystemRoot recognizes platform roots, including Windows drive and volume roots.
 func isFilesystemRoot(path string) bool {
 	if path == string(filepath.Separator) {
 		return true
@@ -367,6 +277,7 @@ func targetPathBlockedByFile(path string) bool {
 	}
 }
 
+// fileURIPath converts local file URIs to native paths and leaves remote file hosts unresolved.
 func fileURIPath(uri string) (string, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
@@ -392,6 +303,7 @@ func fileURIPath(uri string) (string, error) {
 	return filepath.FromSlash(path), nil
 }
 
+// isWindowsDriveHost recognizes a drive letter encoded as the host of a file URI.
 func isWindowsDriveHost(host string) bool {
 	if len(host) != 2 || host[1] != ':' {
 		return false
@@ -399,6 +311,7 @@ func isWindowsDriveHost(host string) bool {
 	return (host[0] >= 'A' && host[0] <= 'Z') || (host[0] >= 'a' && host[0] <= 'z')
 }
 
+// existingDirectory returns the normalized path only when it names an existing directory.
 func existingDirectory(path string) (string, bool, error) {
 	cleanPath := filepath.Clean(path)
 	// #nosec G703 -- local source paths are user-configured inputs that must be inspected before copying.
@@ -409,6 +322,7 @@ func existingDirectory(path string) (string, bool, error) {
 	return cleanPath, true, nil
 }
 
+// copySourceToTarget prepares the destination and copies files using the source include and exclude filters.
 func copySourceToTarget(
 	sourceDir string,
 	targetDir string,
@@ -434,6 +348,132 @@ func copySourceToTarget(
 	return nil
 }
 
+// singleFileInDir reports whether dir contains exactly one entry and that
+// entry is a regular file rather than a directory. Go-getter's ClientModeAny
+// stages a single-file source into a staging directory as one file named by
+// the URL's basename (see downloader.ClientModeAny), so this is how a
+// single-file `source:` is distinguished from a directory/archive source once
+// staged.
+func singleFileInDir(dir string) (string, bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false, errUtils.Build(errUtils.ErrSourceCopyFailed).
+			WithCause(err).
+			WithExplanation("Failed to inspect downloaded source").
+			WithContext("source", dir).
+			Err()
+	}
+	if len(entries) != 1 || entries[0].IsDir() {
+		return "", false, nil
+	}
+	return filepath.Join(dir, entries[0].Name()), true, nil
+}
+
+// copySingleFileToTarget writes a single downloaded or local file directly to
+// targetDir as a file. Callers resolve the filename within the component directory.
+func copySingleFileToTarget(srcFile, targetDir string, vendorOpts vendorSourceOptions) error {
+	if err := os.MkdirAll(filepath.Dir(targetDir), TargetDirPermissions); err != nil {
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).
+			WithCause(err).
+			WithExplanation("Failed to create target parent directory").
+			WithContext("target", targetDir).
+			Err()
+	}
+
+	info, statErr := os.Stat(targetDir)
+	switch {
+	case statErr == nil:
+		if !vendorOpts.replaceTarget {
+			return errUtils.Build(errUtils.ErrSourceCopyFailed).
+				WithExplanation("Target already exists").
+				WithContext("target", targetDir).
+				WithHint("Remove the target or enable replacement before provisioning").
+				Err()
+		}
+		if info.IsDir() {
+			if err := os.RemoveAll(targetDir); err != nil {
+				return errUtils.Build(errUtils.ErrSourceCopyFailed).
+					WithCause(err).
+					WithExplanation("Failed to remove existing target directory").
+					WithContext("target", targetDir).
+					Err()
+			}
+		}
+	case !os.IsNotExist(statErr):
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).
+			WithCause(statErr).
+			WithExplanation("Failed to inspect target directory").
+			WithContext("target", targetDir).
+			Err()
+	}
+
+	if err := copySingleFile(srcFile, targetDir); err != nil {
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).
+			WithCause(err).
+			WithExplanation("Failed to copy source file to target").
+			WithContext("source", srcFile).
+			WithContext("target", targetDir).
+			Err()
+	}
+
+	return nil
+}
+
+// copySingleFile copies a single file from src to dst, preserving the source
+// file's permissions.
+func copySingleFile(src, dst string) error {
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer srcFile.Close()
+
+	srcInfo, err := srcFile.Stat()
+	if err != nil {
+		return err
+	}
+
+	dstFile, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, srcInfo.Mode())
+	if err != nil {
+		return err
+	}
+
+	// Close explicitly (no defer) so a delayed write failure surfaced only on
+	// Close (e.g. disk full) is not silently discarded -- a deferred
+	// dstFile.Close() would let VendorSource report success for an incomplete
+	// target file.
+	_, copyErr := io.Copy(dstFile, srcFile)
+	closeErr := dstFile.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+// copySingleFileToDirectory preserves the directory contract and the same filtering
+// semantics as archive/directory sources while materializing an explicit file URI.
+func copySingleFileToDirectory(srcFile, targetDir string, spec *schema.VendorComponentSource, opts vendorSourceOptions) error {
+	if err := prepareVendorTarget(targetDir, opts); err != nil {
+		return err
+	}
+	info, err := os.Stat(srcFile)
+	if err != nil {
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).WithCause(err).Err()
+	}
+	skip, err := vendor.CreateSkipFunc(filepath.Dir(srcFile), spec.IncludedPaths, spec.ExcludedPaths)(info, srcFile, targetDir)
+	if err != nil {
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).WithCause(err).Err()
+	}
+	if err := os.MkdirAll(targetDir, TargetDirPermissions); err != nil {
+		return errUtils.Build(errUtils.ErrSourceCopyFailed).WithCause(err).Err()
+	}
+	if skip {
+		return nil
+	}
+	return copySingleFileToTarget(srcFile, filepath.Join(targetDir, filepath.Base(srcFile)), opts)
+}
+
+// prepareVendorTarget creates the parent directory and enforces the configured target replacement policy.
 func prepareVendorTarget(targetDir string, vendorOpts vendorSourceOptions) error {
 	if err := os.MkdirAll(filepath.Dir(targetDir), TargetDirPermissions); err != nil {
 		return errUtils.Build(errUtils.ErrSourceCopyFailed).
@@ -456,6 +496,7 @@ func prepareVendorTarget(targetDir string, vendorOpts vendorSourceOptions) error
 	return nil
 }
 
+// handleExistingVendorTarget removes a prior target only when replacement was explicitly enabled.
 func handleExistingVendorTarget(targetDir string, vendorOpts vendorSourceOptions) error {
 	if !vendorOpts.replaceTarget {
 		return errUtils.Build(errUtils.ErrSourceCopyFailed).
@@ -520,4 +561,47 @@ func copyToTarget(srcDir, dstDir string, sourceSpec *schema.VendorComponentSourc
 		IncludedPaths: sourceSpec.IncludedPaths,
 		ExcludedPaths: sourceSpec.ExcludedPaths,
 	})
+}
+
+func normalizedSourceURI(sourceSpec *schema.VendorComponentSource, baseDir string) (string, error) {
+	// Resolve version into URI if specified separately.
+	uri := resolveSourceURI(sourceSpec)
+	uri, err := resolveLocalSubdirURI(uri, baseDir)
+	if err != nil {
+		return "", err
+	}
+
+	// Normalize the URI for go-getter using the same logic as regular vendoring.
+	uri = vendor.NormalizeURI(uri)
+	if vendor.IsLocalPath(uri) && !filepath.IsAbs(uri) {
+		absURI, err := resolveLocalSourcePath(uri, baseDir)
+		if err != nil {
+			return "", errUtils.Build(errUtils.ErrSourceInvalidSpec).
+				WithCause(err).
+				WithExplanation("Failed to resolve local source path").
+				WithContext("uri", uri).
+				Err()
+		}
+		uri = absURI
+	}
+
+	return uri, nil
+}
+
+func localSubdirectorySource(root, subdir string) (string, bool, error) {
+	if err := validateLocalSubdir(subdir); err != nil {
+		return "", false, err
+	}
+	if _, present, err := existingDirectory(filepath.Join(root, filepath.FromSlash(subdir))); err != nil || !present {
+		return "", false, errUtils.Build(errUtils.ErrSourceInvalidSpec).
+			WithCause(err).
+			WithExplanation("Local module subdirectory is not a directory").Err()
+	}
+	canonicalRoot, rootErr := filepath.EvalSymlinks(root)
+	canonicalModule, moduleErr := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(subdir)))
+	if rootErr != nil || moduleErr != nil || !localSubdirWithin(canonicalModule, canonicalRoot) {
+		return "", false, errUtils.Build(errUtils.ErrSourceInvalidSpec).
+			WithExplanation("Local module subdirectory escapes its source root").Err()
+	}
+	return existingDirectory(root)
 }
