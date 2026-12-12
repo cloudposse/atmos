@@ -45,7 +45,7 @@ func NormalizeBoolFlagValues(args []string, isBoolFlag func(name string) bool) [
 	var result []string
 	for i := 0; i < len(head); i++ {
 		arg := head[i]
-		if i+1 < len(head) && shouldFoldBoolValue(arg, head[i+1], isBoolFlag) {
+		if i+1 < len(head) && ShouldFoldBoolValue(arg, head[i+1], isBoolFlag) {
 			if result == nil {
 				result = make([]string, i, len(args))
 				copy(result, head[:i])
@@ -64,9 +64,9 @@ func NormalizeBoolFlagValues(args []string, isBoolFlag func(name string) bool) [
 	return append(result, args[scanEnd:]...)
 }
 
-// shouldFoldBoolValue reports whether arg is a registered boolean flag in bare
+// ShouldFoldBoolValue reports whether arg is a registered boolean flag in bare
 // form and next is an explicit true/false literal.
-func shouldFoldBoolValue(arg, next string, isBoolFlag func(name string) bool) bool {
+func ShouldFoldBoolValue(arg, next string, isBoolFlag func(name string) bool) bool {
 	if !IsBoolLiteral(next) || strings.Contains(arg, "=") {
 		return false
 	}

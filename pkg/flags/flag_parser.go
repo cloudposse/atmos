@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/pkg/flags/compat"
-	"github.com/cloudposse/atmos/pkg/flags/preprocess"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -333,22 +332,7 @@ func (p *AtmosFlagParser) normalizeShorthandFlags(argsBeforeSep []string) []stri
 func (p *AtmosFlagParser) preprocessNoOptDefValFlags(args []string) []string {
 	defer perf.Track(nil, "flags.FlagParser.preprocessNoOptDefValFlags")()
 
-	// Convert flags.Flag to preprocess.FlagInfo for the preprocessor.
-	// The flags.Flag interface satisfies preprocess.FlagInfo.
-	allFlags := p.registry.All()
-	flagInfos := make([]preprocess.FlagInfo, len(allFlags))
-	for i, f := range allFlags {
-		flagInfos[i] = f
-	}
-
-	// Use the preprocess pipeline for native flag preprocessing.
-	pipeline := preprocess.NewPipeline(
-		preprocess.NewNoOptDefValPreprocessor(flagInfos),
-		// Fold "--bool-flag true|false" into "--bool-flag=true|false" so the literal
-		// is not left behind as a stray positional argument.
-		preprocess.NewBoolValuePreprocessor(flagInfos),
-	)
-	return pipeline.Run(args)
+	return p.registry.ValuePreprocessor(nil).Run(args)
 }
 
 // parseAndBindFlags parses Cobra flags and binds them to Viper.

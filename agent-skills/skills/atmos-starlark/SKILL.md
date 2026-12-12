@@ -1,6 +1,6 @@
 ---
 name: atmos-starlark
-description: "Write Atmos Automation Language scripts (Python-like, embedded Starlark): standalone executable tools (`atmos ./deploy.star`, `#!/usr/bin/env atmos`, typed flags via `cli.command`), `type: script` steps in workflows, custom commands, and hooks, parallel tasks, retries, and migration of Bash/Python glue. Reach for it when a task needs Atmos capabilities (deploy components, build and push containers, pin tools with dependencies.tools, use atmos.yaml auth identities, read resolved stack config with components.get) instead of Bash or Python. Use atmos-steps for the YAML step catalog and atmos-custom-commands for YAML command declarations."
+description: "Write Atmos Automation Language scripts (Python-like, embedded Starlark): standalone executable tools (`atmos ./deploy.star`, `#!/usr/bin/env atmos`, typed flags via `cli.command`, computed stacks via `stack.new`), `type: script` steps in workflows, custom commands, and hooks, parallel tasks, retries, and migration of Bash/Python glue. Reach for it when a task needs Atmos capabilities (deploy components, build and push containers, pin tools with dependencies.tools, use atmos.yaml auth identities, read resolved stack config with components.get) instead of Bash or Python. Use atmos-steps for the YAML step catalog and atmos-custom-commands for YAML command declarations."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.1.0"
@@ -149,6 +149,28 @@ workflows:
   services.
 - Starlark-specific failures include the traceback; unhandled script errors propagate to
   Atmos's configured error reporting.
+
+## Computed stacks in standalone scripts
+
+Declare a stack at module scope and run its lifecycle methods inside the selected
+`cli.command` callback. This example imports the project's API catalog and plans
+only the API component:
+
+```python
+prod = stack.new("prod", config = {"import": ["catalog/api"]}, vars = {"replicas": 3})
+
+def main(args, flags):
+    return prod.plan(flags = {"component": "api"})
+
+cli.command(run = main)
+```
+
+The handle exposes `plan`, `test`, `deploy`, and `destroy`. It supplies its own
+stack selector. The equivalent named call is
+`atmos.stack("plan", flags = {"stack": "prod", "component": "api"})`.
+Use `atmos.describe("component", "api", flags = {"stack": "prod"}).data` to inspect
+what the plan will use. See [computed stacks](references/api-reference.md#computed-stacks)
+for supported inventory reads, selectors, and execution scope.
 
 ## Calling Atmos from a script
 

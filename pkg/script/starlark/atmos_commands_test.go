@@ -110,8 +110,19 @@ func TestAtmosCommandValidationAndFailure(t *testing.T) {
 
 func testAtmosCatalog() *flags.CommandCatalog {
 	root := &cobra.Command{Use: "atmos"}
+	root.PersistentFlags().StringP("chdir", "C", "", "")
+	root.PersistentFlags().Bool("no-color", false, "")
 	for _, name := range strings.Fields("about ai ansible atlantis auth aws azure cast ci completion composition config container describe devcontainer docs emulator env gcp git helmfile help init kubernetes list lsp mcp packer pro profile sbom scaffold secret stack store support theme validate vendor version workflow terraform helm toolchain") {
-		root.AddCommand(&cobra.Command{Use: name})
+		cmd := &cobra.Command{Use: name}
+		if name == "describe" {
+			cmd.AddCommand(&cobra.Command{Use: "component"}, &cobra.Command{Use: "affected"})
+		}
+		if name == "stack" {
+			for _, verb := range stackLifecycleVerbs {
+				cmd.AddCommand(&cobra.Command{Use: verb})
+			}
+		}
+		root.AddCommand(cmd)
 	}
 	return flags.NewCommandCatalog(root, func(path []string) map[string]compat.CompatibilityFlag {
 		if path[0] == "terraform" {

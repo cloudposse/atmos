@@ -112,6 +112,8 @@ type ConfigMetadata struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
+	// ScriptStacks contains invocation-scoped standalone declarations.
+	ScriptStacks map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentConfigurations belongs to this invocation and is never serialized.
 	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.

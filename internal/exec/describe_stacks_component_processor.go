@@ -346,6 +346,9 @@ func (p *describeStacksProcessor) processStackFile(stackFileName string, stackMa
 		initialName := stackFileName
 		if stackManifestName != "" {
 			initialName = stackManifestName
+			if p.staticOnly {
+				initialName, _ = literalsource.Decode(stackManifestName)
+			}
 		}
 		// Skip pre-creation if filterByStack is active and this stack doesn't match.
 		if shouldFilterByStack(p.filterByStack, stackFileName, initialName) {
@@ -517,7 +520,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	// Filter: skip this component if it does not belong to the requested stack.
 	// Done before resolveComponentAuthManager (below) so out-of-scope components don't trigger a
 	// full auth cycle. See docs/fixes/2026-06-22-describe-stacks-scope-and-cache-per-component-auth.md.
-	if shouldFilterByStack(p.filterByStack, stackFileName, stackName) {
+	if shadowedScriptComponent(p.atmosConfig, stackName, stackManifestName) || shouldFilterByStack(p.filterByStack, stackFileName, stackName) {
 		return nil
 	}
 
@@ -557,14 +560,27 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	}
 
 	info.Stack = stackName
-	setAtmosComponentMetadata(componentSection, componentName, stackName, stackFileName)
-	setAtmosComponentMetadata(info.ComponentSection, componentName, stackName, stackFileName)
+	// Computed identities are already final. Keep them literal through every component
+	// rendering pass, even when the component changes the template delimiters.
+	metadataName, metadataFile := stackName, stackFileName
+	computed := p.atmosConfig.ScriptStacks[stackName] != nil
+	if computed {
+		metadataName = literalsource.Encode(stackName)
+		metadataFile = literalsource.Encode(stackFileName)
+	}
+	setAtmosComponentMetadata(componentSection, componentName, metadataName, metadataFile)
+	setAtmosComponentMetadata(info.ComponentSection, componentName, metadataName, metadataFile)
 
 	ensureComponentEntryInMap(p.finalStacksMap, stackName, typeName, componentName)
 
 	// Terraform-only: build and attach the Terraform workspace.
 	if opts.buildWorkspace && !p.staticOnly {
-		workspace, wsErr := BuildTerraformWorkspace(p.atmosConfig, info)
+		workspaceInfo := info
+		if computed {
+			// Protect the default workspace at its source so an authored override can still render.
+			workspaceInfo.StackManifestName = metadataName
+		}
+		workspace, wsErr := NamingResolver().BuildTerraformWorkspace(p.atmosConfig, &workspaceInfo)
 		if wsErr != nil {
 			return wsErr
 		}

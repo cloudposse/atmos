@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,7 +13,25 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/script"
 	"github.com/cloudposse/atmos/pkg/script/starlark/internal/convert"
+	"github.com/cloudposse/atmos/pkg/script/starlark/internal/threadcontext"
 )
+
+type runCallbackKey struct{}
+
+// InRun reports whether execution is inside the standalone run handler or one of its tasks.
+func InRun(t *starlark.Thread) bool {
+	defer perf.Track(nil, "cli.InRun")()
+	return threadcontext.Get(t).Value(runCallbackKey{}) == true
+}
+
+// SetRunScope applies the callback's run scope and returns a function that restores the thread.
+func SetRunScope(t *starlark.Thread, inRun bool) func() {
+	defer perf.Track(nil, "cli.SetRunScope")()
+
+	parent := threadcontext.Get(t)
+	threadcontext.Set(context.WithValue(parent, runCallbackKey{}, inRun), t)
+	return func() { threadcontext.Set(parent, t) }
+}
 
 // Parser supplies the host's command handling for the calling interpreter thread.
 type Parser func(*starlark.Thread, script.CommandSpec) (script.CommandInput, error)
@@ -97,6 +116,7 @@ func call(t *starlark.Thread, input script.CommandInput, validate starlark.Value
 			return nil, convert.InvalidArgument("cli.command: validate must return None or a bool")
 		}
 	}
+	defer SetRunScope(t, true)()
 	return starlark.Call(t, run, callbackArgs, nil)
 }
 
