@@ -426,7 +426,7 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
 		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
 
-		got, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"build.lock"}, got.Inputs.Sources)
 	})
@@ -437,9 +437,10 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .flags.stack }}.lock", "main.go"}}}
 		params := workflowFreshnessEnvParams{baseEnv: baseEnv, stack: "dev", identity: "build", authManager: manager}
 
-		got, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"dev.lock", "main.go"}, got.Inputs.Sources)
+		assert.Equal(t, "build", params.identity, "the caller's params keep the identity for a later render")
 	})
 
 	t.Run("an identity environment that cannot be prepared fails the step", func(t *testing.T) {
@@ -450,13 +451,13 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
 		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
 
-		_, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		_, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
 		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
 	})
 
 	t.Run("a step without an identity keeps the inherited value", func(t *testing.T) {
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
-		got, err := renderWorkflowFreshnessDeclarations(step, workflowFreshnessEnvParams{baseEnv: baseEnv}, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &workflowFreshnessEnvParams{baseEnv: baseEnv}, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"old.lock"}, got.Inputs.Sources)
 	})

@@ -677,7 +677,7 @@ func ExecuteWorkflow(
 		// when the step failed on its environment (recorded as a step failure) and returns any
 		// other render error, which is fatal to the workflow.
 		renderDeclared := func() (bool, error) {
-			rendered, stepErr, fatalErr := renderWorkflowStepFreshness(&step, envLayers, declared)
+			rendered, stepErr, fatalErr := renderWorkflowStepFreshness(&step, &envLayers, declared)
 			if fatalErr != nil {
 				return false, fatalErr
 			}

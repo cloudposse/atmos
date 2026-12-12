@@ -151,7 +151,7 @@ func resolveWorkflowStepStack(workflowDefinition *schema.WorkflowDefinition, ste
 // authenticates here. An env layer that fails to render, or an identity environment that cannot
 // be prepared, returns an error wrapping ErrFreshnessEnvResolve, so the step fails instead of
 // computing freshness from a partial environment.
-func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params workflowFreshnessEnvParams, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
+func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params *workflowFreshnessEnvParams, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
 	defer perf.Track(nil, "exec.renderWorkflowFreshnessDeclarations")()
 
 	if stepExecutorState == nil {
@@ -161,10 +161,12 @@ func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params workf
 	// never reaches this step's env values or patterns.
 	vars := stepExecutorState.Variables().Clone()
 	vars.SetFlag("stack", params.stack)
+	// Adjust a local copy so the caller's params are never changed.
+	layers := *params
 	if !patternsReadEnv(declared, vars) {
-		params.identity = ""
+		layers.identity = ""
 	}
-	env, err := workflowFreshnessEnv(step, &params, vars)
+	env, err := workflowFreshnessEnv(step, &layers, vars)
 	if err != nil {
 		return freshness.StepDeclarations{}, err
 	}
@@ -191,7 +193,7 @@ func patternsReadEnv(declared freshness.StepDeclarations, vars *stepPkg.Variable
 // renderWorkflowStepFreshness renders a workflow step's freshness declarations and sorts a failure
 // by its effect: an environment that fails to resolve is a step error (the step fails and the
 // workflow continues with failure status), and any other render failure is fatal to the workflow.
-func renderWorkflowStepFreshness(step *schema.WorkflowStep, params workflowFreshnessEnvParams, declared freshness.StepDeclarations) (rendered freshness.StepDeclarations, stepErr, fatalErr error) {
+func renderWorkflowStepFreshness(step *schema.WorkflowStep, params *workflowFreshnessEnvParams, declared freshness.StepDeclarations) (rendered freshness.StepDeclarations, stepErr, fatalErr error) {
 	rendered, err := renderWorkflowFreshnessDeclarations(step, params, declared)
 	switch {
 	case err == nil:
