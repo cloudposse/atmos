@@ -580,7 +580,7 @@ characters or Unicode arrows), no "free" claims, no "you are certified" wording,
 | Check | Error when |
 |---|---|
 | Schema | `certification.yaml` or `questions.json` does not match its JSON Schema in `certifications/schema/` |
-| Ids | ids are not unique, or not `1..N` for a `draft` bank; for `beta` and `live`, an id from the previous published bank is missing (ids are never deleted) |
+| Ids | ids are not unique, or an id is outside its source's range (practice exam K holds `(K - 1) * N + 1 .. K * N`, supplementary questions start after the last practice exam), so a partly written draft keeps its final ids; for `beta` and `live`, an id from the previous published bank is missing (ids are never deleted) |
 | Answers | a letter in `correctAnswers` has no option; `multiSelect` does not match the answer count; the option count is not 4, 5 or 6 for 1, 2 or 3 answers |
 | Domains | `domain` or `objective` is not defined in `certification.yaml` |
 | Counts | a source has a different question count than `exam.questions`, or the supplementary count is outside 15-25 |

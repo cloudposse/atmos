@@ -69,10 +69,13 @@ test('bank-level rules: duplicate ids, published ids, counts', () => {
   assert.match(short.errors.join('\n'), /Practice Exam 01 has 1 questions, expected 2/);
 });
 
-test('drafts only warn on counts but require ids 1..N', () => {
+test('drafts only warn on counts; ids must fall in their source range', () => {
   const draft = meta({ status: 'draft' });
   const r = validateBank([question(1)], draft, 'sample-cert');
   assert.deepEqual(r.errors, []);
   assert.match(r.warnings.join('\n'), /expected 2/);
-  assert.match(validateBank([question(2)], draft, 'sample-cert').errors.join('\n'), /must be 1..1/);
+  // Exam size 2, 1 practice exam: Practice Exam 01 is 1..2, supplementary starts at 3.
+  assert.match(validateBank([question(3)], draft, 'sample-cert').errors.join('\n'), /id 3 is outside the range of Practice Exam 01 \(1..2\)/);
+  assert.deepEqual(validateBank([question(3, { source: 'Supplementary Questions' })], draft, 'sample-cert').errors, []);
+  assert.match(validateBank([question(1, { source: 'Supplementary Questions' })], draft, 'sample-cert').errors.join('\n'), /outside the range of Supplementary Questions/);
 });

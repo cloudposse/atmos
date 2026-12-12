@@ -349,7 +349,16 @@ def parse_block(num, block, where, errors, warnings):
                 domain=int(objective.split('.')[0]) if objective else None, verify=verify)
 
 
-def load_set(cert_dir, exam_n, supp_n, draft=False):
+def question_id(fname, num, exam_n, n_exams):
+    """The permanent bank id: question n of practice exam K is (K - 1) * N + n, and supplementary question n is
+    n_exams * N + n (guide section 5.4). Computed from the file, so a partly written set keeps its final ids."""
+    m = re.fullmatch(r'practice-exam-(\d{2})\.md', fname)
+    if m:
+        return (int(m.group(1)) - 1) * exam_n + num
+    return n_exams * exam_n + num
+
+
+def load_set(cert_dir, exam_n, supp_n, draft=False, n_exams=4):
     errors, warnings, misses, out = [], [], [], []
     names = files_of(cert_dir)
     if not names:
@@ -385,6 +394,18 @@ def load_set(cert_dir, exam_n, supp_n, draft=False):
             q['source'] = source_name(fname)
             q['file'] = fname
         out.extend(qs)
+    for fname in names:
+        m = re.fullmatch(r'practice-exam-(\d{2})\.md', fname)
+        if m and exam_n and not 1 <= int(m.group(1)) <= n_exams:
+            errors.append(f'{fname}: the certification has {n_exams} practice exams (exam.practice_exams)')
+    ids = {}
+    for i, q in enumerate(out):
+        # Without an exam size (no certification.yaml and no --exam), ids run 1..N in file order.
+        q['id'] = question_id(q['file'], q['num'], exam_n, n_exams) if exam_n else i + 1
+        where = f'{q["file"]} Q{q["num"]}'
+        if q['id'] in ids:
+            errors.append(f'{where}: id {q["id"]} is also {ids[q["id"]]}')
+        ids[q['id']] = where
     return out, errors, warnings, misses
 
 
@@ -454,14 +475,14 @@ def tag_checks(qs, meta, cert_dir):
         if qs and untagged:
             warnings.append(f'{len(untagged)} of {len(qs)} questions have no objective tag '
                             '(required once the folder has a certification.yaml)')
-    for i, q in enumerate(qs):
-        where = f'{q["file"]} Q{q["num"]} (id {i + 1})'
+    for q in qs:
+        where = f'{q["file"]} Q{q["num"]} (id {q["id"]})'
         if meta is not None and not q['objective']:
             errors.append(f'{where}: missing objective tag (<!-- objective: X.Y --> after the heading)')
         if meta is not None and q['objective'] and q['objective'] not in meta['objectives']:
             errors.append(f'{where}: objective {q["objective"]} is not defined in certification.yaml')
         if q['fixture']:
-            want = f'q{i + 1:04d}'
+            want = f'q{q["id"]:04d}'
             if q['fixture'] != want:
                 errors.append(f'{where}: fixture {q["fixture"]} does not match the question id (use {want})')
             fdir = os.path.join(cert_dir, 'fixtures', q['fixture'])
@@ -473,7 +494,7 @@ def tag_checks(qs, meta, cert_dir):
                     errors.append(f'{where}: fixtures/{q["fixture"]}/verify.yaml does not exist')
                 else:
                     m = re.search(r'^question:\s*(\d+)\s*$', read_text(vpath), re.M)
-                    if m and int(m.group(1)) != i + 1:
+                    if m and int(m.group(1)) != q['id']:
                         errors.append(f'{where}: fixtures/{q["fixture"]}/verify.yaml says question {m.group(1)}')
         for v in q['verify']:
             notes.append(f'{where}: {v}')
@@ -598,7 +619,8 @@ def main(argv):
     exam_n = int(opt('--exam')) if opt('--exam') else (meta or {}).get('exam', {}).get('questions')
     supp_n = int(opt('--supp')) if opt('--supp') else (meta or {}).get('exam', {}).get('supplementary')
     draft = (meta or {}).get('status') == 'draft'
-    qs, errors, warnings, count_misses = load_set(cert_dir, exam_n, supp_n, draft)
+    n_exams = (meta or {}).get('exam', {}).get('practice_exams') or 4
+    qs, errors, warnings, count_misses = load_set(cert_dir, exam_n, supp_n, draft, n_exams)
     t_errors, t_warnings, t_misses, verify_notes = tag_checks(qs, meta, cert_dir)
     errors = meta_errors + errors + t_errors
     warnings += t_warnings
@@ -635,8 +657,8 @@ def main(argv):
             print('convert needs --out <questions.json>')
             return 2
         data = []
-        for i, q in enumerate(qs):
-            item = dict(id=i + 1, question=q['question'], options=q['options'], correctAnswers=q['correctAnswers'],
+        for q in qs:
+            item = dict(id=q['id'], question=q['question'], options=q['options'], correctAnswers=q['correctAnswers'],
                         multiSelect=q['multiSelect'], explanation=q['explanation'], source=q['source'])
             if q['objective']:
                 item.update(domain=q['domain'], objective=q['objective'])

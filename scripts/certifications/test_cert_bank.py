@@ -232,6 +232,27 @@ class CertBankTest(unittest.TestCase):
         code, _ = run('check', d, '--strict')
         self.assertEqual(code, 1)
 
+    def test_ids_follow_the_exam_number_when_files_are_missing(self):
+        # Only practice exam 02 exists: its question 1 is still id exam_size + 1, so its fixture keeps its final name.
+        d = self.make(exam_qs=[Q_MERGE.format(n=1, tag='<!-- objective: 1.1 fixture: q0003 -->', extra='', suffix=''),
+                               Q_MULTI.format(n=2, tag='<!-- objective: 2.1 -->', suffix='')],
+                      fixtures=[('q0003', 3)], status='draft')
+        os.rename(os.path.join(d, 'practice-exam-01.md'), os.path.join(d, 'practice-exam-02.md'))
+        code, text = run('check', d)
+        self.assertEqual(code, 1, text)
+        self.assertIn('practice-exam-02.md: the certification has 1 practice exams', text)
+        yml = os.path.join(d, 'certification.yaml')
+        with open(yml, encoding='utf-8') as fh:
+            meta = fh.read().replace('practice_exams: 1', 'practice_exams: 2')
+        with open(yml, 'w', encoding='utf-8') as fh:
+            fh.write(meta)
+        code, text = run('check', d)
+        self.assertEqual(code, 0, text)
+        out = os.path.join(self.root, 'bank.json')
+        self.assertEqual(run('convert', d, '--out', out)[0], 0)
+        ids = [q['id'] for q in json.load(open(out, encoding='utf-8'))]
+        self.assertEqual(ids, [3, 4, 5])  # exam 02 questions 1-2 (2 + n), then supplementary question 1 (2 exams of 2 -> 4 + 1)
+
     def test_help_and_missing_folder(self):
         code, text = run('check', '--help')
         self.assertEqual(code, 0)

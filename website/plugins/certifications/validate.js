@@ -129,16 +129,23 @@ function validateBank(questions, meta, folder, options = {}) {
     }
   });
 
-  if (draft) {
-    const sorted = [...ids].sort((a, b) => a - b);
-    if (sorted.some((id, i) => id !== i + 1)) errors.push(`${where}: ids of a draft bank must be 1..${questions.length}`);
+  // Ids come from the source: question n of practice exam K is (K - 1) * N + n; supplementary question n is
+  // practice_exams * N + n (scripts/certifications/cert_bank.py question_id).
+  const exam = meta.exam || {};
+  if (isInt(exam.questions) && isInt(exam.practice_exams)) {
+    for (const q of questions) {
+      if (!isInt(q.id) || typeof q.source !== 'string') continue;
+      const m = /^Practice Exam ([0-9]{2})$/.exec(q.source);
+      const low = m ? (Number(m[1]) - 1) * exam.questions : exam.practice_exams * exam.questions;
+      const high = m ? Number(m[1]) * exam.questions : Infinity;
+      if (q.id <= low || q.id > high) errors.push(`${where}: id ${q.id} is outside the range of ${q.source} (${low + 1}..${high === Infinity ? '' : high})`);
+    }
   }
   for (const id of options.publishedIds || []) {
     if (!ids.has(id)) errors.push(`${where}: published id ${id} is missing (published ids are never deleted)`);
   }
 
   const counts = countBySource(questions);
-  const exam = meta.exam || {};
   for (const [source, n] of counts) {
     const want = source === 'Supplementary Questions' ? exam.supplementary : exam.questions;
     if (isInt(want) && n !== want) {
