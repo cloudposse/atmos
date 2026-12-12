@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/policy/admission"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // processEnvTag processes the !env tag.
@@ -40,7 +41,7 @@ func processExecTag(strFunc, nodeValue string) (any, error) {
 
 // processIncludeTag processes the !include tag.
 func processIncludeTag(nodeTag, nodeValue string) (any, error) {
-	includeValue, err := u.UnmarshalYAML[map[any]any](fmt.Sprintf("%s: %s %s", "include_data", nodeTag, nodeValue))
+	includeValue, err := atmosyaml.UnmarshalWithSources[map[any]any](fmt.Sprintf("%s: %s %s", "include_data", nodeTag, nodeValue))
 	if err != nil {
 		log.Debug(failedToProcess, functionKey, nodeTag+" "+redactIncludeValue(nodeValue), "error", err)
 		return nil, fmt.Errorf(errorFormat, ErrExecuteYamlFunctions, u.AtmosYamlFuncInclude, redactIncludeValue(nodeValue), err)
@@ -324,7 +325,7 @@ func handleExec(node *yaml.Node, v *viper.Viper, currentPath string) error {
 // handleInclude Process the !include tag and set the value in Viper , returns an error if the processing fails, warns if the value is empty.
 func handleInclude(node *yaml.Node, v *viper.Viper, currentPath string) error {
 	strFunc := fmt.Sprintf(tagValueFormat, node.Tag, redactIncludeValue(node.Value))
-	includeValue, err := u.UnmarshalYAML[map[any]any](fmt.Sprintf("%s: %s %s", includeDataKey, node.Tag, node.Value))
+	includeValue, err := atmosyaml.UnmarshalWithSources[map[any]any](fmt.Sprintf("%s: %s %s", includeDataKey, node.Tag, node.Value))
 	if err != nil {
 		log.Debug(failedToProcess, functionKey, strFunc, "error", err)
 		return fmt.Errorf(errorFormat, ErrExecuteYamlFunctions, u.AtmosYamlFuncInclude, redactIncludeValue(node.Value), err)

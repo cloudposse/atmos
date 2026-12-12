@@ -433,7 +433,7 @@ func processTerraformComponentsIndexed(
 
 // simpleAffectedComponentTypes are the non-Terraform component types whose affected-detection has no
 // type-specific logic, so they all share processSimpleComponentsIndexed. Terraform, Kubernetes, and
-// Helm are handled by dedicated processors (Spacelift/Atlantis, Kubernetes manifests, Helm values
+// Helm are handled by dedicated processors (Terraform integrations, Kubernetes manifests, Helm values
 // files) and are intentionally absent here. See #3203.
 var simpleAffectedComponentTypes = []string{
 	cfg.HelmfileComponentType,
@@ -448,7 +448,7 @@ var simpleAffectedComponentTypes = []string{
 // component's source folder changed (a no-op for types with no filesystem source, e.g. emulator),
 // compares the shared component sections (vars, env, source, provision, ...), and checks
 // settings/dependencies. Terraform, Kubernetes, and Helm have dedicated processors with extra logic
-// (Spacelift/Atlantis wiring, Kubernetes manifests, Helm values files); every other
+// (Terraform integrations wiring, Kubernetes manifests, Helm values files); every other
 // affected-eligible type (helmfile, packer, ansible, container, emulator) routes here. See #3203.
 //
 //nolint:funlen // Straightforward per-component checks; splitting would reduce readability.

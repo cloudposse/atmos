@@ -755,6 +755,32 @@ func execTerraformShellCommand(
 	return nil
 }
 
+// kubeconfigEnvVar is the path list Kubernetes clients read their kubeconfig files from.
+const kubeconfigEnvVar = "KUBECONFIG"
+
+// authShellEnv builds the environment of an `atmos auth shell` session from the prepared
+// authentication environment, the shell-specific variables and the global `env` section of
+// atmos.yaml.
+//
+// The prepared KUBECONFIG is kept. It is a path list that already holds the paths of a global
+// `env.KUBECONFIG` next to the identity's kubeconfig files, so replacing it with the global value
+// would remove the identity's clusters from the shell.
+func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, globalEnv map[string]string) []string {
+	shellEnv := append([]string{}, sanitizedEnv...)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, shell.LevelEnvVar, strconv.Itoa(shellLevel))
+
+	// Append global env from atmos.yaml.
+	_, preparedKubeconfig := envpkg.SliceToMap(shellEnv)[kubeconfigEnvVar]
+	for k, v := range globalEnv {
+		if preparedKubeconfig && k == kubeconfigEnvVar {
+			continue
+		}
+		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)
+	}
+	return shellEnv
+}
+
 // ExecAuthShellCommand starts a new interactive shell with the provided authentication environment variables.
 // It increments ATMOS_SHLVL for the session, sets ATMOS_IDENTITY plus the supplied auth env vars into the shell environment, prints enter/exit messages, and launches the resolved shell command; returns an error if no suitable shell is found or if the shell process fails.
 //
@@ -783,14 +809,7 @@ func ExecAuthShellCommand(
 	// The sanitizedEnv already includes os.Environ() (sanitized) + auth vars.
 	// Use UpdateEnvVar to replace-or-append each key, because os.StartProcess
 	// does not deduplicate — the first occurrence wins if duplicates exist.
-	shellEnv := append([]string{}, sanitizedEnv...)
-	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
-	shellEnv = envpkg.UpdateEnvVar(shellEnv, shell.LevelEnvVar, strconv.Itoa(atmosShellVal))
-
-	// Append global env from atmos.yaml.
-	for k, v := range atmosConfig.Env {
-		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)
-	}
+	shellEnv := authShellEnv(sanitizedEnv, identityName, atmosShellVal, atmosConfig.Env)
 
 	log.Debug("Starting a new interactive shell with authentication environment variables (type 'exit' to go back)",
 		"identity", identityName)
