@@ -123,6 +123,11 @@ func brokeredAuthRetry(ctx context.Context, config *schema.AtmosConfiguration, s
 	if config == nil || !isRemoteSource(src) {
 		return false
 	}
+	// A named Git identity supplies its own environment. HTTP fetches still need ambient
+	// brokers because the per-fetch identity environment only reaches Git subprocesses.
+	if FetchUsesIdentity(ctx) && isGitSource(src) {
+		return false
+	}
 	broker.EnsureCredentials(ctx, config)
 	return broker.HasBrokeredCredentials()
 }
@@ -172,6 +177,23 @@ func isRemoteSource(src string) bool {
 	// isSupportedHost parameters here.
 	lowerHost := strings.ToLower(host)
 	return isSupportedHost(lowerHost, lowerHost)
+}
+
+// isGitSource reports whether a go-getter source is fetched by the Git getter, and so runs Git
+// subprocesses that receive the per-fetch environment. It recognizes a "git::"-forced source, an
+// explicit ssh:// or git:// URL, an SCP-style URL (git@github.com:org/repo), and the scheme-less
+// shorthand for a supported host (github.com/org/repo), which CustomGitDetector turns into a Git
+// source. An explicit http(s):// URL without "git::" is fetched by the HTTP getter and reports false.
+func isGitSource(src string) bool {
+	if strings.HasPrefix(src, GitPrefix) {
+		return true
+	}
+	if i := strings.Index(src, schemeSeparator); i >= 0 {
+		scheme := strings.ToLower(src[:i])
+		return scheme == "ssh" || scheme == "git"
+	}
+	// No scheme: SCP-style and supported-host shorthand are Git; anything else is local.
+	return isRemoteSource(src)
 }
 
 // applyForcedGitDetection re-runs CustomGitDetector against a "git::"-forced source whose inner

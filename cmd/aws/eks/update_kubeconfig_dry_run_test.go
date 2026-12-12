@@ -57,13 +57,15 @@ func newDryRunAuthManager(t *testing.T, whoami *types.WhoamiInfo) (*types.MockAu
 			calls.skippedIntegrations = auth.IntegrationsSkipped(ctx)
 			calls.gotName = name
 			return whoami, nil
-		}).AnyTimes()
+		},
+	).AnyTimes()
 	mgr.EXPECT().ExecuteIntegration(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, name string, _ ...types.IntegrationOption) error {
 			calls.executedIntegration = true
 			calls.gotName = name
 			return nil
-		}).AnyTimes()
+		},
+	).AnyTimes()
 	mgr.EXPECT().GetRealm().Return(realm.RealmInfo{}).AnyTimes()
 	return mgr, calls
 }

@@ -97,7 +97,8 @@ func TestVerifyMfa_MultipleMatchesPromptFailure(t *testing.T) {
 	handler := newRoutes(nil)
 	oc := newFaultClient(t, handler, nil)
 	oc.mfa = "FIDO"
-	resp := mfaRequiredResponse(t, "state-1",
+	resp := mfaRequiredResponse(
+		t, "state-1",
 		testFactor{id: "a", provider: "FIDO", factorType: "webauthn", href: faultVerifyBase + "a"},
 		testFactor{id: "b", provider: "FIDO", factorType: "webauthn", href: faultVerifyBase + "b"},
 	)

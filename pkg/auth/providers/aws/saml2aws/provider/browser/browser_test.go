@@ -417,7 +417,8 @@ func TestGetSAMLResponseUsesCallbackCaptureWhenExpectRequestMissesIt(t *testing.
 		func(any, func() error, ...playwright.PageExpectRequestOptions) (playwright.Request, error) {
 			handler(req)        // Delivered to the OnRequest callback only.
 			return nil, errTest // The waiter never saw it and timed out.
-		})
+		},
+	)
 	req.EXPECT().URL().Return(testSigninURL)
 	req.EXPECT().PostData().Return(samlPostBody(testAssertion), nil)
 
@@ -471,7 +472,8 @@ func TestGetSAMLResponseExpectRequestCallbackEndsWaitWhenCaptured(t *testing.T) 
 			err := cb()
 			require.ErrorIs(t, err, errSAMLRequestCaptured)
 			return nil, err // playwright-go's RunAndWait returns the callback error.
-		})
+		},
+	)
 	req.EXPECT().URL().Return(testSigninURL)
 	req.EXPECT().PostData().Return(samlPostBody(testAssertion), nil)
 

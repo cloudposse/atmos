@@ -333,7 +333,8 @@ func TestChallenge_SecurityKeyWithoutDeviceReportsFactorFailure(t *testing.T) {
 func TestLoadChallengeEntryPageWithoutDocumentURL(t *testing.T) {
 	kc := &Client{client: mustHTTPClient(t)}
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(
-		`<form action="/signin/challenge/totp/1" data-challengeentry="1"><input name="challengeId" value="1"></form>`))
+		`<form action="/signin/challenge/totp/1" data-challengeentry="1"><input name="challengeId" value="1"></form>`,
+	))
 	require.NoError(t, err)
 	require.Nil(t, doc.Url)
 

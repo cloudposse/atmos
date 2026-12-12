@@ -477,3 +477,12 @@ var (
 	ErrHelmPluginInstall     = errors.New("helm plugin installation failed")
 	ErrHelmBinaryNotFound    = errors.New("helm binary not found")
 )
+
+// Remote-read identity errors (identity: on vendor sources, component sources, and remote imports).
+var (
+	ErrRemoteIdentityLoginRequired       = errors.New("remote read identity is not logged in")
+	ErrRemoteIdentityResolverUnavailable = errors.New("remote read identity cannot be resolved")
+	// ErrRemoteImportIdentity marks a remote import that failed because its identity could not be
+	// resolved, as opposed to a source that is missing. `skip_if_missing` never skips it.
+	ErrRemoteImportIdentity = errors.New("failed to resolve the identity for a remote import")
+)

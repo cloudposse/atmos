@@ -129,7 +129,8 @@ func TestExtractSessionToken(t *testing.T) {
 					t.Fatalf("Expected error, but got null")
 				}
 				if err.Error() != tc.expectedError {
-					t.Fatalf("Expected error %q, but got %q",
+					t.Fatalf(
+						"Expected error %q, but got %q",
 						err.Error(), tc.expectedError,
 					)
 				}

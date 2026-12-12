@@ -36,7 +36,8 @@ func BuildAWSConfigFromCreds(ctx context.Context, creds types.ICredentials, regi
 	}
 
 	// Build config with static credentials.
-	cfg, err := LoadIsolatedAWSConfig(ctx,
+	cfg, err := LoadIsolatedAWSConfig(
+		ctx,
 		config.WithRegion(effectiveRegion),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
 			awsCreds.AccessKeyID,

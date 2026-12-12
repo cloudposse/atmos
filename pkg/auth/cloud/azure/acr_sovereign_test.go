@@ -77,7 +77,8 @@ func stubAmbientCredential(t *testing.T, accessToken string) *ambientTokenReques
 		func(_ context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
 			got.scopes = opts.Scopes
 			return azcore.AccessToken{Token: accessToken, ExpiresOn: time.Now().Add(time.Hour)}, nil
-		}).AnyTimes()
+		},
+	).AnyTimes()
 
 	orig := newDefaultAzureCredential
 	t.Cleanup(func() { newDefaultAzureCredential = orig })

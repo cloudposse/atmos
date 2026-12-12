@@ -202,7 +202,12 @@ func exportOrder(env map[string]string) []string {
 func exportEnv(name string, env map[string]string) bool {
 	exported := false
 	for _, key := range exportOrder(env) {
+		// Preserve the pre-broker value for remote reads using their own identity.
+		created := recordExport(key)
 		if err := os.Setenv(key, env[key]); err != nil {
+			if created {
+				forgetExport(key)
+			}
 			log.Warn("Failed to export credential broker variable", "broker", name, "key", key, "error", err)
 			continue
 		}
@@ -260,11 +265,12 @@ func resetEnsureStateForTest() {
 	ensureMu.Unlock()
 }
 
-// resetBrokeredForTest clears the brokered-credentials flag so a test observes only what
-// its own registered providers provision. Pairs with SwapRegistryForTest.
+// resetBrokeredForTest clears the brokered-credentials flag and exported-variable record so a
+// test observes only what its own registered providers provision. Pairs with SwapRegistryForTest.
 func resetBrokeredForTest() {
 	brokeredMu.Lock()
 	brokeredCredentials = false
+	exportedEnv = map[string]priorVariable{}
 	brokeredMu.Unlock()
 }
 

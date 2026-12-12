@@ -137,6 +137,16 @@ func resolveLocalSubdirURI(uri, baseDir string) (string, error) {
 // and returns its fetch receipt. OCI sources (oci://) need no special handling: the downloader
 // registers an OCI getter alongside the other protocols.
 func downloadSourceWithMetadata(ctx context.Context, atmosConfig *schema.AtmosConfiguration, sourceSpec *schema.VendorComponentSource, uri, tempDir string) (downloader.FetchMetadata, error) {
+	// Resolve credentials only for transports that use the per-fetch identity environment.
+	sectionDefault := ""
+	if atmosConfig != nil {
+		sectionDefault = atmosConfig.Vendor.Identity
+	}
+	ctx, err := downloader.WithIdentityForSource(ctx, atmosConfig, uri, sourceSpec.Identity, sectionDefault)
+	if err != nil {
+		return downloader.FetchMetadata{}, err
+	}
+
 	downloadOpts := []downloader.GoGetterOption{downloader.WithRetryConfig(effectiveRetryConfig(sourceSpec))}
 	dl := downloader.NewGoGetterDownloader(atmosConfig, downloadOpts...)
 	metadata, err := dl.(downloader.ContextFileDownloader).FetchWithMetadataContext(ctx, uri, tempDir, downloader.ClientModeAny, DefaultVendorTimeout)
