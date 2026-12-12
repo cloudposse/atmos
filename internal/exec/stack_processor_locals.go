@@ -266,7 +266,7 @@ func mergeStringAnyMaps(base, overlay map[string]any) map[string]any {
 	if base == nil && overlay == nil {
 		return nil
 	}
-	result := make(map[string]any, len(base)+len(overlay))
+	result := make(map[string]any, max(len(base), len(overlay)))
 	for k, v := range base {
 		result[k] = v
 	}

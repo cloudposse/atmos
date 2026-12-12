@@ -144,7 +144,7 @@ func TestPrepareEnvironment_ResolverErrorPropagates(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrEmulatorNotRunning)
 }
 
-func TestPrepareEnvironment_KubernetesWritesKubeconfigAndAppends(t *testing.T) {
+func TestPrepareEnvironment_KubernetesWritesKubeconfigFirst(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmp)
 	t.Setenv("ATMOS_XDG_CONFIG_HOME", "")
@@ -159,11 +159,12 @@ func TestPrepareEnvironment_KubernetesWritesKubeconfigAndAppends(t *testing.T) {
 	out, err := id.PrepareEnvironment(context.Background(), map[string]string{"KUBECONFIG": preExisting})
 	require.NoError(t, err)
 
-	// The written path is appended to the existing KUBECONFIG, not replacing it.
+	// The written path comes first, so its current context is the one Kubernetes
+	// clients select. The inherited entry is kept after it.
 	parts := strings.Split(out["KUBECONFIG"], string(os.PathListSeparator))
 	require.Len(t, parts, 2)
-	assert.Equal(t, preExisting, parts[0], "pre-existing KUBECONFIG entry preserved first")
-	written := parts[1]
+	written := parts[0]
+	assert.Equal(t, preExisting, parts[1], "inherited KUBECONFIG entry kept after the emulator's")
 	assert.True(t, strings.HasSuffix(filepath.ToSlash(written), "repo-realm/emulator/local-k8s.kubeconfig"),
 		"realm-scoped kubeconfig path, got %q", written)
 
@@ -191,10 +192,29 @@ func TestStandaloneIdentity(t *testing.T) {
 	assert.Nil(t, creds, "standalone emulator auth mints no credentials")
 }
 
-func TestAppendPathList(t *testing.T) {
+func TestPrependPathList(t *testing.T) {
 	sep := string(os.PathListSeparator)
-	assert.Equal(t, "a", appendPathList("", "a"))
-	assert.Equal(t, "a", appendPathList("a", ""))
-	assert.Equal(t, "a"+sep+"b", appendPathList("a", "b"))
-	assert.Equal(t, "a"+sep+"b", appendPathList("a"+sep+"b", "a"), "deduplicates existing entries")
+	assert.Equal(t, "a", prependPathList("", "a"))
+	assert.Equal(t, "a", prependPathList("a", ""))
+	assert.Equal(t, "b"+sep+"a", prependPathList("a", "b"))
+	assert.Equal(t, "a"+sep+"b", prependPathList("a"+sep+"b", "a"), "already first: unchanged")
+	assert.Equal(t, "b"+sep+"a"+sep+"c", prependPathList("a"+sep+"b"+sep+"c", "b"), "moved to the front, listed once")
+	assert.Equal(t, "b"+sep+"a", prependPathList("a"+sep, "b"), "empty entries are dropped")
+}
+
+func TestPrepareEnvironment_KubernetesWithoutInheritedKubeconfig(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+	t.Setenv("ATMOS_XDG_CONFIG_HOME", "")
+
+	id, err := New("local-k8s", &schema.Identity{Kind: types.IdentityKindKubernetesEmulator, Emulator: "k3s"})
+	require.NoError(t, err)
+	id.SetRealm("repo-realm")
+	id.SetEmulatorResolver(&fakeResolver{kubeconfig: []byte("apiVersion: v1\n")})
+
+	// No inherited KUBECONFIG: the emulator file is the only entry.
+	out, err := id.PrepareEnvironment(context.Background(), nil)
+	require.NoError(t, err)
+	assert.NotContains(t, out["KUBECONFIG"], string(os.PathListSeparator))
+	assert.True(t, strings.HasSuffix(filepath.ToSlash(out["KUBECONFIG"]), "repo-realm/emulator/local-k8s.kubeconfig"))
 }

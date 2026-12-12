@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
@@ -161,7 +162,7 @@ func executePublicLoginWithIdentity(ctx context.Context, atmosConfig *schema.Atm
 
 	whoami, err := authManager.Authenticate(ctx, identityName)
 	if err != nil {
-		return fmt.Errorf(errUtils.ErrWrapWithNameAndCauseFormat, errUtils.ErrIdentityAuthFailed, identityName, err)
+		return errUtils.WrapIdentityAuthFailed(identityName, err)
 	}
 	if whoami.Credentials == nil {
 		return fmt.Errorf(errUtils.ErrWrapWithNameAndCauseFormat, errUtils.ErrIdentityAuthFailed, identityName, errUtils.ErrIdentityCredentialsNone)
@@ -186,12 +187,18 @@ func publicLogin(ctx context.Context, creds types.ICredentials) error {
 	}
 
 	if err := dockerConfig.WriteAuth(awsCloud.ECRPublicRegistryURL, result.Username, result.Password); err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrDockerConfigWrite, err)
+		notice, managed := docker.HelperManagedNotice(err)
+		if !managed {
+			return fmt.Errorf("%w: %w", errUtils.ErrDockerConfigWrite, err)
+		}
+		// config.json routes public.ecr.aws to a helper such as ecr-login that
+		// gets credentials itself, so there is nothing to write.
+		ui.Info("ECR Public login: " + notice)
+	} else {
+		// Log success with actual expiration time from the ECR Public token.
+		expiresIn := time.Until(result.ExpiresAt).Round(time.Minute)
+		ui.Success(fmt.Sprintf("ECR Public login: %s (expires in %s)", awsCloud.ECRPublicRegistryURL, expiresIn))
 	}
-
-	// Log success with actual expiration time from the ECR Public token.
-	expiresIn := time.Until(result.ExpiresAt).Round(time.Minute)
-	ui.Success(fmt.Sprintf("ECR Public login: %s (expires in %s)", awsCloud.ECRPublicRegistryURL, expiresIn))
 
 	// Set DOCKER_CONFIG so downstream Docker commands use the same config location.
 	_ = os.Setenv("DOCKER_CONFIG", dockerConfig.GetConfigDir())
@@ -260,7 +267,14 @@ func executeExplicitRegistries(ctx context.Context, registries []string) error {
 		}
 
 		if err := dockerConfig.WriteAuth(registry, result.Username, result.Password); err != nil {
-			return fmt.Errorf("%w: %w", errUtils.ErrDockerConfigWrite, err)
+			notice, managed := docker.HelperManagedNotice(err)
+			if !managed {
+				return fmt.Errorf("%w: %w", errUtils.ErrDockerConfigWrite, err)
+			}
+			// config.json routes the registry to a helper such as ecr-login
+			// that gets ECR credentials itself, so there is nothing to write.
+			ui.Info("ECR login: " + notice)
+			continue
 		}
 
 		// Log success with actual expiration time from ECR token.
@@ -319,4 +333,8 @@ func init() {
 	loginCmd.Flags().Bool("public", false, "Login to AWS ECR Public (public.ecr.aws)")
 
 	EcrCmd.AddCommand(loginCmd)
+	internal.RegisterCommandMetadata(
+		loginCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/aws/ecr-login"),
+	)
 }

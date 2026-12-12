@@ -19,6 +19,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	atmosCredentials "github.com/cloudposse/atmos/pkg/auth/credentials"
+	"github.com/cloudposse/atmos/pkg/auth/interactive"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	authUtils "github.com/cloudposse/atmos/pkg/auth/utils"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -46,6 +47,9 @@ type userIdentity struct {
 	// manager via SetCredentialStore. When nil (e.g. identity constructed
 	// directly in tests), credentialStore() falls back to the default store.
 	credStore types.CredentialStore
+	// legacyPrompter asks whether an ambiguous legacy keyring entry belongs to this identity.
+	// When nil, the production huh prompter is used.
+	legacyPrompter legacyKeyringPrompter
 }
 
 // NewUserIdentity creates a new AWS user identity.
@@ -98,6 +102,13 @@ func (i *userIdentity) GetProviderName() (string, error) {
 	return awsUserProviderName, nil
 }
 
+// sessionStillValid reports whether loaded session credentials can be reused. By default any
+// unexpired session qualifies; when the context carries a minimum remaining validity, the session
+// must outlast it.
+func sessionStillValid(ctx context.Context, creds types.ICredentials) bool {
+	return !types.ExpiresWithin(creds, types.MinCredentialValidityOr(ctx, 0))
+}
+
 // Authenticate performs authentication by checking for existing valid session credentials
 // or generating new session tokens if needed.
 func (i *userIdentity) Authenticate(ctx context.Context, _ types.ICredentials) (types.ICredentials, error) {
@@ -119,12 +130,14 @@ func (i *userIdentity) Authenticate(ctx context.Context, _ types.ICredentials) (
 	// This prevents unnecessary GetSessionToken API calls when valid credentials already exist.
 	existingCreds, err := i.LoadCredentials(ctx)
 	if err == nil && existingCreds != nil {
-		// Check if the loaded credentials are still valid (not expired).
-		if !existingCreds.IsExpired() {
+		// Check if the loaded credentials are still valid. By default any unexpired session is
+		// reused; a caller that needs a minimum remaining lifetime (for example
+		// `atmos aws credential-process --min-validity`) makes shorter-lived sessions refresh.
+		if sessionStillValid(ctx, existingCreds) {
 			log.Debug("Using existing valid session credentials from AWS files", logKeyIdentity, i.name)
 			return existingCreds, nil
 		}
-		log.Debug("Existing session credentials are expired, generating new ones", logKeyIdentity, i.name)
+		log.Debug("Existing session credentials are expired or expire too soon, generating new ones", logKeyIdentity, i.name)
 	} else {
 		log.Debug("No existing session credentials found, generating new ones", logKeyIdentity, i.name, "error", err)
 	}
@@ -146,6 +159,10 @@ func (i *userIdentity) Authenticate(ctx context.Context, _ types.ICredentials) (
 				return webflowCreds, nil
 			}
 			log.Debug("Browser webflow failed", logKeyIdentity, i.name, "error", webflowErr)
+			// Keep the hints about an older keyring entry that may hold this identity's keys.
+			if errors.Is(err, errUtils.ErrAwsUserLegacyKeyringEntryNotAdopted) {
+				return nil, errUtils.JoinPreservingHints(webflowErr, err)
+			}
 			return nil, webflowErr
 		}
 		return nil, err
@@ -217,6 +234,11 @@ func (i *userIdentity) shouldFallBackToWebflow(err error) bool {
 	if errors.Is(err, errUtils.ErrAwsUserKeyringReadFailed) {
 		return false
 	}
+	// The user cancelled a prompt (for example the legacy keyring adoption confirmation); do not
+	// start a second, browser-based authentication flow after they backed out.
+	if errors.Is(err, errUtils.ErrUserAborted) {
+		return false
+	}
 	return true
 }
 
@@ -254,8 +276,23 @@ func (i *userIdentity) resolveLongLivedCredentials(ctx context.Context) (*types.
 // When browser webflow is enabled, credential prompts are skipped so the caller
 // can fall through to browser-based authentication instead.
 func (i *userIdentity) resolveCredentialsFromKeyring(ctx context.Context, yamlMfaArn string) (*types.AWSCredentials, error) {
-	keystoreCreds, keystoreErr := i.credentialsFromStore()
+	credStore := i.credentialStore()
+	keystoreCreds, keystoreErr := i.credentialsFrom(credStore)
 	allowPrompts := types.AllowPrompts(ctx) && !i.isWebflowEnabled()
+
+	// Keys stored by an older version under an ambiguous keyring key are never read
+	// silently; ask the user whether they belong to this identity (see user_legacy_keyring.go).
+	if errors.Is(keystoreErr, errUtils.ErrAwsUserNotConfigured) {
+		adopted, adoptErr := i.adoptAmbiguousLegacyKeyringEntry(ctx, credStore)
+		if adoptErr != nil {
+			return nil, adoptErr
+		}
+		if adopted != nil {
+			// Continue through the validation below: the read-back may return newer session
+			// credentials that another process stored while the confirmation was open.
+			keystoreCreds, keystoreErr = adopted, nil
+		}
+	}
 
 	if keystoreErr != nil {
 		// A real keyring read failure (corrupted entry, deserialization error,
@@ -269,7 +306,7 @@ func (i *userIdentity) resolveCredentialsFromKeyring(ctx context.Context, yamlMf
 		// ErrAwsUserNotConfigured so Authenticate may try webflow.
 		return i.promptOrError(allowPrompts, yamlMfaArn, "No credentials found",
 			fmt.Sprintf("AWS User credentials not found for identity %q", i.name),
-			fmt.Sprintf("atmos auth user configure --identity %s", i.name))
+			fmt.Sprintf("atmos auth user configure --identity=%s", i.name))
 	}
 
 	// Validate keyring has long-lived credentials (not session tokens).
@@ -278,7 +315,7 @@ func (i *userIdentity) resolveCredentialsFromKeyring(ctx context.Context, yamlMf
 			logKeyIdentity, i.name, "hint", "Re-configuring will fix this.")
 		return i.promptOrError(allowPrompts, yamlMfaArn, "Replacing session credentials",
 			fmt.Sprintf("keyring contains session credentials (not long-lived) for identity %q", i.name),
-			fmt.Sprintf("atmos auth user configure --identity %s", i.name))
+			fmt.Sprintf("atmos auth user configure --identity=%s", i.name))
 	}
 
 	return i.mergeCredentialsWithYAML(keystoreCreds, yamlMfaArn), nil
@@ -289,6 +326,9 @@ func (i *userIdentity) promptOrError(allowPrompts bool, yamlMfaArn, logReason, e
 	if PromptCredentialsFunc != nil && allowPrompts {
 		log.Debug(logReason+", prompting for new credentials", logKeyIdentity, i.name)
 		newCreds, promptErr := PromptCredentialsFunc(i.name, yamlMfaArn)
+		if errors.Is(promptErr, errUtils.ErrAuthPromptUnavailable) {
+			return nil, i.promptUnavailableError(errUtils.ErrAwsUserNotConfigured, errContext)
+		}
 		if promptErr != nil {
 			return nil, fmt.Errorf("%w: %s and prompting failed: %w", errUtils.ErrAwsUserNotConfigured, errContext, promptErr)
 		}
@@ -343,8 +383,12 @@ func (i *userIdentity) credentialsFromConfig() (*types.AWSCredentials, error) {
 // likely DID configure credentials but the keyring is unreadable — falling
 // through to webflow would mask the real problem.
 func (i *userIdentity) credentialsFromStore() (*types.AWSCredentials, error) {
+	return i.credentialsFrom(i.credentialStore())
+}
+
+// credentialsFrom is credentialsFromStore for an already resolved credential store.
+func (i *userIdentity) credentialsFrom(credStore types.CredentialStore) (*types.AWSCredentials, error) {
 	// Use realm for credential isolation between different repositories.
-	credStore := i.credentialStore()
 	retrieved, err := credStore.Retrieve(i.name, i.realm)
 	if err != nil {
 		// Only "not found" maps to "not configured" — every other keyring error
@@ -493,7 +537,7 @@ func (i *userIdentity) processSTSResult(result *sts.GetSessionTokenOutput, regio
 func (i *userIdentity) handleSTSError(ctx context.Context, err error, longLivedCreds *types.AWSCredentials, isRetry bool) (*types.AWSCredentials, error) {
 	var apiErr smithy.APIError
 	if !errors.As(err, &apiErr) {
-		return nil, errors.Join(errUtils.ErrAuthenticationFailed, err)
+		return nil, errUtils.EnsureAuthenticationFailed(err)
 	}
 
 	switch apiErr.ErrorCode() {
@@ -504,7 +548,7 @@ func (i *userIdentity) handleSTSError(ctx context.Context, err error, longLivedC
 	case "AccessDenied":
 		return i.handleAccessDenied(ctx, apiErr, longLivedCreds, isRetry)
 	default:
-		return nil, errors.Join(errUtils.ErrAuthenticationFailed, err)
+		return nil, errUtils.EnsureAuthenticationFailed(err)
 	}
 }
 
@@ -534,12 +578,12 @@ func (i *userIdentity) handleInvalidClientTokenId(ctx context.Context, apiErr sm
 		builder = builder.
 			WithExplanation("The newly-entered AWS credentials are also invalid").
 			WithHint("Please verify your access key ID and secret access key are correct").
-			WithHintf("Run: atmos auth user configure --identity %s", i.name)
+			WithHintf("Run: atmos auth user configure --identity=%s", i.name)
 	} else {
 		builder = builder.
 			WithExplanation("Your AWS access keys have been rotated or revoked on the AWS side").
 			WithExplanation("Stale credentials have been automatically cleared from keychain").
-			WithHintf("Run: atmos auth user configure --identity %s", i.name)
+			WithHintf("Run: atmos auth user configure --identity=%s", i.name)
 	}
 
 	return nil, builder.Err()
@@ -565,7 +609,7 @@ func (i *userIdentity) promptForNewCredentials(errorCode string) (*types.AWSCred
 		return nil, errUtils.Build(errUtils.ErrCredentialsInvalid).
 			WithExplanation("Your AWS access keys have been rotated or revoked on the AWS side").
 			WithExplanation("Credential prompting was cancelled or failed").
-			WithHintf("Run: atmos auth user configure --identity %s", i.name).
+			WithHintf("Run: atmos auth user configure --identity=%s", i.name).
 			WithContext("identity", i.name).
 			WithContext(logKeyErrorCode, errorCode).
 			Err()
@@ -643,9 +687,27 @@ func isMfaRelatedError(errorMsg string) bool {
 	return false
 }
 
+// promptUnavailableError builds the error returned when a credential or MFA prompt is
+// needed but cannot be shown. The prompt reads stdin and draws on stderr, so a captured
+// stderr (e.g. the AWS CLI running a credential_process helper) would make it invisible
+// and hang the process. The cause is a single sentinel so hints survive wrapping.
+func (i *userIdentity) promptUnavailableError(sentinel error, what string) error {
+	return errUtils.Build(sentinel).
+		WithExplanationf("%s, and this session cannot show an interactive prompt (it requires stdin and stderr to be terminals outside CI)", what).
+		WithHintf("Run `atmos auth login --identity=%s` in a terminal to authenticate interactively", i.name).
+		WithHintf("Run `atmos auth user configure --identity=%s` in a terminal to store credentials", i.name).
+		WithContext("identity", i.name).
+		Err()
+}
+
 // PromptMfaTokenFunc is a helper indirection to allow tests to stub MFA prompting.
-// In production, it displays a form to collect the token.
+// In production, it displays a form to collect the token. The form is drawn on stderr
+// and reads stdin, so it fails fast with ErrAuthPromptUnavailable when either is not a
+// terminal instead of hanging on an invisible prompt.
 var promptMfaTokenFunc = func(longLivedCreds *types.AWSCredentials) (string, error) {
+	if !interactive.Available() {
+		return "", errUtils.ErrAuthPromptUnavailable
+	}
 	var mfaToken string
 	form := newMfaForm(longLivedCreds, &mfaToken)
 	if err := form.Run(); err != nil {
@@ -740,6 +802,10 @@ func (i *userIdentity) buildGetSessionTokenInput(longLivedCreds *types.AWSCreden
 
 	if longLivedCreds.MfaArn != "" {
 		token, err := promptMfaTokenFunc(longLivedCreds)
+		if errors.Is(err, errUtils.ErrAuthPromptUnavailable) {
+			return nil, i.promptUnavailableError(errUtils.ErrAuthPromptUnavailable,
+				fmt.Sprintf("Identity %q requires an MFA token", i.name))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -857,7 +923,7 @@ func (i *userIdentity) AuthenticateStandalone(ctx context.Context) (types.ICrede
 	// AWS user identities authenticate directly without provider credentials.
 	credentials, err := i.Authenticate(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: AWS user identity %q authentication failed: %w", errUtils.ErrAuthenticationFailed, i.name, err)
+		return nil, errUtils.WrapAuthenticationFailed(err, "identity %q", i.name)
 	}
 
 	log.Debug("AWS user identity authenticated successfully", logKeyIdentity, i.name)

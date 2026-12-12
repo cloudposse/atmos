@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	awsAuth "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	azureAuth "github.com/cloudposse/atmos/pkg/auth/cloud/azure"
@@ -22,6 +23,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/browser"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
+	durationpkg "github.com/cloudposse/atmos/pkg/duration"
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -90,6 +92,10 @@ func init() {
 
 	// Add to parent command.
 	authCmd.AddCommand(authConsoleCmd)
+	internal.RegisterCommandMetadata(
+		authConsoleCmd,
+		internal.WithDocumentationURL("https://atmos.tools/cli/commands/auth/console"),
+	)
 }
 
 func executeAuthConsoleCommand(cmd *cobra.Command, args []string) error {
@@ -111,7 +117,7 @@ func executeAuthConsoleCommand(cmd *cobra.Command, args []string) error {
 	skipOpen := v.GetBool("no-open")
 
 	// Parse duration.
-	duration, err := time.ParseDuration(durationStr)
+	duration, err := durationpkg.ParseDuration(durationStr)
 	if err != nil {
 		return fmt.Errorf("%w: invalid duration: %w", errUtils.ErrAuthConsole, err)
 	}
@@ -142,7 +148,7 @@ func executeAuthConsoleCommand(cmd *cobra.Command, args []string) error {
 			if errors.Is(err, errUtils.ErrUserAborted) {
 				return errUtils.ErrUserAborted
 			}
-			return fmt.Errorf("%w: authentication failed: %w", errUtils.ErrAuthConsole, err)
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrAuthConsole, err)
 		}
 	}
 
@@ -219,7 +225,7 @@ func handleBrowserOpen(consoleURL string, skipOpen bool, opener browser.Opener) 
 			// Show URL on error so user can manually open it.
 			printConsoleURL(consoleURL)
 			ui.Warningf("Failed to open browser: %v", err)
-			ui.Writeln("Please copy the URL above and open it manually.")
+			ui.Writeln("Use the link above to open the console manually.")
 		} else {
 			ui.Success("Opened console in browser")
 		}
@@ -263,13 +269,19 @@ func printConsoleInfo(whoami *types.WhoamiInfo, duration time.Duration, showURL 
 	}
 }
 
-// printConsoleURL prints the console URL in a formatted way.
+// consoleLinkLabel introduces the console URL and is the clickable text when
+// the URL is delivered as a terminal hyperlink.
+const consoleLinkLabel = "Open console"
+
+// printConsoleURL hands the console sign-in URL to the user. Federation URLs
+// run to well over a thousand characters, so the URL is delivered in the form
+// `settings.terminal.links` selects: a short clickable link, a clipboard copy,
+// or the raw URL.
 func printConsoleURL(consoleURL string) {
 	defer perf.Track(nil, "auth.printConsoleURL")()
 
-	labelStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetCurrentColorScheme().TextMuted))
-	urlStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(theme.GetCurrentColorScheme().Link))
-	ui.Writef("\n%s\n%s\n", labelStyle.Render("Console URL:"), urlStyle.Render(consoleURL))
+	ui.Writeln("")
+	ui.WriteLinkPrompt(ui.LinkPrompt{URL: consoleURL, Label: consoleLinkLabel})
 }
 
 // getConsoleProvider returns a ConsoleAccessProvider for the given identity.
@@ -284,8 +296,10 @@ func getConsoleProvider(authManager types.AuthManager, identityName string) (typ
 
 	// Check if provider supports console access based on kind.
 	switch providerKind {
-	case types.ProviderKindAWSIAMIdentityCenter, types.ProviderKindAWSSAML, types.ProviderKindAWSUser:
-		// Return AWS console URL generator with default HTTP client.
+	case types.ProviderKindAWSIAMIdentityCenter, types.ProviderKindAWSSAML, types.ProviderKindAWSUser,
+		types.IdentityKindAWSCredentialProcess:
+		// Return AWS console URL generator with default HTTP client. The generator requires a
+		// session token, so credential_process helpers must return temporary credentials.
 		generator := awsAuth.NewConsoleURLGenerator(nil)
 		return generator, nil
 	case types.ProviderKindAzureOIDC, types.ProviderKindAzureCLI, types.ProviderKindAzureDeviceCode:
@@ -330,6 +344,11 @@ func resolveIdentityName(cmd *cobra.Command, v *viper.Viper, authManager types.A
 	// If flag wasn't provided, check Viper for env var fallback.
 	if identityName == "" {
 		identityName = v.GetString(IdentityFlagName)
+	}
+
+	// `--identity=false` disables authentication, which leaves no console to open.
+	if err := checkIdentityNotDisabled("console", identityName); err != nil {
+		return "", err
 	}
 
 	// Check if user wants to interactively select identity.
@@ -404,7 +423,7 @@ func resolveConsoleDuration(cmd *cobra.Command, authManager types.AuthManager, p
 	}
 
 	// Parse provider's session duration.
-	duration, err := time.ParseDuration(provider.Console.SessionDuration)
+	duration, err := durationpkg.ParseDuration(provider.Console.SessionDuration)
 	if err != nil {
 		return 0, fmt.Errorf("invalid session_duration in provider %q console config: %w", providerName, err)
 	}

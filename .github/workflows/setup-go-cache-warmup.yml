@@ -59,18 +59,19 @@ jobs:
           # coverage, floci, kubernetes-e2e etc. restore. The RunsOn legs
           # (build linux, race) share the same lineage on purpose: the
           # composite's key excludes ImageOS (see its description).
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: linux
-          - os: windows-latest
+          - os: windows-2025
             target: windows
-          - os: macos-latest
+          - os: macos-26
             target: macos
+          - os: macos-15-intel
+            target: macos-intel
     runs-on: ${{ matrix.os }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          egress-policy: block
           # Operating-system background services on the hosted Windows and
           # macOS images are listed after the job-specific endpoints; see the
           # `test` job's allowed-endpoints comment in test.yml for the
@@ -82,52 +83,20 @@ jobs:
           # Optimization (*.prod.do.dsp.mp.microsoft.com) and Windows Update
           # download hosts were flagged on the same run and belong with the
           # other Windows background services.
-          allowed-endpoints: >
-            github.com:443
-            api.github.com:443
-            release-assets.githubusercontent.com:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            storage.googleapis.com:443
-            google.golang.org:443
-            modernc.org:443
-            azure.archive.ubuntu.com:80
-            archive.ubuntu.com:80
-            security.ubuntu.com:80
-            esm.ubuntu.com:443
-            motd.ubuntu.com:443
-            packages.microsoft.com:443
-            dl.google.com:443
-            *.prod.do.dsp.mp.microsoft.com:443
-            au.download.windowsupdate.com:80
-            au.download.windowsupdate.com:443
-            www.msftconnecttest.com:443
-            ipv6.msftconnecttest.com:443
-            www.msftncsi.com:443
-            ipv6.msftncsi.com:443
-            time.windows.com:443
-            client.wns.windows.com:443
-            settings-win.data.microsoft.com:443
-            *.events.data.microsoft.com:443
-            *.update.microsoft.com:443
-            ecs.office.com:443
-            pti.store.microsoft.com:443
-            login.live.com:443
-            go.microsoft.com:443
-            www.microsoft.com:443
-            ocsp.sectigo.com:80
-            ocsp.sectigo.com:443
-            crl.sectigo.com:80
-            crl.sectigo.com:443
-            *.apple.com:443
-            *.aaplimg.com:443
-            *.mzstatic.com:443
-            *.icloud.com:443
-            *.apple-dns.net:443
-            ocsp.usertrust.com:80
-            ocsp.digicert.com:80
-            *.pool.ntp.org:123
-
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            macos-services
+            windows-services
+            go-proxy
+            go-toolchain
+            go-vanity
+            ubuntu-packages
+            windows-updates
+            linux-updates
       - name: Check out code into the Go module directory
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -143,10 +112,11 @@ jobs:
       # so each saved generation contains only the current graph and flags.
       - name: Set up Go
         uses: $/.github/actions/setup-go-cache
+        timeout-minutes: 15
         id: go
 
       - name: Set up Atmos
-        uses: cloudposse/github-action-setup-atmos@60878d48037763f759aedee74e9cc0c2dc88e9ec # v3.5.0
+        uses: cloudposse/github-action-setup-atmos@ad511faf93143d80f9f73ebdbc00dbdcea6d6bb0 # v3.7.0
         with:
           atmos-version: ${{ env.ATMOS_BOOTSTRAP_VERSION }}
           install-wrapper: false
@@ -174,7 +144,7 @@ jobs:
       # Warm the same cache namespaces the real jobs compile in. Flags must
       # match the real invocations or Go's action IDs differ and the warm
       # entries go unused: atmos builds with CGO_ENABLED=0 + GOFIPS140=latest
-      # (see .goreleaser.yml, magefiles/build.go, docs/prd/fips-140-mode.md).
+      # (see .goreleaser.yml, magefiles/build/build.go, docs/prd/fips-140-mode.md).
       - name: Warm the build cache (go build ./...)
         env:
           CGO_ENABLED: "0"
@@ -191,8 +161,9 @@ jobs:
 
       # The same precompile the Build job runs, so the large test binaries'
       # compilation (coverage-instrumented on their own action-ID namespace)
-      # is warm too. Intel consumers only need the CLI cross-compiled above.
+      # is warm too. The Intel k3s job only needs the CLI.
       - name: Warm the acceptance test binaries
+        if: matrix.target != 'macos-intel'
         run: go tool mage acceptance:precompile "${{ matrix.target }}"
 
       # Match Floci's pure-Go test namespace so both groups reuse this compile.
@@ -239,7 +210,7 @@ jobs:
       # immutable); consumers pick the newest via restore-keys. Old entries
       # are pruned after successful saves, retaining two per cache lineage.
       - name: Save the Go build and module caches
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ${{ env.GOCACHE }}
@@ -248,7 +219,7 @@ jobs:
 
       - name: Save the race planner build and module caches
         if: matrix.target == 'linux'
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ${{ runner.temp }}/race-plan-go-build

@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 	"gopkg.in/yaml.v3"
+
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 )
 
 // Canonical kind values for path-based dependency entries used internally on
@@ -74,6 +77,9 @@ type ComponentDependency struct {
 	// `dependencies.folders`.
 	Path string `yaml:"path,omitempty" json:"path,omitempty" mapstructure:"path"`
 
+	// LiteralPath preserves the exact spelling of a filesystem dependency during normalization.
+	LiteralPath bool `yaml:"-" json:"-" mapstructure:"-"`
+
 	// Legacy context fields from settings.depends_on format.
 
 	// These are only populated when reading from the deprecated settings.depends_on format.
@@ -124,12 +130,12 @@ type Dependencies struct {
 	Components []ComponentDependency `yaml:"components,omitempty" json:"components,omitempty" mapstructure:"components"`
 	// Files lists file paths whose changes mark the declaring component as
 	// affected by `atmos describe affected`. Each entry may be a plain string
-	// (the file path) or, in the future, an object with additional options.
-	Files []string `yaml:"files,omitempty" json:"files,omitempty" mapstructure:"files"`
+	// (a path pattern) or an object containing a literal path.
+	Files []DependencyPath `yaml:"files,omitempty" json:"files,omitempty" mapstructure:"files"`
 	// Folders lists folder paths whose changes mark the declaring component as
 	// affected by `atmos describe affected`. Each entry may be a plain string
-	// (the folder path) or, in the future, an object with additional options.
-	Folders []string `yaml:"folders,omitempty" json:"folders,omitempty" mapstructure:"folders"`
+	// (a path pattern) or an object containing a literal path.
+	Folders []DependencyPath `yaml:"folders,omitempty" json:"folders,omitempty" mapstructure:"folders"`
 	// Commands lists named custom commands that must complete before this command/workflow
 	// runs its own steps. Resolved and executed concurrently by pkg/taskgraph, sharing the
 	// same generic DAG scheduler used by `parallel`/`matrix` `needs:` and Terraform's
@@ -432,7 +438,8 @@ func unresolvedRequiredValue(value any, leftDelim string) bool {
 	if leftDelim == "" {
 		leftDelim = "{{"
 	}
-	return strings.Contains(stringValue, leftDelim) || strings.HasPrefix(strings.TrimSpace(stringValue), "!")
+	_, tagged := yamlsource.Decode(stringValue)
+	return tagged || strings.Contains(stringValue, leftDelim) || strings.HasPrefix(strings.TrimSpace(stringValue), "!")
 }
 
 // mirrorSiblingsIntoComponents appends synthetic ComponentDependency entries
@@ -442,35 +449,35 @@ func unresolvedRequiredValue(value any, leftDelim string) bool {
 // idempotent and prevents duplicates when a path is declared in both the
 // inline `kind: file/folder` shape and the sibling `files`/`folders` keys.
 func (d *Dependencies) mirrorSiblingsIntoComponents() {
-	existingFiles := make(map[string]struct{})
-	existingFolders := make(map[string]struct{})
+	existingFiles := make(map[DependencyPath]struct{})
+	existingFolders := make(map[DependencyPath]struct{})
 	for i := range d.Components {
 		switch {
 		case d.Components[i].IsFileDependency():
-			existingFiles[d.Components[i].Path] = struct{}{}
+			existingFiles[DependencyPath{d.Components[i].Path, d.Components[i].LiteralPath}] = struct{}{}
 		case d.Components[i].IsFolderDependency():
-			existingFolders[d.Components[i].Path] = struct{}{}
+			existingFolders[DependencyPath{d.Components[i].Path, d.Components[i].LiteralPath}] = struct{}{}
 		}
 	}
 	for _, p := range d.Files {
-		if p == "" {
+		if p.Path == "" {
 			continue
 		}
 		if _, ok := existingFiles[p]; ok {
 			continue
 		}
 		existingFiles[p] = struct{}{}
-		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFile, Path: p})
+		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFile, Path: p.Path, LiteralPath: p.Literal})
 	}
 	for _, p := range d.Folders {
-		if p == "" {
+		if p.Path == "" {
 			continue
 		}
 		if _, ok := existingFolders[p]; ok {
 			continue
 		}
 		existingFolders[p] = struct{}{}
-		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFolder, Path: p})
+		d.Components = append(d.Components, ComponentDependency{Kind: dependencyKindFolder, Path: p.Path, LiteralPath: p.Literal})
 	}
 }
 
@@ -482,24 +489,25 @@ func (d *Dependencies) backfillTypedSlicesFromInline() {
 	existingFolders := pathSet(d.Folders)
 	for i := range d.Components {
 		entry := &d.Components[i]
+		path := DependencyPath{entry.Path, entry.LiteralPath}
 		switch {
 		case entry.IsFileDependency():
-			if _, ok := existingFiles[entry.Path]; !ok {
-				d.Files = append(d.Files, entry.Path)
-				existingFiles[entry.Path] = struct{}{}
+			if _, ok := existingFiles[path]; !ok {
+				d.Files = append(d.Files, path)
+				existingFiles[path] = struct{}{}
 			}
 		case entry.IsFolderDependency():
-			if _, ok := existingFolders[entry.Path]; !ok {
-				d.Folders = append(d.Folders, entry.Path)
-				existingFolders[entry.Path] = struct{}{}
+			if _, ok := existingFolders[path]; !ok {
+				d.Folders = append(d.Folders, path)
+				existingFolders[path] = struct{}{}
 			}
 		}
 	}
 }
 
-// pathSet returns a set keyed by string for cheap dedup membership checks.
-func pathSet(paths []string) map[string]struct{} {
-	out := make(map[string]struct{}, len(paths))
+// pathSet returns a set keyed by path and matching mode for cheap dedup membership checks.
+func pathSet(paths []DependencyPath) map[DependencyPath]struct{} {
+	out := make(map[DependencyPath]struct{}, len(paths))
 	for _, p := range paths {
 		out[p] = struct{}{}
 	}
@@ -532,4 +540,77 @@ func normalizeNameAlias(entry *ComponentDependency, index int) error {
 			entry.Component,
 		)
 	}
+}
+
+// ParseLegacyDependsOn normalizes the deprecated `depends_on` declaration into component dependencies.
+// Both shapes the runtime accepts are honored: the list form (`[vpc, {component: db, stack: prod}]`)
+// and the map form (`{1: {component: vpc}}`). Map entries are ordered by key so that results are
+// stable, and entries without a component, such as file or folder entries, are dropped.
+func ParseLegacyDependsOn(dependsOn any) []ComponentDependency {
+	switch deps := dependsOn.(type) {
+	case []any:
+		return parseLegacyDependsOnList(deps)
+	case map[string]any:
+		keys := make([]string, 0, len(deps))
+		for key := range deps {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		values := make([]any, 0, len(deps))
+		for _, key := range keys {
+			values = append(values, deps[key])
+		}
+		return parseLegacyDependsOnList(values)
+	case map[any]any:
+		keys := make([]string, 0, len(deps))
+		byKey := make(map[string]any, len(deps))
+		for key, value := range deps {
+			name := fmt.Sprint(key)
+			keys = append(keys, name)
+			byKey[name] = value
+		}
+		sort.Strings(keys)
+		values := make([]any, 0, len(deps))
+		for _, key := range keys {
+			values = append(values, byKey[key])
+		}
+		return parseLegacyDependsOnList(values)
+	default:
+		return nil
+	}
+}
+
+func parseLegacyDependsOnList(values []any) []ComponentDependency {
+	var deps []ComponentDependency
+	for _, value := range values {
+		if dep, ok := parseLegacyDependsOnEntry(value); ok {
+			deps = append(deps, dep)
+		}
+	}
+	return deps
+}
+
+func parseLegacyDependsOnEntry(value any) (ComponentDependency, bool) {
+	switch entry := value.(type) {
+	case string:
+		return ComponentDependency{Component: entry}, entry != ""
+	case map[string]any:
+		return legacyDependsOnFields(func(key string) string { s, _ := entry[key].(string); return s })
+	case map[any]any:
+		return legacyDependsOnFields(func(key string) string { s, _ := entry[key].(string); return s })
+	default:
+		return ComponentDependency{}, false
+	}
+}
+
+func legacyDependsOnFields(field func(string) string) (ComponentDependency, bool) {
+	dep := ComponentDependency{
+		Component:   field("component"),
+		Stack:       field("stack"),
+		Namespace:   field("namespace"),
+		Tenant:      field("tenant"),
+		Environment: field("environment"),
+		Stage:       field("stage"),
+	}
+	return dep, dep.Component != ""
 }

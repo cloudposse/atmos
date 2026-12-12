@@ -23,9 +23,10 @@ const defaultProtocol = "tcp"
 // using ComponentType "emulator" so discovery, labels, and naming are shared with
 // the container kind. It does not process stacks; callers pass a resolved Spec.
 type Manager struct {
-	runtime     container.Runtime // injected for tests; detected per call when nil.
-	runtimePref string
-	autoStart   bool
+	operationRetry container.OperationRetry
+	runtime        container.Runtime // injected for tests; detected per call when nil.
+	runtimePref    string
+	autoStart      bool
 	// noRecovery disables Podman auto-recovery outright, regardless of autoStart
 	// or the ATMOS_CONTAINER_RUNTIME_AUTO_START env flag. Set by
 	// NewManagerNoRecovery for read-only lookups (identity/profile resolution,
@@ -88,7 +89,20 @@ var (
 	detectRuntimeWithPreferenceAndRecovery = container.DetectRuntimeWithPreferenceAndRecovery
 )
 
+// SetOperationRetry installs a per-runtime-call executor for this manager instance.
+//
+//nolint:lintroller // Trivial configuration setter.
+func (m *Manager) SetOperationRetry(run container.OperationRetry) { m.operationRetry = run }
+
 func (m *Manager) runtimeFor(ctx context.Context) (container.Runtime, error) {
+	runtime, err := m.resolveRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return container.WithRetry(runtime, m.operationRetry), nil
+}
+
+func (m *Manager) resolveRuntime(ctx context.Context) (container.Runtime, error) {
 	if m.runtime != nil {
 		return m.runtime, nil
 	}
@@ -246,14 +260,18 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
-	command, err := spec.DefaultCommand()
+	driverRunArgs, command, err := m.resolveCommand(spec, rootless)
 	if err != nil {
 		return nil, err
 	}
-	runArgs, command, err := m.resolveRootlessRun(spec, command, rootless)
+	pullPolicy, err := spec.PullPolicy()
 	if err != nil {
 		return nil, err
 	}
+	// The user's `container.run_args` (e.g. `--cpus`, `--memory`) apply under every
+	// runtime. They follow the driver's rootless run-args, so the driver's
+	// arguments keep their position and the user's are never dropped.
+	runArgs := mergeRunArgs(driverRunArgs, specContainerRunArgs(spec))
 	// Assemble the user's explicit mounts plus the auto-injected persistence bind
 	// mount (host XDG cache dir -> driver data dir) so emulator state survives
 	// `down`/`up` unless the instance is ephemeral.
@@ -272,21 +290,26 @@ func (m *Manager) namedConfig(spec *Spec, stack, name string, env map[string]str
 	if err != nil {
 		return nil, err
 	}
+	bindings, err := portBindings(ports)
+	if err != nil {
+		return nil, err
+	}
 	return &container.NamedConfig{
 		Stack:            stack,
 		ComponentType:    cfg.EmulatorComponentType,
 		Component:        name,
 		Image:            image,
 		Command:          command,
+		User:             specContainerUser(spec),
 		RunArgs:          runArgs,
-		Ports:            portBindings(ports),
+		Ports:            bindings,
 		Env:              mergeEnv(defaultEnv, specContainerEnv(spec), env),
 		Mounts:           mounts,
 		Privileged:       privileged,
 		Host:             spec.HostRuntime(),
 		Restart:          restart,
 		HealthCheck:      healthCheck,
-		PullPolicy:       container.PullMissing,
+		PullPolicy:       pullPolicy,
 		RuntimeName:      m.runtimePref,
 		RuntimeAutoStart: m.autoStart,
 	}, nil
@@ -297,6 +320,33 @@ func specContainerEnv(spec *Spec) map[string]string {
 		return nil
 	}
 	return spec.Container.Env
+}
+
+// specContainerRunArgs returns the extra runtime arguments from `container.run_args`.
+func specContainerRunArgs(spec *Spec) []string {
+	if spec == nil || spec.Container == nil {
+		return nil
+	}
+	return spec.Container.RunArgs
+}
+
+// specContainerUser returns the user from `container.user`.
+func specContainerUser(spec *Spec) string {
+	if spec == nil || spec.Container == nil {
+		return ""
+	}
+	return spec.Container.User
+}
+
+// mergeRunArgs returns the driver's run-args followed by the user's, in a new
+// slice so neither input is aliased. It returns nil when both are empty.
+func mergeRunArgs(driverArgs, userArgs []string) []string {
+	if len(driverArgs) == 0 && len(userArgs) == 0 {
+		return nil
+	}
+	merged := make([]string, 0, len(driverArgs))
+	merged = append(merged, driverArgs...)
+	return append(merged, userArgs...)
 }
 
 // attachSharedNetwork best-effort joins the emulator container to the per-stack
@@ -343,20 +393,8 @@ func mergeEnv(envs ...map[string]string) map[string]string {
 
 // portBindings converts the spec's container ports into runtime port bindings,
 // defaulting the protocol and leaving the host port 0 (auto-assigned) unless pinned.
-func portBindings(ports []schema.ContainerPort) []container.PortBinding {
-	bindings := make([]container.PortBinding, 0, len(ports))
-	for _, port := range ports {
-		protocol := port.Protocol
-		if protocol == "" {
-			protocol = defaultProtocol
-		}
-		bindings = append(bindings, container.PortBinding{
-			HostPort:      port.Host, // 0 -> auto-assigned.
-			ContainerPort: port.Container,
-			Protocol:      protocol,
-		})
-	}
-	return bindings
+func portBindings(ports []schema.ContainerPort) ([]container.PortBinding, error) {
+	return container.PortBindingsFromSchema(ports)
 }
 
 // Resolve discovers the running emulator and builds its connection profile. It is
@@ -462,14 +500,22 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	}
 
 	ports := make(map[int]int, len(info.Ports))
+	tcpPorts := make(map[int]bool, len(info.Ports))
+	bindings := make(map[int]container.PortBinding, len(info.Ports))
 	for _, binding := range info.Ports {
-		if binding.HostPort != 0 {
+		if binding.HostPort == 0 {
+			continue
+		}
+		isTCP := binding.Protocol == "" || binding.Protocol == defaultProtocol
+		if !tcpPorts[binding.ContainerPort] {
 			ports[binding.ContainerPort] = binding.HostPort
+			bindings[binding.ContainerPort] = binding
+			tcpPorts[binding.ContainerPort] = isTCP
 		}
 	}
 	return Endpoint{
 		Target:     target,
-		Host:       reachableHostForPublishedPorts(),
+		Host:       publishedPortsHost(bindings),
 		Ports:      ports,
 		NetworkIPs: info.NetworkIPs,
 		Region:     spec.Region,

@@ -1,0 +1,47 @@
+---
+title: identity
+sidebar_label: identity
+sidebar_position: 4
+slug: /steps/identity
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+The step-level `identity` field authenticates an Atmos auth identity before the step runs, so the step executes with the right cloud credentials.
+</Intro>
+
+```yaml
+steps:
+  - name: deploy-vpc
+    command: terraform apply vpc -s plat-ue2-prod
+    identity: superadmin
+```
+
+When an identity is specified, Atmos authenticates it, prepares temporary credentials, and passes the resulting environment to the subprocess.
+
+The command-line `--identity` flag provides a default identity for steps that do not set their own. A step-level `identity` overrides the command-line value.
+
+Configure identities in [`auth`](/cli/configuration/auth).
+
+## Hook steps
+
+The field also applies to hook steps (`kind: step` and each step of `kind: steps`), the same as in workflow and custom command steps. Atmos authenticates the identity and runs the step with its environment: cloud credentials plus integrations such as the `aws/ecr` registry login.
+
+```yaml
+hooks:
+  image:
+    events: [before.terraform.apply]
+    kind: steps
+    with:
+      - name: image
+        type: container
+        action: build
+        identity: ecr-publisher
+```
+
+A hook step with no `identity` inherits the identity of the component the hook belongs to: the identity selected with `--identity` or `ATMOS_IDENTITY`, otherwise the component's single `default: true` identity. Inheritance applies only when that identity already has valid cached credentials, which is the case after the component command has authenticated. Atmos never authenticates or prompts just to inherit, so hooks that run before authentication, such as a `before.terraform.test` hook that starts an emulator, are unaffected.
+
+A step `identity` overrides the inherited one. This matters when the image registry lives in a different account from the environment being deployed. `--identity=false` disables identity handling for hook steps too. The identity environment applies to that one step only.
+
+See [Hooks](/stacks/hooks#identity-for-hook-steps) for a complete example.

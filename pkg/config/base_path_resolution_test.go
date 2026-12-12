@@ -444,7 +444,7 @@ func TestTryResolveWithConfigPath_AllBranches(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := tryResolveWithConfigPath(tt.path, tt.configPath, "")
+			result, err := tryResolveWithConfigPath("", tt.path, tt.configPath, "")
 			require.NoError(t, err)
 			assert.Equal(t, tt.expected, result)
 		})
@@ -525,7 +525,7 @@ func TestTryResolveWithConfigPath_CWDFallback_BarePathExistsAtCWD(t *testing.T) 
 
 	// tryResolveWithConfigPath should fall back to CWD when config-dir path doesn't exist.
 	// Source is "runtime" because the path comes from ATMOS_BASE_PATH env var.
-	resolved, err := tryResolveWithConfigPath(".terraform/modules/monorepo", workspaceDir, "runtime")
+	resolved, err := tryResolveWithConfigPath("", ".terraform/modules/monorepo", workspaceDir, "runtime")
 	require.NoError(t, err)
 
 	// BUG: currently returns /workspace/.terraform/modules/monorepo (doesn't exist).
@@ -549,7 +549,7 @@ func TestTryResolveWithConfigPath_ConfigDirPathExists(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cwdDir, 0o755))
 	t.Chdir(cwdDir)
 
-	resolved, err := tryResolveWithConfigPath("stacks", configDir, "")
+	resolved, err := tryResolveWithConfigPath("", "stacks", configDir, "")
 	require.NoError(t, err)
 	assert.Equal(t, targetDir, resolved,
 		"should return config-dir-joined path when it exists")
@@ -570,7 +570,7 @@ func TestTryResolveWithConfigPath_NeitherExists(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cwdDir, 0o755))
 	t.Chdir(cwdDir)
 
-	resolved, err := tryResolveWithConfigPath("nonexistent-path-xyz", configDir, "")
+	resolved, err := tryResolveWithConfigPath("", "nonexistent-path-xyz", configDir, "")
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(configDir, "nonexistent-path-xyz"), resolved,
 		"should return config-dir-joined path when neither location exists")
@@ -761,8 +761,8 @@ func TestFindAllStackConfigsInPathsForStack_ErrorWrapping(t *testing.T) {
 		filepath.Join(os.TempDir(), "nonexistent-stacks-dir-test", "**", "*.yaml"),
 	}
 
-	_, _, _, err := FindAllStackConfigsInPathsForStack(
-		atmosConfig,
+	_, err := FindAllStackConfigsInPathsForStack(
+		&atmosConfig,
 		"test-stack",
 		includeStackPaths,
 		nil,
@@ -789,8 +789,8 @@ func TestFindAllStackConfigsInPathsForStack_GenuineGlobError(t *testing.T) {
 		filepath.Join(os.TempDir(), "nonexistent-stacks-dir-badpattern", "[invalid"),
 	}
 
-	_, _, _, err := FindAllStackConfigsInPathsForStack(
-		atmosConfig,
+	_, err := FindAllStackConfigsInPathsForStack(
+		&atmosConfig,
 		"test-stack",
 		includeStackPaths,
 		nil,
@@ -879,4 +879,14 @@ func TestFindAllStackConfigsInPaths_GenuineGlobError(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, errUtils.ErrNoStackManifestsFound),
 		"a genuine glob syntax error must not be reported as ErrNoStackManifestsFound")
+}
+
+func TestStackDiscoverySelectsOnlyAtmosHCL(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"stack.tm.hcl", "terragrunt.hcl", ".terraform.lock.hcl", "main.tfcomponent.hcl", "deploy.tfdeploy.hcl", "production.hcl", "production.atmos.hcl"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, file), []byte("stack {}"), 0o600))
+	}
+	got, err := resolveStackGlobMatches(&schema.AtmosConfiguration{}, filepath.Join(root, "*.hcl"))
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(root, "production.atmos.hcl")}, got)
 }

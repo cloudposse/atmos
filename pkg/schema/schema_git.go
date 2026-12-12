@@ -83,6 +83,8 @@ type GitAuthorConfig struct {
 
 // GitPushConfig controls push behavior.
 type GitPushConfig struct {
+	// Retry uses the shared retry policy; when set it takes precedence over Retries.
+	Retry *RetryConfig `yaml:"retry,omitempty" json:"retry,omitempty" mapstructure:"retry"`
 	// Retries bounds the pull-ff/re-push loop on non-fast-forward rejection.
 	// nil means the default (3). 0 disables retries.
 	Retries *int `yaml:"retries,omitempty" json:"retries,omitempty" mapstructure:"retries"`
@@ -90,7 +92,9 @@ type GitPushConfig struct {
 
 // GitHookEntry configures a local Git hook executed via `atmos git hooks run`.
 type GitHookEntry struct {
-	Command string `yaml:"command" json:"command" mapstructure:"command"`
+	Command string `yaml:"command,omitempty" json:"command,omitempty" mapstructure:"command"`
+	// Steps runs registered steps in order, as an alternative to Command.
+	Steps Tasks `yaml:"steps,omitempty" json:"steps,omitempty" mapstructure:"steps"`
 }
 
 // GitListConfig configures `atmos git list` output.

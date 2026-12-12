@@ -33,9 +33,13 @@ func (s *testBackend) Upload(_ context.Context, _ string, _ io.Reader, _ int64, 
 func (s *testBackend) Download(_ context.Context, _ string) (io.ReadCloser, *Metadata, error) {
 	return nil, nil, nil
 }
-func (s *testBackend) Delete(_ context.Context, _ string) error                   { return nil }
-func (s *testBackend) List(_ context.Context, _ Query) ([]ArtifactInfo, error)    { return nil, nil }
-func (s *testBackend) Exists(_ context.Context, _ string) (bool, error)           { return false, nil }
+func (s *testBackend) Delete(_ context.Context, _ string) error { return nil }
+
+//nolint:gocritic // Query is passed by value to satisfy the Backend interface.
+func (s *testBackend) List(_ context.Context, _ Query) ([]ArtifactInfo, error) { return nil, nil }
+
+func (s *testBackend) Exists(_ context.Context, _ string) (bool, error) { return false, nil }
+
 func (s *testBackend) GetMetadata(_ context.Context, _ string) (*Metadata, error) { return nil, nil }
 
 func setupTestRegistry(t *testing.T, storeNames ...string) func() {
@@ -145,4 +149,34 @@ func TestSelectStoreNoCheckerMeansAvailable(t *testing.T) {
 	store, err := SelectStore(context.Background(), []string{"primary"}, stores, nil, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "aws/s3", store.Name())
+}
+
+func TestSelectStoreName(t *testing.T) {
+	stores := map[string]StoreOptions{
+		"primary":  {Type: "local/dir"},
+		"fallback": {Type: "local/dir"},
+	}
+	unavailable := map[string]EnvironmentChecker{"primary": &testChecker{available: false}}
+
+	t.Run("explicit override", func(t *testing.T) {
+		name, err := SelectStoreName(context.Background(), []string{"primary"}, stores, unavailable, "fallback")
+		require.NoError(t, err)
+		assert.Equal(t, "fallback", name)
+	})
+
+	t.Run("first available priority entry", func(t *testing.T) {
+		name, err := SelectStoreName(context.Background(), []string{"missing", "primary", "fallback"}, stores, unavailable, "")
+		require.NoError(t, err)
+		assert.Equal(t, "fallback", name)
+	})
+
+	t.Run("unknown override", func(t *testing.T) {
+		_, err := SelectStoreName(context.Background(), nil, stores, nil, "nonexistent")
+		assert.ErrorIs(t, err, errUtils.ErrArtifactStoreNotFound)
+	})
+
+	t.Run("exhausted priority", func(t *testing.T) {
+		_, err := SelectStoreName(context.Background(), []string{"primary"}, stores, unavailable, "")
+		assert.ErrorIs(t, err, errUtils.ErrArtifactStoreNotFound)
+	})
 }

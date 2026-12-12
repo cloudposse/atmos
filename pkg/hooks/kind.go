@@ -9,6 +9,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -52,16 +53,31 @@ type ExecContext struct {
 	// sets ATMOS_HOOK_STATUS and injects `.status` into the template context).
 	Outcome Outcome
 
+	// OperationEnv holds extra ATMOS_* variables describing a repo-level operation
+	// (for example ATMOS_DOCS_OUTPUT_PATH for docs generate). Engines export them
+	// alongside the standard component variables. Nil for component lifecycles.
+	OperationEnv map[string]string
+
 	// ToolchainPATH is the PATH fragment containing directories for any
 	// dependencies.tools that were auto-installed for this component's
 	// hooks. Populated by Hooks.preflight; consumed by CommandEngine
 	// so the installed pinned versions take precedence over the operator's
 	// PATH. Empty when the component declares no hook dependencies.
 	ToolchainPATH string
+	// DryRun is true when the component operation this hook fires around is a dry run. Step
+	// engines then run each step in its own dry-run mode (or skip a step type that has none).
+	DryRun bool
+	// HookDepth is the nesting level this hook's commands and steps run at; engines export it as
+	// ATMOS_HOOK_DEPTH. Zero (a directly constructed context) leaves the variable unset.
+	HookDepth int
 	// Stdout and Stderr receive subprocess output when a concurrent caller
 	// supplies serialized component writers. Nil uses the process streams.
 	Stdout io.Writer
 	Stderr io.Writer
+	// ComponentResolver backs `components.get` in embedded script steps. Nil selects
+	// the execution-pipeline resolver (see scriptComponentResolver); callers and tests
+	// inject their own to avoid loading stacks.
+	ComponentResolver runnerstep.ComponentInfoResolver
 
 	// OutputFile is the temp file path the tool wrote structured output to.
 	// Populated by CommandEngine before calling ResultHandler.
@@ -73,6 +89,9 @@ type ExecContext struct {
 	ExitCode int
 	// CommandError is the subprocess error, if any.
 	CommandError error
+
+	// stepDelims caches the step template delimiters resolved for this invocation.
+	stepDelims stepDelimiterState
 }
 
 // Outcome carries the result of the lifecycle operation a hook fires around
@@ -188,7 +207,8 @@ type Kind struct {
 	// sarif.DefaultOutputFile, same as file-output tools (trivy/checkov).
 	CaptureStdout bool
 
-	// OnFailure is the default failure mode if the hook doesn't override.
+	// OnFailure is the default failure mode if the hook doesn't override. The step kinds' default
+	// is "warn" for after.* events; before.* events fail closed (see defaultOnFailure).
 	OnFailure string
 
 	// Engine runs hooks of this kind.
@@ -217,6 +237,8 @@ func (k *Kind) ResolveDefaults(hook *Hook) *Hook {
 			resolved.Env[kk] = vv
 		}
 	}
+	// The kind-level default only; the event- and edition-dependent default is applied by
+	// ResolveDefaultsFor (see defaultOnFailure).
 	if resolved.OnFailure == "" {
 		resolved.OnFailure = k.OnFailure
 	}

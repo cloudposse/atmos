@@ -21,8 +21,21 @@ Use this command whenever an identity is backed by a **user** credential source 
 ## Usage
 
 ```shell
-atmos auth user configure
+atmos auth user configure [--identity=<name>]
 ```
+
+## Flags
+
+<dl>
+  <dt>`--identity` (alias `-i`)</dt>
+  <dd>
+    The `aws/user` identity to configure, for example `--identity=emergency-user`. Setting `ATMOS_IDENTITY` has the same effect. When provided, Atmos skips the identity selector, so the command can run from a script or from the hint printed by another `atmos auth` command.
+
+    The name must match an identity with `kind: aws/user` under `auth.identities`. Otherwise the command fails and lists the available `aws/user` identities.
+
+    Without this flag, the command shows a selector. It needs a terminal for that and fails immediately, with a hint to pass `--identity`, when run without one.
+  </dd>
+</dl>
 
 ## Description
 
@@ -37,14 +50,19 @@ This command provides an interactive way to configure AWS IAM user credentials a
 
 **Storage:**
 
-- Credentials are stored in your OS keychain (macOS Keychain, GNOME Keyring, Windows Credential Manager)
+- Credentials go to the keyring backend selected by [`auth.keyring`](/cli/configuration/auth/keyring) (or `ATMOS_KEYRING_TYPE`). With the default `system` type, that is your OS keychain (macOS Keychain, GNOME Keyring, Windows Credential Manager). With `type: file`, they are written to the encrypted keyring file, and with `type: memory` they are not persisted
+- This is the same backend `atmos auth login` reads from, so credentials stored here are the credentials login uses
 - The storage key matches your `aws/user` identity name from `atmos.yaml`
 - Only identities with `kind: aws/user` are selectable
+- The command needs a terminal to prompt for the credentials, and fails immediately when none is available
 
 ## Examples
 
 ```shell
-# Configure credentials for an aws/user identity
+# Configure credentials for a specific aws/user identity (no selector)
+atmos auth user configure --identity=emergency-user
+
+# Choose the identity from a selector
 atmos auth user configure
 
 # Example interactive session:
@@ -130,6 +148,21 @@ This is useful when:
 - Multiple team members share the same identity configuration
 - MFA device ARN is organization-standard
 - You want version-controlled authentication configuration
+
+## Credentials Stored by Older Versions
+
+Older Atmos versions stored realm-scoped credentials under the keyring key `atmos_<realm>_<identity>`. Current versions use `atmos_<realm>__<identity>` and copy old entries to the new key automatically when neither the realm nor the identity name contains `_` (or when the realm is the one Atmos derives from the `atmos.yaml` path). The old key is kept, so you can still go back to an older Atmos version without configuring the keys again. Removing the credentials (`atmos auth logout --keychain`) deletes both keys.
+
+When either name contains `_`, the old key is ambiguous: realm `acme` with identity `prod_admin` and realm `acme_prod` with identity `admin` both used `atmos_acme_prod_admin`. Atmos does not use such an entry on its own, because it could belong to the other realm. Instead, the first time an `aws/user` identity needs its keys and finds only the old entry:
+
+- **In an interactive terminal**, Atmos asks whether to use the entry for this identity. The question names the identity, the realm, the old keyring key, and the other realm and identity that could own it. The default answer is No.
+  - **Yes** moves the entry to the new key, removes the old key, and continues signing in. Choose Yes only if these are your keys for this identity in this realm.
+  - **No** leaves the keyring unchanged and fails with a hint to run `atmos auth user configure`. Atmos does not ask again during the same command.
+- **Without an interactive terminal** (CI, piped input or output, or `--interactive=false`), Atmos never asks. It fails with a hint that names the old key and tells you to run `atmos auth user configure`, or to re-run the command in a terminal to use the old entry.
+
+When browser sign-in is enabled for the identity (`webflow_enabled`, the default), Atmos still offers browser sign-in after a No or in a non-interactive session, as it does for any identity without stored keys.
+
+Running `atmos auth user configure` stores new keys under the new key, after which the question is not asked again.
 
 ## Session Duration Configuration
 

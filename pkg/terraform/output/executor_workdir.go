@@ -2,12 +2,17 @@ package output
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 
 	"golang.org/x/sync/singleflight"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/fingerprint"
+	componentpath "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -34,12 +39,12 @@ var workdirProvisionGroup singleflight.Group
 // and force a full re-init on every subsequent `terraform output`.
 var workdirProvisionCache sync.Map
 
-// doChanEntryHook, when non-nil, is called immediately before every
+// doChanRegisteredHook, when non-nil, is called immediately after every
 // workdirProvisionGroup.DoChan call -- a test-only seam letting a concurrency test
-// deterministically confirm a caller has reached singleflight registration, instead of
+// deterministically confirm a caller has completed singleflight registration, instead of
 // inferring it from scheduling behavior (e.g. runtime.Gosched()) that proves nothing about
 // which goroutine the runtime actually chose to run next.
-var doChanEntryHook func()
+var doChanRegisteredHook func()
 
 // ResetWorkdirProvisionCache clears the workdir provision cache.
 // Exported for use in tests to ensure cache isolation between test functions.
@@ -119,19 +124,29 @@ func (e *Executor) ensureWorkdirProvisioned(
 ) error {
 	defer perf.Track(atmosConfig, "output.Executor.ensureWorkdirProvisioned")()
 
-	if !config.AutoProvisionWorkdirForOutputs {
-		return nil
-	}
-
 	if !provWorkdir.IsWorkdirEnabled(sections) {
 		return nil
 	}
 
-	cacheKey := stackComponentKey(stack, component)
-
-	if doChanEntryHook != nil {
-		doChanEntryHook()
+	// Without auto-provisioning, outputs run in whatever workdir is already on disk. The
+	// metadata.component subpath must still select the same directory the local-state reader uses,
+	// resolved against the disk like that reader does. Resolving earlier (before provisioning) would
+	// see a cold workdir and fall back to its root permanently.
+	if !config.AutoProvisionWorkdirForOutputs {
+		return applyOutputSubpath(sections, config)
 	}
+
+	cacheKey, err := workdirProvisionKey(&workdirProvisionIdentity{
+		config: atmosConfig, sections: sections, auth: authContext,
+		component: component, stack: stack, path: config.ComponentPath,
+	})
+	if err != nil {
+		return err
+	}
+
+	// Capture before launching the provisioner: tests may install a follower-only
+	// hook after the leader enters Provision, while its DoChan is still returning.
+	onRegistered := doChanRegisteredHook
 
 	resultCh := workdirProvisionGroup.DoChan(cacheKey, func() (any, error) {
 		// LoadOrStore at the TOP of the closure: atomically claim the key before
@@ -149,7 +164,12 @@ func (e *Executor) ensureWorkdirProvisioned(
 		// workdir — it must report false, or every later call would keep inheriting the
 		// one-time freshness signal and force a full re-init on every subsequent call.
 		if _, loaded := workdirProvisionCache.LoadOrStore(cacheKey, true); loaded {
-			return false, nil
+			if config.ComponentPath == "" {
+				return false, nil
+			}
+			if fi, statErr := os.Stat(config.ComponentPath); statErr == nil && fi.IsDir() {
+				return false, nil
+			}
 		}
 
 		log.Debug("Auto-provisioning JIT workdir for output fetch", "component", component, "stack", stack)
@@ -182,12 +202,15 @@ func (e *Executor) ensureWorkdirProvisioned(
 
 		writeVisibleOutput(func() {
 			ui.ClearLine()
-			ui.Info(fmt.Sprintf("Auto-provisioned JIT workdir for component '%s' in stack '%s'", component, stack))
+			ui.Info(fmt.Sprintf("Auto-provisioned JIT workdir for component %q in stack %q", component, stack))
 			ui.Hint("Tip: use `!terraform.state` instead of `!terraform.output` to read outputs without terraform init")
 		})
 
 		return freshlyProvisioned, nil
 	})
+	if onRegistered != nil {
+		onRegistered()
+	}
 
 	// DoChan returns a buffered channel (capacity 1) so the leader's result is
 	// never lost even if this goroutine exits early via ctx.Done(). The select
@@ -204,8 +227,45 @@ func (e *Executor) ensureWorkdirProvisioned(
 		if reprovisioned, _ := res.Val.(bool); reprovisioned {
 			config.WorkdirReprovisioned = true
 		}
-		return nil
+		return applyOutputSubpath(sections, config)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// applyOutputSubpath points config.ComponentPath at the metadata.component subpath inside the
+// workdir. It consults the disk, so it must run after any provisioning has finished.
+func applyOutputSubpath(sections map[string]any, config *ComponentConfig) error {
+	metadata, ok := sections["metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	subpath, _ := metadata["component"].(string)
+	resolved, err := componentpath.ResolveWorkdirSubpath(subpath, config.ComponentPath)
+	if err != nil {
+		return err
+	}
+	config.ComponentPath = resolved
+	return nil
+}
+
+// workdirProvisionKey isolates HEAD/BASE checkouts and source/auth changes within a process.
+// Auth material is keyed with a process-local secret and is never printed in diagnostics.
+func workdirProvisionKey(identity *workdirProvisionIdentity) (string, error) {
+	base, err := filepath.Abs(identity.config.BasePath)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve provisioning checkout: %w", errUtils.ErrWorkdirProvision, err)
+	}
+	encoded, err := json.Marshal([]any{base, identity.config.CliConfigPath, identity.path, identity.component, identity.stack, identity.sections["source"], identity.sections["auth"], identity.auth})
+	if err != nil {
+		return "", fmt.Errorf("%w: key output provisioning: %w", errUtils.ErrWorkdirProvision, err)
+	}
+	return fingerprint.Key(encoded), nil
+}
+
+type workdirProvisionIdentity struct {
+	config                 *schema.AtmosConfiguration
+	sections               map[string]any
+	auth                   *schema.AuthContext
+	component, stack, path string
 }

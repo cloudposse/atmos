@@ -14,6 +14,7 @@ package emulator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,7 +175,11 @@ func (i *Identity) PrepareEnvironment(ctx context.Context, environ map[string]st
 		if writeErr != nil {
 			return nil, writeErr
 		}
-		out[envKubeconfig] = appendPathList(out[envKubeconfig], path)
+		// The emulator kubeconfig goes first. Kubernetes clients take the current
+		// context, and any cluster, user or context name defined more than once,
+		// from the first file in the list, so an inherited KUBECONFIG placed ahead
+		// of it would select another cluster. Inherited entries stay available after it.
+		out[envKubeconfig] = prependPathList(out[envKubeconfig], path)
 	}
 
 	return out, nil
@@ -225,6 +230,12 @@ func (i *Identity) resolveEmulatorEnvForContext(ctx context.Context, params *typ
 // structured details and hints. In particular, the component emulator resolver
 // provides the command needed to start a stopped emulator.
 func wrapResolverError(i *Identity, cause error) error {
+	if errors.Is(cause, errUtils.ErrEmulatorNotRunning) {
+		cause = errUtils.JoinPreservingHints(errUtils.ErrAuthenticationUnavailable, cause)
+	} else {
+		// Resolver/configuration failures are not unavailable credentials.
+		cause = errUtils.JoinPreservingHints(errUtils.ErrInvalidIdentityConfig, cause)
+	}
 	return errUtils.Build(errUtils.ErrEmulatorResolutionFailed).
 		WithCause(cause).
 		WithExplanationf("Could not resolve emulator %q for identity %q.", i.config.Emulator, i.Name()).
@@ -275,8 +286,9 @@ func (i *Identity) writeKubeconfig(data []byte) (string, error) {
 	return path, nil
 }
 
-// appendPathList appends newPath to an OS-path-list-separated value, deduplicating.
-func appendPathList(existing, newPath string) string {
+// prependPathList puts newPath first in an OS-path-list-separated value. An entry
+// equal to newPath elsewhere in the list is removed, so newPath appears once.
+func prependPathList(existing, newPath string) string {
 	if existing == "" {
 		return newPath
 	}
@@ -284,10 +296,11 @@ func appendPathList(existing, newPath string) string {
 		return existing
 	}
 	sep := string(os.PathListSeparator)
+	parts := []string{newPath}
 	for _, part := range strings.Split(existing, sep) {
-		if part == newPath {
-			return existing
+		if part != newPath && part != "" {
+			parts = append(parts, part)
 		}
 	}
-	return existing + sep + newPath
+	return strings.Join(parts, sep)
 }
