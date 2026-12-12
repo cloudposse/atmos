@@ -628,12 +628,46 @@ func ExecuteWorkflow(
 			stepWorkDir = "."
 		}
 
+		stepIdentity := strings.TrimSpace(step.Identity)
+		workflowStack := strings.TrimSpace(workflowDefinition.Stack)
+		stepStack := strings.TrimSpace(step.Stack)
+		finalStack := ""
+
+		// The workflow `stack` attribute overrides the stack in the `command` (if specified).
+		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
+		// The stack defined on the command line has the highest priority.
+		// Resolved ahead of the freshness check so the step's `artifacts.images` render with the stack the step runs with.
+		if workflowStack != "" {
+			finalStack = workflowStack
+		}
+		if stepStack != "" {
+			finalStack = stepStack
+		}
+		if commandLineStack != "" {
+			finalStack = commandLineStack
+		}
+
+		// If step doesn't specify identity, use command-line identity (if provided).
+		if stepIdentity == "" && commandLineIdentity != "" {
+			stepIdentity = commandLineIdentity
+		}
+
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
 		conditionContext.Status = conditionStatus
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
+			// (workflow env, persistent env-step exports, step env, identity), for the image references rendered with
+			// the step's own template variables, including the stack flag it runs with and the environment it runs with as `.env`
+			// (the copy in declared).
+			workflowVars.SetFlag("stack", finalStack)
+			var envErr error
+			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen}); envErr != nil {
+				return envErr
+			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				return factsErr
@@ -650,6 +684,9 @@ func ExecuteWorkflow(
 		}
 		if !runs {
 			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(step.Name, declared.Artifacts)
+			}
 			continue
 		}
 		// Render step label with optional count prefix and progress bar.
@@ -667,29 +704,6 @@ func ExecuteWorkflow(
 
 		command := strings.TrimSpace(step.Command)
 		commandType := strings.TrimSpace(step.Type)
-		stepIdentity := strings.TrimSpace(step.Identity)
-		workflowStack := strings.TrimSpace(workflowDefinition.Stack)
-		stepStack := strings.TrimSpace(step.Stack)
-		finalStack := ""
-
-		// The workflow `stack` attribute overrides the stack in the `command` (if specified).
-		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
-		// The stack defined on the command line has the highest priority.
-		if workflowStack != "" {
-			finalStack = workflowStack
-		}
-		if stepStack != "" {
-			finalStack = stepStack
-		}
-		if commandLineStack != "" {
-			finalStack = commandLineStack
-		}
-
-		// If step doesn't specify identity, use command-line identity (if provided).
-		if stepIdentity == "" && commandLineIdentity != "" {
-			stepIdentity = commandLineIdentity
-		}
-
 		log.Debug("Executing workflow step", logKeyStep, stepIdx, "name", step.Name, "command", command)
 
 		if commandType == "" {

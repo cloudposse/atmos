@@ -1006,23 +1006,22 @@ jobs:
 
       - name: Install Linux build dependencies (libudev-dev for CGO_ENABLED=1 -- see comment above)
         run: |
-          # The DEB822 /etc/apt/sources.list.d/ubuntu.sources file (and the
-          # direct Azure URL or mirror+file URI it contains) is runner-specific;
-          # only rewrite the mirror if that file actually exists, so this
-          # step works across runner image variations.
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo sed -i \
-              -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|http://archive.ubuntu.com/ubuntu|g' \
-              -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
-              /etc/apt/sources.list.d/ubuntu.sources
-          fi
-          # Chrome is preinstalled on some runner images but is not needed by
-          # this libudev-only step. Its mutable apt index intermittently
-          # returns a hash mismatch, failing the entire race suite before it
-          # reaches the tests.
-          sudo rm -f /etc/apt/sources.list.d/google-chrome.list
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
+          # Fetch the CGO build dependencies from a signed Ubuntu archive. Fall back
+          # to a second mirror if fetching either the indexes or the packages fails.
+          source /etc/os-release
+          sources="$RUNNER_TEMP/race-build-deps.list"
+          apt_options=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-
+                       -o APT::Update::Error-Mode=any -o Acquire::https::Timeout=30)
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.mit.edu/ubuntu; do
+            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s %s main universe\n' \
+              "$mirror" "$VERSION_CODENAME" "$mirror" "$VERSION_CODENAME-updates" \
+              "$mirror" "$VERSION_CODENAME-security" > "$sources"
+            if sudo apt-get "${apt_options[@]}" update &&
+               sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libudev-dev pkg-config; then
+              exit 0
+            fi
+          done
+          exit 1
 
       # Install before concurrent test processes can trigger competing lazy
       # installs. Match the other test jobs: restore the shared cache, retry
@@ -1321,7 +1320,7 @@ jobs:
           printf 'mode: set\n' > plugins-coverage.out
           for module in plugins/*/go.mod; do
             directory="$(dirname "$module")"
-            go -C "$directory" test -coverprofile=coverage.out ./...
+            go -C "$directory" test -coverpkg=./... -coverprofile=coverage.out ./...
             tail -n +2 "$directory/coverage.out" >> plugins-coverage.out
           done
 
@@ -1627,8 +1626,6 @@ jobs:
     runs-on: ${{ matrix.flavor.os }}
     env:
       ATMOS_LOGS_LEVEL: Debug
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -1699,7 +1696,7 @@ jobs:
       - name: Start Docker-compatible runtime on macOS
         if: matrix.flavor.target == 'macos'
         # setup-colima is vz-only; qemu failed on this Intel runner (see
-        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for brew
+        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for tool downloads
         # (7m), cleanup (1.5m), two start/info attempts (14m each), diagnostics
         # and intermediate cleanup (~4m), verification plus the VM DNS
         # readiness gate (3m), and two image pulls with backoff (10.5m). The

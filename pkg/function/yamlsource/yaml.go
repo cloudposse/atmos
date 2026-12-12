@@ -29,6 +29,37 @@ func RestoreTags(node *yaml.Node) {
 	}
 }
 
+// ShowEmbedded rewrites each source that is left in a scalar's text as its "!tag argument"
+// expression. Run it after RestoreTags on YAML that is output for people or other tools: a
+// source inside larger text, such as a template that interpolates an unevaluated function, or
+// inside a restored tag's argument, cannot be restored as a tag. Never run it on YAML that
+// Atmos parses again, which needs the sources to evaluate them.
+//
+//nolint:lintroller // Cannot import perf: schema conditions depend on this leaf package.
+func ShowEmbedded(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode && Contains(node.Value) {
+		node.Value = showSources(node.Value)
+		// The transport made the text long enough to be folded; the expression is not.
+		node.Style &^= yaml.FoldedStyle
+	}
+	for _, child := range node.Content {
+		ShowEmbedded(child)
+	}
+}
+
+// showSources replaces each source in value with its expression, including sources nested in
+// an argument.
+func showSources(value string) string {
+	// The resolver below never fails.
+	shown, _ := Replace(value, func(_ string, source Source) (string, error) {
+		return showSources(source.Expression()), nil
+	})
+	return shown
+}
+
 // restoreSource rewrites a transported source as its tagged YAML node. A sequence argument
 // is restored as a tagged flow sequence: a quoted scalar would change the argument's YAML
 // kind, which tags that require a sequence (such as !ci.labels) reject when re-parsed.

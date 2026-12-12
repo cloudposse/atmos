@@ -95,7 +95,7 @@ func TestRunPushImagesTagsAndPushesResolvedTags(t *testing.T) {
 	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, []string{
 		"registry.example.com/app:v1",
 		"registry.example.com/app:latest",
-	})
+	}, registryRecheck{})
 
 	require.NoError(t, err)
 	assert.Equal(t, [][2]string{
@@ -123,7 +123,7 @@ func TestRunPushImagesNoTagsPushesSourceImage(t *testing.T) {
 		pushErrs: map[string]error{},
 	}
 
-	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, nil)
+	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, nil, registryRecheck{})
 
 	require.NoError(t, err)
 	assert.Empty(t, runtime.tagCalls)
@@ -143,7 +143,7 @@ func TestRunPushImagesTagError(t *testing.T) {
 		pushErrs:    map[string]error{},
 	}
 
-	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, []string{"registry.example.com/app:v1"})
+	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, []string{"registry.example.com/app:v1"}, registryRecheck{})
 
 	require.ErrorIs(t, err, tagErr)
 	assert.Equal(t, "registry.example.com/app:v1", result.Value)
@@ -167,7 +167,7 @@ func TestRunPushImagesPushErrorKeepsPartialResultMetadata(t *testing.T) {
 		pushErrs: map[string]error{"app:local": pushErr},
 	}
 
-	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, nil)
+	result, err := runPushImages(context.Background(), runtime, &resolvedPushConfig{Image: "app:local"}, nil, registryRecheck{})
 
 	require.ErrorIs(t, err, pushErr)
 	assert.Equal(t, "app:local", result.Metadata["image"])

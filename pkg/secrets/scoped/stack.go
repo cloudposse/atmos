@@ -13,8 +13,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
-	"github.com/cloudposse/atmos/pkg/stack"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -25,7 +23,9 @@ func StackProviderSections(config *schema.AtmosConfiguration, filter string, ski
 
 	var sections []map[string]any
 	for _, path := range config.StackConfigFilesAbsolutePaths {
-		result, err := stack.ProcessYAMLConfigFile(config, config.StacksBaseAbsolutePath, path,
+		// The internal processor keeps YAML function sources for evaluation; the public
+		// stack.ProcessYAMLConfigFile returns them as yamlsource.Unevaluated values.
+		result, err := e.ProcessYAMLConfigFile(config, config.StacksBaseAbsolutePath, path,
 			map[string]map[string]any{}, nil, false, false, config.Templates.Settings.IgnoreMissingTemplateValues,
 			false, nil, nil, nil, nil, "")
 		if err != nil {
@@ -80,7 +80,7 @@ func resolveProviders(config *schema.AtmosConfiguration, name string, section ma
 	if err != nil {
 		return nil, err
 	}
-	converted, err := u.UnmarshalYAML[map[string]any](rendered)
+	converted, err := atmosYaml.UnmarshalWithSources[map[string]any](rendered)
 	if err != nil {
 		return nil, err
 	}

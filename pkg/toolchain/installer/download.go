@@ -23,6 +23,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/downloadidle"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
@@ -31,6 +32,8 @@ const (
 	downloadRetryInitialDelay = 1 * time.Second
 	downloadRetryMaxDelay     = 10 * time.Second
 )
+
+var errDownloadStalled = errors.New("tool download timed out")
 
 // downloadAsset downloads an asset to the cache directory.
 func (i *Installer) downloadAsset(ctx context.Context, url string) (string, error) {
@@ -65,7 +68,7 @@ func (i *Installer) downloadAsset(ctx context.Context, url string) (string, erro
 
 		log.Debug("Downloading asset", filenameKey, filename)
 		var downloadErr error
-		assetPath, downloadErr = downloadToCacheWithProgress(ctx, url, cachePath, i.downloadProgress)
+		assetPath, downloadErr = downloadToCacheWithProgress(ctx, url, cachePath, i.downloadIdleTimeout, i.downloadProgress)
 		if downloadErr != nil {
 			return downloadErr
 		}
@@ -112,11 +115,15 @@ func cacheSourceURLPath(cachePath string) string {
 
 // downloadToCache downloads a URL to the specified cache path.
 func downloadToCache(url, cachePath string) (string, error) {
-	return downloadToCacheWithProgress(context.Background(), url, cachePath, nil)
+	return downloadToCacheWithProgress(context.Background(), url, cachePath, schema.DefaultToolchainDownloadIdleTimeout, nil)
 }
 
-func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, progress func(downloaded, total int64)) (string, error) {
+func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, idleTimeout time.Duration, progress func(downloaded, total int64)) (string, error) {
 	defer perf.Track(nil, "downloadToCache")()
+
+	if idleTimeout <= 0 {
+		idleTimeout = schema.DefaultToolchainDownloadIdleTimeout
+	}
 
 	maxAttempts := downloadRetryMaxAttempts
 	initialDelay := downloadRetryInitialDelay
@@ -137,7 +144,7 @@ func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, pro
 		func() error {
 			attempts++
 			var downloadErr error
-			result, downloadErr = downloadToCacheOnceWithProgress(ctx, url, cachePath, progress)
+			result, downloadErr = downloadToCacheOnceWithProgress(ctx, url, cachePath, idleTimeout, progress)
 			if downloadErr != nil {
 				lastErr = downloadErr
 			}
@@ -147,7 +154,7 @@ func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, pro
 	)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", context.Cause(ctx)
 		}
 		if lastErr != nil && isRetryableDownloadError(lastErr) {
 			// Tag the final error as retryable (even though retries are now exhausted) so
@@ -162,7 +169,7 @@ func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, pro
 	return result, nil
 }
 
-func downloadToCacheOnceWithProgress(ctx context.Context, url, cachePath string, progress func(downloaded, total int64)) (string, error) {
+func downloadToCacheOnceWithProgress(ctx context.Context, url, cachePath string, idleTimeout time.Duration, progress func(downloaded, total int64)) (string, error) {
 	// The default GitHub host allowlist (pkg/http's isGitHubHost) does not include bare
 	// github.com, only api.github.com/raw.githubusercontent.com/uploads.github.com, so
 	// release-download URLs built by BuildAssetURL (github.com/<owner>/<repo>/releases/
@@ -174,19 +181,26 @@ func downloadToCacheOnceWithProgress(ctx context.Context, url, cachePath string,
 	// so the token is never leaked to the storage host.
 	toolchainHost := github.ToolchainEndpoints().Host
 	client := httpClient.NewDefaultClient(
+		// The watchdog bounds inactivity throughout the request, including redirects.
+		httpClient.WithTimeout(0),
 		httpClient.WithGitHubToken(github.GetGitHubTokenContext(ctx)),
 		httpClient.WithGitHubHostMatcher(func(host string) bool {
 			return host == "api.github.com" || host == "raw.githubusercontent.com" || host == "uploads.github.com" || host == toolchainHost
 		}),
 	)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	requestCtx, watchdog := downloadidle.New(ctx, idleTimeout, errDownloadStalled)
+	defer watchdog.Stop()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("%w: failed to create request: %w", ErrHTTPRequest, err)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if cause := context.Cause(requestCtx); cause != nil {
+			err = cause
+		}
 		requestErr := &downloadRequestError{url: url, err: err}
 		return "", errors.Join(errUtils.ErrDownloadRetryable, errUtils.Build(errUtils.ErrDownloadFailed).
 			WithCause(requestErr).
@@ -205,7 +219,13 @@ func downloadToCacheOnceWithProgress(ctx context.Context, url, cachePath string,
 		return "", buildDownloadError(url, resp.StatusCode)
 	}
 
-	return writeResponseToCacheWithProgress(resp.Body, cachePath, resp.ContentLength, progress)
+	path, err := writeResponseToCacheWithProgress(watchdog.Reader(resp.Body), cachePath, resp.ContentLength, progress)
+	if err != nil {
+		if cause := context.Cause(requestCtx); errors.Is(cause, errDownloadStalled) {
+			return "", errors.Join(err, cause)
+		}
+	}
+	return path, err
 }
 
 func isRetryableDownloadError(err error) bool {
@@ -425,7 +445,7 @@ func (i *Installer) downloadAssetWithVersionFallback(ctx context.Context, tool *
 	if err == nil {
 		return downloadFallbackResult{assetPath: assetPath, effectiveURL: assetURL, effectiveVersion: version}, nil
 	}
-	if !isVersionFallbackEligible(err) {
+	if ctx.Err() != nil || !isVersionFallbackEligible(err) {
 		return downloadFallbackResult{}, err
 	}
 
