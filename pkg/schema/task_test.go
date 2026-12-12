@@ -1459,7 +1459,7 @@ func TestStoreStepWithBlock_WorkflowAndCustomCommandDecodeIdentically(t *testing
 
 // containerStepWithUnknownFieldYAML is the same shape as
 // containerStepWithBlockYAML but with a plausible-sounding, nonexistent
-// field (`platforms:` -- not a field on ContainerBuildStep) mixed into the
+// field (`secrets:` -- not a field on ContainerBuildStep) mixed into the
 // `with:` block, the way a user coming from Docker Compose might type it.
 const containerStepWithUnknownFieldYAML = `
 - name: build
@@ -1469,26 +1469,25 @@ const containerStepWithUnknownFieldYAML = `
   with:
     context: app
     dockerfile: Dockerfile
-    platforms:
-      - linux/amd64
-      - linux/arm64
+    secrets:
+      - id=npm,src=.npmrc
 `
 
 // TestContainerStepWithBlock_RejectsUnknownField confirms a typo'd/nonexistent
-// `with:` field (e.g. `platforms:`, which sounds plausible but isn't a
+// `with:` field (e.g. `secrets:`, which sounds plausible but isn't a
 // ContainerBuildStep field) is rejected rather than silently dropped, for
 // both the workflow-file path (yaml.Unmarshal) and the custom-command path
 // (mapstructure + TasksDecodeHook) -- the same two paths
 // TestContainerStepWithBlock_WorkflowAndCustomCommandDecodeIdentically
 // exercises for the happy path. Before this fix, decodeYAMLInto used plain
-// yaml.Node.Decode, which has no KnownFields/strict mode, so `platforms:`
+// yaml.Node.Decode, which has no KnownFields/strict mode, so `secrets:`
 // was silently discarded with no error and no trace in the decoded struct.
 func TestContainerStepWithBlock_RejectsUnknownField(t *testing.T) {
 	t.Run("workflow file path", func(t *testing.T) {
 		var fromYAML Tasks
 		err := yaml.Unmarshal([]byte(containerStepWithUnknownFieldYAML), &fromYAML)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "platforms")
+		assert.Contains(t, err.Error(), "secrets")
 	})
 
 	t.Run("custom command path", func(t *testing.T) {
@@ -1511,7 +1510,7 @@ func TestContainerStepWithBlock_RejectsUnknownField(t *testing.T) {
 		require.NoError(t, decoder.Decode(generic))
 		err = fromMapstructure.LoadError()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "platforms")
+		assert.Contains(t, err.Error(), "secrets")
 	})
 }
 

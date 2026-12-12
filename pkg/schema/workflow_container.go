@@ -45,20 +45,24 @@ type ContainerBuildBakeStep struct {
 
 // ContainerBuildStep configures a container image build action.
 type ContainerBuildStep struct {
-	Provider         string                  `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"`
-	RuntimeAutoStart bool                    `yaml:"runtime_auto_start,omitempty" json:"runtime_auto_start,omitempty" mapstructure:"runtime_auto_start"`
-	Engine           string                  `yaml:"engine,omitempty" json:"engine,omitempty" mapstructure:"engine"`
-	Context          string                  `yaml:"context,omitempty" json:"context,omitempty" mapstructure:"context"`
-	Dockerfile       string                  `yaml:"dockerfile,omitempty" json:"dockerfile,omitempty" mapstructure:"dockerfile"`
-	Tags             []string                `yaml:"tags,omitempty" json:"tags,omitempty" mapstructure:"tags"`
-	BuildArgs        map[string]string       `yaml:"build_args,omitempty" json:"build_args,omitempty" mapstructure:"build_args"`
-	Target           string                  `yaml:"target,omitempty" json:"target,omitempty" mapstructure:"target"`
-	NoCache          bool                    `yaml:"no_cache,omitempty" json:"no_cache,omitempty" mapstructure:"no_cache"`
-	Pull             bool                    `yaml:"pull,omitempty" json:"pull,omitempty" mapstructure:"pull"`
-	Load             bool                    `yaml:"load,omitempty" json:"load,omitempty" mapstructure:"load"`
-	Bake             *ContainerBuildBakeStep `yaml:"bake,omitempty" json:"bake,omitempty" mapstructure:"bake"`
-	Driver           *ContainerDriverConfig  `yaml:"driver,omitempty" json:"driver,omitempty" mapstructure:"driver"`
-	Cache            *ContainerCacheConfig   `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache"`
+	Provider         string            `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"`
+	RuntimeAutoStart bool              `yaml:"runtime_auto_start,omitempty" json:"runtime_auto_start,omitempty" mapstructure:"runtime_auto_start"`
+	Engine           string            `yaml:"engine,omitempty" json:"engine,omitempty" mapstructure:"engine"`
+	Context          string            `yaml:"context,omitempty" json:"context,omitempty" mapstructure:"context"`
+	Dockerfile       string            `yaml:"dockerfile,omitempty" json:"dockerfile,omitempty" mapstructure:"dockerfile"`
+	Tags             []string          `yaml:"tags,omitempty" json:"tags,omitempty" mapstructure:"tags"`
+	BuildArgs        map[string]string `yaml:"build_args,omitempty" json:"build_args,omitempty" mapstructure:"build_args"`
+	Target           string            `yaml:"target,omitempty" json:"target,omitempty" mapstructure:"target"`
+	NoCache          bool              `yaml:"no_cache,omitempty" json:"no_cache,omitempty" mapstructure:"no_cache"`
+	Pull             bool              `yaml:"pull,omitempty" json:"pull,omitempty" mapstructure:"pull"`
+	Load             bool              `yaml:"load,omitempty" json:"load,omitempty" mapstructure:"load"`
+	// Push publishes the built image to its registry as part of the build (Buildx `--push`).
+	Push bool `yaml:"push,omitempty" json:"push,omitempty" mapstructure:"push"`
+	// Platforms lists the target platforms (for example `linux/amd64`) for a Buildx build.
+	Platforms []string                `yaml:"platforms,omitempty" json:"platforms,omitempty" mapstructure:"platforms"`
+	Bake      *ContainerBuildBakeStep `yaml:"bake,omitempty" json:"bake,omitempty" mapstructure:"bake"`
+	Driver    *ContainerDriverConfig  `yaml:"driver,omitempty" json:"driver,omitempty" mapstructure:"driver"`
+	Cache     *ContainerCacheConfig   `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache"`
 }
 
 // ContainerDriverConfig configures the Buildx builder instance used for build/bake.

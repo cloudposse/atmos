@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cloudposse/atmos/internal/integrations"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -238,6 +239,8 @@ func BuildSpaceliftStackNames(atmosConfig *schema.AtmosConfiguration, stacks map
 	return allStackNames, nil
 }
 
+var terraformNames = integrations.TerraformNames{Spacelift: BuildSpaceliftStackNameFromComponentConfig}
+
 // BuildSpaceliftStackNameFromComponentConfig builds Spacelift stack name from the component config.
 func BuildSpaceliftStackNameFromComponentConfig(
 	atmosConfig *schema.AtmosConfiguration,
@@ -256,7 +259,7 @@ func BuildSpaceliftStackNameFromComponentConfig(
 
 	// Spacelift stack
 	if spaceliftWorkspaceEnabled, ok := spaceliftSettingsSection["workspace_enabled"].(bool); ok && spaceliftWorkspaceEnabled {
-		context := integrationNameContext(configAndStacksInfo.ComponentVarsSection)
+		context := cfg.IntegrationNameContext(configAndStacksInfo.ComponentVarsSection)
 		context.Component = strings.ReplaceAll(configAndStacksInfo.ComponentFromArg, "/", spaceliftNameSeparator)
 
 		if atmosConfig.Stacks.NameTemplate != "" {
@@ -280,5 +283,5 @@ func BuildSpaceliftStackNameFromComponentConfig(
 		}
 	}
 
-	return resolvedIntegrationName(spaceliftStackName), nil
+	return cfg.ResolvedIntegrationName(spaceliftStackName), nil
 }

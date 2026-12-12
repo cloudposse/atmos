@@ -3016,6 +3016,11 @@
                             "type": "array",
                             "items": { "type": "string" },
                             "description": "Glob patterns for this step's expected output files."
+                          },
+                          "images": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Container image references this step is expected to publish. Before the step runs, each reference is checked against its registry; a missing image forces a rerun regardless of checksum.changed/timestamp.changed. With no 'inputs', existence alone decides."
                           }
                         }
                       },
