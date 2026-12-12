@@ -290,7 +290,8 @@ func (c *Checker) globArtifacts(baseDir string, patterns []string) (matches []st
 // artifactsHash hashes the regular artifact files among matches. Directories are left out, since
 // only file content identifies what the step produced, and so are FIFOs, sockets, and devices,
 // since opening one to read it can block. A match that no longer exists (for example a link whose
-// target was removed) fails with ErrFreshnessArtifactMissing, and a match that cannot be inspected
+// target was removed), or that the hasher can no longer open, fails with
+// ErrFreshnessArtifactMissing, and a match that cannot be inspected
 // fails with ErrFreshnessArtifactInspect: hashing the remaining files would describe a different
 // set of artifacts than the one the step produced.
 func (c *Checker) artifactsHash(matches []string) (string, error) {
@@ -311,7 +312,12 @@ func (c *Checker) artifactsHash(matches []string) (string, error) {
 			files = append(files, m)
 		}
 	}
-	return c.hasher(files)
+	hash, err := c.hasher(files)
+	if errors.Is(err, fs.ErrNotExist) {
+		// A file removed between the stat above and the hasher's open is missing too.
+		return "", errors.Join(errUtils.ErrFreshnessArtifactMissing, err)
+	}
+	return hash, err
 }
 
 // buildStructuredRecords builds the per-file {path, mtime, checksum} records exposed as the bare

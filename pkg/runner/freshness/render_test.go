@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/hashfile"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
@@ -594,5 +595,76 @@ func TestChecker_UninspectableArtifactMatchReturnsError(t *testing.T) {
 
 	err := checker.RecordStepSuccess(declared, id)
 	require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactInspect)
+	assert.NotErrorIs(t, err, errUtils.ErrFreshnessArtifactMissing)
+}
+
+// removingHasher hashes with the default hasher, but once armed it first removes target when a call
+// includes it, as another process deleting the artifact between the stat and the open would.
+type removingHasher struct {
+	target string
+	armed  bool
+}
+
+func (h *removingHasher) hash(paths []string) (string, error) {
+	for _, p := range paths {
+		if h.armed && p == h.target {
+			if err := os.Remove(p); err != nil {
+				return "", err
+			}
+		}
+	}
+	return hashfile.HashFiles(paths)
+}
+
+func TestChecker_ArtifactRemovedBeforeHasherOpensRunsTheStep(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	out := filepath.Join(tmpDir, "out.bin")
+	extra := filepath.Join(tmpDir, "extra.bin")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("out"), 0o644))
+	require.NoError(t, os.WriteFile(extra, []byte("extra"), 0o644))
+	hasher := &removingHasher{target: extra}
+	matches := map[string][]string{"main.go": {src}, "*.bin": {out, extra}}
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: matches}), WithStateStore(newFakeStateStore()), WithHasher(hasher.hash))
+	declared := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"main.go"}}, Artifacts: &schema.Artifacts{Paths: []string{"*.bin"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+	when := checksumChangedCondition(t)
+
+	require.NoError(t, checker.RecordStepSuccess(declared, id))
+	facts, err := checker.Compute(when, declared, id)
+	require.NoError(t, err)
+	require.False(t, facts.ChecksumChanged, "precondition: the recorded artifacts are unchanged")
+
+	// extra.bin passes the stat, then disappears before the hasher opens it.
+	hasher.armed = true
+	facts, err = checker.Compute(when, declared, id)
+	require.NoError(t, err, "a missing artifact rebuilds instead of failing the run")
+	assert.True(t, facts.ChecksumChanged, "an artifact removed before the hasher opened it is missing")
+	assert.NoFileExists(t, extra, "precondition: the hasher removed the artifact")
+}
+
+func TestChecker_ArtifactHasherReadFailureIsNotMissing(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	out := filepath.Join(tmpDir, "out.bin")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("out"), 0o644))
+	failing := false
+	hasher := func(paths []string) (string, error) {
+		if failing && len(paths) == 1 && paths[0] == out {
+			return "", errors.Join(errUtils.ErrReadFile, os.ErrPermission)
+		}
+		return hashfile.HashFiles(paths)
+	}
+	matches := map[string][]string{"main.go": {src}, "*.bin": {out}}
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: matches}), WithStateStore(newFakeStateStore()), WithHasher(hasher))
+	declared := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"main.go"}}, Artifacts: &schema.Artifacts{Paths: []string{"*.bin"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+
+	require.NoError(t, checker.RecordStepSuccess(declared, id))
+	failing = true
+	_, err := checker.Compute(checksumChangedCondition(t), declared, id)
+	require.ErrorIs(t, err, errUtils.ErrReadFile, "other read failures still stop the run")
 	assert.NotErrorIs(t, err, errUtils.ErrFreshnessArtifactMissing)
 }

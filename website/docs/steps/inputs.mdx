@@ -59,7 +59,7 @@ commands:
             - "{{ .env.BUILD_DIR }}/src/**"         # Environment variable.
 ```
 
-Running `atmos build api --variant=dev` tracks `builds/api/**`, `configs/dev.yaml`, and `services/src/**`, where `services` comes from the command's `BUILD_DIR` env value. In a custom command, a pattern that reads an env value that is not set fails the run, so set every key the patterns read in the command or step `env`, or export it before running the command. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
+Running `atmos build api --variant=dev` tracks `builds/api/**`, `configs/dev.yaml`, and `services/src/**`, where `services` comes from the command's `BUILD_DIR` env value. In a custom command, a pattern that reads a key that is not set with direct access, such as `.env.BUILD_DIR`, fails the run. A lookup through `index`, such as `{{ index .env "BUILD_DIR" }}/src/**`, renders a key that is not set as empty text, so that pattern tracks `/src/**` instead of failing. Set every key the patterns read in the command or step `env`, or export it before running the command. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
 
 The variables match what each runner exposes to `command`:
 
