@@ -24,11 +24,15 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 	term := terminal.New()
 	live := s.ownsTerminal(t) && !ci.IsCI() && term.IsTTY(terminal.Stderr) && term.IsTTY(terminal.Stdout)
 	activity := spinner.New("Preparing isolated checkout")
-	const progressWidth = 18
-	bar := ui.NewProgress(progress.WithWidth(progressWidth), progress.WithoutPercentage())
+	writeLine := func(message string) {
+		fmt.Fprintln(s.writer(t, stderrStream), message)
+	}
+	var updateLine func(string)
 	if live {
 		activity.SetInterruptHandler(s.interrupt.request)
 		activity.Start()
+		writeLine = activity.Println
+		updateLine = activity.Update
 		defer func() {
 			activity.Stop()
 			if s.interrupt.interrupted() {
@@ -36,15 +40,20 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 			}
 		}()
 	}
+	configureSandboxProgress(&opts, writeLine, updateLine)
+	return sandbox.Open(ctx, opts)
+}
+
+// configureSandboxProgress connects the preparation events to either a live
+// renderer or a static log. A nil updateLine selects the static log.
+func configureSandboxProgress(opts *sandbox.Options, writeLine, updateLine func(string)) {
+	live := updateLine != nil
+	const progressWidth = 18
+	bar := ui.NewProgress(progress.WithWidth(progressWidth), progress.WithoutPercentage())
 	lastPhase := ""
 	opts.MeasureStagedCheckout = live
 	opts.OnStagedSelection = func(paths []string) {
-		message := stagedSelectionMessage(paths)
-		if live {
-			activity.Println(message)
-		} else {
-			fmt.Fprintln(s.writer(t, stderrStream), message)
-		}
+		writeLine(stagedSelectionMessage(paths))
 	}
 	opts.OnProgress = func(update sandbox.Progress) {
 		message := update.Phase
@@ -62,15 +71,14 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 		}
 		if live {
 			if stagedCheckout && update.Completed == update.Total {
-				activity.Println(message)
+				writeLine(message)
 			}
-			activity.Update(message)
+			updateLine(message)
 		} else if update.Phase != lastPhase {
-			fmt.Fprintln(s.writer(t, stderrStream), message)
+			writeLine(message)
 		}
 		lastPhase = update.Phase
 	}
-	return sandbox.Open(ctx, opts)
 }
 
 // stagedSelectionMessage bounds the persistent output and escapes characters

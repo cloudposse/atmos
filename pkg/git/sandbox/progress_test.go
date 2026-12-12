@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	atmosgit "github.com/cloudposse/atmos/pkg/git"
 )
 
 func TestStagedSnapshotProgressIsIndeterminate(t *testing.T) {
@@ -65,6 +68,70 @@ func TestStagedSnapshotReportsCompletedBatches(t *testing.T) {
 		require.Equal(t, want, string(data))
 	}
 	require.Equal(t, "staged\n", git(t, root, "show", ":"+oddPath))
+}
+
+func TestSmallStagedSnapshotReportsCompletion(t *testing.T) {
+	root := newRepo(t)
+	mustWrite(t, filepath.Join(root, "file.txt"), "staged\n")
+	git(t, root, "add", ".")
+
+	var completed []int
+	box, err := Open(t.Context(), Options{
+		Directory: root, Scope: "staged", MeasureStagedCheckout: true,
+		OnProgress: func(p Progress) {
+			if p.Phase == StagedCheckoutPhase {
+				require.Equal(t, 1, p.Total)
+				completed = append(completed, p.Completed)
+			}
+		},
+	})
+	require.NoError(t, err)
+	defer box.Close()
+	require.Equal(t, []int{0, 1}, completed)
+	data, err := os.ReadFile(filepath.Join(box.Path, "file.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "staged\n", string(data))
+}
+
+func TestStagedCheckoutOnlyCountsSuccessfulGitCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		total    int
+		failCall int
+		args     []string
+		want     []int
+	}{
+		{"bulk", 1, 1, []string{"checkout-index", "--all", "--force"}, []int{0}},
+		{"second batch", 1025, 2, []string{"checkout-index", "--force", "-z", "--stdin"}, []int{0, 1024}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := make([]string, tc.total)
+			for i := range entries {
+				entries[i] = fmt.Sprintf("100644 oid 0\tfile-%04d", i)
+			}
+			failure := errors.New("checkout failed")
+			var calls int
+			var completed []int
+			runner := plumbingRunner(func(_ context.Context, _ string, args []string, _ *atmosgit.RunOptions) (atmosgit.RunResult, error) {
+				require.Equal(t, tc.args, args)
+				calls++
+				if calls == tc.failCall {
+					return atmosgit.RunResult{}, failure
+				}
+				return atmosgit.RunResult{}, nil
+			})
+			ctx := context.WithValue(t.Context(), servicesKey{}, gitServices{
+				runner: runner, measureStagedCheckout: true,
+				progress: func(p Progress) {
+					require.Equal(t, tc.total, p.Total)
+					completed = append(completed, p.Completed)
+				},
+			})
+			require.ErrorIs(t, checkoutStagedIndex(ctx, t.TempDir(), entries), failure)
+			require.Equal(t, tc.failCall, calls)
+			require.Equal(t, tc.want, completed)
+		})
+	}
 }
 
 func TestWorkingCopyProgressAndCancellation(t *testing.T) {
