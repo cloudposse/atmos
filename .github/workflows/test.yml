@@ -1,3 +1,4 @@
+# Bootstrap/rollback only. Enable CI_SPLIT_WORKFLOWS after the child workflows land on main.
 name: Tests
 on:
   pull_request:
@@ -38,6 +39,8 @@ concurrency:
 # `contents: read` only, which causes ghcr.io to reject the token with
 # `DENIED: denied` whenever credentials are sent (as happens on Windows
 # runners that have no usable Docker keychain entry for ghcr.io).
+cache-mode: read
+
 permissions:
   checks: read
   contents: read
@@ -82,7 +85,8 @@ env:
 jobs:
   # ensure the code builds...
   build:
-    name: Build (${{ matrix.target }})
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Build (${{ matrix.target }})${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     # Windows is the slowest target: it compiles this large dependency
     # tree far slower than the Linux (self-hosted) and macOS runners. A cold
     # Go cache after dependency changes used to push the job past a tight
@@ -278,7 +282,8 @@ jobs:
             ./build/
 
   plugin-packages:
-    name: Official plugin packages
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Official plugin packages${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build]
     # Packages cross-build on Linux; publication is guarded inside the callee.
     uses: ./.github/workflows/plugin-packages.yaml
@@ -288,7 +293,8 @@ jobs:
       id-token: write
 
   validate-affected:
-    name: Validation (affected)
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Validation (affected)${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -331,7 +337,8 @@ jobs:
   # way). Run every read-only cast validator on each change; nothing here
   # records or regenerates a cast.
   validate-casts:
-    name: Validation (casts)
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Validation (casts)${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -368,7 +375,8 @@ jobs:
   # it runs in parallel with the full shard matrix rather than serialized
   # inside one shard's critical path.
   terraform-registry-cache:
-    name: Terraform registry cache test (${{ matrix.flavor.target }})
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Terraform registry cache test (${{ matrix.flavor.target }})${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build]
     strategy:
       fail-fast: false
@@ -523,10 +531,11 @@ jobs:
 
   # run acceptance tests
   test:
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
     # The job `name:` context doesn't have access to workflow-level `env`, so the
     # shard count is hardcoded here - keep it in sync with env.TEST_SHARD_COUNT
     # above and the matrix.shard list below.
-    name: Acceptance Tests (${{ matrix.flavor.target }}, shard ${{ matrix.shard }}/10)
+    name: "Acceptance Tests (${{ matrix.flavor.target }}, shard ${{ matrix.shard }}/10)${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build]
     strategy:
       fail-fast: false
@@ -811,7 +820,8 @@ jobs:
           compression-level: 0
 
   pact:
-    name: "[pro] consumer contracts"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[pro] consumer contracts${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -842,7 +852,8 @@ jobs:
   # target implementations are ordinary Go packages. Run all tooling tests in
   # this dedicated job with coverage and race instrumentation.
   magefiles:
-    name: "[magefiles] unit tests"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[magefiles] unit tests${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -923,7 +934,8 @@ jobs:
   # Emits the same GitHub Actions matrix JSON convention `atmos describe
   # affected`/`atmos list instances --format=matrix` use (see pkg/matrix).
   race-plan:
-    name: "[race] plan shards"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[race] plan shards${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -964,11 +976,12 @@ jobs:
   # GOFIPS140=latest (set inside the `race` command itself, .atmos.d/test.yaml)
   # is unaffected by CGO_ENABLED: Go's FIPS 140-3 module is pure Go, no cgo.
   race:
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
     # RACE_SHARD_COUNT (workflow env) is the source of truth for the shard
     # count; the "/4" here is hardcoded because the job `name:` context
     # can't read workflow `env` (same reason the acceptance job's name below
     # hardcodes "/10").
-    name: "[race] non-acceptance test suite (shard ${{ matrix.shard }}/4)"
+    name: "[race] non-acceptance test suite (shard ${{ matrix.shard }}/4)${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [race-plan]
     strategy:
       fail-fast: false
@@ -998,6 +1011,8 @@ jobs:
       - name: Set up Go
         uses: ./.github/actions/setup-go-cache
         timeout-minutes: 15
+        with:
+          cache: race
 
       - name: Set up Atmos bootstrap
         uses: ./.github/actions/setup-atmos-bootstrap
@@ -1048,7 +1063,8 @@ jobs:
         run: atmos test race
 
   template-compatibility:
-    name: Template compatibility (${{ matrix.target }})
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Template compatibility (${{ matrix.target }})${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -1129,10 +1145,10 @@ jobs:
   # since needs.test.result aggregates every OS/shard. Template compatibility
   # is also required: any unapproved difference blocks all three aliases.
   test-required:
-    name: ${{ matrix.check }}
+    name: "${{ matrix.check }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [test, terraform-registry-cache, template-compatibility]
     runs-on: ubuntu-24.04
-    if: ${{ always() }}
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && (always()) }}
     # `gh api .../actions/runs/.../jobs` (below) hits the REST API for this
     # run's job list and needs actions:read - unlike needs.<job>.result, which
     # is ambient but only exposes the whole matrix job's aggregated verdict.
@@ -1228,7 +1244,8 @@ jobs:
           fi
 
   coverage:
-    name: Upload acceptance coverage to Codecov
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "Upload acceptance coverage to Codecov${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [build, test, magefiles]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1358,7 +1375,8 @@ jobs:
           use_pypi: true
 
   docker:
-    name: "[lint] Dockerfile"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[lint] Dockerfile${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
     # The workflow-level `permissions:` block above (added in #2487 for
@@ -1437,7 +1455,8 @@ jobs:
   # NOTE: the "[floci] emulator-aws" status check must be kept in sync with the required
   # status checks configured in branch protection on main.
   floci:
-    name: "[floci] ${{ matrix.demo-folder }}"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[floci] ${{ matrix.demo-folder }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
 
@@ -1510,7 +1529,8 @@ jobs:
   # Run Go E2E tests against Floci. These cover store/secrets workflows that are
   # easier to assert directly from Go than through the demo `atmos test` runner.
   floci-go:
-    name: "[floci] go e2e"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[floci] go e2e${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
 
@@ -1621,7 +1641,8 @@ jobs:
   # scenario. Keep failure-path coverage under tests/fixtures so public examples
   # remain small, happy-path configurations.
   k3s:
-    name: "[k3s-${{ matrix.flavor.target }}] ${{ matrix.fixture.name }}"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[k3s-${{ matrix.flavor.target }}] ${{ matrix.fixture.name }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ${{ matrix.flavor.os }}
     env:
@@ -1799,10 +1820,10 @@ jobs:
           exit "${status}"
 
   k3s-required:
-    name: "[k3s] demo-helmfile"
+    name: "[k3s] demo-helmfile${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: k3s
     runs-on: ubuntu-24.04
-    if: ${{ always() }}
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && (always()) }}
     steps:
       - name: Harden Runner
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
@@ -1838,7 +1859,8 @@ jobs:
   # tarball. Adding an actions/cache step keyed on the envtest version is an
   # easy follow-up.
   kubernetes-e2e:
-    name: "[kubernetes] e2e tests (${{ matrix.os }})"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[kubernetes] e2e tests (${{ matrix.os }})${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -1917,7 +1939,8 @@ jobs:
 
   # run other demo tests
   mock:
-    name: "[mock-${{ matrix.flavor.target}}] ${{ matrix.demo-folder }}"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[mock-${{ matrix.flavor.target}}] ${{ matrix.demo-folder }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ${{ matrix.flavor.os }}
     strategy:
@@ -2070,7 +2093,8 @@ jobs:
 
   # run other demo tests
   lint:
-    name: "[lint] ${{ matrix.demo-folder }}"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[lint] ${{ matrix.demo-folder }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -2149,7 +2173,8 @@ jobs:
         run: atmos terraform lint ${{ matrix.component }} -s ${{ matrix.stack }} --identity=false
 
   hooks-tflint:
-    name: "[hooks-tflint] example"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[hooks-tflint] example${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -2191,7 +2216,8 @@ jobs:
 
   # run other demo tests
   validate:
-    name: "[validate] ${{ matrix.demo-folder }}"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[validate] ${{ matrix.demo-folder }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
     strategy:
@@ -2260,7 +2286,8 @@ jobs:
   # localhost:5000 so the full build -> push -> run cycle is exercised without
   # GitHub Container Registry, leftover packages, or fork-PR token limits.
   container-step:
-    name: "[container-step] example"
+    if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
+    name: "[container-step] example${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: build
     runs-on: ubuntu-24.04
 

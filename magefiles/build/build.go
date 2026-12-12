@@ -89,8 +89,12 @@ func (Build) Binary(target, version string) error {
 	if err := runGoModDownload(root, baseEnv); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(root, buildOutputDir), directoryPermissions); err != nil {
-		return fmt.Errorf("mage: mkdir %s: %w", buildOutputDir, err)
+	output := targetConfig.Output
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(root, output)
+	}
+	if err := os.MkdirAll(filepath.Dir(output), directoryPermissions); err != nil {
+		return fmt.Errorf("mage: mkdir output directory: %w", err)
 	}
 
 	buildEnv := targetBuildEnv(baseEnv, targetConfig)
