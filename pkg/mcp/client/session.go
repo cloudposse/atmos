@@ -145,6 +145,18 @@ func prepareEnv(ctx context.Context, config *ParsedConfig, opts []StartOption) (
 	return env, nil
 }
 
+// listAllTools returns every tool the server exposes, following tools/list pagination.
+func listAllTools(ctx context.Context, session *mcpsdk.ClientSession) ([]*mcpsdk.Tool, error) {
+	var tools []*mcpsdk.Tool
+	for tool, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, tool)
+	}
+	return tools, nil
+}
+
 // connectAndDiscover spawns the MCP server, performs the handshake, and lists tools.
 func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.client = mcpsdk.NewClient(&mcpsdk.Implementation{
@@ -161,7 +173,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	}
 	s.session = session
 
-	toolsResult, err := s.session.ListTools(ctx, nil)
+	tools, err := listAllTools(ctx, s.session)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
@@ -170,7 +182,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 		return s.lastError
 	}
 
-	s.tools = toolsResult.Tools
+	s.tools = tools
 	s.status = StatusRunning
 	s.lastError = nil
 	return nil
