@@ -1,9 +1,9 @@
 question: 190
 checks:
-  - args: [describe, component, dns, -s, prod, --format, json]
+  - args: [describe, component, dns, -s, prod, --format, json, --query, '{"command": .command}']
     query: command
     equals: tofu
-  - args: [describe, component, legacy-dns, -s, prod, --format, json]
+  - args: [describe, component, legacy-dns, -s, prod, --format, json, --query, '{"command": .command}']
     query: command
     equals: terraform
   - args: [validate, stacks]

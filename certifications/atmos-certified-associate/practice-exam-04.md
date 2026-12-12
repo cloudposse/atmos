@@ -395,17 +395,18 @@ output. Which command does that?
 <!-- objective: 1.4 -->
 
 An engineer runs `atmos describe config` from `/tmp/scratch`, which is not inside a Git repository. Neither that
-folder nor any parent folder holds an `atmos.yaml`, no Atmos environment variable or config flag is set, and the
-engineer's home folder holds Atmos settings. Which file does Atmos load?
+folder nor any parent folder holds an `atmos.yaml`, no Atmos environment variable or config flag is set, there is no
+system-wide Atmos configuration, and the engineer's home folder holds Atmos settings. Which file does Atmos load?
 
 - a) None, it uses only its built-in defaults, because Atmos never reads files in the home folder
 - b) `~/atmos.yaml`, because Atmos treats the home folder like one more parent folder in the search
 - **c) `~/.atmos/atmos.yaml`, the per-user configuration file** <-
-- d) `/usr/local/etc/atmos/atmos.yaml`, because system files are always read before home files
+- d) `/usr/local/etc/atmos/atmos.yaml`, the only file Atmos reads outside a project
 
 > **Explanation:** When no configuration is found in the current directory, the Git root or the parent folders, Atmos
-> looks for `~/.atmos/atmos.yaml` in the home folder, and only after that for a system-wide file. Atmos does read the
-> home folder, but in its `.atmos` subfolder rather than `~/atmos.yaml`, and the system directory comes last.
+> reads `~/.atmos/atmos.yaml` from the home folder. Atmos does read the home folder, but in its `.atmos` subfolder
+> rather than `~/atmos.yaml`, and a system-wide file such as `/usr/local/etc/atmos/atmos.yaml` has the lowest
+> precedence: when one exists, the home file is merged over it.
 
 ---
 

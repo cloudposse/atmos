@@ -4,7 +4,7 @@ name: Atmos Certified Associate
 code: ACA-001
 level: associate
 wave: 1
-status: draft
+status: beta
 order: 10
 summary: Daily use of Atmos on an existing project - stacks, components, the CLI workflow and the basics of vendoring, workflows and YAML functions.
 atmos_version: v1.236.x

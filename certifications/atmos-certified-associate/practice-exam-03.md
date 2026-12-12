@@ -69,14 +69,14 @@ An engineer saved a plan of `dns` to a custom path with
 `atmos terraform plan dns -s ledger-staging -out=/tmp/dns.tfplan`. Which command applies that saved file?
 
 - **a) `atmos terraform apply dns -s ledger-staging --planfile /tmp/dns.tfplan`** <-
-- b) `atmos terraform apply dns -s ledger-staging --from-plan /tmp/dns.tfplan`
+- b) `atmos terraform apply dns -s ledger-staging --use-plan /tmp/dns.tfplan`
 - c) `atmos terraform apply dns -s ledger-staging -- -out=/tmp/dns.tfplan`
 - d) `atmos terraform deploy dns -s ledger-staging --skip-planfile /tmp/dns.tfplan`
 
 > **Explanation:** The `--planfile` flag applies the plan file at the given path, and Atmos uses it in place of the
-> native planfile argument of `terraform apply`. The `--from-plan` flag takes no path and looks for the planfile that
-> Atmos saved under its standard name in the component folder, `-out` is a plan flag that writes a plan rather than
-> applying one, and `--skip-planfile` only stops a plan from being saved.
+> native planfile argument of `terraform apply`. There is no `--use-plan` flag (the related `--from-plan` flag, given no
+> value, applies the planfile that Atmos saved under its standard name), `-out` is a plan flag that writes a plan
+> rather than applying one, and `--skip-planfile` only stops a plan from being saved.
 
 ---
 
