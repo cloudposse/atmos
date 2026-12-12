@@ -212,6 +212,7 @@ func TestImportThatMatchesNothingFails(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = session.ImportComponents(t.Context(), "terragrunt://empty")
 	require.ErrorIs(t, err, errUtils.ErrConfigurationImportEmpty)
+	require.ErrorContains(t, err, "terragrunt://empty")
 }
 
 func TestImportValidationAndCancellation(t *testing.T) {
@@ -725,4 +726,62 @@ func TestDependencyPreparedStateIsComparedAcrossSeparateImports(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A fresh session has no prepared producer identity. Declarative outputs are
+// read from the producer, while an additional provider read of the same target
+// must still pass the provider's state drift check.
+func TestImportedHostOutputReadWorkspace(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		name := "host read"
+		if mixed {
+			name = "host and provider read"
+		}
+		t.Run(name, func(t *testing.T) {
+			provider := NewMockProvider(gomock.NewController(t))
+			provider.EXPECT().ComponentType().Return("terraform").AnyTimes()
+			network, app := unit(t, "network"), unit(t, "app")
+			var err error
+			app.Configuration, err = adapter.EncodeObject(map[string]any{"component_output_inputs": map[string]any{"range": map[string]any{"component": "network", "output": "cidr"}}})
+			require.NoError(t, err)
+			app.Dependencies = []*pluginv1.ComponentDependency{{Target: network.Address, Kind: pluginv1.ComponentDependency_OUTPUT, HostReadsOutput: true}}
+			if mixed {
+				app.Dependencies = append(app.Dependencies, &pluginv1.ComponentDependency{Target: network.Address, Kind: pluginv1.ComponentDependency_OUTPUT})
+				provider.EXPECT().ResolveState(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req *pluginv1.ComponentRequest) (*pluginv1.ResolveComponentStateResponse, error) {
+					return &pluginv1.ResolveComponentStateResponse{State: &pluginv1.ComponentStateIdentity{Workspace: req.Invocation.Environment["TF_WORKSPACE"]}}, nil
+				}).Times(2)
+			} else {
+				provider.EXPECT().Prepare(gomock.Any(), gomock.Any()).Return(&pluginv1.PrepareComponentResponse{Engine: "opentofu", ModuleSource: "/module", State: &pluginv1.ComponentStateIdentity{BackendType: "local", Workspace: "green"}}, nil)
+			}
+			provider.EXPECT().Discover(gomock.Any(), gomock.Any()).Return(&pluginv1.DiscoverComponentsResponse{Components: []*pluginv1.DiscoveredComponent{network, app}}, nil).AnyTimes()
+			cfg := importOnlyConfig(t)
+			cfg.Env = map[string]string{"TF_WORKSPACE": "baseline"}
+			session, err := New(t.Context(), cfg, "plan", func(context.Context, []string) (map[string]Provider, error) {
+				return map[string]Provider{"terragrunt": provider}, nil
+			})
+			require.NoError(t, err)
+			_, _, err = session.ImportComponents(t.Context(), "terragrunt://live")
+			require.NoError(t, err)
+			_, err = session.Prepare(t.Context(), &schema.ConfigAndStacksInfo{
+				Stack: "production", ComponentFromArg: "app", SubCommand: "plan", Command: "tofu", TerraformWorkspace: "green",
+				ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "source": app.Source}},
+			})
+			if mixed {
+				require.ErrorIs(t, err, errUtils.ErrPluginInvalidConfig)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestHostOutputReadOwnership(t *testing.T) {
+	app := unit(t, "app")
+	edge := &pluginv1.ComponentDependency{Target: unit(t, "network").Address, Kind: pluginv1.ComponentDependency_OUTPUT, HostReadsOutput: true}
+	app.Dependencies = []*pluginv1.ComponentDependency{edge}
+	_, err := instanceConfig(app, true)
+	require.ErrorIs(t, err, errUtils.ErrPluginProtocol, "a host read requires a binding")
+	providerRead := proto.Clone(edge).(*pluginv1.ComponentDependency)
+	providerRead.HostReadsOutput = false
+	require.False(t, sameDependencies(app.Dependencies, []*pluginv1.ComponentDependency{providerRead}), "rediscovery cannot change who reads an existing edge")
 }

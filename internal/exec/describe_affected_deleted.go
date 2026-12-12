@@ -357,7 +357,6 @@ func populateDeletedItemMetadata(affected *schema.Affected, params *deletedItemP
 		return
 	}
 
-	// Use cfg.GetContextFromVars for consistency with spacelift_utils.go and atlantis_utils.go.
 	context := cfg.GetContextFromVars(varsSection)
 
 	// Populate context metadata fields.
@@ -366,13 +365,13 @@ func populateDeletedItemMetadata(affected *schema.Affected, params *deletedItemP
 	affected.Environment = context.Environment
 	affected.Stage = context.Stage
 
-	// For Terraform components, also populate Spacelift stack and Atlantis project names.
+	// For Terraform components, also populate integration names.
 	if params.componentType == cfg.TerraformComponentType {
 		populateDeletedItemIntegrations(affected, params, varsSection, componentSection)
 	}
 }
 
-// populateDeletedItemIntegrations populates Spacelift and Atlantis names for deleted Terraform components.
+// populateDeletedItemIntegrations populates integration names for deleted Terraform components.
 func populateDeletedItemIntegrations(
 	affected *schema.Affected,
 	params *deletedItemParams,
@@ -392,13 +391,5 @@ func populateDeletedItemIntegrations(
 		},
 	}
 
-	// Build Spacelift stack name (ignore errors - field is optional).
-	if spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(params.atmosConfig, configAndStacksInfo); err == nil {
-		affected.SpaceliftStack = spaceliftStackName
-	}
-
-	// Build Atlantis project name (ignore errors - field is optional).
-	if atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(params.atmosConfig, configAndStacksInfo); err == nil {
-		affected.AtlantisProject = atlantisProjectName
-	}
+	terraformNames.SetDeleted(params.atmosConfig, &configAndStacksInfo, affected)
 }

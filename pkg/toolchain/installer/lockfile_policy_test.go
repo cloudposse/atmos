@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -102,7 +103,7 @@ func TestFrozenInstall(t *testing.T) {
 			}
 			before, _ := os.ReadFile(i.lockFilePath)
 			i.frozenLockFile = true
-			binary, err := i.installFromTool(tool, "1.0.0")
+			binary, err := i.installFromTool(context.Background(), tool, "1.0.0")
 			switch scenario {
 			case "complete":
 				require.NoError(t, err)

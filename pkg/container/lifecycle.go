@@ -232,6 +232,7 @@ func buildNamedCreateConfig(config *NamedConfig, name string) *CreateConfig {
 		Host:        config.Host,
 		Restart:     config.Restart,
 		HealthCheck: config.HealthCheck,
+		PullPolicy:  config.PullPolicy,
 	}
 }
 

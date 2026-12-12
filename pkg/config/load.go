@@ -376,7 +376,7 @@ func resolveProfileSelectionSentinel(tempConfig *schema.AtmosConfiguration, prof
 //
 // NOTE: Global flags (like --profile) must be synced to Viper before calling this function.
 // This is done by syncGlobalFlagsToViper() in cmd/root.go PersistentPreRun.
-func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
+func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (atmosConfig schema.AtmosConfiguration, loadErr error) {
 	v := viper.New()
 
 	// Register a fresh merged-file tracker for this call's v, and publish its
@@ -385,9 +385,21 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	// registry entry -- see mergedFilesRegistry's doc comment in global_viper.go.
 	resetMergedConfigFiles(v)
 	defer func() {
-		lastLoadedFiles.set(mergedFilesReg.finish(v))
+		files := mergedFilesReg.finish(v)
+		lastLoadedFiles.set(files)
+		if loadErr == nil {
+			atmosConfig.CLIConfigSources = schema.CLIConfigSources{
+				Loaded:        slices.Clone(files),
+				SelectedFiles: slices.Clone(configAndStacksInfo.AtmosConfigFilesFromArg),
+				SelectedDirs:  slices.Clone(configAndStacksInfo.AtmosConfigDirsFromArg),
+			}
+		}
 	}()
 
+	return readConfig(v, configAndStacksInfo)
+}
+
+func readConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
 	var atmosConfig schema.AtmosConfiguration
 	v.SetConfigType("yaml")
 	v.SetTypeByDefaultValue(true)
@@ -455,6 +467,7 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	if err != nil {
 		return atmosConfig, err
 	}
+	recordUnknownTerraformSections(v, &atmosConfig)
 
 	if atmosConfig.Settings.Functions.Exec.Concurrency() < 1 {
 		return atmosConfig, fmt.Errorf("%w: settings.functions.exec.max_concurrency must be at least 1", errUtils.ErrInvalidConfig)
@@ -544,6 +557,10 @@ func finalizeLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 }
 
 func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration) error {
+	if v.IsSet("toolchain.download_idle_timeout") && atmosConfig.Toolchain.DownloadIdleTimeout <= 0 {
+		return fmt.Errorf("%w: toolchain.download_idle_timeout (ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT) must be positive", errUtils.ErrInvalidDuration)
+	}
+
 	if err := applyPluginPolicy(v, atmosConfig); err != nil {
 		return err
 	}
@@ -888,6 +905,7 @@ func setServiceEnv(v *viper.Viper) {
 	bindEnv(v, "toolchain.file_path", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.versions_file", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.install_path", "ATMOS_TOOLCHAIN_INSTALL_PATH")
+	bindEnv(v, "toolchain.download_idle_timeout", "ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT")
 
 	// Frozen toolchain installs apply to explicit installs and automatic dependencies.
 	bindEnv(v, "toolchain.frozen_lock_file", "ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE")

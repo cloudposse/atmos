@@ -11,6 +11,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
+	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -87,8 +88,20 @@ func (e *Executor) ExecuteTerraformQueryWithContext(ctx context.Context, info *s
 // This is needed so that YAML functions (e.g., !terraform.state) can use authenticated
 // credentials when ExecuteDescribeStacks processes stack configurations.
 // Returns nil AuthManager (no error) if authentication is not configured.
+//
+// With auth disabled (--identity=false / ATMOS_IDENTITY=false) it records the disabled policy
+// on atmosConfig, as `terraform shell` does, so the describe pass skips each component's auth
+// section and the scheduled components run with auth disabled. Without it, the describe pass
+// rejects a component default identity that is absent from the global auth config.
 func createQueryAuthManager(info *schema.ConfigAndStacksInfo, atmosConfig *schema.AtmosConfiguration) (auth.AuthManager, error) {
 	defer perf.Track(atmosConfig, "exec.createQueryAuthManager")()
+
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		authdeferred.ConfigureAuth(atmosConfig, cfg.IdentityFlagDisabledValue)
+		info.AuthDisabled = true
+		log.Debug("Authentication disabled, skipping auth manager for multi-component execution")
+		return nil, nil
+	}
 
 	authManager, err := authManagerFactory.Create(
 		info.Identity, &atmosConfig.Auth, cfg.IdentityFlagSelectValue, atmosConfig,

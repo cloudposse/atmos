@@ -205,6 +205,9 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      yaml:
+        specifier: ^2.8.3
+        version: 2.9.1
     devDependencies:
       '@docusaurus/module-type-aliases':
         specifier: ^3.10.1
