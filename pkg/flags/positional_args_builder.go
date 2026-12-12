@@ -28,6 +28,7 @@ type PositionalArgSpec struct {
 	TargetField    string         // Name of field in Options struct to populate (e.g., "Component")
 	CompletionFunc CompletionFunc // Optional: Function to provide completion values for interactive prompts
 	PromptTitle    string         // Optional: Title for interactive prompt (e.g., "Choose a component")
+	ValidValues    []string       // Optional: Allowed values; a missing required argument can be chosen from them
 }
 
 // PositionalArgsBuilder provides low-level builder pattern for positional arguments.

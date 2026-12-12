@@ -19,7 +19,7 @@ more depth. If a name is not listed here, check that page before concluding it d
 
 ## Standalone command line
 
-- `cli.command(run, name=, description=, args=, flags=, validate=)`, `cli.arg(...)`,
+- `cli.command(run, name=, description=, args=, flags=, validate=, long_description=, examples=, experimental=, deprecated=)`, `cli.arg(...)`,
   `cli.flag(...)`: see [standalone-scripts.md](standalone-scripts.md). Standalone main thread only.
 
 ## Environment

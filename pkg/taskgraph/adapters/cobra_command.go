@@ -7,6 +7,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -97,6 +98,83 @@ func RecordDependencyError(cmd *cobra.Command, err error) {
 	sink.err = err
 }
 
+// InDependencyRun reports whether cmd runs as part of another command's dependency dispatch: its
+// context carries a dependency error sink. Such a run never prompts and reports failures into the
+// sink instead of exiting. It is separate from DependenciesAlreadyResolved: a parent's default
+// subcommand runs inside the parent's dispatch but still resolves its own dependencies.
+func InDependencyRun(cmd *cobra.Command) bool {
+	defer perf.Track(nil, "adapters.InDependencyRun")()
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		return false
+	}
+	sink, ok := ctx.Value(dependencyErrorKey{}).(*errorSink)
+	return ok && sink != nil
+}
+
+// WithOwnDependencies returns ctx with the dependencies-resolved marker cleared and any error
+// sink kept. A command dispatched by its parent, rather than by the dependency graph, uses it:
+// the graph expanded only the parent's dependencies, so the subcommand must resolve its own.
+func WithOwnDependencies(ctx context.Context) context.Context {
+	defer perf.Track(nil, "adapters.WithOwnDependencies")()
+
+	return context.WithValue(ctx, dependenciesResolvedKey{}, false)
+}
+
+// defaultDispatchKey is the context key under which a dispatch chain records the default
+// subcommands it has already dispatched to (see WithDefaultDispatch).
+type defaultDispatchKey struct{}
+
+// WithDefaultDispatch returns ctx recording that this dispatch chain ran sub as its parent's
+// default subcommand.
+func WithDefaultDispatch(ctx context.Context, sub *cobra.Command) context.Context {
+	defer perf.Track(nil, "adapters.WithDefaultDispatch")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	seen, _ := ctx.Value(defaultDispatchKey{}).(map[*cobra.Command]bool)
+	next := make(map[*cobra.Command]bool, len(seen)+1)
+	for c := range seen {
+		next[c] = true
+	}
+	next[sub] = true
+	return context.WithValue(ctx, defaultDispatchKey{}, next)
+}
+
+// InDefaultDispatch reports whether this dispatch chain already ran sub as a default
+// subcommand. Reaching it again means the chain loops: sub depends, directly or through other
+// commands, on the parent that dispatches to it by default, so every round would repeat.
+func InDefaultDispatch(ctx context.Context, sub *cobra.Command) bool {
+	defer perf.Track(nil, "adapters.InDefaultDispatch")()
+
+	if ctx == nil {
+		return false
+	}
+	seen, _ := ctx.Value(defaultDispatchKey{}).(map[*cobra.Command]bool)
+	return seen[sub]
+}
+
+// DependencyError returns the error cmd's dependency invocation has recorded so far, or nil when
+// none was recorded or cmd is not running as a dependency. A caller that drives a command's
+// PreRun and Run itself uses it to stop before Run once PreRun has failed.
+func DependencyError(cmd *cobra.Command) error {
+	defer perf.Track(nil, "adapters.DependencyError")()
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		return nil
+	}
+	sink, ok := ctx.Value(dependencyErrorKey{}).(*errorSink)
+	if !ok || sink == nil {
+		return nil
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	return sink.err
+}
+
 // FindRegisteredCommand searches root's custom subcommands (and their own nested custom
 // subcommands, recursively) for a *cobra.Command whose own Name() matches name, mirroring
 // schema.FindCommandByName's by-name-regardless-of-nesting semantics for the already-registered
@@ -146,6 +224,106 @@ func (c *commandLocks) lockFor(target *cobra.Command) *sync.Mutex {
 	return l
 }
 
+// dispatchLocks is shared by every entry point that drives a registered command's lifecycle
+// directly: dependency dispatch and a parent's dispatch to its default subcommand. A command
+// reached both ways at once (a dependency on the parent and one on its default subcommand)
+// therefore runs one invocation at a time, so neither restores the other's context or reports
+// into the other's error sink.
+var dispatchLocks commandLocks
+
+// heldLocksKey is the context key under which a dispatch chain records the commands whose
+// lifecycle it already holds (see LockCommandContext).
+type heldLocksKey struct{}
+
+// heldLocks maps each command a dispatch chain holds to the lock its nested dispatches of that
+// command share. It is never mutated after creation; LockCommandContext copies it to add an entry.
+type heldLocks map[*cobra.Command]*sync.Mutex
+
+// LockCommand locks cmd's lifecycle against other direct dispatches of the same command and
+// returns the unlock function. Hold it for the whole flag/context setup, PreRun, Run, and restore.
+func LockCommand(cmd *cobra.Command) func() {
+	defer perf.Track(nil, "adapters.LockCommand")()
+
+	_, unlock := LockCommandContext(context.Background(), cmd)
+	return unlock
+}
+
+// LockCommandContext locks cmd's lifecycle like LockCommand and returns ctx marked as holding
+// it, plus the function that releases it. Run the dispatch on the returned context.
+//
+// When ctx already holds cmd, the dispatch is nested inside the holder's own run (a parent's
+// default subcommand depending on the parent, for example), and the holder waits for it to
+// finish. Taking the shared lock again would deadlock. The nested dispatch instead takes a lock
+// that only its siblings in the same chain share, so they still run one at a time, and it saves
+// cmd's flags and context, which the returned function restores for the holder.
+func LockCommandContext(ctx context.Context, cmd *cobra.Command) (context.Context, func()) {
+	defer perf.Track(nil, "adapters.LockCommandContext")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	held, _ := ctx.Value(heldLocksKey{}).(heldLocks)
+	nested := held[cmd]
+
+	lock := nested
+	if lock == nil {
+		lock = dispatchLocks.lockFor(cmd)
+	}
+	lock.Lock()
+
+	restore := func() {}
+	if nested != nil {
+		restore = saveCommandState(cmd)
+	}
+
+	next := make(heldLocks, len(held)+1)
+	for c, l := range held {
+		next[c] = l
+	}
+	next[cmd] = &sync.Mutex{}
+
+	return context.WithValue(ctx, heldLocksKey{}, next), func() {
+		restore()
+		lock.Unlock()
+	}
+}
+
+// saveCommandState records cmd's persistent flag values and context, and returns a function
+// that puts them back, so a nested dispatch leaves the enclosing run of cmd as it found it.
+func saveCommandState(cmd *cobra.Command) func() {
+	type savedFlag struct {
+		value   string
+		slice   []string
+		changed bool
+	}
+	saved := make(map[string]savedFlag)
+	cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		s := savedFlag{value: f.Value.String(), changed: f.Changed}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			s.slice = sv.GetSlice()
+		}
+		saved[f.Name] = s
+	})
+	ctx := cmd.Context()
+
+	return func() {
+		cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+			s, ok := saved[f.Name]
+			if !ok {
+				return
+			}
+			// A slice flag's Set appends once it has changed, so replace its contents instead.
+			if sv, isSlice := f.Value.(pflag.SliceValue); isSlice {
+				_ = sv.Replace(s.slice)
+			} else {
+				_ = f.Value.Set(s.value)
+			}
+			f.Changed = s.changed
+		})
+		cmd.SetContext(ctx)
+	}
+}
+
 // resetFlagsToDeclaredDefaults resets every flag in fs NOT present in overrides back to its
 // declared default. Without this, a dispatch with no override for a given flag (e.g. the bare
 // `compile` in dependencies.commands: [compile, {name: compile, flags: {target: test}}]) would
@@ -179,19 +357,16 @@ func resetFlagsToDeclaredDefaults(fs *pflag.FlagSet, overrides map[string]string
 func CustomCommandRunner(root *cobra.Command, isCustom IsCustomCommand) taskgraph.Runner {
 	defer perf.Track(nil, "adapters.CustomCommandRunner")()
 
-	locks := &commandLocks{}
-
 	return func(ctx context.Context, ref taskgraph.Ref) error {
 		target, ok := FindRegisteredCommand(root, ref.Name, isCustom)
 		if !ok || target == nil {
 			return fmt.Errorf("%w: %q", errUtils.ErrCustomCommandDependencyNotRegistered, ref.Name)
 		}
 
-		targetLock := locks.lockFor(target)
-		targetLock.Lock()
-		defer targetLock.Unlock()
+		lockedCtx, unlock := LockCommandContext(ctx, target)
+		defer unlock()
 
-		return dispatchCustomCommand(ctx, target, &ref)
+		return dispatchCustomCommand(lockedCtx, target, &ref)
 	}
 }
 
@@ -227,10 +402,30 @@ func dispatchCustomCommand(ctx context.Context, target *cobra.Command, ref *task
 	if target.PreRun != nil {
 		target.PreRun(target, ref.Args)
 	}
-	target.Run(target, ref.Args)
+	// PreRun records failures (an unparsable env value, a cancelled prompt) into the sink and
+	// returns, as Cobra's PreRun cannot return an error. Stop before Run so the dependency's
+	// steps never run with partly populated flags.
+	sink.mu.Lock()
+	preRunErr := sink.err
+	sink.mu.Unlock()
+	if preRunErr != nil {
+		return preRunErr
+	}
+	// A command registered with RunE (for example, the stub that stands in for a custom command
+	// with an invalid configuration) has no Run; calling the nil Run would panic instead of
+	// reporting its error.
+	var runErr error
+	if target.RunE != nil {
+		runErr = target.RunE(target, ref.Args)
+	} else if target.Run != nil {
+		target.Run(target, ref.Args)
+	}
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
+	if runErr != nil {
+		return errors.Join(runErr, sink.err)
+	}
 	return sink.err
 }
 
