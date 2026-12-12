@@ -30,11 +30,104 @@ func TestValidateBackgroundSteps(t *testing.T) {
 			},
 		},
 		{
-			name: "background on a shell step is rejected in v1",
+			name: "background shell step with ready, timeout, wait, and cancel",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "npm run dev", Ready: &StepReady{Output: []string{"listening"}}, Timeout: "2m"},
+				{Name: "gate", Type: TaskTypeWait, For: []string{"server"}},
+				{Name: "stop", Type: TaskTypeCancel, For: []string{"server"}},
+			},
+		},
+		{
+			name: "background shell step without ready is ready once started",
 			steps: []WorkflowStep{
 				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "npm run dev"},
 			},
-			wantErr: "supports background only for `type: container`",
+		},
+		{
+			name: "background on an atmos step is rejected",
+			steps: []WorkflowStep{
+				{Name: "plan", Type: "atmos", BackgroundAsync: true, Command: "terraform plan vpc"},
+			},
+			wantErr: "background is supported for types container and shell",
+		},
+		{
+			name: "background shell step cannot declare inputs",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "npm run dev", Inputs: &Inputs{Sources: []string{"src.txt"}}},
+			},
+			wantErr: "cannot declare `inputs` or `artifacts`",
+		},
+		{
+			name: "background container step cannot declare artifacts",
+			steps: []WorkflowStep{
+				{Name: "emulator", Type: "container", BackgroundAsync: true, Run: &ContainerRunStep{Image: "floci"}, Artifacts: &Artifacts{Paths: []string{"out"}}},
+			},
+			wantErr: "cannot declare `inputs` or `artifacts`",
+		},
+		{
+			name: "background shell step cannot be interactive",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Tty: true, Command: "top"},
+			},
+			wantErr: "cannot set tty or interactive",
+		},
+		{
+			name: "background shell step cannot retry",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "serve", Retry: &RetryConfig{}},
+			},
+			wantErr: "cannot set `retry`",
+		},
+		{
+			name: "background shell step cannot set expect",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "serve", Expect: &Expect{Output: []string{"x"}}},
+			},
+			wantErr: "cannot set `expect`",
+		},
+		{
+			name: "background shell step cannot use the viewport",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "serve", Output: "viewport"},
+			},
+			wantErr: "cannot set `output: viewport`",
+		},
+		{
+			name: "background shell step cannot run in a container",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "serve", Container: &WorkflowContainer{Image: "alpine"}},
+			},
+			wantErr: "cannot set `container`",
+		},
+		{
+			name: "background shell timeout requires ready",
+			steps: []WorkflowStep{
+				{Name: "server", Type: "shell", BackgroundAsync: true, Command: "serve", Timeout: "30s"},
+			},
+			wantErr: "sets `timeout` without `ready`",
+		},
+		{
+			name: "ready on a foreground step is rejected",
+			steps: []WorkflowStep{
+				{Name: "build", Type: "shell", Command: "make", Ready: &StepReady{Output: []string{"done"}}},
+			},
+			wantErr: "applies only to a top-level shell step with `background: true`",
+		},
+		{
+			name: "ready on a background container step is rejected",
+			steps: []WorkflowStep{
+				{Name: "db", Type: "container", BackgroundAsync: true, Run: &ContainerRunStep{Image: "postgres"}, Ready: &StepReady{Output: []string{"ready"}}},
+			},
+			wantErr: "sets `ready`",
+		},
+		{
+			name: "ready inside a control step is rejected",
+			steps: []WorkflowStep{
+				{Name: "group", Type: TaskTypeParallel, Steps: []WorkflowStep{
+					{Name: "child", Type: "shell", BackgroundAsync: true, Command: "serve", Ready: &StepReady{Output: []string{"up"}}},
+				}},
+			},
+			wantErr: "in control step \"group\" sets `ready`",
 		},
 		{
 			name: "background container cannot be interactive",
@@ -94,7 +187,7 @@ func TestValidateBackgroundSteps(t *testing.T) {
 	}
 
 	// Compile-time sentinel: validation keys off these struct fields.
-	_ = WorkflowStep{BackgroundAsync: true, For: []string{"x"}}
+	_ = WorkflowStep{BackgroundAsync: true, For: []string{"x"}, Ready: &StepReady{Output: []string{"x"}}}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

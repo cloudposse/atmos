@@ -18,6 +18,11 @@ const stateDirMode = 0o755
 // Record is the persisted state for one step's checksum-based freshness check.
 type Record struct {
 	SourcesHash string `json:"sources_hash"`
+	// ArtifactsHash is the hash of the artifact files the step left behind when it succeeded. It
+	// is empty when the step declared no artifacts or the record predates it. A step whose
+	// artifacts no longer hash the same (another run, for example the same step for another
+	// target, rewrote them) is not skipped.
+	ArtifactsHash string `json:"artifacts_hash,omitempty"`
 }
 
 // StateStore persists/retrieves the last-recorded Record for a step, keyed by a caller-computed

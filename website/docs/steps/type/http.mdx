@@ -73,14 +73,26 @@ steps:
   <dt>`form`</dt>
   <dd>Form/JSON body parameters as key-value pairs. Sent as `application/x-www-form-urlencoded` unless the `Content-Type` header is `application/json`. Mutually exclusive with `body`.</dd>
 
+  <dt>[`expect`](/steps/expect)</dt>
+  <dd>The success criteria below. An `http` step accepts `status` and `response`; the command-output fields `stdout`, `stderr`, and `output` belong to [`shell`](/steps/type/shell).</dd>
+
   <dt>`expect.status`</dt>
   <dd>List of acceptable HTTP status codes. When set, the response status must be in this list. Defaults to any `2xx`.</dd>
 
   <dt>`expect.response`</dt>
   <dd>List of regular expressions; the response body must match at least one. Patterns may be written as `/.../ ` literals (surrounding slashes are stripped) or bare regex strings.</dd>
 
+  <dt>`response_file`</dt>
+  <dd>Path that receives the response body, streamed to disk instead of held in memory, so it has no size limit. A relative path resolves against the step's `working_directory`. The body streams into a private (`0600`) temporary file in the same directory, which replaces the destination only when the attempt succeeds: the status passes `expect.status` (or is `2xx`) and `checksum` matches. On any failure the temporary file is removed and an existing destination keeps its previous content. The parent directory must exist, and the destination must be a regular file or absent; a symbolic link is refused. `expect.response` cannot be combined with `response_file`.</dd>
+
+  <dt>`checksum`</dt>
+  <dd>Expected digest of the `response_file` body, written as `<algorithm>:<hex>` with `md5`, `sha1`, `sha256`, or `sha512` (the hex digest is case-insensitive). The digest is computed while the body streams to disk. A mismatch fails the attempt with the expected and actual digests in the error. For `GET`, `HEAD`, and `OPTIONS`, a step with `retry` retries a mismatch like an expectation failure; other methods fail at once. Requires `response_file`. Supports Go templates.</dd>
+
+  <dt>`check`</dt>
+  <dd>Whether an unsuccessful outcome fails the step. Defaults to `true`. With `check: false`, the step returns the final attempt's outcome as its result once retries finish: a status outside `expect` returns as it arrived, and a transport failure (DNS, connection refused, per-attempt timeout) returns `status_code` `0` with the message in `metadata.error`. An oversized body or checksum mismatch returns the real status with `metadata.error` set. Cancellation of the workflow or script still fails the step, and so does a `response_file` that cannot be written.</dd>
+
   <dt>`timeout`</dt>
-  <dd>Per-attempt timeout (e.g., `30s`, `1m`). Defaults to `30s`. Each retry attempt gets its own deadline. The `http` step gives `timeout` this meaning of its own, so it is a limit on each request and not on the step as a whole.</dd>
+  <dd>Per-attempt timeout (e.g., `30s`, `1m`). Defaults to `30s`. The deadline covers the whole request, including reading or streaming the body, so raise it for large downloads. Each retry attempt gets its own deadline. The `http` step gives `timeout` this meaning of its own, so it is a limit on each request and not on the step as a whole.</dd>
 
   <dt>`retry`</dt>
   <dd>Retry policy (see [retry](/steps/retry)). Transport errors, `5xx`, and `429` responses are retried by default; other `4xx` responses fail fast. For `GET`, `HEAD`, and `OPTIONS`, when `expect` is set, a retry policy also retries any response that fails the expectation (a status outside `expect.status`, or a body that matches none of `expect.response`) until `max_attempts` runs out, which is what makes polling work. `POST`, `PUT`, `PATCH`, and `DELETE` are not automatically repeated solely because a status or body expectation fails: the request may already have completed a write. Use `retry.conditions` (regexes matched against `"<status> <body>"`) to retry additional cases. These explicit conditions and the transport, `5xx`, and `429` retry rules apply to all methods; configure retries for write requests only when the endpoint safely handles repeated calls. The failure error names the last status received and the number of attempts.</dd>
@@ -110,13 +122,49 @@ For HTTP validation after deployment, see the
 `after.aws/cloudformation.apply` hook checks the deployed Lambda's status code
 and response body, and fails the command if either is unexpected.
 
+## Download a file
+
+Stream a release binary to disk and verify it against the published digest. The destination appears only after the download completes and the checksum matches:
+
+```yaml
+steps:
+  - name: k3s
+    type: http
+    url: "https://github.com/k3s-io/k3s/releases/download/{{ .env.K3S_VERSION }}/k3s"
+    response_file: bin/k3s
+    checksum: "sha256:{{ .env.K3S_SHA256 }}"
+    timeout: 5m
+    retry:
+      max_attempts: 3
+      initial_delay: 2s
+```
+
+A response body held in memory is limited to 4 MiB. A larger body fails the step with a hint to set `response_file`, which streams bodies of any size.
+
+## Probe an endpoint
+
+Set `check: false` to branch on the outcome instead of failing. The script below tells an unreachable server apart from a rejected token and from a job that is still pending:
+
+```python
+r = steps.http(url = api + "/jobs/" + job_id, headers = {"Authorization": "Bearer " + token}, check = False)
+code = r.metadata["status_code"]
+if code == 0:
+    fail("cannot reach the API: " + r.metadata["error"])
+elif code == 401:
+    fail("the API token was rejected")
+elif r.data["state"] == "pending":
+    print("job", job_id, "is still running")
+```
+
+The same field works in YAML as `check: false`, where the next steps read `{{ .steps.<name>.metadata.status_code }}`.
+
 ## Result
 
 The response body becomes the step's value, and useful details land in metadata (see [outputs](/steps/outputs)):
 
 <dl>
   <dt>`{{ .steps.<name>.value }}`</dt>
-  <dd>The response body.</dd>
+  <dd>The response body. With `response_file`, the value is empty after a successful download. When the status fails `expect`, the value holds up to the first 64 KiB of the body, and the destination is left untouched.</dd>
 
   <dt>`{{ .steps.<name>.metadata.status_code }}`</dt>
   <dd>The numeric HTTP status code (e.g., `200`).</dd>
@@ -126,4 +174,13 @@ The response body becomes the step's value, and useful details land in metadata 
 
   <dt>`{{ .steps.<name>.metadata.response_headers }}`</dt>
   <dd>Response headers as a map.</dd>
+
+  <dt>`{{ .steps.<name>.metadata.response_file }}`</dt>
+  <dd>The absolute path of the written `response_file`.</dd>
+
+  <dt>`{{ .steps.<name>.metadata.bytes }}`</dt>
+  <dd>The number of bytes written to `response_file`.</dd>
+
+  <dt>`{{ .steps.<name>.metadata.error }}`</dt>
+  <dd>With `check: false`, the reason no usable response arrived: a transport failure, an oversized body, or a checksum mismatch.</dd>
 </dl>

@@ -30,8 +30,56 @@ With no explicit [`when`](/steps#conditional-execution), declaring `inputs`/`art
 
 <dl>
   <dt>`sources`</dt>
-  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`). A pattern matches files; a matched directory is not itself hashed, so `deployment/**` covers the files beneath it. A bare directory such as `deployment` means every file beneath it, recursively.</dd>
+  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`). A pattern matches files; a matched directory is not itself hashed, so `deployment/**` covers the files beneath it. A bare directory such as `deployment` means every file beneath it, recursively. Each pattern can use [templates](#templated-paths).</dd>
 </dl>
+
+## Templated paths
+
+Each `sources` pattern supports the same templates as the step's other fields and sees the same variables as the step's `command`, rendered with the same template delimiters. Atmos renders the patterns first and then matches files, so a template can select the input a run builds from:
+
+```yaml
+commands:
+  - name: build
+    arguments:
+      - name: target
+    flags:
+      - name: variant
+        type: string
+    steps:
+      - name: compile
+        type: shell
+        command: make build TARGET={{ .Arguments.target }} VARIANT={{ .Flags.variant }}
+        inputs:
+          sources:
+            - "builds/{{ .Arguments.target }}/**"   # Positional argument.
+            - "configs/{{ .Flags.variant }}.yaml"   # Flag value.
+            - "{{ .env.BUILD_DIR }}/src/**"         # Environment variable.
+```
+
+Running `atmos build api --variant=dev` tracks `builds/api/**` and `configs/dev.yaml`. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
+
+The variables match what each runner exposes to `command`:
+
+<dl>
+  <dt>Custom commands</dt>
+  <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`). Atmos builds the environment in the same order as the step's execution environment: the process environment, then the global `env` from `atmos.yaml`, then the custom component's `env` section, then the command-level `env` list in order, then the Atmos binary's directory on `PATH`, then the identity's credentials, then the step's own `env`. A later layer wins on a key collision. Each command-level value renders with the arguments, flags, and the `env` values before it, so a value reads the earlier value of a key that a later entry sets. Each step `env` value renders with everything before it. A value written with `!literal` is used as written. Component data such as `.ComponentConfig` and the component's `env` section load only after the step is selected to run, identity credentials are prepared only then, and a `valueCommand` runs only when the step runs. A value that needs any of them stays unresolved while the patterns render: a key the component `env` or the identity may set stays unresolved unless a later layer sets it. A later layer that sets the same key replaces the unresolved value, and a later value that reads the key stays unresolved too, even when the key only decides a condition such as `{{ if eq .env.REGION "us-east-1" }}`. A pattern that reads an unresolved value, through any access form and even in a condition, stops the run before the step starts with an error naming the key. A pattern that passes the whole `env` map or the root data to a function, or reads a key computed at render time, counts as reading every value. A pattern that uses only other values renders normally, and a step whose patterns are all literal builds no environment.</dd>
+
+  <dt>Workflows</dt>
+  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`, where `.flags.stack` holds the step's own effective stack (the `--stack` flag, then the step `stack`, then the workflow `stack`); and `.steps.<name>` results of earlier steps. A workflow or step `env` value that fails to render fails the step before its freshness is checked.</dd>
+
+  <dt>Hooks</dt>
+  <dd>The same data every other field of a hook step renders with, including `.env.<NAME>` from the hook's `env`. A hook step's whole payload, its patterns included, renders before its `when` is evaluated, so a pattern that fails to render fails the hook even when `when` would skip the step.</dd>
+</dl>
+
+In workflows and custom commands, patterns render only when the step's `when` mentions a freshness fact (`checksum.changed`, `timestamp.changed`, `preconditions.success`, `sources`, or `artifacts`) or the step is about to run. A `when` that mentions no freshness fact and evaluates to false, such as `when: never`, skips the step before any pattern or `env` value renders. A `when` that mentions a freshness fact renders the patterns and their `env` values first, even when the condition is false regardless of the fact, as `checksum.changed && false` is.
+
+A template that fails to render stops the run with an error naming the step, the field, and the pattern. A rendered pattern that still contains the opening template delimiter fails the same way, so a template is never matched as literal text.
+
+## Patterns that match no files
+
+A checksum over zero files never changes. When the `sources` patterns of a step together match no files and the step's `when` evaluates `checksum.changed` or `timestamp.changed` (the default `when` does), Atmos sets both facts to `true` and logs a warning that names the step and its patterns. With the default `when`, the step then runs on every invocation. Fix the patterns, or create the files they point at, to restore skipping.
+
+The step's `when` still decides whether the step runs. A condition such as `checksum.changed && false` still skips the step. A condition that reads only the structured [`sources`](#advanced-structured-records) records gets no fallback and no warning, and sees an empty list. Steps that declare only [`artifacts`](/steps/artifacts) keep their usual behavior: they skip once every artifact exists.
 
 ## Facts exposed to `when`
 

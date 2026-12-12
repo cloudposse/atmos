@@ -36,6 +36,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/dependencies"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/expect"
 	pkgFlags "github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/installer"
 	ioLayer "github.com/cloudposse/atmos/pkg/io"
@@ -1072,6 +1073,11 @@ func executeCustomCommand(
 	for wi := range commandConfig.Steps {
 		workflowSteps[wi] = commandConfig.Steps[wi].ToWorkflowStep()
 	}
+	// Custom commands run every step in the foreground: reject workflow-only fields first.
+	if err := workflowPkg.ValidateCustomCommandSteps(commandConfig.Name, workflowSteps); err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
+		return
+	}
 	if err := schema.ValidateWorkflowSteps(workflowSteps); err != nil {
 		exitOrRecordDependencyErr(cmd, err, "", "https://atmos.tools/cli/configuration/commands/steps")
 		return
@@ -1190,6 +1196,10 @@ func executeCustomCommand(
 			}
 		}
 
+		// Prepare template data. Built ahead of the when: check so templated inputs.sources and
+		// artifacts.paths render with the same Arguments/Flags/env data the step's command uses.
+		data := invocationTemplateData()
+
 		conditionCtx := customCommandConditionContext(customCommandConditionParams{
 			commandConfig: commandConfig,
 			step:          &step,
@@ -1201,36 +1211,50 @@ func executeCustomCommand(
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
+		hasFreshness := step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
+		// Render the freshness declarations before evaluating `when:` only when the condition
+		// reads freshness facts, so a step that `when:` skips regardless of them never renders
+		// its environment or patterns.
+		needsFacts := hasFreshness && freshness.MentionsAnyFreshnessFact(effectiveWhen)
+		renderDeclared := func() error {
+			stepVars.SetTemplateData(data)
+			rendered, renderErr := renderCustomCommandFreshness(stepVars, &customCommandFreshnessEnvParams{
+				commandConfig: commandConfig,
+				step:          &step,
+				stepName:      stepFreshnessName(step.Name, i),
+				stepEnv:       customCommandStepEnv(&atmosConfig, &step),
+				atmosConfig:   &atmosConfig,
+				declared:      declared,
+				componentEnv:  commandConfig.Component != nil && commandConfig.Component.Type != "",
+				identityEnv:   commandIdentity != "" && authManager != nil,
+			})
+			if renderErr != nil {
+				return renderErr
+			}
+			declared = rendered
+			return nil
+		}
 		// Template data with the custom component resolved, built only when a freshness lookup needs it.
 		var preparedData map[string]any
-		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
-			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
-			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
-			// (command env, identity, step env), for the image references rendered with the invocation roots the
-			// step's own fields see (the copy in declared), with the environment the step runs with exposed as
-			// `.env`. The component data and its env load before the lookup, and the step then reuses them
-			// (preparedData).
-			stepVars.SetTemplateData(invocationTemplateData())
-			var envErr error
-			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
-			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv, When: effectiveWhen}
-			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
-				freshnessOpts.LoadTemplateData = func() error {
-					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)
-					if loadErr != nil {
-						return loadErr
-					}
-					preparedData = invocationTemplateData()
-					preparedData["Component"] = componentConfig
-					stepVars.SetTemplateData(preparedData)
-					freshnessEnv.ComponentEnv = appendComponentEnvVars(nil, componentConfig)
-					return nil
-				}
+		if needsFacts {
+			if renderErr := renderDeclared(); renderErr != nil {
+				exitOrRecordDependencyErr(cmd, renderErr, "", "")
+				return
 			}
-			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, freshnessOpts); envErr != nil {
+			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with,
+			// for the image references rendered with the invocation roots the step's own fields see (the copy in
+			// declared). The component data loads before the lookup, and the step then reuses it (preparedData).
+			prepared, envErr := prepareCustomCommandImageFreshness(&customCommandImageFreshnessParams{
+				atmosConfig: &atmosConfig, commandConfig: commandConfig, step: &step, stepName: stepFreshnessName(step.Name, i),
+				stepVars: stepVars, authManager: authManager, identity: commandIdentity, when: effectiveWhen,
+				argumentsData: argumentsData, flagsData: flagsData, templateData: invocationTemplateData, artifacts: declared.Artifacts,
+			})
+			if envErr != nil {
 				exitOrRecordDependencyErr(cmd, envErr, "", "")
 				return
 			}
+			declared.Artifacts, id.Env, preparedData = prepared.artifacts, prepared.env, prepared.templateData
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				exitOrRecordDependencyErr(cmd, factsErr, "", "")
@@ -1254,9 +1278,14 @@ func executeCustomCommand(
 			}
 			continue
 		}
-
-		// Prepare template data
-		data := invocationTemplateData()
+		if hasFreshness && !needsFacts {
+			// The step runs regardless of freshness facts; its rendered inputs still record the
+			// sources checksum once it succeeds.
+			if renderErr := renderDeclared(); renderErr != nil {
+				exitOrRecordDependencyErr(cmd, renderErr, "", "")
+				return
+			}
+		}
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.
@@ -1311,19 +1340,9 @@ func executeCustomCommand(
 
 		// Prepare ENV vars
 		// ENV var values support Go templates and have access to {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables
-		// Start with current environment + global env from atmos.yaml to inherit PATH and other variables.
-		env := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
-
-		// Expose the absolute path of the running atmos binary so custom command steps can
-		// re-invoke the SAME binary (e.g. `"${ATMOS_CLI_PATH:-atmos}" describe ...`) instead of
-		// relying on a possibly-stale or absent `atmos` on PATH.
-		if execPath, execErr := os.Executable(); execErr == nil {
-			env = envpkg.UpdateEnvVar(env, "ATMOS_CLI_PATH", execPath)
-			// Also prepend the running binary's directory to PATH so custom command steps can
-			// invoke a bare `atmos` and resolve to the SAME binary — even when atmos isn't on
-			// the caller's PATH (e.g. `./build/atmos <cmd>`). Keeps example steps readable.
-			env = envpkg.EnsureBinaryInPath(env, execPath)
-		}
+		// Start with current environment + global env from atmos.yaml + the running binary
+		// (see customCommandBaseEnv, which the freshness environment also starts from).
+		env := customCommandBaseEnv(&atmosConfig)
 		stepVars.SetTemplateData(data)
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)
@@ -1416,13 +1435,12 @@ func executeCustomCommand(
 			}
 		}
 
-		stepEnv := step.Env
-		if atmosConfig.CaseMaps != nil {
-			stepEnv = atmosConfig.CaseMaps.ApplyCase("env", stepEnv)
-		}
+		stepEnv := customCommandStepEnv(&atmosConfig, &step)
+		var resolvedStepEnv map[string]string
 		if len(stepEnv) > 0 {
 			// Env values written with !literal are kept exactly as written.
-			resolvedStepEnv, resolveErr := stepVars.ResolveStepEnvMap(&schema.WorkflowStep{LiteralFields: step.LiteralFields}, stepEnv)
+			var resolveErr error
+			resolvedStepEnv, resolveErr = stepVars.ResolveStepEnvMap(&schema.WorkflowStep{LiteralFields: step.LiteralFields}, stepEnv)
 			if resolveErr != nil {
 				exitOrRecordDependencyErr(cmd, resolveErr, "", "")
 				return
@@ -1449,13 +1467,18 @@ func executeCustomCommand(
 			}
 		}
 
+		// The step's fields render with the environment the step runs with, step env included, as
+		// its freshness patterns do. The step env is applied to a copy so it does not leak into the
+		// templates of later steps.
+		renderVars := customCommandStepRenderVars(stepVars, resolvedStepEnv)
+
 		// Process Go templates in the command's steps.
 		// Steps support Go templates and have access to {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 		// A command written with !literal is used exactly as written and never rendered.
 		renderStep := &schema.WorkflowStep{Name: step.Name, Command: step.Command, LiteralFields: step.LiteralFields}
-		commandToRun, err := stepVars.ResolveStepField(renderStep, "command", step.Command)
+		commandToRun, err := renderVars.ResolveStepField(renderStep, "command", step.Command)
 		if err != nil {
-			exitOrRecordDependencyErr(cmd, stepVars.TemplateFieldError(renderStep, "command", err), "", "")
+			exitOrRecordDependencyErr(cmd, renderVars.TemplateFieldError(renderStep, "command", err), "", "")
 			return
 		}
 
@@ -1465,7 +1488,7 @@ func executeCustomCommand(
 		// delimiter is rendered.
 		if strings.TrimSpace(step.Output) != "" {
 			outputStep := step.ToWorkflowStep()
-			if outputErr := stepPkg.ApplyStepOutputMode(&outputStep, stepVars); outputErr != nil {
+			if outputErr := stepPkg.ApplyStepOutputMode(&outputStep, renderVars); outputErr != nil {
 				exitOrRecordDependencyErr(cmd, outputErr, "", "")
 				return
 			}
@@ -1495,13 +1518,24 @@ func executeCustomCommand(
 		// CI / when disabled), labeled with the step name or command. Exec steps
 		// run bare because a successful Unix exec never returns to close a group.
 		var commandResult *stepPkg.StepResult
+		// commandExpect holds the compiled `expect:` of a shell step. Each attempt checks it after
+		// the command exits 0; a mismatch is retried only when the step sets `retry:`.
+		var commandExpect *expect.Matcher
+		if stepType == "shell" {
+			shellStep := step.ToWorkflowStep()
+			var expectErr error
+			if commandExpect, expectErr = stepPkg.CompileCommandExpect(&shellStep); expectErr != nil {
+				exitOrRecordDependencyErr(cmd, expectErr, "", "")
+				return
+			}
+		}
 		runCommandStep := func(run func(stdout, stderr io.Writer) error) error {
 			var options []stepPkg.CommandResultOption
 			if step.Name == "" && step.Retry != nil && len(step.Retry.Conditions) > 0 {
 				options = append(options, stepPkg.WithUnnamedCommandOutput())
 			}
 			var runErr error
-			commandResult, runErr = stepPkg.ExecuteCommandResult(step.Name, run, options...)
+			commandResult, runErr = stepPkg.ExecuteExpectedCommandResult(step.Name, commandExpect, run, options...)
 			return stepPkg.WithStepOutput(runErr, commandResult)
 		}
 		// Use cmd.Context() so cancellation (e.g. Ctrl-C on the top-level Cobra invocation)
@@ -1656,7 +1690,7 @@ func executeCustomCommand(
 				})
 			case "atmos":
 				// Execute atmos command.
-				args, argsErr := customCommandAtmosArgs(commandToRun, &step, stepVars)
+				args, argsErr := customCommandAtmosArgs(commandToRun, &step, renderVars)
 				if argsErr != nil {
 					return argsErr
 				}
@@ -1773,7 +1807,7 @@ func executeCustomCommand(
 			// fatal: it must not fail an otherwise-successful step. Gated on Artifacts too (not
 			// just Inputs): an artifacts-only step still needs a recorded (empty) sources hash,
 			// or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordSuccess(step.Inputs, stepWorkDir, freshnessStateDir, freshnessScope, stepFreshnessName(step.Name, i)); recErr != nil {
+			if recErr := freshnessChecker.RecordStepSuccess(declared, freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}); recErr != nil {
 				log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
 			}
 		}
@@ -1782,6 +1816,15 @@ func executeCustomCommand(
 		commandErr = errUtils.ExitCodeError{Code: 1, Silent: true}
 	}
 	exitOrRecordDependencyErr(cmd, commandErr, "", "")
+}
+
+// customCommandStepEnv returns a custom command step's `env:` map with the configured case mapping
+// applied, the map both its execution environment and its freshness environment are built from.
+func customCommandStepEnv(atmosConfig *schema.AtmosConfiguration, step *schema.Task) map[string]string {
+	if atmosConfig.CaseMaps == nil {
+		return step.Env
+	}
+	return atmosConfig.CaseMaps.ApplyCase("env", step.Env)
 }
 
 // stepFreshnessName returns name, or a positional fallback ("step-%d") when the step has no

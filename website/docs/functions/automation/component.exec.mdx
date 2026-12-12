@@ -19,7 +19,7 @@ The method is available on the handle returned by [`components.get`](/functions/
 [`ctx.component`](/functions/automation/ctx.component):
 
 ```python
-ctx.component.exec(argv, working_directory = ..., env = ..., output = "stream", check = True, timeout = "", retry = None, stdin = None)
+ctx.component.exec(argv, working_directory = ..., env = ..., output = "stream", check = True, timeout = "", retry = None, stdin = None, expect = None, stdout_file = "", stdin_file = "", mode = None, background = False, ready = None)
 ```
 
 A bare `component` name is not defined in a script. Call the method on `ctx.component`, or on a handle you
@@ -43,13 +43,32 @@ defaults for the directory and environment.
     <dt>`env`</dt>
     <dd>
         (Optional) Extra environment variables for this call. They are applied last, so they override everything
-        else.
+        else. A value of `None` removes the variable.
     </dd>
 
     <dt>`stdin`</dt>
     <dd>
         (Optional) A string sent exactly as supplied, without adding a newline. Omit it or pass `None` for EOF.
         Retries receive the complete input again. See [`exec.run`](/functions/automation/exec.run#arguments).
+    </dd>
+
+    <dt>`stdin_file`, `stdout_file`, `mode`</dt>
+    <dd>
+        (Optional) Read standard input from a file, write standard output directly to a file, and set the new
+        file's permissions (default `0o600`). Paths resolve like [`fs.read_file`](/functions/automation/fs.read_file). See
+        [`exec.run`](/functions/automation/exec.run#arguments).
+    </dd>
+
+    <dt>`expect`</dt>
+    <dd>
+        (Optional) Pattern lists for `stdout`, `stderr`, and `output` that a successful run must also satisfy. See
+        [`exec.run`](/functions/automation/exec.run#expect-output).
+    </dd>
+
+    <dt>`background`, `ready`</dt>
+    <dd>
+        (Optional) Start the program in the background and return a process handle, optionally waiting for a `ready`
+        pattern. See [Background processes](/functions/automation/exec.run#background-processes).
     </dd>
 
     <dt>`output`</dt>

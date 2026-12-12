@@ -95,8 +95,8 @@ type Artifacts struct {
 // Preconditions declares tools that must already be on PATH for this step's work to be considered
 // already satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert
 // step's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately
-// not named Expect: Task/WorkflowStep already has an unrelated Expect *HTTPExpect field (the
-// type: http step's post-hoc success criteria), and even without that collision, expect: is
+// not named Expect: Task/WorkflowStep already has an unrelated Expect *Expect field (the
+// post-hoc success criteria of http and shell steps), and even without that collision, expect: is
 // established elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas
 // this is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/
 // Dependencies: the block can hold multiple check kinds (currently Tools; more may follow).
@@ -235,13 +235,16 @@ type Task struct {
 	Code int `yaml:"code,omitempty" json:"code,omitempty" mapstructure:"code"` // Exit code for exit step type.
 
 	// HTTP step type fields (type: http; also accepts the alias type: webhook).
-	URL     string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`             // Request URL (required, supports templates).
-	Method  string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`    // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
-	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"` // Request headers (supports templates).
-	Query   map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`       // Query-string parameters (supports templates).
-	Body    string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`          // Raw request body (supports templates); mutually exclusive with form.
-	Form    map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`          // Form/JSON body params; mutually exclusive with body.
-	Expect  *HTTPExpect       `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`    // Success criteria; defaults to any 2xx.
+	URL          string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`                               // Request URL (required, supports templates).
+	Method       string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`                      // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
+	Headers      map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"`                   // Request headers (supports templates).
+	Query        map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`                         // Query-string parameters (supports templates).
+	Body         string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`                            // Raw request body (supports templates); mutually exclusive with form.
+	Form         map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`                            // Form/JSON body params; mutually exclusive with body.
+	Expect       *Expect           `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`                      // Success criteria: HTTP status/response, or command stdout/stderr/output.
+	ResponseFile string            `yaml:"response_file,omitempty" json:"response_file,omitempty" mapstructure:"response_file"` // Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds.
+	Checksum     string            `yaml:"checksum,omitempty" json:"checksum,omitempty" mapstructure:"checksum"`                // Expected digest of the response_file body as <algorithm>:<hex> (md5, sha1, sha256, or sha512).
+	Check        *bool             `yaml:"check,omitempty" json:"check,omitempty" mapstructure:"check"`                         // Whether an unexpected status or transport error fails the step (default true); false returns it as the result.
 
 	// Cast step and session action fields.
 	Mode        string        `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode"`                         // Cast mode: steps or session.
@@ -358,6 +361,11 @@ type Task struct {
 	// boolean-valued `background:` key); a string-valued `background:` sets the style color.
 	// In v1 the validator accepts `background: true` only on `type: container` steps.
 	BackgroundAsync bool `yaml:"-" json:"background_async,omitempty" mapstructure:"background_async"`
+	// Ready is the readiness check of a `background: true` shell step: a pattern matched against
+	// the combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the
+	// first time its output matches; `wait`, `wait-all`, and the implicit gate before the next
+	// foreground step block until then. Without it, a background step is ready once started.
+	Ready *StepReady `yaml:"ready,omitempty" json:"ready,omitempty" mapstructure:"ready"`
 	// For lists the background step name(s) a `wait`/`cancel` action step targets.
 	For []string `yaml:"-" json:"for,omitempty" mapstructure:"for"`
 
@@ -560,13 +568,16 @@ func (task *Task) ToWorkflowStep() WorkflowStep {
 		Code: task.Code,
 
 		// HTTP step type fields.
-		URL:     task.URL,
-		Method:  task.Method,
-		Headers: task.Headers,
-		Query:   task.Query,
-		Body:    task.Body,
-		Form:    task.Form,
-		Expect:  task.Expect,
+		URL:          task.URL,
+		Method:       task.Method,
+		Headers:      task.Headers,
+		Query:        task.Query,
+		Body:         task.Body,
+		Form:         task.Form,
+		Expect:       task.Expect,
+		ResponseFile: task.ResponseFile,
+		Checksum:     task.Checksum,
+		Check:        task.Check,
 
 		// Cast step and session action fields.
 		Mode:        task.Mode,
@@ -646,6 +657,7 @@ func (task *Task) ToWorkflowStep() WorkflowStep {
 		Fail:            task.Fail,
 		BackgroundAsync: task.BackgroundAsync,
 		For:             task.For,
+		Ready:           task.Ready,
 
 		DryRun: task.DryRun,
 	}
@@ -744,13 +756,16 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 		Code: step.Code,
 
 		// HTTP step type fields.
-		URL:     step.URL,
-		Method:  step.Method,
-		Headers: step.Headers,
-		Query:   step.Query,
-		Body:    step.Body,
-		Form:    step.Form,
-		Expect:  step.Expect,
+		URL:          step.URL,
+		Method:       step.Method,
+		Headers:      step.Headers,
+		Query:        step.Query,
+		Body:         step.Body,
+		Form:         step.Form,
+		Expect:       step.Expect,
+		ResponseFile: step.ResponseFile,
+		Checksum:     step.Checksum,
+		Check:        step.Check,
 
 		// Cast step and session action fields.
 		Mode:        step.Mode,
@@ -830,6 +845,7 @@ func TaskFromWorkflowStep(step *WorkflowStep) Task {
 		Fail:            step.Fail,
 		BackgroundAsync: step.BackgroundAsync,
 		For:             step.For,
+		Ready:           step.Ready,
 
 		DryRun: step.DryRun,
 	}
@@ -1030,7 +1046,7 @@ func normalizeTaskMap(m map[string]any, task *Task, index int) (map[string]any, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode task steps at index %d: %w", index, err)
 	}
-	return m, nil
+	return normalizeExpectValue(normalizeReadyValue(m)), nil
 }
 
 // decodeTaskFields decodes ordinary fields and keeps validation failures local to the task.
@@ -1206,7 +1222,7 @@ func normalizeWorkflowStepMap(m map[string]any) (map[string]any, error) {
 		}
 		copied[taskMapKeySteps] = normalizedSteps
 	}
-	return copied, nil
+	return normalizeExpectValue(normalizeReadyValue(copied)), nil
 }
 
 func normalizeTaskPromptMap(m map[string]any, task *Task) (map[string]any, error) {

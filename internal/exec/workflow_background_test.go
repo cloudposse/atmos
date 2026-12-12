@@ -1,0 +1,140 @@
+package exec
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// backgroundServeStep is a background shell step that runs the test binary as a service printing
+// "ready" and then sleeping for a minute, with its PID written to pidFile.
+func backgroundServeStep(t *testing.T, name, pidFile string) schema.WorkflowStep {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	return schema.WorkflowStep{
+		Name:            name,
+		Type:            schema.TaskTypeShell,
+		BackgroundAsync: true,
+		Command:         fmt.Sprintf("'%s'", filepath.ToSlash(exe)),
+		Env:             map[string]string{testEnvBackgroundServe: "1", testEnvPIDFile: pidFile},
+		Ready:           &schema.StepReady{Stdout: []string{"^ready$"}},
+	}
+}
+
+func backgroundWorkflowConfig(t *testing.T) schema.AtmosConfiguration {
+	t.Helper()
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	return atmosConfig
+}
+
+// assertProcessGone fails when the process recorded in pidFile is still alive. Windows cannot
+// probe a process without signalling it, so there the prompt return of the workflow is the proof.
+func assertProcessGone(t *testing.T, pidFile string) {
+	t.Helper()
+	content, err := os.ReadFile(pidFile)
+	require.NoError(t, err, "the background service never started")
+	pid, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	require.NoError(t, err)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	proc, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	assert.Error(t, proc.Signal(syscall.Signal(0)), "background service %d is still running after the workflow ended", pid)
+}
+
+func TestExecuteWorkflow_BackgroundShellStepLifecycle(t *testing.T) {
+	atmosConfig := backgroundWorkflowConfig(t)
+	pidFile := filepath.Join(t.TempDir(), "svc.pid")
+	marker := filepath.Join(t.TempDir(), "foreground.txt")
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			backgroundServeStep(t, "svc", pidFile),
+			{Name: "wait-svc", Type: schema.TaskTypeWait, For: []string{"svc"}},
+			{Name: "use-svc", Type: schema.TaskTypeShell, Command: fmt.Sprintf("echo used > '%s'", filepath.ToSlash(marker))},
+		},
+	}
+
+	started := time.Now()
+	err := ExecuteWorkflow(atmosConfig, "test-background-shell", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+	require.NoError(t, err)
+	// The service sleeps for a minute; the workflow ends promptly because its teardown terminates
+	// the service's process group and waits for it to exit.
+	assert.Less(t, time.Since(started), 30*time.Second)
+	content, err := os.ReadFile(marker)
+	require.NoError(t, err, "the foreground step after the wait did not run")
+	assert.Equal(t, "used\n", string(content))
+	assertProcessGone(t, pidFile)
+}
+
+func TestExecuteWorkflow_BackgroundShellStepImplicitGateAndCancel(t *testing.T) {
+	atmosConfig := backgroundWorkflowConfig(t)
+	pidFile := filepath.Join(t.TempDir(), "svc.pid")
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			backgroundServeStep(t, "svc", pidFile),
+			// No explicit wait: the implicit readiness gate runs before this foreground step.
+			{Name: "after", Type: schema.TaskTypeShell, Command: "echo after"},
+			{Name: "stop-svc", Type: schema.TaskTypeCancel, For: []string{"svc"}},
+		},
+	}
+	err := ExecuteWorkflow(atmosConfig, "test-background-shell-cancel", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+	require.NoError(t, err)
+	assertProcessGone(t, pidFile)
+}
+
+func TestExecuteWorkflow_BackgroundShellStepExitsBeforeReady(t *testing.T) {
+	atmosConfig := backgroundWorkflowConfig(t)
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{
+				Name: "svc", Type: schema.TaskTypeShell, BackgroundAsync: true,
+				Command: "echo bind failed; exit 4",
+				Ready:   &schema.StepReady{Output: []string{"listening"}},
+			},
+			{Name: "wait-svc", Type: schema.TaskTypeWait, For: []string{"svc"}},
+		},
+	}
+	err := ExecuteWorkflow(atmosConfig, "test-background-shell-exit", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+	require.ErrorIs(t, err, errUtils.ErrBackgroundExited)
+}
+
+func TestExecuteWorkflow_BackgroundShellStepValidation(t *testing.T) {
+	atmosConfig := backgroundWorkflowConfig(t)
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{Name: "build", Type: schema.TaskTypeShell, Command: "echo build", Ready: &schema.StepReady{Output: []string{"done"}}},
+		},
+	}
+	err := ExecuteWorkflow(atmosConfig, "test-background-shell-invalid", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+	require.ErrorIs(t, err, schema.ErrWorkflowControlStepInvalid)
+}
+
+func TestExecuteWorkflow_DryRunBackgroundShellStep(t *testing.T) {
+	atmosConfig := backgroundWorkflowConfig(t)
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{Name: "svc", Type: schema.TaskTypeShell, BackgroundAsync: true, Command: "exit 9", Ready: &schema.StepReady{Output: []string{"never"}}},
+			{Name: "wait-svc", Type: schema.TaskTypeWait, For: []string{"svc"}},
+		},
+	}
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "test-background-shell-dry-run", "/path/to/workflow.yaml", workflowDef, true, "", "", ""))
+}

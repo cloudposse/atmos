@@ -19,6 +19,11 @@ import (
 // was cancelled or its deadline elapsed.
 var ErrAcquire = errors.New("file lock acquisition failed")
 
+// ErrNonRegularLockFile indicates that the lock path names something other than a regular
+// file, such as a directory or a FIFO. Opening a FIFO with no writer would block forever, so
+// such paths are rejected before they are opened.
+var ErrNonRegularLockFile = errors.New("lock path is not a regular file")
+
 const (
 	retryDelay         = 10 * time.Millisecond
 	acquireErrorFormat = "%w: %w"
@@ -92,18 +97,106 @@ func (l *Lock) WithShared(ctx context.Context, fn func() error) error {
 }
 
 func (l *Lock) with(ctx context.Context, shared bool, fn func() error) error {
-	releaseProcess, processErr := acquireProcessLock(ctx, l.path, shared)
-	if processErr != nil {
-		return fmt.Errorf(acquireErrorFormat, ErrAcquire, processErr)
-	}
-	defer releaseProcess()
-
-	fl, err := lockCurrentFile(ctx, l.path, shared)
+	release, err := l.acquire(ctx, shared)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = fl.Unlock() }()
+	defer release()
 	return fn()
+}
+
+// Exclusive acquires an exclusive lock, waiting until ctx finishes, and returns a function that
+// releases it. The returned function is idempotent. It returns ErrAcquire when ctx finishes first.
+func (l *Lock) Exclusive(ctx context.Context) (release func(), err error) {
+	defer perf.Track(nil, "filelock.Lock.Exclusive")()
+
+	return l.acquire(ctx, false)
+}
+
+// TryExclusive makes a single non-blocking attempt to acquire an exclusive lock. When another
+// holder (in this process or another one) has the lock, it returns acquired=false with a nil
+// error. Any other failure, such as an unopenable lock file, is returned as an error.
+func (l *Lock) TryExclusive() (release func(), acquired bool, err error) {
+	defer perf.Track(nil, "filelock.Lock.TryExclusive")()
+
+	releaseProcess, ok := tryProcessLock(l.path)
+	if !ok {
+		return nil, false, nil
+	}
+	fl, locked, err := tryLockCurrentFile(l.path)
+	if err != nil || !locked {
+		releaseProcess()
+		return nil, false, err
+	}
+	return releaseOnce(fl, releaseProcess), true, nil
+}
+
+// tryLockCurrentFile is the non-blocking form of lockCurrentFile: it makes one attempt per file
+// the path names. When the path was replaced between open and lock, the stale lock is released
+// and the new file is tried, so a granted lock always holds the file the path names now.
+func tryLockCurrentFile(path string) (*flock.Flock, bool, error) {
+	for {
+		if err := checkLockFileKind(path); err != nil {
+			return nil, false, err
+		}
+		fl := newFlock(path)
+		locked, err := fl.TryLock()
+		if err != nil || !locked {
+			// TryLock can leave the descriptor open when it fails.
+			_ = fl.Close()
+			if err != nil {
+				return nil, false, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+			}
+			return nil, false, nil
+		}
+		current, err := stillNamesLockedFile(fl, path)
+		if err != nil {
+			_ = fl.Unlock()
+			return nil, false, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+		}
+		if current {
+			return fl, true, nil
+		}
+		_ = fl.Unlock()
+	}
+}
+
+func (l *Lock) acquire(ctx context.Context, shared bool) (func(), error) {
+	releaseProcess, processErr := acquireProcessLock(ctx, l.path, shared)
+	if processErr != nil {
+		return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, processErr)
+	}
+
+	fl, err := lockCurrentFile(ctx, l.path, shared)
+	if err != nil {
+		releaseProcess()
+		return nil, err
+	}
+	return releaseOnce(fl, releaseProcess), nil
+}
+
+// releaseOnce unlocks the OS lock and then the in-process coordinator, exactly once.
+func releaseOnce(fl *flock.Flock, releaseProcess func()) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = fl.Unlock()
+			releaseProcess()
+		})
+	}
+}
+
+// tryProcessLock takes the in-process exclusive lock only when it is free right now.
+func tryProcessLock(path string) (func(), bool) {
+	value, _ := processLocks.LoadOrStore(path, &processLock{})
+	lock := value.(*processLock)
+	lock.mu.Lock()
+	defer lock.mu.Unlock()
+	if lock.writer || lock.readers != 0 || len(lock.waiters) != 0 {
+		return nil, false
+	}
+	lock.writer = true
+	return func() { lock.release(false) }, true
 }
 
 // lockCurrentFile locks the file that path names when the lock is granted. Opening
@@ -112,6 +205,9 @@ func (l *Lock) with(ctx context.Context, shared bool, fn func() error) error {
 // When the path no longer names the locked file, the lock is released and retried.
 func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Flock, error) {
 	for {
+		if err := checkLockFileKind(path); err != nil {
+			return nil, err
+		}
 		fl := newFlock(path)
 		var (
 			locked bool
@@ -122,10 +218,12 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 		} else {
 			locked, err = fl.TryLockContext(ctx, retryDelay)
 		}
-		if err != nil {
-			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
-		}
-		if !locked {
+		if err != nil || !locked {
+			// A failed or abandoned attempt can leave the descriptor open.
+			_ = fl.Close()
+			if err != nil {
+				return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+			}
 			return nil, fmt.Errorf("%w: %s", ErrAcquire, path)
 		}
 		current, err := stillNamesLockedFile(fl, path)
@@ -141,6 +239,24 @@ func lockCurrentFile(ctx context.Context, path string, shared bool) (*flock.Floc
 			return nil, fmt.Errorf(acquireErrorFormat, ErrAcquire, ctx.Err())
 		}
 	}
+}
+
+// checkLockFileKind rejects a lock path that names an existing non-regular file before it is
+// opened: the lock library opens the path for reading, which blocks on a FIFO with no writer
+// and silently succeeds on a directory. An absent path is accepted, so the lock file is created
+// as a regular file. Symlinks are followed, so a link to a regular lock file still works.
+func checkLockFileKind(path string) error {
+	info, err := os.Stat(path) //nolint:gosec // G703: path is the caller's lock path; only its kind is inspected.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(acquireErrorFormat, ErrAcquire, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %w: %s (%s)", ErrAcquire, ErrNonRegularLockFile, path, info.Mode().Type())
+	}
+	return nil
 }
 
 // stillNamesLockedFile reports whether path still names the file fl holds locked. A held file

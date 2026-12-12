@@ -113,7 +113,7 @@ func ValidateExecWorkflowSteps(steps []WorkflowStep) error {
 	return validateScriptSteps(scriptViews)
 }
 
-// containerStepType is the step type that supports background services in v1.
+// containerStepType is the container step type, which runs background services.
 const containerStepType = "container"
 
 // ValidateWorkflowSteps validates top-level workflow steps and any control-step children.
@@ -132,14 +132,19 @@ func ValidateWorkflowSteps(steps []WorkflowStep) error {
 
 // validateBackgroundSteps enforces the background-step rules over the top-level
 // workflow step list:
-//   - `background: true` is supported only for `type: container` in v1, and a
-//     background step must be non-interactive.
+//   - `background: true` is supported for `type: container` and `type: shell`, and a
+//     background step must be non-interactive. A background shell step cannot set
+//     retry, expect, output: viewport, or a container, and `ready` is accepted only on
+//     a top-level background shell step. No background step can declare inputs or artifacts.
 //   - a background step's name must be unique while it is live: the registry keys
 //     handles by name, so a duplicate would overwrite (and leak) the earlier one.
 //     Reuse is allowed only after the earlier step is `cancel`led.
 //   - a `wait`/`cancel` step's `for:` targets must reference a background step
 //     declared earlier in the workflow (and not already cancelled).
 func validateBackgroundSteps(steps []WorkflowStep) error {
+	if err := validateReadyPlacement(steps, ""); err != nil {
+		return err
+	}
 	live := make(map[string]bool)
 	for i := range steps {
 		step := &steps[i]
@@ -167,12 +172,17 @@ func validateBackgroundSteps(steps []WorkflowStep) error {
 
 // validateBackgroundStep checks a single `background: true` step.
 func validateBackgroundStep(step *WorkflowStep, index int, stepType string) error {
-	if stepType != containerStepType {
-		return fmt.Errorf("%w: %s sets `background: true` but is type %q; v1 supports background only for `type: container` (shell/atmos background is planned)",
-			ErrWorkflowControlStepInvalid, workflowStepLabel(step, index), stepType)
+	if err := validateBackgroundStepType(step, index, stepType); err != nil {
+		return err
 	}
 	if step.Tty || step.Interactive {
 		return fmt.Errorf("%w: background %s cannot set tty or interactive", ErrWorkflowControlStepInvalid, workflowStepLabel(step, index))
+	}
+	if err := validateBackgroundFreshness(step, index); err != nil {
+		return err
+	}
+	if stepType == TaskTypeShell {
+		return validateBackgroundShellStep(step, index)
 	}
 	return nil
 }

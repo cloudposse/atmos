@@ -4393,13 +4393,70 @@
           "description": "Foreground color for the style step type."
         },
         "background": {
-          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container step types.",
+          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container and shell step types.",
           "oneOf": [
             {
               "type": "string"
             },
             {
               "type": "boolean"
+            }
+          ]
+        },
+        "ready": {
+          "description": "Readiness check of a `background: true` shell step: a regex matched against the combined output (stdout then stderr), or a mapping of stdout, stderr, and output to patterns. The step is ready the first time its output matches; wait, wait-all, and the implicit gate before the next foreground step block until then.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "stdout": {
+                  "description": "Regex patterns; stdout must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "stderr": {
+                  "description": "Regex patterns; stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "output": {
+                  "description": "Regex patterns; stdout followed by stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -4532,24 +4589,85 @@
           },
           "description": "Form/JSON body parameters for the http step type; mutually exclusive with body."
         },
+        "response_file": {
+          "type": "string",
+          "description": "Path that receives the streamed response body for the http step type (relative to the working directory). The file is written privately and replaced only when the request succeeds."
+        },
+        "checksum": {
+          "type": "string",
+          "description": "Expected digest of the response_file body for the http step type, as <algorithm>:<hex> with md5, sha1, sha256, or sha512."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Whether an unexpected status or transport error fails the http step (default true). When false, the outcome returns as the result, with status_code 0 and error metadata when no response arrived."
+        },
         "expect": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Success criteria for the http step type; defaults to any 2xx response.",
+          "description": "Success criteria. An http step uses status and response and defaults to any 2xx response; a shell step uses stdout, stderr, and output, which apply after the command exits with code 0. A mismatch is retried only when the step sets retry.",
           "properties": {
             "status": {
               "type": "array",
               "items": {
                 "type": "integer"
               },
-              "description": "Acceptable HTTP status codes."
+              "description": "Acceptable HTTP status codes (http step)."
             },
             "response": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the response body must match at least one."
+              "description": "A regex pattern or a list of regex patterns; the response body must match at least one (http step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stdout": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stderr": {
+              "description": "A regex pattern or a list of regex patterns; the command's stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "output": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout followed by stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
           }
         },
