@@ -1359,6 +1359,153 @@
       }
     },
     {
+      "description": "a request to upload execution metadata that carries component outputs",
+      "providerState": "workspace exists and accepts execution metadata",
+      "request": {
+        "body": {
+          "args": [],
+          "atmos_arch": "amd64",
+          "atmos_os": "linux",
+          "atmos_pro_run_id": "run-12345",
+          "atmos_version": "1.2.3",
+          "command": "terraform plan",
+          "data": {
+            "components": [
+              {
+                "component": "app"
+              }
+            ],
+            "outputs": {
+              "reads": [
+                {
+                  "component": "app-image",
+                  "stack": "prod",
+                  "type": "container",
+                  "values": {
+                    "image": "registry/app:1.2"
+                  }
+                }
+              ],
+              "version": 1
+            },
+            "version": 2
+          },
+          "execution_id": "a1a1b5e3-4567-4d4e-bf4a-4567890abcde",
+          "exit_code": 0,
+          "flags": [],
+          "git_sha": "abc123def456",
+          "metrics": {
+            "system_cpu_time_ms": 80,
+            "user_cpu_time_ms": 400,
+            "wall_time_ms": 900
+          },
+          "repo_host": "github.com",
+          "repo_name": "repo",
+          "repo_owner": "org",
+          "repo_url": "https://github.com/org/repo"
+        },
+        "headers": {
+          "Authorization": "Bearer test-token",
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "$.body.atmos_arch": {
+            "match": "type"
+          },
+          "$.body.atmos_os": {
+            "match": "type"
+          },
+          "$.body.atmos_pro_run_id": {
+            "match": "type"
+          },
+          "$.body.atmos_version": {
+            "match": "type"
+          },
+          "$.body.command": {
+            "match": "type"
+          },
+          "$.body.data.components": {
+            "match": "type",
+            "min": 1
+          },
+          "$.body.data.components[*].component": {
+            "match": "type"
+          },
+          "$.body.data.outputs.reads": {
+            "match": "type",
+            "min": 1
+          },
+          "$.body.data.outputs.reads[*].component": {
+            "match": "type"
+          },
+          "$.body.data.outputs.reads[*].stack": {
+            "match": "type"
+          },
+          "$.body.data.outputs.reads[*].type": {
+            "match": "type"
+          },
+          "$.body.data.outputs.reads[*].values": {
+            "match": "type"
+          },
+          "$.body.data.outputs.version": {
+            "match": "type"
+          },
+          "$.body.data.version": {
+            "match": "type"
+          },
+          "$.body.execution_id": {
+            "match": "type"
+          },
+          "$.body.exit_code": {
+            "match": "type"
+          },
+          "$.body.git_sha": {
+            "match": "type"
+          },
+          "$.body.metrics.system_cpu_time_ms": {
+            "match": "type"
+          },
+          "$.body.metrics.user_cpu_time_ms": {
+            "match": "type"
+          },
+          "$.body.metrics.wall_time_ms": {
+            "match": "type"
+          },
+          "$.body.repo_host": {
+            "match": "type"
+          },
+          "$.body.repo_name": {
+            "match": "type"
+          },
+          "$.body.repo_owner": {
+            "match": "type"
+          },
+          "$.body.repo_url": {
+            "match": "type"
+          },
+          "$.headers.Authorization": {
+            "match": "type"
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/atmos/exec"
+      },
+      "response": {
+        "body": {
+          "success": true
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "matchingRules": {
+          "$.body.success": {
+            "match": "type"
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "a request to upload failed apply command-execution metadata",
       "providerState": "workspace exists and accepts execution metadata",
       "request": {

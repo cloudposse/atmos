@@ -3,6 +3,7 @@ package exec
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -66,7 +68,6 @@ func TestExecute_SendsCommitsInVersion2Extension(t *testing.T) {
 	}{
 		{name: "pull request", headOverride: testPRHeadSHA, base: plumbing.NewHashReference(testRefBaseName, plumbing.NewHash(testBaseSHA)), wantHead: testPRHeadSHA, wantBase: testBaseSHA},
 		{name: "push", base: plumbing.NewHashReference(testRefBaseName, plumbing.NewHash(testBaseSHA)), wantHead: testHeadSHA, wantBase: testBaseSHA},
-		{name: "unknown base never aborts", wantHead: testHeadSHA, wantBase: ""},
 	}
 
 	for _, tt := range tests {
@@ -125,6 +126,59 @@ func TestExecute_SendsCommitsInVersion2Extension(t *testing.T) {
 			require.Len(t, stacks, 1)
 		})
 	}
+}
+
+// TestExecute_UnknownBaseFailsButRecordsKnownHead proves that when the strategy cannot find the base
+// reference, Execute still returns the error while the record carries exit code 1, the known head and
+// an empty base_sha.
+func TestExecute_UnknownBaseFailsButRecordsKnownHead(t *testing.T) {
+	t.Setenv("CI", "true")
+
+	var mu sync.Mutex
+	var received []dtos.ExecUploadRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/atmos/exec") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var req dtos.ExecUploadRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		mu.Lock()
+		received = append(received, req)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer server.Close()
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Settings.Pro.BaseURL = server.URL
+	atmosConfig.Settings.Pro.Token = "test-token"
+
+	d := stubDescribeAffectedExec(atmosConfig)
+	d.executeDescribeAffectedWithTargetRefCheckout = func(
+		_ *schema.AtmosConfiguration, _, _, _ string, _, _ bool, _ string, _, _ bool,
+		_ []string, _ AffectedFilter, _ auth.AuthManager, _ bool, _ DescribeStacksErrorOptions,
+	) ([]schema.Affected, *plumbing.Reference, *plumbing.Reference, string, error) {
+		return nil, nil, nil, "", fmt.Errorf("resolving base: %w", errUtils.ErrGitRefNotFound)
+	}
+
+	err := d.Execute(&DescribeAffectedCmdArgs{
+		Format:           "matrix",
+		GithubOutputFile: t.TempDir() + "/github_output",
+		CLIConfig:        atmosConfig,
+		HeadSHAOverride:  testPRHeadSHA,
+	})
+	require.ErrorIs(t, err, errUtils.ErrGitRefNotFound)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, received, 1)
+	assert.Equal(t, 1, received[0].ExitCode)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(received[0].Data, &decoded))
+	assert.Equal(t, testPRHeadSHA, decoded["head_sha"])
+	assert.Equal(t, "", decoded["base_sha"])
 }
 
 func TestAffectedCommitsOnResolveError(t *testing.T) {

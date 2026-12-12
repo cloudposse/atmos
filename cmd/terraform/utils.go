@@ -29,6 +29,7 @@ import (
 	citerraform "github.com/cloudposse/atmos/pkg/ci/plugins/terraform"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/execution"
 	"github.com/cloudposse/atmos/pkg/component/provideroptions"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -335,8 +336,7 @@ func terraformHookOutcome(event h.HookEvent, commandErr error) h.Outcome {
 	if !errUtils.IsDetailedPlanChanges(commandErr) {
 		return outcome
 	}
-	var prerequisiteErr *errUtils.PrerequisiteError
-	if errors.As(commandErr, &prerequisiteErr) {
+	if isPrerequisiteError(commandErr) {
 		return outcome
 	}
 	for _, policyErr := range []error{errUtils.ErrPolicyInvalid, errUtils.ErrPolicyPlan, errUtils.ErrPolicyDenied, errUtils.ErrPolicyEvaluation, errUtils.ErrPolicyRequirements} {
@@ -345,6 +345,12 @@ func terraformHookOutcome(event h.HookEvent, commandErr error) h.Outcome {
 		}
 	}
 	return h.Outcome{Status: h.RunSuccess, ExitCode: outcome.ExitCode}
+}
+
+// isPrerequisiteError reports whether err carries a before-command prerequisite failure.
+func isPrerequisiteError(err error) bool {
+	var prerequisiteErr *errUtils.PrerequisiteError
+	return errors.As(err, &prerequisiteErr)
 }
 
 // terraformCIExitCode reserves plan exit 2 for changes, not prerequisite or policy failures.
@@ -704,7 +710,21 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 		}
 	}
 
-	data := buildTerraformExecData(n.subCommand, ansi.Strip(output), info.ComponentFromArg, info.Stack, exitCode)
+	// The executor neutralizes plan's "changes present" exit 2 into a nil error,
+	// so the entry's exit code and state classification must come from the
+	// subprocess's own exit code (as the single-component path does), falling
+	// back to the normalized status when it was never populated.
+	if info.ExecMetadataRawExitCode != 0 {
+		exitCode = info.ExecMetadataRawExitCode
+	}
+
+	// Exit 2 is "changes present" only when the executor marked it as the detailed plan's own
+	// result. A non-nil error without that marker, or one that is a prerequisite failure,
+	// is a failure that merely carries code 2. A nil error is the neutralized genuine result.
+	notChanges := execErr != nil && (!errUtils.IsDetailedPlanChanges(execErr) || isPrerequisiteError(execErr))
+
+	// `apply -destroy` is a destroy, which this shape does not cover, so it is not recorded as an apply.
+	data := buildTerraformExecDataWithProvenance(execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags), ansi.Strip(output), info.ComponentFromArg, info.Stack, exitCode, notChanges)
 	if data == nil {
 		return
 	}
@@ -997,6 +1017,13 @@ func nonNilChanges(v []execNodeResult) []execNodeResult {
 // than Data being omitted (research.md Decision 29) — exit_code must remain
 // available precisely in the case it's needed most.
 func buildTerraformExecData(subCommand, output, component, stack string, exitCode int) any {
+	return buildTerraformExecDataWithProvenance(subCommand, output, component, stack, exitCode, false)
+}
+
+// buildTerraformExecDataWithProvenance is buildTerraformExecData plus whether an exit code 2
+// is known not to be a genuine detailed-plan changes result (for example a before-plan
+// prerequisite failure), so it classifies as failed instead of out_of_sync.
+func buildTerraformExecDataWithProvenance(subCommand, output, component, stack string, exitCode int, notChanges bool) any {
 	if !terraformCoveredSubcommand(subCommand) {
 		return nil
 	}
@@ -1037,6 +1064,8 @@ func buildTerraformExecData(subCommand, output, component, stack string, exitCod
 		execData["has_errors"] = result.HasErrors
 		execData["errors"] = nonNilStrings(result.Errors)
 	}
+
+	applyTerraformEntry(execData, subCommand, exitCode, notChanges)
 
 	if component != "" {
 		execData["component"] = component

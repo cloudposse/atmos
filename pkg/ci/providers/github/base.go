@@ -115,6 +115,27 @@ func (p *Provider) ResolveBase() (*provider.BaseResolution, error) {
 	}
 }
 
+// EventMetadata reads the head commit SHA from the event payload alone. Unlike ResolveBase it runs
+// no git operations, so callers that only need the head SHA never trigger merge-base or fetches.
+func (p *Provider) EventMetadata() (*provider.EventMetadata, error) {
+	defer perf.Track(nil, "github.Provider.EventMetadata")()
+
+	var extract func(map[string]any) string
+	switch os.Getenv("GITHUB_EVENT_NAME") {
+	case "pull_request", "pull_request_target":
+		extract = extractPRHeadSHA
+	case eventMergeGroup:
+		extract = extractMergeGroupHeadSHA
+	default:
+		return &provider.EventMetadata{}, nil
+	}
+	payload, err := readEventPayload()
+	if err != nil {
+		return nil, fmt.Errorf("reading GitHub event payload: %w", err)
+	}
+	return &provider.EventMetadata{HeadSHA: extract(payload)}, nil
+}
+
 // resolvePRBase resolves the base commit for pull request events.
 //
 // The checked-out commit is classified against the event payload first
