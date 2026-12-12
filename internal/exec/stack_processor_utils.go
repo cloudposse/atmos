@@ -348,7 +348,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 		return section, nil
 	}
 
-	section = processStructuredTemplateRefs(section, context).(map[string]any)
+	section = processStructuredTemplateRefs(atmosConfig, section, context).(map[string]any)
 
 	// Convert section to YAML for template processing.
 	yamlStr, err := u.ConvertToYAML(section)
@@ -357,8 +357,10 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	}
 
 	// Quick check: if no template markers, return as-is.
+	// Deferred context values keep their '{{' behind a placeholder, so restore it
+	// when this section has nothing left for the template pass to execute.
 	if !strings.Contains(yamlStr, "{{") {
-		return section, nil
+		return restoreDeferredTemplateValue(section).(map[string]any), nil
 	}
 
 	// Process templates in the YAML string.
@@ -369,6 +371,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
+	processed = restoreDeferredTemplateString(processed)
 
 	// Parse the processed YAML back to a map.
 	var result map[string]any
@@ -379,18 +382,23 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	return result, nil
 }
 
-func processStructuredTemplateRefs(value any, context map[string]any) any {
+// deferredTemplateOpen stands in for "{{" while a context value that is still a template
+// goes through YAML serialization and the manifest template pass. It starts with '*' so the
+// encoder quotes the scalar; restoring "{{" afterwards stays inside that quoting.
+const deferredTemplateOpen = "*ATMOSDEFERTMPL7F3A9C"
+
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefs(v, context)
+			result[k] = processStructuredTemplateRefs(atmosConfig, v, context)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = processStructuredTemplateRefs(v, context)
+			result[i] = processStructuredTemplateRefs(atmosConfig, v, context)
 		}
 		return result
 	case string:
@@ -399,14 +407,69 @@ func processStructuredTemplateRefs(value any, context map[string]any) any {
 			return typed
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
-			// A value that is itself still a template (e.g. an import `context` value such as
-			// "{{ .vars.root_domain }}") must not be pasted into the template source: it would be
-			// executed here against this narrow context. Keep the original reference so the value is
-			// rendered once, and its own template is left for the later pass that has the full context.
-			if str, isStr := resolved.(string); isStr && strings.Contains(str, "{{") {
-				return typed
-			}
-			return resolved
+			return structuredContextValue(atmosConfig, resolved, context)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+// structuredContextValue substitutes a resolved import-context value.
+// A string that is still a template is rendered when this context can resolve it, so a
+// settings value such as "{{ .locals.stage }}" stays available to a later vars template.
+// When it cannot be resolved, the template text is kept for the later full-context pass,
+// with "{{" neutralized so it is not executed here and YAML quoting survives an apostrophe.
+func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any, context map[string]any) any {
+	str, isStr := resolved.(string)
+	if !isStr || !strings.Contains(str, "{{") {
+		return resolved
+	}
+	rendered, err := processTmpl(atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         str,
+		data:          context,
+		ignoreMissing: false,
+	})
+	if err == nil && !strings.Contains(rendered, "{{") {
+		return rendered
+	}
+	if err == nil || contextTemplateUnresolved(err) {
+		deferred := str
+		if err == nil {
+			deferred = rendered
+		}
+		return strings.ReplaceAll(deferred, "{{", deferredTemplateOpen)
+	}
+	return str
+}
+
+func contextTemplateUnresolved(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "map has no entry for key") ||
+		strings.Contains(msg, "nil pointer evaluating") ||
+		strings.Contains(msg, "can't evaluate field")
+}
+
+func restoreDeferredTemplateString(value string) string {
+	return strings.ReplaceAll(value, deferredTemplateOpen, "{{")
+}
+
+func restoreDeferredTemplateValue(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return restoreDeferredTemplateString(typed)
+	case map[string]any:
+		for key, item := range typed {
+			typed[key] = restoreDeferredTemplateValue(item)
+		}
+		return typed
+	case []any:
+		for i, item := range typed {
+			typed[i] = restoreDeferredTemplateValue(item)
 		}
 		return typed
 	default:
@@ -1349,7 +1412,8 @@ func processYAMLConfigFileWithContextInternal(
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
 			// which would prevent the later YAML-function resolver from recognizing it.
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context).(map[string]any); ok {
+				processedStructured, isMap := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context).(map[string]any)
+				if isMap {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
 					}
@@ -1383,6 +1447,8 @@ func processYAMLConfigFileWithContextInternal(
 				return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, tmplErr, stackManifestTemplatesErrorMessage)
 			}
 		}
+		// Put '{{' back inside the quoting ConvertToYAML already applied to deferred values.
+		stackManifestTemplatesProcessed = restoreDeferredTemplateString(stackManifestTemplatesProcessed)
 	}
 
 	stackConfigMap, positions, err := u.UnmarshalYAMLFromFileWithPositions[schema.AtmosSectionMapType](atmosConfig, stackManifestTemplatesProcessed, filePath)

@@ -129,3 +129,73 @@ func TestImportContextValueWithTemplateIsDeferred(t *testing.T) {
 	vars, _ := res.DeepMergedConfig["vars"].(map[string]any)
 	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"], "the value is kept for the later pass with the full context")
 }
+
+// loadImportedStack loads a stack that imports catalog/tmpl.yaml.tmpl and returns the merged manifest.
+func loadImportedStack(
+	t *testing.T,
+	atmosConfig *schema.AtmosConfiguration,
+	importContext, template string,
+) *schema.StackManifestProcessingResult {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	stack := "import:\n  - path: catalog/tmpl.yaml.tmpl\n    context:\n" + importContext
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
+
+	res, err := ProcessYAMLConfigFile(
+		atmosConfig, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+		false, false, false, false, nil, nil, nil, nil, "",
+	)
+	require.NoError(t, err)
+	return res
+}
+
+func stackVars(t *testing.T, res *schema.StackManifestProcessingResult) map[string]any {
+	t.Helper()
+	vars, ok := res.DeepMergedConfig["vars"].(map[string]any)
+	require.True(t, ok)
+	return vars
+}
+
+// TestImportContextValueWithTemplateAndApostropheIsDeferred verifies that a deferred context value
+// which contains an apostrophe survives the YAML round-trip instead of breaking the import.
+func TestImportContextValueWithTemplateAndApostropheIsDeferred(t *testing.T) {
+	template := `vars:
+  label: '{{ .payload }}'
+`
+	importContext := "      payload: \"it's {{ .vars.root_domain }}\"\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, "it's {{ .vars.root_domain }}", stackVars(t, res)["label"])
+}
+
+// TestImportContextValueWithTemplateResolvesWhenContextCan verifies that a nested template is
+// rendered when every key it needs is already in the import context, including an apostrophe.
+func TestImportContextValueWithTemplateResolvesWhenContextCan(t *testing.T) {
+	template := `vars:
+  label: '{{ .payload }}'
+`
+	context := "      payload: \"it's {{ .name }}\"\n      name: blue\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, context, template)
+	assert.Equal(t, "it's blue", stackVars(t, res)["label"])
+}
+
+// TestImportContextSettingsToVarsChain verifies that an import context value which is a template
+// of locals in the imported manifest still resolves, so a later vars template sees the value.
+func TestImportContextSettingsToVarsChain(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `locals:
+  stage: dev
+settings:
+  label: '{{ .payload }}'
+vars:
+  label: '{{ .settings.label | upper }}'
+`
+	res := loadImportedStack(t, atmosConfig, "      payload: '{{ .locals.stage }}'\n", template)
+	settings, ok := res.DeepMergedConfig["settings"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "dev", settings["label"])
+	assert.Equal(t, "DEV", stackVars(t, res)["label"])
+}
