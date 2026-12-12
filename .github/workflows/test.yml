@@ -45,7 +45,7 @@ permissions:
   pull-requests: read
 
 env:
-  ATMOS_BOOTSTRAP_VERSION: "1.223.0"
+  ATMOS_BOOTSTRAP_VERSION: "1.223.0" # atmos:version atmos
   # terraform/opentofu/packer/helm/helmfile/tflint versions are pinned once in
   # .tool-versions (the source `atmos toolchain install`/`atmos toolchain env`
   # already read from), not duplicated here -- see docs/fixes for the

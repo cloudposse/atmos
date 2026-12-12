@@ -5,10 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install a released Atmos; it is used to build Atmos from source via `atmos build`.
-ARG ATMOS_VERSION=1.233.0
-RUN arch="$(dpkg --print-architecture)" \
+# atmos:version atmos
+ARG ATMOS_VERSION=v1.233.0
+RUN version="${ATMOS_VERSION#v}" && arch="$(dpkg --print-architecture)" \
     && curl -fsSL -o /usr/local/bin/atmos \
-       "https://github.com/cloudposse/atmos/releases/download/v${ATMOS_VERSION}/atmos_${ATMOS_VERSION}_linux_${arch}" \
+       "https://github.com/cloudposse/atmos/releases/download/v${version}/atmos_${version}_linux_${arch}" \
     && chmod +x /usr/local/bin/atmos
 
 # scanner contract: the checkout lives inside the image, at /src
