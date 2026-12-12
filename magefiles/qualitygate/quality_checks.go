@@ -16,7 +16,7 @@ import (
 func (q *qualityClient) tests(pr *githubapi.PR) (qualityGate, error) {
 	states := map[string]string{}
 	superseded := map[int64]bool{}
-	if err := q.workflowStates(pr.Head.SHA, states, superseded); err != nil {
+	if err := q.readinessWorkflowStates(pr, states, superseded); err != nil {
 		return qualityGate{}, err
 	}
 	if len(states) == 0 || q.ciIncomplete {

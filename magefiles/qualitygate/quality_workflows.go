@@ -64,6 +64,11 @@ func (q *qualityClient) workflowStates(sha string, states map[string]string, sup
 	if err != nil {
 		return err
 	}
+	selectWorkflowStates(runs, states, superseded)
+	return nil
+}
+
+func selectWorkflowStates(runs []qualityWorkflowRun, states map[string]string, superseded map[int64]bool) {
 	latest := map[string]qualityWorkflowSelection{}
 	for i := range runs {
 		run := &runs[i]
@@ -84,6 +89,12 @@ func (q *qualityClient) workflowStates(sha string, states map[string]string, sup
 		states["workflow: "+path] = state
 		currentSuites[run.CheckSuiteID] = true
 	}
+	if superseded != nil {
+		recordSupersededSuites(runs, latest, currentSuites, superseded)
+	}
+}
+
+func recordSupersededSuites(runs []qualityWorkflowRun, latest map[string]qualityWorkflowSelection, currentSuites, superseded map[int64]bool) {
 	for i := range runs {
 		run := &runs[i]
 		selection := latest[run.Path]
@@ -91,11 +102,10 @@ func (q *qualityClient) workflowStates(sha string, states map[string]string, sup
 		// Suite identity, never a job name such as "enforce", proves which
 		// checks belong to the background workflow. Unknown/shared suites stay.
 		background := run.reporterRun() && run.ID > 0 && run.CheckSuiteID > 0 && !currentSuites[run.CheckSuiteID]
-		if superseded != nil && (background || run.supersededBy(current, currentSuites)) {
+		if background || run.supersededBy(current, currentSuites) {
 			superseded[run.CheckSuiteID] = true
 		}
 	}
-	return nil
 }
 
 // supersededBy requires enough metadata to prove that this suite is obsolete.

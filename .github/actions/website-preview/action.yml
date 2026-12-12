@@ -1,0 +1,43 @@
+name: Website preview
+description: Verify the live pull request and its deployment before deploying or removing a preview.
+inputs:
+  operation:
+    description: One of verify-build, resolve-closed, cleanup-target, or cleanup
+    required: true
+  pr-number:
+    description: Pull request number from resolve-closed
+    default: ''
+  expected-sha:
+    description: Exact head from resolve-closed
+    default: ''
+  deployment-id:
+    description: Verified deployment from cleanup-target
+    default: ''
+outputs:
+  current:
+    description: Whether the build belongs to an open preview
+    value: ${{ steps.preview.outputs.current }}
+  number:
+    description: Verified closed pull request number
+    value: ${{ steps.preview.outputs.number }}
+  sha:
+    description: Verified closed pull request head
+    value: ${{ steps.preview.outputs.sha }}
+  deployment:
+    description: Deployment ID that owns the closed preview
+    value: ${{ steps.preview.outputs.deployment }}
+runs:
+  using: composite
+  steps:
+    - id: preview
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        PREVIEW_ACTION_PATH: ${{ github.action_path }}
+        PREVIEW_OPERATION: ${{ inputs.operation }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        EXPECTED_SHA: ${{ inputs.expected-sha }}
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
+      with:
+        script: |
+          const { run } = require(require('node:path').join(process.env.PREVIEW_ACTION_PATH, 'website-preview.cjs'));
+          await run({ github, context, core, exec }, process.env);
