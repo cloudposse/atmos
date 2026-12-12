@@ -33,6 +33,7 @@ func (e *errEnvProvider) EnsureIdentityEnvironment(_ context.Context, _ string) 
 	return nil, e.err
 }
 
+// TestParseConfig verifies every git target field, including pull_request, is parsed.
 func TestParseConfig(t *testing.T) {
 	block := map[string]any{
 		"repository": "deployments",
@@ -52,17 +53,18 @@ func TestParseConfig(t *testing.T) {
 	assert.Equal(t, "platform-admin", cfg.Identity)
 	assert.Equal(t, "Render argocd", cfg.CommitMessage)
 	assert.Equal(t, "always", cfg.Signing)
-	assert.True(t, cfg.PullRequest)
+	assert.True(t, cfg.PullRequest.Enabled)
 	require.NotNil(t, cfg.Split)
 	assert.False(t, *cfg.Split)
 }
 
+// TestParseConfigEmpty verifies an empty target block yields zero values.
 func TestParseConfigEmpty(t *testing.T) {
 	cfg, err := parseConfig(map[string]any{})
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Repository)
 	assert.Empty(t, cfg.Identity)
-	assert.False(t, cfg.PullRequest)
+	assert.False(t, cfg.PullRequest.Enabled)
 	assert.Nil(t, cfg.Split, "split is unset until the target block explicitly configures it")
 }
 
@@ -97,17 +99,6 @@ func TestResolveSplit(t *testing.T) {
 			assert.Equal(t, tt.want, resolveSplit(tt.split, tt.path))
 		})
 	}
-}
-
-func TestDeliverPullRequestNotSupported(t *testing.T) {
-	g := &gitProvisioner{}
-	err := g.Deliver(context.Background(), &target.DeliverInput{
-		AtmosConfig:  &schema.AtmosConfiguration{},
-		TargetName:   "deployment-repo",
-		TargetConfig: map[string]any{"repository": "deployments", "pull_request": map[string]any{"enabled": true}},
-	})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrGitPullRequestNotSupported)
 }
 
 func TestDeliverRepositoryNotFound(t *testing.T) {
@@ -522,14 +513,14 @@ func isolatedGitEnv(t *testing.T) {
 	cfg := "[init]\n\tdefaultBranch = main\n[user]\n\tname = Test User\n\temail = test@example.com\n"
 	require.NoError(t, os.WriteFile(globalCfg, []byte(cfg), 0o600))
 	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
-	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
 }
 
 func gitCmd(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	result, err := atmosgit.NewExecRunner().Run(context.Background(), "git", args, atmosgit.RunOptions{Dir: dir, Env: os.Environ()})
+	result, err := atmosgit.NewExecRunner().Run(context.Background(), "git", args, &atmosgit.RunOptions{Dir: dir, Env: os.Environ()})
 	require.NoError(t, err, "git %v: %s", args, result.StderrTail)
 	return result.Stdout
 }
@@ -749,4 +740,44 @@ func TestDeliverIntegrationPublishesToRepo(t *testing.T) {
 	gitCmd(t, verify, "pull", "--ff-only")
 	commitsAfter := gitCmd(t, verify, "rev-list", "--count", "HEAD")
 	assert.Equal(t, commitsBefore, commitsAfter, "re-delivering identical artifact must be a no-op")
+}
+
+// Managed reads must not follow symlinks outside the publishing directory.
+func TestWalkManagedDirConfinesReads(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "inside"), []byte("managed"), 0o600))
+	files, err := walkManagedDir(root)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]byte{"inside": []byte("managed")}, files)
+	outside := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(outside, []byte("private"), 0o600))
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires privileges: %v", err)
+		}
+		require.NoError(t, err)
+	}
+	files, err = walkManagedDir(root)
+	require.ErrorIs(t, err, errUtils.ErrGitArtifactRead)
+	assert.Nil(t, files)
+}
+
+// An unopenable managed root must fail loudly rather than look like an empty tree.
+func TestWalkManagedDirRejectsUnopenableRoot(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	require.NoError(t, os.WriteFile(file, []byte("data"), 0o600))
+	tests := []struct {
+		name string
+		root string
+	}{
+		{name: "missing directory", root: filepath.Join(t.TempDir(), "absent")},
+		{name: "regular file", root: file},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, err := walkManagedDir(tt.root)
+			require.ErrorIs(t, err, errUtils.ErrGitArtifactRead)
+			assert.Nil(t, files)
+		})
+	}
 }

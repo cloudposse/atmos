@@ -10,15 +10,18 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/reflow/wordwrap"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/cloudposse/atmos/cmd/internal"
 	tuiUtils "github.com/cloudposse/atmos/internal/tui/utils"
 	atmosansi "github.com/cloudposse/atmos/pkg/ansi"
+	"github.com/cloudposse/atmos/pkg/component/provideroptions"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/startup"
 	"github.com/cloudposse/atmos/pkg/ui"
 	markdown "github.com/cloudposse/atmos/pkg/ui/markdown"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -494,10 +497,7 @@ func printFlags(w io.Writer, cmd *cobra.Command, atmosConfig *schema.AtmosConfig
 	termWidth := getTerminalWidth()
 
 	if cmd.HasAvailableLocalFlags() {
-		fmt.Fprintln(w, styles.heading.Render("FLAGS"))
-		fmt.Fprintln(w)
-		renderFlags(w, cmd.LocalFlags(), styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
-		fmt.Fprintln(w)
+		renderLocalFlagSections(w, cmd.LocalFlags(), styles, termWidth, atmosConfig)
 	}
 
 	if cmd.HasAvailableInheritedFlags() {
@@ -618,7 +618,7 @@ func renderCompatFlags(w io.Writer, flags map[string]compat.CompatibilityFlag, f
 //
 // Color detection is the single shared pipeline: init() runs setupColorProfileFromEnv()
 // and ui.InitFormatter() from process-level facts (env vars, os.Args, fd TTY state) with
-// no atmos.yaml required; configureEarlyColorProfile() refines from the parsed flags; the
+// no atmos.yaml required; startup.ConfigureEarlyColorProfile() refines from the parsed flags; the
 // renderer then inherits the resulting global profile via ui.NewRenderer(). Help must
 // render correctly even when the Atmos configuration is missing or invalid.
 func applyColoredHelpTemplate(cmd *cobra.Command) {
@@ -629,7 +629,7 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	defer perf.Track(nil, "cmd.applyColoredHelpTemplateForTopic")()
 
 	// Refine the global color profile from the parsed --no-color/--force-color flags.
-	configureEarlyColorProfile(cmd)
+	startup.ConfigureEarlyColorProfile(cmd)
 
 	// Bind a renderer to the help writer using the globally detected profile.
 	// The root help function starts explicit cast recording before help renders;
@@ -684,4 +684,20 @@ func printFooter(w io.Writer, cmd *cobra.Command, styles *helpStyles) {
 	// This ensures the footer wraps properly based on screen width.
 	usageMsg = renderMarkdownDescription(usageMsg)
 	fmt.Fprintf(w, "\n%s\n", styles.muted.Render(usageMsg))
+}
+
+// renderLocalFlagSections prints the FLAGS section, followed by one section for each configuration
+// provider whose declared options the command accepts.
+func renderLocalFlagSections(w io.Writer, local *pflag.FlagSet, styles *helpStyles, termWidth int, atmosConfig *schema.AtmosConfiguration) {
+	rest, providerSections := provideroptions.SplitFlags(local)
+	fmt.Fprintln(w, styles.heading.Render("FLAGS"))
+	fmt.Fprintln(w)
+	renderFlags(w, rest, styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
+	fmt.Fprintln(w)
+	for _, section := range providerSections {
+		fmt.Fprintln(w, styles.heading.Render(section.Title))
+		fmt.Fprintln(w)
+		renderFlags(w, section.Flags, styles.commandName, styles.flagName, styles.flagDesc, termWidth, atmosConfig)
+		fmt.Fprintln(w)
+	}
 }

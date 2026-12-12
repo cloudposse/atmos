@@ -21,11 +21,18 @@ func validateBuildAction(step *schema.WorkflowStep) error {
 	if !isValidContainerBuildEngine(build.Engine) {
 		return invalidContainerField(step, "build.engine", build.Engine, "Build engine must be `buildx` or empty for the runtime default")
 	}
+	return validateBuildxAction(step, &build)
+}
+
+func validateBuildxAction(step *schema.WorkflowStep, build *schema.ContainerBuildStep) error {
 	if build.Load && build.Bake != nil {
 		return invalidContainerField(step, "build.load", "true", "Use `build.bake.load` when `build.bake` is configured")
 	}
-	if (build.Driver != nil || build.Cache != nil) && build.Engine != containerBuildEngineBuildx && build.Bake == nil {
-		return invalidContainerField(step, "build.engine", build.Engine, "Buildx driver and cache configuration require `engine: buildx`")
+	if err := validateBuildxDriverCache(step, build); err != nil {
+		return err
+	}
+	if err := validateBuildxPublish(step, build); err != nil {
+		return err
 	}
 	if build.Load && build.Engine != containerBuildEngineBuildx {
 		return invalidContainerField(step, "build.engine", build.Engine, "Buildx load configuration requires `engine: buildx`")
@@ -42,6 +49,8 @@ func (h *ContainerHandler) executeBuild(ctx context.Context, step *schema.Workfl
 	if err != nil {
 		return nil, err
 	}
+
+	warnUnpublishedImages(step, &build)
 
 	runtimeName := strings.TrimSpace(build.Provider)
 	if step.DryRun {
@@ -65,30 +74,39 @@ func (h *ContainerHandler) executeBuild(ctx context.Context, step *schema.Workfl
 	if OutputSuppressed(ctx) {
 		buildErr = runtime.Build(ctx, buildConfig)
 	} else {
-		buildErr = spinner.ExecWithSpinner(buildSpinnerMessage("Building image", image), buildSpinnerMessage("Built image", image), func() error { return runtime.Build(ctx, buildConfig) })
+		progressVerb, doneVerb := buildSpinnerVerbs(buildPublishes(&build))
+		buildErr = spinner.ExecWithSpinner(buildSpinnerMessage(progressVerb, image), buildSpinnerMessage(doneVerb, image), func() error { return runtime.Build(ctx, buildConfig) })
 	}
 
 	if buildErr != nil {
-		return NewStepResult(image).
-			WithMetadata(exitCodeMetadata, 1).
-			WithMetadata("image", image).
-			WithError(buildErr.Error()), buildErr
+		return buildFailureResult(ctx, vars, buildConfig, image, buildErr)
 	}
 
 	stepResult := NewStepResult(image).
 		WithMetadata("image", image).
 		WithMetadata(exitCodeMetadata, 0)
+	// A `push: true` build without `load` leaves no image in the local store, so the
+	// inspect below fails and is only debug-logged; the build itself already succeeded.
 	if image != "" {
 		if info, inspectErr := runtime.ImageInspect(ctx, image); inspectErr == nil && info != nil {
 			stepResult.WithMetadata("image_id", info.ID).
 				WithMetadata("repo_tags", info.RepoTags).
 				WithMetadata("repo_digests", info.RepoDigests)
-			writeContainerImageSummary(vars.AtmosConfig, info, container.ImageSummaryOptions{Image: image})
+			writeContainerImageSummary(ctx, vars.AtmosConfig, info, container.ImageSummaryOptions{Image: image})
 		} else if inspectErr != nil {
 			log.Debug("container step: failed to inspect built image for CI summary", "image", image, "error", inspectErr)
 		}
 	}
 	return stepResult, nil
+}
+
+// buildSpinnerVerbs returns the in-progress and completed spinner verbs, naming the push when the
+// build publishes its image.
+func buildSpinnerVerbs(publishes bool) (progress, done string) {
+	if publishes {
+		return "Building and pushing image", "Built and pushed image"
+	}
+	return "Building image", "Built image"
 }
 
 // buildSpinnerMessage renders a spinner status line, omitting the image when a
@@ -106,18 +124,20 @@ func (h *ContainerHandler) buildBuildConfig(step *schema.WorkflowStep, vars *Var
 	if err != nil {
 		return nil, err
 	}
-	dockerfile, err := resolveOptional(vars, defaultString(build.Dockerfile, "Dockerfile"), "build.dockerfile", step.Name)
+	dockerfile, err := resolveBuildDockerfile(step, vars, contextDir)
 	if err != nil {
 		return nil, err
 	}
-	if dockerfile != "" && !filepath.IsAbs(dockerfile) {
-		dockerfile = filepath.Join(contextDir, dockerfile)
-	}
+
 	target, err := resolveOptional(vars, build.Target, "build.target", step.Name)
 	if err != nil {
 		return nil, err
 	}
 	tags, err := resolveStringSlice(vars, build.Tags, "build.tags", step.Name)
+	if err != nil {
+		return nil, err
+	}
+	platforms, err := resolveStringSlice(vars, build.Platforms, "build.platforms", step.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +167,8 @@ func (h *ContainerHandler) buildBuildConfig(step *schema.WorkflowStep, vars *Var
 		NoCache:    build.NoCache,
 		Pull:       build.Pull,
 		Load:       build.Load,
+		Push:       build.Push,
+		Platforms:  platforms,
 		Bake:       bake,
 		Driver:     driver,
 		Cache:      cache,
@@ -291,4 +313,23 @@ func resolveBakeFiles(h *ContainerHandler, step *schema.WorkflowStep, vars *Vari
 		resolved[i] = anchored
 	}
 	return resolved, nil
+}
+
+func resolveBuildDockerfile(step *schema.WorkflowStep, vars *Variables, contextDir string) (string, error) {
+	build := effectiveBuildStep(step)
+	dockerfile, err := resolveOptional(vars, defaultString(build.Dockerfile, "Dockerfile"), "build.dockerfile", step.Name)
+	if err != nil {
+		return "", err
+	}
+	if dockerfile != "" && !filepath.IsAbs(dockerfile) {
+		dockerfile = filepath.Join(contextDir, dockerfile)
+	}
+	return dockerfile, nil
+}
+
+func validateBuildxDriverCache(step *schema.WorkflowStep, build *schema.ContainerBuildStep) error {
+	if (build.Driver != nil || build.Cache != nil) && build.Engine != containerBuildEngineBuildx && build.Bake == nil {
+		return invalidContainerField(step, "build.engine", build.Engine, "Buildx driver and cache configuration require `engine: buildx`")
+	}
+	return nil
 }

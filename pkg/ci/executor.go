@@ -1,10 +1,12 @@
 package ci
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci/artifact"
 	_ "github.com/cloudposse/atmos/pkg/ci/artifact/github" // Register github artifact store.
@@ -13,7 +15,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/ci/internal/plugin"
 	"github.com/cloudposse/atmos/pkg/ci/internal/provider"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
-	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile/adapter"
 	"github.com/cloudposse/atmos/pkg/ci/templates"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -32,6 +33,10 @@ type ExecuteOptions struct {
 
 	// Info contains component and stack information.
 	Info *schema.ConfigAndStacksInfo
+
+	// PlanfileAuthManagerFactory builds an auth manager for planfile stores that
+	// set their own `identity` when Info carries none. Optional.
+	PlanfileAuthManagerFactory PlanfileAuthManagerFactory
 
 	// Output is the command output to process.
 	Output string
@@ -84,8 +89,19 @@ func Execute(opts ExecuteOptions) error {
 		return nil
 	}
 
+	// A misconfigured provider environment (for example an unparsable API URL) is a
+	// hard error: silently warning would let a run believe it reported when it did not.
+	if v, ok := platform.(provider.ConfigValidator); ok {
+		if err := v.ValidateConfig(); err != nil {
+			return err
+		}
+	}
+
 	hookCtx := buildHookContext(opts, platform)
 	if err := binding.Handler(hookCtx); err != nil {
+		if errors.Is(err, errUtils.ErrInvalidURL) {
+			return err
+		}
 		log.Warn("CI hook handler failed", "event", opts.Event, "error", err)
 	}
 
@@ -95,17 +111,8 @@ func Execute(opts ExecuteOptions) error {
 // detectPlatform detects the CI platform based on environment.
 func detectPlatform(forceCIMode bool) provider.Provider {
 	if forceCIMode {
-		platform := Detect()
-		if platform == nil {
-			log.Debug("CI mode forced but no platform detected, using generic provider")
-			generic, err := Get("generic")
-			if err != nil {
-				log.Warn("Failed to get generic CI provider", "error", err)
-				return nil
-			}
-			return generic
-		}
-		return platform
+		// Forced CI mode falls back to the generic provider when no platform is detected.
+		return ResolveProvider()
 	}
 
 	platform, err := DetectOrError()
@@ -177,52 +184,22 @@ func buildHookContext(opts ExecuteOptions, platform provider.Provider) *plugin.H
 	}
 }
 
-// createPlanfileStore creates a planfile store from ExecuteOptions.
+// createPlanfileStore creates a planfile store from ExecuteOptions. Selection is
+// shared with the `atmos terraform planfile` commands; see SelectPlanfileStore.
 func createPlanfileStore(opts ExecuteOptions) (planfile.Store, error) {
 	defer perf.Track(opts.AtmosConfig, "ci.createPlanfileStore")()
 
-	artOpts := artifact.StoreOptions{
-		AtmosConfig: opts.AtmosConfig,
-	}
-
-	// Use the default store from configuration if available.
-	if opts.AtmosConfig != nil {
-		planfilesConfig := opts.AtmosConfig.Components.Terraform.Planfiles
-		if planfilesConfig.Default != "" {
-			if storeSpec, ok := planfilesConfig.Stores[planfilesConfig.Default]; ok {
-				artOpts.Type = storeSpec.Type
-				artOpts.Options = storeSpec.Options
-				attachIdentity(&artOpts, opts.Info)
-				backend, err := artifact.NewStore(artOpts)
-				if err != nil {
-					return nil, err
-				}
-				return adapter.NewStore(backend), nil
-			}
-		}
-	}
-
-	// Fall back to environment-based detection.
-	if envOpts := detectStoreFromEnv(); envOpts != nil {
-		envOpts.AtmosConfig = opts.AtmosConfig
-		attachIdentity(envOpts, opts.Info)
-		backend, err := artifact.NewStore(*envOpts)
-		if err != nil {
-			return nil, err
-		}
-		return adapter.NewStore(backend), nil
-	}
-
-	// Default to local storage.
-	artOpts.Type = "local/dir"
-	artOpts.Options = map[string]any{
-		"path": ".atmos/planfiles",
-	}
-	backend, err := artifact.NewStore(artOpts)
+	selected, err := SelectPlanfileStore(
+		opts.AtmosConfig,
+		WithPlanfileStoreInfo(opts.Info),
+		WithPlanfileAuthManagerFactory(opts.PlanfileAuthManagerFactory),
+		// Plan uploads need upload credentials; other hooks only read.
+		WithPlanfileUpload(extractEventPrefix(opts.Event) == "after" && extractCommand(opts.Event) == "plan"),
+	)
 	if err != nil {
 		return nil, err
 	}
-	return adapter.NewStore(backend), nil
+	return selected.Store, nil
 }
 
 // defaultResolverFactory builds the resolver that bridges Atmos auth into
@@ -234,15 +211,94 @@ var defaultResolverFactory = func(authManager authtypes.AuthManager, info *schem
 
 // attachIdentity propagates the active command identity (info.Identity) to
 // the planfile store so identity-aware backends can authenticate the
-// parent-process upload via the same chain as the terraform subprocess.
+// parent-process upload via the same chain as the terraform subprocess. Used
+// for env-detected stores, which carry no store-level identity override.
 func attachIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo) {
 	defer perf.Track(nil, "ci.attachIdentity")()
 
-	if info == nil || info.Identity == "" {
+	if info == nil {
+		return
+	}
+	attachIdentityFor(artOpts, info, componentStoreIdentity(info))
+}
+
+// Identity flag values that name no identity. They mirror cfg.IdentityFlagDisabledValue
+// and cfg.IdentityFlagSelectValue, which pkg/ci cannot import (pkg/config imports
+// pkg/ci); TestIdentitySentinelsMatchConfig keeps them in step.
+const (
+	identityDisabledValue = "__DISABLED__"
+	identitySelectValue   = "__SELECT__"
+)
+
+// componentStoreIdentity returns the component identity a planfile store without
+// its own identity should authenticate with. It is empty when auth is disabled
+// (`--identity=false`) or the identity is an unresolved selection, so the store uses
+// the default credential chain, as the `atmos terraform planfile` commands do.
+// Recording the sentinel would make an S3 `priority` entry look like it needs an
+// identity it cannot authenticate, and CI would skip it while the CLI selects it.
+func componentStoreIdentity(info *schema.ConfigAndStacksInfo) string {
+	if info == nil || info.AuthDisabled {
+		return ""
+	}
+	switch info.Identity {
+	case identityDisabledValue, identitySelectValue:
+		return ""
+	default:
+		return info.Identity
+	}
+}
+
+// validateStoreIdentity rejects a store-level identity that names no entry in
+// auth.identities. Without this, a typo'd identity would still create the store
+// and only fail during a later upload or download - after the plan work has run.
+// Validating at store creation surfaces the mistake immediately with a message
+// that names the store and the identity. No-op when no store identity is set.
+func validateStoreIdentity(atmosConfig *schema.AtmosConfiguration, storeName, identity string) error {
+	defer perf.Track(atmosConfig, "ci.validateStoreIdentity")()
+
+	if identity == "" || atmosConfig == nil {
+		return nil
+	}
+	if _, ok := atmosConfig.Auth.Identities[identity]; !ok {
+		return fmt.Errorf("%w: planfile store %q references identity %q, which is not defined in auth.identities",
+			errUtils.ErrIdentityNotInConfig, storeName, identity)
+	}
+	return nil
+}
+
+// attachStoreIdentity selects the identity the planfile store should
+// authenticate with. A store-level identity (from spec.cluster-less planfile
+// store config, `components.terraform.planfiles.stores.<name>.identity`) takes
+// precedence over the component's active identity, so a store can use a
+// different cloud's identity than the component (e.g. an AWS identity for the
+// S3 planfile bucket while the component runs under a non-AWS identity).
+// When no store-level identity is set, it falls back to the component identity,
+// preserving the prior behavior.
+func attachStoreIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo, storeIdentity string) {
+	defer perf.Track(nil, "ci.attachStoreIdentity")()
+
+	identity := storeIdentity
+	if identity == "" {
+		identity = componentStoreIdentity(info)
+	}
+	attachIdentityFor(artOpts, info, identity)
+}
+
+// attachIdentityFor records the given identity name on artOpts and attaches the
+// auth resolver built from info.AuthManager. No-op when identity is empty.
+//
+// The resolver is required for non-default identities: the artifact registry
+// only injects it into identity-aware backends when it is set, and those
+// backends fall back to the default credential chain when no resolver is
+// present - silently ignoring the named identity. We therefore always attach
+// the resolver whenever an identity is in scope, independent of whether the
+// component itself declared one.
+func attachIdentityFor(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacksInfo, identity string) {
+	if info == nil || identity == "" {
 		return
 	}
 
-	artOpts.Identity = info.Identity
+	artOpts.Identity = identity
 
 	// info.AuthManager is typed as `any` in pkg/schema to avoid a circular
 	// import with pkg/auth. The type assertion recovers type safety. When
@@ -254,7 +310,7 @@ func attachIdentity(artOpts *artifact.StoreOptions, info *schema.ConfigAndStacks
 	authManager, ok := info.AuthManager.(authtypes.AuthManager)
 	if !ok {
 		log.Debug("Planfile store auth manager has unexpected type, falling back to default credential chain",
-			"identity", info.Identity, "type", fmt.Sprintf("%T", info.AuthManager))
+			"identity", identity, "type", fmt.Sprintf("%T", info.AuthManager))
 		return
 	}
 	artOpts.Resolver = defaultResolverFactory(authManager, info)
@@ -277,7 +333,7 @@ func detectStoreFromEnv() *artifact.StoreOptions {
 	}
 
 	// Check for GitHub Actions.
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITEA_ACTIONS") != "true" {
 		return &artifact.StoreOptions{
 			Type: "github/artifacts",
 			Options: map[string]any{

@@ -4,12 +4,16 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner"
@@ -42,6 +46,10 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			Err()
 	}
 
+	if params.AuthContext != nil {
+		ctx = downloader.WithAWSAuthContext(ctx, params.AuthContext.AWS)
+	}
+
 	// Extract source from component config.
 	sourceSpec, err := ExtractSource(params.ComponentConfig)
 	if err != nil {
@@ -58,8 +66,9 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 		return nil
 	}
 
-	// Determine target directory.
-	targetDir, err := DetermineTargetDirectory(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
+	// Determine the target directory with the same resolver the runtime (AutoProvisionSource) uses,
+	// so this command provisions exactly the directory render/deploy later reads from.
+	target, err := ResolveTarget(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrSourceProvision).
 			WithCause(err).
@@ -68,6 +77,10 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
+	if err := validateTargetOwner(target, params.Stack); err != nil {
+		return err
+	}
+	targetDir := target.Dir
 
 	// Check if vendoring is needed.
 	if !params.Force && !needsVendoring(targetDir) {
@@ -85,23 +98,89 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 	// Vendor the source with spinner feedback.
 	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, sourceSpec.Uri)
 	completedMsg := fmt.Sprintf("Vendored `%s` to `%s`", componentID, targetDir)
+	var receipt downloader.ResolvedArtifact
+	options := []VendorSourceOption{WithArtifactReceipt(&receipt)}
+	if params.ComponentType == "terraform" {
+		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, &receipt))
+	}
+	// Like automatic provisioning, take the stamp before copying, so an edit made during the
+	// copy refreshes the workdir on the next run.
+	stamp := ""
+	if target.IsWorkdir {
+		stamp = localSourceStamp(sourceSpec)
+	}
 	err = spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {
-		return VendorSource(ctx, params.AtmosConfig, sourceSpec, targetDir)
+		if err := VendorSource(ctx, params.AtmosConfig, sourceSpec, targetDir, options...); err != nil {
+			return err
+		}
+		// Record provenance so `source delete` can prove it owns this directory.
+		if params.ComponentType == "terraform" {
+			return nil
+		}
+		return recordProvenance(target, params.Stack, sourceSpec, &receipt)
 	})
 	if err != nil {
-		return errUtils.Build(errUtils.ErrSourceProvision).
-			WithCause(err).
-			WithExplanation("Failed to vendor component source").
-			WithContext("source", sourceSpec.Uri).
-			WithContext("target", targetDir).
-			WithContext("component", params.Component).
-			WithContext("stack", params.Stack).
-			WithHint("Verify source URI is accessible and credentials are valid").
-			Err()
+		return provisionFailure(err, "Failed to vendor component source", map[string]string{
+			"source":    sourceSpec.Uri,
+			"target":    targetDir,
+			"component": params.Component,
+			"stack":     params.Stack,
+		}, "Verify source URI is accessible and credentials are valid")
+	}
+	if target.IsWorkdir {
+		recordSourceStamp(targetDir, stamp, ui.New(nil))
 	}
 
 	restoreInstanceLock(targetDir, params.ComponentConfig)
 	return nil
+}
+
+// localSourceFailure reports a failure that no source URI or credential change can fix: copying,
+// ownership and publication conflicts, an unsafe or busy target, an invalid specification, a
+// local file system error, or cancellation. A fetch or registry failure is not local.
+func localSourceFailure(err error) bool {
+	if errors.Is(err, errUtils.ErrSourceAccessDenied) || errors.Is(err, errUtils.ErrSourceNotFound) || errors.Is(err, errUtils.ErrSourceDownload) {
+		return false
+	}
+	for _, local := range []error{
+		errUtils.ErrSourceCopyFailed, errUtils.ErrUnsafeVendorTarget, errUtils.ErrSourceInvalidSpec,
+		errUtils.ErrCacheLocked, errUtils.ErrCreateTempDir, errUtils.ErrNilParam, context.Canceled,
+	} {
+		if errors.Is(err, local) {
+			return true
+		}
+	}
+	var pathErr *fs.PathError
+	return errors.As(err, &pathErr)
+}
+
+// provisionFailure wraps a source provisioning failure with outer context. When the cause already
+// carries ErrSourceProvision (the downloader and vendoring layers build it themselves) the sentinel
+// is not repeated: re-wrapping printed "source provisioning failed:" twice and duplicated the hint.
+// The outer explanation, hint and context are added only for causes that do not carry it yet.
+// The hint is about reaching the source, so it is left off failures that happen locally after the
+// fetch, such as an ownership conflict in the component directory.
+func provisionFailure(cause error, explanation string, context map[string]string, hint string) error {
+	var builder *errUtils.ErrorBuilder
+	if errors.Is(cause, errUtils.ErrSourceProvision) {
+		builder = errUtils.Build(cause)
+	} else {
+		builder = errUtils.Build(errUtils.ErrSourceProvision).
+			WithCause(cause).
+			WithExplanation(explanation)
+		if hint != "" && !localSourceFailure(cause) {
+			builder = builder.WithHint(hint)
+		}
+	}
+	keys := make([]string, 0, len(context))
+	for key := range context {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		builder = builder.WithContext(key, context[key])
+	}
+	return builder.Err()
 }
 
 // restoreInstanceLock seeds the vendored component dir's canonical .terraform.lock.hcl from a
@@ -205,7 +284,7 @@ func validateWithinComponentBasePath(targetDir, componentBasePath string) error 
 	}
 
 	if !isWithinBase(absTarget, absBase) {
-		return errUtils.Build(errUtils.ErrPathTraversal).
+		return errUtils.Build(fmt.Errorf("%w: component target directory `%s` resolves outside the component base path `%s`", errUtils.ErrPathTraversal, targetDir, componentBasePath)).
 			WithExplanationf("Component target directory `%s` resolves outside the component base path `%s`", targetDir, componentBasePath).
 			WithHint("Component names must not contain '..' segments that escape the components directory").
 			WithContext("target_dir", absTarget).
@@ -233,7 +312,7 @@ func validateWithinComponentBasePath(targetDir, componentBasePath string) error 
 	}
 
 	if !isWithinBase(resolvedTarget, resolvedBase) {
-		return errUtils.Build(errUtils.ErrPathTraversal).
+		return errUtils.Build(fmt.Errorf("%w: component target directory `%s` resolves outside the component base path `%s` through a symlink", errUtils.ErrPathTraversal, targetDir, componentBasePath)).
 			WithExplanationf("Component target directory `%s` resolves outside the component base path `%s` through a symlink", targetDir, componentBasePath).
 			WithHint("A symlink under the components directory points outside the component base path").
 			WithContext("target_dir", absTarget).
@@ -274,7 +353,7 @@ func validateTargetIsComponentSubdirectory(targetDir, componentBasePath string) 
 	}
 
 	if absTarget == absBase {
-		return errUtils.Build(errUtils.ErrPathTraversal).
+		return errUtils.Build(fmt.Errorf("%w: component target directory `%s` resolves to the component base path `%s` itself", errUtils.ErrPathTraversal, targetDir, componentBasePath)).
 			WithExplanationf("Component target directory `%s` resolves to the component base path `%s` itself", targetDir, componentBasePath).
 			WithHint("Component name must not be empty, '.', or resolve away to nothing (e.g. 'child/..')").
 			WithContext("target_dir", absTarget).
@@ -375,6 +454,8 @@ func getResolvedAbsPath(atmosConfig *schema.AtmosConfiguration, componentType st
 		return atmosConfig.KubernetesDirAbsolutePath
 	case "helm":
 		return atmosConfig.HelmDirAbsolutePath
+	case "aws/cloudformation":
+		return atmosConfig.CloudFormationDirAbsolutePath
 	default:
 		return ""
 	}
@@ -418,6 +499,8 @@ func getComponentBasePath(atmosConfig *schema.AtmosConfiguration, componentType 
 		return atmosConfig.Components.Packer.BasePath
 	case "kubernetes":
 		return atmosConfig.Components.Kubernetes.BasePath
+	case "aws/cloudformation":
+		return atmosConfig.Components.CloudFormation.BasePath
 	default:
 		return ""
 	}

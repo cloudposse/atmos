@@ -11,9 +11,6 @@ inputs:
   run-id:
     description: Producer workflow run ID; empty means the current run.
     default: ''
-  github-token:
-    description: Token with actions read permission for cross-workflow downloads.
-    default: ''
   target:
     description: 'Build flavor the artifact was built for (e.g. linux, macos, macos-intel, windows); used to derive the default build-artifacts-<target> artifact name'
     required: true
@@ -33,6 +30,10 @@ inputs:
     description: 'Seconds to wait before each download retry'
     required: false
     default: '15'
+  github-token:
+    description: 'Optional token with actions:read to download through the REST API instead of the internal artifact service'
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -43,7 +44,7 @@ runs:
         name: ${{ inputs.name || format('build-artifacts-{0}', inputs.target) }}
         path: ${{ inputs.path }}
         backoff-seconds: ${{ inputs.backoff-seconds }}
-        run-id: ${{ inputs.run-id }}
+        run-id: ${{ inputs.run-id || github.run_id }}
         github-token: ${{ inputs.github-token }}
 
     - name: Add install directory to PATH

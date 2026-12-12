@@ -8,6 +8,8 @@ var (
 	ErrEmptyStack           = errors.New("stack cannot be empty")
 	ErrEmptyComponent       = errors.New("component cannot be empty")
 	ErrEmptyKey             = errors.New("key cannot be empty")
+	ErrEmptyField           = errors.New("field cannot be empty")
+	ErrFieldNotFound        = errors.New("field not found in structured store value")
 	ErrStackDelimiterNotSet = errors.New("stack delimiter is not set")
 	ErrGetKey               = errors.New("failed to get key")
 
@@ -32,6 +34,7 @@ var (
 	ErrResourceNotFound     = errors.New("resource not found")
 	ErrPermissionDenied     = errors.New("permission denied")
 	ErrListSecretProperties = errors.New("failed to list secret properties")
+	ErrInvalidExpires       = errors.New("invalid expires value in azure key vault store configuration")
 
 	// Redis specific errors.
 	ErrParseRedisURL   = errors.New("failed to parse redis url")
@@ -81,13 +84,14 @@ var (
 	ErrListSecrets  = errors.New("failed to list secrets")
 
 	// HashiCorp Vault specific errors.
-	ErrVaultAddressRequired = errors.New("address is required in hashicorp vault store configuration")
-	ErrVaultMountRequired   = errors.New("mount is required in hashicorp vault store configuration")
-	ErrVaultWrite           = errors.New("failed to write secret to vault")
-	ErrVaultRead            = errors.New("failed to read secret from vault")
-	ErrVaultDelete          = errors.New("failed to delete secret from vault")
-	ErrVaultList            = errors.New("failed to list secrets from vault")
-	ErrVaultEmptyData       = errors.New("vault returned empty data for secret")
+	ErrVaultIdentityLifetime = errors.New("invalid Vault identity_lifetime; expected session or operation")
+	ErrVaultAddressRequired  = errors.New("address is required in hashicorp vault store configuration")
+	ErrVaultMountRequired    = errors.New("mount is required in hashicorp vault store configuration")
+	ErrVaultWrite            = errors.New("failed to write secret to vault")
+	ErrVaultRead             = errors.New("failed to read secret from vault")
+	ErrVaultDelete           = errors.New("failed to delete secret from vault")
+	ErrVaultList             = errors.New("failed to list secrets from vault")
+	ErrVaultEmptyData        = errors.New("vault returned empty data for secret")
 
 	// 1Password specific errors.
 	ErrOnePasswordNoAuth            = errors.New("no 1Password credentials found: set OP_SERVICE_ACCOUNT_TOKEN (or options.token), or OP_CONNECT_HOST + OP_CONNECT_TOKEN (or options.connect_host/connect_token)")

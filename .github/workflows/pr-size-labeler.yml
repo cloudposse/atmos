@@ -1,38 +1,43 @@
 name: "PR Size Labeler"
 
-# Use pull_request_target to get write permissions for PRs from forks.
-# This is safe because we only use the GitHub API to read file metadata -
-# we never checkout or execute code from the PR.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
+  # The checkout-free signal also runs for forks. Its completion is delivered
+  # to the default branch, where the write token can safely label the live PR.
+  workflow_run:
+    workflows: [Quality Gate Signal]
+    types: [completed]
 
-# Least-privilege default; the label job below declares its own
-# job-level permissions that override this baseline.
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   label:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
-    steps:
+      pull-requests: read
+    steps: &size_steps
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          egress-policy: block
-          allowed-endpoints: >
-            api.github.com:443
-            github.com:443
+          policies: >-
+            github
+            github-archives
+      # github.sha pins the PR merge revision for read-only sizing and the
+      # default-branch revision for the trusted workflow_run publisher.
+      - name: Check out the size action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/actions/pr-sizer
 
-      # pull_request_target resolves this action at the trusted workflow commit.
-      # The action uses only API metadata, so no checkout is needed.
       - name: PR Size Labeler
         uses: $/.github/actions/pr-sizer
         with:
+          publish: ${{ github.event_name == 'workflow_run' }}
           xs_label: "size/xs"
           xs_max_size: "10"
           s_label: "size/s"
@@ -52,3 +57,17 @@ jobs:
             go.sum
           ignore_line_deletions: "false"
           ignore_file_deletions: "false"
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-size-label-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    steps: *size_steps

@@ -31,6 +31,9 @@ type CloudEnvironment struct {
 	PortalURL string
 	// AzureProfileEnvName is the environment name used in azureProfile.json (e.g., "AzureCloud").
 	AzureProfileEnvName string
+	// ACRLoginServerSuffix is the Azure Container Registry login server DNS suffix
+	// (e.g., "azurecr.io"); a registry's login server is "<name>.<suffix>".
+	ACRLoginServerSuffix string
 }
 
 // Well-known Azure cloud environments.
@@ -45,6 +48,7 @@ var cloudEnvironments = map[string]*CloudEnvironment{
 		BlobStorageSuffix:      "blob.core.windows.net",
 		PortalURL:              "https://portal.azure.com/",
 		AzureProfileEnvName:    "AzureCloud",
+		ACRLoginServerSuffix:   "azurecr.io",
 	},
 	"usgovernment": {
 		Name:                   "usgovernment",
@@ -56,6 +60,7 @@ var cloudEnvironments = map[string]*CloudEnvironment{
 		BlobStorageSuffix:      "blob.core.usgovcloudapi.net",
 		PortalURL:              "https://portal.azure.us/",
 		AzureProfileEnvName:    "AzureUSGovernment",
+		ACRLoginServerSuffix:   "azurecr.us",
 	},
 	"china": {
 		Name:                   "china",
@@ -67,11 +72,21 @@ var cloudEnvironments = map[string]*CloudEnvironment{
 		BlobStorageSuffix:      "blob.core.chinacloudapi.cn",
 		PortalURL:              "https://portal.azure.cn/",
 		AzureProfileEnvName:    "AzureChinaCloud",
+		ACRLoginServerSuffix:   "azurecr.cn",
 	},
 }
 
 // PublicCloud is the default Azure public cloud environment.
 var PublicCloud = cloudEnvironments["public"]
+
+// ResourceManagerEndpoint returns the Azure Resource Manager base URL for this cloud
+// (e.g. "https://management.azure.com"), derived from the management scope by dropping
+// the "/.default" audience suffix. Callers that issue raw ARM REST calls - such as the
+// azure/pim-role identity's PIM activation flow - use this to target the correct host
+// in public, US Gov, and China clouds.
+func (e *CloudEnvironment) ResourceManagerEndpoint() string {
+	return strings.TrimSuffix(e.ManagementScope, "/.default")
+}
 
 // GetCloudEnvironment returns the endpoint set for the given cloud name.
 // Returns the "public" environment if name is empty. Unknown non-empty values

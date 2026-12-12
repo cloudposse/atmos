@@ -1,0 +1,25 @@
+---
+slug: terraform-stacks-hcl
+title: "Use Terraform Stacks HCL with Atmos"
+authors: [atmos]
+tags: [feature, experimental]
+---
+
+The experimental Stack Adapter exposes local Terraform Stacks deployments in Atmos inventory. If your payments stack already defines `network` and `app` components and a `prod` deployment, Atmos can discover both components under `prod`. You can also give that deployment a different name in your Atmos project.
+
+<!--truncate-->
+
+For example, this manifest imports the deployment from the `payments` directory under the Atmos stack name `production`.
+
+```yaml title="stacks/production.yaml"
+name: production
+import:
+  - path: tfdeploy://payments
+    deployment: prod
+```
+
+Run `atmos describe component app -s production` to inspect the imported configuration. To reuse the same components with inputs from another Atmos stack, import `tfcomponent://payments` there.
+
+Discovery leaves HCP Terraform in control of deployments it already manages. If you want Atmos to execute a deployment, explicitly configure its final stack name under `managed_stacks` and give each component a state destination. Atmos runs the underlying modules with Terraform or OpenTofu. Importing declarations leaves existing HCP state in place.
+
+The [Stack Adapter guide](/components/terraform/hcl-stacks) walks through the payments example, state configuration, supported dependency references, and execution limits.

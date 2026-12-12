@@ -9,6 +9,7 @@ import (
 	azureCloud "github.com/cloudposse/atmos/pkg/auth/cloud/azure"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/kube"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
+	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/auth/validation"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -28,7 +29,9 @@ var (
 )
 
 // executeAKSUpdateKubeconfigViaIntegration runs AKS kubeconfig update using a named integration.
-func executeAKSUpdateKubeconfigViaIntegration(integrationName string) error {
+// kubeconfigPath and alias are optional CLI overrides (empty means "use the integration's
+// configured value") forwarded so --kubeconfig/--alias work on the integration path.
+func executeAKSUpdateKubeconfigViaIntegration(integrationName, kubeconfigPath, alias string) error {
 	defer perf.Track(nil, "aks.executeAKSUpdateKubeconfigViaIntegration")()
 
 	// Load atmos config.
@@ -50,8 +53,11 @@ func executeAKSUpdateKubeconfigViaIntegration(integrationName string) error {
 	}
 
 	// Execute the integration (handles authentication, AKS describe, kubeconfig write).
+	// The CLI overrides are no-ops when empty, so the integration's configured values win.
 	ctx := context.Background()
-	return mgr.ExecuteIntegration(ctx, integrationName)
+	return mgr.ExecuteIntegration(ctx, integrationName,
+		types.WithKubeconfigPath(kubeconfigPath),
+		types.WithAlias(alias))
 }
 
 // aksKubeconfigDirectParams bundles the parameters needed to authenticate,
@@ -64,6 +70,11 @@ type aksKubeconfigDirectParams struct {
 	kubeconfigPath string
 	alias          string
 	identityName   string
+	// realm is the explicitly configured auth realm; a non-empty realm scopes
+	// the kubeconfig user and default context names.
+	realm string
+	// legacyRealms are derived realms whose names unreleased builds wrote.
+	legacyRealms []string
 }
 
 // executeAKSUpdateKubeconfigDirect runs AKS kubeconfig update using the Go SDK with explicit parameters.
@@ -91,7 +102,7 @@ func executeAKSUpdateKubeconfigDirect(p *aksKubeconfigDirectParams) error {
 	ctx := context.Background()
 	whoami, err := mgr.Authenticate(ctx, p.identityName)
 	if err != nil {
-		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrIdentityAuthFailed, err)
+		return errUtils.WrapIdentityAuthFailed(p.identityName, err)
 	}
 
 	// mgr is an AuthManager interface; guard against a nil whoami (a (nil, nil) return) before
@@ -105,6 +116,10 @@ func executeAKSUpdateKubeconfigDirect(p *aksKubeconfigDirectParams) error {
 			p.subscriptionID = azureCreds.SubscriptionID
 		}
 	}
+
+	// Scope the kube names to an explicitly configured auth realm, as the
+	// azure/aks integration does; a derived realm keeps the names unchanged.
+	p.realm, p.legacyRealms = kube.NameRealm(mgr.GetRealm().Value, realm.IsExplicit(mgr.GetRealm(), atmosConfig.Auth.RealmSource))
 
 	return writeAKSKubeconfigDirect(ctx, whoami.Credentials, p)
 }
@@ -130,14 +145,15 @@ func writeAKSKubeconfigDirect(ctx context.Context, creds types.ICredentials, p *
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrAKSIntegrationFailed, err)
 	}
 
-	if _, err := kubeMgr.WriteClusterConfig(azureCloud.BuildKubeClusterInfo(info, p.identityName), p.alias, "merge"); err != nil {
+	clusterInfo := azureCloud.BuildKubeClusterInfo(info, p.identityName)
+	clusterInfo.Realm = p.realm
+	clusterInfo.LegacyRealms = p.legacyRealms
+	if _, err := kubeMgr.WriteClusterConfig(clusterInfo, p.alias, "merge"); err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrAKSIntegrationFailed, err)
 	}
 
-	displayName := p.alias
-	if displayName == "" {
-		displayName = info.ID
-	}
+	// The display name is the context name written: the alias, else [<realm>/]<resource ID>.
+	displayName := kube.ContextName(info.ID, p.alias, p.realm)
 	ui.Success(fmt.Sprintf("AKS kubeconfig: %s → %s", displayName, kubeMgr.GetPath()))
 
 	return nil

@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -109,8 +110,12 @@ func formatProvenanceCommentWithStackFile(entry *m.ProvenanceEntry, useColor boo
 		fileStr = fmt.Sprintf("%s:%d", file, entry.Line)
 	}
 
+	depthLabel := fmt.Sprintf("[%d]", entry.Depth)
+	if entry.Type == m.ProvenanceTypeDefault {
+		depthLabel = "[default]"
+	}
 	if !useColor {
-		return fmt.Sprintf("# %s [%d] %s", symbol, entry.Depth, fileStr)
+		return fmt.Sprintf("# %s %s %s", symbol, depthLabel, fileStr)
 	}
 
 	// Color code the depth based on inheritance level.
@@ -134,7 +139,7 @@ func formatProvenanceCommentWithStackFile(entry *m.ProvenanceEntry, useColor boo
 		"%s %s %s %s",
 		grayStyle.Render("#"),
 		grayStyle.Render(symbol),
-		depthStyle.Render(fmt.Sprintf("[%d]", entry.Depth)),
+		depthStyle.Render(depthLabel),
 		grayStyle.Render(fileStr),
 	)
 
@@ -197,7 +202,7 @@ func prepareYAMLForProvenance(yamlData any, ctx *m.MergeContext, atmosConfig *sc
 	}
 
 	// Convert to YAML with configured indent
-	yamlBytes, err := u.ConvertToYAML(wrappedData, u.YAMLOptions{Indent: indent})
+	yamlBytes, err := atmosyaml.ConvertToYAMLWithFunctionExpressions(wrappedData, u.YAMLOptions{Indent: indent})
 	if err != nil {
 		return "", err
 	}
@@ -278,6 +283,7 @@ func renderProvenanceLegend(result *strings.Builder, stackFile string, useColor 
 
 // lineProvenanceContext holds context for processing a line with provenance.
 type lineProvenanceContext struct {
+	boundVars     map[string]boundVarSource
 	pathMap       map[int]YAMLLineInfo
 	ctx           *m.MergeContext
 	commentColumn int
@@ -303,7 +309,7 @@ func processYAMLLineWithProvenance(result *strings.Builder, line string, lineNum
 	}
 
 	// Look up and add provenance.
-	entry := findProvenance(lpCtx.ctx, info.Path)
+	entry := lpCtx.provenanceForPath(info.Path)
 	if entry == nil {
 		result.WriteString(line)
 		result.WriteString(newlineChar)
@@ -319,6 +325,16 @@ func processYAMLLineWithProvenance(result *strings.Builder, line string, lineNum
 func RenderInlineProvenanceWithStackFile(yamlData any, ctx *m.MergeContext, atmosConfig *schema.AtmosConfiguration, stackFile string) (output string) {
 	defer perf.Track(atmosConfig, "provenance.RenderInlineProvenanceWithStackFile")()
 
+	return renderInlineProvenance(yamlData, ctx, atmosConfig, stackFile, nil)
+}
+
+// RenderComponentProvenance renders a component, resolving bound inputs against their authored variables.
+func RenderComponentProvenance(data map[string]any, ctx *m.MergeContext, config *schema.AtmosConfiguration, stackFile string, componentSection map[string]any) string {
+	defer perf.Track(config, "provenance.RenderComponentProvenance")()
+	return renderInlineProvenance(data, ctx, config, stackFile, boundVarPaths(componentSection))
+}
+
+func renderInlineProvenance(yamlData any, ctx *m.MergeContext, atmosConfig *schema.AtmosConfiguration, stackFile string, boundVars map[string]boundVarSource) (output string) {
 	// Recover from panics in YAML marshalling (e.g., channels, funcs).
 	defer func() {
 		if r := recover(); r != nil {
@@ -349,6 +365,7 @@ func RenderInlineProvenanceWithStackFile(yamlData any, ctx *m.MergeContext, atmo
 
 	// Create context for line processing.
 	lpCtx := &lineProvenanceContext{
+		boundVars:     boundVars,
 		pathMap:       pathMap,
 		ctx:           ctx,
 		commentColumn: commentColumn,

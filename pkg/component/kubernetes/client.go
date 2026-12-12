@@ -6,11 +6,13 @@ import (
 	stderrors "errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
@@ -20,6 +22,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
+	"github.com/cloudposse/atmos/pkg/policy/recovery"
 )
 
 const (
@@ -33,9 +37,18 @@ const (
 )
 
 type sdkClient struct {
+	recovery      *recovery.Runner
 	dynamicClient dynamic.Interface
 	mapper        meta.RESTMapper
+	discovery     groupVersionDiscovery
 	namespace     string
+}
+
+// groupVersionDiscovery is the uncached discovery lookup used to confirm that a kind is no longer served.
+type groupVersionDiscovery interface {
+	// GroupsAndMaybeResources, unlike ServerGroups, also reports the group versions whose discovery failed.
+	GroupsAndMaybeResources() (*metav1.APIGroupList, map[schema.GroupVersion]*metav1.APIResourceList, map[schema.GroupVersion]error, error)
+	ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error)
 }
 
 type objectResult struct {
@@ -77,6 +90,7 @@ func newSDKClient() (*sdkClient, error) {
 	return &sdkClient{
 		dynamicClient: dynamicClient,
 		mapper:        restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(discoveryClient)),
+		discovery:     discoveryClient,
 		namespace:     namespace,
 	}, nil
 }
@@ -86,7 +100,7 @@ func (c *sdkClient) Apply(ctx context.Context, objects []*unstructured.Unstructu
 
 	results := make([]objectResult, 0, len(objects))
 	for _, obj := range objects {
-		resource, namespace, err := c.resourceFor(obj)
+		resource, namespace, err := c.resourceFor(ctx, obj)
 		if err != nil {
 			return nil, err
 		}
@@ -97,9 +111,11 @@ func (c *sdkClient) Apply(ctx context.Context, objects []*unstructured.Unstructu
 		}
 
 		force := true
-		_, err = resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
-			FieldManager: fieldManager,
-			Force:        &force,
+		_, err = recovery.Call(ctx, c.recovery, "patch", func() (*unstructured.Unstructured, error) {
+			return resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
+				FieldManager: fieldManager,
+				Force:        &force,
+			})
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s/%s: %w", errUtils.ErrKubernetesApply, obj.GetKind(), obj.GetName(), err)
@@ -120,14 +136,24 @@ func (c *sdkClient) Delete(ctx context.Context, objects []*unstructured.Unstruct
 
 	results := make([]objectResult, 0, len(objects))
 	for _, obj := range objects {
-		resource, namespace, err := c.resourceFor(obj)
+		resource, namespace, err := c.resourceFor(ctx, obj)
 		if err != nil {
+			// A kind the cluster no longer serves (e.g. its CRD was removed) has no objects left to delete.
+			if meta.IsNoMatchError(err) && c.kindUnserved(ctx, obj.GroupVersionKind()) {
+				results = append(results, objectResult{
+					Action:    "not-found",
+					Resource:  resourceID(obj),
+					Namespace: obj.GetNamespace(),
+					Name:      obj.GetName(),
+				})
+				continue
+			}
 			return nil, err
 		}
 
 		// Use a distinct variable name so the not-found check below inspects the
 		// delete result, not the (already nil-checked) error from resourceFor.
-		deleteErr := resource.Delete(ctx, obj.GetName(), metav1.DeleteOptions{})
+		deleteErr := recovery.Do(ctx, c.recovery, "delete", func() error { return resource.Delete(ctx, obj.GetName(), metav1.DeleteOptions{}) })
 		if deleteErr != nil && !errors.IsNotFound(deleteErr) {
 			return nil, fmt.Errorf("%w: %s/%s: %w", errUtils.ErrKubernetesDelete, obj.GetKind(), obj.GetName(), deleteErr)
 		}
@@ -151,7 +177,7 @@ func (c *sdkClient) Diff(ctx context.Context, objects []*unstructured.Unstructur
 
 	results := make([]objectResult, 0, len(objects))
 	for _, obj := range objects {
-		resource, namespace, err := c.resourceFor(obj)
+		resource, namespace, err := c.resourceFor(ctx, obj)
 		if err != nil {
 			return nil, err
 		}
@@ -162,16 +188,20 @@ func (c *sdkClient) Diff(ctx context.Context, objects []*unstructured.Unstructur
 		}
 
 		force := true
-		dryRunObject, err := resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
-			FieldManager: fieldManager,
-			Force:        &force,
-			DryRun:       []string{metav1.DryRunAll},
+		dryRunObject, err := recovery.Call(ctx, c.recovery, "patch", func() (*unstructured.Unstructured, error) {
+			return resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
+				FieldManager: fieldManager,
+				Force:        &force,
+				DryRun:       []string{metav1.DryRunAll},
+			})
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: server dry-run apply %s/%s: %w", errUtils.ErrKubernetesDiff, obj.GetKind(), obj.GetName(), err)
 		}
 
-		liveObject, err := resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
+		liveObject, err := recovery.Call(ctx, c.recovery, "get", func() (*unstructured.Unstructured, error) {
+			return resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
+		})
 		action := "changed"
 		switch {
 		case errors.IsNotFound(err):
@@ -210,7 +240,7 @@ func (c *sdkClient) Validate(ctx context.Context, objects []*unstructured.Unstru
 	results := make([]objectResult, 0, len(objects))
 	var errs []error
 	for _, obj := range objects {
-		resource, namespace, err := c.resourceFor(obj)
+		resource, namespace, err := c.resourceFor(ctx, obj)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -223,12 +253,17 @@ func (c *sdkClient) Validate(ctx context.Context, objects []*unstructured.Unstru
 		}
 
 		force := true
-		_, err = resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
-			FieldManager: fieldManager,
-			Force:        &force,
-			DryRun:       []string{metav1.DryRunAll},
+		_, err = recovery.Call(ctx, c.recovery, "patch", func() (*unstructured.Unstructured, error) {
+			return resource.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{
+				FieldManager: fieldManager,
+				Force:        &force,
+				DryRun:       []string{metav1.DryRunAll},
+			})
 		})
 		if err != nil {
+			if guard.IsPolicyError(err) || ctx.Err() != nil {
+				return results, err
+			}
 			errs = append(errs, fmt.Errorf("%w: %s/%s: %w", errUtils.ErrKubernetesValidate, obj.GetKind(), obj.GetName(), err))
 			continue
 		}
@@ -244,7 +279,73 @@ func (c *sdkClient) Validate(ctx context.Context, objects []*unstructured.Unstru
 	return results, stderrors.Join(errs...)
 }
 
-func (c *sdkClient) resourceFor(obj *unstructured.Unstructured) (dynamic.ResourceInterface, string, error) {
+// kindUnserved confirms a RESTMapper "no match" against discovery for every served version of the group,
+// because objects of a removed version may still exist through another one.
+// The mapper also reports no match for groups whose discovery failed (such as an
+// unavailable aggregated API), where objects may still exist.
+// Aggregated discovery omits stale versions from the group list, so any failed version of the group is inconclusive.
+func (c *sdkClient) kindUnserved(ctx context.Context, gvk schema.GroupVersionKind) bool {
+	if c.discovery == nil {
+		return false
+	}
+
+	type discoveredGroups struct {
+		groups *metav1.APIGroupList
+		failed map[schema.GroupVersion]error
+	}
+	discovered, err := recovery.Call(ctx, c.recovery, "discovery", func() (discoveredGroups, error) {
+		groups, _, failed, err := c.discovery.GroupsAndMaybeResources()
+		return discoveredGroups{groups: groups, failed: failed}, err
+	})
+	if err != nil {
+		return false
+	}
+	for groupVersion := range discovered.failed {
+		if groupVersion.Group == gvk.Group {
+			return false
+		}
+	}
+	groups := discovered.groups
+
+	versions := []string{gvk.Version}
+	for i := range groups.Groups {
+		if groups.Groups[i].Name != gvk.Group {
+			continue
+		}
+		for _, served := range groups.Groups[i].Versions {
+			if served.Version != gvk.Version {
+				versions = append(versions, served.Version)
+			}
+		}
+	}
+
+	for _, version := range versions {
+		groupVersion := schema.GroupVersion{Group: gvk.Group, Version: version}.String()
+		if !c.versionLacksKind(ctx, groupVersion, gvk.Kind) {
+			return false
+		}
+	}
+	return true
+}
+
+// versionLacksKind reports whether discovery positively confirms that the group version does not serve the kind.
+func (c *sdkClient) versionLacksKind(ctx context.Context, groupVersion, kind string) bool {
+	list, err := recovery.Call(ctx, c.recovery, "discovery", func() (*metav1.APIResourceList, error) {
+		return c.discovery.ServerResourcesForGroupVersion(groupVersion)
+	})
+	if err != nil {
+		return errors.IsNotFound(err)
+	}
+
+	for i := range list.APIResources {
+		if strings.EqualFold(list.APIResources[i].Kind, kind) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *sdkClient) resourceFor(ctx context.Context, obj *unstructured.Unstructured) (dynamic.ResourceInterface, string, error) {
 	if obj.GetName() == "" {
 		return nil, "", fmt.Errorf("%w: %s", errUtils.ErrKubernetesMissingMetadataName, resourceID(obj))
 	}
@@ -254,7 +355,9 @@ func (c *sdkClient) resourceFor(obj *unstructured.Unstructured) (dynamic.Resourc
 		return nil, "", fmt.Errorf("%w: %s", errUtils.ErrKubernetesMissingGVK, obj.GetName())
 	}
 
-	mapping, err := c.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	mapping, err := recovery.Call(ctx, c.recovery, "RESTMapping", func() (*meta.RESTMapping, error) {
+		return c.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: GVK %s: %w", errUtils.ErrKubernetesResolveResource, gvk.String(), err)
 	}

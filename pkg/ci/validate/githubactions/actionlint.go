@@ -46,6 +46,7 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 		Shellcheck:     "",
 		Pyflakes:       "",
 		WorkingDir:     request.Root,
+		ConfigFile:     request.ConfigFile,
 		OnRulesCreated: withSelfReferences,
 	})
 	if err != nil {

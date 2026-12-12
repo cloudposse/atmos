@@ -33,6 +33,8 @@ The `properties` object maps each top-level YAML key to a `$ref` pointing to a d
   "terraform":    { "$ref": "#/definitions/terraform" },
   "helmfile":     { "$ref": "#/definitions/helmfile" },
   "packer":       { "$ref": "#/definitions/packer" },
+  "ansible":      { "$ref": "#/definitions/ansible" },
+  "auth":         { "$ref": "#/definitions/component_auth" },
   "vars":         { "$ref": "#/definitions/vars" },
   "hooks":        { "$ref": "#/definitions/hooks" },
   "env":          { "$ref": "#/definitions/env" },
@@ -106,7 +108,7 @@ Array of import paths (strings) or objects with `path` and options:
 
 ### components
 
-Container for terraform, helmfile, and packer component maps:
+Container for the component maps of each component type (excerpt):
 
 ```json
 "components": {
@@ -118,14 +120,15 @@ Container for terraform, helmfile, and packer component maps:
       "properties": {
         "terraform": { "$ref": "#/definitions/terraform_components" },
         "helmfile": { "$ref": "#/definitions/helmfile_components" },
-        "packer": { "$ref": "#/definitions/packer_components" }
+        "packer": { "$ref": "#/definitions/packer_components" },
+        "ansible": { "$ref": "#/definitions/ansible_components" }
       }
     }
   ]
 }
 ```
 
-### terraform / helmfile / packer (Section-Level)
+### terraform / helmfile / packer / ansible (Section-Level)
 
 Global section-level settings. Example for `terraform`:
 
@@ -138,6 +141,7 @@ Global section-level settings. Example for `terraform`:
       "additionalProperties": false,
       "properties": {
         "vars": { "$ref": "#/definitions/vars" },
+        "auth": { "$ref": "#/definitions/component_auth" },
         "hooks": { "$ref": "#/definitions/hooks" },
         "env": { "$ref": "#/definitions/env" },
         "settings": { "$ref": "#/definitions/settings" },
@@ -474,18 +478,24 @@ Declarative file generation:
 
 ### component_auth
 
-Component-level authentication with providers and identities:
+Authentication with providers and identities. It is referenced from the manifest root (stack-level
+`auth`), from the component-type sections (`terraform`, `helmfile`, `packer`, `ansible`, `kubernetes`,
+`helm`, `aws/cloudformation`), and from every component manifest (including `container` and
+`emulator`):
 
 ```json
 "component_auth": {
   "oneOf": [
-    { "type": "string", "pattern": "^!include" },
+    { "type": "string", "pattern": "^!(include|unset)" },
     {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
+        "require_identity": { "type": "boolean" },
+        "realm": { "type": "string" },
         "providers": { "$ref": "#/definitions/auth_providers" },
-        "identities": { "$ref": "#/definitions/auth_identities" }
+        "identities": { "$ref": "#/definitions/auth_identities" },
+        "integrations": { "type": "object" }
       }
     }
   ]

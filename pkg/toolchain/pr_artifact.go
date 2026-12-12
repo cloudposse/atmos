@@ -17,9 +17,11 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/github"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/downloadidle"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
@@ -52,8 +54,8 @@ const (
 	// CacheFilePermissions is the file permission mode for cache metadata files.
 	cacheFilePermissions = 0o600
 
-	// PRArtifactDownloadTimeout is the maximum time allowed for downloading an artifact.
-	prArtifactDownloadTimeout = 5 * time.Minute
+	// Artifact idle timeout bounds time without download progress, not total transfer time.
+	prArtifactIdleTimeout = 5 * time.Minute
 )
 
 // PR artifact errors.
@@ -292,20 +294,77 @@ func allowsPRArtifactToken(u *url.URL) bool {
 func downloadPRArtifact(ctx context.Context, token string, info *github.PRArtifactInfo) (string, error) {
 	defer perf.Track(nil, "toolchain.downloadPRArtifact")()
 
+	return downloadPRArtifactWithOptions(ctx, token, info, artifactDownloadOptions{})
+}
+
+func downloadPRArtifactWithOptions(ctx context.Context, token string, info *github.PRArtifactInfo, opts artifactDownloadOptions) (string, error) {
+	if opts.idleTimeout <= 0 {
+		opts.idleTimeout = prArtifactIdleTimeout
+		if config := GetAtmosConfig(); config != nil && config.Toolchain.DownloadIdleTimeout > 0 {
+			opts.idleTimeout = config.Toolchain.DownloadIdleTimeout
+		}
+	}
+
 	// Create temp file for download.
 	tempFile, err := os.CreateTemp("", "atmos-pr-artifact-*.zip")
 	if err != nil {
 		return "", fmt.Errorf("%w: failed to create temp file: %w", ErrPRArtifactDownloadFailed, err)
 	}
 	tempPath := tempFile.Name()
-	defer tempFile.Close()
+	complete := false
+	defer func() {
+		tempFile.Close()
+		if !complete {
+			// Close before removing so cleanup also works on Windows.
+			os.Remove(tempPath)
+		}
+	}()
 
+	ctx, watchdog := downloadidle.New(ctx, opts.idleTimeout, errArtifactDownloadStalled)
+	defer watchdog.Stop()
+
+	resp, err := requestPRArtifact(ctx, token, info.DownloadURL, watchdog)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", buildDownloadHTTPError(resp, token)
+	}
+
+	// Prefer the response's exact length over GitHub's artifact size estimate.
+	total := resp.ContentLength
+	if total <= 0 {
+		total = info.SizeInBytes
+	}
+	reader := &artifactProgressReader{reader: watchdog.Reader(resp.Body), report: opts.progress, total: total}
+	if opts.progress != nil {
+		opts.progress(0, total, false)
+	}
+	_, err = io.Copy(tempFile, reader)
+	if err != nil {
+		return "", artifactDownloadError(ctx, "failed to copy response body", err)
+	}
+	watchdog.Stop()
+	if opts.progress != nil {
+		opts.progress(reader.downloaded, total, true)
+	}
+
+	if err := tempFile.Close(); err != nil {
+		return "", fmt.Errorf("%w: failed to close file: %w", ErrPRArtifactDownloadFailed, err)
+	}
+	complete = true
+	return tempPath, nil
+}
+
+// requestPRArtifact follows artifact redirects while retaining scoped authentication.
+func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog *downloadidle.Watchdog) (*http.Response, error) {
 	// Download the artifact using the archive download URL.
 	// GitHub redirects to a pre-signed URL, so we need to follow redirects.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.DownloadURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		os.Remove(tempPath)
-		return "", fmt.Errorf("%w: failed to create request: %w", ErrPRArtifactDownloadFailed, err)
+		return nil, fmt.Errorf("%w: failed to create request: %w", ErrPRArtifactDownloadFailed, err)
 	}
 
 	// Only attach the token when the request's own URL is https and an approved GitHub host
@@ -319,11 +378,11 @@ func downloadPRArtifact(ctx context.Context, token string, info *github.PRArtifa
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	client := &http.Client{
-		Timeout: prArtifactDownloadTimeout,
 		// Follow redirects, but strip Authorization on any hop whose URL is no longer https
 		// or no longer an approved GitHub host -- e.g. the pre-signed S3 redirect target, or
 		// an unrelated host a compromised/misconfigured endpoint redirected to.
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			watchdog.Progress()
 			if !allowsPRArtifactToken(req.URL) {
 				req.Header.Del("Authorization")
 			}
@@ -333,24 +392,11 @@ func downloadPRArtifact(ctx context.Context, token string, info *github.PRArtifa
 
 	resp, err := client.Do(req)
 	if err != nil {
-		os.Remove(tempPath)
-		return "", fmt.Errorf("%w: failed to download: %w", ErrPRArtifactDownloadFailed, err)
+		return nil, artifactDownloadError(ctx, "failed to download", err)
 	}
-	defer resp.Body.Close()
+	watchdog.Progress()
 
-	if resp.StatusCode != http.StatusOK {
-		os.Remove(tempPath)
-		return "", buildDownloadHTTPError(resp, token)
-	}
-
-	// Copy response to temp file.
-	_, err = io.Copy(tempFile, resp.Body)
-	if err != nil {
-		os.Remove(tempPath)
-		return "", fmt.Errorf("%w: failed to write file: %w", ErrPRArtifactDownloadFailed, err)
-	}
-
-	return tempPath, nil
+	return resp, nil
 }
 
 // installArtifactBinaryToDir extracts the binary from the artifact and installs it to the specified version directory.
@@ -434,40 +480,36 @@ func downloadAndInstallArtifactToDir(
 ) (string, error) {
 	defer perf.Track(nil, "toolchain.downloadAndInstallArtifactToDir")()
 
-	var binaryPath string
-
+	var opts artifactDownloadOptions
+	var display *spinner.Spinner
 	if showProgress {
-		progressMsg := fmt.Sprintf("Downloading %s (%s)", info.ArtifactName, formatBytes(info.SizeInBytes))
-		err := spinner.ExecWithSpinnerDynamic(progressMsg, func() (string, error) {
-			artifactPath, downloadErr := downloadPRArtifact(ctx, token, info)
-			if downloadErr != nil {
-				return "", downloadErr
-			}
-			defer os.Remove(artifactPath)
-
-			var installErr error
-			binaryPath, installErr = installArtifactBinaryToDir(versionDir, artifactPath)
-			if installErr != nil {
-				return "", installErr
-			}
-			return fmt.Sprintf("Installed to %s", binaryPath), nil
-		})
-		if err != nil {
-			return "", err
-		}
-		return binaryPath, nil
+		display = spinner.New(formatArtifactDownloadProgress(info.ArtifactName, 0, info.SizeInBytes))
+		display.Start()
+		defer display.Stop()
+		opts.progress = newArtifactProgressReporter(info.ArtifactName, display.Update)
 	}
 
-	// Silent mode - no progress output.
-	artifactPath, err := downloadPRArtifact(ctx, token, info)
+	artifactPath, err := downloadPRArtifactWithOptions(ctx, token, info, opts)
 	if err != nil {
+		if display != nil {
+			display.Error("Failed to download " + info.ArtifactName)
+		}
 		return "", err
 	}
 	defer os.Remove(artifactPath)
 
-	binaryPath, err = installArtifactBinaryToDir(versionDir, artifactPath)
+	if display != nil {
+		display.Update("Extracting " + info.ArtifactName)
+	}
+	binaryPath, err := installArtifactBinaryToDir(versionDir, artifactPath)
 	if err != nil {
+		if display != nil {
+			display.Error("Failed to install " + info.ArtifactName)
+		}
 		return "", err
+	}
+	if display != nil {
+		display.Success(fmt.Sprintf("Installed to %s", filesystem.DisplayPath(binaryPath)))
 	}
 	return binaryPath, nil
 }

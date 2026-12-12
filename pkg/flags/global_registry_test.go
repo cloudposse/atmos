@@ -497,7 +497,7 @@ func TestParseCastFlag(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
 		cmd.Flags().String(cfg.CastFlagName, "", "Cast recording")
 		v := viper.New()
-		v.Set(cfg.CastFlagName, "from-env.cast")
+		v.Set(cfg.CastFlagViperKey, "from-env.cast")
 		assert.Equal(t, "from-env.cast", parseCastFlag(cmd, v))
 	})
 
@@ -510,6 +510,30 @@ func TestParseCastFlag(t *testing.T) {
 }
 
 // TestParseGlobalFlags_AIFlag tests that the --ai flag is correctly parsed.
+// TestParseGlobalFlags_CastFromEnv verifies that ATMOS_CAST reaches ParseGlobalFlags
+// through the nested cast.target Viper key, and that it is absent when unset.
+func TestParseGlobalFlags_CastFromEnv(t *testing.T) {
+	newFlags := func(t *testing.T) string {
+		t.Helper()
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		require.NoError(t, parser.BindToViper(v))
+		return ParseGlobalFlags(cmd, v).Cast
+	}
+
+	t.Run("ATMOS_CAST populates the cast target", func(t *testing.T) {
+		t.Setenv(cfg.CastEnvVarName, "from-env.cast")
+		assert.Equal(t, "from-env.cast", newFlags(t))
+	})
+
+	t.Run("unset env leaves the cast target empty", func(t *testing.T) {
+		t.Setenv(cfg.CastEnvVarName, "")
+		assert.Empty(t, newFlags(t))
+	})
+}
+
 func TestParseGlobalFlags_AIFlag(t *testing.T) {
 	t.Run("defaults to false", func(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
@@ -735,6 +759,54 @@ func TestParseGlobalFlags_SettingsListMergeStrategyFlag(t *testing.T) {
 
 		inherited := leafCmd.InheritedFlags().Lookup("settings-list-merge-strategy")
 		require.NotNil(t, inherited, "subcommands must inherit settings-list-merge-strategy from RootCmd")
+	})
+}
+
+// TestParseGlobalFlags_LinksFlag verifies the --links global flag registration, default,
+// CLI value, and ATMOS_TERMINAL_LINKS environment variable handling.
+func TestParseGlobalFlags_LinksFlag(t *testing.T) {
+	t.Run("registered as persistent string flag with empty default", func(t *testing.T) {
+		rootCmd := &cobra.Command{Use: "atmos"}
+		NewGlobalOptionsBuilder().Build().RegisterPersistentFlags(rootCmd)
+
+		flag := rootCmd.PersistentFlags().Lookup("links")
+		require.NotNil(t, flag)
+		assert.Equal(t, "string", flag.Value.Type())
+		assert.Equal(t, "", flag.DefValue)
+		assert.Equal(t, "", flag.Shorthand)
+	})
+
+	t.Run("defaults to empty string", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+
+		assert.Equal(t, "", ParseGlobalFlags(cmd, v).Links)
+	})
+
+	t.Run("CLI flag value is parsed", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		_ = parser.BindToViper(v)
+		require.NoError(t, cmd.ParseFlags([]string{"--links", "clipboard"}))
+		require.NoError(t, parser.BindFlagsToViper(cmd, v))
+
+		assert.Equal(t, "clipboard", ParseGlobalFlags(cmd, v).Links)
+	})
+
+	t.Run("ATMOS_TERMINAL_LINKS env var is used when flag is absent", func(t *testing.T) {
+		t.Setenv("ATMOS_TERMINAL_LINKS", "raw")
+		cmd := &cobra.Command{Use: "test"}
+		v := viper.New()
+		parser := NewGlobalOptionsBuilder().Build()
+		parser.RegisterFlags(cmd)
+		require.NoError(t, parser.BindToViper(v))
+
+		assert.Equal(t, "raw", ParseGlobalFlags(cmd, v).Links)
 	})
 }
 

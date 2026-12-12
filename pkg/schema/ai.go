@@ -26,10 +26,10 @@ type AISettings struct {
 // AIProviderConfig contains configuration for a specific AI provider.
 type AIProviderConfig struct {
 	Model     string           `yaml:"model,omitempty" json:"model,omitempty" mapstructure:"model"`
-	ApiKey    string           `yaml:"api_key,omitempty" json:"api_key,omitempty" mapstructure:"api_key"` //nolint:gosec // G117: not a hardcoded credential, populated from !env YAML function
+	ApiKey    string           `yaml:"api_key,omitempty" json:"api_key,omitempty" mapstructure:"api_key"` // API key for the provider, typically supplied with the !env YAML function.
 	MaxTokens int              `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty" mapstructure:"max_tokens"`
 	BaseURL   string           `yaml:"base_url,omitempty" json:"base_url,omitempty" mapstructure:"base_url"` // For Ollama or custom endpoints
-	Cache     *AICacheSettings `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache,squash"`   // Token caching settings
+	Cache     *AICacheSettings `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache"`          // Token caching settings
 
 	// CLI provider fields (for claude-code, codex-cli, copilot-cli, gemini-cli).
 	Binary       string   `yaml:"binary,omitempty" json:"binary,omitempty" mapstructure:"binary"`
@@ -41,9 +41,15 @@ type AIProviderConfig struct {
 
 // AICacheSettings contains token caching configuration.
 type AICacheSettings struct {
-	Enabled                  bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`                                                          // Enable token caching
-	CacheSystemPrompt        bool `yaml:"cache_system_prompt,omitempty" json:"cache_system_prompt,omitempty" mapstructure:"cache_system_prompt"`                      // Cache system prompt (Anthropic only)
-	CacheProjectInstructions bool `yaml:"cache_project_instructions,omitempty" json:"cache_project_instructions,omitempty" mapstructure:"cache_project_instructions"` // Cache ATMOS.md content (Anthropic only)
+	Enabled                  *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`                                                          // Enable token caching (default: true when omitted)
+	CacheSystemPrompt        bool  `yaml:"cache_system_prompt,omitempty" json:"cache_system_prompt,omitempty" mapstructure:"cache_system_prompt"`                      // Cache system prompt (Anthropic and Bedrock)
+	CacheProjectInstructions bool  `yaml:"cache_project_instructions,omitempty" json:"cache_project_instructions,omitempty" mapstructure:"cache_project_instructions"` // Cache ATMOS.md content (Anthropic and Bedrock)
+}
+
+// IsEnabled reports whether token caching is enabled.
+// A nil receiver or an omitted `enabled` value means enabled; only an explicit `false` disables caching.
+func (c *AICacheSettings) IsEnabled() bool {
+	return c == nil || c.Enabled == nil || *c.Enabled
 }
 
 // AISessionSettings contains session management configuration.
@@ -69,8 +75,15 @@ type AIToolSettings struct {
 	// Enabled gates whether atmos ai chat/ask/exec initialize the tool subsystem at all.
 	// It does NOT gate the MCP server (`atmos mcp start`) — mcp.enabled is that command's
 	// own, sufficient opt-in, and tools are always registered for MCP regardless of this flag.
-	Enabled             bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	RequireConfirmation *bool `yaml:"require_confirmation,omitempty" json:"require_confirmation,omitempty" mapstructure:"require_confirmation"`
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
+	// Mode selects how tool execution is approved: `require_confirmation` (default) prompts
+	// for tools that need approval, `allow` never prompts but still honors `blocked`, and
+	// `yolo` bypasses every check including `blocked`. When set, it takes precedence over the
+	// deprecated `require_confirmation` and `yolo_mode` settings.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode" jsonschema:"enum=,enum=require_confirmation,enum=allow,enum=yolo"`
+	// Deprecated: use `mode` instead (`mode: allow` replaces `require_confirmation: false`).
+	// Ignored when `mode` is set.
+	RequireConfirmation *bool `yaml:"require_confirmation,omitempty" json:"require_confirmation,omitempty" mapstructure:"require_confirmation" jsonschema_extras:"deprecated=true,x-atmos-replacement=ai.tools.mode"`
 	// Allowed, when non-empty, restricts which tools are registered/exposed at all (by name
 	// pattern) AND auto-approves them (no confirmation prompt). Empty/unset means all tools
 	// are registered, subject to normal confirmation rules.
@@ -78,8 +91,9 @@ type AIToolSettings struct {
 	// Restricted lists tools (already in the allowed set) that always require confirmation.
 	Restricted []string `yaml:"restricted,omitempty" json:"restricted,omitempty" mapstructure:"restricted"`
 	// Blocked lists tools that are always denied outright.
-	Blocked  []string `yaml:"blocked,omitempty" json:"blocked,omitempty" mapstructure:"blocked"`
-	YOLOMode bool     `yaml:"yolo_mode,omitempty" json:"yolo_mode,omitempty" mapstructure:"yolo_mode"`
+	Blocked []string `yaml:"blocked,omitempty" json:"blocked,omitempty" mapstructure:"blocked"`
+	// Deprecated: use `mode: yolo` instead. Ignored when `mode` is set.
+	YOLOMode bool `yaml:"yolo_mode,omitempty" json:"yolo_mode,omitempty" mapstructure:"yolo_mode" jsonschema_extras:"deprecated=true,x-atmos-replacement=ai.tools.mode"`
 }
 
 // AIInstructionsSettings contains project instructions configuration.
@@ -90,10 +104,11 @@ type AIInstructionsSettings struct {
 
 // AIWebSearchSettings contains web search configuration.
 type AIWebSearchSettings struct {
-	Enabled      bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	GoogleAPIKey string `yaml:"google_api_key,omitempty" json:"google_api_key,omitempty" mapstructure:"google_api_key"` // For Google Custom Search
-	GoogleCSEID  string `yaml:"google_cse_id,omitempty" json:"google_cse_id,omitempty" mapstructure:"google_cse_id"`    // Google Custom Search Engine ID
-	MaxResults   int    `yaml:"max_results,omitempty" json:"max_results,omitempty" mapstructure:"max_results"`          // Maximum results to return
+	Enabled       bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
+	GoogleAPIKey  string `yaml:"google_api_key,omitempty" json:"google_api_key,omitempty" mapstructure:"google_api_key"`    // For Google Custom Search
+	GoogleCSEID   string `yaml:"google_cse_id,omitempty" json:"google_cse_id,omitempty" mapstructure:"google_cse_id"`       // Google Custom Search Engine ID
+	GoogleBaseURL string `yaml:"google_base_url,omitempty" json:"google_base_url,omitempty" mapstructure:"google_base_url"` // Custom Search JSON API URL (default: https://www.googleapis.com/customsearch/v1)
+	MaxResults    int    `yaml:"max_results,omitempty" json:"max_results,omitempty" mapstructure:"max_results"`             // Maximum results to return
 }
 
 // AIContextSettings contains automatic context discovery configuration.
@@ -112,6 +127,15 @@ type AIContextSettings struct {
 // AISkillConfig contains configuration for a custom AI skill.
 // Skills follow the Agent Skills open standard (https://agentskills.io).
 type AISkillConfig struct {
+	Source          string   `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
+	Ref             SkillRef `yaml:"ref,omitempty" json:"ref,omitempty,omitzero" mapstructure:"ref"`
+	Kind            string   `yaml:"kind,omitempty" json:"kind,omitempty" mapstructure:"kind"`
+	Subpath         string   `yaml:"subpath,omitempty" json:"subpath,omitempty" mapstructure:"subpath"`
+	Plugins         []string `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
+	Include         []string `yaml:"include,omitempty" json:"include,omitempty" mapstructure:"include"`
+	Exclude         []string `yaml:"exclude,omitempty" json:"exclude,omitempty" mapstructure:"exclude"`
+	Clients         []string `yaml:"clients,omitempty" json:"clients,omitempty" mapstructure:"clients"`
+	Scope           string   `yaml:"scope,omitempty" json:"scope,omitempty" mapstructure:"scope"`
 	DisplayName     string   `yaml:"display_name,omitempty" json:"display_name,omitempty" mapstructure:"display_name"`             // User-facing name
 	Description     string   `yaml:"description,omitempty" json:"description,omitempty" mapstructure:"description"`                // What this skill does
 	SystemPrompt    string   `yaml:"system_prompt,omitempty" json:"system_prompt,omitempty" mapstructure:"system_prompt"`          // Specialized instructions
