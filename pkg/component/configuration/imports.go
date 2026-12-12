@@ -18,12 +18,18 @@ import (
 // Static inspection rejects provider imports before entering a potentially effectful runtime.
 func ImportComponents(config *schema.AtmosConfiguration, uri string, declaration *schema.StackImport, staticOnly bool) (map[string]any, bool, error) {
 	defer perf.Track(nil, "configuration.ImportComponents")()
+	if declaration == nil {
+		declaration = &schema.StackImport{}
+	}
 	scheme, _, found := strings.Cut(uri, "://")
-	if !found || config == nil {
+	if config == nil {
 		return nil, false, nil
 	}
 	settings, configured := config.Components.Terraform.ConfigurationProviders[scheme]
-	if !configured {
+	if !found || !configured {
+		if declaration.Deployment != "" || declaration.Inputs != nil {
+			return nil, true, fmt.Errorf("%w: deployment and inputs require a configured component import provider", errUtils.ErrInvalidImport)
+		}
 		return nil, false, nil
 	}
 	// Provider discovery can evaluate HCL; static loads must not enter the runtime.
@@ -34,7 +40,18 @@ func ImportComponents(config *schema.AtmosConfiguration, uri string, declaration
 		return nil, true, err
 	}
 	imports := config.ComponentConfigurations.(schema.ComponentConfigurationImportRuntime)
-	components, handled, err := imports.ImportComponents(context.Background(), uri)
+	var components map[string]any
+	var handled bool
+	var err error
+	if declaration.Deployment != "" || declaration.Inputs != nil {
+		runtime, ok := imports.(schema.BoundComponentImportRuntime)
+		if !ok {
+			return nil, true, errUtils.ErrPluginUnsupportedExtension
+		}
+		components, handled, err = runtime.ImportWithBindings(context.Background(), uri, declaration.Deployment, declaration.Inputs)
+	} else {
+		components, handled, err = imports.ImportComponents(context.Background(), uri)
+	}
 	if err != nil || !handled {
 		return nil, handled, err
 	}

@@ -137,7 +137,7 @@ func isComponentDependentFolderOrFileChangedIndexed(
 
 		// Literal paths are answered from the index. Matching every dependency against every
 		// changed file made selection grow with units times changed files.
-		if !hasGlobMeta(changedFileOrFolderAbs) {
+		if dep.LiteralPath || !schema.HasDependencyGlob(changedFileOrFolderAbs) {
 			if (pathPatternSuffix == "" && filesIndex.isChangedFile(changedFileOrFolderAbs)) ||
 				(pathPatternSuffix != "" && filesIndex.hasChangedUnder(changedFileOrFolderAbs)) {
 				isChanged = true

@@ -2,6 +2,27 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-08"
+  key: auth.integrations.kubeconfig_order
+  kind: behavior
+  old: append the kubeconfig files of an identity's EKS, AKS and GKE integrations after the paths in an inherited KUBECONFIG, so the inherited file supplies the current context
+  new: put the kubeconfig files of an identity's EKS, AKS and GKE integrations ahead of the paths in an inherited KUBECONFIG, so the identity's cluster supplies the current context unless another identity shares that file
+  description: A command run under an identity targets that identity's cluster even when the shell exports a KUBECONFIG for another cluster, unless another identity that shares its kubeconfig file provisioned a context more recently; the inherited paths stay in the list, and earlier editions keep the inherited file first.
+  ref: https://atmos.tools/changelog/container-build-once
+- date: "2026-12-08"
+  key: hooks.step_before_on_failure
+  kind: behavior
+  old: a failing step or steps hook on a before.* event only logs a warning and the component operation proceeds
+  new: a failing step or steps hook on a before.* event fails the component operation unless the hook sets on_failure
+  description: Step hooks that run before a component operation fail closed by default, so an operation does not run without the step it depends on; after.* events keep warning, and an explicit on_failure always wins.
+  ref: https://atmos.tools/changelog/container-build-once
+- date: "2026-12-07"
+  key: components.terraform.unknown_sections
+  kind: behavior
+  old: ignore unknown sections under components.terraform (keys that are not an Atmos setting and that no built-in or enabled plugin provider claims)
+  new: reject unknown sections under components.terraform with a configuration error that names each key
+  description: A misspelled setting or a provider section for a plugin that is not enabled fails instead of being ignored; earlier editions keep ignoring such sections and warn about each one.
+  ref: https://github.com/cloudposse/atmos/pull/3772
 - date: "2026-12-05"
   key: config.standalone_fragments
   kind: behavior

@@ -15,6 +15,7 @@ const lightCodeTheme = require('prism-react-renderer').themes.oneLight;
 const darkCodeTheme = require('prism-react-renderer').themes.nightOwl;
 const latestReleasePlugin = require('./plugins/fetch-latest-release');
 const rehypeDtIds = require('./plugins/rehype-dt-ids');
+const remarkStackExample = require('./plugins/remark-stack-example');
 const remarkGithubAdmonitions = require('./plugins/remark-github-admonitions');
 const { getBuildDate } = require('./plugins/build-timestamp');
 
@@ -660,12 +661,13 @@ const config = {
                         return `https://github.com/cloudposse/atmos/edit/main/website/${versionDocsDirPath}/${docPath}`;
                     },
                     exclude: ['README.md', '**/_*/**', '**/_*'],
-                    remarkPlugins: [remarkGithubAdmonitions],
+                    remarkPlugins: [remarkGithubAdmonitions, remarkStackExample],
                     rehypePlugins: [rehypeDtIds],
                 },
+                pages: {remarkPlugins: [remarkStackExample]},
                 blog: {
                     routeBasePath: 'changelog',
-                    remarkPlugins: [remarkGithubAdmonitions],
+                    remarkPlugins: [remarkGithubAdmonitions, remarkStackExample],
                     showReadingTime: true,
                     postsPerPage: 'ALL',
                     blogSidebarCount: 'ALL',
@@ -815,6 +817,8 @@ const config = {
         }),
 
     customFields: {
+        // Point local/preview builds at the companion newsletter service when needed.
+        newsletterEmbedOrigin: process.env.ATMOS_NEWSLETTER_EMBED_ORIGIN || 'https://cloudposse.com',
         latestRelease: 'v0.0.0', // initial placeholder
         buildYear: getBuildDate().getUTCFullYear(),
         // Render downloads from the same revision as the deployed site, including PR casts.

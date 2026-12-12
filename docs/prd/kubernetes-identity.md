@@ -24,7 +24,7 @@ for k3s.
 - A native `kubernetes` identity family whose credential is a kubeconfig, sourced without a cloud.
 - Three sources/kinds: `kubernetes/emulator`, `kubernetes/kubeconfig`, `kubernetes/service-account`.
 - Inject `KUBECONFIG` into the subprocess environment via the existing env-composition path
-  (`composeEnvironmentVariables` already special-cases `KUBECONFIG` with colon-append + dedup).
+  (`KUBECONFIG` is a deduplicated colon-separated list; the identity's kubeconfig goes first).
 - Fit the existing auth model: root, non-cloud identities already exist (`ambient`, `atmospro`).
 
 ## Non-Goals
@@ -44,8 +44,10 @@ All `kubernetes/*` identities share a `kubeconfigCredential` implementing `ICred
 
 - `Authenticate(ctx, base)` produces the kubeconfig from the kind's source and writes it to a
   realm-scoped path.
-- `Environment()` returns `KUBECONFIG=<path>` — merged via the existing
-  `composeEnvironmentVariables` append/dedup so it composes with any pre-existing `KUBECONFIG`.
+- `Environment()` returns `KUBECONFIG=<path>` — placed ahead of any pre-existing `KUBECONFIG`, with
+  deduplication. Kubernetes clients take the current context, and duplicate cluster, user and context
+  names, from the first file, so the selected identity's cluster wins. Inherited files stay in the
+  list after it.
 - `Paths()` returns the kubeconfig file.
 - `Logout()` / `Cleanup()` removes the materialized file (idempotent, non-fatal).
 
@@ -118,8 +120,9 @@ as a fallback).
   kind implementations; register all in the identity factory next to the cloud kinds.
 - Schema: add the identity kinds and their fields in `pkg/schema/schema_auth.go`; update
   `pkg/datafetcher/schema/`.
-- `Environment()` → `KUBECONFIG` flows through the existing `composeEnvironmentVariables` append/dedup
-  in `pkg/auth/manager_environment.go`.
+- `Environment()` → `KUBECONFIG` is composed in `pkg/auth/manager_environment.go`: integration paths
+  first (in integration name order), inherited paths after, deduplicated. Editions before the
+  `auth.integrations.kubeconfig_order` transition keep the inherited paths first.
 - The `kubernetes/emulator` kind consumes the emulator profile via the narrow resolver seam injected
   into auth (no `pkg/emulator` ↔ `pkg/auth` cycle).
 - Confirm the auth chain/provider model tolerates a provider-less root identity — follow the
@@ -137,7 +140,8 @@ as a fallback).
   `certificate_authority` and `certificate_authority_data`.
 - **emulator kind:** harvest from a fake emulator profile; only `server:` rewritten to the live port;
   CA + client cert preserved; not-running → actionable error.
-- **Env composition:** `KUBECONFIG` appends/dedups with a pre-existing `KUBECONFIG`.
+- **Env composition:** the identity's `KUBECONFIG` entry comes before a pre-existing `KUBECONFIG`,
+  deduplicated; the pre-existing entries are kept.
 - **Negative path:** missing source config → clear error; provider-less root identity authenticates
   without a cloud chain.
 - Follow repo testing mandates: table-driven, `cmd.NewTestKit(t)` where applicable, cross-platform

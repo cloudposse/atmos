@@ -102,11 +102,38 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		result.ComponentOverridesSettings,
 	)
 
+	// Merge settings using deferred merge to handle YAML functions.
+	finalComponentSettings, settingsCtx, err := m.MergeWithDeferred(
+		mergeConfig,
+		[]map[string]any{
+			opts.GlobalSettings,
+			result.BaseComponentSettings,
+			result.ComponentSettings,
+			result.ComponentOverridesSettings,
+		},
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Write back unresolved function strings for callers that skip Stage 3. See vars above.
+	if err := m.ApplyDeferredMerges(settingsCtx, finalComponentSettings, mergeConfig, nil); err != nil {
+		return nil, nil, err
+	}
+	deferredContexts[cfg.SettingsSectionName] = settingsCtx
+
+	// Adapters may map a stack variable to a differently named module input.
+	// Resolve these after imports and mixins have supplied the stack variables,
+	// but before the component and its overrides are merged.
+	inputs, err := providerInputVars(atmosConfig, opts, result, finalComponentSettings)
+	if err != nil {
+		return nil, nil, err
+	}
 	// Merge vars using deferred merge to handle YAML functions.
 	finalComponentVars, varsCtx, err := m.MergeWithDeferred(
 		mergeConfig,
 		[]map[string]any{
-			opts.GlobalVars,
+			inputs.values,
 			result.BaseComponentVars,
 			result.ComponentVars,
 			result.ComponentOverridesVars,
@@ -127,27 +154,8 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 	if err := m.ApplyDeferredMerges(varsCtx, finalComponentVars, mergeConfig, nil); err != nil {
 		return nil, nil, err
 	}
+	varsCtx.FieldConversions = inputs.conversions
 	deferredContexts[cfg.VarsSectionName] = varsCtx
-
-	// Merge settings using deferred merge to handle YAML functions.
-	finalComponentSettings, settingsCtx, err := m.MergeWithDeferred(
-		mergeConfig,
-		[]map[string]any{
-			opts.GlobalSettings,
-			result.BaseComponentSettings,
-			result.ComponentSettings,
-			result.ComponentOverridesSettings,
-		},
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// Write back unresolved function strings for callers that skip Stage 3. See vars above.
-	if err := m.ApplyDeferredMerges(settingsCtx, finalComponentSettings, mergeConfig, nil); err != nil {
-		return nil, nil, err
-	}
-	deferredContexts[cfg.SettingsSectionName] = settingsCtx
 
 	// Merge env using deferred merge to handle YAML functions.
 	finalComponentEnv, envCtx, err := m.MergeWithDeferred(
