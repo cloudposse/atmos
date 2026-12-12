@@ -160,8 +160,10 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 			continue
 		}
 		var owner, repo string
+		lookupVersion := version
 		if inst, ok := locator.(*Installer); ok {
-			owner, repo, err = inst.ResolveInstalledIdentity(toolName, version)
+			record, lookupErr := inst.ResolveInstalledVersion(toolName, version)
+			owner, repo, lookupVersion, err = record.Owner, record.Repo, record.Version, lookupErr
 		} else {
 			owner, repo, err = locator.ParseToolSpec(toolName)
 		}
@@ -174,7 +176,7 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 		}
 
 		// Find the actual binary path (handles path inconsistencies).
-		binaryPath, err := locator.FindBinaryPath(owner, repo, version)
+		binaryPath, err := locator.FindBinaryPath(owner, repo, lookupVersion)
 		if errors.Is(err, errUtils.ErrFrozenLockfile) {
 			return nil, nil, err
 		}
@@ -191,7 +193,7 @@ func buildPathEntriesWithLocator(toolVersions *ToolVersions, locator InstallLoca
 
 		// Add every entrypoint directory (a onedir package exposes multiple
 		// commands that may live in different directories), deduplicated.
-		allPaths := entrypointBinaryPaths(locator, owner, repo, version, binaryPath)
+		allPaths := entrypointBinaryPaths(locator, owner, repo, lookupVersion, binaryPath)
 		pathEntries = appendUniqueDirs(pathEntries, seen, entrypointDirs(allPaths, relativeFlag))
 
 		// Record one entry per configured tool, keyed to its primary directory.

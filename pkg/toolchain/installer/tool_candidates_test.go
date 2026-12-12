@@ -137,7 +137,7 @@ func TestIncompleteMetadataErrors(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "installed-bindings"), nil, 0o600))
 	require.Error(t, inst.writeInstalledIdentity("selector", "1", "fixture/tool"))
 	require.NoError(t, os.WriteFile(inst.binDir, nil, 0o600))
-	_, _, err := inst.beginLockRecord(&registry.Tool{RepoOwner: "fixture", RepoName: "tool"}, "1", &verification.Result{Checksum: "verified"})
+	_, err := inst.beginLockRecord(&registry.Tool{RepoOwner: "fixture", RepoName: "tool"}, "1", &verification.Result{Checksum: "verified"})
 	require.Error(t, err)
 	// Embedded NUL cannot denote a file on any supported platform.
 	require.Error(t, inst.checkPendingLock("fixture", "tool", "1\x00"))

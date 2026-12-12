@@ -42,7 +42,7 @@ func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, ve
 	}
 
 	log.Debug("Created latest file", "path", latestFilePath, "version", version)
-	return i.recordSelectorLatest(owner, repo, version)
+	return i.recordSelectorLatest(ctx, owner, repo, version)
 }
 
 // ReadLatestFile reads the version from a "latest" file.

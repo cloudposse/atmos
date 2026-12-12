@@ -100,26 +100,26 @@ func (i *Installer) pendingLockMarker(owner, repo, version string) string {
 	return filepath.Join(dir, fmt.Sprintf(".pending-lock-%x", sha256.Sum256([]byte(version+"\x00"+i.lockFilePath))))
 }
 
-func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result *verification.Result) (string, bool, error) {
+func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result *verification.Result) (string, error) {
 	if !i.useLockFile || i.lockFilePath == "" || result == nil || result.Checksum == "" {
-		return "", false, nil
+		return "", nil
 	}
 	owner, repo := tool.PackageCoordinates()
 	path := i.pendingLockMarker(owner, repo, version)
 	if i.frozenLockFile {
-		return path, false, nil
+		return path, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), defaultMkdirPermissions); err != nil {
-		return "", false, err
+		return "", err
 	}
 	marker, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, defaultFileWritePermissions)
 	if errors.Is(err, os.ErrExist) {
-		return path, false, nil
+		return path, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	return path, true, marker.Close()
+	return path, marker.Close()
 }
 
 func finishLockRecord(path string) error {

@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -342,7 +344,7 @@ func (i *Installer) preserveInstalledIdentity(name, version string, selected too
 		return err
 	}
 	if latest && selected.source.Type == miseRegistryType {
-		return i.writeSelectorLatest(name, selected.owner, selected.repo, version)
+		return i.storeSelectorLatest(context.Background(), name, InstalledToolVersion{selected.owner, selected.repo, version}, true)
 	}
 	return nil
 }
@@ -383,14 +385,35 @@ func (i *Installer) selectorLatest(name string) (installedBinding, bool) {
 	return i.loadBinding(dir + ".latest")
 }
 
-func (i *Installer) recordSelectorLatest(owner, repo, version string) error {
+func (i *Installer) recordSelectorLatest(ctx context.Context, owner, repo, version string) error {
 	if i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
 		return nil
 	}
-	return i.writeSelectorLatest(i.selectedSpec, owner, repo, version)
+	return i.storeSelectorLatest(ctx, i.selectedSpec, InstalledToolVersion{owner, repo, version}, false)
 }
 
-func (i *Installer) writeSelectorLatest(name, owner, repo, version string) error {
+// ReuseInstalledTool commits the identity of the exact binary found before a batch skips its installation.
+func (i *Installer) ReuseInstalledTool(ctx context.Context, owner, repo, version string) (bool, error) {
+	defer perf.Track(nil, "installer.Installer.ReuseInstalledTool")()
+	_, actual, err := i.installedBinary(ctx, owner, repo, version)
+	if err != nil {
+		return false, nil
+	}
+	if i.Frozen() {
+		return true, nil
+	}
+	if version != latestSelector || i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
+		err := i.RememberInstalledIdentity(version)
+		return err == nil, err
+	}
+	if err := i.writeInstalledIdentity(i.selectedSpec, actual.Version, actual.Owner+"/"+actual.Repo); err != nil {
+		return false, err
+	}
+	err = i.storeSelectorLatest(ctx, i.selectedSpec, actual, true)
+	return err == nil, err
+}
+
+func (i *Installer) storeSelectorLatest(ctx context.Context, name string, actual InstalledToolVersion, preserve bool) error {
 	dir, err := i.bindingDir(name)
 	if err != nil || dir == "" {
 		return err
@@ -398,11 +421,19 @@ func (i *Installer) writeSelectorLatest(name, owner, repo, version string) error
 	if err := os.MkdirAll(filepath.Dir(dir), defaultMkdirPermissions); err != nil {
 		return err
 	}
-	data, err := json.Marshal(installedBinding{ID: owner + "/" + repo, Version: version})
-	if err != nil {
-		return err
-	}
-	return filesystem.NewOSFileSystem().WriteFileAtomic(dir+".latest", data, defaultFileWritePermissions)
+	path := dir + ".latest"
+	return filelock.New(path+".lock").WithExclusive(ctx, func() error {
+		if preserve {
+			if _, ok := i.loadBinding(path); ok {
+				return nil
+			}
+		}
+		data, err := json.Marshal(installedBinding{ID: actual.Owner + "/" + actual.Repo, Version: actual.Version})
+		if err != nil {
+			return err
+		}
+		return filesystem.NewOSFileSystem().WriteFileAtomic(path, data, defaultFileWritePermissions)
+	})
 }
 
 // InstalledToolVersion identifies the concrete native artifact stored for a selector.

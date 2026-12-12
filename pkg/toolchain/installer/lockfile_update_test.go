@@ -1,6 +1,8 @@
 package installer
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io/fs"
@@ -295,4 +297,42 @@ func TestVerifiedInstallRetainsDamagedCommitMarker(t *testing.T) {
 	require.FileExists(t, unrelated)
 	_, err = inst.FindBinaryPath("pkg", "fixture", "1")
 	require.ErrorIs(t, err, ErrToolNotFound)
+}
+
+func TestInterruptedGzipReinstallKeepsPendingMarker(t *testing.T) {
+	root := t.TempDir()
+	inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "toolchain.lock.yaml")}
+	tool := &registry.Tool{Type: "http", RepoOwner: "org", RepoName: "tool", Format: "gz"}
+	asset := filepath.Join(root, "tool.gz")
+	encode := func(body []byte) []byte {
+		var data bytes.Buffer
+		compressor, err := gzip.NewWriterLevel(&data, gzip.NoCompression)
+		require.NoError(t, err)
+		_, err = compressor.Write(body)
+		require.NoError(t, err)
+		require.NoError(t, compressor.Close())
+		return data.Bytes()
+	}
+	good := encode([]byte("verified binary"))
+	replacement := encode(bytes.Repeat([]byte("uncommitted replacement"), 4096))
+	download := downloadFallbackResult{assetPath: asset, effectiveURL: "https://fixture.invalid/tool.gz"}
+	result := &verification.Result{Checksum: "verified", ChecksumAlgorithm: "sha256"}
+	install := func(payload []byte) error {
+		require.NoError(t, os.WriteFile(asset, payload, 0o600))
+		_, err := inst.installVerifiedAsset(t.Context(), tool, "1", download, result)
+		return err
+	}
+	require.NoError(t, install(good))
+	require.Error(t, install(replacement[:len(replacement)/2]))
+	marker := inst.pendingLockMarker("org", "tool", "1")
+	require.FileExists(t, marker)
+	_, err := inst.FindBinaryPath("org", "tool", "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	require.NoError(t, install(good))
+	require.NoFileExists(t, marker)
+	binary, err := inst.FindBinaryPath("org", "tool", "1")
+	require.NoError(t, err)
+	body, err := os.ReadFile(binary)
+	require.NoError(t, err)
+	require.Equal(t, "verified binary", string(body))
 }

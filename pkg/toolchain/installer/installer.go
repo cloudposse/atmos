@@ -575,16 +575,13 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	marker, created, err := i.beginLockRecord(tool, version, verificationResult)
+	marker, err := i.beginLockRecord(tool, version, verificationResult)
 	if err != nil {
 		return "", err
 	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
 	if err != nil {
-		if created {
-			// Extraction restores any prior installation on failure.
-			err = errors.Join(err, os.Remove(marker))
-		}
+		// A failed extraction may have overwritten an existing binary. Keep the marker until repair succeeds.
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
 	}
 	if err := os.Chmod(binaryPath, defaultMkdirPermissions); err != nil {
@@ -1042,22 +1039,29 @@ func (i *Installer) loadToolFile(filePath string) (*registry.Tool, error) {
 // ResolveInstalledIdentity looks up a declaration without reading remote registries.
 func (i *Installer) ResolveInstalledIdentity(name, version string) (string, string, error) {
 	defer perf.Track(nil, "installer.Installer.ResolveInstalledIdentity")()
+	record, err := i.ResolveInstalledVersion(name, version)
+	return record.Owner, record.Repo, err
+}
+
+// ResolveInstalledVersion keeps a selector's concrete latest pin with its package coordinates.
+func (i *Installer) ResolveInstalledVersion(name, version string) (InstalledToolVersion, error) {
+	defer perf.Track(nil, "installer.Installer.ResolveInstalledVersion")()
 	resolver, ok := i.resolver.(*DefaultToolResolver)
 	if !ok {
-		return "", "", registry.ErrCatalogUnavailableOffline
+		return InstalledToolVersion{}, registry.ErrCatalogUnavailableOffline
 	}
 	if version == latestSelector {
 		if record := i.InstalledLatestVersion(name); record != nil {
-			return record.Owner, record.Repo, nil
+			return *record, nil
 		}
 	}
 	selection, err := resolver.selectTool(name, version, true)
 	if errors.Is(err, registry.ErrCatalogUnavailableOffline) {
 		if owner, repo, ok := i.readInstalledIdentity(name, version); ok {
-			return owner, repo, nil
+			return InstalledToolVersion{owner, repo, version}, nil
 		}
 	}
-	return selection.owner, selection.repo, err
+	return InstalledToolVersion{selection.owner, selection.repo, version}, err
 }
 
 // BindToolSpec retains a selected backend for subsequent inspection or installation.
@@ -1362,28 +1366,34 @@ func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...st
 // FindBinaryPathContext locates an executable and honors cancellation while reading the latest pointer.
 func (i *Installer) FindBinaryPathContext(ctx context.Context, owner, repo, version string, binaryName ...string) (string, error) {
 	defer perf.Track(nil, "installer.Installer.FindBinaryPathContext")()
+	path, _, err := i.installedBinary(ctx, owner, repo, version, binaryName...)
+	return path, err
+}
+
+func (i *Installer) installedBinary(ctx context.Context, owner, repo, version string, binaryName ...string) (string, InstalledToolVersion, error) {
 	if version == latestSelector {
 		if record := i.InstalledLatestVersion(i.selectedSpec); record != nil {
 			owner, repo, version = record.Owner, record.Repo, record.Version
 		}
 	}
 	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
-		return "", err
+		return "", InstalledToolVersion{}, err
 	}
 
 	// Handle "latest" keyword
 	if version == latestSelector {
 		actualVersion, err := i.readLatestFile(ctx, owner, repo)
 		if err != nil {
-			return "", fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
+			return "", InstalledToolVersion{}, fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
 		}
 		version = actualVersion
 	}
 
 	if err := i.checkPendingLock(owner, repo, version); err != nil {
-		return "", err
+		return "", InstalledToolVersion{}, err
 	}
-	return i.findInstalledBinary(owner, repo, version, binaryName...)
+	path, err := i.findInstalledBinary(owner, repo, version, binaryName...)
+	return path, InstalledToolVersion{owner, repo, version}, err
 }
 
 func (i *Installer) findInstalledBinary(owner, repo, version string, binaryName ...string) (string, error) {

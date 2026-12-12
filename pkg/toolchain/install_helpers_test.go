@@ -552,3 +552,57 @@ func TestMiseAquaSubpackagesHaveIndependentArtifacts(t *testing.T) {
 	require.NoError(t, err)
 	require.FileExists(t, sibling)
 }
+
+func TestMiseLatestCacheHitAndEnvironment(t *testing.T) {
+	const name = "mise:tool"
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tool.toml"), []byte(`backends=["aqua:team/tool"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: t.TempDir(), Registries: []schema.ToolchainRegistry{{Name: "local", Type: "mise", Source: dir}}}}
+	prev := GetAtmosConfig()
+	SetAtmosConfig(cfg)
+	t.Cleanup(func() { SetAtmosConfig(prev) })
+	inst := NewInstallerForConfig(cfg)
+	bound, owner, repo, err := inst.BindToolSpec(name, "latest")
+	require.NoError(t, err)
+	for _, version := range []string{"1", "2"} {
+		path := inst.GetBinaryPath(owner, repo, version, "tool")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o700))
+	}
+	require.NoError(t, bound.CreateLatestFile(owner, repo, "1"))
+	t.Run("repair failed selector write before skipping", func(t *testing.T) {
+		matches, err := filepath.Glob(filepath.Join(cfg.Toolchain.InstallPath, "installed-bindings", "*.latest"))
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		pointer := matches[0]
+		require.NoError(t, os.Remove(pointer))
+		require.NoError(t, os.Mkdir(pointer, 0o700))
+		t.Cleanup(func() {
+			if st, statErr := os.Stat(pointer); statErr == nil && st.IsDir() {
+				require.NoError(t, os.Remove(pointer))
+			}
+		})
+		require.Error(t, bound.CreateLatestFile(owner, repo, "1"))
+		tool := toolInfo{name: name, version: "latest"}
+		state, err := installOrSkipTool(inst, tool, false, false)
+		require.Error(t, err)
+		require.Equal(t, resultFailed, state)
+		require.NoError(t, os.Remove(pointer))
+		state, err = installOrSkipTool(inst, tool, false, false)
+		require.NoError(t, err)
+		require.Equal(t, resultSkipped, state)
+		require.NotNil(t, inst.InstalledLatestVersion(name))
+		require.Equal(t, "1", inst.InstalledLatestVersion(name).Version)
+	})
+	t.Run("environment uses the concrete selector pin", func(t *testing.T) {
+		require.NoError(t, bound.CreateLatestFile(owner, repo, "1"))
+		require.NoError(t, inst.CreateLatestFile(owner, repo, "2"))
+		manifest := &ToolVersions{Tools: map[string][]string{name: {"latest"}}}
+		entries, tools, err := buildPathEntriesWithLocator(manifest, inst, false)
+		require.NoError(t, err)
+		want := filepath.Dir(inst.GetBinaryPath(owner, repo, "1", "tool"))
+		require.Equal(t, []string{want}, entries)
+		require.Len(t, tools, 1)
+		require.Equal(t, want, tools[0].Path)
+	})
+}
