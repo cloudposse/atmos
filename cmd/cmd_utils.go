@@ -1406,7 +1406,8 @@ func executeCustomCommand(
 		// atmos isn't installed on the system PATH (fresh CI runners).
 		if execPath, execErr := os.Executable(); execErr == nil {
 			env = envpkg.EnsureBinaryInPath(env, execPath)
-			stepVars.EnsureBinaryInPath(execPath)
+			// The templates read the PATH entries the process receives, in the same order.
+			syncTemplatePath(stepVars, env)
 		}
 
 		if len(commandConfig.Env) > 0 && commandConfig.Verbose {

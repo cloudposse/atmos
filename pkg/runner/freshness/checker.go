@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/condition"
 	"github.com/cloudposse/atmos/pkg/hashfile"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -285,7 +289,10 @@ func (c *Checker) globArtifacts(baseDir string, patterns []string) (matches []st
 
 // artifactsHash hashes the regular artifact files among matches. Directories are left out, since
 // only file content identifies what the step produced, and so are FIFOs, sockets, and devices,
-// since opening one to read it can block.
+// since opening one to read it can block. A match that no longer exists (for example a link whose
+// target was removed) fails with ErrFreshnessArtifactMissing, and a match that cannot be inspected
+// fails with ErrFreshnessArtifactInspect: hashing the remaining files would describe a different
+// set of artifacts than the one the step produced.
 func (c *Checker) artifactsHash(matches []string) (string, error) {
 	files := make([]string, 0, len(matches))
 	seen := make(map[string]struct{}, len(matches))
@@ -294,7 +301,13 @@ func (c *Checker) artifactsHash(matches []string) (string, error) {
 			continue
 		}
 		seen[m] = struct{}{}
-		if info, err := os.Stat(m); err == nil && info.Mode().IsRegular() {
+		info, err := os.Stat(m)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", fmt.Errorf("%w: %s", errUtils.ErrFreshnessArtifactMissing, m)
+		case err != nil:
+			return "", fmt.Errorf("%w: %s: %w", errUtils.ErrFreshnessArtifactInspect, m, err)
+		case info.Mode().IsRegular():
 			files = append(files, m)
 		}
 	}
@@ -421,6 +434,8 @@ func (c *Checker) RecordSuccess(inputs *schema.Inputs, baseDir, stateDir, scope,
 // RecordStepSuccess records a step's success like RecordSuccess, and also the hash of the files
 // declared.Artifacts matches, so a later check skips the step only while its artifacts are still
 // the ones this run produced. Pass the same rendered declarations and identity the check uses.
+// When an artifact match cannot be hashed (it disappeared, or it cannot be inspected), no record is
+// saved and the error is returned, so a later check never compares against a partial digest.
 func (c *Checker) RecordStepSuccess(declared StepDeclarations, id StepIdentity) error {
 	defer perf.Track(nil, "freshness.Checker.RecordStepSuccess")()
 
@@ -511,6 +526,10 @@ func (c *Checker) checksumChanged(result *globResult, stateDir, key string) (boo
 	// The artifacts must still be the ones this record's run produced. Another run (for example
 	// the same step for another target) may have rewritten them since.
 	artifacts, err := c.artifactsHash(result.artifactMatches)
+	if errors.Is(err, errUtils.ErrFreshnessArtifactMissing) {
+		// An artifact that disappeared after the glob is missing, as one the glob never matched is.
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}

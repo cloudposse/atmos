@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,10 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"mvdan.cc/sh/v3/syntax"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	authTypes "github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -354,4 +358,106 @@ func TestExecuteWorkflow_DryRunDoesNotRecordFreshness(t *testing.T) {
 	assert.Equal(t, 1, countLines(t, runLog), "the live run after a dry run must execute")
 	require.NoError(t, ExecuteWorkflow(atmosConfig, "dry-run-freshness", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
 	assert.Equal(t, 1, countLines(t, runLog), "the live run records freshness, so the next run skips")
+}
+
+// TestExecuteWorkflow_TemplatedInputsEnvUsesStepStack verifies that a step env value reading
+// {{ .flags.stack }} renders with the step's own stack when it selects the step's inputs.sources,
+// not with the stack of the step before it. The api step's TARGET must select api.lock, so
+// editing web.lock leaves it skipped and editing api.lock runs it again.
+func TestExecuteWorkflow_TemplatedInputsEnvUsesStepStack(t *testing.T) {
+	tmpDir := t.TempDir()
+	apiLock := filepath.Join(tmpDir, "api.lock")
+	webLock := filepath.Join(tmpDir, "web.lock")
+	for _, path := range []string{apiLock, webLock} {
+		require.NoError(t, os.WriteFile(path, []byte("v1"), 0o644))
+	}
+	webLog := filepath.Join(tmpDir, "web-runs.txt")
+	apiLog := filepath.Join(tmpDir, "api-runs.txt")
+	workflowDef := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{
+		{Name: "web", Command: appendLineCommand(t, webLog), Type: "shell", Stack: "web", WorkingDirectory: tmpDir},
+		{
+			Name:             "api",
+			Command:          appendLineCommand(t, apiLog),
+			Type:             "shell",
+			Stack:            "api",
+			WorkingDirectory: tmpDir,
+			Env:              map[string]string{"TARGET": "{{ .flags.stack }}"},
+			Inputs:           &schema.Inputs{Sources: []string{"{{ .env.TARGET }}.lock"}},
+		},
+	}}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	run := func() {
+		require.NoError(t, ExecuteWorkflow(atmosConfig, "templated-inputs-env-stack", "/path/to/workflow.yaml", workflowDef, false, "", "", ""))
+	}
+
+	run()
+	run()
+	require.Equal(t, 1, countLines(t, apiLog), "precondition: an unchanged run skips the api step")
+
+	require.NoError(t, os.WriteFile(webLock, []byte("v2"), 0o644))
+	run()
+	assert.Equal(t, 1, countLines(t, apiLog), "editing web.lock must not rerun the api step")
+
+	require.NoError(t, os.WriteFile(apiLock, []byte("v2"), 0o644))
+	run()
+	assert.Equal(t, 2, countLines(t, apiLog), "editing api.lock must rerun the api step")
+	assert.Equal(t, 4, countLines(t, webLog), "the web step has no inputs and runs every time")
+}
+
+// TestRenderWorkflowFreshnessDeclarations_IdentityEnv verifies that a step with an identity renders
+// patterns that read {{ .env.* }} with the identity's environment, which replaces keys such as
+// AWS_PROFILE exactly as it does when the step runs, and that a step whose patterns read no env
+// value never prepares the identity.
+func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
+	ResetStepExecutorState()
+	t.Cleanup(ResetStepExecutorState)
+	initStepExecutorWithStages(&schema.WorkflowDefinition{})
+	step := &schema.WorkflowStep{Name: "build", Type: "shell"}
+	baseEnv := []string{"AWS_PROFILE=old"}
+
+	t.Run("identity environment replaces the inherited value", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		manager := authTypes.NewMockAuthManager(ctrl)
+		manager.EXPECT().GetCachedCredentials(gomock.Any(), "build").Return(&authTypes.WhoamiInfo{}, nil)
+		manager.EXPECT().PrepareShellEnvironment(gomock.Any(), "build", gomock.Any()).
+			DoAndReturn(func(_ any, _ string, env []string) ([]string, error) {
+				return append(env, "AWS_PROFILE=build"), nil
+			})
+		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
+		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
+
+		got, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"build.lock"}, got.Inputs.Sources)
+	})
+
+	t.Run("patterns that read no env value do not prepare the identity", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		manager := authTypes.NewMockAuthManager(ctrl) // Any call fails the test.
+		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .flags.stack }}.lock", "main.go"}}}
+		params := workflowFreshnessEnvParams{baseEnv: baseEnv, stack: "dev", identity: "build", authManager: manager}
+
+		got, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"dev.lock", "main.go"}, got.Inputs.Sources)
+	})
+
+	t.Run("an identity environment that cannot be prepared fails the step", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		manager := authTypes.NewMockAuthManager(ctrl)
+		manager.EXPECT().GetCachedCredentials(gomock.Any(), "build").Return(&authTypes.WhoamiInfo{}, nil)
+		manager.EXPECT().PrepareShellEnvironment(gomock.Any(), "build", gomock.Any()).Return(nil, errors.New("boom"))
+		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
+		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
+
+		_, err := renderWorkflowFreshnessDeclarations(step, params, declared)
+		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
+	})
+
+	t.Run("a step without an identity keeps the inherited value", func(t *testing.T) {
+		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
+		got, err := renderWorkflowFreshnessDeclarations(step, workflowFreshnessEnvParams{baseEnv: baseEnv}, declared)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"old.lock"}, got.Inputs.Sources)
+	})
 }

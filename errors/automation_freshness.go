@@ -11,4 +11,10 @@ var (
 	// ErrFreshnessEnvDeferred identifies a step environment value that only exists once the step
 	// runs, such as a value produced by valueCommand.
 	ErrFreshnessEnvDeferred = errors.New("the value is produced when the step runs")
+	// ErrFreshnessArtifactMissing identifies an artifacts.paths match that no longer exists when its
+	// content is hashed, such as a link whose target was removed.
+	ErrFreshnessArtifactMissing = errors.New("artifact matched by artifacts.paths no longer exists")
+	// ErrFreshnessArtifactInspect identifies an artifacts.paths match whose file could not be
+	// inspected, for example because permission was denied.
+	ErrFreshnessArtifactInspect = errors.New("failed to inspect an artifact matched by artifacts.paths")
 )

@@ -1,9 +1,13 @@
 package schema
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-viper/mapstructure/v2"
+	stjsonschema "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -112,4 +116,52 @@ func TestStepReady_DecodeYAMLRejectsDuplicateStreams(t *testing.T) {
 	// Distinct streams and pattern lists stay valid.
 	require.NoError(t, yaml.Unmarshal([]byte("type: shell\nbackground: true\nready: {stdout: [a, b], stderr: c, output: [d]}"), &step))
 	assert.Equal(t, &StepReady{Stdout: []string{"a", "b"}, Stderr: []string{"c"}, Output: []string{"d"}}, step.Ready)
+}
+
+// TestStepReady_PublishedSchemasMatchDecoder checks that both published schemas accept exactly the
+// `ready:` values the decoder accepts, so an editor warns before workflow loading fails.
+func TestStepReady_PublishedSchemasMatchDecoder(t *testing.T) {
+	schemaDir := filepath.Join("..", "datafetcher", "schema", "atmos")
+	locations := []struct{ file, pointer string }{
+		{filepath.Join(schemaDir, "config", "1.0.json"), "#/$defs/WorkflowStep/properties/ready"},
+		{filepath.Join(schemaDir, "config", "1.0.json"), "#/$defs/Task/properties/ready"},
+		{filepath.Join(schemaDir, "manifest", "1.0.json"), "#/definitions/workflow_step/properties/ready"},
+	}
+	values := []struct {
+		yaml  string
+		valid bool
+	}{
+		{`ready: listening`, true},
+		{`ready: {stdout: [], stderr: ready}`, true},
+		{`ready: {output: [a, b]}`, true},
+		{`ready: {stderr: x}`, true},
+		{`ready: ""`, false},
+		{`ready: "   "`, false},
+		{`ready: {}`, false},
+		{`ready: {stdout: []}`, false},
+		{`ready: {stdout: [], stderr: [], output: []}`, false},
+		{`ready: {stdout: ~}`, false},
+	}
+	for _, loc := range locations {
+		data, err := os.ReadFile(loc.file)
+		require.NoError(t, err)
+		compiler := stjsonschema.NewCompiler()
+		require.NoError(t, compiler.AddResource("schema.json", bytes.NewReader(data)))
+		readySchema, err := compiler.Compile("schema.json" + loc.pointer)
+		require.NoError(t, err)
+		for _, v := range values {
+			t.Run(loc.file+loc.pointer+" "+v.yaml, func(t *testing.T) {
+				var decoded struct {
+					Ready *StepReady `yaml:"ready"`
+				}
+				decodeErr := yaml.Unmarshal([]byte(v.yaml), &decoded)
+				require.Equal(t, v.valid, decodeErr == nil, "precondition: the decoder's verdict")
+
+				var doc map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(v.yaml), &doc))
+				schemaErr := readySchema.Validate(doc["ready"])
+				assert.Equal(t, v.valid, schemaErr == nil, "schema verdict: %v", schemaErr)
+			})
+		}
+	}
 }

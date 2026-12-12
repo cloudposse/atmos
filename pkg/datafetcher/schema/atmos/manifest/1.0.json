@@ -4407,12 +4407,20 @@
           "description": "Readiness check of a `background: true` shell step: a regex matched against the combined output (stdout then stderr), or a mapping of stdout, stderr, and output to patterns. The step is ready the first time its output matches; wait, wait-all, and the implicit gate before the next foreground step block until then.",
           "oneOf": [
             {
-              "type": "string"
+              "type": "string",
+              "pattern": "\\S"
             },
             {
               "type": "object",
               "additionalProperties": false,
               "minProperties": 1,
+              "not": {
+                "properties": {
+                  "stdout": {"type": "array", "maxItems": 0},
+                  "stderr": {"type": "array", "maxItems": 0},
+                  "output": {"type": "array", "maxItems": 0}
+                }
+              },
               "properties": {
                 "stdout": {
                   "description": "Regex patterns; stdout must match at least one.",

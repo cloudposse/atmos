@@ -645,6 +645,15 @@ func ExecuteWorkflow(
 		if stepIdentity == "" && commandLineIdentity != "" {
 			stepIdentity = commandLineIdentity
 		}
+		// The step's env values, freshness patterns, and command all render with its own stack, so set
+		// it before anything renders; a stale stack from the previous step must never reach them.
+		workflowVars.SetFlag("stack", finalStack)
+		// Publishing authenticates only after target and dry-run validation, so its environment
+		// never carries the identity (see environmentIdentity below).
+		freshnessIdentity := stepIdentity
+		if strings.TrimSpace(step.Type) == "publish" {
+			freshnessIdentity = ""
+		}
 
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
 		conditionContext.Status = conditionStatus
@@ -661,6 +670,8 @@ func ExecuteWorkflow(
 			persistentEnv: persistentEnv,
 			baseEnv:       baseEnv,
 			stack:         finalStack,
+			identity:      freshnessIdentity,
+			authManager:   authManager,
 		}
 		// renderDeclared renders the step's freshness declarations into declared. It reports false
 		// when the step failed on its environment (recorded as a step failure) and returns any
@@ -691,7 +702,6 @@ func ExecuteWorkflow(
 			// (workflow env, persistent env-step exports, step env, identity), for the image references rendered with
 			// the step's own template variables, including the stack flag it runs with and the environment it runs with as `.env`
 			// (the copy in declared).
-			workflowVars.SetFlag("stack", finalStack)
 			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
 			facts, factsErr := computeWorkflowStepFacts(freshnessChecker, &declared, id, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen})
 			if factsErr != nil {

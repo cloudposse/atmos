@@ -532,20 +532,35 @@ func overrideComponentConfigurations(r *jsonschema.Reflector, root *jsonschema.S
 
 // readySchema models a background step's `ready:` readiness check: a pattern matched against
 // the combined output, or a mapping of stdout/stderr/output to a pattern or a list of patterns.
+// It accepts what the decoder accepts (see schema.StepReady): a scalar pattern must not be blank,
+// and a mapping must list at least one pattern across its streams, so `{stdout: [], stderr: ready}`
+// is valid while `{stdout: []}` is not.
 func readySchema() *jsonschema.Schema {
-	minReadyFields := uint64(1)
+	minOne := uint64(1)
 	patterns := func(description string) *jsonschema.Schema {
 		return &jsonschema.Schema{Description: description, AnyOf: []*jsonschema.Schema{
 			{Type: typeString},
 			{Type: typeArray, Items: &jsonschema.Schema{Type: typeString}},
 		}}
 	}
+	streams := []string{"stdout", "stderr", "output"}
 	properties := jsonschema.NewProperties()
-	properties.Set("stdout", patterns("Patterns; stdout must match at least one."))
-	properties.Set("stderr", patterns("Patterns; stderr must match at least one."))
-	properties.Set("output", patterns("Patterns; stdout followed by stderr must match at least one."))
+	properties.Set(streams[0], patterns("Patterns; stdout must match at least one."))
+	properties.Set(streams[1], patterns("Patterns; stderr must match at least one."))
+	properties.Set(streams[2], patterns("Patterns; stdout followed by stderr must match at least one."))
+	// The mapping must list a pattern: not every stream it sets may be an empty list or null. The
+	// check is a `not` without `required` (partial configs validate standalone), which the
+	// nullable-authoring pass leaves as written, so a null stream never counts as a pattern.
+	maxZero := uint64(0)
+	allEmpty := jsonschema.NewProperties()
+	for _, stream := range streams {
+		allEmpty.Set(stream, &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+			{Type: typeArray, MaxItems: &maxZero},
+			{Type: typeNull},
+		}})
+	}
 	return &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
-		{Type: typeString, Description: "Pattern matched against the combined output (stdout then stderr)."},
-		{Type: typeObject, Properties: properties, AdditionalProperties: jsonschema.FalseSchema, MinProperties: &minReadyFields},
+		{Type: typeString, Pattern: `\S`, Description: "Pattern matched against the combined output (stdout then stderr)."},
+		{Type: typeObject, Properties: properties, AdditionalProperties: jsonschema.FalseSchema, MinProperties: &minOne, Not: &jsonschema.Schema{Properties: allEmpty}},
 	}}
 }

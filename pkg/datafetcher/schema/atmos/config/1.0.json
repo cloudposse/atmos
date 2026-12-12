@@ -13507,9 +13507,47 @@
           "anyOf": [
             {
               "type": "string",
+              "pattern": "\\S",
               "description": "Pattern matched against the combined output (stdout then stderr)."
             },
             {
+              "not": {
+                "properties": {
+                  "stdout": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stderr": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
               "properties": {
                 "stdout": {
                   "anyOf": [
@@ -13590,6 +13628,9 @@
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."
@@ -19385,9 +19426,47 @@
           "anyOf": [
             {
               "type": "string",
+              "pattern": "\\S",
               "description": "Pattern matched against the combined output (stdout then stderr)."
             },
             {
+              "not": {
+                "properties": {
+                  "stdout": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stderr": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
               "properties": {
                 "stdout": {
                   "anyOf": [
@@ -19468,6 +19547,9 @@
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."

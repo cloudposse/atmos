@@ -45,6 +45,9 @@ commands:
     flags:
       - name: variant
         type: string
+    env:
+      - key: BUILD_DIR
+        value: services
     steps:
       - name: compile
         type: shell
@@ -56,7 +59,7 @@ commands:
             - "{{ .env.BUILD_DIR }}/src/**"         # Environment variable.
 ```
 
-Running `atmos build api --variant=dev` tracks `builds/api/**` and `configs/dev.yaml`. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
+Running `atmos build api --variant=dev` tracks `builds/api/**`, `configs/dev.yaml`, and `services/src/**`, where `services` comes from the command's `BUILD_DIR` env value. In a custom command, a pattern that reads an env value that is not set fails the run, so set every key the patterns read in the command or step `env`, or export it before running the command. Editing `builds/api/main.go` reruns the step, while editing `builds/web/main.go` keeps it skipped. The recorded checksum is keyed by the rendered patterns, so each target keeps its own freshness state.
 
 The variables match what each runner exposes to `command`:
 
@@ -65,7 +68,7 @@ The variables match what each runner exposes to `command`:
   <dd>`.Arguments.<name>`, `.Flags.<name>` (also `.flags.<name>`), `.TrailingArgs`, `.Cwd`, and `.env.<NAME>` (also `.Env.<NAME>`). Atmos builds the environment in the same order as the step's execution environment: the process environment, then the global `env` from `atmos.yaml`, then the custom component's `env` section, then the command-level `env` list in order, then the Atmos binary's directory on `PATH`, then the identity's credentials, then the step's own `env`. A later layer wins on a key collision. Each command-level value renders with the arguments, flags, and the `env` values before it, so a value reads the earlier value of a key that a later entry sets. Each step `env` value renders with everything before it. A value written with `!literal` is used as written. Component data such as `.ComponentConfig` and the component's `env` section load only after the step is selected to run, identity credentials are prepared only then, and a `valueCommand` runs only when the step runs. A value that needs any of them stays unresolved while the patterns render: a key the component `env` or the identity may set stays unresolved unless a later layer sets it. A later layer that sets the same key replaces the unresolved value, and a later value that reads the key stays unresolved too, even when the key only decides a condition such as `{{ if eq .env.REGION "us-east-1" }}`. A pattern that reads an unresolved value, through any access form and even in a condition, stops the run before the step starts with an error naming the key. A pattern that passes the whole `env` map or the root data to a function, or reads a key computed at render time, counts as reading every value. A pattern that uses only other values renders normally, and a step whose patterns are all literal builds no environment.</dd>
 
   <dt>Workflows</dt>
-  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`, where `.flags.stack` holds the step's own effective stack (the `--stack` flag, then the step `stack`, then the workflow `stack`); and `.steps.<name>` results of earlier steps. A workflow or step `env` value that fails to render fails the step before its freshness is checked.</dd>
+  <dd>`.env.<NAME>` with the process environment, the workflow `env`, values exported by earlier `env` steps, and the step's own `env`; `.flags.<name>`, where `.flags.stack` holds the step's own effective stack (the `--stack` flag, then the step `stack`, then the workflow `stack`); and `.steps.<name>` results of earlier steps. The workflow and step `env` values render with the same `.flags.stack`, as they do when the step runs. When the step runs with an identity (its `identity`, or the `--identity` flag) and a pattern reads an `.env` value, the identity's environment is applied too, since it can replace keys such as `AWS_PROFILE`; Atmos uses cached credentials or authenticates, as it does when the step runs. A step without an identity, or whose patterns read no `.env` value, does not authenticate to render its patterns. A workflow or step `env` value that fails to render, or an identity environment that cannot be prepared, fails the step before its freshness is checked.</dd>
 
   <dt>Hooks</dt>
   <dd>The same data every other field of a hook step renders with, including `.env.<NAME>` from the hook's `env`. A hook step's whole payload, its patterns included, renders before its `when` is evaluated, so a pattern that fails to render fails the hook even when `when` would skip the step.</dd>
@@ -79,7 +82,7 @@ A template that fails to render stops the run with an error naming the step, the
 
 A checksum over zero files never changes. When the `sources` patterns of a step together match no files and the step's `when` evaluates `checksum.changed` or `timestamp.changed` (the default `when` does), Atmos sets both facts to `true` and logs a warning that names the step and its patterns. With the default `when`, the step then runs on every invocation. Fix the patterns, or create the files they point at, to restore skipping.
 
-The step's `when` still decides whether the step runs. A condition such as `checksum.changed && false` still skips the step. A condition that reads only the structured [`sources`](#advanced-structured-records) records gets no fallback and no warning, and sees an empty list. Steps that declare only [`artifacts`](/steps/artifacts) keep their usual behavior: they skip once every artifact exists.
+The step's `when` still decides whether the step runs. A condition such as `checksum.changed && false` still skips the step. A condition that reads only the structured [`sources`](#advanced-structured-records) records gets no fallback and no warning, and sees an empty list. The fallback does not apply to steps that declare only [`artifacts`](/steps/artifacts). Such a step follows the usual checksum rules: it runs when an artifact is missing, when it has no recorded run, or when its artifacts are no longer the ones its last successful run produced.
 
 ## Facts exposed to `when`
 

@@ -616,3 +616,53 @@ func TestCustomCommandStepRenderVars_StepEnvDoesNotLeak(t *testing.T) {
 	assert.Equal(t, "old:", after, "the step env must not reach the shared variables")
 	assert.Same(t, shared, customCommandStepRenderVars(shared, nil), "a step without env renders with the shared variables")
 }
+
+// TestCustomCommandFreshnessPathFollowsExecutionOrder verifies that the freshness template
+// environment adjusts the same PATH entry as execution when the inherited environment uses one
+// case (Windows `Path`) and the command env sets another (`PATH`). Execution adjusts the first
+// PATH entry of its ordered environment, whatever its case, and the templates then read the PATH
+// entries the process receives.
+func TestCustomCommandFreshnessPathFollowsExecutionOrder(t *testing.T) {
+	execPath, err := os.Executable()
+	require.NoError(t, err)
+	binDir := filepath.Dir(execPath)
+	sep := string(os.PathListSeparator)
+	inherited := "inherited" + sep + binDir
+	commandEnv := []schema.CommandEnv{{Key: "PATH", Value: "override"}}
+
+	t.Run("first PATH key comes from the ordered base, then the command env", func(t *testing.T) {
+		assert.Equal(t, "Path", firstPathKey([]string{"HOME=/h", "Path=" + inherited}, commandEnv))
+		assert.Equal(t, "PATH", firstPathKey([]string{"HOME=/h"}, commandEnv))
+		assert.Empty(t, firstPathKey([]string{"HOME=/h"}, nil))
+	})
+
+	for i := 0; i < 20; i++ {
+		// Map iteration order varies between runs; the result must not.
+		templateEnv := map[string]string{"Path": inherited, "PATH": "override"}
+		ensureBinaryInTemplatePath(templateEnv, "Path")
+		require.Equal(t, inherited, templateEnv["Path"], "the inherited entry already holds the binary directory")
+		require.Equal(t, "override", templateEnv["PATH"], "execution leaves the command's PATH unchanged")
+	}
+
+	// Execution: the ordered process environment, adjusted the same way, then copied into the templates.
+	processEnv := envpkg.UpdateEnvVar([]string{"Path=" + inherited}, "PATH", "override")
+	processEnv = envpkg.EnsureBinaryInPath(processEnv, execPath)
+	vars := newFreshnessStepVars(t)
+	vars.SetEnv("Path", inherited)
+	vars.SetEnv("PATH", "override")
+	syncTemplatePath(vars, processEnv)
+	assert.Equal(t, inherited, vars.Env["Path"])
+	assert.Equal(t, "override", vars.Env["PATH"], "the templates read the PATH the process receives")
+
+	t.Run("adds PATH when execution has none", func(t *testing.T) {
+		templateEnv := map[string]string{"HOME": "/h"}
+		ensureBinaryInTemplatePath(templateEnv, "")
+		assert.Equal(t, binDir, templateEnv["PATH"])
+	})
+
+	t.Run("prepends the binary directory to the entry execution adjusts", func(t *testing.T) {
+		templateEnv := map[string]string{"PATH": "override"}
+		ensureBinaryInTemplatePath(templateEnv, "PATH")
+		assert.Equal(t, binDir+sep+"override", templateEnv["PATH"])
+	})
+}

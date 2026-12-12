@@ -533,3 +533,66 @@ func TestChecker_TargetsInSourcesKeepSeparateRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestChecker_VanishedArtifactMatchIsMissingNotPartialDigest(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	out := filepath.Join(tmpDir, "out.bin")
+	// The glob reports a match whose target no longer exists, as a link to a removed file does.
+	gone := filepath.Join(tmpDir, "gone.bin")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("out"), 0o644))
+	matches := map[string][]string{"main.go": {src}, "*.bin": {out, gone}}
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: matches}), WithStateStore(newFakeStateStore()))
+	declared := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"main.go"}}, Artifacts: &schema.Artifacts{Paths: []string{"*.bin"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+
+	err := checker.RecordStepSuccess(declared, id)
+	require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactMissing, "no digest of the remaining files is saved")
+
+	facts, err := checker.Compute(checksumChangedCondition(t), declared, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "with no record saved, the step runs")
+}
+
+func TestChecker_VanishedArtifactAfterRecordRunsTheStep(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	out := filepath.Join(tmpDir, "out.bin")
+	extra := filepath.Join(tmpDir, "extra.bin")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	require.NoError(t, os.WriteFile(out, []byte("out"), 0o644))
+	require.NoError(t, os.WriteFile(extra, []byte("extra"), 0o644))
+	matches := map[string][]string{"main.go": {src}, "*.bin": {out, extra}}
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: matches}), WithStateStore(newFakeStateStore()))
+	declared := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"main.go"}}, Artifacts: &schema.Artifacts{Paths: []string{"*.bin"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+	when := checksumChangedCondition(t)
+
+	require.NoError(t, checker.RecordStepSuccess(declared, id))
+	facts, err := checker.Compute(when, declared, id)
+	require.NoError(t, err)
+	require.False(t, facts.ChecksumChanged, "precondition: the recorded artifacts are unchanged")
+
+	// The glob still reports extra.bin, but it disappeared before it could be hashed.
+	require.NoError(t, os.Remove(extra))
+	facts, err = checker.Compute(when, declared, id)
+	require.NoError(t, err)
+	assert.True(t, facts.ChecksumChanged, "an artifact that disappeared is missing, not a smaller digest")
+}
+
+func TestChecker_UninspectableArtifactMatchReturnsError(t *testing.T) {
+	tmpDir := t.TempDir()
+	src := filepath.Join(tmpDir, "main.go")
+	require.NoError(t, os.WriteFile(src, []byte("src"), 0o644))
+	// A NUL byte makes os.Stat fail with an error other than "does not exist" on every platform.
+	bad := filepath.Join(tmpDir, "bad") + "\x00.bin"
+	matches := map[string][]string{"main.go": {src}, "*.bin": {bad}}
+	checker := NewChecker(WithGlobber(fakeGlobber{matches: matches}), WithStateStore(newFakeStateStore()))
+	declared := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"main.go"}}, Artifacts: &schema.Artifacts{Paths: []string{"*.bin"}}}
+	id := StepIdentity{BaseDir: tmpDir, StateDir: tmpDir, Scope: "cmd:x", StepName: "build"}
+
+	err := checker.RecordStepSuccess(declared, id)
+	require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactInspect)
+	assert.NotErrorIs(t, err, errUtils.ErrFreshnessArtifactMissing)
+}

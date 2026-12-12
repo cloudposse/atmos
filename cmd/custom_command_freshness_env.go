@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -143,8 +144,12 @@ func customCommandFreshnessEnv(stepVars *stepPkg.Variables, params *customComman
 	}
 
 	// Execution re-adds the running binary's directory to PATH after the command env, since a
-	// command env can replace PATH; step env values render with the adjusted PATH.
-	commandLayer.Adjust = ensureBinaryInTemplatePath
+	// command env can replace PATH; step env values render with the adjusted PATH. Execution
+	// adjusts the first PATH entry of its ordered environment, whatever its case (Windows uses
+	// "Path"), so the template environment adjusts the same key.
+	base := customCommandBaseEnv(params.atmosConfig)
+	pathKey := firstPathKey(base, params.commandConfig.Env)
+	commandLayer.Adjust = func(env map[string]string) { ensureBinaryInTemplatePath(env, pathKey) }
 	layers := make([]stepPkg.FreshnessEnvLayer, 0, 4)
 	if params.componentEnv {
 		layers = append(layers, stepPkg.FreshnessEnvLayer{Name: "component env", Opaque: true})
@@ -156,25 +161,65 @@ func customCommandFreshnessEnv(stepVars *stepPkg.Variables, params *customComman
 	layers = append(layers, stepLayer)
 
 	return stepVars.FreshnessEnv(&stepPkg.FreshnessEnvRequest{
-		Base:     envSliceToTemplateMap(customCommandBaseEnv(params.atmosConfig)),
+		Base:     envSliceToTemplateMap(base),
 		Layers:   layers,
 		Declared: params.declared,
 	})
 }
 
+// firstPathKey returns the key of the PATH entry that execution's ordered environment holds first
+// after the command env is applied: the first PATH key of any case in base, then, when base has
+// none, the first one the command env adds (a command env key replaces an exact-case entry in
+// place and appends any other). It returns "" when neither sets PATH.
+func firstPathKey(base []string, commandEnv []schema.CommandEnv) string {
+	for _, entry := range base {
+		if key, _, ok := strings.Cut(entry, envKeyValueSep); ok && strings.EqualFold(key, envPathKey) {
+			return key
+		}
+	}
+	for _, v := range commandEnv {
+		if key := strings.TrimSpace(v.Key); strings.EqualFold(key, envPathKey) {
+			return key
+		}
+	}
+	return ""
+}
+
+const (
+	// The canonical name of the executable search path variable.
+	envPathKey = "PATH"
+	// The separator between the key and the value of a KEY=VALUE environment entry.
+	envKeyValueSep = "="
+)
+
 // ensureBinaryInTemplatePath puts the running binary's directory on the PATH of env, as execution
-// does after applying the command env.
-func ensureBinaryInTemplatePath(env map[string]string) {
+// does after applying the command env: it adjusts pathKey, the PATH entry execution adjusts (see
+// firstPathKey), and adds PATH when there is none.
+func ensureBinaryInTemplatePath(env map[string]string, pathKey string) {
 	execPath, err := os.Executable()
 	if err != nil {
 		return
 	}
-	slice := make([]string, 0, len(env))
-	for key, value := range env {
-		slice = append(slice, key+"="+value)
+	if pathKey == "" {
+		pathKey = envPathKey
 	}
-	for key, value := range envSliceToTemplateMap(envpkg.EnsureBinaryInPath(slice, execPath)) {
-		env[key] = value
+	value, ok := env[pathKey]
+	if !ok {
+		// Execution has no entry under this key either, so it appends PATH.
+		env[envPathKey] = filepath.Dir(execPath)
+		return
+	}
+	entry := envpkg.EnsureBinaryInPath([]string{pathKey + envKeyValueSep + value}, execPath)
+	env[pathKey] = strings.TrimPrefix(entry[0], pathKey+envKeyValueSep)
+}
+
+// syncTemplatePath copies every PATH entry of the ordered execution environment env, whatever its
+// case, into stepVars, so the step templates read the PATH values the step's process receives.
+func syncTemplatePath(stepVars *stepPkg.Variables, env []string) {
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, envKeyValueSep); ok && strings.EqualFold(key, envPathKey) {
+			stepVars.SetEnv(key, value)
+		}
 	}
 }
 

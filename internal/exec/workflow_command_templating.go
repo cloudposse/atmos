@@ -8,9 +8,11 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
+	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 	workflowPkg "github.com/cloudposse/atmos/pkg/workflow"
 )
@@ -53,11 +55,20 @@ func resolveWorkflowStepCommand(command string, stepEnv []string) (string, error
 func resolveWorkflowStepEnvs(workflowEnv, stepEnv map[string]string, baseEnv []string) (map[string]string, map[string]string, error) {
 	defer perf.Track(nil, "exec.resolveWorkflowStepEnvs")()
 
-	resolvedWorkflowEnv, err := resolveWorkflowStepEnv(workflowEnv, baseEnv)
+	if stepExecutorState == nil {
+		return workflowEnv, stepEnv, nil
+	}
+	return resolveWorkflowStepEnvsWith(stepExecutorState.Variables(), workflowEnv, stepEnv, baseEnv)
+}
+
+// resolveWorkflowStepEnvsWith resolves the workflow-level and step-level `env:` maps like
+// resolveWorkflowStepEnvs, with vars instead of the shared executor's variables.
+func resolveWorkflowStepEnvsWith(vars *stepPkg.Variables, workflowEnv, stepEnv map[string]string, baseEnv []string) (map[string]string, map[string]string, error) {
+	resolvedWorkflowEnv, err := resolveWorkflowStepEnvWith(vars, workflowEnv, baseEnv)
 	if err != nil {
 		return nil, nil, err
 	}
-	resolvedStepEnv, err := resolveWorkflowStepEnv(stepEnv, baseEnv)
+	resolvedStepEnv, err := resolveWorkflowStepEnvWith(vars, stepEnv, baseEnv)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -76,8 +87,15 @@ func resolveWorkflowStepEnv(envMap map[string]string, baseEnv []string) (map[str
 	if len(envMap) == 0 || stepExecutorState == nil {
 		return envMap, nil
 	}
+	return resolveWorkflowStepEnvWith(stepExecutorState.Variables(), envMap, baseEnv)
+}
+
+// resolveWorkflowStepEnvWith resolves the values of envMap like resolveWorkflowStepEnv, with vars.
+func resolveWorkflowStepEnvWith(vars *stepPkg.Variables, envMap map[string]string, baseEnv []string) (map[string]string, error) {
+	if len(envMap) == 0 {
+		return envMap, nil
+	}
 	overlay := envpkg.SliceToMap(baseEnv)
-	vars := stepExecutorState.Variables()
 	resolved := make(map[string]string, len(envMap))
 	for key, value := range envMap {
 		rendered, err := vars.ResolveWithFallback(value, overlay)
@@ -98,6 +116,10 @@ type workflowFreshnessEnvParams struct {
 	// stack is the step's effective stack (command line, then step `stack:`, then workflow
 	// `stack:`), exposed as {{ .flags.stack }}.
 	stack string
+	// identity is the identity the step runs with (step `identity:`, then the command line), and
+	// authManager prepares its environment. Empty for a step that runs without one.
+	identity    string
+	authManager auth.AuthManager
 }
 
 // resolveWorkflowStepStack returns a workflow step's effective stack. The workflow `stack`
@@ -121,26 +143,49 @@ func resolveWorkflowStepStack(workflowDefinition *schema.WorkflowDefinition, ste
 // renderWorkflowFreshnessDeclarations renders the inputs.sources and artifacts.paths of a workflow
 // step with the variables its command renders with (see resolveWorkflowStepCommand): prior step
 // results, flags with the step's own effective stack as {{ .flags.stack }}, and the step
-// environment (base, workflow, env-step, and step `env:` layers) as {{ .env.* }}. The environment
-// is assembled the same way the step's command sees it, minus identity credentials, which are
-// only fetched for steps that run. An env layer that fails to render returns an error wrapping
-// ErrFreshnessEnvResolve, so the step fails instead of computing freshness from a partial
-// environment.
+// environment (base, workflow, env-step, and step `env:` layers) as {{ .env.* }}. The env layers
+// render with the same stack, as they do when the step runs. The environment is assembled the
+// same way the step's command sees it. When the step runs with an identity and a pattern reads
+// {{ .env.* }}, the identity's environment is applied too, since it can replace keys such as
+// AWS_PROFILE; a step without an identity, or whose patterns read no env value, never
+// authenticates here. An env layer that fails to render, or an identity environment that cannot
+// be prepared, returns an error wrapping ErrFreshnessEnvResolve, so the step fails instead of
+// computing freshness from a partial environment.
 func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, params workflowFreshnessEnvParams, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
 	defer perf.Track(nil, "exec.renderWorkflowFreshnessDeclarations")()
 
 	if stepExecutorState == nil {
 		return freshness.PatternRenderer{StepName: step.Name}.Apply(declared)
 	}
-	env, err := workflowFreshnessEnv(step, params)
+	// Render on a copy that carries the step's own stack, so a stale stack from an earlier step
+	// never reaches this step's env values or patterns.
+	vars := stepExecutorState.Variables().Clone()
+	vars.SetFlag("stack", params.stack)
+	if !patternsReadEnv(declared, vars) {
+		params.identity = ""
+	}
+	env, err := workflowFreshnessEnv(step, &params, vars)
 	if err != nil {
 		return freshness.StepDeclarations{}, err
 	}
-	// Render on a copy so the step's stack never leaks into the shared executor before the step
-	// runs, and a stale stack from an earlier step never reaches this step's patterns.
-	vars := stepExecutorState.Variables().Clone()
-	vars.SetFlag("stack", params.stack)
 	return vars.FreshnessPatternRenderer(step.Name, envpkg.SliceToMap(env)).Apply(declared)
+}
+
+// envReadsTemplateName is the template name the first render pass uses, so a `define` in a pattern
+// parses as it does when the pattern renders.
+const envReadsTemplateName = "step-pass-1"
+
+// patternsReadEnv reports whether any templated inputs.sources or artifacts.paths pattern may read
+// an {{ .env.* }} value. A pattern that fails to parse reports no read; rendering reports the error.
+func patternsReadEnv(declared freshness.StepDeclarations, vars *stepPkg.Variables) bool {
+	delims := vars.TemplateDelimiters()
+	for _, pattern := range freshness.TemplatedPatterns(declared, delims) {
+		keys, dynamic, err := freshness.EnvReads(envReadsTemplateName, pattern, delims)
+		if err == nil && (dynamic || len(keys) > 0) {
+			return true
+		}
+	}
+	return false
 }
 
 // renderWorkflowStepFreshness renders a workflow step's freshness declarations and sorts a failure
@@ -159,10 +204,11 @@ func renderWorkflowStepFreshness(step *schema.WorkflowStep, params workflowFresh
 }
 
 // workflowFreshnessEnv assembles the environment a workflow step's command renders with, for
-// rendering its freshness patterns. Any layer that fails to resolve is returned as an error.
-func workflowFreshnessEnv(step *schema.WorkflowStep, params workflowFreshnessEnvParams) ([]string, error) {
+// rendering its freshness patterns, resolving the env layers with vars. Any layer that fails to
+// resolve is returned as an error.
+func workflowFreshnessEnv(step *schema.WorkflowStep, params *workflowFreshnessEnvParams, vars *stepPkg.Variables) ([]string, error) {
 	renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
-	workflowEnv, stepEnv, err := resolveWorkflowStepEnvs(params.workflowEnv, renderStepEnv, params.baseEnv)
+	workflowEnv, stepEnv, err := resolveWorkflowStepEnvsWith(vars, params.workflowEnv, renderStepEnv, params.baseEnv)
 	if err != nil {
 		return nil, fmt.Errorf("%w: step %q: %w", errUtils.ErrFreshnessEnvResolve, step.Name, err)
 	}
@@ -172,7 +218,7 @@ func workflowFreshnessEnv(step *schema.WorkflowStep, params workflowFreshnessEnv
 		}
 		maps.Copy(stepEnv, literalStepEnv)
 	}
-	env, err := prepareStepEnvironment(params.baseEnv, "", step.Name, nil, workflowEnv, params.persistentEnv, stepEnv)
+	env, err := prepareStepEnvironment(params.baseEnv, params.identity, step.Name, params.authManager, workflowEnv, params.persistentEnv, stepEnv)
 	if err != nil {
 		return nil, fmt.Errorf("%w: step %q: %w", errUtils.ErrFreshnessEnvResolve, step.Name, err)
 	}
