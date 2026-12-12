@@ -340,6 +340,45 @@ func resetFlagsToDeclaredDefaults(fs *pflag.FlagSet, overrides map[string]string
 	})
 }
 
+// flagState is one flag's value and Changed bit, saved before a dependency dispatch.
+type flagState struct {
+	flag    *pflag.Flag
+	value   string
+	slice   []string
+	changed bool
+}
+
+// snapshotFlagState saves every flag's value and Changed bit so restoreFlagState can put them
+// back after a dependency dispatch. Without it, the dispatch's overrides stay on the shared
+// *cobra.Command: a later invocation in the same process (a parent's default-subcommand dispatch,
+// for example) then sees Changed=true, treats the dependency's value as its own command-line
+// override, and skips the flag's `env` variable. Flags the active invocation set before the
+// dispatch come back unchanged, so genuine overrides survive.
+func snapshotFlagState(fs *pflag.FlagSet) []flagState {
+	var states []flagState
+	fs.VisitAll(func(f *pflag.Flag) {
+		state := flagState{flag: f, value: f.Value.String(), changed: f.Changed}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			state.slice = append([]string(nil), sv.GetSlice()...)
+		}
+		states = append(states, state)
+	})
+	return states
+}
+
+// restoreFlagState puts back the values and Changed bits snapshotFlagState saved. Slice flags
+// are restored with Replace, because Set appends to a slice flag that was already changed.
+func restoreFlagState(states []flagState) {
+	for _, state := range states {
+		if sv, ok := state.flag.Value.(pflag.SliceValue); ok {
+			_ = sv.Replace(state.slice)
+		} else {
+			_ = state.flag.Value.Set(state.value)
+		}
+		state.flag.Changed = state.changed
+	}
+}
+
 // CustomCommandRunner executes a taskgraph.Ref{Kind: KindCommand} dependency in-process by
 // locating its already-registered *cobra.Command under root and invoking it directly with the
 // given flag/arg overrides. In-process, not a subprocess, since command-depends-on-command is
@@ -385,6 +424,8 @@ func CustomCommandRunner(root *cobra.Command, isCustom IsCustomCommand) taskgrap
 // silently skip its own dependency resolution (DependenciesAlreadyResolved reading the leftover
 // marker) and could report an error into the stale, already-drained sink from this dispatch.
 func dispatchCustomCommand(ctx context.Context, target *cobra.Command, ref *taskgraph.Ref) error {
+	// Deferred, so the flags come back even if PreRun/Run panics; see snapshotFlagState.
+	defer restoreFlagState(snapshotFlagState(target.PersistentFlags()))
 	resetFlagsToDeclaredDefaults(target.PersistentFlags(), ref.Flags)
 	// Custom-command flags are always registered via PersistentFlags -- Command.Flags() returns
 	// only the local flag set and does not merge persistent flags in until Cobra's own Execute()

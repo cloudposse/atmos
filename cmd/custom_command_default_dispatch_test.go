@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/taskgraph"
 	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
 )
 
@@ -132,4 +133,34 @@ func TestRepeatedDefaultDispatchReportsCycle(t *testing.T) {
 	require.True(t, runDefaultSubcommand(parent, &commands[0]))
 	assert.True(t, ran)
 	assert.NoError(t, adapters.DependencyError(parent))
+}
+
+// TestDefaultDispatchAfterDependencyRunReadsFlagEnv covers a command that first runs as a
+// dependency with a flag override and then runs again through its parent's default dispatch.
+// The second run must read the flag's `env` variable, not the value the dependency set.
+func TestDefaultDispatchAfterDependencyRunReadsFlagEnv(t *testing.T) {
+	stubCustomPrompts(t, true, nil)
+	commands := defaultChildPromptCommands()
+	parent := registerMetadataTestCommands(t, commands, "pr-default")
+	child := findSubcommand(parent, "app")
+	require.NotNil(t, child)
+	resetCustomFlags(parent)
+	resetCustomFlags(child)
+	t.Setenv("PRD_TIER", "web")
+
+	var tiers []string
+	origRun := child.Run
+	child.Run = func(c *cobra.Command, _ []string) {
+		tiers = append(tiers, c.Flag("tier").Value.String())
+	}
+	t.Cleanup(func() { child.Run = origRun })
+
+	runner := adapters.CustomCommandRunner(parent, func(*cobra.Command) bool { return true })
+	require.NoError(t, runner(t.Context(), taskgraph.Ref{
+		Kind: taskgraph.KindCommand, Name: "app", Flags: map[string]string{"tier": "api"},
+	}))
+
+	parent.SetContext(dependencyContext(t).Context())
+	require.True(t, runDefaultSubcommand(parent, &commands[0]))
+	assert.Equal(t, []string{"api", "web"}, tiers, "the default dispatch reads PRD_TIER instead of the dependency's override")
 }
