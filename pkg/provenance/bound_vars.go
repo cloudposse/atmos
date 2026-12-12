@@ -1,6 +1,7 @@
 package provenance
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -10,13 +11,15 @@ import (
 )
 
 type boundVarSource struct {
-	paths    []string
-	fallback *m.ProvenanceEntry
+	appendDefault []any
+	stackVar      string
+	paths         []string
+	fallback      *m.ProvenanceEntry
 }
 
 // Build the lookup from the unfiltered component so the already-resolved base component
 // chain remains available even when the user chooses the schema-only output.
-func boundVarPaths(section map[string]any) map[string]boundVarSource {
+func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) map[string]boundVarSource {
 	settings, _ := section["settings"].(map[string]any)
 	if !schema.ConfigurationOwned(settings) {
 		return nil
@@ -42,7 +45,10 @@ func boundVarPaths(section map[string]any) map[string]boundVarSource {
 			paths = append(paths, "components.terraform."+base+".vars."+input)
 		}
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
-		source := boundVarSource{paths: paths}
+		source := boundVarSource{paths: paths, stackVar: name}
+		if appendBoundLists(settings, config) {
+			source.appendDefault, _ = binding["default"].([]any)
+		}
 		var loc struct {
 			File string
 			Line int
@@ -53,6 +59,36 @@ func boundVarPaths(section map[string]any) map[string]boundVarSource {
 		result[input] = source
 	}
 	return result
+}
+
+func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration) bool {
+	if strategy, _ := settings["list_merge_strategy"].(string); strategy != "" {
+		return strategy == m.ListMergeStrategyAppend
+	}
+	return config != nil && config.Settings.ListMergeStrategy == m.ListMergeStrategyAppend
+}
+
+// With append merging a component's index zero may appear after the whole
+// default list. Only the default prefix has an unambiguous source offset.
+func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.ProvenanceEntry, bool) {
+	if len(src.appendDefault) == 0 || !strings.HasPrefix(suffix, "[") {
+		return nil, false
+	}
+	indexText, _, ok := strings.Cut(suffix[1:], "]")
+	index, err := strconv.Atoi(indexText)
+	if !ok || err != nil || index < 0 {
+		return nil, false
+	}
+	for _, prefix := range []string{"terraform.vars.", "vars."} {
+		path := prefix + src.stackVar
+		if authoredEntry(ctx, path) != nil {
+			return authoredEntry(ctx, path+suffix), true
+		}
+	}
+	if index < len(src.appendDefault) {
+		return src.fallback, true
+	}
+	return nil, true
 }
 
 func (lp *lineProvenanceContext) provenanceForPath(path string) *m.ProvenanceEntry {
@@ -68,15 +104,24 @@ func (lp *lineProvenanceContext) provenanceForPath(path string) *m.ProvenanceEnt
 	if !bound {
 		return findProvenance(lp.ctx, path)
 	}
+	if entry, handled := source.appendedIndex(lp.ctx, input[end:]); handled {
+		return entry
+	}
 	for _, prefix := range source.paths {
-		entries := lp.ctx.GetProvenance(prefix + input[end:])
-		// Merged snapshots also appear in files which pass the value through.
-		// Only a position in the file identifies an authored declaration.
-		for i := len(entries) - 1; i >= 0; i-- {
-			if entries[i].Line > 0 {
-				return &entries[i]
-			}
+		if entry := authoredEntry(lp.ctx, prefix+input[end:]); entry != nil {
+			return entry
 		}
 	}
 	return source.fallback
+}
+
+// Merged snapshots may pass a value through. Only an authored location identifies its source.
+func authoredEntry(ctx *m.MergeContext, path string) *m.ProvenanceEntry {
+	entries := ctx.GetProvenance(path)
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Line > 0 {
+			return &entries[i]
+		}
+	}
+	return nil
 }

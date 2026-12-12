@@ -331,7 +331,7 @@ func RenderInlineProvenanceWithStackFile(yamlData any, ctx *m.MergeContext, atmo
 // RenderComponentProvenance renders a component, resolving bound inputs against their authored variables.
 func RenderComponentProvenance(data map[string]any, ctx *m.MergeContext, config *schema.AtmosConfiguration, stackFile string, componentSection map[string]any) string {
 	defer perf.Track(config, "provenance.RenderComponentProvenance")()
-	return renderInlineProvenance(data, ctx, config, stackFile, boundVarPaths(componentSection))
+	return renderInlineProvenance(data, ctx, config, stackFile, boundVarPaths(componentSection, config))
 }
 
 func renderInlineProvenance(yamlData any, ctx *m.MergeContext, atmosConfig *schema.AtmosConfiguration, stackFile string, boundVars map[string]boundVarSource) (output string) {

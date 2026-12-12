@@ -38,7 +38,7 @@ func matchesStackFilePattern(filePath, stackName string) bool {
 	// Always include template files for normal operations (imports, etc.)
 	patterns := append(getStackFilePatterns(stackName, true), stackName+manifest.HCLExtension)
 	for _, pattern := range patterns {
-		if strings.HasSuffix(filePath, pattern) {
+		if filePath == pattern || strings.HasSuffix(filePath, "/"+pattern) {
 			return true
 		}
 	}
