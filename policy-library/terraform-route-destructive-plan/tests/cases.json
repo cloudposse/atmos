@@ -1,0 +1,191 @@
+[
+  {
+    "name": "managed delete",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {},
+        "resource_changes": [
+          {
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "type": "terraform_data",
+            "name": "example",
+            "change": {
+              "actions": [
+                "delete"
+              ],
+              "before": {
+                "input": "old"
+              },
+              "after": null
+            }
+          }
+        ]
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "prod"
+      }
+    },
+    "status": "allow"
+  },
+  {
+    "name": "destroy then create",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {},
+        "resource_changes": [
+          {
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "type": "terraform_data",
+            "name": "example",
+            "change": {
+              "actions": [
+                "delete",
+                "create"
+              ],
+              "before": {
+                "input": "old"
+              },
+              "after": {
+                "input": "new"
+              }
+            }
+          }
+        ]
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "prod"
+      }
+    },
+    "status": "allow"
+  },
+  {
+    "name": "create then destroy",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {},
+        "resource_changes": [
+          {
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "type": "terraform_data",
+            "name": "example",
+            "change": {
+              "actions": [
+                "create",
+                "delete"
+              ],
+              "before": {
+                "input": "old"
+              },
+              "after": {
+                "input": "new"
+              }
+            }
+          }
+        ]
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "prod"
+      }
+    },
+    "status": "allow"
+  },
+  {
+    "name": "in-place update",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {},
+        "resource_changes": [
+          {
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "type": "terraform_data",
+            "name": "example",
+            "change": {
+              "actions": [
+                "update"
+              ],
+              "before": {
+                "input": "old"
+              },
+              "after": {
+                "input": "new"
+              }
+            }
+          }
+        ]
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "prod"
+      }
+    },
+    "status": "not_applicable"
+  },
+  {
+    "name": "no resource changes",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {}
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "prod"
+      }
+    },
+    "status": "not_applicable"
+  },
+  {
+    "name": "development delete",
+    "request": {
+      "kind": "terraform.plan",
+      "input": {
+        "format_version": "1.2",
+        "planned_values": {},
+        "resource_changes": [
+          {
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "type": "terraform_data",
+            "name": "example",
+            "change": {
+              "actions": [
+                "delete"
+              ],
+              "before": {
+                "input": "old"
+              },
+              "after": null
+            }
+          }
+        ]
+      },
+      "subject": {
+        "name": "app",
+        "component_type": "terraform",
+        "stack": "dev"
+      }
+    },
+    "status": "not_applicable"
+  }
+]

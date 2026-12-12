@@ -163,6 +163,17 @@ func (e *Executor) executeGovernedTerraformCommand( //nolint:revive // argument-
 		return e.executeMainTerraformCommand(atmosConfig, info, args, componentPath, uploadStatusFlag, opts...)
 	}
 	ctx, invocation := terraformPolicyInvocation(atmosConfig, info, args, componentPath, opts)
+	var reporter ci.Reporter
+	invocation.WriteOutput = func(key, value string) error {
+		if reporter == nil {
+			reporter = ci.NewReporter(atmosConfig)
+		}
+		receipt, err := reporter.Output(key, value)
+		if err == nil && receipt.Gated() {
+			return fmt.Errorf("%w: enable CI outputs to publish policy output %q", errUtils.ErrPolicyPlan, key)
+		}
+		return err
+	}
 	result, gateErr := gate.Execute(ctx, &invocation, func(privateArgs []string) process.Result {
 		err := e.runMainTerraformCommand(atmosConfig, info, privateArgs, componentPath, opts...)
 		return process.Result{Err: err, ExitCode: resolveExitCode(err), Started: true, Canceled: ctx.Err() != nil}

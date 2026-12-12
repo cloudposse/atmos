@@ -1,0 +1,17 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: terraform-route-destructive-plan
+  description: Route managed deletes and replacements in the prod stack to the prod-destroy CI environment.
+spec:
+  policies:
+    destructive:
+      on: terraform.plan
+      match:
+        stacks: [prod]
+      action: set_outputs
+      outputs:
+        environment: prod-destroy
+      rule: >-
+        has(input.resource_changes) && input.resource_changes.exists(r,
+          r.mode == 'managed' && 'delete' in r.change.actions)

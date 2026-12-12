@@ -235,3 +235,43 @@ func TestStarlarkTerraformPolicyRegistration(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, policy.EnforceDecision(decision), errUtils.ErrPolicyDenied)
 }
+
+func TestTerraformPolicyPublishesGitHubOutput(t *testing.T) {
+	config, info, execCtx, _, path := planFixture(t)
+	directory := t.TempDir()
+	t.Setenv("ATMOS_POLICY_DIR", directory)
+	manifest := strings.Replace(testTerraformPolicyManifest, "action: deny", "action: set_outputs\n      outputs: {environment: prod-destroy}", 1)
+	manifest = strings.Replace(manifest, "has(input.resource_changes) && input.resource_changes.exists(r, 'delete' in r.change.actions)", "has(input.planned_values)", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "policy.yaml"), []byte(manifest), 0o600))
+	guard, err := loadTerraformPlanPolicy(info)
+	require.NoError(t, err)
+	guard.Show = newPlanShowRunner(t)
+	t.Setenv("GITHUB_ACTIONS", "true")
+	output := filepath.Join(directory, "github-output")
+	t.Setenv("GITHUB_OUTPUT", output)
+	config.CI.Enabled = true
+	shell := newShellFixture(t, func(call *shellCall) error {
+		return os.WriteFile(plannedOutputPath(execCtx.componentPath, call.args), []byte("reviewed"), 0o600)
+	})
+	executor := testExecutor(t)
+	executor.services.ExecuteShellCommand = shell.mock.Execute
+	t.Run("enabled", func(t *testing.T) {
+		require.NoError(t, executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + path}, execCtx.componentPath, false, guard))
+		data, err := os.ReadFile(output)
+		require.NoError(t, err)
+		require.Equal(t, "environment=prod-destroy\n", string(data))
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		t.Setenv("ATMOS_CI_OUTPUT", "")
+		config.CI.Output.Enabled = new(false)
+		outputPath := filepath.Join(directory, "disabled-output")
+		t.Setenv("GITHUB_OUTPUT", outputPath)
+		planPath := filepath.Join(execCtx.componentPath, "disabled.plan")
+		err := executor.executeGovernedTerraformCommand(config, info, []string{"plan", "-out=" + planPath}, execCtx.componentPath, false, guard)
+		require.ErrorIs(t, err, errUtils.ErrPolicyPlan)
+		require.ErrorContains(t, err, `enable CI outputs to publish policy output "environment"`)
+		require.NoFileExists(t, outputPath)
+		require.NoFileExists(t, planPath)
+	})
+}
