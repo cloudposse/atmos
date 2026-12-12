@@ -86,6 +86,7 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 	}{
 		{"explicit global", []any{"D"}, []any{"S", "local"}, "vars.values", `- S[^\n]*stack.yaml:3`},
 		{"explicit terraform", []any{"D"}, []any{"S", "local"}, "terraform.vars.values", `- S[^\n]*stack.yaml:3`},
+		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, "vars.values", `- S[^\n]*stack.yaml:3`},
 		{"empty default", []any{}, []any{"local"}, "", `- local[^\n]*component.yaml:8`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

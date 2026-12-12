@@ -215,6 +215,10 @@ func TestProviderBinding(t *testing.T) {
 		t.Fatalf("unexpected diagnostics: %v", found.Diagnostics)
 	}
 	for i, diag := range found.Diagnostics {
+		loc := diag.Detail.GetLocation()
+		if loc.GetFile() != "src/providers.tfcomponent.hcl" || loc.GetLine() != 7 || loc.GetColumn() != 2 {
+			t.Fatalf("unexpected rng declaration location: %v", loc)
+		}
 		if diag.Detail.GetUnit() != "rng" || diag.Detail.GetStack() != []string{"dev", "prod"}[i] || !strings.Contains(diag.Message, "module already configures random.replica") {
 			t.Fatalf("unexpected diagnostic: %v", diag)
 		}

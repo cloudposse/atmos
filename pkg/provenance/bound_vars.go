@@ -71,7 +71,7 @@ func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration
 // With append merging a component's index zero may appear after the whole
 // default list. Only the default prefix has an unambiguous source offset.
 func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.ProvenanceEntry, bool) {
-	if len(src.appendDefault) == 0 || !strings.HasPrefix(suffix, "[") {
+	if src.appendDefault == nil || !strings.HasPrefix(suffix, "[") {
 		return nil, false
 	}
 	indexText, _, ok := strings.Cut(suffix[1:], "]")
@@ -84,6 +84,9 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 		if authoredEntry(ctx, path) != nil {
 			return authoredEntry(ctx, path+suffix), true
 		}
+	}
+	if len(src.appendDefault) == 0 {
+		return nil, false
 	}
 	if index < len(src.appendDefault) {
 		return src.fallback, true

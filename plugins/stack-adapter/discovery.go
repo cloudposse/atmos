@@ -98,7 +98,9 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 			for _, name := range slices.Sorted(maps.Keys(s.components)) {
 				unit, err := s.instance(project, r.Provider, dir, deployment, name, vars)
 				if errors.Is(err, errOccupiedProviderSlot) {
-					failure := component.NewFailure("stack_adapter_configuration", err.Error()).Unit(deployment, name).Operation("discover")
+					loc := s.components[name].TypeRange
+					failure := component.NewFailure("stack_adapter_configuration", err.Error()).
+						Unit(deployment, name).Operation("discover").At(loc.Filename, uint32(loc.Start.Line), uint32(loc.Start.Column))
 					out.Diagnostics = append(out.Diagnostics, failure.Diagnostic())
 					continue
 				}
