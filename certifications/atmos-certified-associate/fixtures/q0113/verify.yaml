@@ -1,10 +1,10 @@
 question: 113
 checks:
-  - args: [describe, component, cache/sessions, -s, prod, --format, json]
-    query: vars.node_type
-    equals: cache.r6g.large
-  - args: [describe, component, cache/catalog, -s, prod, --format, json]
-    query: vars.cluster_name
-    equals: retail-catalog
+  - args: [describe, component, cache, -s, prod, --format, json]
+    query: vars.log_retention_days
+    equals: 366
+  - args: [describe, component, cache, -s, dev, --format, json]
+    query: vars.log_retention_days
+    equals: 7
   - args: [validate, stacks]
     exit_code: 0

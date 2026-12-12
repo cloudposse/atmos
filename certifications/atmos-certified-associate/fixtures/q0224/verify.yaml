@@ -2,7 +2,7 @@ question: 224
 checks:
   - args: [describe, component, lobby, -s, test, --format, json]
     query: vars.name
-    equals: skyrun-lobby
+    equals: SKYRUN-lobby
   - args: [describe, component, lobby, -s, test, --format, json]
-    query: vars.label
-    equals: <no value>-test
+    query: vars.log_level
+    equals: debug

@@ -1,7 +1,0 @@
-locals:
-  org: fintech
-components:
-  terraform:
-    bucket:
-      vars:
-        retention_days: 90

@@ -3,6 +3,6 @@ checks:
   - args: [describe, component, bucket, -s, fintech-prod, --format, json]
     query: "vars.owner"
     equals: "payments-team"
-  - args: [describe, component, dns, -s, fintech-prod, --format, json]
-    query: "vars.owner"
-    equals: "platform-team"
+  - args: [describe, component, bucket, -s, fintech-prod, --format, json]
+    query: "vars.alarm_channel"
+    equals: "payments-alerts"

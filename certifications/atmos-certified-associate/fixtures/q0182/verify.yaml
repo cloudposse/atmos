@@ -1,11 +1,10 @@
 question: 182
 checks:
   - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.tags.team
-    equals: backend
+    query: vars.extra_flags
+    equals: []
   - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.tags.tier
-    equals: premium
-  - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.tags.owner
-    equals: liveops
+    query: vars.instance_type
+    equals: c6i.large
+  - args: [validate, stacks]
+    exit_code: 0

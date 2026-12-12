@@ -1,0 +1,5 @@
+question: 223
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["missing properties: 'team'"]

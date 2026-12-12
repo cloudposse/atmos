@@ -1,8 +1,8 @@
 question: 194
 checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["additionalProperties 'backend' not allowed"]
   - args: [describe, component, queue, -s, live, --format, json]
-    query: vars.owner
-    equals: netcode
-  - args: [describe, component, cdn, -s, live, --format, json]
-    query: vars.owner
-    equals: platform
+    query: backend.bucket
+    equals: studio-live-tfstate

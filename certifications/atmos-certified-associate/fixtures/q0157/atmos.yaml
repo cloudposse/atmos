@@ -8,6 +8,4 @@ stacks:
   base_path: "stacks"
   included_paths:
     - "deploy/**/*"
-  excluded_paths:
-    - "**/_defaults.yaml"
-  name_template: "{{ .vars.tenant }}-{{ .vars.stage }}"
+  name_template: "{{ .settings.account }}-{{ .vars.stage }}"

@@ -1,5 +1,8 @@
 question: 206
 checks:
   - args: [validate, stacks]
-    exit_code: 1
-    output_contains: [is defined in more than one top-level stack manifest file]
+    exit_code: 0
+    output_contains: [All stacks validated successfully]
+  - args: [describe, component, leaderboard, -s, test, --format, json]
+    query: vars.read_capacity
+    equals: 5

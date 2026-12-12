@@ -1,13 +1,13 @@
 question: 218
 checks:
+  - args: [describe, component, leaderboard, -s, live, --format, json, --query, '{"remote_state_backend_type": .remote_state_backend_type}']
+    query: remote_state_backend_type
+    equals: s3
+  - args: [describe, component, leaderboard, -s, live, --format, json, --query, '{"remote_state_backend": .remote_state_backend}']
+    query: remote_state_backend.bucket
+    equals: skyrun-live-tfstate
   - args: [describe, component, leaderboard, -s, live, --format, json, --query, '{"backend_type": .backend_type}']
     query: backend_type
-    equals: s3
-  - args: [describe, component, leaderboard, -s, live, --format, json]
-    query: backend.bucket
-    equals: skyrun-live-tfstate
-  - args: [describe, component, leaderboard, -s, live, --format, json]
-    query: backend.use_lockfile
-    equals: true
+    equals: remote
   - args: [validate, stacks]
     exit_code: 0

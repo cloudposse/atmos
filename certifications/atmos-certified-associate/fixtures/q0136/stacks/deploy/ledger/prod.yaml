@@ -1,6 +1,10 @@
 import:
-  - catalog/bucket/compliance
   - catalog/bucket/defaults
 vars:
   tenant: ledger
   stage: prod
+components:
+  terraform:
+    bucket:
+      vars:
+        object_lock_days: !unset

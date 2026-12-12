@@ -1,5 +1,4 @@
 import:
   - ./_defaults
+  - mixins/region/{{ .settings.context.region_mixin }}
   - catalog/matchmaker
-vars:
-  environment: an1

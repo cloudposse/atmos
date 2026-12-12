@@ -7,6 +7,4 @@ components:
   terraform:
     bucket:
       vars:
-        tags:
-          CostCenter: "200"
-          Compliance: pci
+        kms_key_alias: null

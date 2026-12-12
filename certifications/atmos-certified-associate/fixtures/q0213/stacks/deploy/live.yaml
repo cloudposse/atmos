@@ -3,10 +3,12 @@ vars:
 terraform:
   overrides:
     vars:
-      log_level: warn
+      tags:
+        tier: critical
 components:
   terraform:
     worker:
       vars:
-        log_level: debug
-        concurrency: 16
+        tags:
+          team: backend
+          tier: standard

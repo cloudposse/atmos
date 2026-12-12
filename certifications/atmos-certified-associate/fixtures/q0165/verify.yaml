@@ -2,4 +2,7 @@ question: 165
 checks:
   - args: [describe, config, --format, json]
     query: "logs.level"
-    equals: "Info"
+    equals: "Error"
+  - args: [list, stacks, --format, json]
+    query: "[0].Stack"
+    equals: "core-sandbox"

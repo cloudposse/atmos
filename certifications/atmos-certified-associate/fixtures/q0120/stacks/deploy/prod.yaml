@@ -1,5 +1,9 @@
 import:
-  - catalog/app-db/large
-  - catalog/app-db/defaults
+  - catalog/network/defaults
 vars:
   stage: prod
+components:
+  terraform:
+    network:
+      vars:
+        availability_zones: !append [us-east-1c]

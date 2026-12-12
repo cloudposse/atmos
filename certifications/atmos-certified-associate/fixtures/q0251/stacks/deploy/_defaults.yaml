@@ -1,2 +1,2 @@
 metadata:
-  terraform_workspace: prod-shared
+  terraform_workspace: cargo-shared-state

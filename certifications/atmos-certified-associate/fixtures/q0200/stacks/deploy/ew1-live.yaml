@@ -4,10 +4,9 @@ vars:
 components:
   terraform:
     queue:
-      vars:
-        fifo: false
+      vars: {fifo: false}
     queue/replays:
       metadata:
         component: queue
-      vars:
-        fifo: true
+        terraform_workspace_pattern: "{base-component}-{environment}-{stage}"
+      vars: {fifo: true}

@@ -1,7 +1,0 @@
-locals:
-  game: skyrun
-components:
-  terraform:
-    lobby:
-      vars:
-        name: "{{ .locals.game }}-lobby"

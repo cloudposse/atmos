@@ -1,9 +1,0 @@
-import:
-  - orgs/fintech/payments/_defaults
-vars:
-  stage: prod
-components:
-  terraform:
-    dns:
-      vars:
-        zone_name: payments.example.com

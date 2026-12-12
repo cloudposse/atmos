@@ -1,4 +1,5 @@
 import:
+  - teams/payments-oncall
   - catalog/bucket/defaults
 overrides:
   vars:

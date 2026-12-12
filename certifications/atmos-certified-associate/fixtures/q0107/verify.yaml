@@ -1,8 +1,5 @@
 question: 107
 checks:
   - args: [describe, component, app-db, -s, qa, --format, json]
-    query: vars.engine
-    equals: postgres
-  - args: [describe, component, app-db, -s, qa, --format, json]
-    query: vars.parameter_group
-    equals: <no value>-qa
+    exit_code: 1
+    output_contains: ["circular dependency in locals", "Dependency cycle detected: db_name"]

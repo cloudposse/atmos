@@ -1,10 +1,11 @@
 vars:
   stage: test
 env:
-  RELEASE_CHANNEL: beta
+  MATCH_REGION: us-east-1
 components:
   terraform:
     lobby:
+      env:
+        MATCH_REGION: eu-west-1
       vars:
-        release_channel: !env RELEASE_CHANNEL stable
-        crash_reports: !env LOBBY_CRASH_REPORTS disabled
+        region: !env MATCH_REGION us-west-2

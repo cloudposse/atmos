@@ -1,5 +1,11 @@
-import:
-  - catalog/cdn
 vars:
   environment: ue1
   stage: live
+components:
+  terraform:
+    cdn/assets:
+      metadata:
+        component: cdn
+      vars:
+        tags:
+          ManagedBy: "{{ .atmos_component }}@{{ .atmos_stack }}"

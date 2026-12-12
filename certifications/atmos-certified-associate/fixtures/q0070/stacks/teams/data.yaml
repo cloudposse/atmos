@@ -1,5 +1,4 @@
 import:
+  - catalog/network
+  - teams/data-overrides
   - catalog/app-db
-overrides:
-  vars:
-    backup_retention_days: 14

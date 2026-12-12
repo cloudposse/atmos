@@ -1,6 +1,0 @@
-components:
-  terraform:
-    app-db:
-      vars:
-        instance_class: db.t3.medium
-        allocated_storage: 50

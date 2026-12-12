@@ -1,8 +1,10 @@
 question: 207
 checks:
   - args: [describe, component, cdn, -s, live, --format, json]
-    query: vars.allowed_origins[0]
-    equals: assets.example.com
+    query: vars.price_class
+    equals: PriceClass_200
   - args: [describe, component, cdn, -s, live, --format, json]
-    query: vars.allowed_origins[1]
-    equals: patches.example.com
+    query: vars.default_ttl
+    equals: 3600
+  - args: [validate, stacks]
+    exit_code: 0

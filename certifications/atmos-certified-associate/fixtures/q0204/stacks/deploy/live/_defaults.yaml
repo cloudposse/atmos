@@ -1,3 +1,5 @@
 vars:
   stage: live
-  max_lobbies: 500
+settings:
+  context:
+    region_mixin: ap-northeast-1

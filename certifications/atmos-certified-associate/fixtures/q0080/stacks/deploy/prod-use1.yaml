@@ -1,15 +1,6 @@
 import:
-  - catalog/network
+  - mixins/maintenance
+  - catalog/app-db/prod
 vars:
   stage: prod
   region_code: use1
-components:
-  terraform:
-    network:
-      vars:
-        availability_zones: [us-east-1c]
-        tags:
-          Environment: prod
-      settings:
-        alerts:
-          channel: ops-network

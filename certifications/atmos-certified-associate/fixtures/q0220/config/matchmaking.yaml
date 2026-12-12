@@ -1,0 +1,2 @@
+max_players: 64
+build_id: !exec echo 1234

@@ -1,0 +1,10 @@
+question: 170
+checks:
+  - args: [describe, component, iam-role, -s, ledger-prod, --format, json]
+    query: vars.trusted_principals
+    equals: ["arn:aws:iam::111111111111:role/break-glass"]
+  - args: [describe, component, iam-role, -s, ledger-prod, --format, json]
+    query: settings.list_merge_strategy
+    equals: append
+  - args: [validate, stacks]
+    exit_code: 0

@@ -5,4 +5,4 @@ checks:
     equals: api-us-east-2
   - args: [describe, component, queue, -s, dev, --format, json]
     exit_code: 1
-    output_contains: [a YAML function value cannot be used in this template expression]
+    output_contains: [YAML function value cannot be used]

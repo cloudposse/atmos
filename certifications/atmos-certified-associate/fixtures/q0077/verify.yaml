@@ -1,5 +1,7 @@
 question: 77
 checks:
   - args: [validate, stacks]
-    exit_code: 1
-    output_contains: [catalog/cache/default]
+    exit_code: 0
+  - args: [describe, component, cache/sessions, -s, qa, --format, json]
+    query: vars.num_cache_nodes
+    equals: 2

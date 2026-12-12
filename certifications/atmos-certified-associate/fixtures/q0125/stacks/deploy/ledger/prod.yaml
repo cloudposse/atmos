@@ -1,4 +1,0 @@
-import:
-  - ./_defaults
-vars:
-  stage: prod

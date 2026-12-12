@@ -1,0 +1,11 @@
+question: 179
+checks:
+  - args: [describe, config, --profile, "ci,debug", --format, json]
+    query: logs.level
+    equals: Debug
+  - args: [describe, config, --profile, "debug,ci", --format, json]
+    query: logs.level
+    equals: Warning
+  - args: [describe, config, --format, json]
+    query: logs.level
+    equals: Info

@@ -1,5 +1,0 @@
-components:
-  terraform:
-    cdn:
-      vars:
-        price_class: PriceClass_100

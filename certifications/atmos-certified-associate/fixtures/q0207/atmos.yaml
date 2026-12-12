@@ -9,5 +9,3 @@ stacks:
   included_paths:
     - "deploy/**/*"
   name_template: "{{ .vars.stage }}"
-settings:
-  list_merge_strategy: append

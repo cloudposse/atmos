@@ -8,6 +8,5 @@ spec:
       source: "./upstream/{{ .Component }}"
       version: "2.4.0"
       targets:
-        - "components/terraform/{{ .Component }}/{{ .Version }}"
-      tags:
-        - edge
+        - "components/terraform/{{ .Component }}"
+        - "components/terraform/{{ .Component }}-edge"

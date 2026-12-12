@@ -1,5 +1,5 @@
 question: 211
 checks:
-  - args: [describe, component, cdn, -s, ue1-live, --format, json]
-    query: vars.bucket_name
-    equals: assets-ue1-live
+  - args: [describe, component, cdn/assets, -s, ue1-live, --format, json]
+    query: vars.tags.ManagedBy
+    equals: cdn/assets@ue1-live

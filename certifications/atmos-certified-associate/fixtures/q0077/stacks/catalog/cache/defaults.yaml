@@ -1,5 +1,0 @@
-components:
-  terraform:
-    cache:
-      vars:
-        node_type: cache.t4g.small

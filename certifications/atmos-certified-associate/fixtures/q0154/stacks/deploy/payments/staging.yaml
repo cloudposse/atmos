@@ -5,4 +5,4 @@ components:
   terraform:
     iam-role:
       vars:
-        allowed_cidrs: !exec echo '["10.20.0.0/16", "10.21.0.0/16"]'
+        allowed_cidrs: !exec echo "vault token expired" >&2; exit 1

@@ -1,5 +1,10 @@
 question: 155
 checks:
-  - args: [describe, component, dns, -s, payments-prod, --format, json]
-    query: "vars.zone_name"
-    equals: "payments.fintech.example"
+  - args: [describe, component, dns-payments, -s, payments-prod, --format, json]
+    query: vars.zone_name
+    equals: payments.fintech.example
+  - args: [describe, component, dns-ledger, -s, payments-prod, --format, json]
+    query: vars.zone_name
+    equals: ledger.fintech.example
+  - args: [validate, stacks]
+    exit_code: 0

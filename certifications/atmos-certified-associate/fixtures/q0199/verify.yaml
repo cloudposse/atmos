@@ -1,5 +1,4 @@
 question: 199
 checks:
-  - args: [describe, component, queue, -s, live, --format, json]
-    query: vars.name
-    equals: skyrun-live-matches
+  - args: [describe, locals, -s, live]
+    output_contains: ["game: skyrun", "queue_prefix: skyrun-live"]

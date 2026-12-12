@@ -1,0 +1,8 @@
+vars:
+  tenant: payments
+  stage: sandbox
+components:
+  terraform:
+    iam-role:
+      vars:
+        role_name: sandbox-deployer

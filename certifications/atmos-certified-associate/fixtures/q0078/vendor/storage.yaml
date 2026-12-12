@@ -1,0 +1,12 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: retail-storage
+spec:
+  sources:
+    - component: cache
+      source: "../upstream/cache"
+      version: "1.4.0"
+      targets:
+        - "components/terraform/cache"
+      tags: [storage]

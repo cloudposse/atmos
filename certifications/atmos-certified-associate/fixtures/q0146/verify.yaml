@@ -1,8 +1,7 @@
 question: 146
 checks:
-  - args: [describe, component, dns-public, -s, ledger-prod, --format, json]
-    query: "workspace"
-    equals: "ledger-prod-dns-public"
-  - args: [describe, component, dns, -s, ledger-prod, --format, json]
-    query: "workspace"
-    equals: "ledger-prod"
+  - args: [describe, component, dns-public, -s, ledger-prod, --format, json, --query, '{"workspace": .workspace}']
+    query: workspace
+    equals: ledger-PROD-public
+  - args: [validate, stacks]
+    exit_code: 0

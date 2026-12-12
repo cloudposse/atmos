@@ -36,6 +36,7 @@ export const footerColumns: FooterColumn[] = [
       { label: 'Workflows', to: '/workflows' },
       { label: 'Vendoring', to: '/vendor' },
       { label: 'Templates', to: '/templates' },
+      { label: 'Certifications', to: '/certifications' },
     ],
   },
   {

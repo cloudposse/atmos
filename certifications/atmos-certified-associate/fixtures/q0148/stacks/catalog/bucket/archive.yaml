@@ -1,0 +1,8 @@
+components:
+  terraform:
+    bucket/archive:
+      metadata:
+        component: bucket
+        type: base
+      vars:
+        retention_days: 2555

@@ -1,7 +1,5 @@
 import:
-  - path: catalog/dns/zone
-    context:
-      zone: payments.fintech.example
+  - catalog/dns/zones
 vars:
   tenant: payments
   stage: prod

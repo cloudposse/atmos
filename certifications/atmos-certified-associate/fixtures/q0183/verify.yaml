@@ -1,7 +1,0 @@
-question: 183
-checks:
-  - args: [describe, component, queue-chat, -s, live, --format, json]
-    query: component
-    equals: services/queue
-  - args: [describe, component, queue-chat, -s, live, --format, json, --query, .component_info.component_path]
-    output_contains: [components/terraform/services/queue]

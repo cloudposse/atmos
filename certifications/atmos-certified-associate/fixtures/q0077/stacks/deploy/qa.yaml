@@ -1,4 +1,8 @@
 import:
-  - catalog/cache/default
+  - path: catalog/cache/cluster.yaml.tmpl
+    context:
+      name: sessions
+      multi_az: true
+      node_type: cache.t4g.small
 vars:
   stage: qa

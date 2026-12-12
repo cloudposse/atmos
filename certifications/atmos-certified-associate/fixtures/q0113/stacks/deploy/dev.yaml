@@ -1,0 +1,9 @@
+metadata:
+  labels:
+    pci: false
+import:
+  - catalog/cache/defaults
+  - path: mixins/pci
+    when: !cel labels.pci == true
+vars:
+  stage: dev

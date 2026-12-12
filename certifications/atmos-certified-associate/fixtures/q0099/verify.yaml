@@ -1,0 +1,14 @@
+question: 99
+checks:
+  - args: [describe, component, app-db, -s, qa, --format, json]
+    query: metadata.labels.team
+    equals: data
+  - args: [describe, component, app-db, -s, qa, --format, json]
+    query: metadata.labels.tier
+    equals: gold
+  - args: [describe, component, app-db-replica, -s, qa, --format, json]
+    query: metadata.labels.team
+    equals: dba
+  - args: [describe, component, app-db-replica, -s, qa, --format, json]
+    query: metadata.labels.tier
+    equals: gold

@@ -1,5 +1,10 @@
 import:
-  - mixins/region/ew1
   - catalog/worker/defaults
 vars:
+  environment: ew1
   stage: test
+components:
+  terraform:
+    worker:
+      vars:
+        labels: {}

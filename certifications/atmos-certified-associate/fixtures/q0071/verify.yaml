@@ -1,8 +1,7 @@
 question: 71
 checks:
   - args: [describe, component, cache, -s, qa, --format, json]
-    query: vars.log_level
-    equals: debug
+    query: vars.auth_token
+    equals: ""
   - args: [describe, component, cache, -s, qa, --format, json]
-    query: vars.eviction_policy
-    equals: allkeys-lru
+    output_contains: [environment variable is not set and has no default]

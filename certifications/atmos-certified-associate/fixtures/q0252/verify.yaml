@@ -1,5 +1,4 @@
 question: 252
 checks:
-  - args: [describe, component, api, -s, dev, --format, json]
-    query: command
-    equals: tofu
+  - args: [describe, component, api, -s, dev, --format, json, --query, .command]
+    output_contains: ["\"tofu\""]

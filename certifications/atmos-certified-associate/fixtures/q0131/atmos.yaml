@@ -1,4 +1,5 @@
 # Fixture for question 131 of ACA-001. Pinned edition: answers must not change with new default changes.
+# This file reproduces the problem: `deploy/*` matches only files directly in `deploy/`.
 edition: "2026-12"
 base_path: "./"
 components:
@@ -7,7 +8,5 @@ components:
 stacks:
   base_path: "stacks"
   included_paths:
-    - "orgs/**/*"
-  excluded_paths:
-    - "**/_defaults.yaml"
-  name_template: "{{ .vars.tenant }}-{{ .vars.stage }}"
+    - "deploy/*"
+  name_template: "{{ .vars.stage }}-{{ .vars.region }}"

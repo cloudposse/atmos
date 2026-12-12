@@ -1,11 +1,13 @@
 question: 133
 checks:
   - args: [describe, component, dns-private, -s, payments-prod, --format, json]
-    query: "component"
-    equals: "dns"
-  - args: [describe, component, dns-public, -s, payments-prod, --format, json]
-    query: "component"
-    equals: "dns"
+    query: component
+    equals: dns/v2
   - args: [describe, component, dns-private, -s, payments-prod, --format, json]
-    query: "vars.private_zone"
-    equals: true
+    query: vars.record_ttl
+    equals: 300
+  - args: [describe, component, dns-public, -s, payments-prod, --format, json]
+    query: component
+    equals: dns/v1
+  - args: [describe, component, dns-private, -s, payments-prod, --format, json, --query, .component_info.component_path]
+    output_contains: [components/terraform/dns/v2]

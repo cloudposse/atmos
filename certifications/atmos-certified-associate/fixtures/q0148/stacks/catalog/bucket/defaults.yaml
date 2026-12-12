@@ -1,0 +1,5 @@
+components:
+  terraform:
+    bucket:
+      vars:
+        versioning_enabled: true

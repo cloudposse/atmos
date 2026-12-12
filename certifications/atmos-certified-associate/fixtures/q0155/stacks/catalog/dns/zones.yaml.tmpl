@@ -1,0 +1,9 @@
+components:
+  terraform:
+{{- range $zone := list "payments" "ledger" }}
+    dns-{{ $zone }}:
+      metadata:
+        component: dns
+      vars:
+        zone_name: "{{ $zone }}.fintech.example"
+{{- end }}

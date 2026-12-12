@@ -1,0 +1,9 @@
+vars:
+  tenant: arcade
+  environment: ue1
+  stage: live
+components:
+  terraform:
+    cdn:
+      vars:
+        price_class: PriceClass_100

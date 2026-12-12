@@ -1,6 +1,6 @@
 # PRD: Atmos Certifications on atmos.tools
 
-## Status: Accepted (2026-12-11), implementation not started
+## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review
 
 Branch: `aknysh/atmos-certs`. The 2026-12-11 authoring guide (see References) decided the lineup and the
 authoring process. This PRD reviews that lineup, proposes changes to it, and defines how certifications live in this

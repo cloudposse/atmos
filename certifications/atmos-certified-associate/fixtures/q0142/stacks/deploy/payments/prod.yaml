@@ -1,5 +1,13 @@
-import:
-  - catalog/bucket/statements
 vars:
   tenant: payments
   stage: prod
+settings:
+  team: payments
+  owner: "{{ .settings.team }}-oncall"
+components:
+  terraform:
+    bucket-statements:
+      metadata:
+        component: bucket
+      vars:
+        owner: "{{ .settings.owner }}"

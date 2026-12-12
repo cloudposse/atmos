@@ -1,0 +1,12 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: retail-networking
+spec:
+  sources:
+    - component: network
+      source: "../upstream/network"
+      version: "2.1.0"
+      targets:
+        - "components/terraform/network"
+      tags: [networking]

@@ -1,0 +1,6 @@
+components:
+  terraform:
+    cache:
+      vars:
+        node_type: cache.t4g.small
+        log_retention_days: 7

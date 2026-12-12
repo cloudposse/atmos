@@ -1,12 +1,11 @@
-locals:
-  name_prefix: "{{ .locals.org }}-{{ .locals.unit }}"
-  org: fintech
-  unit: payments
 vars:
   tenant: payments
   stage: prod
+locals:
+  region: !env FINTECH_REGION us-east-2
+  bucket_prefix: "fintech-{{ .locals.region }}"
 components:
   terraform:
     bucket:
       vars:
-        bucket_name: "{{ .locals.name_prefix }}-audit"
+        bucket_name: "{{ .locals.bucket_prefix }}-audit"

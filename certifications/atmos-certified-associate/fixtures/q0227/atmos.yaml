@@ -11,15 +11,13 @@ stacks:
   name_template: "{{ .vars.stage }}"
 commands:
   - name: drain
-    description: Drain the worker queue in one region.
+    description: Drain the worker queue of one stage.
     arguments:
       - name: stage
         description: Stage to drain
         required: true
-    flags:
       - name: region
-        shorthand: r
-        description: Region of the worker queue
-        default: us-east-1
+        description: Region to drain, all regions when omitted
+        required: false
     steps:
-      - "echo Draining {{ .Arguments.stage }} in {{ .Flags.region }}"
+      - "echo Draining {{ .Arguments.stage }} {{ .Arguments.region }}"

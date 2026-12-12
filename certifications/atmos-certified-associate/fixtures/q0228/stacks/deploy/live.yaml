@@ -4,5 +4,6 @@ components:
   terraform:
     cdn:
       vars:
-        edge_regions: !exec echo '["us-east-1", "eu-west-1"]'
-        cache_ttl: !exec echo 3600
+        origin_ip: !exec echo 10.0.0.10
+        cert_arn: !exec echo arn-cert
+        waf_acl: !exec echo acl-live

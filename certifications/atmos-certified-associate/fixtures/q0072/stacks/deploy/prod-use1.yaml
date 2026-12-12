@@ -1,13 +1,13 @@
 vars:
   stage: prod
   region_code: use1
+terraform:
+  backend_type: http
+  backend:
+    http:
+      address: https://state.example.com/retail/cache
 components:
   terraform:
     cache:
       vars:
         name: catalog
-    cache/sessions:
-      metadata:
-        component: cache
-      vars:
-        name: sessions

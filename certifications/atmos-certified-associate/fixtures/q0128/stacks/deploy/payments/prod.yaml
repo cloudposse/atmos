@@ -3,8 +3,12 @@ vars:
   stage: prod
 components:
   terraform:
+    kms-key:
+      vars:
+        alias: payments-prod
     iam-role:
-      env:
-        AWS_PROFILE: fintech-prod-admin
+      dependencies:
+        components:
+          - name: kms-key
       vars:
         role_name: auditor

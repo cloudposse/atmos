@@ -4,5 +4,4 @@ components:
   terraform:
     network:
       vars:
-        availability_zones: !exec echo '["us-east-1a", "us-east-1b"]'
-        nat_gateway_count: !exec echo 2
+        nat_gateway_count: !exec echo 3

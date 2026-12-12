@@ -1,5 +1,5 @@
 question: 100
 checks:
   - args: [describe, component, app-db, -s, prod, --format, json]
-    query: vars.identifier
-    equals: retail-prod-app-db
+    query: vars.alert_message
+    equals: "Database {{ .host }} is down"

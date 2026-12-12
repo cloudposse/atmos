@@ -1,0 +1,7 @@
+question: 135
+checks:
+  - args: [vendor, pull, --component, bucket, --dry-run]
+    output_contains: [bucket (1.4.0)]
+  - args: [vendor, list, --format, json]
+    query: "[0].Component"
+    equals: bucket

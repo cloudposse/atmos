@@ -1,0 +1,8 @@
+vars:
+  stage: prod
+  region: use1
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: fintech.example

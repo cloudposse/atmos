@@ -1,12 +1,14 @@
-import:
-  - catalog/backend/defaults
 vars:
   tenant: payments
   stage: prod
 terraform:
+  backend_type: azurerm
   backend:
-    s3:
-      bucket: fintech-prod-tfstate
+    azurerm:
+      resource_group_name: fintech-tfstate
+      storage_account_name: fintechtfstate
+      container_name: tfstate
+      key: payments
 components:
   terraform:
     bucket:

@@ -1,5 +1,10 @@
 question: 239
 checks:
   - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.log_level
-    equals: info
+    query: vars.logging
+    equals: disabled
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.instance_type
+    equals: c6i.large
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,8 +1,9 @@
 question: 217
 checks:
   - args: [describe, component, worker, -s, ew1-test, --format, json]
-    query: vars.region
-    equals: us-east-1
-  - args: [describe, component, worker, -s, ew1-test, --format, json]
-    query: vars.environment
-    equals: ew1
+    query: vars.labels
+    equals:
+      team: backend
+      tier: standard
+  - args: [validate, stacks]
+    exit_code: 0

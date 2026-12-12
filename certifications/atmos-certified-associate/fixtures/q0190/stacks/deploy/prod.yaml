@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+terraform:
+  command: tofu
+components:
+  terraform:
+    dns:
+      vars:
+        zone: example.com
+    legacy-dns:
+      command: terraform
+      vars:
+        zone: legacy.example.com

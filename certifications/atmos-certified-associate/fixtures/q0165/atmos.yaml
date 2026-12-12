@@ -14,5 +14,3 @@ stacks:
 import:
   - configs/base.yaml
   - configs/ci.yaml
-logs:
-  level: Info

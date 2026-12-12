@@ -1,9 +1,12 @@
-import:
-  - catalog/lobby
 vars:
   stage: test
+locals:
+  game: skyrun
+  title: '{{ .locals.game | upper }}'
+  log_level: '{{ if eq .vars.stage "live" }}warn{{ else }}debug{{ end }}'
 components:
   terraform:
     lobby:
       vars:
-        label: "{{ .locals.game }}-{{ .vars.stage }}"
+        name: "{{ .locals.title }}-lobby"
+        log_level: "{{ .locals.log_level }}"

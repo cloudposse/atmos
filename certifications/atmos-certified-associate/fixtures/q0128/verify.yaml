@@ -1,5 +1,9 @@
 question: 128
 checks:
   - args: [describe, component, iam-role, -s, payments-prod, --format, json]
-    query: "env.AWS_PROFILE"
-    equals: "fintech-prod-admin"
+    query: "dependencies.components[0].name"
+    equals: "kms-key"
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [list, dependencies, -s, payments-prod]
+    output_contains: ["iam-role", "kms-key"]

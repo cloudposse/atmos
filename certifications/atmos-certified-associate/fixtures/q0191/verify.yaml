@@ -1,9 +1,10 @@
 question: 191
 checks:
-  - args: [list, stacks]
-    output_contains: [arcade-classic, ue1-test]
-  - args: [describe, component, cdn, -s, arcade-classic, --format, json]
+  - args: [list, stacks, --format, json]
+    query: "[0].Stack"
+    equals: "arcade-live"
+  - args: [describe, component, cdn, -s, arcade-live, --format, json]
     query: vars.price_class
     equals: PriceClass_100
-  - args: [describe, component, cdn, -s, ue1-live, --format, json]
+  - args: [describe, component, cdn, -s, arcade-ue1-live, --format, json]
     exit_code: 1

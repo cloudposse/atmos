@@ -3,5 +3,7 @@ checks:
   - args: [list, stacks]
     output_contains: [an1-live]
   - args: [describe, component, matchmaker, -s, an1-live, --format, json]
-    query: vars.max_lobbies
-    equals: 500
+    query: vars.region
+    equals: ap-northeast-1
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,8 +1,11 @@
 question: 192
 checks:
   - args: [describe, component, worker-render, -s, live, --format, json]
-    query: vars.log_level
-    equals: info
+    query: vars.tags.team
+    equals: backend
   - args: [describe, component, worker-render, -s, live, --format, json]
-    query: vars.instance_type
-    equals: g5.xlarge
+    query: vars.tags.tier
+    equals: gpu
+  - args: [describe, component, worker-render, -s, live, --format, json]
+    query: vars.tags.owner
+    equals: render

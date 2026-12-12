@@ -1,0 +1,10 @@
+components:
+  terraform:
+    cache/{{ .name }}:
+      metadata:
+        component: cache
+      vars:
+        {{- if .multi_az }}
+        num_cache_nodes: 2
+        {{- end }}
+        node_type: "{{ .node_type }}"

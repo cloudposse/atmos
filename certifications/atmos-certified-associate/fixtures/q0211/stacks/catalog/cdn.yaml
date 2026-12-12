@@ -1,7 +1,0 @@
-vars:
-  stage: dev
-components:
-  terraform:
-    cdn:
-      vars:
-        bucket_name: "assets-{{ .vars.environment }}-{{ .vars.stage }}"

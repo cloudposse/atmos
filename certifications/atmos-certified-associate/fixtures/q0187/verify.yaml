@@ -1,0 +1,10 @@
+question: 187
+checks:
+  - args: [describe, component, queue, -s, live, --format, json]
+    query: metadata.locked
+    equals: true
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: metadata.locked
+    equals: false
+  - args: [validate, stacks]
+    exit_code: 0

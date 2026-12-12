@@ -1,6 +1,10 @@
 import:
-  - teams/web
   - teams/netcode
 vars:
   stage: live
-  owner: platform
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: studio-live-tfstate
+      region: us-east-1

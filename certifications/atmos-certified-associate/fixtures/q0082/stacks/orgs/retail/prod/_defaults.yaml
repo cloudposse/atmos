@@ -1,6 +1,0 @@
-import:
-  - orgs/retail/_defaults
-terraform:
-  backend:
-    s3:
-      bucket: retail-prod-tfstate

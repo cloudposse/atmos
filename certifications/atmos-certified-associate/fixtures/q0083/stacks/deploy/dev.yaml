@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    app-db:
+      vars:
+        instance_class: db.t3.medium

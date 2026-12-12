@@ -4,4 +4,4 @@ components:
   terraform:
     matchmaker:
       vars:
-        max_players: !include config/limits.json .matchmaking.max_players
+        matchmaking: !include config/matchmaking.yaml

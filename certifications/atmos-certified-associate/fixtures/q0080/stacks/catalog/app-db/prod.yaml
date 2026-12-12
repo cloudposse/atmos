@@ -1,0 +1,9 @@
+import:
+  - catalog/app-db/defaults
+components:
+  terraform:
+    app-db:
+      vars:
+        instance_class: db.r6g.large
+      env:
+        LOG_FORMAT: logfmt

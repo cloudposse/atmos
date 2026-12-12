@@ -1,10 +1,17 @@
-import:
-  - orgs/retail/prod/_defaults
 vars:
   stage: prod
   region_code: use1
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: retail-prod-tfstate
+      region: us-east-1
 components:
   terraform:
     app-db:
+      metadata:
+        component: app-db/v2
+        name: app-db
       vars:
         engine: postgres

@@ -1,8 +1,12 @@
 question: 134
 checks:
-  - args: [list, stacks, -c, iam-role, --format, json]
-    query: "[0].Stack"
-    equals: "payments-prod"
-  - args: [list, stacks, -c, iam-role, --format, json]
-    query: "[1].Stack"
-    equals: "payments-sandbox"
+  # Components are sorted by name, so dns would come first if it were listed.
+  - args: [list, components, --locked=true, --format, json]
+    query: "[0].Component"
+    equals: "iam-role"
+  - args: [list, components, --locked=false, --format, json]
+    query: "[0].Component"
+    equals: "dns"
+  - args: [list, components, --format, json]
+    query: "[0].Component"
+    equals: "dns"

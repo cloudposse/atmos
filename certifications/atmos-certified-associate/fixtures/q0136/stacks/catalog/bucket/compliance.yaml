@@ -1,5 +1,0 @@
-components:
-  terraform:
-    bucket:
-      vars:
-        retention_days: 2555

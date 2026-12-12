@@ -1,8 +1,8 @@
 question: 213
 checks:
   - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.log_level
-    equals: warn
+    query: vars.tags.tier
+    equals: critical
   - args: [describe, component, worker, -s, live, --format, json]
-    query: vars.concurrency
-    equals: 16
+    query: vars.tags.team
+    equals: backend

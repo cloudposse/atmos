@@ -1,5 +1,10 @@
 question: 136
 checks:
   - args: [describe, component, bucket, -s, ledger-prod, --format, json]
-    query: "vars.retention_days"
-    equals: 30
+    query: vars
+    equals:
+      tenant: ledger
+      stage: prod
+      versioning_enabled: true
+  - args: [validate, stacks]
+    exit_code: 0

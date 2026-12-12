@@ -6,15 +6,10 @@ components:
       metadata:
         type: abstract
       vars:
-        log_level: info
-        instance_type: c6i.large
-    worker/gpu:
-      metadata:
-        type: abstract
-        inherits: [worker/base]
-      vars:
-        instance_type: g5.xlarge
+        tags: {team: backend, tier: standard}
     worker-render:
       metadata:
         component: worker
-        inherits: [worker/gpu]
+        inherits: [worker/base]
+      vars:
+        tags: {tier: gpu, owner: render}

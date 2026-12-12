@@ -1,8 +1,5 @@
 question: 188
 checks:
   - args: [describe, component, lobby, -s, test, --format, json]
-    query: vars.release_channel
-    equals: beta
-  - args: [describe, component, lobby, -s, test, --format, json]
-    query: vars.crash_reports
-    equals: disabled
+    query: vars.region
+    equals: eu-west-1

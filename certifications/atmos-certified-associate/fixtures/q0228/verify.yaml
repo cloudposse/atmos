@@ -1,8 +1,8 @@
 question: 228
 checks:
+  - args: [describe, config, --format, json]
+    query: settings.functions.exec.max_concurrency
+    equals: 4
   - args: [describe, component, cdn, -s, live, --format, json]
-    query: vars.edge_regions[0]
-    equals: us-east-1
-  - args: [describe, component, cdn, -s, live, --format, json]
-    query: vars.edge_regions[1]
-    equals: eu-west-1
+    query: vars.waf_acl
+    equals: acl-live

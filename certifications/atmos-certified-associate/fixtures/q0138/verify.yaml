@@ -1,0 +1,5 @@
+question: 138
+checks:
+  - args: [describe, component, iam-role, -s, payments-sandbox, --format, json]
+    exit_code: 1
+    output_contains: ["iam-role/defaults", "component not defined in any config files"]

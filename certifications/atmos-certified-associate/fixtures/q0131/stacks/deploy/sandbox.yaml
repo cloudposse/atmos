@@ -1,0 +1,8 @@
+vars:
+  stage: sandbox
+  region: use1
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: sandbox.fintech.example

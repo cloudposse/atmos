@@ -1,5 +1,9 @@
 import:
   - catalog/queue
-overrides:
-  vars:
-    owner: netcode
+terraform:
+  overrides:
+    vars:
+      owner: netcode
+    backend:
+      s3:
+        bucket: netcode-tfstate

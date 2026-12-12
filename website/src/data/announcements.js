@@ -73,4 +73,9 @@ export const announcements = [
     content:
       'Did you know Atmos handles <a href="/cli/commands/auth/usage">GitHub OIDC</a>? Authenticate to AWS without long-lived credentials',
   },
+  {
+    id: 'atmos-certifications',
+    content:
+      'New: test what you know with the <a href="/certifications/atmos-certified-associate">Atmos Certified Associate</a> practice exams',
+  },
 ];

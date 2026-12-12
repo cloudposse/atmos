@@ -1,0 +1,10 @@
+vars:
+  tenant: payments
+  stage: sandbox
+components:
+  terraform:
+    iam-role:
+      metadata:
+        inherits: [iam-role/defaults]
+      vars:
+        role_name: deployer

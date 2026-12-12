@@ -7,5 +7,7 @@ components:
       vars:
         zone_name: payments.example.com
     iam-role:
+      metadata:
+        locked: true
       vars:
         role_name: deployer

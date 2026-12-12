@@ -2,4 +2,5 @@ components:
   terraform:
     bucket:
       vars:
-        retention_days: 30
+        versioning_enabled: true
+        object_lock_days: 30

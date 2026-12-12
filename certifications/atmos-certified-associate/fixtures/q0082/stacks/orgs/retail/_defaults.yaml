@@ -1,7 +1,0 @@
-terraform:
-  backend_type: s3
-  backend:
-    s3:
-      bucket: retail-root-tfstate
-      region: us-east-1
-      encrypt: true

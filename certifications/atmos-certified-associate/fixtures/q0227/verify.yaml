@@ -1,4 +1,4 @@
 question: 227
 checks:
   - args: [drain, --help]
-    output_contains: [Drain the worker queue in one region., "atmos drain <stage>", "-r, --region"]
+    output_contains: [Drain the worker queue of one stage., "atmos drain <stage> [region]", "Stage to drain (required)"]

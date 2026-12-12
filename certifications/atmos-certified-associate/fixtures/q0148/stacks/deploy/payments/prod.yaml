@@ -1,3 +1,5 @@
+import:
+  - catalog/bucket/defaults
 vars:
   tenant: payments
   stage: prod

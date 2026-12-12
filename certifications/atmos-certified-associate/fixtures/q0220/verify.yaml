@@ -1,5 +1,8 @@
 question: 220
 checks:
   - args: [describe, component, matchmaker, -s, live, --format, json]
-    query: vars.max_players
+    query: vars.matchmaking.max_players
     equals: 64
+  - args: [describe, component, matchmaker, -s, live, --format, json]
+    query: vars.matchmaking.build_id
+    equals: echo 1234

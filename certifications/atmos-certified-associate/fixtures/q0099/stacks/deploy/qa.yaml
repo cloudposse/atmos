@@ -1,0 +1,15 @@
+vars:
+  stage: qa
+metadata:
+  labels: {team: platform, tier: gold}
+components:
+  terraform:
+    app-db/defaults:
+      metadata: {type: abstract, labels: {team: data}}
+    app-db:
+      metadata: {inherits: [app-db/defaults]}
+    app-db-replica:
+      metadata:
+        component: app-db
+        inherits: [app-db/defaults]
+        labels: {team: dba}

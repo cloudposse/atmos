@@ -2,4 +2,9 @@ question: 238
 checks:
   - args: [vendor, list, --format, json]
     query: "[0].Folder"
-    equals: components/terraform/cdn/2.4.0
+    equals: components/terraform/cdn
+  - args: [vendor, list, --format, json]
+    query: "[1].Folder"
+    equals: components/terraform/cdn-edge
+  - args: [vendor, pull, -c, cdn, --dry-run]
+    output_contains: [Checked 2 packages]

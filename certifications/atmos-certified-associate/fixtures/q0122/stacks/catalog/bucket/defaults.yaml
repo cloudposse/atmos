@@ -2,6 +2,5 @@ components:
   terraform:
     bucket:
       vars:
-        tags:
-          Team: payments
-          CostCenter: "100"
+        versioning_enabled: true
+        kms_key_alias: alias/payments

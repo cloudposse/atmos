@@ -3,11 +3,9 @@ vars:
   stage: prod
 components:
   terraform:
-    dns:
-      vars:
-        zone_name: ledger.example.com
     dns-public:
       metadata:
         component: dns
+        terraform_workspace_template: "{{ .vars.tenant }}-{{ .vars.stage | upper }}-public"
       vars:
-        zone_name: ledger.example.org
+        zone_name: ledger.example.com

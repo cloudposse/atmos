@@ -1,11 +1,13 @@
 question: 80
 checks:
-  - args: [describe, component, network, -s, prod-use1, --format, json]
-    query: vars.availability_zones
-    equals: [us-east-1c]
-  - args: [describe, component, network, -s, prod-use1, --format, json]
-    query: vars.tags
-    equals: {Environment: prod, Team: retail}
-  - args: [describe, component, network, -s, prod-use1, --format, json]
-    query: settings.alerts
-    equals: {channel: ops-network, enabled: true}
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: vars.backup_window
+    equals: "03:00-04:00"
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.large
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: env
+    equals: {LOG_FORMAT: logfmt, TZ: UTC}
+  - args: [validate, stacks]
+    exit_code: 0

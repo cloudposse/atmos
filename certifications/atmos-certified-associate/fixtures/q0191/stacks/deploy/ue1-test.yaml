@@ -1,8 +1,0 @@
-vars:
-  environment: ue1
-  stage: test
-components:
-  terraform:
-    cdn:
-      vars:
-        price_class: PriceClass_All

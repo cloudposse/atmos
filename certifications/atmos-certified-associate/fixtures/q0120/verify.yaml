@@ -1,8 +1,7 @@
 question: 120
 checks:
-  - args: [describe, component, app-db, -s, prod, --format, json]
-    query: vars.instance_class
-    equals: db.t3.medium
-  - args: [describe, component, app-db, -s, prod, --format, json]
-    query: vars.allocated_storage
-    equals: 50
+  - args: [describe, component, network, -s, prod, --format, json]
+    query: vars.availability_zones
+    equals: [us-east-1a, us-east-1b, us-east-1c]
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,8 +1,15 @@
 question: 131
 checks:
+  # With `deploy/*`, only the file directly in `deploy/` is a stack.
   - args: [list, stacks, --format, json]
     query: "[0].Stack"
-    equals: "payments-prod"
-  - args: [describe, component, dns, -s, payments-prod, --format, json]
-    query: "vars.tenant"
-    equals: "payments"
+    equals: "sandbox-use1"
+  - args: [describe, component, dns, -s, prod-use1, --format, json]
+    exit_code: 1
+  # With the recursive glob `deploy/**/*` (fixed/atmos.yaml), the nested manifests are stacks too.
+  - args: [list, stacks, --config-path, fixed, --format, json]
+    query: "[1].Stack"
+    equals: "prod-usw2"
+  - args: [describe, component, dns, -s, prod-use1, --config-path, fixed, --format, json]
+    query: "vars.zone_name"
+    equals: "fintech.example"

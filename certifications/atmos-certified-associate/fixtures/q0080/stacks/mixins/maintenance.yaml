@@ -1,0 +1,5 @@
+components:
+  terraform:
+    app-db:
+      vars:
+        backup_window: "01:00-02:00"

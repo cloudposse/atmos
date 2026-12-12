@@ -3,6 +3,6 @@ checks:
   - args: [describe, component, worker, -s, test, --format, json]
     query: vars.team
     equals: backend
-  - args: [describe, component, worker, -s, test, --format, json, --query, '{"has_replicas": (.vars | has("replicas"))}']
-    query: has_replicas
-    equals: false
+  - args: [describe, component, worker, -s, test, --format, json]
+    query: vars.log_level
+    equals: info

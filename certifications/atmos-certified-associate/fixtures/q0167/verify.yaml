@@ -1,5 +1,5 @@
 question: 167
 checks:
   - args: [describe, component, bucket, -s, payments-prod, --format, json]
-    query: "vars.bucket_name"
-    equals: "fintech-payments-audit"
+    query: vars.bucket_name
+    equals: fintech-us-east-2-audit

@@ -1,8 +1,5 @@
 question: 154
 checks:
   - args: [describe, component, iam-role, -s, payments-staging, --format, json]
-    query: "vars.allowed_cidrs[0]"
-    equals: "10.20.0.0/16"
-  - args: [describe, component, iam-role, -s, payments-staging, --format, json]
-    query: "vars.allowed_cidrs[1]"
-    equals: "10.21.0.0/16"
+    exit_code: 1
+    output_contains: [vault token expired, subcommand exited with code 1]

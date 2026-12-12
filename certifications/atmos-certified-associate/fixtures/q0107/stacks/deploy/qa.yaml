@@ -1,9 +1,10 @@
-import:
-  - catalog/app-db/defaults
 vars:
   stage: qa
+locals:
+  db_name: "{{ .locals.prefix }}-db"
+  prefix: "{{ .locals.db_name }}-retail"
 components:
   terraform:
     app-db:
       vars:
-        parameter_group: "{{ .locals.engine }}-qa"
+        identifier: "{{ .locals.db_name }}"

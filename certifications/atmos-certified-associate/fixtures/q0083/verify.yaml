@@ -1,0 +1,11 @@
+question: 83
+checks:
+  - args: [describe, config, --config, atmos.yaml, --config, ci.yaml, --format, json]
+    query: components.terraform.command
+    equals: tofu
+  - args: [describe, config, --config, ci.yaml, --config, atmos.yaml, --format, json]
+    query: components.terraform.command
+    equals: terraform
+  - args: [describe, config, --config, atmos.yaml, --config, ci.yaml, --format, json]
+    query: components.terraform.base_path
+    equals: components/terraform

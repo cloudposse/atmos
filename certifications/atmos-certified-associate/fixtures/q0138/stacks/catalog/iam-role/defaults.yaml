@@ -1,0 +1,7 @@
+components:
+  terraform:
+    iam-role/defaults:
+      metadata:
+        type: abstract
+      vars:
+        max_session_duration: 3600

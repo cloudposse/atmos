@@ -1,0 +1,14 @@
+metadata:
+  locked: true
+vars:
+  stage: live
+components:
+  terraform:
+    queue:
+      vars:
+        fifo: false
+    cdn:
+      metadata:
+        locked: false
+      vars:
+        price_class: PriceClass_100

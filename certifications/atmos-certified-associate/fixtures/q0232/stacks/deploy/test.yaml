@@ -1,14 +1,19 @@
 vars:
   stage: test
   team: gameplay
-helmfile:
-  vars:
-    replicas: 3
 terraform:
   vars:
-    team: backend
+    team: platform
+    log_level: info
 components:
   terraform:
+    worker/defaults:
+      metadata:
+        type: abstract
+      vars:
+        team: backend
     worker:
+      metadata:
+        inherits: [worker/defaults]
       vars:
         concurrency: 8

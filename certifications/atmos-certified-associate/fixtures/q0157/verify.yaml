@@ -2,7 +2,7 @@ question: 157
 checks:
   - args: [list, stacks, --format, json]
     query: "[0].Stack"
-    equals: "payments-legacy"
-  - args: [describe, component, iam-role, -s, payments-legacy, --format, json]
+    equals: "fin-core-prod"
+  - args: [describe, component, iam-role, -s, fin-core-prod, --format, json]
     query: "vars.role_name"
-    equals: "legacy-batch"
+    equals: "payments-batch"

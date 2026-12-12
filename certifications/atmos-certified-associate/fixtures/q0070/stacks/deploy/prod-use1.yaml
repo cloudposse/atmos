@@ -1,5 +1,4 @@
 import:
-  - teams/platform
   - teams/data
 vars:
   stage: prod

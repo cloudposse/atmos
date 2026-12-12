@@ -1,10 +1,9 @@
-import:
-  - catalog/cdn
 vars:
   stage: live
 components:
   terraform:
     cdn:
       vars:
-        allowed_origins:
-          - patches.example.com
+        price_class: PriceClass_200
+import:
+  - catalog/cdn

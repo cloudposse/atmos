@@ -2,5 +2,5 @@ components:
   terraform:
     cdn:
       vars:
-        allowed_origins:
-          - assets.example.com
+        price_class: PriceClass_All
+        default_ttl: 3600

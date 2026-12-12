@@ -6,7 +6,7 @@ Each folder here is one certification. The program, the content model and the we
 
 | Folder | Certification | Code | Status |
 |---|---|---|---|
-| [`atmos-certified-associate`](atmos-certified-associate/) | Atmos Certified Associate | `ACA-001` | draft |
+| [`atmos-certified-associate`](atmos-certified-associate/) | Atmos Certified Associate | `ACA-001` | beta |
 
 ## Layout of a certification
 

@@ -1,0 +1,6 @@
+question: 78
+checks:
+  - args: [vendor, pull, --dry-run]
+    output_contains: [cache (1.4.0), network (2.1.0)]
+  - args: [vendor, pull, --tags, storage, --dry-run]
+    output_contains: [cache (1.4.0)]

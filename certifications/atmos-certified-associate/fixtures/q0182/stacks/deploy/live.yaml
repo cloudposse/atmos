@@ -6,6 +6,4 @@ components:
   terraform:
     worker:
       vars:
-        tags:
-          tier: premium
-          owner: liveops
+        extra_flags: []

@@ -1,0 +1,62 @@
+---
+slug: atmos-certifications
+title: "Atmos Certifications: Practice Exams for the Atmos Certified Associate"
+authors: [aknysh]
+tags: [documentation, feature]
+---
+Atmos covers a lot of ground: stacks, imports, inheritance, components, backends, vendoring, workflows, YAML
+functions, and a release every week. After the learning path, there was no structured way to check what you
+actually know, or to find out which part to study next. The new [Atmos Certifications](/certifications) fill that
+gap, starting with the [Atmos Certified Associate (ACA-001)](/certifications/atmos-certified-associate).
+
+<!--truncate-->
+
+## The Problem
+
+Reading the docs is not the same as knowing how Atmos behaves. Most mistakes in an Atmos repository come from a
+handful of rules that are easy to misremember: which value wins in a deep merge, what an abstract component does
+on `plan`, where a backend key comes from, which scope a `settings` value lands in.
+
+Teams adopting Atmos also had no shared bar for "this engineer can work in our Atmos repository". And practice
+material for infrastructure tools often gives the answer away: the correct option is the longest one, or it sits
+in the same position, so a test taker can score well without knowing the tool. Questions about a tool that changes
+every week also go stale, and stale questions teach behavior that is no longer true.
+
+## The Fix
+
+Each certification on atmos.tools has an exam guide with domains, weights and objectives that link to the docs,
+study notes, a curated resource list, four timed practice exams, and a pool of supplementary questions.
+
+- **Practice mode** lets you work through questions by domain, see the explanation after every answer, and
+  retry the ones you missed.
+- **Exam mode** gives you a timed 60-question exam with a score out of 1000, a per-domain breakdown, and the
+  objectives to study for every weak domain.
+- **Questions are checked against real Atmos.** Every question that asks you to predict a result or pick a
+  manifest has a fixture that runs the real `atmos` binary in CI, so a behavior change in Atmos flags the
+  questions it affects.
+- **Answers are not given away by the format.** The question bank is checked for option length and answer
+  position, so neither one points to the correct option.
+
+Progress stays in your browser: there are no accounts, and nothing is sent to a server. The certifications are
+for practice and self-assessment, so passing does not issue a badge or a certificate.
+
+## How to Use It
+
+Start at the [certifications page](/certifications) and open the
+[Atmos Certified Associate](/certifications/atmos-certified-associate). The Associate covers daily use of Atmos on
+an existing project, for Atmos v1.236.x:
+
+1. Read the exam guide and pick a domain you are less sure of.
+2. Study with the [study notes](/certifications/atmos-certified-associate/study-notes) and the
+   [resources](/certifications/atmos-certified-associate/resources).
+3. Drill in [practice mode](/certifications/atmos-certified-associate/practice).
+4. Take a timed practice exam. The pass mark is 700 out of 1000.
+
+New to Atmos? Work through the [learning path](/learn/concepts-overview) first, then come back to check what you
+know.
+
+## Get Involved
+
+The Associate is in beta. If a question is wrong, unclear, or out of date, use the "Report a problem with this
+question" link under it, or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues). Professional and
+Specialty certifications will follow. Tell us in [Slack](/community/slack) which one you want next.

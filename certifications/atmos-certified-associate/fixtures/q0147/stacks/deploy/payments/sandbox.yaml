@@ -1,10 +1,13 @@
-import:
-  - catalog/bucket/defaults
 vars:
   tenant: payments
   stage: sandbox
+locals:
+  org: fintech
+  default_tags:
+    Org: "{{ .locals.org }}"
+    Stage: "{{ .vars.stage }}"
 components:
   terraform:
     bucket:
       vars:
-        bucket_name: "{{ .locals.org }}-payments-sandbox"
+        tags: "{{ .locals.default_tags }}"

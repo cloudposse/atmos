@@ -1,8 +1,14 @@
 question: 175
 checks:
-  - args: [list, components, --type, abstract, --format, json]
+  - args: [list, stacks, --format, json]
+    query: "[2].Stack"
+    equals: "payments-sandbox"
+  - args: [list, components, -s, "*-prod", --format, json]
     query: "[0].Component"
-    equals: "bucket/defaults"
-  - args: [list, components, --format, json]
+    equals: "bucket"
+  - args: [list, components, -s, "*-prod", --format, json]
+    query: "[1].Component"
+    equals: "dns"
+  - args: [list, components, -s, "*-sandbox", --format, json]
     query: "[0].Component"
-    equals: "bucket-statements"
+    equals: "iam-role"

@@ -8,4 +8,4 @@ stacks:
   base_path: "stacks"
   included_paths:
     - "deploy/**/*"
-  name_template: "{{ .vars.environment }}-{{ .vars.stage }}"
+  name_pattern: "{tenant}-{stage}"

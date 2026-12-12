@@ -2,4 +2,8 @@ import:
   - catalog/worker
 vars:
   stage: live
-  log_level: warn
+components:
+  terraform:
+    worker:
+      vars:
+        logging: disabled

@@ -1,11 +1,10 @@
 question: 156
 checks:
   - args: [describe, component, bucket, -s, payments-prod, --format, json]
-    query: "backend.bucket"
-    equals: "fintech-prod-tfstate"
+    query: backend.key
+    equals: payments/bucket.terraform.tfstate
   - args: [describe, component, bucket, -s, payments-prod, --format, json]
-    query: "backend.encrypt"
-    equals: true
-  - args: [describe, component, bucket, -s, payments-prod, --format, json]
-    query: "backend.region"
-    equals: "us-east-1"
+    query: backend_type
+    equals: azurerm
+  - args: [validate, stacks]
+    exit_code: 0

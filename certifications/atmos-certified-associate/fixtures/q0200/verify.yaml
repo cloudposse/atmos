@@ -2,7 +2,9 @@ question: 200
 checks:
   - args: [describe, component, queue/replays, -s, ew1-live, --format, json, --query, '{"workspace": .workspace}']
     query: workspace
-    equals: ew1-live-queue-replays
+    equals: queue-ew1-live
   - args: [describe, component, queue, -s, ew1-live, --format, json, --query, '{"workspace": .workspace}']
     query: workspace
     equals: ew1-live
+  - args: [validate, stacks]
+    exit_code: 0

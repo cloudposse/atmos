@@ -3,13 +3,16 @@ vars:
   stage: prod
 components:
   terraform:
+    dns/defaults:
+      metadata:
+        type: abstract
+        component: dns/v1
+      vars:
+        record_ttl: 300
     dns-public:
       metadata:
-        component: dns
-      vars:
-        private_zone: false
+        inherits: [dns/defaults]
     dns-private:
       metadata:
-        component: dns
-      vars:
-        private_zone: true
+        component: dns/v2
+        inherits: [dns/defaults]

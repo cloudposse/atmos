@@ -15,18 +15,18 @@
 ### Question 1
 <!-- objective: 1.1 -->
 
-A game studio runs the same `queue` Terraform root module in its dev, test and live stages. The live stage needs a
-longer message retention than dev. Where should the team put the different retention values?
+The studio's dev, test and live stack manifests each repeat the same twelve lines of `queue` settings, and only the
+message retention differs between them. Following the Atmos approach, how should the team remove the repetition?
 
-- **a) In the stack manifest of each stage, under `components.terraform.queue.vars`** <-
-- b) In separate copies of the `queue` root module, one folder for each stage
-- c) In `.tfvars` files committed in the `queue` root module, one per stage
-- d) In `atmos.yaml`, under a `components.terraform.queue.vars` section
+- **a) Move the shared settings to a catalog manifest that each stack imports and deep-merges** <-
+- b) Generate the three stack manifests from one Go template with a script before each run
+- c) Keep one stack manifest for all stages, with a list of stages under its global `vars`
+- d) Move the shared settings to `atmos.yaml`, under a `defaults` section for components
 
-> **Explanation:** Atmos keeps the component generic and puts the values that differ per environment in the stack
-> manifests, so one root module serves every stage. Copying the root module per stage duplicates code, committed
-> `.tfvars` files scatter the configuration that stacks are meant to hold, and `atmos.yaml` configures the CLI rather
-> than component variables.
+> **Explanation:** Atmos keeps configuration DRY with imports and deep merging: the shared values live once in a
+> catalog manifest, and each stage's stack imports it and sets only what differs. Atmos avoids code generation for
+> this, one manifest cannot describe several stages through a list of stages, and `atmos.yaml` configures the CLI
+> rather than holding component defaults.
 
 ---
 
@@ -40,127 +40,130 @@ components:
   terraform:
     worker:
       vars:
-        tags:
-          team: backend
-          tier: standard
+        instance_type: c6i.large
+        extra_flags: [--verbose, --trace]
 ```
 
-The stack manifest `deploy/live.yaml` imports that catalog, sets `stage: live`, and sets `tags` for the same component
-to `tier: premium` and `owner: liveops`. What does `atmos describe component worker -s live` show for `tags`?
+The stack manifest `deploy/live.yaml` imports that catalog, sets `stage: live`, and sets `extra_flags: []` for the
+same component. `atmos.yaml` keeps the default list merge strategy. What does
+`atmos describe component worker -s live` show for `extra_flags`?
 
-- a) `tier: premium` and `owner: liveops` only, because the stack's map replaces the imported map
-- b) `team: backend` and `tier: standard`, because the catalog is where the component is defined
-- **c) `team: backend`, `tier: premium` and `owner: liveops`, merged key by key** <-
-- d) An error, because the `tags` map is defined in two manifests with different keys
+- a) `[--verbose, --trace]`, because an empty list is skipped during the merge
+- b) An error, because an empty list cannot override a list that has items
+- **c) An empty list, `[]`** <-
+- d) `null`, because Atmos turns an empty list into a missing value
 
-> **Explanation:** Maps are deep-merged key by key, so the imported `team` key survives, the stack's `tier` value
-> overrides the imported one, and the new `owner` key is added. The stack's map does not replace the whole imported
-> map, the catalog does not take precedence over the importing manifest, and defining a map in two manifests is the
-> normal case for a merge, not an error.
+> **Explanation:** With the default replace strategy the later list replaces the earlier one, and an empty list is a
+> list like any other, so it clears the inherited flags. Empty lists are not skipped, overriding a list with fewer
+> items is allowed, and Atmos keeps the empty list instead of converting it to null.
 
 ---
 
 ### Question 3
-<!-- objective: 3.2 fixture: q0183 -->
+<!-- objective: 3.2 -->
 
-The components base path in `atmos.yaml` is `components/terraform`. The `live` stack defines two components that
-share one root module:
+In the `live` stack, `queue-matches` and `queue-chat` both set `metadata.component: services/queue`, and no component
+is named `services/queue`. A pull request changes only `components/terraform/services/queue/main.tf`. Which `live`
+components does `atmos describe affected` report?
 
-```yaml
-components:
-  terraform:
-    queue-matches:
-      metadata:
-        component: services/queue
-    queue-chat:
-      metadata:
-        component: services/queue
-```
+- a) None, because no stack manifest changed
+- b) Only `queue-matches`, the first one defined
+- c) A component named `services/queue`
+- **d) Both `queue-matches` and `queue-chat`** <-
 
-Which folder does Atmos run Terraform in for `atmos terraform plan queue-chat -s live`?
-
-- a) `components/terraform/queue-chat`
-- b) `components/terraform/services/queue-chat`
-- c) `components/terraform/services`
-- **d) `components/terraform/services/queue`** <-
-
-> **Explanation:** The `metadata.component` value is a path under the components base path, so both stack components
-> run the root module in `components/terraform/services/queue`. The stack component name is not used as the folder
-> when `metadata.component` is set, it is never appended to the path, and the path is not cut down to its parent
-> folder.
+> **Explanation:** Describe affected checks the component folders first, and a changed file in a root module folder
+> marks every Atmos component that runs that folder as affected, with the reason `component`. A code change counts
+> even when no stack manifest changed, Atmos does not stop at the first component that uses the folder, and it reports
+> the stack component names rather than the folder path.
 
 ---
 
 ### Question 4
 <!-- objective: 1.2 -->
 
-The studio keeps its CLI configuration in `/repo/config/atmos.yaml`, which sets `base_path: ".."` and
-`stacks.base_path: "stacks"`. An engineer runs Atmos from `/repo/tools`, and Atmos loads that configuration. In which
-folder does Atmos look for stack manifests?
+The studio's `atmos.yaml` sets `components.terraform.base_path: components/terraform`. One CI job must read the
+Terraform root modules from `build/terraform` instead, without editing `atmos.yaml`. Which environment variable does
+that?
 
-- a) `/repo/config/stacks`, next to the configuration file
-- **b) `/repo/stacks`, one level above the configuration folder** <-
-- c) `/repo/tools/stacks`, relative to the current directory
-- d) `/stacks`, because `..` climbs above the repository root
+- a) `ATMOS_BASE_PATH=build/terraform`
+- **b) `ATMOS_COMPONENTS_TERRAFORM_BASE_PATH=build/terraform`** <-
+- c) `ATMOS_TERRAFORM_COMPONENTS_DIR=build/terraform`
+- d) `ATMOS_COMPONENTS_TERRAFORM_WORKING_DIR=build/terraform`
 
-> **Explanation:** A `base_path` that starts with `.` or `..` is resolved from the folder of the `atmos.yaml` that
-> sets it, so `..` points to `/repo`, and `stacks.base_path` is relative to that base path. The configuration folder
-> itself is not the base, the current directory does not matter for these paths (that would need `!cwd`), and `..`
-> climbs only one level from `/repo/config`.
+> **Explanation:** The environment variable `ATMOS_COMPONENTS_TERRAFORM_BASE_PATH` maps to
+> `components.terraform.base_path` and replaces it for that run. The global
+> `ATMOS_BASE_PATH` moves the root of every path, including the stacks, rather than only the Terraform folder, and
+> the other two names are not Atmos settings.
 
 ---
 
 ### Question 5
 <!-- objective: 2.3 -->
 
-The Terraform process of the `worker` component must run with `AWS_REGION=eu-west-1` set as an environment variable.
-No other component should get it. Where should the team set it?
+`atmos validate component worker -s live` must check the `worker` configuration against the JSON Schema
+`schemas/worker.json`, without the engineer passing `--schema-path`. Under which key does the team configure this?
 
-- a) `components.terraform.worker.vars.AWS_REGION`
-- b) `components.terraform.worker.settings.AWS_REGION`
-- c) `components.terraform.worker.metadata.AWS_REGION`
-- **d) `components.terraform.worker.env.AWS_REGION`** <-
+- a) `components.terraform.worker.vars.json_schema`
+- b) `components.terraform.worker.metadata.validation`
+- c) `components.terraform.worker.backend.validation`
+- **d) `components.terraform.worker.settings.validation`** <-
 
-> **Explanation:** The `env` section of a component sets environment variables for the process that Atmos runs for
-> that component. Keys in `vars` become Terraform input variables, `settings` holds data for integrations and
-> templates, and `metadata` controls how Atmos treats the component; none of them sets a process environment
-> variable.
+> **Explanation:** The validate component command reads its JSON Schema and OPA policies from the component's
+> `settings.validation` section when no schema is given on the command line. A key in `vars` is only a Terraform
+> input, `metadata` does not accept a validation key, and `backend` configures where the state is stored.
 
 ---
 
 ### Question 6
 <!-- objective: 4.3 -->
 
-A release manager needs two lists: the stacks that deploy the `cdn` component, and the components deployed in every
-stack whose name starts with `ue1-`. Which TWO commands produce them? (Select TWO)
+A reviewer needs two views: the chain of manifests that each stack imports, and the stacks in which at least one
+component lists `production` in its `metadata.tags`. Which TWO commands produce them? (Select TWO)
 
-- **a) `atmos list stacks --component cdn`** <-
-- b) `atmos list components --component cdn`
-- **c) `atmos list components --stack 'ue1-*'`** <-
-- d) `atmos list stacks --type cdn --format tree`
-- e) `atmos list workflows --stack 'ue1-*' --format json`
+- **a) `atmos list stacks --format tree --provenance`** <-
+- b) `atmos list stacks --provenance`
+- **c) `atmos list stacks --tags production`** <-
+- d) `atmos list components --type production`
+- e) `atmos describe stacks --sections imports --tags production`
 
-> **Explanation:** The list stacks command filters stacks by a component with `--component` (`-c`), and the list
-> components command filters by a stack name pattern with `--stack`, which accepts globs. The list components command
-> has no `--component` filter, list stacks has no `--type` flag, and list workflows filters by workflow file, not by
-> stack.
+> **Explanation:** The tree format of list stacks shows the import chain of each stack when `--provenance` is added,
+> and `--tags` lists the stacks where any component carries one of the given tags. The `--provenance` flag works only
+> with `--format tree`, so on its own it fails, the `--type` of list components selects `real`, `abstract` or `all`
+> components rather than tags, and describe stacks has no `--tags` flag.
 
 ---
 
 ### Question 7
-<!-- objective: 3.4 -->
+<!-- objective: 3.4 fixture: q0187 -->
 
-The `queue` component in the `live` stack sets `metadata.locked: true`. An engineer runs
-`atmos terraform plan queue -s live` and then `atmos terraform apply queue -s live`. What happens?
+The `live` stack manifest contains this configuration:
 
-- a) Both commands fail, because a locked component can be neither planned nor applied
-- **b) The plan runs, and the apply fails with an error that the component cannot be modified** <-
-- c) Both commands run, and Atmos only prints a warning about the lock at the end
-- d) The plan is skipped, and the apply runs with `-auto-approve` turned off
+```yaml
+metadata:
+  locked: true
+vars:
+  stage: live
+components:
+  terraform:
+    queue:
+      vars: {fifo: false}
+    cdn:
+      metadata:
+        locked: false
+      vars: {price_class: PriceClass_100}
+```
 
-> **Explanation:** A locked component can still be inspected and planned, but Atmos refuses the commands that change
-> it, such as apply, deploy and destroy. The lock does not block planning, it is enforced with an error rather than a
-> warning, and it does not change how plans or approvals work.
+An engineer runs `atmos terraform apply queue -s live` and `atmos terraform apply cdn -s live`. What happens?
+
+- a) Both applies run, because `locked` takes effect only in a component's `metadata`
+- **b) The `cdn` apply runs, and the `queue` apply is refused because of the stack-wide lock** <-
+- c) Both applies are refused, because the stack-wide lock wins over `locked: false`
+- d) Both fail, because `metadata` cannot be set at the top level of a stack manifest
+
+> **Explanation:** A stack-wide `metadata.locked` is a default that is deep-merged into every component's `metadata`,
+> and the component's own `metadata` wins. So `queue` is locked and its apply is refused, while `cdn` opts out with
+> `locked: false`. The stack-wide value does take effect, it does not override a component's own setting, and
+> `locked` is one of the few `metadata` keys allowed at the top level of a manifest.
 
 ---
 
@@ -173,72 +176,76 @@ The `test` stack manifest contains this configuration:
 vars:
   stage: test
 env:
-  RELEASE_CHANNEL: beta
+  MATCH_REGION: us-east-1
 components:
   terraform:
     lobby:
+      env:
+        MATCH_REGION: eu-west-1
       vars:
-        release_channel: !env RELEASE_CHANNEL stable
-        crash_reports: !env LOBBY_CRASH_REPORTS disabled
+        region: !env MATCH_REGION us-west-2
 ```
 
-Neither variable is set in the operating system environment. What does `atmos describe component lobby -s test` show?
+`MATCH_REGION` is not set in the operating system environment. What does `atmos describe component lobby -s test`
+show for `region`?
 
-- a) `release_channel: stable` and `crash_reports: disabled`
-- b) `release_channel: ""` and `crash_reports: ""`
-- **c) `release_channel: beta` and `crash_reports: disabled`** <-
-- d) `release_channel: beta` and `crash_reports: ""`
+- a) `us-east-1`, from the global `env` section of the stack
+- b) `us-west-2`, because `!env` skips the `env` sections of stacks
+- **c) `eu-west-1`, from the `env` section of the `lobby` component** <-
+- d) An error, because the variable is set in two `env` sections
 
-> **Explanation:** The `!env` function first looks in the component's merged `env` section, then in the operating
-> system environment, and only then uses the default. `RELEASE_CHANNEL` is found in the stack's `env` section, and
-> `LOBBY_CRASH_REPORTS` is found nowhere, so its default `disabled` is used. An empty string appears only when no
-> default is given.
+> **Explanation:** The `!env` function reads the component's merged `env` section, and that section follows the usual
+> merge priority, so the component-level `eu-west-1` overrides the global `us-east-1`. The global value is only the
+> lower layer of that merge, the default `us-west-2` applies only when no `env` section or OS variable has the
+> name, and setting a key at two levels is normal merging rather than an error.
 
 ---
 
 ### Question 9
 <!-- objective: 4.1 -->
 
-The team wants to review a plan of `worker` in the `live` stack, and later apply exactly the plan it reviewed. Which
-pair of commands does that?
+In the `live` stack, `worker` declares `queue` in its `dependencies.components`. The team wants one command that plans
+`worker` together with the components it depends on, prerequisites first. Which command does that?
 
-- a) `atmos terraform plan worker -s live`, then `atmos terraform deploy worker -s live`
-- **b) `atmos terraform plan worker -s live`, then `atmos terraform apply worker -s live --from-plan`** <-
-- c) `atmos terraform plan worker -s live --skip-planfile`, then `atmos terraform apply worker -s live --planfile`
-- d) `atmos terraform plan worker -s live --dry-run`, then `atmos terraform apply worker -s live`
+- a) `atmos terraform plan worker -s live --include-dependents`
+- **b) `atmos terraform plan --components worker -s live --include-dependencies`** <-
+- c) `atmos terraform plan worker -s live --include-dependencies`
+- d) `atmos terraform plan --all -s live --with-dependencies --components worker`
 
-> **Explanation:** The plan subcommand saves the plan file, and `--from-plan` makes apply use that saved plan instead of
-> planning again. Deploy creates a new plan and applies it with auto-approval, `--skip-planfile` stops the plan from
-> being saved at all, and a dry run executes nothing, so the apply after it plans from scratch.
+> **Explanation:** The `--include-dependencies` flag adds the prerequisites of the selected components and runs them in
+> dependency order, and it needs a multi-component selection such as `--components worker`. With a single positional
+> component Atmos rejects the flag, `--include-dependents` adds the components that depend on `worker` rather than its
+> prerequisites, and there is no `--with-dependencies` flag.
 
 ---
 
 ### Question 10
-<!-- objective: 2.4 -->
+<!-- objective: 2.4 fixture: q0190 -->
 
-A stack contains Terraform and Helmfile components. The team wants `TF_PLUGIN_CACHE_DIR` set for every Terraform
-component in the stack, but not for the Helmfile components. Where should it go?
+Every Terraform component in the `prod` stack must run with OpenTofu, except `legacy-dns`, which must keep running
+`terraform`. Which configuration in the stack manifest does that?
 
-- a) In the global `env` section of the stack manifest
-- b) In the global `vars` section of the stack manifest
-- c) In `terraform.vars`, which Atmos exports to the Terraform process
-- **d) In the `terraform.env` section of the stack manifest** <-
+- a) `command: tofu` in the global `vars`, and `command: terraform` in the `vars` of `legacy-dns`
+- b) `terraform.command: tofu`, and `command: terraform` in the `settings` of `legacy-dns`
+- c) `terraform.overrides.command: tofu`, and `command: terraform` on `legacy-dns`
+- **d) `terraform.command: tofu`, and `command: terraform` on the `legacy-dns` component** <-
 
-> **Explanation:** Sections under the `terraform` key apply to every Terraform component and to no other component
-> type, and `env` sets process environment variables. The global `env` section reaches Helmfile components too, and
-> `vars` at any scope become input variables rather than environment variables.
+> **Explanation:** A `command` under the `terraform` key applies to every Terraform component, and a `command` set on
+> one component is more specific and wins for that component. A `command` key inside `vars` or `settings` is only data
+> and does not choose the binary, and a command in `terraform.overrides` has the highest priority, so it would switch
+> `legacy-dns` to `tofu` as well.
 
 ---
 
 ### Question 11
 <!-- objective: 1.3 fixture: q0191 -->
 
-The studio's `atmos.yaml` sets `stacks.name_template: "{{ .vars.environment }}-{{ .vars.stage }}"`. The manifest
-`stacks/deploy/arcade-classic.yaml` contains:
+The studio's `atmos.yaml` sets only `stacks.name_pattern: "{tenant}-{stage}"` and no `name_template`. The manifest
+`stacks/deploy/arcade/live.yaml` contains:
 
 ```yaml
-name: arcade-classic
 vars:
+  tenant: arcade
   environment: ue1
   stage: live
 components:
@@ -251,13 +258,13 @@ components:
 Which argument selects this stack in `atmos terraform plan cdn`?
 
 - a) `-s ue1-live`
-- b) `-s deploy/arcade-classic`
-- **c) `-s arcade-classic`** <-
+- b) `-s arcade-ue1-live`
+- **c) `-s arcade-live`** <-
 - d) `-s live`
 
-> **Explanation:** An explicit `name` in a stack manifest takes precedence over `name_template`, so the stack is called
-> `arcade-classic`. The name built from the template is not used for this manifest, the file path is not the stack
-> name when a name is set, and the stage alone is only one of the context variables.
+> **Explanation:** Each `name_pattern` token maps to the variable of the same name, so `{tenant}-{stage}` builds
+> `arcade-live`. The `environment` variable is not part of this pattern, so it appears in no stack name, and the
+> pattern uses both tokens rather than the stage alone.
 
 ---
 
@@ -270,142 +277,135 @@ The `live` stack defines these components:
 components:
   terraform:
     worker/base:
-      metadata: {type: abstract}
-      vars: {log_level: info, instance_type: c6i.large}
-    worker/gpu:
-      metadata: {type: abstract, inherits: [worker/base]}
-      vars: {instance_type: g5.xlarge}
+      metadata:
+        type: abstract
+      vars:
+        tags: {team: backend, tier: standard}
     worker-render:
-      metadata: {component: worker, inherits: [worker/gpu]}
+      metadata:
+        component: worker
+        inherits: [worker/base]
+      vars:
+        tags: {tier: gpu, owner: render}
 ```
 
-What are `log_level` and `instance_type` for `worker-render`?
+What is the value of `tags` for `worker-render`?
 
-- a) `log_level: info` and `instance_type: c6i.large`
-- b) No `log_level`, because inheritance does not reach the base of a base
-- **c) `log_level: info` and `instance_type: g5.xlarge`** <-
-- d) An error, because an abstract component cannot inherit from another one
+- a) `{tier: gpu, owner: render}`, because the component's own map replaces the inherited one
+- b) `{team: backend, tier: standard, owner: render}`, because the base keeps its values
+- **c) `{team: backend, tier: gpu, owner: render}`** <-
+- d) An error, as both define `tags`
 
-> **Explanation:** Inheritance is transitive: `worker/gpu` already contains everything from `worker/base`, with its
-> own `instance_type` on top, and `worker-render` receives that result. The value from the deeper base is overridden
-> by the nearer one, inheritance does reach the base of a base, and abstract components may inherit from each other.
+> **Explanation:** Atmos deep-merges the base component's sections into the derived one, so the two `tags` maps are
+> merged key by key and the component's own value wins for `tier`. The inherited map is not replaced as a whole, the
+> base does not win a conflict with the derived component, and a key defined at both levels is merged rather than
+> rejected.
 
 ---
 
 ### Question 13
 <!-- objective: 2.3 -->
 
-Which TWO statements describe how Atmos uses the sections of the `cdn` component when it runs Terraform? (Select TWO)
+The team configures the environment variables of the `cdn` component in its `env` section. Which TWO statements
+about that section are true? (Select TWO)
 
-- **a) Atmos passes the `vars` to Terraform as input variables through a generated varfile** <-
-- b) Atmos passes the `settings` to Terraform as input variables next to the `vars`
-- **c) Atmos sets the `env` values as environment variables of the Terraform process** <-
-- d) Atmos exports each `metadata` key as an environment variable named `ATMOS_METADATA_<KEY>`
-- e) Atmos writes the `env` values into the generated `backend.tf.json` file
+- **a) A dotenv file reaches `env` only when the manifest loads it with `!include`** <-
+- b) Atmos also writes every `env` value into the varfile as a Terraform input variable
+- **c) Values in `env` can use Go templates, such as `/tmp/{{ .vars.stage }}-cdn.log`** <-
+- d) Atmos adds a `.env` file found in the component folder to `env` automatically
+- e) Keys in `env` must start with `TF_VAR_`, or Atmos drops them before Terraform runs
 
-> **Explanation:** The `vars` section is written to a varfile that Terraform reads as input variables, and the `env`
-> section sets environment variables for the Terraform process. The `settings` section is data for integrations and
-> templates and is not passed to Terraform, `metadata` controls Atmos behavior and is not exported, and the backend
-> file is built from the `backend` section only.
+> **Explanation:** Atmos never loads dotenv files on its own, but `env: !include ./cdn.env` (or a YAML merge key with
+> `!include`) parses one into key/value pairs, and `env` values are rendered as Go templates like other sections. The
+> `env` values are not written to the varfile, a `.env` file in the component folder is ignored unless it is
+> included, and `env` accepts any variable name, not only `TF_VAR_` ones.
 
 ---
 
 ### Question 14
 <!-- objective: 2.5 fixture: q0194 -->
 
-The top-level manifest `deploy/live.yaml` imports two team manifests and sets global `vars` with `stage: live` and
-`owner: platform`:
-
-```yaml
-# teams/web.yaml
-import:
-  - catalog/cdn
-```
+The top-level manifest `deploy/live.yaml` imports `teams/netcode` and sets `terraform.backend_type: s3` with the
+bucket `studio-live-tfstate`. The netcode team wants its own state bucket for the components it imports:
 
 ```yaml
 # teams/netcode.yaml
 import:
   - catalog/queue
-overrides:
-  vars:
-    owner: netcode
+terraform:
+  overrides:
+    vars:
+      owner: netcode
+    backend:
+      s3:
+        bucket: netcode-tfstate
 ```
 
-The live manifest imports `teams/web` first and `teams/netcode` second. What `owner` do `queue` and `cdn` get?
+What does `atmos validate stacks` do?
 
-- **a) `queue` gets `netcode`, and `cdn` keeps `platform` from the global `vars`** <-
-- b) Both get `netcode`, because `overrides` apply to the whole top-level stack
-- c) Both keep `platform`, because global `vars` in the top-level manifest win
-- d) `queue` keeps `platform`, because `overrides` only affect components defined inline
+- **a) Fails, because `backend` is not a section that `overrides` can hold** <-
+- b) Passes, and `queue` keeps its state in `netcode-tfstate`
+- c) Passes, and every component of `live` moves to the `netcode-tfstate` bucket
+- d) Passes, and only components defined inline in `teams/netcode.yaml` move
 
-> **Explanation:** The `overrides` section applies only to the components of the manifest that defines it and of that
-> manifest's imports, so it reaches `queue` through `catalog/queue` but not `cdn`. It is not stack-wide, it has a
-> higher priority than global `vars`, and it covers imported components as well as inline ones.
+> **Explanation:** The `overrides` sections accept keys such as `vars`, `env`, `settings`, `providers`, `hooks` and
+> `command`, but not `backend`, so the stack schema rejects this manifest. A file-scoped backend change is not
+> possible this way, so `queue` does not move to the team bucket, overrides never reach components outside the file
+> and its imports, and they are not limited to inline components either.
 
 ---
 
 ### Question 15
-<!-- objective: 3.5 fixture: q0195 -->
+<!-- objective: 3.5 -->
 
-The catalog manifest `catalog/backend.yaml` contains:
+The `live` stack configures an S3 backend in the bucket `studio-live-tfstate`, but that bucket does not exist yet.
+The team wants Atmos to create it, with versioning and encryption, before the first Terraform run of any component in
+the stack. Which setting does that?
 
-```yaml
-terraform:
-  backend_type: s3
-  backend:
-    s3:
-      bucket: studio-tfstate
-      region: us-east-1
-      encrypt: true
-```
+- a) `terraform.backend.s3.create_bucket: true` in the stack manifest
+- **b) `terraform.provision.backend.enabled: true` in the stack manifest** <-
+- c) `components.terraform.auto_generate_backend_file: true` in `atmos.yaml`
+- d) `settings.backend.bootstrap: true` for each component in the stack
 
-The `live` stack imports it and sets `terraform.backend.s3.bucket: studio-live-tfstate`. What S3 backend
-configuration does the `queue` component get in `live`?
-
-- a) Only the `bucket` key, because the stack's `backend` map replaces the imported one
-- **b) `bucket: studio-live-tfstate`, with `region: us-east-1` and `encrypt: true` kept** <-
-- c) `bucket: studio-tfstate`, because only the first manifest sets the backend
-- d) An error, because `backend_type` is not set in the same manifest as `backend`
-
-> **Explanation:** The `backend` section is deep-merged like other maps, so the stack changes the bucket and keeps the
-> imported region and encryption setting. The stack's map does not replace the imported one, later manifests override
-> earlier ones rather than the reverse, and `backend_type` can come from a different manifest than `backend`.
+> **Explanation:** `provision.backend.enabled` tells Atmos to check that the configured backend exists before
+> Terraform runs and to create it with secure defaults when it is missing, and setting it under `terraform` applies it
+> to every Terraform component in the stack. `create_bucket` is not an Atmos backend key, generating the backend file
+> only writes `backend.tf.json` and creates no bucket, and Atmos has no `settings.backend.bootstrap` key.
 
 ---
 
 ### Question 16
 <!-- objective: 4.2 -->
 
-The `cdn` component sets `name: "{{ .vars.stage }}-assets"`. An engineer wants to see this value as it is written in
-the manifest, before Atmos renders it. Which command shows that?
+An engineer wants the merged configuration of every component in the `live` stack, and of no other stack, in one
+output. Which command does that?
 
-- a) `atmos describe component cdn -s live --process-functions=false`
-- **b) `atmos describe component cdn -s live --process-templates=false`** <-
-- c) `atmos describe component cdn -s live --skip=template`
-- d) `atmos describe stacks --stack live --sections templates`
+- a) `atmos describe component '*' -s live`
+- **b) `atmos describe stacks -s live`** <-
+- c) `atmos list components -s live`
+- d) `atmos describe stacks --components live`
 
-> **Explanation:** With `--process-templates=false`, describe component prints the configuration without rendering the
-> Go templates. Turning off YAML functions leaves templates rendered, `--skip=template` skips the `!template` YAML
-> function rather than Go templates, and describe stacks has no `templates` section to print.
+> **Explanation:** The `--stack` flag of describe stacks limits the output to one stack, with the merged configuration
+> of all its components. Describe component takes one real component name rather than a wildcard, list components
+> prints component names without their configuration, and `--components` filters by component name, not by stack.
 
 ---
 
 ### Question 17
 <!-- objective: 1.4 -->
 
-The studio repository has `atmos.yaml` at its root. An engineer changes into `components/terraform/worker`, which has
-no Atmos configuration files, and runs `atmos terraform plan worker -s dev` without setting any Atmos environment
-variable or config flag. What happens?
+An engineer runs `atmos describe config` from `/tmp/scratch`, which is not inside a Git repository. Neither that
+folder nor any parent folder holds an `atmos.yaml`, no Atmos environment variable or config flag is set, and the
+engineer's home folder holds Atmos settings. Which file does Atmos load?
 
-- a) Atmos uses its built-in default configuration, because no `atmos.yaml` is in the current directory
-- b) Atmos fails and asks for `--config-path`, because it never searches outside the current directory
-- **c) Atmos finds and uses the `atmos.yaml` at the repository root** <-
-- d) Atmos reads only `~/.atmos/atmos.yaml`, because the home folder is checked before parent folders
+- a) None, it uses only its built-in defaults, because Atmos never reads files in the home folder
+- b) `~/atmos.yaml`, because Atmos treats the home folder like one more parent folder in the search
+- **c) `~/.atmos/atmos.yaml`, the per-user configuration file** <-
+- d) `/usr/local/etc/atmos/atmos.yaml`, because system files are always read before home files
 
-> **Explanation:** When the current directory has no configuration, Atmos checks the Git repository root and searches
-> parent directories, so it finds the repository's `atmos.yaml`. It does not fall back to built-in defaults while a
-> configuration exists above, it does search outside the current directory, and the home directory comes after the
-> repository root and the parent search.
+> **Explanation:** When no configuration is found in the current directory, the Git root or the parent folders, Atmos
+> looks for `~/.atmos/atmos.yaml` in the home folder, and only after that for a system-wide file. Atmos does read the
+> home folder, but in its `.atmos` subfolder rather than `~/atmos.yaml`, and the system directory comes last.
 
 ---
 
@@ -444,46 +444,47 @@ components:
         name: "{{ .locals.queue_prefix }}-matches"
 ```
 
-What value does `atmos describe component queue -s live` show for `name`?
+An engineer wants to check the resolved value of `queue_prefix`, but the output of
+`atmos describe component queue -s live` has no `locals` section. Which command prints the resolved locals of the stack?
 
-- **a) `skyrun-live-matches`** <-
-- b) `{{ .locals.queue_prefix }}-matches`, because locals are not rendered inside `vars`
-- c) `skyrun--matches`, because locals cannot read `vars` from the same file
-- d) An error, because `queue_prefix` refers to a local defined before it
+- **a) `atmos describe locals -s live`** <-
+- b) `atmos describe stacks -s live --sections locals`
+- c) `atmos list vars queue -s live --format yaml`
+- d) `atmos describe component queue -s live --query .locals`
 
-> **Explanation:** Locals can reference other locals and the `vars` of the same file, and Atmos resolves them in
-> dependency order before templates in `vars` use them. Templates in `vars` can read locals, locals do see the file's
-> own `vars`, and the order in which locals are written does not matter.
+> **Explanation:** The describe locals command prints the resolved locals of a stack, here `game: skyrun` and
+> `queue_prefix: skyrun-live`. Locals are not passed to components, so they are not a section that describe stacks can
+> select, listing vars shows only the component's variables, and querying `.locals` in the describe component output
+> finds nothing.
 
 ---
 
 ### Question 20
 <!-- objective: 3.6 fixture: q0200 -->
 
-The stack `ew1-live` defines the component `queue` and a second instance of the same root module:
+The stack `ew1-live` (`environment: ew1`, `stage: live`) defines a second instance of the `queue` root module:
 
 ```yaml
 components:
   terraform:
-    queue:
-      vars: {fifo: false}
     queue/replays:
       metadata:
         component: queue
+        terraform_workspace_pattern: "{base-component}-{environment}-{stage}"
       vars: {fifo: true}
 ```
 
-No workspace override is set. Which Terraform workspace does Atmos select for `queue/replays`?
+Which Terraform workspace does Atmos select for `queue/replays`?
 
-- a) `ew1-live`, the stack name, as for every component
-- b) `queue-replays`, the component name without the stack
-- c) `ew1-live/queue/replays`
-- **d) `ew1-live-queue-replays`** <-
+- a) `ew1-live-queue-replays`, the default for a derived component
+- b) `queue-replays-ew1-live`, with the Atmos component name
+- c) `ew1-live`
+- **d) `queue-ew1-live`** <-
 
-> **Explanation:** By default the workspace is the stack name, but when a component name differs from the root module
-> it points to, Atmos adds the component name, with slashes replaced by hyphens, so each instance keeps its own state.
-> The plain stack name is the workspace of `queue` only, the stack is never dropped from the workspace, and slashes are
-> not kept.
+> **Explanation:** A pattern replaces the default workspace name, and its `{base-component}` token is the Terraform
+> component that `metadata.component` points to, here `queue`. The stack name joined with the component name is the
+> default only when no workspace key is set, the Atmos component name `queue/replays` is what the `{component}` token
+> would insert, and the plain stack name is the default workspace of the `queue` component itself.
 
 ---
 
@@ -511,18 +512,18 @@ activate the `ci` profile, without adding flags to each command. Which THREE env
 ### Question 22
 <!-- objective: 6.3 -->
 
-The `leaderboard` component stores its state in HCP Terraform with `backend_type: remote`. The `lobby` component needs
-the `endpoint` output of `leaderboard` in the same stack. Which YAML function should it use?
+The `lobby` component reads the `endpoint` output of `leaderboard` in the same stack, but `leaderboard` has not been
+provisioned yet. The team wants `atmos terraform plan lobby -s test` to use `localhost:8080` until it exists. Which
+expression does that?
 
-- a) `!terraform.state leaderboard .endpoint`, because it reads any backend type directly
-- **b) `!terraform.output leaderboard .endpoint`, which runs `terraform output`** <-
-- c) `!include leaderboard.tfstate .outputs.endpoint.value`
-- d) `!exec terraform output endpoint`, run in the stack manifest folder
+- a) `!terraform.state leaderboard .endpoint ?? "localhost:8080"`
+- **b) `!terraform.state leaderboard .endpoint // "localhost:8080"`** <-
+- c) `!terraform.state leaderboard .endpoint --default localhost:8080`
+- d) `!terraform.state leaderboard .endpoint || "localhost:8080"`
 
-> **Explanation:** The `!terraform.state` function reads state directly only from the `local`, `s3`, `gcs` and
-> `azurerm` backends, so a `remote` backend needs `!terraform.output`, which runs `terraform output` for the component.
-> There is no local state file to include, and a bare `!exec` runs outside the component's initialized working
-> directory.
+> **Explanation:** The last argument is a YQ expression, and the YQ alternative operator `//` supplies a default that
+> Atmos uses when the component has no state yet or the output is missing. The `??` and `||` operators are not YQ's
+> default operator, and the function takes no CLI-style flags such as `--default`.
 
 ---
 
@@ -547,42 +548,47 @@ Terraform version is not installed yet. What happens when an engineer runs `atmo
 ### Question 24
 <!-- objective: 2.1 fixture: q0204 -->
 
-The stacks base path contains `_defaults.yaml` with `max_lobbies: 10`, and the folder `deploy/live/` contains its own
-`_defaults.yaml` with `max_lobbies: 500`. The manifest `deploy/live/an1.yaml` starts like this:
+The file `deploy/live/_defaults.yaml` sets `stage: live` in its `vars` and sets `settings.context.region_mixin` to
+`ap-northeast-1`. Both `mixins/region/ap-northeast-1.yaml` and `mixins/region/us-east-1.yaml` exist. Templates keep
+their default settings, and the manifest `deploy/live/an1.yaml` contains:
 
 ```yaml
 import:
   - ./_defaults
+  - mixins/region/{{ .settings.context.region_mixin }}
   - catalog/matchmaker
 ```
 
-What value of `max_lobbies` does the `matchmaker` component get in this stack?
+What does Atmos do with the second import?
 
-- a) `10`, because every import path is resolved from `stacks.base_path`
-- **b) `500`, because a path that starts with `./` is resolved from the importing file's folder** <-
-- c) An error, because `_defaults.yaml` files are excluded from stack discovery
-- d) `10`, because Atmos loads `stacks/_defaults.yaml` automatically for every stack
+- a) It fails, because Go templates are not allowed in the path of an import
+- **b) It imports `mixins/region/ap-northeast-1`, using the value set by the earlier import** <-
+- c) It skips the entry, because `settings` values exist only after the stack is merged
+- d) It looks for a file named `{{ .settings.context.region_mixin }}.yaml` and reports it missing
 
-> **Explanation:** An import that starts with `./` or `../` is relative to the folder of the manifest that contains
-> it, so `./_defaults` is `deploy/live/_defaults.yaml`. Only imports without that prefix resolve from the stacks base
-> path, excluding `_defaults.yaml` from discovery does not stop it from being imported, and Atmos never loads
-> `_defaults.yaml` files on its own.
+> **Explanation:** Import paths are rendered as Go templates, and the template data includes the `settings`, `vars`
+> and `env` set by the imports listed earlier in the same manifest, so the value from `./_defaults` picks the mixin.
+> Templates in import paths are allowed, the value does not have to wait for the final merge because an earlier
+> import set it, and the path is used literally only when templating is turned off.
 
 ---
 
 ### Question 25
 <!-- objective: 3.1 -->
 
-What is a Terraform component in Atmos?
+The `cdn` root module declares the `aws` provider in its `providers.tf`. Only in the `live` stack, that provider must
+assume a different IAM role, so the live stack sets `components.terraform.cdn.providers.aws.assume_role.role_arn`. What
+does Atmos do with this `providers` section when it runs Terraform for `cdn`?
 
-- a) A stack manifest that lists the Terraform variables of one environment
-- b) A Terraform child module that Atmos calls from a generated root module
-- c) A `component.yaml` file that tells Atmos where to download Terraform code
-- **d) A Terraform root module, stored by convention in `components/terraform/<name>`** <-
+- a) It passes the role to Terraform as a `-var` flag named `providers`
+- b) It rewrites the `provider` block in `providers.tf` with the new role
+- c) It adds a `providers` input variable to the varfile of the component
+- **d) It writes `providers_override.tf.json` to the component folder with the merged settings** <-
 
-> **Explanation:** A Terraform component is a root module, a folder of `.tf` files with its own state, that Atmos
-> configures from stacks. Stack manifests configure components rather than being components, Atmos does not wrap
-> child modules in generated root modules, and `component.yaml` is a legacy vendoring manifest.
+> **Explanation:** Atmos deep-merges the `providers` sections of the stack and writes the result to
+> `providers_override.tf.json` in the component folder, and Terraform's override files then replace the matching
+> settings of the `provider` block. The provider settings are not Terraform variables, so they are neither passed with
+> `-var` nor added to the varfile, and Atmos never edits the `.tf` files that people write.
 
 ---
 
@@ -590,37 +596,49 @@ What is a Terraform component in Atmos?
 <!-- objective: 4.4 fixture: q0206 -->
 
 The stack name template is `{{ .vars.stage }}`, and the manifests `deploy/test.yaml` and `deploy/test-extras.yaml`
-both set `stage: test`. Both define the `leaderboard` component, one with `read_capacity: 5` and one with `read_capacity: 50`. What
-does `atmos validate stacks` report?
+both set `stage: test`. After a copy and paste, both define the `leaderboard` component with exactly the same
+configuration, `vars: {read_capacity: 5}`. What does `atmos validate stacks` report?
 
-- a) Nothing, because the file merged last wins and sets `read_capacity` to `50`
-- **b) An error that `leaderboard` in stack `test` is defined in more than one top-level manifest** <-
-- c) A warning only, because duplicate components are allowed when the stack names match
+- a) An error that `leaderboard` in stack `test` is defined in more than one top-level manifest
+- **b) No error, because the two definitions of `leaderboard` in the stack `test` are identical** <-
+- c) An error that two top-level manifests cannot render the same stack name `test`
 - d) An error that the manifest `test-extras.yaml` does not match `included_paths`
 
-> **Explanation:** When two top-level manifests produce the same stack and define the same component differently,
-> Atmos cannot decide which configuration to use, so validation fails and names both manifests. Top-level manifests are
-> not merged with each other, this conflict is an error rather than a warning, and both files match the included
-> paths.
+> **Explanation:** Atmos reports a component defined in more than one top-level manifest of a stack only when the
+> configurations differ, because then it cannot decide which one to use, so identical copies pass validation. Several
+> top-level manifests may produce the same stack name, and both files match the included paths. Removing the copy is
+> still good practice, so that a later edit to one file does not create a conflict.
 
 ---
 
 ### Question 27
 <!-- objective: 2.2 fixture: q0207 -->
 
-The studio's `atmos.yaml` sets `settings.list_merge_strategy: append`. The catalog for `cdn` sets
-`allowed_origins: [assets.example.com]`, and the `live` stack, which imports the catalog, sets
-`allowed_origins: [patches.example.com]` for the same component. What is the result?
+The catalog `catalog/cdn.yaml` sets `price_class: PriceClass_All` and `default_ttl: 3600` in the `vars` of `cdn`.
+The stack manifest `deploy/live.yaml` lists its `import` section at the end of the file:
 
-- a) `[patches.example.com]`
-- b) `[assets.example.com]`
-- c) `[patches.example.com, assets.example.com]`
-- **d) `[assets.example.com, patches.example.com]`** <-
+```yaml
+vars:
+  stage: live
+components:
+  terraform:
+    cdn:
+      vars:
+        price_class: PriceClass_200
+import:
+  - catalog/cdn
+```
 
-> **Explanation:** With the `append` strategy, Atmos concatenates the lists, putting the items of the higher-priority
-> manifest after the lower-priority ones, so the stack's item follows the catalog's item. Keeping only the stack's list
-> is the default `replace` strategy, keeping only the catalog's list ignores the merge order, and the stack's items are
-> not put first.
+What is `price_class` for `cdn` in the `live` stack?
+
+- a) `PriceClass_All`, because the `import` section is merged at the place it appears
+- b) An error, because `import` must be the first key of a stack manifest
+- c) `PriceClass_All`, because imported values override the importing file
+- **d) `PriceClass_200`, because imports are merged first wherever they are listed** <-
+
+> **Explanation:** Atmos always merges a manifest's imports first and then applies the manifest's own sections on top,
+> so the position of the `import` key in the file does not matter. YAML keys have no merge order of their own, the
+> `import` key may appear anywhere in the file, and imported values never override the importing manifest.
 
 ---
 
@@ -645,58 +663,67 @@ correct? (Select TWO)
 ### Question 29
 <!-- objective: 4.2 -->
 
-An engineer wants to print only the `vars` of the `worker` component, for every stack that contains it. Which command
-does that?
+The `worker` component sets `queue_url: !terraform.state queue .queue_url`. An engineer wants to describe `worker` in
+the `live` stack without reading any Terraform state, and to see every YAML function as written in the manifest.
+Which command does that?
 
-- a) `atmos describe component worker --sections vars`
-- b) `atmos list stacks --component worker --format yaml`
-- **c) `atmos describe stacks --components worker --sections vars`** <-
-- d) `atmos describe component worker --stack all --query .vars`
+- a) `atmos describe component worker -s live --process-templates=false`
+- b) `atmos describe component worker -s live --skip-state`
+- **c) `atmos describe component worker -s live --process-functions=false`** <-
+- d) `atmos describe stacks -s live --components worker --sections functions`
 
-> **Explanation:** The describe stacks command covers every stack, `--components` filters it to `worker`, and
-> `--sections vars` keeps only that section. Describe component works on one stack at a time and has no `--sections`
-> flag, `all` is not a stack name, and list stacks prints stack names rather than component configuration.
+> **Explanation:** Setting `--process-functions=false` turns off all Atmos YAML functions, so the output shows
+> `!terraform.state` and the other functions as written and no state is read. Turning off Go templates still runs the
+> YAML functions, there is no `--skip-state` flag, and `functions` is not a component section of describe stacks.
 
 ---
 
 ### Question 30
 <!-- objective: 5.2 -->
 
-The workflow manifest `stacks/workflows/backend.yaml` defines `deploy-backend` with `stack: test`. An engineer runs
-`atmos workflow deploy-backend -f backend -s live`. In which stack do the steps run?
+The studio has several workflow manifests under `stacks/workflows/`, and only `backend.yaml` defines a workflow named
+`deploy-backend`. An engineer runs `atmos workflow deploy-backend -s live` without `--file`. What happens?
 
-- a) `test`, because the stack set in the workflow manifest always wins
-- **b) `live`, because the `--stack` flag overrides the stack set in the workflow** <-
-- c) Both, because Atmos runs each step once in `test` and once in `live`
-- d) Neither, because `--stack` cannot be combined with `--file`
+- a) Atmos fails, because `--file` is required to run a named workflow
+- **b) Atmos finds `deploy-backend` in `backend.yaml`, as no other file defines it** <-
+- c) Atmos looks only for a manifest named `deploy-backend.yaml` and fails
+- d) Atmos runs every workflow in every manifest under `stacks/workflows/`
 
-> **Explanation:** A stack given on the command line overrides the stack defined in the workflow and in its steps. The
-> manifest value is only the default, Atmos does not run the steps twice, and `--stack` and `--file` are often used
-> together.
+> **Explanation:** When `--file` is omitted, Atmos searches all workflow manifests and runs the workflow if its name
+> is unique. Only when several files define the same name does it ask which one to use, or fail and list the files
+> in CI. The `--file` flag is optional, the manifest name does not have to match the workflow name, and Atmos runs
+> only the named workflow.
 
 ---
 
 ### Question 31
 <!-- objective: 6.4 fixture: q0211 -->
 
-The catalog manifest `catalog/cdn.yaml` sets `stage: dev` in its global `vars` and this variable for `cdn`:
+The stack manifest `deploy/ue1-live.yaml` sets `environment: ue1` and `stage: live` in its global `vars`, and the stack
+is named `ue1-live`. It defines this component:
 
 ```yaml
-bucket_name: "assets-{{ .vars.environment }}-{{ .vars.stage }}"
+components:
+  terraform:
+    cdn/assets:
+      metadata:
+        component: cdn
+      vars:
+        tags:
+          ManagedBy: "{{ .atmos_component }}@{{ .atmos_stack }}"
 ```
 
-The stack manifest imports the catalog and sets `environment: ue1` and `stage: live` in its global `vars`. The stack is
-named `ue1-live`. What is `bucket_name` for `cdn` in this stack?
+What is `tags.ManagedBy` for `cdn/assets` in this stack?
 
-- a) `assets--dev`, because templates render inside the catalog before the merge
-- b) `assets-{{ .vars.environment }}-{{ .vars.stage }}`, because catalogs are not templated
-- **c) `assets-ue1-live`** <-
-- d) `assets-ue1-dev`, because the catalog's own `stage` is used for its templates
+- a) `cdn@ue1-live`, from the Terraform folder in `metadata.component`
+- b) `<no value>@<no value>`, as templates can read only `vars` keys
+- **c) `cdn/assets@ue1-live`** <-
+- d) `cdn/assets@deploy/ue1-live`, the path of the stack manifest
 
-> **Explanation:** Go templates in stack manifests are evaluated last, after imports are processed and all
-> configuration is deep-merged, with the final component values as context. Templates are not rendered per file
-> before the merge, imported catalogs are templated like any other manifest, and the catalog's `stage` has already been
-> overridden by the stack.
+> **Explanation:** Stack templates are rendered with everything that `atmos describe component` returns as context,
+> so `.atmos_component` is the Atmos component name and `.atmos_stack` is the stack name. The Terraform folder from
+> `metadata.component` is a different value, templates are not limited to `vars`, and the manifest path is
+> `.atmos_stack_file`, not `.atmos_stack`.
 
 ---
 
@@ -729,42 +756,44 @@ vars:
 terraform:
   overrides:
     vars:
-      log_level: warn
+      tags:
+        tier: critical
 components:
   terraform:
     worker:
       vars:
-        log_level: debug
-        concurrency: 16
+        tags:
+          team: backend
+          tier: standard
 ```
 
-What is `log_level` for `worker`?
+What is `tags` for `worker`?
 
-- a) `debug`, because component-level `vars` have the highest priority
-- **b) `warn`, because values in `overrides` win over the component's own `vars`** <-
-- c) `debug`, because `terraform.overrides` only applies to imported components
-- d) An error, because `log_level` is set in two sections of one manifest
+- a) `{tier: critical}`, because an override replaces the whole `tags` map
+- **b) `{team: backend, tier: critical}`, with the maps merged key by key** <-
+- c) `{team: backend, tier: standard}`, as overrides skip maps
+- d) An error, because an override must repeat every key of the map it changes
 
-> **Explanation:** Values in `overrides` have the highest priority and apply to the components of the manifest that
-> defines them and of its imports, which includes `worker` here. Component `vars` rank just below overrides, the
-> override covers inline components as well as imported ones, and setting a key in two sections is normal.
+> **Explanation:** Atmos deep-merges `overrides.vars` into the component's `vars` with the highest priority, so the
+> override changes `tier` and the `team` key stays. An override does not replace the whole map, it applies to map
+> values as well as scalars, and it does not need to repeat the keys it leaves unchanged.
 
 ---
 
 ### Question 34
 <!-- objective: 3.4 -->
 
-The `leaderboard` component in the `test` stack sets `metadata.enabled: false`. What happens when an engineer runs
-`atmos terraform apply leaderboard -s test`?
+The Packer component `game-ami` in the `test` stack sets `metadata.locked: true`. An engineer runs
+`atmos packer validate game-ami -s test` and then `atmos packer build game-ami -s test`. What happens?
 
-- a) Atmos destroys the resources of the component, because it is disabled
-- **b) Atmos skips the component, logs that it is not enabled, and exits without an error** <-
-- c) Atmos runs the apply, because `enabled` is only read by the `atmos list` commands
-- d) Atmos fails with an error that the component is locked
+- a) Both are refused, because a lock blocks every Packer command for the component
+- **b) The validate runs, and the build is refused because it would create a new image** <-
+- c) Both run, because `metadata.locked` applies only to Terraform components
+- d) The build runs, and Atmos marks the image that it creates as locked
 
-> **Explanation:** A component with `metadata.enabled: false` is skipped: Atmos logs that it is not enabled and does
-> not run Terraform. Disabling a component does not destroy anything, Terraform commands do read the flag, and locking
-> is the separate `metadata.locked` setting.
+> **Explanation:** For Packer components, only `build` creates something outside the repository, so a locked component
+> refuses the build with an error while read-only commands such as validate and inspect still run. The lock does not
+> block every command, it is not limited to Terraform components, and it never tags the images that Packer builds.
 
 ---
 
@@ -791,95 +820,101 @@ manifests under `deploy` as top-level stacks? (Select TWO)
 ### Question 36
 <!-- objective: 4.1 -->
 
-The team wants to plan every component of the `test` stack with a single command. Which command does that?
+In the `test` stack, every networking component sets `settings.tier: network`. The team wants to plan only those
+components, with one command. Which command does that?
 
-- a) `atmos terraform plan-all -s test`
-- b) `atmos workflow plan --all -s test`
-- **c) `atmos terraform plan --all -s test`** <-
-- d) `atmos terraform plan '*' -s test`
+- a) `atmos terraform plan --tags network -s test`
+- b) `atmos terraform plan --components tier=network -s test`
+- **c) `atmos terraform plan --query '.settings.tier == "network"' -s test`** <-
+- d) `atmos terraform plan --all -s test --sections settings.tier=network`
 
-> **Explanation:** The `--all` flag runs the Terraform command for every component, and `-s` limits it to one stack.
-> There is no `plan-all` subcommand, `atmos workflow` runs a named workflow rather than a Terraform plan, and `*` is not
-> accepted as a component name.
+> **Explanation:** The `--query` flag selects the components whose configuration makes the YQ expression true, and
+> every section, including `settings`, is available to it. The `--tags` flag matches `metadata.tags` rather than
+> settings, `--components` expects component names, and `--sections` is a describe stacks flag, not a plan selector.
 
 ---
 
 ### Question 37
 <!-- objective: 2.2 fixture: q0217 -->
 
-The stack manifest `deploy/ew1-test.yaml` contains:
+The catalog `catalog/worker/defaults` sets `labels: {team: backend, tier: standard}` in the `vars` of `worker`. To
+drop those labels in one stack, an engineer writes the stack manifest `deploy/ew1-test.yaml`:
 
 ```yaml
 import:
-  - mixins/region/ew1
   - catalog/worker/defaults
 vars:
+  environment: ew1
   stage: test
+components:
+  terraform:
+    worker:
+      vars:
+        labels: {}
 ```
 
-The mixin sets global `vars` `environment: ew1` and `region: eu-west-1`. The catalog sets global `vars`
-`region: us-east-1` and defines `worker`. What is `region` for `worker` in `ew1-test`?
+What is `labels` for `worker` in `ew1-test`?
 
-- **a) `us-east-1`, because `catalog/worker/defaults` is imported after the mixin** <-
-- b) `eu-west-1`, because mixins always override catalog defaults
-- c) `eu-west-1`, because the first import that sets a key wins
-- d) An error, because two imports set the same global variable
+- **a) `{team: backend, tier: standard}`, because an empty map adds no keys** <-
+- b) `{}`, because the stack's empty map replaces the imported map
+- c) `null`, because an empty map removes the key from the merged `vars`
+- d) An error, because an imported map cannot be set to an empty map
 
-> **Explanation:** Imports are deep-merged in the order they are listed, so the later catalog value replaces the
-> mixin's value at the same scope. Atmos gives mixins no special priority, a later import wins over an earlier one, and
-> two imports setting one key is a normal merge.
+> **Explanation:** Maps are deep-merged key by key, so an empty map contributes no keys and the imported labels stay
+> unchanged. The empty map does not replace the imported map as a whole, it does not turn the value into null, and
+> writing an empty map is valid; removing the inherited key needs the `!unset` tag instead.
 
 ---
 
 ### Question 38
 <!-- objective: 3.5 fixture: q0218 -->
 
-Which manifest makes every Terraform component in the `live` stack store its state in the S3 bucket
-`skyrun-live-tfstate` in `us-east-1`, with S3 native locking?
+The `live` stack sets `terraform.backend_type: remote`, so its Terraform components keep their state in HCP
+Terraform. Other components must read that state from the S3 bucket `skyrun-live-tfstate` in `us-east-1` instead,
+while the components themselves keep using HCP Terraform. Which addition to the `live` stack manifest does that?
 
 - **a)** <-
 ```yaml
 terraform:
-  backend_type: s3
-  backend:
+  remote_state_backend_type: s3
+  remote_state_backend:
     s3:
       bucket: skyrun-live-tfstate
       region: us-east-1
-      use_lockfile: true
 ```
 - b)
 ```yaml
 terraform:
-  vars:
-    backend_type: s3
-    backend:
-      bucket: skyrun-live-tfstate
-      region: us-east-1
-      use_lockfile: true
+  backend:
+    remote_state:
+      s3:
+        bucket: skyrun-live-tfstate
+        region: us-east-1
+        encrypt: true
 ```
 - c)
 ```yaml
-settings:
-  backend_type: s3
-  backend:
-    s3:
-      bucket: skyrun-live-tfstate
-      region: us-east-1
-      use_lockfile: true
-```
-- d)
-```yaml
 terraform:
-  backend:
+  remote_state_backend:
     type: s3
     bucket: skyrun-live-tfstate
     region: us-east-1
-    use_lockfile: true
+```
+- d)
+```yaml
+settings:
+  remote_state_backend_type: s3
+  remote_state_backend:
+    s3:
+      bucket: skyrun-live-tfstate
+      region: us-east-1
 ```
 
-> **Explanation:** The backend is set with `backend_type` and a `backend` map keyed by that type, here under the
-> `terraform` section so it applies to every Terraform component. Keys under `vars` become input variables, keys under
-> `settings` are not read as a backend, and a `type` key inside `backend` is not how Atmos selects the backend type.
+> **Explanation:** `remote_state_backend_type` and `remote_state_backend` describe how other components read this
+> state, separately from the `backend` that Terraform writes to, and under `terraform` they apply to every Terraform
+> component of the stack. A `remote_state` key inside `backend` is not read by Atmos, a `type` key does not set the
+> type, so the remote state backend stays `remote` and Atmos stops with a mismatch error, and Atmos does not read
+> backend sections from `settings`.
 
 ---
 
@@ -903,24 +938,24 @@ it. The command `atmos list components` shows only `worker`. Which command also 
 ### Question 40
 <!-- objective: 6.2 fixture: q0220 -->
 
-The file `config/limits.json` sits under the project's base path and contains
-`{"matchmaking": {"max_players": 64, "regions": ["us-east-1", "eu-west-1"]}}`. The manifest `stacks/deploy/live.yaml`
-sets this variable for the `matchmaker` component:
+The file `config/matchmaking.yaml` sits under the project's base path:
 
 ```yaml
-max_players: !include config/limits.json .matchmaking.max_players
+max_players: 64
+build_id: !exec echo 1234
 ```
 
-What value does `max_players` get?
+The manifest `stacks/deploy/live.yaml` sets `matchmaking: !include config/matchmaking.yaml` in the `vars` of the
+`matchmaker` component. What value does `matchmaking` get?
 
-- **a) The number `64`** <-
-- b) The whole JSON document as a map, because the YQ expression is ignored
-- c) The string `.matchmaking.max_players`, because the expression is not evaluated
-- d) An error, because bare paths are resolved from the manifest's own folder
+- **a) `max_players: 64` and `build_id: "echo 1234"`** <-
+- b) `max_players: 64` and `build_id: 1234`, as included files run their functions
+- c) An error, because an included file cannot contain YAML function tags
+- d) The whole file as one string, because a tag stops `!include` from parsing it
 
-> **Explanation:** A path without `./` or `../` is resolved from the base path, the `.json` extension makes Atmos parse
-> the file as JSON, and the YQ expression after the path selects one value. The expression is applied rather than
-> ignored or kept as text, and only paths that start with `./` or `../` are relative to the manifest's folder.
+> **Explanation:** Content loaded with `!include` is data: YAML functions inside the included file are not evaluated,
+> so the tag is dropped and its argument stays as the string `echo 1234`. The functions in the file run only when the
+> include ends with the `| eval` option, the tags do not cause an error, and a `.yaml` file is still parsed into a map.
 
 ---
 
@@ -994,44 +1029,55 @@ A team adds `atmos drain` as a custom command. Which THREE keys can its entry un
 ---
 
 ### Question 43
-<!-- objective: 4.4 -->
+<!-- objective: 4.4 fixture: q0223 -->
 
-The studio keeps a customized copy of the Atmos manifest JSON Schema in `schemas/atmos-manifest.json`. Which command
-validates all stack manifests against that file?
+The studio keeps its own Atmos manifest JSON Schema in `schemas/atmos-manifest.json`, which requires the `vars` of
+every manifest to set `team`. Every run of `atmos validate stacks`, by any engineer or CI job, must use it without
+extra flags or environment variables. What should the team add to `atmos.yaml`?
 
-- a) `atmos validate stacks --schema-path schemas/atmos-manifest.json`
-- b) `atmos validate stacks --schema-type jsonschema`
-- **c) `atmos validate stacks --schemas-atmos-manifest schemas/atmos-manifest.json`** <-
-- d) `atmos validate component --stacks schemas/atmos-manifest.json`
+- a) `stacks.schema: schemas/atmos-manifest.json`
+- b) `validate.stacks.schema_path: schemas/atmos-manifest.json`
+- **c) `schemas.atmos.manifest: schemas/atmos-manifest.json`** <-
+- d) `settings.validation.manifest: schemas/atmos-manifest.json`
 
-> **Explanation:** The `--schemas-atmos-manifest` flag of validate stacks points to the JSON Schema used for the stack
-> manifests, and the same path can be set in `schemas.atmos.manifest`. The `--schema-path` and `--schema-type` flags
-> belong to component validation, not to validate stacks, and validate component checks one component rather than all
-> manifests.
+> **Explanation:** The `schemas.atmos.manifest` setting replaces the bundled manifest schema for every validate stacks
+> run, and a relative path is resolved from the base path, so a manifest whose `vars` lack `team` now fails. The
+> same override is available per run with `ATMOS_SCHEMAS_ATMOS_MANIFEST` or `--schemas-atmos-manifest`. The `stacks`
+> and `validate` sections have no manifest schema key, and `settings.validation` configures component validation in
+> stack manifests.
 
 ---
 
 ### Question 44
 <!-- objective: 2.6 fixture: q0224 -->
 
-The catalog manifest `catalog/lobby.yaml` defines `locals: {game: skyrun}` and sets
-`name: "{{ .locals.game }}-lobby"` for `lobby`. The `test` stack imports this catalog, sets `stage: test`, and adds
-this variable to the same component:
+The `test` stack manifest contains:
 
 ```yaml
-label: "{{ .locals.game }}-{{ .vars.stage }}"
+vars:
+  stage: test
+locals:
+  game: skyrun
+  title: '{{ .locals.game | upper }}'
+  log_level: '{{ if eq .vars.stage "live" }}warn{{ else }}debug{{ end }}'
+components:
+  terraform:
+    lobby:
+      vars:
+        name: "{{ .locals.title }}-lobby"
+        log_level: "{{ .locals.log_level }}"
 ```
 
-What does `atmos describe component lobby -s test` show for `name` and `label`?
+What does `atmos describe component lobby -s test` show for `name` and `log_level`?
 
-- a) `name: skyrun-lobby` and `label: skyrun-test`, because locals merge across imports like `vars`
-- b) An error, because a stack manifest cannot import a file that defines `locals`
-- c) Neither value contains `skyrun`, because locals are resolved only after the merge
-- **d) `name: skyrun-lobby`, while `label` renders as `<no value>-test`** <-
+- a) `name: skyrun-lobby` and `log_level: warn`, as locals skip functions and branches
+- b) An error, because locals accept only plain values and references to other locals
+- c) The template text for both values, because locals are rendered only in `vars`
+- **d) `name: SKYRUN-lobby` and `log_level: debug`** <-
 
-> **Explanation:** Locals are scoped to the file that defines them, so the catalog's own template sees `game`, but the
-> stack manifest does not, and its reference renders with no value. Locals do not merge across imports the way `vars`
-> do, importing a file with locals is allowed, and locals are resolved per file before the merge.
+> **Explanation:** Locals are Go templates with the Sprig and Gomplate functions, so `upper` turns `skyrun` into
+> `SKYRUN`, and the conditional sees `stage: test` from the same file and picks `debug`. Functions and conditionals are
+> evaluated rather than skipped, locals are not limited to plain values, and they are rendered before `vars` use them.
 
 ---
 
@@ -1055,18 +1101,17 @@ A stack defines a component named `queue-chat` without `metadata.component`. The
 ### Question 46
 <!-- objective: 4.5 -->
 
-A CI job runs in `/build`, and the studio's infrastructure repository is checked out in `/src/skyrun-infra`. The job
-must run `describe stacks` exactly as if it had first changed into `/src/skyrun-infra`, including how Atmos finds
-`atmos.yaml`. Which command does that?
+The studio's CI runner exports `ATMOS_FORCE_COLOR=true` for every job. One job saves the output of a describe command
+as a review artifact and needs it as plain text, without ANSI color codes. Which command does that?
 
-- **a) `atmos --chdir /src/skyrun-infra describe stacks`** <-
-- b) `atmos describe stacks --stack /src/skyrun-infra`
-- c) `atmos describe stacks --file /src/skyrun-infra`
-- d) `atmos --logs-file /src/skyrun-infra describe stacks`
+- **a) `atmos describe component cdn -s live --no-color`** <-
+- b) `atmos describe component cdn -s live --logs-color=false`
+- c) `atmos describe component cdn -s live --plain`
+- d) `atmos describe component cdn -s live --force-tty=false`
 
-> **Explanation:** The global `--chdir` (`-C`) flag changes the working directory before Atmos loads any
-> configuration, like running `cd` first. The `--stack` flag filters stacks by name, `--file` writes the output to a
-> file, and `--logs-file` only redirects the logs.
+> **Explanation:** The global `--no-color` flag (or `NO_COLOR`) has the highest color precedence, so it turns color off
+> even when `--force-color` or `ATMOS_FORCE_COLOR` is set. The `--logs-color=false` flag only affects the log lines,
+> turning off forced TTY mode leaves forced color in place, and Atmos has no `--plain` flag.
 
 ---
 
@@ -1078,48 +1123,47 @@ The studio's `atmos.yaml` defines this custom command:
 ```yaml
 commands:
   - name: drain
-    description: Drain the worker queue in one region.
+    description: Drain the worker queue of one stage.
     arguments:
       - name: stage
+        description: Stage to drain
         required: true
-    flags:
       - name: region
-        shorthand: r
-        default: us-east-1
+        description: Region to drain, all regions when omitted
+        required: false
+    steps:
+      - "echo Draining {{ .Arguments.stage }} {{ .Arguments.region }}"
 ```
 
-Which step prints both the stage and the region that the engineer passes to `atmos drain live -r eu-west-1`?
+An engineer runs `atmos drain live` and passes no region. What happens?
 
-- a) `echo Draining {{ .Arguments.stage }} in {{ .Arguments.region }}`
-- b) `echo Draining {{ .vars.stage }} in {{ .vars.region }}`
-- c) `echo Draining {{ .Flags.stage }} in {{ .Flags.region }}`
-- **d) `echo Draining {{ .Arguments.stage }} in {{ .Flags.region }}`** <-
+- a) The command fails, because every declared argument must be passed
+- b) The value `live` fills `region`, because arguments are matched from the right
+- c) The step runs with `region` set to `<no value>`, the template default
+- **d) The step runs, and `{{ .Arguments.region }}` is an empty string** <-
 
-> **Explanation:** Positional arguments are read with `{{ .Arguments.<name> }}` and flags with `{{ .Flags.<name> }}`, so
-> the stage is an argument and the region is a flag. The region is not an argument, `.vars` belongs to stack templates
-> rather than custom commands, and the stage is not a flag.
+> **Explanation:** An argument with `required: false` and no `default` may be omitted, and its value in
+> `{{ .Arguments.<name> }}` is then an empty string, which is why `atmos drain --help` shows it as `[region]` next
+> to `<stage>`. Only required arguments without a default make the command fail, arguments are matched by position from
+> the left, and Atmos sets the omitted value to an empty string rather than leaving it undefined.
 
 ---
 
 ### Question 48
 <!-- objective: 6.1 fixture: q0228 -->
 
-The `cdn` component in the `live` stack sets this variable:
+The `cdn` component in the `live` stack sets several variables with `!exec`, each calling a slow lookup script, and
+Atmos runs them one after another. The team wants up to four of them to run at the same time, without changing the
+stack manifests. What should it add?
 
-```yaml
-edge_regions: !exec echo '["us-east-1", "eu-west-1"]'
-```
+- a) `settings.exec.parallel: true` in each stack manifest that uses `!exec`
+- b) `max_concurrency: 4` next to each `!exec` tag in the `vars` of `cdn`
+- c) A `--max-concurrency 4` flag on every `atmos describe component` run
+- **d) `settings.functions.exec.max_concurrency: 4` in `atmos.yaml`** <-
 
-What does `atmos describe component cdn -s live` show for `edge_regions`?
-
-- a) The string `["us-east-1", "eu-west-1"]`, exactly as the command printed it
-- b) An error, because `!exec` can only return strings, numbers and booleans
-- c) The string `echo '["us-east-1", "eu-west-1"]'`, because `!exec` needs a script file
-- **d) A list with the two items `us-east-1` and `eu-west-1`** <-
-
-> **Explanation:** When a command run by `!exec` prints JSON, Atmos decodes it into the matching YAML type, so the
-> output becomes a list. The JSON text is not kept as a string, complex types are supported when printed as JSON, and
-> `!exec` runs inline commands as well as script files.
+> **Explanation:** The `settings.functions.exec.max_concurrency` key in `atmos.yaml` sets how many `!exec` calls can
+> run at once, and it defaults to `1`, which keeps them serial, while the stack entries stay unchanged. The limit is
+> not a stack manifest setting or an argument of each tag, and `atmos describe component` has no flag that sets it.
 
 ---
 
@@ -1163,16 +1207,17 @@ should they do?
 ### Question 51
 <!-- objective: 4.2 -->
 
-An engineer wants to print only the backend configuration of `cdn` in the `live` stack. Which command does that?
+The project pins edition `2026-12`. The YAML output of `atmos describe component cdn -s live` starts with a legend
+and shows, next to each value, the file and line that set it. Which command prints the same YAML without them?
 
-- a) `atmos describe component cdn -s live --sections backend`
-- **b) `atmos describe component cdn -s live --query .backend`** <-
-- c) `atmos describe component cdn -s live --format backend`
-- d) `atmos describe component cdn -s live --file .backend`
+- a) `atmos describe component cdn -s live --process-templates=false`
+- **b) `atmos describe component cdn -s live --provenance=false`** <-
+- c) `atmos describe component cdn -s live --no-comments`
+- d) `atmos describe component cdn -s live --logs-level Off`
 
-> **Explanation:** The `--query` (`-q`) flag applies a YQ expression to the result, so `.backend` prints only that
-> section. The `--sections` flag belongs to describe stacks, `--format` accepts only `yaml` or `json`, and `--file`
-> writes the full result to a file with the given name.
+> **Explanation:** Provenance annotations are on by default for describe component in recent editions, and
+> `--provenance=false` turns them off for one run. Turning off Go templates changes how values render, not the
+> annotations, there is no `--no-comments` flag, and the log level controls Atmos logs, not the YAML output.
 
 ---
 
@@ -1185,29 +1230,35 @@ The `test` stack manifest contains this configuration:
 vars:
   stage: test
   team: gameplay
-helmfile:
-  vars:
-    replicas: 3
 terraform:
   vars:
-    team: backend
+    team: platform
+    log_level: info
 components:
   terraform:
+    worker/defaults:
+      metadata:
+        type: abstract
+      vars:
+        team: backend
     worker:
+      metadata:
+        inherits: [worker/defaults]
       vars:
         concurrency: 8
 ```
 
-Which variables does the Terraform component `worker` get?
+What are `team` and `log_level` for the `worker` component?
 
-- **a) `concurrency: 8`, `stage: test` and `team: backend`, with no `replicas`** <-
-- b) `concurrency: 8`, `stage: test`, `team: gameplay` and `replicas: 3`
-- c) `concurrency: 8`, `stage: test`, `team: gameplay`, and no `replicas`
-- d) `concurrency: 8`, `stage: test`, `team: backend` and `replicas: 3`
+- **a) `team: backend` from `worker/defaults`, and `log_level: info`** <-
+- b) `team: platform` from `terraform.vars`, and `log_level: info`
+- c) `team: gameplay` from the global `vars`, and no `log_level`
+- d) `team: backend`, and no `log_level`, as a base hides `terraform.vars`
 
-> **Explanation:** A Terraform component merges the global `vars`, then `terraform.vars`, then its own `vars`, so
-> `team` becomes `backend`. The `helmfile.vars` section applies only to Helmfile components, so `replicas` is not added,
-> and the global `team` value is overridden by the component-type value.
+> **Explanation:** Atmos merges global `vars`, then `terraform.vars`, then the `vars` of inherited base components, then
+> the component's own `vars`, so the base component's `team` wins over the component-type value while `log_level` still
+> comes from `terraform.vars`. The component-type section ranks below inherited base components, the global value is
+> the lowest of all, and inheriting from a base does not drop the `terraform.vars` keys it does not set.
 
 ---
 
@@ -1240,68 +1291,74 @@ Atmos use?
 ### Question 54
 <!-- objective: 6.3 -->
 
-A component in the `an1-live` stack needs the `queue_url` output of the `queue` component in the `ew1-live` stack.
-Which expression reads it with `!terraform.state`?
+The `stats` component needs a JDBC URL built from the `master_hostname` output of the `aurora` component in the same
+stack, in the form `jdbc:postgresql://<host>:5432/events`. Which value produces it with `!terraform.state`?
 
-- a) `!terraform.state ew1-live queue .queue_url`
-- b) `!terraform.state queue .queue_url ew1-live`
-- c) `!terraform.output queue --stack ew1-live .queue_url`
-- **d) `!terraform.state queue ew1-live .queue_url`** <-
+- a) `!terraform.state 'aurora .master_hostname | printf "jdbc:postgresql://%s:5432/events" .'`
+- b) `!terraform.state aurora jdbc:postgresql://.master_hostname:5432/events`
+- c) `!terraform.state aurora "jdbc:postgresql://${master_hostname}:5432/events"`
+- **d) `!terraform.state 'aurora .master_hostname | "jdbc:postgresql://" + . + ":5432/events"'`** <-
 
-> **Explanation:** The three-argument form takes the component, then the stack, then the output or YQ expression. The
-> stack never comes first or last, and the functions do not accept CLI flags such as `--stack`.
+> **Explanation:** The output argument is a YQ expression, so a pipe can pass the output to a YQ string concatenation
+> with `+`, and the outer single quotes only protect the double quotes inside. A `printf` call is Go template
+> syntax rather than a YQ operator, an unquoted URL with the output name inside is not read as text around an output,
+> and YQ does not expand shell-style `${...}` placeholders.
 
 ---
 
 ### Question 55
 <!-- objective: 4.1 -->
 
-An engineer wants to pass the native Terraform flag `-refresh=false` to the plan of `worker` in the `test` stack. Which
-command uses the documented way to pass native flags?
+By default, `atmos terraform plan --all -s test` plans the components of the `test` stack one at a time. The team wants
+up to four components that do not depend on each other to be planned at the same time. Which command does that?
 
-- a) `atmos terraform plan worker -s test --native-flags=-refresh=false`
-- b) `atmos terraform plan worker -s test --terraform-args "-refresh=false"`
-- c) `atmos terraform plan -refresh=false worker --stack-flags test`
-- **d) `atmos terraform plan worker -s test -- -refresh=false`** <-
+- a) `atmos terraform plan --all -s test --log-order grouped`
+- b) `atmos terraform plan --all -s test --failure-mode keep-going`
+- c) `atmos terraform plan --all -s test --workers 4 --parallel`
+- **d) `atmos terraform plan --all -s test --max-concurrency 4`** <-
 
-> **Explanation:** Everything after the `--` separator is passed to Terraform unchanged, after the Atmos arguments.
-> Atmos has no `--native-flags`, `--terraform-args` or `--stack-flags` options for this.
+> **Explanation:** The `--max-concurrency` flag, which defaults to 1, lets independent components of the dependency
+> graph run at the same time. The `--log-order` flag only decides how the logs of concurrent plans are printed,
+> `--failure-mode keep-going` continues other branches after a failure, and there are no `--workers` or `--parallel`
+> flags.
 
 ---
 
 ### Question 56
 <!-- objective: 3.1 -->
 
-With backend file generation enabled, `atmos terraform plan worker -s dev` writes files into the `worker` component
-folder before it runs Terraform. Which TWO files does Atmos itself generate there? (Select TWO)
+The `worker` component calls a shared `label` child module twice, once for its queue and once for its instances.
+Which TWO statements about root modules and child modules are true here? (Select TWO)
 
-- **a) `backend.tf.json`, from the `backend` section** <-
-- b) `main.tf`, from the `vars` section of the component
-- **c) A varfile named like `dev-worker.terraform.tfvars.json`** <-
-- d) `.terraform.lock.hcl`, from the providers in the stack
-- e) `versions.tf`, from the tool versions pinned in `.tool-versions`
+- **a) The `label` child module keeps no state of its own and can be called many times** <-
+- b) Each call of the `label` module needs its own `backend` section in the stack
+- **c) The `worker` root module has one state backend for all of its resources** <-
+- d) Atmos runs `label` as a separate component with its own Terraform workspace
+- e) A child module can be called only once per root module, so the second call fails
 
-> **Explanation:** Atmos writes the merged `vars` to a JSON varfile and, when backend generation is on, the merged
-> backend configuration to `backend.tf.json`. The `.tf` code of the root module is written by people, and the
-> dependency lock file is created by `terraform init`, not by Atmos.
+> **Explanation:** Child modules are stateless, reusable building blocks that a root module may call as often as it
+> needs, while the root module, the Atmos component, has exactly one state backend that holds everything it creates.
+> Child modules therefore get no `backend` section and no workspace of their own, Atmos runs only root modules as
+> components, and calling the same child module twice is normal Terraform.
 
 ---
 
 ### Question 57
 <!-- objective: 2.3 -->
 
-The team wants to record `cost_center: 4471` for the `cdn` component. The value must appear in
-`atmos describe component` and be readable from templates, but Terraform must not receive it as an input variable or
-as an environment variable. Where should the team put it?
+The studio's `atmos.yaml` enables `components.terraform.auto_generate_files`. Before Terraform runs, Atmos must
+write a `locals.tf` file built from stack values into the folder of the `cdn` component, without anyone editing the
+root module. Where should the team define that file?
 
-- a) In `vars`, because templates can read values only from `vars`
-- b) In `env`, because Terraform ignores unknown environment variables
-- **c) In `settings`, which Atmos keeps for integrations and templates** <-
-- d) In `backend`, which only feeds the generated backend file
+- a) In `vars`, which Atmos also renders into `locals.tf`
+- b) In `env`, under a key named after the file
+- **c) In `generate`, as an entry keyed by the file name** <-
+- d) In `settings`, under a `files` map that Atmos writes out
 
-> **Explanation:** The `settings` section is free-form data that templates can read as `{{ .settings.cost_center }}`
-> and that Atmos does not pass to Terraform. Values in `vars` become input variables, values in `env` reach the
-> Terraform process, and the `backend` section configures state storage.
+> **Explanation:** The `generate` section of a component lists files by name, and Atmos writes each one into the
+> resolved component folder, serializing map content by file extension or rendering it as a template. Values in
+> `vars` go to the varfile rather than to a `locals.tf`, `env` only sets environment variables for the process, and
+> `settings` is data that Atmos does not write to disk.
 
 ---
 
@@ -1317,37 +1374,38 @@ spec:
       source: "./upstream/{{ .Component }}"
       version: "2.4.0"
       targets:
-        - "components/terraform/{{ .Component }}/{{ .Version }}"
+        - "components/terraform/{{ .Component }}"
+        - "components/terraform/{{ .Component }}-edge"
 ```
 
-Into which folder does `atmos vendor pull -c cdn` copy the files?
+What does `atmos vendor pull -c cdn` do with the files of the source?
 
-- **a) `components/terraform/cdn/2.4.0`** <-
-- b) `components/terraform/{{ .Component }}/{{ .Version }}`, as written
-- c) `upstream/cdn/2.4.0`, next to the source folder
-- d) `components/terraform/cdn`, because `version` is not part of the target
+- **a) Copies them into both the `cdn` and the `cdn-edge` folders** <-
+- b) Copies them into `components/terraform/cdn` only, as the first target wins
+- c) Fails, because a source can list only one folder under `targets`
+- d) Copies them into `components/terraform/cdn-edge`, as the last target wins
 
-> **Explanation:** The `source` and `targets` of a vendoring source are Go templates with the `{{ .Component }}` and
-> `{{ .Version }}` fields, so the target becomes `components/terraform/cdn/2.4.0`. The template is rendered rather than
-> used literally, files go to the target rather than next to the source, and the version is part of the path because
-> the target includes it.
+> **Explanation:** The `targets` of a vendoring source is a list, and Atmos copies the source into every folder in it,
+> here `components/terraform/cdn` and `components/terraform/cdn-edge`. Neither the first nor the last target wins over
+> the other, and a source may list as many targets as it needs.
 
 ---
 
 ### Question 59
 <!-- objective: 2.2 fixture: q0239 -->
 
-The catalog `catalog/worker.yaml` sets `log_level: info` in the `vars` of the `worker` component. The `live` stack
-manifest imports that catalog and sets `log_level: warn` in its global `vars`. What is `log_level` for `worker`?
+The catalog `catalog/worker.yaml` sets `logging: {level: info, format: json}` in the `vars` of the `worker`
+component. The `live` stack manifest imports that catalog and sets `logging: disabled` in the `vars` of the same
+component. What is `logging` for `worker`?
 
-- a) `warn`, because the stack manifest is merged after its imports
-- **b) `info`, because component-level `vars` win over global `vars`, wherever each is defined** <-
-- c) `warn`, because global `vars` in a top-level stack override catalog values
-- d) Both values, because the deep merge keeps a list of conflicting values
+- a) An error, because a map and a string cannot be merged into one value
+- **b) The string `disabled`, because a later value of another type replaces the map** <-
+- c) `{level: info, format: json}`, because a string cannot override a map
+- d) `{level: info, format: json, value: disabled}`, with the string added as a key
 
-> **Explanation:** The scope decides first: component `vars` override global `vars` even when the global value comes
-> from a file merged later. Import order only decides between values at the same scope, global values in the top-level
-> manifest have no special priority, and the deep merge never turns scalars into a list.
+> **Explanation:** A deep merge recurses only when both values are maps; when the types differ, the value from the
+> manifest merged later replaces the earlier one, so the string wins. Mixing types is not an error, the later string
+> is not ignored, and Atmos never invents a key to hold a scalar inside the imported map.
 
 ---
 

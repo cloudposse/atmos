@@ -1,4 +1,7 @@
-import:
-  - catalog/app-db/defaults
 vars:
   stage: prod
+components:
+  terraform:
+    app-db:
+      vars:
+        alert_message: "Database {{`{{ .host }}`}} is down"

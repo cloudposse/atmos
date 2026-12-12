@@ -1,0 +1,9 @@
+components:
+  terraform:
+    app-db:
+      vars:
+        instance_class: db.t3.medium
+        backup_window: "03:00-04:00"
+      env:
+        TZ: UTC
+        LOG_FORMAT: json

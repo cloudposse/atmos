@@ -1,0 +1,5 @@
+components:
+  terraform:
+    cache:
+      vars:
+        log_retention_days: 366

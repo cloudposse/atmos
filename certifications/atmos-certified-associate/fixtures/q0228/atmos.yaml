@@ -9,3 +9,7 @@ stacks:
   included_paths:
     - "deploy/**/*"
   name_template: "{{ .vars.stage }}"
+settings:
+  functions:
+    exec:
+      max_concurrency: 4

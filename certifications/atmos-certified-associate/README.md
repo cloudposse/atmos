@@ -3,7 +3,8 @@
 Daily use of Atmos on an existing project: stacks, components, the CLI workflow, and the basics of vendoring,
 workflows, custom commands and YAML functions. This is a practice certification for self-assessment.
 
-> **Status: draft.** Practice exam 1 has 10 of its 60 questions. The certification is not published yet.
+> **Status: beta.** Published on [atmos.tools](https://atmos.tools/certifications/atmos-certified-associate). Question ids
+> are permanent (`published-ids.json`); report a problem with the link under each question on the site.
 
 ## Exam Quick Facts
 

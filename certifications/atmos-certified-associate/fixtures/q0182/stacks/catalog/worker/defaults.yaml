@@ -2,6 +2,5 @@ components:
   terraform:
     worker:
       vars:
-        tags:
-          team: backend
-          tier: standard
+        instance_type: c6i.large
+        extra_flags: [--verbose, --trace]

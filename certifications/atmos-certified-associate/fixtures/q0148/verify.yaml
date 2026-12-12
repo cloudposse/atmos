@@ -2,4 +2,9 @@ question: 148
 checks:
   - args: [validate, stacks]
     exit_code: 1
-    output_contains: ["Stack validation failed"]
+    output_contains: ["catalog/bucket/archive.yaml", "bucket/archive.metadata.type"]
+  - args: [list, stacks]
+    output_contains: [payments-prod]
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: vars.retention_days
+    equals: 365

@@ -11,5 +11,3 @@ stacks:
   excluded_paths:
     - "**/_defaults.yaml"
   name_template: "{{ .vars.tenant }}-{{ .vars.stage }}"
-settings:
-  list_merge_strategy: append

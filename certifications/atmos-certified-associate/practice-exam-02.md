@@ -15,18 +15,18 @@
 ### Question 1
 <!-- objective: 1.1 -->
 
-A retail company deploys the same `app-db` Terraform code to dev, qa and prod. Each stage needs a different
-instance class and backup window. Following the Atmos model, where do these differences belong?
+A retail company moves its existing `app-db` Terraform root module, which already declares its inputs as variables,
+into `components/terraform/app-db` to manage it with Atmos. What must change in the Terraform code itself?
 
-- a) In separate copies of the `app-db` root module, one folder per stage
-- b) In `.tfvars` files committed next to the root module, one per stage
-- **c) In the stack manifests that configure the one shared `app-db` component** <-
-- d) In `atmos.yaml`, under a `components.terraform.app-db.vars` section per stage
+- a) Add a `provider "atmos"` block so that Terraform can read the stack values
+- b) Rename every variable to match the keys used in the stack manifests
+- **c) Nothing, because Atmos components are standard Terraform root modules** <-
+- d) Replace the variable blocks with an `atmos.tf.yaml` file that lists the inputs
 
-> **Explanation:** Atmos separates reusable components from the stacks that configure them, so one `app-db` root
-> module serves every stage and the stage-specific values live in stack manifests. Copying the module per stage
-> defeats reuse, loose `.tfvars` files are what stacks replace, and `atmos.yaml` configures the CLI rather than
-> component variables.
+> **Explanation:** Atmos components are plain Terraform code with no special syntax, and Atmos passes the stack
+> values to the existing variables when it runs Terraform. There is no Atmos provider and no YAML replacement for
+> variable blocks, and the stacks adapt to the module's variable names rather than the module being renamed to fit
+> the stacks.
 
 ---
 
@@ -109,18 +109,18 @@ components:
 ### Question 4
 <!-- objective: 2.3 -->
 
-The team needs Terraform debug logging (`TF_LOG=DEBUG`) only when Atmos runs the `cache` component in the dev stack.
-Where should `TF_LOG` be configured?
+The Gomplate data sources used by the templates of the dev stack need a 7-second timeout, and only the dev stack
+should get it. Where should the team configure this timeout?
 
-- a) In `vars` of the `cache` component, so Terraform receives it as an input
-- **b) In `env` of the `cache` component in the dev stack manifest** <-
-- c) In `settings` of the `cache` component, which Atmos exports to the shell
-- d) In `metadata` of the `cache` component, next to `component` and `inherits`
+- a) In `vars.templates` of the dev stack, next to the input variables
+- **b) In `settings.templates.settings` of the dev stack manifest** <-
+- c) In `metadata.templates` of each component in the dev stack
+- d) In `terraform.templates` of the dev stack, beside `terraform.vars`
 
-> **Explanation:** The `env` section sets environment variables for the process Atmos starts, and placing it on the
-> component in the dev manifest limits it to that component and stack. Keys in `vars` become Terraform input
-> variables, `settings` is data for integrations and is not exported, and `metadata` controls how Atmos treats the
-> component.
+> **Explanation:** Stack manifests configure templating in `settings.templates.settings`, which uses the schema of
+> `templates.settings` in `atmos.yaml` and is deep-merged from every scope, so a dev manifest can set
+> `gomplate.timeout` for that stack only. Keys under `vars` are Terraform inputs, and neither `metadata` nor the
+> `terraform` section accepts a `templates` key, so `atmos validate stacks` rejects both.
 
 ---
 
@@ -208,17 +208,18 @@ stacks:
 ### Question 8
 <!-- objective: 3.4 -->
 
-In the dev stack, the `cache` component sets `metadata.enabled: false`. An engineer runs
-`atmos terraform apply cache -s dev`. What happens?
+In the dev stack, the `cache` component sets `metadata.enabled: false`. A pull request changes only the `vars` of
+`cache` in the dev stack manifest. What does `atmos describe affected` report for `cache` in dev?
 
-- **a) Atmos skips the component without running any Terraform command** <-
-- b) Atmos runs the apply and passes `enabled = false` to Terraform
-- c) Atmos fails with an error saying that the component is locked
-- d) Atmos destroys the resources that the component manages
+- **a) Nothing, because disabled components are left out of the affected output** <-
+- b) `cache` with the reason `stack.vars`, because its `vars` changed
+- c) `cache` with the reason `stack.metadata`, because it is disabled
+- d) An error, because a disabled component cannot be compared
 
-> **Explanation:** A component with `metadata.enabled: false` is skipped: Atmos logs an info message that it is not
-> enabled and runs no Terraform command. The `metadata` section is not passed to Terraform as variables, a disabled component is not the
-> same as a locked one, and disabling never triggers a destroy.
+> **Explanation:** The describe affected command never lists components with `metadata.enabled: false`, just as it
+> leaves out abstract components, so the change to `cache` produces no entry. The `stack.vars` reason applies only to
+> enabled components, being disabled is not itself a `stack.metadata` change in this pull request, and a disabled
+> component is skipped rather than reported as an error.
 
 ---
 
@@ -242,96 +243,97 @@ the stack `qa-use1` without passing `-out` to Terraform?
 ### Question 10
 <!-- objective: 2.5 fixture: q0070 -->
 
-The stack `prod-use1` imports two team manifests. Both catalog files set `backup_retention_days: 7`.
+The stack `prod-use1` imports only `teams/data`. Both catalog files set `backup_retention_days: 7`, and the data team
+keeps its overrides in a separate manifest that it imports:
 
 ```yaml
-# teams/platform.yaml
-import:
-  - catalog/network
-```
-
-```yaml
-# teams/data.yaml
-import:
-  - catalog/app-db
+# teams/data-overrides.yaml
 overrides:
   vars:
     backup_retention_days: 14
 ```
 
+```yaml
+# teams/data.yaml
+import:
+  - catalog/network
+  - teams/data-overrides
+  - catalog/app-db
+```
+
 What values of `backup_retention_days` does Atmos compute in `prod-use1`?
 
 - **a) `app-db` gets 14 and `network` keeps 7** <-
-- b) Both components get 14, because overrides apply to the whole stack
-- c) Both components keep 7, because overrides affect only components defined in the file itself
-- d) `network` gets 14 and `app-db` keeps 7, because the later import wins
+- b) Both components get 14, because the imported overrides cover the whole file
+- c) Both components keep 7, because overrides in an imported file apply to nothing
+- d) `network` gets 14 and `app-db` keeps 7, because overrides reach earlier imports
 
-> **Explanation:** The `overrides` section applies to the components defined in its own manifest and that manifest's
-> imports, so only `app-db`, imported by `teams/data.yaml`, gets 14. Overrides do not leak to components from sibling
-> manifests, they do reach components that come from the file's imports, and import order does not move them to
-> another team's component.
+> **Explanation:** Overrides that come from an imported manifest apply only to the components imported after that
+> manifest, so `app-db` gets 14 while `network`, imported before it, keeps 7. Imported overrides do not cover the
+> whole importing file the way inline overrides do, they are not ignored, and they never reach backwards to imports
+> listed earlier.
 
 ---
 
 ### Question 11
 <!-- objective: 6.1 fixture: q0071 -->
 
-The variable `RETAIL_LOG_LEVEL` is not set in the shell that runs Atmos. The qa stack contains:
+The variable `RETAIL_API_TOKEN` is not set in the shell that runs Atmos, and no `env` section of the qa stack
+defines it. The qa stack contains:
 
 ```yaml
 vars:
   stage: qa
-env:
-  RETAIL_LOG_LEVEL: debug
 components:
   terraform:
     cache:
       vars:
-        log_level: !env RETAIL_LOG_LEVEL info
+        auth_token: !env RETAIL_API_TOKEN
 ```
 
-What is the value of `log_level` for `cache` in the qa stack?
+What is the value of `auth_token` for `cache` in the qa stack?
 
-- a) `info`, the default value passed to `!env`
-- b) An empty string, and Atmos logs a warning
-- c) The literal string `!env RETAIL_LOG_LEVEL info`
-- **d) `debug`, from the `env` section of the stack** <-
+- a) `null`, and Atmos leaves the key out of the varfile
+- b) The literal text `!env RETAIL_API_TOKEN`
+- c) An error, because the variable has no default value
+- **d) An empty string, and Atmos logs a warning** <-
 
-> **Explanation:** The `!env` function looks in the component's merged `env` section first, then in the OS
-> environment, and uses the default only when neither has the variable. The default `info` is never reached here, an
-> empty string is the result only when no default is given, and Atmos evaluates the tag instead of leaving it as text.
+> **Explanation:** Called with only a name, `!env` returns an empty string when neither the component's merged `env`
+> section nor the OS environment has the variable, and Atmos logs a warning that a default would silence. The result
+> is not `null` and the key stays in the configuration, the tag is evaluated instead of being kept as text, and a
+> missing variable without a default is not an error.
 
 ---
 
 ### Question 12
 <!-- objective: 3.6 fixture: q0072 -->
 
-The stack `prod-use1` defines two components that use the same root module:
+The stack `prod-use1` keeps the state of its Terraform components with the Terraform HTTP backend:
 
 ```yaml
+terraform:
+  backend_type: http
+  backend:
+    http:
+      address: https://state.example.com/retail/cache
 components:
   terraform:
     cache:
       vars:
         name: catalog
-    cache/sessions:
-      metadata:
-        component: cache
-      vars:
-        name: sessions
 ```
 
-Which Terraform workspace does Atmos select for `atmos terraform plan cache/sessions -s prod-use1`?
+`atmos.yaml` does not set `workspaces_enabled`. Which Terraform workspace does `cache` use in `prod-use1`?
 
 - a) `prod-use1`
-- b) `cache-sessions`
-- **c) `prod-use1-cache-sessions`** <-
-- d) `prod-use1/cache/sessions`
+- b) `prod-use1-cache`
+- **c) `default`** <-
+- d) `cache`
 
-> **Explanation:** By default the workspace is the stack name, but for a component whose name differs from its
-> Terraform folder Atmos appends the component name, with slashes replaced by hyphens, so the two instances keep
-> separate state. The plain stack name is what `cache` uses, the component name alone omits the stack, and
-> workspace names do not contain slashes.
+> **Explanation:** The HTTP backend does not support workspaces, so Atmos detects it, does not create or select a
+> workspace, and Terraform runs in the `default` workspace. The stack name `prod-use1` is the workspace only for
+> backends that support workspaces, the stack name joined with the component name is used for derived components, and
+> the component name alone is never the workspace.
 
 ---
 
@@ -456,100 +458,103 @@ What are `multi_az` and `instance_class` for `app-db`?
 ### Question 17
 <!-- objective: 4.4 fixture: q0077 -->
 
-The qa stack imports `catalog/cache/default`, but the catalog file is named `stacks/catalog/cache/defaults.yaml`.
-What does `atmos validate stacks` do?
+The catalog template `stacks/catalog/cache/cluster.yaml.tmpl` is not valid YAML until Atmos renders it:
 
-- a) Passes, because missing imports are skipped with a warning
-- b) Passes, because it checks only the YAML syntax of each file
-- c) Fails only later, when `cache` is planned in the qa stack
-- **d) Fails and reports that the import cannot be found** <-
+```yaml
+components:
+  terraform:
+    cache/{{ .name }}:
+      metadata:
+        component: cache
+      vars:
+        {{- if .multi_az }}
+        num_cache_nodes: 2
+        {{- end }}
+        node_type: "{{ .node_type }}"
+```
 
-> **Explanation:** The validate stacks command checks that every import points to an existing manifest, so it exits
-> with an error that names the missing import. Stack imports are not skipped when missing, validation covers imports
-> and the manifest schema as well as YAML syntax, and the error appears at validation time without running Terraform.
+The qa stack imports it with `path: catalog/cache/cluster.yaml.tmpl` and a `context` that sets `name`, `multi_az`
+and `node_type`. What does `atmos validate stacks` report?
+
+- a) An error that `cluster.yaml.tmpl` is not a valid YAML stack manifest
+- b) An error, because a stack can import only files that end in `.yaml`
+- c) A warning that the template uses placeholders without default values
+- **d) No error, because the YAML check skips files that end in `.tmpl`** <-
+
+> **Explanation:** The validate stacks command leaves template files (`.tmpl`, `.yaml.tmpl`, `.yml.tmpl`) out of its
+> file-by-file YAML check, because they may be invalid YAML before rendering, and the qa stack still renders the import
+> with its context. The same content in a plain `.yaml` file would fail that check. Stacks can import `.tmpl` files,
+> and Atmos does not warn about placeholders that lack defaults.
 
 ---
 
 ### Question 18
-<!-- objective: 5.1 -->
+<!-- objective: 5.1 fixture: q0078 -->
 
-The retail `vendor.yaml` lists several sources:
+The retail `vendor.yaml` has grown long. The team moves the `cache` source into `vendor/storage.yaml` and the
+`network` source into `vendor/networking.yaml`, two vendor manifests of their own. `atmos vendor pull`, run from the
+folder that holds `vendor.yaml`, must still process both sources. What should `vendor.yaml` contain?
 
-```yaml
-apiVersion: atmos/v1
-kind: AtmosVendorConfig
-spec:
-  sources:
-    - component: cache
-      source: github.com/acme-retail/terraform-components//cache?ref={{.Version}}
-      version: 1.4.0
-      targets: ["components/terraform/cache"]
-      tags: [storage]
-    - component: network
-      source: github.com/acme-retail/terraform-components//network?ref={{.Version}}
-      version: 2.1.0
-      targets: ["components/terraform/network"]
-      tags: [networking]
-```
+- a) `spec.sources` entries with `source: vendor/storage.yaml`
+- b) `spec.include` with the paths of the two manifests
+- **c) `spec.imports` with `vendor/storage` and `vendor/networking`** <-
+- d) `metadata.depends_on` with the names of the two vendor manifests
 
-Which command vendors only the sources tagged `storage`?
-
-- a) `atmos vendor pull --labels storage`
-- b) `atmos vendor pull --component storage`
-- **c) `atmos vendor pull --tags storage`** <-
-- d) `atmos vendor pull --type storage`
-
-> **Explanation:** The `--tags` flag selects the `vendor.yaml` sources that declare any of the given tags. The
-> `--labels` flag matches `key=value` labels from stack metadata, `--component` takes a component name, and `--type`
-> selects a component type such as `terraform` or `helmfile`.
+> **Explanation:** The `spec.imports` list of a vendor manifest loads other vendor manifests (the `.yaml` extension is
+> optional), and vendor pull processes their sources in order as if they were in the main file. A `source` names the
+> artifact to download rather than another manifest, and vendor manifests have no `spec.include` key or
+> `metadata.depends_on` field.
 
 ---
 
 ### Question 19
 <!-- objective: 1.4 -->
 
-The repository root holds `atmos.yaml`, and there is no Atmos configuration in the subfolders. An engineer runs
-`atmos terraform plan app-db -s dev-use1` from `components/terraform/app-db`. What happens?
+The repository root holds `atmos.yaml`, and there is no Atmos configuration in the subfolders. A script exports
+`ATMOS_CLI_CONFIG_PATH=.` and runs `atmos list stacks` from `components/terraform/app-db`. What happens?
 
-- a) The command fails, because `atmos.yaml` must be in the current directory
-- b) Atmos uses its built-in defaults and finds no stacks under the subfolder
-- **c) Atmos finds the `atmos.yaml` at the repository root and runs the plan** <-
-- d) Atmos reads `~/.atmos/atmos.yaml` first and ignores the repository file
+- a) Atmos ignores the variable, because `.` names no folder that holds `atmos.yaml`
+- b) Atmos still loads the root file, because the Git root is searched in every case
+- **c) Atmos does not search parent folders, so the root `atmos.yaml` is not loaded** <-
+- d) Atmos merges the root file with the defaults and lists the stacks it finds there
 
-> **Explanation:** When the current directory has no `atmos.yaml`, Atmos checks the Git repository root and searches
-> parent directories, so it finds the root configuration from any subfolder. It does not require the file in the
-> current directory, it does not fall back to defaults while a repository file exists, and the home directory file
-> has a lower priority than the repository file.
+> **Explanation:** Setting `ATMOS_CLI_CONFIG_PATH` to any value, even `.`, turns off the parent directory search, so
+> Atmos uses only the given path and never reaches the root configuration. The variable is honored even when the
+> folder has no `atmos.yaml`, and neither the Git root search nor a merge with the root file happens while it is
+> set.
 
 ---
 
 ### Question 20
 <!-- objective: 2.2 fixture: q0080 -->
 
-The catalog manifest sets this configuration for `network`:
+The stack `prod-use1` imports `mixins/maintenance` and then `catalog/app-db/prod`, and the catalog file imports
+`catalog/app-db/defaults` itself. Each block below shows the sections that a file sets for the `app-db` component:
 
 ```yaml
-vars:
-  availability_zones: [us-east-1a, us-east-1b]
-  tags: {Team: retail}
-settings:
-  alerts: {enabled: true}
+# mixins/maintenance.yaml
+vars: {backup_window: "01:00-02:00"}
+# catalog/app-db/defaults.yaml
+vars: {instance_class: db.t3.medium, backup_window: "03:00-04:00"}
+env: {TZ: UTC, LOG_FORMAT: json}
+# catalog/app-db/prod.yaml (imports catalog/app-db/defaults)
+vars: {instance_class: db.r6g.large}
+env: {LOG_FORMAT: logfmt}
 ```
 
-The stack `prod-use1` imports it and sets `availability_zones: [us-east-1c]`, `tags: {Environment: prod}` and
-`settings.alerts: {channel: ops-network}` for the same component. The default list merge strategy is used. Which
-THREE statements describe the merged `network` configuration? (Select THREE)
+Which THREE statements describe the merged `app-db` configuration? (Select THREE)
 
-- **a) `availability_zones` is `[us-east-1c]`** <-
-- b) `availability_zones` is `[us-east-1a, us-east-1b, us-east-1c]`
-- **c) `tags` contains both `Team` and `Environment`** <-
-- d) `tags` contains only `Environment: prod`
-- **e) `settings.alerts` has both `enabled: true` and `channel: ops-network`** <-
-- f) `settings.alerts` has only `channel: ops-network`
+- **a) `backup_window` is `03:00-04:00`, from the nested defaults file** <-
+- b) `backup_window` is `01:00-02:00`, from `mixins/maintenance`
+- **c) `instance_class` is `db.r6g.large`** <-
+- d) `instance_class` is `db.t3.medium`, because nested imports are merged last
+- **e) `env` has both `TZ: UTC` and `LOG_FORMAT: logfmt`** <-
+- f) `env` has only `LOG_FORMAT: logfmt`, the value from `catalog/app-db/prod`
 
-> **Explanation:** Maps in `vars` and `settings` are deep-merged key by key, so `tags` and `settings.alerts` keep the
-> imported keys and gain the new ones. Lists are replaced as a whole under the default `replace` strategy, so the
-> zones are not concatenated, and the stack's maps do not discard the imported keys.
+> **Explanation:** Atmos processes each import recursively at its place in the list, so `catalog/app-db/defaults` is
+> merged right before `catalog/app-db/prod` and after `mixins/maintenance`, which lets it override the mixin's backup
+> window. The prod catalog is merged after its own import, so its `instance_class` wins, and the `env` maps merge key
+> by key. Nested imports are not merged last, and the earlier mixin does not keep its value.
 
 ---
 
@@ -585,52 +590,56 @@ What is the value of `allocated_storage`?
 ### Question 22
 <!-- objective: 3.5 fixture: q0082 -->
 
-The stack `prod-use1` imports `orgs/retail/prod/_defaults`, which imports `orgs/retail/_defaults`:
+The stack `prod-use1` sets `terraform.backend_type: s3` with a bucket and a region, and the team has moved the
+`app-db` root module into a versioned folder:
 
 ```yaml
-# orgs/retail/_defaults.yaml
-terraform:
-  backend_type: s3
-  backend:
-    s3: {bucket: retail-root-tfstate, region: us-east-1, encrypt: true}
+components:
+  terraform:
+    app-db:
+      metadata:
+        component: app-db/v2
+        name: app-db
+      vars:
+        engine: postgres
 ```
 
-```yaml
-# orgs/retail/prod/_defaults.yaml
-import:
-  - orgs/retail/_defaults
-terraform:
-  backend:
-    s3: {bucket: retail-prod-tfstate}
-```
+The backend does not set `workspace_key_prefix`. Which `workspace_key_prefix` does Atmos generate for `app-db`?
 
-Which backend configuration does `app-db` get in `prod-use1`?
+- **a) `app-db`, from `metadata.name`, so a version upgrade keeps the state path** <-
+- b) `app-db-v2`, from `metadata.component`, with the slash replaced by a dash
+- c) `app-db/v2`, the folder of the root module under the components base path
+- d) `prod-use1-app-db`, the stack name joined with the component name
 
-- **a) Bucket `retail-prod-tfstate`, plus `region` and `encrypt` from the org defaults** <-
-- b) Bucket `retail-prod-tfstate` only, because the prod `s3` map replaces the org map
-- c) Bucket `retail-root-tfstate`, because the org defaults sit at the base of the chain
-- d) An error, because `bucket` is set in two imported manifests
-
-> **Explanation:** The `backend` section is deep-merged like other sections, so the prod manifest overrides only
-> `bucket` and keeps `region` and `encrypt` from the org defaults. The prod map does not replace the whole `s3` map,
-> the more specific manifest wins over the org defaults, and setting a key in two manifests is normal merging.
+> **Explanation:** When the backend does not set `workspace_key_prefix`, Atmos takes it from `metadata.name`, then
+> `metadata.component`, then the Atmos component name, so here it is `app-db` and moving to `app-db/v3` later does not
+> move the state. `app-db-v2` is what Atmos generates only when `metadata.name` is missing, the folder path with its
+> slash is not used as the prefix by default, and joining the stack and component names is how Terraform workspaces
+> of derived components are named, not the key prefix.
 
 ---
 
 ### Question 23
-<!-- objective: 4.5 -->
+<!-- objective: 4.5 fixture: q0083 -->
 
-A CI job runs from `/build`, and the infrastructure repository is checked out at `/src/retail-infra`. The job must
-run Atmos exactly as if it had run `cd /src/retail-infra` first. Which command does this?
+The retail `atmos.yaml` sets `components.terraform.command: terraform`. For CI only, the file `ci.yaml` next to it
+contains just `components.terraform.command: tofu`. A CI job runs:
 
-- **a) `atmos -C /src/retail-infra describe stacks`** <-
-- b) `atmos --base-path /src/retail-infra describe stacks`
-- c) `atmos --workdir /src/retail-infra describe stacks`
-- d) `atmos --root-dir /src/retail-infra describe stacks`
+```bash
+atmos --config atmos.yaml --config ci.yaml terraform plan app-db -s dev
+```
 
-> **Explanation:** The global `--chdir` flag (`-C`) changes the process working directory before Atmos loads any
-> configuration, which is the same as running `cd` first. The `--base-path` flag only sets a path prefix and leaves
-> the working directory unchanged, and Atmos has no `--workdir` or `--root-dir` global flag.
+Which binary does Atmos run for the plan?
+
+- **a) `tofu`, because `ci.yaml` is merged after `atmos.yaml`** <-
+- b) `terraform`, because the first `--config` file wins
+- c) `terraform`, because `ci.yaml` lacks the other settings
+- d) An error, because `--config` can appear only once per run
+
+> **Explanation:** The global `--config` flag can be repeated, and Atmos deep-merges the files in order, so a later
+> file overrides the keys it sets and keeps the rest from earlier files. The first file does not win, an override
+> file does not need to repeat the other settings, and passing the flag more than once is the documented way to layer
+> configuration files.
 
 ---
 
@@ -668,16 +677,18 @@ What is the value of `cluster_name`?
 ### Question 25
 <!-- objective: 3.1 -->
 
-Which statement describes a Terraform component in Atmos?
+The `app-db` component calls two small local Terraform modules, `params` and `alarms`, that no other component uses.
+Where does the Atmos convention keep them?
 
-- **a) A root module with its own state, configured by stack manifests** <-
-- b) A child module that Atmos wraps in a generated root module for each stack
-- c) A stack manifest section that Atmos converts into Terraform code at plan time
-- d) A reusable module that must declare its own `backend.tf` for every stage
+- **a) In `components/terraform/app-db/modules/`, inside the component** <-
+- b) In `components/terraform/params` and `components/terraform/alarms`
+- c) In `stacks/catalog/app-db/modules/`, next to the catalog manifest
+- d) In a `modules` section of `app-db` in each stack manifest
 
-> **Explanation:** A Terraform component is a root module: it keeps its own state, and Atmos supplies its variables
-> and backend from the stack configuration. Atmos does not wrap child modules, does not generate Terraform code from
-> YAML, and generates the backend configuration instead of requiring a `backend.tf` per stage.
+> **Explanation:** By convention, the local submodules (child modules) of a component live in a `modules/` subfolder of
+> that component, and the root module calls them with a relative source. Folders directly under
+> `components/terraform` are treated as components, each with its own state, the stacks folder holds YAML
+> configuration rather than Terraform code, and a stack manifest has no `modules` section.
 
 ---
 
@@ -737,34 +748,36 @@ Helmfile. Which TWO native component types does it use? (Select TWO)
 ### Question 29
 <!-- objective: 2.3 -->
 
-The platform team wants to record `owner_team: payments` for the `app-db` component so that CI tooling can read it
-from `atmos describe component`. The value must not reach Terraform, neither as an input variable nor as an
-environment variable. Which section should hold it?
+After every `atmos terraform apply` of the `app-db` component, Atmos itself must write the `endpoint` output to an
+SSM Parameter Store store, with no wrapper script. Which section of the `app-db` component configures this?
 
 - a) `vars`
-- **b) `settings`** <-
+- **b) `hooks`** <-
 - c) `env`
-- d) `backend`
+- d) `settings`
 
-> **Explanation:** The `settings` section holds free-form data for integrations and tooling, and Atmos shows it in
-> describe output without passing it to Terraform. Keys in `vars` become input variables, keys in `env` are exported
-> to the Terraform process, and `backend` configures where state is stored.
+> **Explanation:** The `hooks` section runs actions at lifecycle events, and a hook of kind `store` with the event
+> `after.terraform.apply` writes the selected outputs to a configured store. Keys in `vars` are Terraform inputs,
+> `env` only sets environment variables for the process, and `settings` is data for integrations that triggers no
+> action after an apply.
 
 ---
 
 ### Question 30
 <!-- objective: 4.2 -->
 
-Which command shows only the `vars` section of `app-db` in every stack?
+The retail stacks contain both Terraform and Helmfile components. A reviewer wants the merged configuration of only
+the Helmfile components, in every stack. Which command does that?
 
-- a) `atmos describe component app-db --sections vars`
-- **b) `atmos describe stacks --components app-db --sections vars`** <-
-- c) `atmos list stacks -c app-db --query .vars`
-- d) `atmos describe stacks --query app-db.vars --all`
+- a) `atmos describe component helmfile --all-stacks`
+- **b) `atmos describe stacks --component-types helmfile`** <-
+- c) `atmos list components --type helmfile --format yaml`
+- d) `atmos describe stacks --sections helmfile`
 
-> **Explanation:** The describe stacks command covers every stack, `--components` filters it to `app-db`, and
-> `--sections vars` keeps only that section. Describe component needs a single stack and has no `--sections` flag,
-> list stacks prints stack names rather than component sections, and describe stacks has no `--all` flag.
+> **Explanation:** The `--component-types` flag of describe stacks keeps only the components of the given types, such
+> as `helmfile`, across all stacks. Describe component needs one component name and a stack, the `--type` of list
+> components selects `real` or `abstract` components and prints no configuration, and `--sections` picks component
+> sections such as `vars`, not a component type.
 
 ---
 
@@ -772,17 +785,18 @@ Which command shows only the `vars` section of `app-db` in every stack?
 <!-- objective: 1.2 -->
 
 An engineer runs `atmos --config-path /repo/config describe stacks` from `/home/dev`. The file
-`/repo/config/atmos.yaml` contains `base_path: ".."` and `stacks.base_path: "stacks"`. Where does Atmos look for
+`/repo/config/atmos.yaml` contains `base_path: !cwd` and `stacks.base_path: "stacks"`. Where does Atmos look for
 stack manifests?
 
 - a) `/repo/config/stacks`
-- **b) `/repo/stacks`** <-
-- c) `/home/dev/stacks`
+- **b) `/home/dev/stacks`** <-
+- c) `/repo/stacks`
 - d) `/home/stacks`
 
-> **Explanation:** A `base_path` that starts with `.` or `..` is resolved relative to the folder of the `atmos.yaml`
-> that sets it, so `..` points to `/repo`, and `stacks.base_path` is relative to that. The config folder itself is
-> not the base, and paths in the configuration do not depend on the directory Atmos runs from.
+> **Explanation:** The `!cwd` function sets the base path to the directory Atmos runs from, here `/home/dev`, and
+> `stacks.base_path` is joined to it. Without `!cwd`, a relative base path such as `.` would be resolved from the
+> folder that holds `atmos.yaml`, which gives the config folder or the repository root instead, and nothing in this
+> configuration points to the parent of the working directory.
 
 ---
 
@@ -806,16 +820,17 @@ output of `app-db`. Which YAML function can read it?
 ### Question 33
 <!-- objective: 3.4 -->
 
-In the stack `prod-use1`, the `network` component sets `metadata.locked: true`. Which command still runs?
+In the stack `prod-use1`, the `network` component sets `metadata.locked: true`. Which of these commands does Atmos
+refuse to run for `network` (resource arguments are left out)?
 
-- **a) `atmos terraform plan network -s prod-use1`** <-
-- b) `atmos terraform apply network -s prod-use1`
-- c) `atmos terraform deploy network -s prod-use1`
-- d) `atmos terraform destroy network -s prod-use1`
+- **a) `atmos terraform import network -s prod-use1`** <-
+- b) `atmos terraform plan network -s prod-use1`
+- c) `atmos terraform output network -s prod-use1`
+- d) `atmos terraform validate network -s prod-use1`
 
-> **Explanation:** A locked component can still be read and planned, but Atmos refuses commands that would change it,
-> such as apply, deploy, destroy, import and state changes. Planning shows what would change without modifying
-> infrastructure, so it is allowed.
+> **Explanation:** A lock blocks every subcommand that can change the component or its state: apply, deploy, destroy,
+> import, taint, untaint and the `state` commands. Importing writes an existing resource into the state, so Atmos
+> refuses it. Plan, output and validate only read the configuration or the state, so they still run.
 
 ---
 
@@ -928,66 +943,83 @@ Which command lists only the abstract base components, such as `app-db/defaults`
 ### Question 38
 <!-- objective: 1.3 -->
 
-`atmos.yaml` sets `stacks.included_paths: ["orgs/**/*"]`. The output of `atmos list stacks` contains an entry built
-from `orgs/retail/prod/_defaults.yaml`, a file that only holds shared defaults for imports. How should the team fix
-this?
+The retail stacks are deployed and named with `stacks.name_template: "{{ .vars.stage }}"`. The team plans to change
+it to `"{{ .vars.tenant }}-{{ .vars.stage }}"`, so the stack `prod` would become `retail-prod`. Which risk must it plan
+for?
 
-- a) Rename the file to `defaults.yaml`, which Atmos never treats as a stack
-- b) Move the imports of the file into `atmos.yaml` under `stacks.imports`
-- **c) Add a glob that matches `_defaults.yaml` files to `stacks.excluded_paths`** <-
-- d) Set `metadata.type: abstract` at the top level of the `_defaults.yaml` file
+- a) None, because Terraform workspaces follow the manifest file paths, not the stack names
+- b) Atmos keeps the old stack names as aliases, so both `-s prod` and `-s retail-prod` work
+- **c) The Terraform workspaces change with the stack names, so existing state is not found** <-
+- d) Only the `atmos list stacks` output changes, as Terraform never sees stack names
 
-> **Explanation:** Every file matched by `included_paths` is a top-level stack unless `excluded_paths` removes it, so
-> excluding the `_defaults.yaml` files keeps those files importable but out of stack discovery. The `_defaults` name is a
-> convention with no special handling, `stacks.imports` is not a CLI setting, and `metadata.type` cannot be set at
-> the global scope of a manifest.
+> **Explanation:** Atmos derives the Terraform workspace of a component from the stack name, so renaming the stacks
+> moves every component to a new workspace whose state is empty until it is migrated. Workspaces are not tied to file
+> paths, Atmos keeps no aliases for old stack names, and the stack name reaches Terraform through the workspace it
+> selects.
 
 ---
 
 ### Question 39
-<!-- objective: 3.3 -->
+<!-- objective: 3.3 fixture: q0099 -->
 
-The catalog defines `app-db/defaults` with `metadata.type: abstract`. An engineer runs
-`atmos terraform plan app-db/defaults -s qa-use1`. What happens?
+Besides its `vars`, the `qa` stack manifest contains:
 
-- a) Atmos plans it like any other component in the stack
-- b) Atmos plans every component that inherits from it
-- **c) Atmos refuses, because abstract components cannot be provisioned** <-
-- d) Atmos plans it, but refuses the apply that follows
+```yaml
+metadata:
+  labels: {team: platform, tier: gold}
+components:
+  terraform:
+    app-db/defaults:
+      metadata: {type: abstract, labels: {team: data}}
+    app-db:
+      metadata: {inherits: [app-db/defaults]}
+    app-db-replica:
+      metadata:
+        component: app-db
+        inherits: [app-db/defaults]
+        labels: {team: dba}
+```
 
-> **Explanation:** An abstract component exists only to be inherited, so Atmos rejects plan, apply, deploy and
-> workspace commands for it with an error. It is not planned like a real component, Atmos does not fan out to the
-> components that inherit from it, and the refusal already happens at the plan step.
+What are the `metadata.labels` of `app-db` and `app-db-replica`?
+
+- a) `team: platform` and `tier: gold` for both, because stack-wide metadata wins
+- b) `team: data` and `tier: gold` for both, from the base and the stack defaults
+- **c) `app-db`: `team: data`, `tier: gold`; `app-db-replica`: `team: dba`, `tier: gold`** <-
+- d) `team: data` for `app-db` and `team: dba` for `app-db-replica`, with no `tier`
+
+> **Explanation:** Stack-wide `metadata` is the lowest layer, the `metadata.inherits` chain is merged on top of it, and
+> the component's own `metadata` wins, with maps merged key by key. So `app-db` takes `team: data` from its base and
+> `tier: gold` from the stack, and `app-db-replica` replaces only `team`. Stack-wide metadata is a default rather than
+> an override, the replica's own label is not ignored, and `tier` is kept because the maps are deep-merged.
 
 ---
 
 ### Question 40
 <!-- objective: 6.4 fixture: q0100 -->
 
-The catalog manifest `catalog/app-db/defaults.yaml` contains:
+The `app-db` component passes an alert text to an external monitoring tool, which fills in `{{ .host }}` itself. The
+prod stack manifest contains:
 
 ```yaml
-vars:
-  stage: dev
 components:
   terraform:
     app-db:
       vars:
-        identifier: "retail-{{ .vars.stage }}-app-db"
+        alert_message: "Database {{`{{ .host }}`}} is down"
 ```
 
-The prod stack imports it and sets `vars.stage: prod`. Templates keep their default settings. What is
-`identifier` for `app-db` in the prod stack?
+Templates keep their default settings. What does `atmos describe component app-db -s prod` show for
+`alert_message`?
 
-- a) `retail-dev-app-db`, because the template is rendered when the catalog file is imported
-- **b) `retail-prod-app-db`** <-
-- c) `retail-{{ .vars.stage }}-app-db`, because templates are not rendered in `vars`
-- d) An error, because `stage` is set in two manifests
+- a) `Database <no value> is down`, because `host` is not a stack value
+- **b) `Database {{ .host }} is down`** <-
+- c) The text as written, with the backticks and the outer braces kept
+- d) An error, because a template cannot contain another template
 
-> **Explanation:** Go templates in stack manifests are rendered as the last step, after all imports are deep-merged,
-> using the final component configuration, in which the stack's `stage: prod` has replaced the catalog's `dev`. Only
-> templated imports with a `context` are rendered at import time, `vars` support templates, and setting a key in two
-> manifests is normal merging.
+> **Explanation:** Atmos renders the outer template, whose content is the raw string between the backticks, so the
+> inner `{{ .host }}` reaches the varfile as text for the external tool to fill in. This escape is how Atmos passes
+> templates through without rendering them: the inner token is never evaluated as a stack value, the backticks and
+> outer braces are consumed by the rendering, and the nesting is valid Go template syntax.
 
 ---
 
@@ -1033,26 +1065,23 @@ A custom command in `atmos.yaml` is defined as follows:
 
 ```yaml
 commands:
-  - name: cache-flush
-    description: Flush the cache cluster of one stage
-    flags:
-      - name: stage
-        description: Stage to flush
-        required: true
+  - name: lint
+    description: Run tflint on the cache component
     steps:
-      - echo "Flushing cache in <stage>"
+      - tflint --chdir components/terraform/cache <extra>
 ```
 
-Which expression replaces `<stage>` with the value passed as `--stage`?
+An engineer runs `atmos lint -- --fix --format compact`. Which expression replaces `<extra>` with the arguments
+written after `--`?
 
-- a) `{{ .Arguments.stage }}`
-- **b) `{{ .Flags.stage }}`** <-
-- c) `{{ .vars.stage }}`
-- d) `${flags.stage}`
+- a) `{{ .Arguments.extra }}`
+- **b) `{{ .TrailingArgs }}`** <-
+- c) `{{ .Flags.args }}`
+- d) `{{ .Args }}`
 
-> **Explanation:** Custom command flags are available in steps as `{{ .Flags.<name> }}`. The `.Arguments` map holds
-> positional arguments, `.vars` is a stack section that custom commands do not see by default, and `${flags.stage}`
-> is not a template syntax Atmos renders.
+> **Explanation:** Everything after a standalone `--` is passed through without being parsed by Atmos and is
+> available to the steps as `{{ .TrailingArgs }}`. The `.Arguments` map holds only the positional arguments the
+> command declares, `.Flags` holds only its declared flags, and `.Args` is not a field of the step template data.
 
 ---
 
@@ -1111,43 +1140,32 @@ must stop with an error instead of continuing. Which import entry guarantees thi
 ### Question 47
 <!-- objective: 2.6 fixture: q0107 -->
 
-The catalog manifest and the qa stack manifest contain:
+The qa stack manifest `deploy/qa.yaml` contains:
 
 ```yaml
-# catalog/app-db/defaults.yaml
-locals:
-  engine: postgres
-components:
-  terraform:
-    app-db:
-      vars:
-        engine: "{{ .locals.engine }}"
-```
-
-```yaml
-# deploy/qa.yaml
-import:
-  - catalog/app-db/defaults
 vars:
   stage: qa
+locals:
+  db_name: "{{ .locals.prefix }}-db"
+  prefix: "{{ .locals.db_name }}-retail"
 components:
   terraform:
     app-db:
       vars:
-        parameter_group: "{{ .locals.engine }}-qa"
+        identifier: "{{ .locals.db_name }}"
 ```
 
-What is `parameter_group` for `app-db` in the qa stack?
+What does `atmos describe component app-db -s qa` do?
 
-- a) `postgres-qa`, because locals are inherited through imports
-- b) An error that names the undefined local
-- **c) `<no value>-qa`** <-
-- d) `{{ .locals.engine }}-qa`, left unrendered
+- a) Prints `identifier: -retail-db`, resolving the locals from top to bottom
+- b) Prints `identifier: <no value>-db`, as an unresolved local renders empty
+- **c) Fails with an error that shows the cycle `db_name -> prefix -> db_name`** <-
+- d) Prints the template text `{{ .locals.prefix }}-db`, left unrendered
 
-> **Explanation:** Locals are file-scoped: the catalog's `engine` local is resolved inside the catalog file, where
-> `vars.engine` becomes `postgres`, but it is not visible in `deploy/qa.yaml`. The Go template there renders the
-> missing value as `<no value>` rather than failing or leaving the expression as text, so use `vars` for values that
-> must cross file boundaries.
+> **Explanation:** Atmos orders locals by their references and detects circular references, so `db_name` and
+> `prefix`, which depend on each other, stop processing with an error that shows the cycle. Locals are not resolved
+> in file order with empty values for the missing ones, a cycle is never rendered as `<no value>`, and the template
+> is not left as text.
 
 ---
 
@@ -1196,19 +1214,20 @@ components:
   terraform:
     network:
       vars:
-        availability_zones: !exec echo '["us-east-1a", "us-east-1b"]'
+        nat_gateway_count: !exec echo 3
 ```
 
-What is `availability_zones` for `network`?
+What does `atmos describe component network -s dev` show for `nat_gateway_count`?
 
-- **a) A list with the two zone names** <-
-- b) The string `["us-east-1a", "us-east-1b"]`
-- c) An error, because `!exec` returns only plain strings
-- d) The command text `echo '["us-east-1a", "us-east-1b"]'`
+- **a) The number `3`** <-
+- b) The string `"3"`, because command output is always text
+- c) An error, because `!exec` output must be JSON
+- d) The text `echo 3`, as the command runs only in Terraform
 
-> **Explanation:** When a script prints a JSON-encoded list or map, `!exec` decodes it into the matching YAML type, so
-> the variable is a list of two zones. The JSON text is not kept as a string, complex types are supported, and Atmos
-> runs the command instead of storing its text.
+> **Explanation:** Atmos runs the command while it processes the stack and assigns a simple result, such as a string,
+> number or boolean, with its type, so the variable is the number `3`. The output is not forced into a string, plain
+> values do not need JSON encoding (only lists and maps do), and the command runs for `describe` too, not only for
+> Terraform commands.
 
 ---
 
@@ -1258,74 +1277,62 @@ What does Atmos do when an engineer runs `atmos terraform plan app-db -s qa-use1
 ### Question 53
 <!-- objective: 2.1 fixture: q0113 -->
 
-The file `stacks/catalog/cache/cluster.yaml.tmpl` contains:
-
-```yaml
-components:
-  terraform:
-    cache/{{ .name }}:
-      metadata:
-        component: cache
-      vars:
-        cluster_name: "retail-{{ .name }}"
-        node_type: "{{ .node_type }}"
-```
-
-Which import in the prod stack creates `cache/sessions` from this file?
+Every retail stack imports `catalog/cache/defaults`. Only the PCI-scoped stacks must also import `mixins/pci`, which
+raises the log retention of `cache`. Each top-level stack manifest marks itself with `metadata.labels.pci: true` or
+`metadata.labels.pci: false`. Which `import` list, shared by all stacks, does this?
 
 - a)
 ```yaml
 import:
-  - catalog/cache/cluster.yaml.tmpl
-vars:
-  name: sessions
-  node_type: cache.r6g.large
+  - catalog/cache/defaults
+  - path: mixins/pci
+    context:
+      pci: true
 ```
 - b)
 ```yaml
 import:
-  - path: catalog/cache/cluster.yaml.tmpl
-    vars:
-      name: sessions
-      node_type: cache.r6g.large
+  - catalog/cache/defaults
+  - path: mixins/pci
+    if: "{{ .metadata.labels.pci }}"
 ```
 - c)
 ```yaml
 import:
-  - path: catalog/cache/cluster.yaml.tmpl
-    locals:
-      name: sessions
-      node_type: cache.r6g.large
+  - catalog/cache/defaults
+  - path: mixins/pci
+    skip_if_missing: true
 ```
 - **d)** <-
 ```yaml
 import:
-  - path: catalog/cache/cluster.yaml.tmpl
-    context:
-      name: sessions
-      node_type: cache.r6g.large
+  - catalog/cache/defaults
+  - path: mixins/pci
+    when: !cel labels.pci == true
 ```
 
-> **Explanation:** A templated import receives its template variables from the `context` map of the import entry, and
-> the same file can be imported again with another `context` for a second cluster. Stack `vars` are not the context
-> of an import template, and `vars` or `locals` keys inside an import entry are not import fields.
+> **Explanation:** The `when` field of an import entry gates whether Atmos reads the file at all, and a `!cel`
+> condition can read the stack-wide `metadata.labels` of the importing stack. A `context` map only feeds template
+> variables to the imported file and still imports it everywhere, `if` is not an import field, and `skip_if_missing`
+> only tolerates a missing file, so the mixin would be imported in every stack.
 
 ---
 
 ### Question 54
 <!-- objective: 3.1 -->
 
-The `app-db` root module has no `backend.tf` file. The stacks define `backend_type: s3` and a `backend.s3` section,
-and `auto_generate_backend_file` keeps its default. What happens on `atmos terraform plan app-db -s dev-use1`?
+The `app-db` component needs the IDs of the subnets that the `network` component creates. Both are Terraform
+components in `components/terraform`. How does `app-db` get these IDs in the Atmos model?
 
-- **a) Atmos writes `backend.tf.json` into the component folder from the stack config** <-
-- b) Terraform keeps local state, because the module itself declares no backend
-- c) Atmos fails, because each root module must declare its own backend block
-- d) Atmos passes the backend only as `-backend-config` flags to `terraform plan`
+- **a) It reads the outputs of `network` from its state, as root modules never call each other** <-
+- b) It calls `components/terraform/network` in a `module` block to get the subnet IDs
+- c) Atmos merges both component folders into one root module before the plan runs
+- d) It imports the `network` stack manifest, so the outputs of `network` become `vars`
 
-> **Explanation:** With `auto_generate_backend_file` enabled, the default, Atmos generates `backend.tf.json` in the
-> component folder from the merged `backend` and `backend_type` sections. The root module therefore needs no backend
-> block of its own, state does not fall back to local, and the backend is not passed as plan flags.
+> **Explanation:** Each component is a root module with its own state, and a root module cannot call another root
+> module, so one component reads the outputs of another through remote state. Calling the `network` folder in a
+> `module` block would create a second copy of its resources, Atmos never merges component folders, and importing a
+> stack manifest brings configuration, not Terraform outputs.
 
 ---
 
@@ -1417,27 +1424,32 @@ runs the workflow again starting from that step?
 ### Question 60
 <!-- objective: 2.2 fixture: q0120 -->
 
-The catalog file `catalog/app-db/defaults.yaml` sets `instance_class: db.t3.medium` and `allocated_storage: 50` for
-`app-db`, and `catalog/app-db/large.yaml` sets `instance_class: db.r6g.xlarge`. The prod stack contains:
+The catalog file `catalog/network/defaults.yaml` sets `availability_zones: [us-east-1a, us-east-1b]` for
+`network`. `atmos.yaml` keeps the default list merge strategy. The prod stack contains:
 
 ```yaml
 import:
-  - catalog/app-db/large
-  - catalog/app-db/defaults
+  - catalog/network/defaults
 vars:
   stage: prod
+components:
+  terraform:
+    network:
+      vars:
+        availability_zones: !append [us-east-1c]
 ```
 
-What is `instance_class` for `app-db` in the prod stack?
+What is `availability_zones` for `network` in the prod stack?
 
-- a) `db.r6g.xlarge`, because the first import in the list wins
-- b) An error, because two imported manifests set `instance_class`
-- c) `db.r6g.xlarge`, because imports are merged in alphabetical order
-- **d) `db.t3.medium`** <-
+- a) `[us-east-1c]`, because the stack's list replaces the imported list
+- b) `[us-east-1c, us-east-1a, us-east-1b]`, because appended items go first
+- c) An error, because `!append` needs `list_merge_strategy: append`
+- **d) `[us-east-1a, us-east-1b, us-east-1c]`** <-
 
-> **Explanation:** Imports are deep-merged in the order they are listed, so `defaults` is merged after `large` and its
-> `instance_class` wins. The first import does not take precedence, two imports setting the same key is ordinary
-> merging, and Atmos keeps the listed order rather than sorting the files by name.
+> **Explanation:** The `!append` tag makes this one list concatenate with the inherited list during the merge, with
+> the inherited items first, while other lists keep the default replace behavior. Without the tag the stack's list
+> would replace the imported one, the appended items follow the base items rather than lead them, and the tag works
+> under any global list merge strategy.
 
 ---
 
