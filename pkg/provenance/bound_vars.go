@@ -10,6 +10,10 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+// The parent value hash distinguishes an authored empty list from a list
+// whose elements have no recorded line numbers.
+var emptyListHash = m.NewProvenanceEntry(m.ProvenanceEntryParams{Value: []any{}}).ValueHash
+
 type boundVarSource struct {
 	appendDefault []any
 	stackVar      string
@@ -81,7 +85,10 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 	}
 	for _, prefix := range []string{"terraform.vars.", "vars."} {
 		path := prefix + src.stackVar
-		if authoredEntry(ctx, path) != nil {
+		if parent := authoredEntry(ctx, path); parent != nil {
+			if parent.ValueHash == emptyListHash {
+				return nil, false
+			}
 			return authoredEntry(ctx, path+suffix), true
 		}
 	}

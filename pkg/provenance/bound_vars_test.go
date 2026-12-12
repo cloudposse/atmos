@@ -82,12 +82,14 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 		name             string
 		defaults, values []any
 		stackPath        string
+		stackValues      []any
 		want             string
 	}{
-		{"explicit global", []any{"D"}, []any{"S", "local"}, "vars.values", `- S[^\n]*stack.yaml:3`},
-		{"explicit terraform", []any{"D"}, []any{"S", "local"}, "terraform.vars.values", `- S[^\n]*stack.yaml:3`},
-		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, "vars.values", `- S[^\n]*stack.yaml:3`},
-		{"empty default", []any{}, []any{"local"}, "", `- local[^\n]*component.yaml:8`},
+		{"explicit global", []any{"D"}, []any{"S", "local"}, "vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
+		{"explicit terraform", []any{"D"}, []any{"S", "local"}, "terraform.vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
+		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, "vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
+		{"empty authored stack list", []any{}, []any{"local"}, "vars.values", []any{}, `- local[^\n]*component.yaml:8`},
+		{"empty default", []any{}, []any{"local"}, "", nil, `- local[^\n]*component.yaml:8`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -95,8 +97,10 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 			ctx.EnableProvenance()
 			ctx.RecordProvenance("components.terraform.app.vars.items[0]", m.ProvenanceEntry{File: "component.yaml", Line: 8})
 			if tc.stackPath != "" {
-				ctx.RecordProvenance(tc.stackPath, m.ProvenanceEntry{File: "stack.yaml", Line: 2})
-				ctx.RecordProvenance(tc.stackPath+"[0]", m.ProvenanceEntry{File: "stack.yaml", Line: 3})
+				ctx.RecordProvenance(tc.stackPath, *m.NewProvenanceEntry(m.ProvenanceEntryParams{File: "stack.yaml", Line: 2, Value: tc.stackValues}))
+				if len(tc.stackValues) > 0 {
+					ctx.RecordProvenance(tc.stackPath+"[0]", m.ProvenanceEntry{File: "stack.yaml", Line: 3})
+				}
 			}
 			data := map[string]any{"atmos_component": "app", "vars": map[string]any{"items": tc.values}, "settings": map[string]any{
 				"list_merge_strategy": "append", "configuration": map[string]any{schema.ConfigurationOwnedKey: true, "stack_variable_inputs": map[string]any{
