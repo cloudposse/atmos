@@ -767,7 +767,11 @@ func addDependentsToAffectedItem(
 	}
 	a.Dependents = deps
 
-	return addDependentsToDependents(atmosConfig, &deps, opts)
+	// The affected component is already on the path, so a dependent that names it again is not expanded.
+	expanding := map[string]struct{}{
+		affectedKey(a.Component, a.Stack, a.ComponentType): {},
+	}
+	return addDependentsToDependents(atmosConfig, &deps, opts, expanding)
 }
 
 // describeDependentsFor returns the direct dependents of a component from the pre-computed stacks and index.
@@ -795,35 +799,61 @@ func describeDependentsFor(
 
 // addDependentsToDependents recursively adds dependent components and stacks to each dependent component.
 // The stacks and depIdx parameters are pre-computed and shared across all calls.
+// Expanding holds the (component, stack, type) pairs already on this branch.
+// A repeated pair is omitted so a cycle never reaches the recursive call.
+// The map is backtracked so a sibling branch can still include the same component.
 func addDependentsToDependents(
 	atmosConfig *schema.AtmosConfiguration,
 	dependents *[]schema.Dependent,
 	opts *dependentsOptions,
+	expanding map[string]struct{},
 ) error {
 	for i := 0; i < len(*dependents); i++ {
-		d := &(*dependents)[i]
-
-		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
-		if err != nil {
-			return err
-		}
-
-		if len(deps) == 0 {
-			d.Dependents = []schema.Dependent{}
-			continue
-		}
-
-		if opts.needsDependentMetadata() {
-			attachDependentMetadata(deps, opts.stacks)
-		}
-		d.Dependents = deps
-
-		if err := addDependentsToDependents(atmosConfig, &deps, opts); err != nil {
+		if err := expandOneDependent(atmosConfig, &(*dependents)[i], opts, expanding); err != nil {
 			return err
 		}
 	}
-
 	return nil
+}
+
+// expandOneDependent fills one dependent's nested dependents, skipping pairs already on expanding.
+func expandOneDependent(
+	atmosConfig *schema.AtmosConfiguration,
+	d *schema.Dependent,
+	opts *dependentsOptions,
+	expanding map[string]struct{},
+) error {
+	key := affectedKey(d.Component, d.Stack, d.ComponentType)
+	expanding[key] = struct{}{}
+	defer delete(expanding, key)
+
+	deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
+	if err != nil {
+		return err
+	}
+	deps = dependentsOffPath(deps, expanding)
+	if len(deps) == 0 {
+		d.Dependents = []schema.Dependent{}
+		return nil
+	}
+	if opts.needsDependentMetadata() {
+		attachDependentMetadata(deps, opts.stacks)
+	}
+	d.Dependents = deps
+	return addDependentsToDependents(atmosConfig, &deps, opts, expanding)
+}
+
+// dependentsOffPath returns deps that are not already on the current expansion path, preserving order.
+func dependentsOffPath(deps []schema.Dependent, expanding map[string]struct{}) []schema.Dependent {
+	kept := make([]schema.Dependent, 0, len(deps))
+	for i := range deps {
+		key := affectedKey(deps[i].Component, deps[i].Stack, deps[i].ComponentType)
+		if _, onPath := expanding[key]; onPath {
+			continue
+		}
+		kept = append(kept, deps[i])
+	}
+	return kept
 }
 
 // attachDependentMetadata records each dependent's `metadata` section (looked up from the already-resolved
