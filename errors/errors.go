@@ -16,6 +16,7 @@ var (
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
+	ErrParseYAML                             = errors.New("failed to parse YAML")
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
@@ -68,6 +69,7 @@ var (
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
 	ErrFreshnessPathTemplate                 = errors.New("failed to render a step freshness path template")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
+	ErrInvalidDependencyPath                 = schemaPkg.ErrInvalidDependencyPath
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent
 	ErrInvalidCastPlayback                   = errors.New("invalid cast playback group")
 	ErrCastStepRequiresSteps                 = errors.New("cast step requires nested steps")
@@ -117,6 +119,9 @@ var (
 	ErrMissingStackNameTemplateAndPattern    = errors.New("'stacks.name_template' (or the deprecated 'stacks.name_pattern') needs to be specified in 'atmos.yaml'")
 	ErrStackNamePatternPartMissing           = errors.New("stack name pattern references a context part that is not defined in the stack file")
 	ErrFailedMarshalConfigToYaml             = errors.New("failed to marshal config to YAML")
+	ErrPublicYAMLConversion                  = errors.New("failed to convert stack config YAML for the public API")
+	ErrPublicYAMLUnconvertibleFunction       = errors.New("a YAML function tag was decoded into a field the public decoder cannot convert")
+	ErrSpaceliftInvalidLabels                = errors.New("settings.spacelift.labels must be a list of strings")
 	ErrStacksDirectoryDoesNotExist           = errors.New("directory for Atmos stacks does not exist")
 	ErrMissingAtmosConfig                    = errors.New("atmos configuration not found or invalid")
 	ErrNotInGitRepository                    = errors.New("not inside a git repository")
@@ -238,6 +243,7 @@ var (
 	ErrReadTerraformState               = errors.New("failed to read Terraform state")
 	ErrEvaluateTerraformBackendVariable = errors.New("failed to evaluate terraform backend variable")
 	ErrEvaluateOutput                   = errors.New("failed to evaluate output expression")
+	ErrYqEvaluation                     = errors.New("yq evaluation failed")
 
 	// Recoverable YAML function errors - use YQ default if available.
 	// These errors indicate the data is not available but do not represent API failures.

@@ -41,3 +41,8 @@
     opacity: 0.45;
   }
 }
+
+/* Stack examples put their copy action beside the format selector. */
+:global(.stack-example) .buttonGroup .bodyCopy {
+  display: none;
+}

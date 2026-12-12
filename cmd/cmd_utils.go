@@ -1167,6 +1167,19 @@ func executeCustomCommand(
 	// The resolved identity also includes inherited identity selection.
 	stepVars.SetFlag("identity", commandIdentity)
 
+	// The invocation roots every step's templates see, built fresh per use so a step's component data
+	// never leaks into another step or into a freshness render.
+	invocationTemplateData := func() map[string]any {
+		return map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+	}
+
 	// Execute custom command's steps
 	var commandErr error
 	commandErrorsReported := true
@@ -1185,14 +1198,7 @@ func executeCustomCommand(
 
 		// Prepare template data. Built ahead of the when: check so templated inputs.sources and
 		// artifacts.paths render with the same Arguments/Flags/env data the step's command uses.
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
-		}
+		data := invocationTemplateData()
 
 		conditionCtx := customCommandConditionContext(customCommandConditionParams{
 			commandConfig: commandConfig,
@@ -1228,12 +1234,27 @@ func executeCustomCommand(
 			declared = rendered
 			return nil
 		}
+		// Template data with the custom component resolved, built only when a freshness lookup needs it.
+		var preparedData map[string]any
 		if needsFacts {
 			if renderErr := renderDeclared(); renderErr != nil {
 				exitOrRecordDependencyErr(cmd, renderErr, "", "")
 				return
 			}
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with,
+			// for the image references rendered with the invocation roots the step's own fields see (the copy in
+			// declared). The component data loads before the lookup, and the step then reuses it (preparedData).
+			prepared, envErr := prepareCustomCommandImageFreshness(&customCommandImageFreshnessParams{
+				atmosConfig: &atmosConfig, commandConfig: commandConfig, step: &step, stepName: stepFreshnessName(step.Name, i),
+				stepVars: stepVars, authManager: authManager, identity: commandIdentity, when: effectiveWhen,
+				argumentsData: argumentsData, flagsData: flagsData, templateData: invocationTemplateData, artifacts: declared.Artifacts,
+			})
+			if envErr != nil {
+				exitOrRecordDependencyErr(cmd, envErr, "", "")
+				return
+			}
+			declared.Artifacts, id.Env, preparedData = prepared.artifacts, prepared.env, prepared.templateData
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				exitOrRecordDependencyErr(cmd, factsErr, "", "")
@@ -1252,6 +1273,9 @@ func executeCustomCommand(
 		}
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(stepFreshnessName(step.Name, i), declared.Artifacts)
+			}
 			continue
 		}
 		if hasFreshness && !needsFacts {
@@ -1265,9 +1289,13 @@ func executeCustomCommand(
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.
-		if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+		switch {
+		case preparedData != nil:
+			// The freshness lookup already resolved the component for this step.
+			data = preparedData
+		case commandConfig.Component != nil && commandConfig.Component.Type != "":
 			processCustomComponentType(&atmosConfig, commandConfig, argumentsData, flagsData, data, authManager)
-		} else if commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "" {
+		case commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "":
 			// Legacy: If the custom command defines 'component_config' section with 'component' and 'stack' attributes,
 			// process the component stack config and expose it in {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 			// Process Go templates in the command's 'component_config.component'.

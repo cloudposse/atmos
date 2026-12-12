@@ -21,3 +21,21 @@ packages:
       - pkg/plugin/oci/**
       - sdk/**
       - proto/**
+  stack-adapter:
+    path: plugins/stack-adapter
+    repository: oci://ghcr.io/cloudposse/atmos/plugins/stack-adapter
+    inputs:
+      - .github/workflows/plugin-packages.yaml
+      - pkg/plugin/build/**
+      - pkg/plugin/oci/**
+      - sdk/**
+      - proto/**
+  terramate:
+    path: plugins/terramate
+    repository: oci://ghcr.io/cloudposse/atmos/plugins/terramate
+    inputs:
+      - .github/workflows/plugin-packages.yaml
+      - pkg/plugin/build/**
+      - pkg/plugin/oci/**
+      - sdk/**
+      - proto/**

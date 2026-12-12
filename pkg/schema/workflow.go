@@ -588,7 +588,7 @@ func decodeContainerWith(node *yaml.Node, action string, t containerActionTarget
 }
 
 // decodeYAMLInto decodes a YAML node into a freshly allocated T and stores it
-// in dst, rejecting any field not defined on T (e.g. a typo'd `platforms:` on
+// in dst, rejecting any field not defined on T (e.g. an unsupported `secrets:` on
 // a `with:` block that only supports `context`/`tags`/etc.) rather than
 // silently dropping it. See decodeYAMLKnownFields for why plain node.Decode
 // can't do this.

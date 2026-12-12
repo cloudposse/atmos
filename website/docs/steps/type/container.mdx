@@ -72,6 +72,9 @@ steps:
       no_cache: false           # disable the build cache
       pull: true                # always pull newer base images
       load: true                # load the built image into the local image store (buildx only)
+      push: false               # publish the built image to its registry (buildx only)
+      platforms:                # target platforms (buildx only)
+        - linux/amd64
       driver: docker-container  # Buildx builder driver (shorthand — see Driver below)
       cache:                    # Buildx cache import/export (see Cache below)
         from:
@@ -108,8 +111,14 @@ steps:
   <dt>`load`</dt>
   <dd>Load the built image into the local image store when set to `true`. Requires `engine: buildx`. Needed when a Buildx driver other than the default (e.g. `docker-container`) builds to BuildKit's own cache instead of the local Docker image store — without it, a later `action: push` step won't find the image. Equivalent to `bake.load` but for the plain (non-bake) build path — no `docker-bake.hcl` file required.</dd>
 
+  <dt>`push`</dt>
+  <dd>Publish the built image to its registry as part of the build when set to `true` (Buildx `--push`). Requires `engine: buildx` and at least one entry in `tags`. With `bake`, use `bake.push` instead; combining `push` with `bake` is an error.</dd>
+
+  <dt>`platforms`</dt>
+  <dd>List of target platforms, for example `linux/amd64` and `linux/arm64` (Buildx `--platform`). Requires `engine: buildx`. With `bake`, use a `bake.set` platform override instead; combining `platforms` with `bake` is an error.</dd>
+
   <dt>`engine`</dt>
-  <dd>Build engine: `buildx` for Docker BuildKit, or omit for the default builder. Requires `provider: docker`.</dd>
+  <dd>Build engine: `buildx` for Docker BuildKit, or omit for the default builder. Requires `provider: docker`. The `push`, `platforms`, `load`, `driver`, and `cache` fields all require `buildx`.</dd>
 
   <dt>`bake`</dt>
   <dd>Build with Docker Bake instead of a single Dockerfile. See [Bake](#bake). Requires `provider: docker`.</dd>
@@ -120,6 +129,41 @@ steps:
   <dt>`cache`</dt>
   <dd>Buildx cache import/export sources for the plain (non-bake) build path. See [Cache](#cache). Requires `engine: buildx`.</dd>
 </dl>
+
+`push` and `platforms` require `engine: buildx`, which requires `provider: docker`. Using either without Buildx, or with Podman, fails validation with an error naming the field.
+
+If a concurrent run publishes the same tag between this step's check and its own push, and the registry rejects the push because the tag is immutable (for example, ECR immutable tags), Atmos confirms the image now exists and treats the step as successful. Any other build or push failure still fails the step.
+
+### Build once, deploy anywhere
+
+Environments that share an image should not rebuild it. Declare the image under [`artifacts.images`](/steps/artifacts#container-images) and build with `push: true`: Atmos checks the registry first, skips the step when the image already exists, and otherwise builds and publishes it.
+
+```yaml
+- name: image
+  type: container
+  action: build
+  provider: docker
+  artifacts:
+    images:
+      - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+  with:
+    engine: buildx
+    context: .
+    dockerfile: deployment/Dockerfile
+    target: instance
+    platforms: [linux/amd64]
+    push: true
+    tags:
+      - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+```
+
+Templates in `artifacts.images` render the same way in workflow, custom command, and hook steps. In a [hook](/stacks/hooks#identity-for-hook-steps) step, the step's `identity` supplies the registry credentials. When the image already exists, the step reports that it was skipped and names the image; a build that publishes reports "Built and pushed image".
+
+:::warning
+If a variable in the tag template is unset, for example `GITHUB_SHA` outside CI, the reference renders as `...:instance-`, which is a valid tag. The first run publishes it and later runs skip. Set the variable explicitly for local runs.
+:::
+
+Parallel deployments that start at the same time can still both build the image, since Atmos does not lock across hosts. With mutable tags, the later push overwrites the earlier one.
 
 ### Driver
 
@@ -272,6 +316,8 @@ steps:
   <dt>`tags`</dt>
   <dd>Target tags to push. When omitted, Atmos pushes all existing tags for the image.</dd>
 </dl>
+
+If a concurrent run publishes the same tag first and the registry rejects the push because the tag is immutable (for example, ECR immutable tags), Atmos confirms the image now exists and treats the step as successful. Any other push failure still fails the step.
 
 ## Run
 

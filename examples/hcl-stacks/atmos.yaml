@@ -1,0 +1,26 @@
+base_path: .
+
+plugins:
+  packages:
+    stack-adapter:
+      path: ../../plugins/stack-adapter
+
+components:
+  terraform:
+    base_path: components/terraform
+    command: tofu
+    tfdeploy:
+      enabled: true
+      discovery:
+        enabled: true
+        included_paths: [payments/**]
+      managed_stacks:
+        production: state
+    tfcomponent:
+      enabled: true
+      managed_stacks:
+        sandbox: state
+
+stacks:
+  base_path: stacks
+  included_paths: ["*.yaml"]

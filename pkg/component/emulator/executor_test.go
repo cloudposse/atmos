@@ -200,7 +200,7 @@ func TestExecuteUp_Success(t *testing.T) {
 }
 
 func TestExecuteUp_SuccessNoURL(t *testing.T) {
-	mgr := &fakeManager{upEndpoint: emu.Endpoint{}} // no ports -> URL("http") == "".
+	mgr := &fakeManager{upEndpoint: emu.Endpoint{}} // no ports -> BaseURL() == "".
 	stubPrepare(t, validSection(), nil, mgr)
 
 	require.NoError(t, ExecuteUp(context.Background(), baseInfo()))
@@ -797,4 +797,22 @@ func TestNewReadOnlyManagerDefaultConstructsNoRecoveryManager(t *testing.T) {
 	realMgr, ok := mgr.(*emu.Manager)
 	require.True(t, ok, "newReadOnlyManager must construct a *emu.Manager")
 	assert.True(t, realMgr.NoRecoveryEnabled(), "newReadOnlyManager must disable Podman auto-recovery")
+}
+
+// Compile-time guard: the up message depends on the endpoint's target.
+var _ = emu.Endpoint{Target: emu.TargetKubernetes}
+
+func TestUpMessage(t *testing.T) {
+	ports := map[int]int{6443: 45443}
+
+	// A Kubernetes emulator serves TLS only, so the reported URL is https.
+	k8s := &emu.Endpoint{Target: emu.TargetKubernetes, Host: "localhost", Ports: ports}
+	assert.Equal(t, "emulator k3s is up at `https://127.0.0.1:45443`", upMessage("k3s", k8s))
+
+	// Other targets serve plain HTTP and keep the http URL.
+	aws := &emu.Endpoint{Target: emu.TargetAWS, Host: "localhost", Ports: map[int]int{4566: 54321}}
+	assert.Equal(t, "emulator aws is up at `http://127.0.0.1:54321`", upMessage("aws", aws))
+
+	// No bound port: no URL is reported.
+	assert.Equal(t, "emulator k3s is up", upMessage("k3s", &emu.Endpoint{Target: emu.TargetKubernetes}))
 }

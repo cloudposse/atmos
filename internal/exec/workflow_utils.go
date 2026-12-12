@@ -634,6 +634,18 @@ func ExecuteWorkflow(
 			stepWorkDir = "."
 		}
 
+		stepIdentity := strings.TrimSpace(step.Identity)
+		// The workflow `stack` attribute overrides the stack in the `command` (if specified).
+		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
+		// The stack defined on the command line has the highest priority.
+		// Resolved ahead of the freshness check so the step's `artifacts.images` render with the stack the step runs with.
+		finalStack := resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack)
+
+		// If step doesn't specify identity, use command-line identity (if provided).
+		if stepIdentity == "" && commandLineIdentity != "" {
+			stepIdentity = commandLineIdentity
+		}
+
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
 		conditionContext.Status = conditionStatus
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
@@ -648,7 +660,7 @@ func ExecuteWorkflow(
 			workflowEnv:   workflowDefinition.Env,
 			persistentEnv: persistentEnv,
 			baseEnv:       baseEnv,
-			stack:         resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack),
+			stack:         finalStack,
 		}
 		// renderDeclared renders the step's freshness declarations into declared. It reports false
 		// when the step failed on its environment (recorded as a step failure) and returns any
@@ -675,7 +687,13 @@ func ExecuteWorkflow(
 				continue
 			}
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}
-			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
+			// (workflow env, persistent env-step exports, step env, identity), for the image references rendered with
+			// the step's own template variables, including the stack flag it runs with and the environment it runs with as `.env`
+			// (the copy in declared).
+			workflowVars.SetFlag("stack", finalStack)
+			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
+			facts, factsErr := computeWorkflowStepFacts(freshnessChecker, &declared, id, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen})
 			if factsErr != nil {
 				return factsErr
 			}
@@ -691,6 +709,9 @@ func ExecuteWorkflow(
 		}
 		if !runs {
 			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(step.Name, declared.Artifacts)
+			}
 			continue
 		}
 		if hasFreshness && !needsFacts {
@@ -719,17 +740,6 @@ func ExecuteWorkflow(
 
 		command := strings.TrimSpace(step.Command)
 		commandType := strings.TrimSpace(step.Type)
-		stepIdentity := strings.TrimSpace(step.Identity)
-		// The workflow `stack` attribute overrides the stack in the `command` (if specified).
-		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
-		// The stack defined on the command line has the highest priority.
-		finalStack := resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack)
-
-		// If step doesn't specify identity, use command-line identity (if provided).
-		if stepIdentity == "" && commandLineIdentity != "" {
-			stepIdentity = commandLineIdentity
-		}
-
 		log.Debug("Executing workflow step", logKeyStep, stepIdx, "name", step.Name, "command", command)
 
 		if commandType == "" {

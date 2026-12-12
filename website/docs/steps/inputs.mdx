@@ -8,7 +8,7 @@ slug: /steps/inputs
 import Intro from '@site/src/components/Intro'
 
 <Intro>
-The step-level `inputs` field declares the files that determine a step's freshness, so Atmos can skip the step when nothing has changed since it last ran successfully. Pair it with [`artifacts`](/steps/artifacts) (the step's outputs) — the two are separate, sibling fields.
+The step-level `inputs` field declares the files that determine a step's freshness, so Atmos can skip the step when nothing has changed since it last ran successfully. Pair it with [`artifacts`](/steps/artifacts) (the step's output files and container images) — the two are separate, sibling fields.
 </Intro>
 
 ```yaml
@@ -22,7 +22,7 @@ steps:
       paths: ["bin/handler"]
 ```
 
-With no explicit [`when`](/steps#conditional-execution), declaring `inputs`/`artifacts` is enough — the step implicitly means `when: checksum.changed` and runs only when the hash of the matched source files differs from the hash recorded after the last successful run. Run the same workflow twice in a row and the second run skips `compile` entirely; edit a matched source file and the next run executes it again.
+With no explicit [`when`](/steps#conditional-execution), declaring `inputs`/`artifacts` is enough — the step implicitly means `when: checksum.changed` and runs only when the hash of the matched source files differs from the hash recorded after the last successful run. Run the same workflow twice in a row and the second run skips `compile` entirely; edit a matched source file and the next run executes it again. A step that sets its own `when` replaces this implicit condition. A missing artifact also reruns the step, including a container image listed under [`artifacts.images`](/steps/artifacts#container-images) that does not exist in its registry.
 
 `inputs` stays a general-purpose container — today it only holds `sources`, but it isn't narrowed to mean "source file globs" specifically, since other kinds of input signal may be added here later.
 
@@ -30,7 +30,7 @@ With no explicit [`when`](/steps#conditional-execution), declaring `inputs`/`art
 
 <dl>
   <dt>`sources`</dt>
-  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`). Only files count toward the checksum, so the directories a recursive pattern such as `src/**` walks through are left out. Each pattern can use [templates](#templated-paths).</dd>
+  <dd>List of glob patterns (relative to the step's working directory) for files whose content determines freshness. Supports `**` for recursive matching and brace expansion (`{a,b}`). A pattern matches files; a matched directory is not itself hashed, so `deployment/**` covers the files beneath it. A bare directory such as `deployment` means every file beneath it, recursively. Each pattern can use [templates](#templated-paths).</dd>
 </dl>
 
 ## Templated paths

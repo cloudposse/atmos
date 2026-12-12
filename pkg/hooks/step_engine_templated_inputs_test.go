@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,7 +59,7 @@ func TestHookStepPolicyLeftoverTemplateInSourcesFails(t *testing.T) {
 		Inputs:           &schema.Inputs{Sources: []string{"{{ .x }}.lock"}},
 	}
 
-	runs, err := newHookStepPolicy(ctx).shouldRun(ctx, step, 0)
+	runs, err := newHookStepPolicy(ctx).shouldRun(context.Background(), ctx, step, 0, nil)
 	require.Error(t, err)
 	assert.False(t, runs)
 	assert.ErrorIs(t, err, errUtils.ErrFreshnessPathTemplate)

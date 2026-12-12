@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
+	workflowPkg "github.com/cloudposse/atmos/pkg/workflow"
 )
 
 // workflowCommandSupportsTemplating reports whether a workflow step type carries
@@ -175,4 +177,18 @@ func workflowFreshnessEnv(step *schema.WorkflowStep, params workflowFreshnessEnv
 		return nil, fmt.Errorf("%w: step %q: %w", errUtils.ErrFreshnessEnvResolve, step.Name, err)
 	}
 	return env, nil
+}
+
+// computeWorkflowStepFacts renders the step's `artifacts.images` into declared, resolves the registry
+// environment the step runs with (opts), and computes the step's freshness facts against id.
+func computeWorkflowStepFacts(checker *freshness.Checker, declared *freshness.StepDeclarations, id freshness.StepIdentity, opts *workflowPkg.StepFreshnessOptions) (freshness.Facts, error) {
+	defer perf.Track(nil, "exec.computeWorkflowStepFacts")()
+
+	artifacts, env, err := workflowPkg.PrepareStepFreshness(context.Background(), declared.Artifacts, opts)
+	if err != nil {
+		return freshness.Facts{}, err
+	}
+	declared.Artifacts = artifacts
+	id.Env = env
+	return checker.Compute(opts.When, *declared, id)
 }

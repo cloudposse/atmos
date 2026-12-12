@@ -3,11 +3,16 @@ package configuration
 import (
 	"context"
 	"path/filepath"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component/terragruntexec"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const (
@@ -97,8 +102,15 @@ func (s *Session) withoutImported(discovered *pluginv1.DiscoverComponentsRespons
 		return discovered
 	}
 	kept := &pluginv1.DiscoverComponentsResponse{Diagnostics: discovered.Diagnostics}
+	suppressed := map[string]bool{}
+	for source, unit := range s.imported {
+		if acceptsImportField(s.registry[unit.Provider], "deployment") {
+			canonical, _, _ := strings.Cut(source, "#")
+			suppressed[canonical] = true
+		}
+	}
 	for _, instance := range discovered.Components {
-		if s.imported[instance.Source] == nil {
+		if s.imported[instance.Source] == nil && !suppressed[instance.Source] {
 			kept.Components = append(kept.Components, instance)
 		}
 	}
@@ -136,6 +148,9 @@ func instanceConfig(instance *pluginv1.DiscoveredComponent, imported bool) (map[
 	if err != nil {
 		return nil, err
 	}
+	if err := bindComponentOutputs(instance, config); err != nil {
+		return nil, err
+	}
 	settings, _ := config["settings"].(map[string]any)
 	if settings == nil {
 		settings = make(map[string]any)
@@ -152,6 +167,46 @@ func instanceConfig(instance *pluginv1.DiscoveredComponent, imported bool) (map[
 	return config, nil
 }
 
+// The host reads a bound input using its producer's state. A host-read edge
+// must correspond to one of those sibling lookups.
+func bindComponentOutputs(instance *pluginv1.DiscoveredComponent, config map[string]any) error {
+	var bound map[string]bool
+	if raw, ok := config["component_output_inputs"]; ok {
+		delete(config, "component_output_inputs")
+		refs, valid := raw.(map[string]any)
+		if !valid {
+			return errUtils.ErrPluginProtocol
+		}
+		bound = make(map[string]bool, len(refs))
+		vars, _ := config["vars"].(map[string]any)
+		if vars == nil {
+			vars = map[string]any{}
+			config["vars"] = vars
+		}
+		for input, ref := range refs {
+			fields, _ := ref.(map[string]any)
+			target, _ := fields["component"].(string)
+			output, _ := fields["output"].(string)
+			if !hclsyntax.ValidIdentifier(target) || !hclsyntax.ValidIdentifier(output) {
+				return errUtils.ErrPluginProtocol
+			}
+			vars[input] = yamlsource.Source{Tag: "!terraform.state", Argument: target + " ." + output}.Encode()
+			bound[target] = true
+		}
+	}
+	return validateHostOutputEdges(instance, bound)
+}
+
+func validateHostOutputEdges(instance *pluginv1.DiscoveredComponent, bound map[string]bool) error {
+	for _, edge := range instance.Dependencies {
+		if edge.HostReadsOutput && (edge.Kind != pluginv1.ComponentDependency_OUTPUT ||
+			edge.Target.Stack != instance.Address.Stack || edge.Target.ComponentType != terraformType || !bound[edge.Target.Component]) {
+			return errUtils.ErrPluginProtocol
+		}
+	}
+	return nil
+}
+
 func instanceDependencies(instance *pluginv1.DiscoveredComponent, imported bool) map[string]any {
 	deps := map[string]any{"files": []any{}, "folders": []any{}, componentsKey: []any{}}
 	for _, source := range instance.Sources {
@@ -159,7 +214,12 @@ func instanceDependencies(instance *pluginv1.DiscoveredComponent, imported bool)
 		if source.Kind == pluginv1.ComponentSource_DIRECTORY {
 			field = "folders"
 		}
-		deps[field] = append(deps[field].([]any), source.Path)
+		var entry any = source.Path
+		// A plain path is already exact unless its spelling is also a glob.
+		if (source.Kind == pluginv1.ComponentSource_FILE || source.Kind == pluginv1.ComponentSource_DIRECTORY) && schema.HasDependencyGlob(source.Path) {
+			entry = map[string]any{"literal": source.Path}
+		}
+		deps[field] = append(deps[field].([]any), entry)
 	}
 	for _, dependency := range instance.Dependencies {
 		target := map[string]any{"name": dependency.Target.Component, "kind": dependency.Target.ComponentType}

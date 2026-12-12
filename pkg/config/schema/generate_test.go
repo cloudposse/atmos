@@ -188,11 +188,10 @@ func TestGenerateAllowsUnrestrictedComponentDependencyRequiredStrings(t *testing
 	assert.Contains(t, variants, map[string]any{"type": "string"})
 }
 
-func TestGenerateHasNoRequiredFields(t *testing.T) {
+func TestGeneratePartialConfigsHaveNoRequiredFields(t *testing.T) {
 	// Partial configs (atmos.d fragments, profile files, imports) must validate
-	// on their own, so nothing anywhere in the schema may use the `required`
-	// keyword. Properties literally named "required" (e.g. CommandArgument's
-	// `required` flag) are fine — the keyword form is an array.
+	// on their own. A dependency path is an atomic list item: choosing its
+	// object form requires the literal key. All configuration sections stay optional.
 	assertNoRequiredKeyword(t, generatedSchemaDocument(t), "$")
 }
 
@@ -202,7 +201,11 @@ func assertNoRequiredKeyword(t *testing.T, node any, path string) {
 	case map[string]any:
 		for key, value := range typed {
 			if key == "required" {
-				_, isKeyword := value.([]any)
+				fields, isKeyword := value.([]any)
+				if isKeyword && path == "$.$defs.DependencyPath.anyOf[1]" {
+					assert.Equal(t, []any{"literal"}, fields)
+					continue
+				}
 				assert.False(t, isKeyword,
 					"the atmos.yaml schema must not mark fields required (found at %s): partial configs (atmos.d, profiles, imports) must validate standalone", path)
 			}

@@ -1,17 +1,22 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 
+	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
+	workflowPkg "github.com/cloudposse/atmos/pkg/workflow"
 )
 
 // customCommandBaseEnv returns the environment a custom command step's execution environment
@@ -200,4 +205,75 @@ func customCommandStepRenderVars(stepVars *stepPkg.Variables, stepEnv map[string
 		renderVars.SetEnv(key, value)
 	}
 	return renderVars
+}
+
+// customCommandImageFreshnessParams holds what a custom command step's `artifacts.images` registry
+// lookup needs.
+type customCommandImageFreshnessParams struct {
+	atmosConfig   *schema.AtmosConfiguration
+	commandConfig *schema.Command
+	step          *schema.Task
+	stepName      string
+	stepVars      *stepPkg.Variables
+	authManager   auth.AuthManager
+	identity      string
+	when          schema.Condition
+	argumentsData map[string]string
+	flagsData     map[string]any
+	// templateData builds the invocation roots every step's templates see.
+	templateData func() map[string]any
+	// artifacts are the step's freshness artifacts, with paths already rendered.
+	artifacts *schema.Artifacts
+}
+
+// customCommandImageFreshness is the outcome of a custom command step's `artifacts.images` preparation.
+type customCommandImageFreshness struct {
+	// artifacts holds the step's freshness artifacts with the image references rendered.
+	artifacts *schema.Artifacts
+	// env is the registry environment the step runs with.
+	env map[string]string
+	// templateData holds the component data loaded for the lookup, or nil when none was loaded.
+	templateData map[string]any
+}
+
+// prepareCustomCommandImageFreshness renders a custom command step's `artifacts.images` and resolves
+// the registry environment the step runs with (command env, identity, step env), with that
+// environment exposed as `.env`. The component data and its env load before the lookup; the
+// returned template data holds them so the step reuses them, and is nil when they were not loaded.
+func prepareCustomCommandImageFreshness(p *customCommandImageFreshnessParams) (customCommandImageFreshness, error) {
+	defer perf.Track(p.atmosConfig, "cmd.prepareCustomCommandImageFreshness")()
+
+	p.stepVars.SetTemplateData(p.templateData())
+	var preparedData map[string]any
+	freshnessEnv := &workflowPkg.CommandStepEnv{
+		BaseEnv:           envpkg.MergeGlobalEnv(os.Environ(), p.atmosConfig.Env),
+		CommandEnv:        p.commandConfig.Env,
+		StepEnv:           customCommandStepEnv(p.atmosConfig, p.step),
+		StepLiteralFields: p.step.LiteralFields,
+		Resolve:           p.stepVars.ResolveWith,
+	}
+	opts := &workflowPkg.StepFreshnessOptions{
+		AuthManager: p.authManager,
+		StepName:    p.stepName,
+		Identity:    p.identity,
+		Resolve:     p.stepVars.Resolve,
+		ResolveWith: p.stepVars.ResolveWith,
+		Env:         freshnessEnv,
+		When:        p.when,
+	}
+	if p.commandConfig.Component != nil && p.commandConfig.Component.Type != "" {
+		opts.LoadTemplateData = func() error {
+			componentConfig, err := resolveCustomComponentConfig(p.commandConfig, p.argumentsData, p.flagsData, p.authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)
+			if err != nil {
+				return err
+			}
+			preparedData = p.templateData()
+			preparedData["Component"] = componentConfig
+			p.stepVars.SetTemplateData(preparedData)
+			freshnessEnv.ComponentEnv = appendComponentEnvVars(nil, componentConfig)
+			return nil
+		}
+	}
+	artifacts, env, err := workflowPkg.PrepareStepFreshness(context.Background(), p.artifacts, opts)
+	return customCommandImageFreshness{artifacts: artifacts, env: env, templateData: preparedData}, err
 }

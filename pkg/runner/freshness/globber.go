@@ -2,8 +2,10 @@ package freshness
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
 
@@ -68,28 +70,69 @@ func globCurrent(pattern string) ([]string, error) {
 	return full, nil
 }
 
-// globAll resolves every sources pattern against baseDir via g, returning the combined,
-// sorted-by-caller-if-needed match list. Duplicate matches (two patterns matching the same file)
-// are deduplicated. Directories are left out: a recursive pattern such as `src/**` also matches
-// the directories it walks, and only file content determines a sources checksum.
+// globMetaChars are the characters that make a pattern a wildcard rather than a literal path.
+const globMetaChars = "*?[{"
+
+// globAll resolves every inputs.sources pattern against baseDir via g, returning the combined
+// match list of files only. Duplicate matches (two patterns matching the same file) are
+// deduplicated. A match that is a directory is dropped, so `dir/**` covers the files beneath
+// the directory and the content hasher is never handed a directory. A pattern that names a
+// directory with no wildcard (`dir` or `dir/`) means every file beneath it, recursively.
 func globAll(g Globber, baseDir string, patterns []string) ([]string, error) {
 	seen := make(map[string]struct{})
 	var all []string
+	add := func(path string) {
+		if _, ok := seen[path]; ok {
+			return
+		}
+		seen[path] = struct{}{}
+		all = append(all, path)
+	}
 	for _, pattern := range patterns {
 		matches, err := g.Glob(baseDir, pattern)
 		if err != nil {
 			return nil, err
 		}
+		literal := !strings.ContainsAny(pattern, globMetaChars)
 		for _, m := range matches {
-			if _, ok := seen[m]; ok {
+			if !isDir(m) {
+				add(m)
 				continue
 			}
-			if info, statErr := os.Stat(m); statErr == nil && info.IsDir() {
+			if !literal {
 				continue
 			}
-			seen[m] = struct{}{}
-			all = append(all, m)
+			if err := walkFiles(m, add); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return all, nil
+}
+
+// isDir reports whether path exists and is a directory (following symlinks). A path that cannot
+// be stat'd is not a directory: missing is a signal, not a failure, in this package.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// walkFiles calls add for every file beneath root, recursively. Symlinks are not traversed
+// (filepath.WalkDir does not follow them); a symlink entry is reported as a file unless it
+// resolves to a directory.
+func walkFiles(root string, add func(string)) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || isDir(path) {
+			return nil
+		}
+		add(path)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: walking directory %q: %w", ErrGlobInvalid, root, err)
+	}
+	return nil
 }
