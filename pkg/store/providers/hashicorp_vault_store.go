@@ -372,7 +372,8 @@ func (s *VaultStore) GetContext(ctx context.Context, stack, component, key strin
 	return s.getByPath(ctx, path)
 }
 
-// GetKey reads the "value" field by a raw KV path (optionally prefixed).
+// GetKey reads the "value" field by a raw KV path. The key is used exactly as provided, without
+// the configured prefix, so !store.get can address secrets Atmos did not write.
 func (s *VaultStore) GetKey(key string) (any, error) {
 	return s.GetKeyContext(context.TODO(), key)
 }
@@ -383,8 +384,7 @@ func (s *VaultStore) GetKeyContext(ctx context.Context, key string) (any, error)
 	if key == "" {
 		return nil, store.ErrEmptyKey
 	}
-	path := s.getRawKeyPath(key)
-	return s.getByPath(ctx, path)
+	return s.getByPath(ctx, key)
 }
 
 // getByPath unwraps Atmos's value field or returns a document written by another client.
@@ -419,13 +419,6 @@ func (s *VaultStore) getDocumentByPath(ctx context.Context, path string) (map[st
 		return nil, fmt.Errorf("%w '%s'", store.ErrVaultEmptyData, path)
 	}
 	return data, nil
-}
-
-func (s *VaultStore) getRawKeyPath(key string) string {
-	if s.prefix == "" {
-		return key
-	}
-	return strings.TrimSuffix(s.prefix, "/") + "/" + strings.TrimPrefix(key, "/")
 }
 
 // GetField reads one exact top-level field from a structured KV v2 document.
@@ -463,7 +456,7 @@ func (s *VaultStore) GetKeyFieldContext(ctx context.Context, key, field string) 
 	if field == "" {
 		return nil, store.ErrEmptyField
 	}
-	return s.getFieldByPath(ctx, s.getRawKeyPath(key), field)
+	return s.getFieldByPath(ctx, key, field)
 }
 
 // getFieldByPath selects an exact top-level field and reports missing fields
