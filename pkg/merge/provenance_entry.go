@@ -47,6 +47,9 @@ type ProvenanceEntry struct {
 
 	// Depth is the inheritance depth (0=parent stack, 1=direct import, 2+=nested imports).
 	Depth int
+
+	// ListLength records the number of elements before list merging changes their indices.
+	ListLength int `json:"-" yaml:"-"`
 }
 
 // ProvenanceEntryParams contains parameters for creating a provenance entry.
@@ -61,13 +64,15 @@ type ProvenanceEntryParams struct {
 
 // NewProvenanceEntry creates a new provenance entry.
 func NewProvenanceEntry(params ProvenanceEntryParams) *ProvenanceEntry {
+	list, _ := params.Value.([]any)
 	return &ProvenanceEntry{
-		File:      params.File,
-		Line:      params.Line,
-		Column:    params.Column,
-		Type:      params.Type,
-		ValueHash: hashValue(params.Value),
-		Depth:     params.Depth,
+		ListLength: len(list),
+		File:       params.File,
+		Line:       params.Line,
+		Column:     params.Column,
+		Type:       params.Type,
+		ValueHash:  hashValue(params.Value),
+		Depth:      params.Depth,
 	}
 }
 
@@ -96,7 +101,7 @@ func (p *ProvenanceEntry) Equals(other *ProvenanceEntry) bool {
 		p.Column == other.Column &&
 		p.Type == other.Type &&
 		p.ValueHash == other.ValueHash &&
-		p.Depth == other.Depth
+		p.Depth == other.Depth && p.ListLength == other.ListLength
 }
 
 // Clone creates a deep copy of the provenance entry.
@@ -105,14 +110,8 @@ func (p *ProvenanceEntry) Clone() *ProvenanceEntry {
 		return nil
 	}
 
-	return &ProvenanceEntry{
-		File:      p.File,
-		Line:      p.Line,
-		Column:    p.Column,
-		Type:      p.Type,
-		ValueHash: p.ValueHash,
-		Depth:     p.Depth,
-	}
+	clone := *p
+	return &clone
 }
 
 // IsValid checks if the provenance entry has valid data.

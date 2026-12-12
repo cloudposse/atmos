@@ -10,16 +10,12 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// The parent value hash distinguishes an authored empty list from a list
-// whose elements have no recorded line numbers.
-var emptyListHash = m.NewProvenanceEntry(m.ProvenanceEntryParams{Value: []any{}}).ValueHash
-
 type boundVarSource struct {
-	replaceStackLists bool
-	appendDefault     []any
-	stackVar          string
-	paths             []string
-	fallback          *m.ProvenanceEntry
+	stackStrategy string
+	appendDefault []any
+	stackVar      string
+	paths         []string
+	fallback      *m.ProvenanceEntry
 }
 
 // Build the lookup from the unfiltered component so the already-resolved base component
@@ -34,7 +30,7 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 	_ = mapstructure.Decode(section["inheritance"], &bases)
 	configuration, _ := settings["configuration"].(map[string]any)
 	bindings, _ := configuration["stack_variable_inputs"].(map[string]any)
-	replaceLists := stackListsReplace(config)
+	stackStrategy := stackListStrategy(config)
 	result := make(map[string]boundVarSource, len(bindings))
 	for input, raw := range bindings {
 		binding, _ := raw.(map[string]any)
@@ -53,7 +49,7 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
 		source := boundVarSource{
 			paths: paths, stackVar: name,
-			replaceStackLists: replaceLists,
+			stackStrategy: stackStrategy,
 		}
 		if appendBoundLists(settings, config) {
 			source.appendDefault, _ = binding["default"].([]any)
@@ -70,8 +66,11 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 	return result
 }
 
-func stackListsReplace(config *schema.AtmosConfiguration) bool {
-	return config == nil || config.Settings.ListMergeStrategy == "" || config.Settings.ListMergeStrategy == m.ListMergeStrategyReplace
+func stackListStrategy(config *schema.AtmosConfiguration) string {
+	if config == nil {
+		return m.ListMergeStrategyReplace
+	}
+	return config.Settings.ListMergeStrategy
 }
 
 func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration) bool {
@@ -81,51 +80,73 @@ func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration
 	return config != nil && config.Settings.ListMergeStrategy == m.ListMergeStrategyAppend
 }
 
-// With append merging a component's index zero may appear after the whole
-// default list. Only the default prefix has an unambiguous source offset.
+// Translate a rendered index back into the list that contributed the element.
+// The binding prefix is followed by component values with their own indices.
 func (src *boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.ProvenanceEntry, bool) {
-	if src.appendDefault == nil || !strings.HasPrefix(suffix, "[") {
+	index, tail, ok := listIndex(suffix)
+	if src.appendDefault == nil || !ok {
 		return nil, false
 	}
-	indexText, _, ok := strings.Cut(suffix[1:], "]")
-	index, err := strconv.Atoi(indexText)
-	if !ok || err != nil || index < 0 {
-		return nil, false
-	}
-	if path, authored := src.authoredListPath(ctx); authored {
-		if path == "" {
-			return nil, false
+	for _, segment := range src.stackListSegments(ctx) {
+		if index < segment.length {
+			if segment.path == "" {
+				return src.fallback, true
+			}
+			return authoredEntry(ctx, indexedPath(segment.path, segment.offset+index, tail)), true
 		}
-		return authoredEntry(ctx, path+suffix), true
+		index -= segment.length
 	}
-	if len(src.appendDefault) == 0 {
-		return nil, false
-	}
-	if index < len(src.appendDefault) {
-		return src.fallback, true
+	// The last two lookup paths are the stack scopes already consumed above.
+	for _, path := range src.paths[:len(src.paths)-2] {
+		if entry := authoredEntry(ctx, indexedPath(path, index, tail)); entry != nil {
+			return entry, true
+		}
 	}
 	return nil, true
 }
 
-// An authored empty list overrides the binding default, but contributes no
-// elements. With replacement it also clears any lower-priority stack list.
-func (src *boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
-	authored := false
-	for _, prefix := range []string{"terraform.vars.", "vars."} {
-		path := prefix + src.stackVar
-		parent := authoredEntry(ctx, path)
-		if parent == nil {
-			continue
-		}
-		authored = true
-		if parent.ValueHash != emptyListHash {
-			return path, true
-		}
-		if src.replaceStackLists {
-			return "", true
-		}
+func listIndex(suffix string) (int, string, bool) {
+	rest, ok := strings.CutPrefix(suffix, "[")
+	if !ok {
+		return 0, "", false
 	}
-	return "", authored
+	text, tail, found := strings.Cut(rest, "]")
+	index, err := strconv.Atoi(text)
+	return index, tail, found && err == nil && index >= 0
+}
+
+func indexedPath(path string, index int, tail string) string {
+	return path + "[" + strconv.Itoa(index) + "]" + tail
+}
+
+type listSegment struct {
+	path   string
+	length int
+	offset int
+}
+
+// An explicit stack list, even an empty one, displaces the binding default.
+func (src *boundVarSource) stackListSegments(ctx *m.MergeContext) []listSegment {
+	globalPath := "vars." + src.stackVar
+	terraformPath := "terraform." + globalPath
+	global := authoredEntry(ctx, globalPath)
+	terraform := authoredEntry(ctx, terraformPath)
+	switch {
+	case global == nil && terraform == nil:
+		return []listSegment{{length: len(src.appendDefault)}}
+	case terraform == nil:
+		return []listSegment{{path: globalPath, length: global.ListLength}}
+	case global != nil && src.stackStrategy == m.ListMergeStrategyAppend:
+		return []listSegment{{path: globalPath, length: global.ListLength}, {path: terraformPath, length: terraform.ListLength}}
+	case global != nil && src.stackStrategy == m.ListMergeStrategyMerge && global.ListLength > terraform.ListLength:
+		// Positional merging retains the global tail at its original indices.
+		return []listSegment{
+			{path: terraformPath, length: terraform.ListLength},
+			{path: globalPath, offset: terraform.ListLength, length: global.ListLength - terraform.ListLength},
+		}
+	default:
+		return []listSegment{{path: terraformPath, length: terraform.ListLength}}
+	}
 }
 
 func (lp *lineProvenanceContext) provenanceForPath(path string) *m.ProvenanceEntry {
