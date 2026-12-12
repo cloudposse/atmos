@@ -10,14 +10,19 @@ commands:
         name: reset-atlantis
         working_directory: &atlantis_fixture "../../.context/cast-fixtures/demo-atlantis"
         output: none
-        command: rm -f atlantis.yaml
+        command: |
+          git init --quiet
+          rm -f atlantis.yaml
       - type: cast
         name: repo-config
         working_directory: *atlantis_fixture
-        title: "Atlantis: generate repo config and automation files"
+        title: "Atlantis calls Atmos to plan and apply"
         mode: steps
         defaults:
-          cast: !include cast-defaults.yaml .cast
+          cast:
+            width: 132
+            height: 36
+            rate: 12ms
           simulate: !include cast-defaults.yaml .simulate
         env: !include cast-defaults.yaml .env.recording
         show:
@@ -27,32 +32,37 @@ commands:
           cast: "../../website/static/casts/examples/demo-atlantis/repo-config.cast"
         steps:
           - type: simulate
-            text: "# generate an Atlantis repo configuration from Atmos templates"
+            text: "# generate an Atlantis project for each deployment of hello"
           - type: simulate
-            text: &repo_cmd atmos atlantis generate repo-config --config-template config-1 --project-template project-1
+            text: &generate_cmd atmos atlantis generate repo-config
           - type: shell
-            name: repo-config
+            name: generate
             duration: 450ms
             interval: 750ms
-            command: *repo_cmd
+            command: *generate_cmd
           - type: simulate
-            text: "# inspect the generated repo settings"
+            text: "# inspect the project names and the Atmos commands Atlantis will run"
           - type: simulate
-            text: &show_cmd sed -n '1,22p' atlantis.yaml
+            text: &show_cmd "grep -E 'name:|run:' atlantis.yaml"
           - type: shell
             name: show-config
             duration: 450ms
             interval: 750ms
             command: *show_cmd
           - type: simulate
-            text: "# run the custom command that builds all Atlantis artifacts"
+            text: "# include only deployments labeled for Atlantis"
           - type: simulate
-            text: &build_cmd atmos atlantis build-all
+            text: &generate_selected atmos atlantis generate repo-config --label=atlantis:true
           - type: shell
-            name: build-all
+            name: generate-selected
+            command: *generate_selected
+          - type: simulate
+            text: &show_selected "grep 'name:' atlantis.yaml"
+          - type: shell
+            name: show-selected
             duration: 450ms
             interval: 750ms
-            command: *build_cmd
+            command: *show_selected
       - type: shell
         name: validate
         command: atmos casts validate examples demo-atlantis repo-config
@@ -70,16 +80,19 @@ commands:
           plain = strip_ansi(text)
           assert_no_experimental(text)
           for needle in [
-              "atmos atlantis generate repo-config --config-template config-1 --project-template project-1",
-              "version: 3",
-              "automerge: true",
-              "parallel_plan: true",
-              "workflows:",
-              "atmos atlantis build-all",
-              "Building Atlantis config...",
-              "Generating varfiles...",
+              "atmos atlantis generate repo-config",
+              "name: demo-hello",
+              "name: qa-hello",
+              "atmos atlantis generate repo-config --label=atlantis:true",
+              'atmos terraform plan hello -s qa -input=false -out="$PLANFILE"',
+              'atmos terraform apply hello -s qa --planfile "$PLANFILE"',
+              'atmos terraform plan hello -s demo -input=false -out="$PLANFILE"',
+              'atmos terraform apply hello -s demo --planfile "$PLANFILE"',
           ]:
               if needle not in plain:
                   raise SystemExit(f"demo-atlantis cast missing {needle!r}")
+          selected = plain.rsplit("grep 'name:' atlantis.yaml", 1)[-1]
+          if "name: demo-hello" not in selected or "name: qa-hello" in selected:
+              raise SystemExit("demo-atlantis cast must show only demo-hello after label selection")
           assert_no_error_output(text)
           assert_no_local_paths(text)

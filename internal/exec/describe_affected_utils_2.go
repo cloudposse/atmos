@@ -21,7 +21,7 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
-// appendToAffected adds an item to the affected list, and adds the Spacelift stack and Atlantis project (if configured).
+// appendToAffected adds an item to the affected list, and adds Terraform integration names (if configured).
 func appendToAffected(
 	atmosConfig *schema.AtmosConfiguration,
 	componentName string,
@@ -74,19 +74,10 @@ func appendToAffected(
 			},
 		}
 
-		// Affected Spacelift stack
-		spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(atmosConfig, configAndStacksInfo)
+		err := terraformNames.SetAffected(atmosConfig, &configAndStacksInfo, affected)
 		if err != nil {
 			return err
 		}
-		affected.SpaceliftStack = spaceliftStackName
-
-		// Affected Atlantis project
-		atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(atmosConfig, configAndStacksInfo)
-		if err != nil {
-			return err
-		}
-		affected.AtlantisProject = atlantisProjectName
 
 		if includeSpaceliftAdminStacks {
 			affectedList, err = addAffectedSpaceliftAdminStack(

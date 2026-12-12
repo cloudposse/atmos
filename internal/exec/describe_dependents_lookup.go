@@ -274,12 +274,7 @@ func buildDependentEntry(atmosConfig *schema.AtmosConfiguration, args *DescribeD
 			},
 		}
 
-		if spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(atmosConfig, configAndStacksInfo); err == nil {
-			dependent.SpaceliftStack = spaceliftStackName
-		}
-		if atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(atmosConfig, configAndStacksInfo); err == nil {
-			dependent.AtlantisProject = atlantisProjectName
-		}
+		terraformNames.SetDependent(atmosConfig, &configAndStacksInfo, &dependent)
 	}
 
 	if args.IncludeSettings {

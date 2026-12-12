@@ -276,6 +276,9 @@ var (
 	ErrInvalidVersionConstraint = errors.New("invalid version constraint")
 
 	// Atlantis errors.
+	ErrAtlantisProjectConflict       = errors.New("conflicting Atlantis projects")
+	ErrAtlantisWorkflowConflict      = errors.New("conflicting Atlantis workflows")
+	ErrAtlantisRepositoryConfig      = errors.New("invalid Atlantis repository configuration")
 	ErrAtlantisInvalidFlags          = errors.New("incompatible atlantis flags")
 	ErrAtlantisProjectTemplateNotDef = errors.New("atlantis project template is not defined")
 	ErrAtlantisConfigTemplateNotDef  = errors.New("atlantis config template is not defined")

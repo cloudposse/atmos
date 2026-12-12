@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	componentcfg "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/datafetcher"
 	"github.com/cloudposse/atmos/pkg/downloader"
@@ -490,7 +491,7 @@ func checkDuplicateComponentConfig(
 		componentConfigs = append(componentConfigs, componentConfig)
 	}
 
-	if componentConfigsEqual(componentConfigs) {
+	if componentcfg.ConfigsEqual(componentConfigs) {
 		return "", nil
 	}
 
