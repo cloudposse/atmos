@@ -1,0 +1,14 @@
+question: 21
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: backend.bucket
+    equals: acme-prod-tfstate
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: backend.region
+    equals: us-east-1
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: backend.encrypt
+    equals: true
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: backend_type
+    equals: s3

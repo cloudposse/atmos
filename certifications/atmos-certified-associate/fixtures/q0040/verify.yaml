@@ -1,0 +1,5 @@
+question: 40
+checks:
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.availability_zones
+    equals: [us-east-2a, us-east-2b]

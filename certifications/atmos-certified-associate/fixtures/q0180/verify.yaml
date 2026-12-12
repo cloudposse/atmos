@@ -1,0 +1,6 @@
+question: 180
+checks:
+  - args: [dns, flush, --help]
+    output_contains: ["Flush the resolver cache for a zone."]
+  - args: [dns, --help]
+    output_contains: ["flush"]

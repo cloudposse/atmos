@@ -1,0 +1,8 @@
+question: 48
+checks:
+  - args: [describe, component, eks, -s, dev, --format, json, --settings-list-merge-strategy, append]
+    query: vars.addons
+    equals: [vpc-cni, coredns, aws-ebs-csi-driver]
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.addons
+    equals: [aws-ebs-csi-driver]

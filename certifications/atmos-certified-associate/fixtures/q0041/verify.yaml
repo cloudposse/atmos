@@ -1,0 +1,11 @@
+question: 41
+checks:
+  - args: [list, components, -s, prod, --format, json]
+    query: "[0].Component"
+    equals: eks
+  - args: [list, components, -s, prod, --format, json]
+    query: "[1].Component"
+    equals: rds
+  - args: [list, components, -s, prod, --format, json]
+    query: "[2].Component"
+    equals: vpc

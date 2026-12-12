@@ -1,0 +1,11 @@
+question: 50
+checks:
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: vars.deletion_protection
+    equals: true
+  - args: [describe, component, rds, -s, staging, --format, json]
+    query: vars.deletion_protection
+    equals: true
+  - args: [describe, component, rds, -s, qa, --format, json]
+    query: vars.deletion_protection
+    equals: false

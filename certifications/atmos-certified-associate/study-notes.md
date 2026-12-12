@@ -1,8 +1,8 @@
 # Study Notes
 
-These notes cover the 30 objectives of the Atmos Certified Associate (ACA-001), domain by domain and in objective
-order. Facts are for Atmos v1.236.x with `edition: "2026-12"`. Read the linked docs pages for each section, then try the
-commands on one of the [example projects](/examples).
+These notes teach the 30 objectives of the Atmos Certified Associate (ACA-001), domain by domain and in objective
+order. Facts are for Atmos v1.236.x with `edition: "2026-12"`. Read the linked docs pages for each section, and try
+the commands on one of the [example projects](/examples).
 
 ## 1. Atmos concepts and project configuration (15%)
 
@@ -11,12 +11,11 @@ commands on one of the [example projects](/examples).
 Atmos keeps infrastructure **code** apart from the **configuration** that deploys it.
 
 - A **component** is reusable code. For Terraform or OpenTofu it is a root module, by convention under
-  `components/terraform/<name>`. It holds no environment-specific values, so one VPC component serves dev, staging
-  and prod.
-- A **stack** is YAML configuration that says which components to deploy and with what values for one environment
-  (an account, a region, a tenant). Stacks live under `stacks/`.
-- The same component with a different stack configuration gives a different environment. You pick both on the
-  command line: the component as an argument, the stack with `-s` / `--stack`.
+  `components/terraform/<name>`. It holds no environment-specific values, so one VPC component serves dev and prod.
+- A **stack** is YAML configuration for one environment (account, region, tenant): which components to deploy, and
+  with what values. Stacks live under `stacks/`.
+- Same component + different stack configuration = different environment. You pick the component as an argument and
+  the stack with `-s` / `--stack`.
 
 ```yaml
 # stacks/deploy/dev.yaml
@@ -27,20 +26,16 @@ components:
         cidr_block: "10.0.0.0/16"
 ```
 
-```bash
-atmos terraform plan vpc -s dev
-atmos terraform plan vpc -s prod   # same code, prod values
-```
-
-How to split components: keep together what changes together. Different change rates, team ownership or permission
-boundaries suggest separate components. Configuration is data (YAML, no code), it is kept DRY with imports and deep
-merging, and stacks compose many components.
+`atmos terraform plan vpc -s dev` and `atmos terraform plan vpc -s prod` run the same code with each stack's values.
+Splitting components: keep together what changes together. Different change rates, team ownership or permission
+boundaries suggest separate components. Configuration is data (YAML, not code), kept DRY with imports and deep
+merging, and one stack composes many components.
 
 See [Core concepts](/learn/concepts-overview) and [Why Atmos](/learn/why-atmos).
 
 ### 1.2 Base path and folders in `atmos.yaml`
 
-`atmos.yaml` is the **CLI configuration**. It is not a stack manifest and has its own schema. It tells Atmos where
+`atmos.yaml` is the **CLI configuration**, with its own schema; it is not a stack manifest. It tells Atmos where
 everything is.
 
 ```yaml
@@ -50,8 +45,6 @@ components:
   terraform:
     base_path: components/terraform
     command: tofu            # default is terraform
-  helmfile:
-    base_path: components/helmfile
 stacks:
   base_path: stacks
 workflows:
@@ -60,17 +53,13 @@ workflows:
 
 - When `base_path` is set, `components.terraform.base_path`, `components.helmfile.base_path`, `stacks.base_path`,
   `workflows.base_path` and the schema paths are **relative to it**.
-- `base_path` values: `.`, `..`, `./foo` and `../foo` resolve relative to the directory of `atmos.yaml` (not the
-  directory you run from). An empty or unset value means the Git repository root, falling back to the config
-  directory. A bare `foo` tries Git root + `foo` first. An absolute path is used as is. `!repo-root` forces the Git
-  root and `!cwd` forces the current working directory.
-- Overrides: `ATMOS_BASE_PATH` or `--base-path`; `ATMOS_STACKS_BASE_PATH`; `ATMOS_COMPONENTS_TERRAFORM_COMMAND`.
-- Use forward slashes in paths, even on Windows.
-- Inspect the merged result with `atmos describe config`.
-
-The built-in defaults (used when no `atmos.yaml` is found) include `components.terraform.base_path:
-components/terraform`, `stacks.base_path: stacks`, `workflows.base_path: stacks/workflows`, `apply_auto_approve:
-false`, `deploy_run_init: true` and `auto_generate_backend_file: true`.
+- `.`, `..`, `./foo` and `../foo` resolve relative to the **directory of `atmos.yaml`**, not where you run Atmos.
+  Empty or unset means the Git root (falling back to the config directory). A bare `foo` tries Git root + `foo`
+  first. Absolute paths are used as is. `!repo-root` forces the Git root, `!cwd` the current directory.
+- Overrides: `ATMOS_BASE_PATH` / `--base-path`, `ATMOS_STACKS_BASE_PATH`, `ATMOS_COMPONENTS_TERRAFORM_COMMAND`.
+- Built-in defaults include `components/terraform`, `stacks`, `stacks/workflows`, `apply_auto_approve: false`,
+  `deploy_run_init: true` and `auto_generate_backend_file: true`.
+- Use forward slashes, even on Windows. See the merged result with `atmos describe config`.
 
 See [CLI configuration](/cli/configuration) and [Stacks configuration](/cli/configuration/stacks).
 
@@ -81,118 +70,90 @@ Atmos discovers **top-level stack manifests** with globs under `stacks.base_path
 ```yaml
 stacks:
   base_path: stacks
-  included_paths:
-    - "orgs/**/*"
-  excluded_paths:
-    - "**/_defaults.yaml"
+  included_paths: ["orgs/**/*"]
+  excluded_paths: ["**/_defaults.yaml"]
   name_template: "{{ .vars.tenant }}-{{ .vars.environment }}-{{ .vars.stage }}"
 ```
 
-- `included_paths` selects the files that are stacks. `excluded_paths` removes files from that set.
-- `_defaults.yaml` is a **naming convention**, not a feature. Those files are excluded only because they match
+- `included_paths` selects the files that are stacks; `excluded_paths` removes files from that set. Other files
+  (catalog, mixins) are still usable through `import`.
+- `_defaults.yaml` is a **naming convention**, not a feature: those files are excluded only because they match
   `excluded_paths`, and they take effect only when another manifest imports them.
-- Files that are not top-level stacks (catalog files, mixins) are still usable through `import`.
 
-The stack **name** (what you pass to `-s`) comes from, highest priority first:
+The stack **name** (what `-s` takes) comes from, highest priority first:
 
-1. `name:` at the top of the stack manifest (an explicit escape hatch for migrations and legacy names).
-2. `stacks.name_template` - a Go template over the stack's sections, for example `{{ .vars.stage }}`. Recommended.
-3. `stacks.name_pattern` - tokens `{namespace}`, `{tenant}`, `{environment}`, `{stage}` that map to the vars of the
-   same names, for example `"{tenant}-{environment}-{stage}"`.
-4. The manifest file name (for example `prod.yaml` -> `prod`).
+1. `name:` at the top of the stack manifest (escape hatch for migrations and legacy names).
+2. `stacks.name_template`: a Go template, for example `{{ .vars.stage }}`. Recommended; any variable name works.
+3. `stacks.name_pattern`: only the tokens `{namespace}`, `{tenant}`, `{environment}`, `{stage}`.
+4. The file name (`prod.yaml` -> `prod`).
 
-If both `name_template` and `name_pattern` are set, `name_template` wins. `name_template` can use any variable name
-(`{{ .vars.account }}`) and functions; `name_pattern` is limited to its four tokens. The stack name feeds the
-Terraform workspace, so renaming a stack moves its state location.
+When both `name_template` and `name_pattern` are set, `name_template` wins. The stack name feeds the Terraform
+workspace, so renaming a stack moves its state location.
 
 See [Stacks configuration](/cli/configuration/stacks) and [Stack names](/stacks/name).
 
 ### 1.4 How Atmos finds `atmos.yaml` and CLI config imports
 
-Sources, highest priority first:
+Sources, highest priority first: `--config` / `--config-path` flags (repeatable), `ATMOS_CONFIG` /
+`ATMOS_CONFIG_PATH`, `ATMOS_CLI_CONFIG_PATH`, profiles (`--profile`, `ATMOS_PROFILE`), `./atmos.yaml`, `atmos.yaml` at
+the Git root, a search up the parent directories, `~/.atmos/atmos.yaml`, then the system directory.
 
-1. `--config` / `--config-path` flags (repeatable; `--config-path` directories merge after `--config` files).
-2. `ATMOS_CONFIG` / `ATMOS_CONFIG_PATH` (comma-separated).
-3. `ATMOS_CLI_CONFIG_PATH`.
-4. Profiles (`--profile` or `ATMOS_PROFILE`), merged on top of the base config, left to right.
-5. `./atmos.yaml` in the current directory.
-6. `atmos.yaml` at the Git repository root.
-7. A search up the parent directories.
-8. `~/.atmos/atmos.yaml`.
-9. The system directory (`/usr/local/etc/atmos/atmos.yaml` on Linux).
-
-Each file found is deep-merged with the earlier ones. Setting `ATMOS_CLI_CONFIG_PATH` (even to `.`) turns off the
-parent directory search. Atmos also auto-loads every `.yaml`/`.yml` fragment under `.atmos.d/` (or `atmos.d/`): first
-the one at the Git root, then the one next to `atmos.yaml`, which wins. A good place for shared custom commands.
+- Every file found is deep-merged with the others. Setting `ATMOS_CLI_CONFIG_PATH` (even to `.`) turns off the
+  parent search. `--config-path` directories merge after `--config` files.
+- Atmos auto-loads every `.yaml`/`.yml` fragment under `.atmos.d/` (or `atmos.d/`): first the one at the Git root,
+  then the one next to `atmos.yaml`, which wins. A common home for shared custom commands.
 
 The `import` key in `atmos.yaml` splits the CLI config into files:
 
 ```yaml
 import:
-  - "configs.d/**/*"                 # string form: optional, warn and skip on failure
+  - "configs.d/**/*"           # string form: optional, warns and skips on failure
   - path: "git::https://github.com/acme/shared.git//.atmos.d/ai.yaml?ref=v1.2.3"
-    skip_if_missing: false           # object form: required by default, fails closed
-    when: local                      # only on workstations, skipped in CI
+    skip_if_missing: false     # object form: required by default (fails closed)
+    when: local                # only on workstations, skipped in CI
 logs:
-  level: Debug                       # main file wins over its imports
+  level: Debug                 # the main file wins over its imports
 ```
 
-- Imports merge in list order, each overriding the previous one, and the settings in the main `atmos.yaml` win over
-  all of them.
-- Entries can be local paths (relative to the `atmos.yaml` directory), globs (only `.yaml`/`.yml` files), remote URLs,
-  `git::` URLs or `oci://` artifacts. Pin remote imports to a tag or commit SHA.
-- `when` accepts `local`, `ci`, `always`, `never` or a CEL expression. CLI config imports cannot be templated.
-- Pin defaults with a top-level `edition: "2026-12"` (or `--edition`, `ATMOS_EDITION`) so an upgrade does not change
-  default behavior.
+- Imports merge in list order, each overriding the previous; settings in the main `atmos.yaml` win over all of them.
+- Entries: local paths (relative to the `atmos.yaml` directory), globs (only `.yaml`/`.yml`), URLs, `git::` URLs and
+  `oci://` artifacts. Pin remote imports to a tag or SHA. `when` takes `local`, `ci`, `always`, `never` or CEL.
+- CLI config imports cannot be templated (stack imports can).
+- `edition: "2026-12"` (or `--edition`, `ATMOS_EDITION`) pins defaults so an upgrade does not change them.
 
 See [CLI configuration](/cli/configuration), [CLI config imports](/cli/configuration/imports) and
 [Edition](/cli/configuration/edition).
 
 ### 1.5 The toolchain
 
-Atmos can install and run exact versions of CLI tools (Terraform, OpenTofu, kubectl, helm, tflint and more) from
-the Aqua registry ecosystem, so laptops and CI use the same versions.
-
-```text
-# .tool-versions (asdf format)
-terraform 1.9.8
-kubectl 1.28.0
-```
+Atmos installs and runs exact versions of CLI tools (Terraform, OpenTofu, kubectl, helm, tflint and more) from the Aqua
+registry ecosystem, so laptops and CI use the same versions. Versions live in an asdf-format `.tool-versions` file.
 
 ```yaml
 # atmos.yaml
 toolchain:
-  file_path: .tool-versions      # default
-  install: auto                  # never | declared | auto (default) | always
-  lock_file: toolchain.lock.yaml # commit it for reproducible installs
+  file_path: .tool-versions       # default
+  install: auto                   # never | declared | auto (default) | always
+  lock_file: toolchain.lock.yaml  # commit it for reproducible installs
+version:
+  use: "1.236.0"                  # pin Atmos itself
 ```
 
 ```bash
 atmos toolchain install                    # everything in .tool-versions
-atmos toolchain install terraform@1.9.8
-atmos toolchain add terraform@1.9.8        # write to .tool-versions
+atmos toolchain add terraform@1.9.8        # write a pin to .tool-versions
 atmos toolchain exec terraform -- version  # run the pinned version
-atmos toolchain which terraform
 atmos toolchain lock                       # record URLs and checksums
 ```
 
-- `toolchain.lock.yaml` records download URLs and checksums. `frozen_lock_file: true` (or
-  `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true` in CI) refuses anything not already in the lock file.
-- `toolchain.install` controls automatic installs. `auto` installs explicit `dependencies.tools` plus the run's own
-  executable when `.tool-versions` pins it; workflows install every `.tool-versions` tool; `never` installs nothing.
-- Stacks can pin tools per scope with `dependencies.tools` (global, component type, component):
-
-```yaml
-components:
-  terraform:
-    vpc:
-      dependencies:
-        tools:
-          terraform: "1.8.5"
-```
-
-- To pin **Atmos itself**, set `version.use: "1.236.0"` in `atmos.yaml`. Atmos installs that version if needed and
-  re-runs the command with it. Override per run with `--use-version` or `ATMOS_VERSION_USE` / `ATMOS_VERSION`.
+- `toolchain.lock.yaml` records download URLs and checksums; `frozen_lock_file: true` (or
+  `ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE=true` in CI) refuses anything missing from it.
+- `install: auto` installs explicit `dependencies.tools` plus the run's own executable when `.tool-versions` pins it;
+  workflows install every `.tool-versions` tool; `never` installs nothing.
+- Stacks pin tools per scope with `dependencies.tools` (global, component type or component), for example
+  `components.terraform.vpc.dependencies.tools.terraform: "1.8.5"`.
+- `version.use` makes Atmos install that Atmos version and re-run the command with it. Override per run with
+  `--use-version` or `ATMOS_VERSION_USE` / `ATMOS_VERSION`.
 
 See [Toolchain configuration](/cli/configuration/toolchain), [atmos toolchain](/cli/commands/toolchain/usage),
 [Version pinning](/cli/configuration/version/use) and [Tool dependencies](/stacks/dependencies).
@@ -201,14 +162,14 @@ See [Toolchain configuration](/cli/configuration/toolchain), [atmos toolchain](/
 
 ### 2.1 Composing stacks with `import`
 
-`import` lists other manifests to merge into this one. It sits at the top of a stack manifest.
-
 ```yaml
 # stacks/orgs/acme/plat/dev/us-east-2.yaml
 import:
-  - orgs/acme/plat/dev/_defaults   # base-relative: from stacks.base_path
+  - orgs/acme/plat/dev/_defaults   # relative to stacks.base_path
   - catalog/vpc/defaults
-  - ./extras                        # file-relative: next to this file
+  - ./extras                        # relative to this file
+  - path: catalog/rds.yaml.tmpl     # object form
+    context: { size: small }
 components:
   terraform:
     vpc:
@@ -216,112 +177,68 @@ components:
         cidr_block: "10.1.0.0/16"
 ```
 
-- Paths are relative to `stacks.base_path`, unless they start with `./` or `../`, which are relative to the importing
-  file. The extension is optional (Atmos tries `.yaml`, `.yml`, `.yaml.tmpl`, `.yml.tmpl`).
+- Paths are relative to `stacks.base_path`, except those starting with `./` or `../`, which are relative to the
+  importing file. The extension is optional (Atmos tries `.yaml`, `.yml`, `.yaml.tmpl`, `.yml.tmpl`).
 - Imports are recursive: an imported file can import others.
-- Convention: reusable baselines in `stacks/catalog/`, small behavior snippets in `stacks/mixins/`, and
-  `_defaults.yaml` per level of the hierarchy (org, tenant, account), each imported explicitly.
-- The object form adds options: `path`, `context` (template variables), `skip_templates_processing`,
-  `ignore_missing_template_values`, `skip_if_missing`, `when`, `nested_imports` and `ttl`.
-
-```yaml
-import:
-  - path: catalog/rds.yaml.tmpl
-    context:
-      size: small
-  - path: mixins/pci
-    when: ci
-```
-
-- Remote imports (`git::...?ref=v1.2.0`, `github.com/...`, `s3::`, `oci://`, `https://`) bring **stack
-  configuration only**, never the component code. The root module must still exist locally, be vendored, or come from
-  a component `source`.
+- Conventions: baselines in `stacks/catalog/`, small behavior snippets in `stacks/mixins/`, and a `_defaults.yaml`
+  per hierarchy level (org, tenant, account), each imported explicitly.
+- Object-form keys: `path`, `context`, `skip_templates_processing`, `ignore_missing_template_values`,
+  `skip_if_missing`, `when` (for example `ci`), `nested_imports`, `ttl`.
+- Remote imports (`git::...?ref=v1.2.0`, `github.com/...`, `s3::`, `oci://`, `https://`) bring **stack configuration
+  only**, never the component code. The root module must still be present locally, vendored, or set as a `source`.
 
 See [Imports](/stacks/imports) and [Import basics](/learn/imports-basics).
 
 ### 2.2 Predicting the deep-merge result
 
-Atmos builds each stack by deep-merging, in this order:
+Atmos builds a stack by deep-merging each import in the order listed (an import's own imports first), then the
+importing manifest itself, last. So the importing file overrides its imports **at the same level**.
 
-1. Each import, in the order listed (an import's own imports are merged first).
-2. The importing manifest itself, last, so it overrides its imports **at the same level**.
-
-Merge rules:
-
-- **Maps** merge key by key, recursively. Keys from both sides survive.
+- **Maps** merge key by key, recursively; keys from both sides survive.
 - **Scalars** at the same path: the later value replaces the earlier one.
-- **Lists** follow `settings.list_merge_strategy` in `atmos.yaml` (or `--settings-list-merge-strategy` /
-  `ATMOS_SETTINGS_LIST_MERGE_STRATEGY`):
-  - `replace` (default): the later list replaces the earlier list as a whole.
-  - `append`: lists are concatenated in import order.
-  - `merge`: items are deep-merged by index.
-
-Worked example:
+- **Lists** follow `settings.list_merge_strategy` in `atmos.yaml` (or `--settings-list-merge-strategy`):
+  `replace` (default, the later list replaces the whole earlier list), `append` (concatenate in import order) or
+  `merge` (deep-merge items by index).
 
 ```yaml
-# catalog/vpc.yaml
-components:
-  terraform:
-    vpc:
-      vars:
-        tags: { Team: platform }
-        azs: [a, b, c]
-        nat: true
+# catalog/vpc.yaml                   # deploy/dev.yaml
+components:                          # import: [catalog/vpc]
+  terraform:                         # components:
+    vpc:                             #   terraform:
+      vars:                          #     vpc:
+        tags: { Team: platform }     #       vars:
+        azs: [a, b, c]               #         tags: { Env: dev }
+        nat: true                    #         azs: [a]
 ```
 
-```yaml
-# deploy/dev.yaml
-import: [catalog/vpc]
-components:
-  terraform:
-    vpc:
-      vars:
-        tags: { Env: dev }
-        azs: [a]
-```
+Result with the default strategy: `tags: {Team: platform, Env: dev}`, `azs: [a]`, `nat: true`.
 
-Result with the default strategy: `tags` = `{Team: platform, Env: dev}`, `azs` = `[a]`, `nat` = `true`.
-
-**Scope beats import order.** Import order decides who wins only at the same scope. A component-level value always
-beats a global value, wherever each came from:
+**Scope beats import order.** Import order decides only between values at the same scope. A component-level value
+beats a global value wherever each came from:
 
 ```yaml
-import: [catalog/platform]   # sets components.terraform.vpc.vars.cidr_block
+import: [catalog/platform]     # sets components.terraform.vpc.vars.cidr_block
 vars:
-  cidr_block: "172.16.0.0/16" # global level: loses to the component-level value
+  cidr_block: "172.16.0.0/16"  # global level: loses to the component-level value
 ```
 
-To change it, set it at the same (component) level. Use `atmos describe component vpc -s <stack>` to check the
-result; provenance annotations show where each value came from.
+To change it, set it at the component level. Check results with `atmos describe component vpc -s <stack>`; its
+provenance annotations show where each value came from.
 
 See [Imports](/stacks/imports) and [Inheritance basics](/learn/inheritance-basics).
 
 ### 2.3 Choosing the section: `vars`, `settings`, `env`, `metadata`
 
-| Section | What it is for | Reaches Terraform? |
+| Section | Purpose | Reaches Terraform? |
 |---|---|---|
 | `vars` | Input variables of the component | Yes, as a generated varfile |
 | `env` | Environment variables for the tool process (`TF_LOG`, `AWS_PROFILE`) | Yes, as process env vars |
-| `settings` | Free-form data for Atmos and integrations (validation, templates, Atlantis, custom keys) | No |
+| `settings` | Arbitrary data for Atmos and integrations (validation, templates, Atlantis, your own keys) | No |
 | `metadata` | How Atmos treats the component (`component`, `inherits`, `type`, `enabled`, `locked`, workspace) | No |
 
-```yaml
-components:
-  terraform:
-    vpc:
-      metadata:
-        component: vpc
-      vars:
-        cidr_block: "10.0.0.0/16"
-      env:
-        TF_LOG: DEBUG
-      settings:
-        owner_team: network
-```
-
-Other component sections you will meet: `backend` / `backend_type`, `providers`, `command`, `dependencies`, `hooks`,
-`locals` (file-scoped helpers, not passed to the component) and `overrides`. Component ordering now lives under
-`dependencies.components`, not `settings`. `env` merges like a flat map: a more specific value replaces the same key.
+Other component sections: `backend` / `backend_type`, `providers`, `command`, `dependencies` (tools, and component
+ordering in `dependencies.components`), `hooks`, `locals` (file-scoped helpers, never passed to the component) and
+`overrides`. `env` merges as a flat map: a more specific value replaces the same key.
 
 See [vars](/stacks/vars), [settings](/stacks/settings) and [env](/stacks/env).
 
@@ -335,9 +252,6 @@ vars:                 # global: every component in the stack, all types
 terraform:
   vars:               # component type: every Terraform component
     tags: { ManagedBy: Atmos }
-helmfile:
-  env:
-    HELM_CACHE_HOME: /tmp/helm
 components:
   terraform:
     vpc:
@@ -353,20 +267,18 @@ Final `vars` of a component, lowest to highest priority:
 4. The component's own `vars`.
 5. `overrides.vars` (file-scoped, highest).
 
-Notes:
-
-- Scopes are about the **merged top-level stack**: a global `vars` in an imported file reaches every component in the
-  stack, including components defined in other imported files.
-- `metadata` has a restricted global form: only `labels`, `tags`, `custom`, `enabled`, `locked`,
-  `terraform_workspace_pattern` and `terraform_workspace_template` may be set stack-wide. Identity fields
-  (`component`, `inherits`, `type`, `name`, `terraform_workspace`) at global or type scope are an error.
+- Scopes apply to the **merged top-level stack**: a global `vars` written in an imported file reaches every component
+  of the stack, including components defined in other imported files.
+- Global `metadata` is restricted: only `labels`, `tags`, `custom`, `enabled`, `locked`,
+  `terraform_workspace_pattern` and `terraform_workspace_template` are allowed. Identity fields (`component`,
+  `inherits`, `type`, `name`, `terraform_workspace`) at global or type scope are an error.
 
 See [vars](/stacks/vars) and [Inheritance basics](/learn/inheritance-basics).
 
 ### 2.5 `overrides`
 
 Global and type-level sections leak to every component of the merged stack. `overrides` is **file-scoped**: it
-changes only the components defined in the current manifest and its imports, and it has the highest priority.
+changes only the components defined in the current manifest and its imports, with the highest priority.
 
 ```yaml
 # stacks/teams/testing.yaml
@@ -379,29 +291,28 @@ terraform:
   overrides:
     vars:
       test_1: 1
-    command: tofu     # use OpenTofu for this team's Terraform components
+    command: tofu       # OpenTofu for this team's Terraform components only
 ```
 
-- Sections you can override: `command`, `env`, `hooks`, `providers`, `settings`, `vars`, plus `generate` under
+- Overridable sections: `command`, `env`, `hooks`, `providers`, `settings`, `vars`, plus `generate` in
   `terraform.overrides`.
-- Scopes: global `overrides`, `terraform.overrides`, `helmfile.overrides`. The type-level ones merge with the global
-  one and win on conflicts.
-- An imported overrides file affects only the components imported **after** it in the list. Inline `overrides`
-  apply to every component in the file and its imports, and win over imported overrides at the same scope.
-- Typical use: one top-level stack imports one manifest per team, and each team changes only its own components.
-  If a stack imports a single blueprint and you only change `vars`, plain `vars` at the right scope are enough.
+- Scopes: global `overrides`, `terraform.overrides`, `helmfile.overrides`; type-level ones merge with the global one
+  and win on conflicts.
+- An imported overrides file affects only components imported **after** it. Inline `overrides` apply to every
+  component in the file and its imports, and beat imported overrides at the same scope.
+- Typical use: a top-level stack imports one manifest per team, and each team changes only its own components. If a
+  stack imports a single blueprint and you only change `vars`, plain `vars` at the right scope are enough.
 
 See [Overrides](/stacks/overrides).
 
 ### 2.6 `locals`
 
-`locals` are file-scoped helper values for templates.
-
 ```yaml
 locals:
   namespace: acme
-  env: prod
-  prefix: "{{ .locals.namespace }}-{{ .locals.env }}"
+  prefix: "{{ .locals.namespace }}-{{ .vars.stage }}"
+vars:
+  stage: prod
 components:
   terraform:
     vpc:
@@ -411,15 +322,15 @@ components:
         name: "{{ .locals.prefix }}-{{ .locals.kind }}-vpc"
 ```
 
-- Reference them as `{{ .locals.<name> }}`. Order does not matter: Atmos sorts dependencies and reports cycles.
-- Scopes inside one file: global `locals`, type-level (`terraform.locals`), component-level, and base components via
+- Reference locals as `{{ .locals.<name> }}`. Order does not matter: Atmos sorts dependencies and reports cycles.
+- Scopes within one file: global, type-level (`terraform.locals`), component-level, and base components via
   `metadata.inherits`. The most specific wins.
-- They **do not cross file boundaries**: an imported file's locals are invisible to the importer, and locals can read
-  only the `vars`, `settings` and `env` written in the same file.
-- They are **not** passed to the component. Use `vars` for values Terraform needs or values shared across files.
-- YAML functions in locals (`!env`, `!terraform.state`, `!exec`) resolve before templates, so a template local can
-  use their results. A file that defines locals has template processing turned on.
-- Inspect them with `atmos describe locals -s <stack>` or `atmos describe locals <component> -s <stack>`.
+- Locals **do not cross file boundaries**: an imported file's locals are invisible to the importer, and locals can
+  read only the `vars`, `settings` and `env` written in the same file.
+- Locals are **not** passed to the component. Use `vars` for anything Terraform needs or that other files share.
+- YAML functions in locals (`!env`, `!terraform.state`, `!exec`) resolve before templates. A file that defines
+  locals has template processing turned on.
+- Inspect them with `atmos describe locals -s <stack>` (add a component name to narrow it).
 
 See [Locals](/stacks/locals).
 
@@ -428,19 +339,14 @@ See [Locals](/stacks/locals).
 ### 3.1 Terraform components and where Atmos finds them
 
 A Terraform component is a Terraform or OpenTofu **root module**: a working directory of `.tf` files that owns
-state. Child modules used by it go in a `modules/` subfolder by convention.
+state. Its child modules go in a `modules/` subfolder by convention. Atmos looks for the code at
+`<base_path>/<components.terraform.base_path>/<metadata.component>`; without `metadata.component`, the Atmos
+component name is the folder.
 
-Atmos finds the code at `<base_path>/<components.terraform.base_path>/<metadata.component>`. Without
-`metadata.component`, the Atmos component name is the folder.
-
-For every run, Atmos:
-
-- writes the merged `vars` to a varfile and the backend config to `backend.tf.json`,
-- runs `init` when needed and selects (or creates) the workspace,
-- then runs the requested command with `terraform` or the configured `command` (for example `tofu`).
-
-The root module needs no hard-coded backend block or `.tfvars`. `atmos describe component` shows the resolved
-folder in `component_info.component_path`.
+For each run Atmos writes the merged `vars` to a varfile and the backend to `backend.tf.json`, runs `init` when
+needed, selects (or creates) the workspace, then runs the command with `terraform` or the configured `command`
+(for example `tofu`). The root module needs no hard-coded backend block and no `.tfvars`. `atmos describe component`
+shows the resolved folder in `component_info.component_path`.
 
 See [Terraform components](/components/terraform) and [Root modules](/components/terraform/root-modules).
 
@@ -452,21 +358,17 @@ components:
     vpc/main:
       metadata:
         component: vpc        # components/terraform/vpc
-      vars:
-        cidr_block: "10.0.0.0/16"
+      vars: { cidr_block: "10.0.0.0/16" }
     vpc/isolated:
       metadata:
-        component: vpc        # same code, different configuration
-      vars:
-        cidr_block: "10.1.0.0/16"
-        enable_internet_gateway: false
+        component: vpc        # same code, other values
+      vars: { cidr_block: "10.1.0.0/16", enable_internet_gateway: false }
 ```
 
-- The YAML key (`vpc/main`) is the **Atmos component**, the name you pass to commands. `metadata.component` is the
+- The YAML key (`vpc/main`) is the **Atmos component**, the name you pass to commands; `metadata.component` is the
   **Terraform component** folder.
-- Each instance gets its own state: the instances share the S3 `workspace_key_prefix` taken from
-  `metadata.component` (`vpc`), but Atmos adds the Atmos component name to the workspace (section 3.6), so each one
-  has its own state file.
+- Each instance has its own state. They share the S3 `workspace_key_prefix` from `metadata.component` (`vpc`), but
+  Atmos adds the Atmos component name to the workspace (see 3.6).
 - For versioned folders (`vpc/v2`), set `metadata.name: vpc` so the state key stays stable across upgrades.
 
 See [Component metadata](/stacks/components/component-metadata).
@@ -478,130 +380,94 @@ components:
   terraform:
     vpc/defaults:
       metadata:
-        type: abstract       # a blueprint, cannot be deployed
+        type: abstract     # blueprint only, cannot be deployed
         component: vpc
-      vars:
-        enable_dns_support: true
-        nat: single
+      vars: { enable_dns_support: true, nat: single }
     vpc:
       metadata:
-        inherits:
-          - vpc/defaults
+        inherits: [vpc/defaults]
       vars:
-        nat: ha              # own value wins
+        nat: ha            # own value wins
 ```
 
-- `inherits` is a list. Atmos merges the bases in order (a later base overrides an earlier one) and the component's
-  own configuration overrides all of them. Base components can inherit from others (multi-level).
+- `inherits` is a list. Bases merge in order (a later base overrides an earlier one) and the component's own
+  configuration overrides all of them. Bases can inherit from other bases.
 - `vars`, `settings`, `env`, `backend`, `providers` and, by default (`stacks.inherit.metadata: true`), `metadata` are
-  inherited. Two metadata fields are never inherited: `inherits` and `type`. So a component that inherits from an
-  abstract base is real, and it gets the base's `metadata.component`.
-- An abstract component cannot be planned, applied or deployed: Atmos fails with an error that names
-  `metadata.type: abstract`. `atmos list components` hides abstract components unless you pass `--abstract` or
-  `--type all`.
-- Imports share whole files across stacks; inheritance shares configuration between components. You usually use
-  both: import the catalog file that defines the abstract base, then inherit from it.
+  inherited. Never inherited: `metadata.inherits` and `metadata.type`. So a child of an abstract base is real, and it
+  gets the base's `metadata.component`.
+- Planning, applying or deploying an abstract component fails with an error naming `metadata.type: abstract`.
+  `atmos list components` hides abstract components unless you add `--abstract` (or `--type all`).
+- Imports share files across stacks; inheritance shares configuration between components. Typically you import the
+  catalog file that defines the abstract base, then inherit from it.
 
 See [Component metadata](/stacks/components/component-metadata) and [Inheritance basics](/learn/inheritance-basics).
 
 ### 3.4 `metadata.enabled` and `metadata.locked`
 
-```yaml
-components:
-  terraform:
-    expensive-feature:
-      metadata:
-        enabled: false   # skipped in this stack
-    core-network:
-      metadata:
-        locked: true     # read-only
-```
-
-- `enabled: false`: Atmos skips the component with an informational message and runs nothing. Use it to turn a
-  component off per environment instead of deleting its configuration.
-- `locked: true`: commands that change infrastructure or state are refused (`apply`, `deploy`, `destroy`, `import`,
-  `state`, `taint`, `untaint`); read operations such as `plan` still work. Locking does not touch Terraform state.
-- Both can be set as a stack-wide default in global `metadata`, and a component can override it.
-- Both are inherited through `metadata.inherits` by default.
-- Filter with `atmos list components --enabled=false` or `--locked=true`.
+- `enabled: false`: Atmos skips the component with an informational message, runs nothing and does not fail. Use it
+  to switch a component off per environment.
+- `locked: true`: `apply`, `deploy`, `destroy`, `import`, `state`, `taint` and `untaint` are refused; read-only
+  commands such as `plan` still work. Locking does not change Terraform state.
+- Both can be a stack-wide default in global `metadata` (a component can override it), and both are inherited
+  through `metadata.inherits`. Filter with `atmos list components --enabled=false` or `--locked=true`.
 
 See [Component metadata](/stacks/components/component-metadata).
 
 ### 3.5 Backends
 
 ```yaml
-# stacks/orgs/acme/_defaults.yaml
-terraform:
-  backend_type: s3
-  backend:
-    s3:
+# stacks/orgs/acme/_defaults.yaml          # stacks/orgs/acme/plat/prod/_defaults.yaml
+terraform:                                  # terraform:
+  backend_type: s3                          #   backend:
+  backend:                                  #     s3:
+    s3:                                     #       bucket: acme-ue1-prod-tfstate
       bucket: acme-ue1-root-tfstate
       region: us-east-1
-      encrypt: true
       use_lockfile: true
 ```
 
-```yaml
-# stacks/orgs/acme/plat/prod/_defaults.yaml
-terraform:
-  backend:
-    s3:
-      bucket: acme-ue1-prod-tfstate   # deep-merged over the org default
-```
-
-- `backend_type` names the backend (`s3`, `gcs`, `azurerm`, `local`, `remote`, `http`, `cloud` and the others
-  Terraform or OpenTofu support). `backend.<type>` holds its settings.
-- Set them at the org/account level under `terraform:` and override per environment or per component; they
-  deep-merge like any other section.
+- `backend_type` names the backend (`s3`, `gcs`, `azurerm`, `local`, `remote`, `http`, `cloud` and the other types
+  Terraform or OpenTofu support); `backend.<type>` holds its settings. Both deep-merge like any section, so set
+  defaults at org level under `terraform:` and override per environment or component.
 - With `components.terraform.auto_generate_backend_file: true` (the default), Atmos writes `backend.tf.json` into the
   component folder before each run. Add it to `.gitignore`.
-- The S3 `workspace_key_prefix` (GCS `prefix`, Azure `key`) is filled in automatically from, in order: an explicit
-  value, `metadata.name`, `metadata.component`, then the Atmos component name.
-- `remote_state_backend` / `remote_state_backend_type` set a different backend (for example a read-only role) for
-  reading the component's state from other components.
+- S3 `workspace_key_prefix` (GCS `prefix`, Azure `key`) is filled in from, in order: an explicit value,
+  `metadata.name`, `metadata.component`, then the Atmos component name.
+- `remote_state_backend` / `remote_state_backend_type` give a different backend (for example a read-only role) for
+  reading this component's state from other components.
 
 See [Backends](/components/terraform/backends) and [Backend configuration](/stacks/backend).
 
 ### 3.6 Workspaces
 
-Atmos chooses the Terraform workspace for every command except `init`:
+Atmos selects the workspace for every Terraform command except `init`:
 
-- By default the workspace is the **stack name**: `vpc` in stack `ue2-dev` -> `ue2-dev`.
-- When `metadata.component` names a different folder than the Atmos component name, the workspace is
-  `<stack>-<atmos component>` with `/` replaced by `-`: `vpc/1` in `ue2-dev` -> `ue2-dev-vpc-1`.
-- Overrides, highest priority first: `metadata.terraform_workspace_template` (Go template),
-  `metadata.terraform_workspace_pattern` (tokens such as `{tenant}`, `{environment}`, `{stage}`, `{component}`,
-  `{base-component}`), `metadata.terraform_workspace` (a literal string).
-- Workspaces are not used, and Terraform stays in `default`, with the `http` backend or when
-  `components.terraform.workspaces_enabled: false` is set in `atmos.yaml`.
+- Default: the **stack name**. `vpc` in stack `ue2-dev` -> workspace `ue2-dev`.
+- When `metadata.component` names a folder different from the Atmos component name: `<stack>-<component>` with `/`
+  replaced by `-`. `vpc/1` (folder `vpc`) in `ue2-dev` -> `ue2-dev-vpc-1`.
+- Overrides, highest first: `metadata.terraform_workspace_template` (Go template),
+  `metadata.terraform_workspace_pattern` (tokens `{namespace}`, `{tenant}`, `{environment}`, `{region}`, `{stage}`,
+  `{attributes}`, `{component}`, `{base-component}`), `metadata.terraform_workspace` (literal).
+- No workspaces (Terraform stays in `default`) with the `http` backend or with
+  `components.terraform.workspaces_enabled: false` in `atmos.yaml`.
 
-```yaml
-components:
-  terraform:
-    vpc/2:
-      metadata:
-        component: vpc
-        terraform_workspace_pattern: "{environment}-{stage}-{component}"
-```
-
-With S3, the state path is `<workspace_key_prefix>/<workspace>/terraform.tfstate`: the prefix identifies the
-component and the workspace identifies the stack.
+With S3 the state path is `<workspace_key_prefix>/<workspace>/terraform.tfstate`: the prefix identifies the
+component, the workspace identifies the stack (and instance).
 
 See [Workspaces](/components/terraform/workspaces).
 
 ### 3.7 Component types
 
-| Type | Stack key | Default code folder | Runs with |
+| Type | Stack key | Default folder | Command |
 |---|---|---|---|
 | Terraform / OpenTofu root modules | `components.terraform` | `components/terraform` | `atmos terraform <cmd>` |
-| Helmfile releases | `components.helmfile` | `components/helmfile` | `atmos helmfile <cmd>` |
+| Helmfile releases on Kubernetes | `components.helmfile` | `components/helmfile` | `atmos helmfile <cmd>` |
 | Packer templates (machine images) | `components.packer` | `components/packer` | `atmos packer build` |
 | Ansible playbooks (configuration management) | `components.ansible` | `components/ansible` | `atmos ansible playbook` |
 
-Atmos also has native Kubernetes manifest/Kustomize components, Helm chart components, container components (build
-images, run stack-scoped services) and emulator components (local cloud APIs for development and tests). Custom
-component types come from custom commands with a `component:` block. All types use the same stack features: imports,
-inheritance, `vars`, `env`, `settings` and `metadata`.
+Atmos also has native Kubernetes (manifests and Kustomize), Helm chart, container (build images, run stack-scoped
+services) and emulator (local cloud APIs for development and tests) components, plus custom types defined by custom
+commands. All types share the stack features: imports, inheritance, `vars`, `env`, `settings`, `metadata`.
 
 See [Components](/components).
 
@@ -610,138 +476,114 @@ See [Components](/components).
 ### 4.1 `terraform plan`, `apply` and `deploy`
 
 ```bash
-atmos terraform plan  <component> -s <stack>
-atmos terraform apply <component> -s <stack>
-atmos terraform deploy <component> -s <stack>
+atmos terraform plan vpc -s dev
+atmos terraform apply vpc -s dev --from-plan
+atmos terraform deploy vpc -s dev
+atmos terraform plan vpc -s dev -- -refresh=false
 ```
 
-- In single-component mode the component argument and `--stack` (`-s`) are required.
-- `plan` saves a planfile named `<context>-<component>.planfile` in the component folder. `--skip-planfile` skips it
-  (or `components.terraform.plan.skip_planfile: true`). A native `-out=<file>` chooses your own file.
-- `apply` asks for approval, unless `-auto-approve` is passed or `components.terraform.apply_auto_approve: true`.
-  `--from-plan` applies the planfile Atmos saved; `--planfile <path>` applies a specific one.
-- `deploy` = `apply` with `-auto-approve` set for you. It runs `init` first (`deploy_run_init: true` by default,
-  `--deploy-run-init` per run) and also accepts `--from-plan` and `--planfile`.
-- Atmos runs `terraform init` automatically when needed; `--skip-init` disables it for one run.
-- Native Terraform flags go after `--`: `atmos terraform plan vpc -s dev -- -refresh=false`. Common ones such as
-  `-target`, `-var` and `-destroy` can also be passed directly.
-- `--dry-run` shows what would run. `.` works as the component when you stand in its folder:
-  `atmos terraform plan . -s dev`.
-- Multi-component mode: `--all`, `--components vpc,eks`, `--query '<expr>'`, `--affected`, and selectors `--tags`
-  (any) and `--labels` (all). Atmos runs them in dependency order from `dependencies.components`.
+- Single-component mode needs the component argument and `--stack` / `-s`. Inside the component folder, `.` works as
+  the component: `atmos terraform plan . -s dev`.
+- `plan` saves `<context>-<component>.planfile` in the component folder; `--skip-planfile` skips it, and a native
+  `-out=<file>` picks your own file.
+- `apply` asks for approval unless you pass `-auto-approve` or set `components.terraform.apply_auto_approve: true`.
+  `--from-plan` applies the planfile Atmos saved; `--planfile <path>` applies a given one.
+- `deploy` = `apply` with `-auto-approve` added. It runs `init` first (`deploy_run_init`, default `true`) and also
+  takes `--from-plan` / `--planfile`.
+- Atmos runs `init` automatically when needed (`--skip-init` turns that off). Flags for Terraform itself go after
+  `--`; common ones such as `-target`, `-var` and `-destroy` also work directly. `--dry-run` previews.
+- Multi-component mode: `--all`, `--components vpc,eks`, `--query '<expr>'`, `--affected`, with `--tags` (any) and
+  `--labels` (all). Atmos follows the dependency order in `dependencies.components`.
 
 See [atmos terraform](/cli/commands/terraform/usage), [plan](/cli/commands/terraform/plan),
 [apply](/cli/commands/terraform/apply) and [deploy](/cli/commands/terraform/deploy).
 
 ### 4.2 `describe component` and `describe stacks`
 
-`describe component` shows the final, fully merged configuration of one component in one stack, exactly what a
-Terraform command would use:
+`describe component` prints the final merged configuration of one component in one stack, exactly what a command
+would use:
 
 ```bash
 atmos describe component vpc -s plat-ue2-dev
-atmos describe component vpc -s plat-ue2-dev --format json
-atmos describe component vpc -s plat-ue2-dev --query .vars.tags
-atmos describe component vpc -s plat-ue2-dev --provenance=false
+atmos describe component vpc -s plat-ue2-dev --query .vars.tags --format json
 atmos describe component vpc -s plat-ue2-dev --process-templates=false
 atmos describe component vpc -s plat-ue2-dev --skip=terraform.output
 ```
 
 - Output includes `vars`, `env`, `settings`, `metadata`, `backend`, `backend_type`, `component` (the folder),
   `workspace`, `inheritance`, `imports`, `deps`, `overrides` and `component_info`.
-- `--provenance` is on by default and annotates where each value came from (file, line, inherited or overridden).
-- `--process-templates=false` / `--process-functions=false` show the configuration before templates or YAML
-  functions run; `--skip=<function>` skips one function. `--file` writes to a file; `--format yaml|json`.
+- `--provenance` is on by default and annotates each value with its source file and line (`--provenance=false` for
+  plain output).
+- `--process-templates=false` / `--process-functions=false` show values before templates or YAML functions run;
+  `--skip=<function>` skips one function; `--file` writes the result to a file.
 
-`describe stacks` shows every stack and its components:
-
-```bash
-atmos describe stacks -s plat-ue2-dev
-atmos describe stacks --components=vpc --sections=vars,metadata
-atmos describe stacks --component-types=terraform --format=json --file=stacks.json
-```
-
-Filters: `-s`, `--components`, `--component-types`, `--sections`, plus `--query`, `--format`, `--file` and the same
-processing flags. It does not display provenance; use `describe component` for that.
+`describe stacks` prints every stack with its components, for example
+`atmos describe stacks -s plat-ue2-dev --components=vpc --sections=vars,metadata`. It filters with `-s`, `--components`, `--component-types` and `--sections`, and has the same `--query`, `--format`,
+`--file` and processing flags. It does not show provenance.
 
 See [describe component](/cli/commands/describe/component) and [describe stacks](/cli/commands/describe/stacks).
 
 ### 4.3 The list commands
 
 ```bash
-atmos list stacks                       # all stack names
-atmos list stacks -c vpc                # stacks that contain vpc
+atmos list stacks -c vpc                 # stacks that contain vpc
 atmos list stacks --format tree --provenance
-atmos list components                   # real components in all stacks
-atmos list components -s 'plat-*-prod'  # stack glob
-atmos list components --abstract        # include abstract (same as --type all)
-atmos list components --locked=true
-atmos list components --tags production,tier-1
-atmos list components --labels cost-center=platform
+atmos list components -s 'plat-*-prod'   # stack glob
+atmos list components --abstract         # include abstract (= --type all)
 atmos list components --query 'select(.kind == "terraform")'
 ```
 
-- `list stacks`: `-c/--component`, `--format table|json|yaml|csv|tsv|tree`, `--provenance` (tree only),
-  `--columns`, `--sort`.
+- `list stacks`: `-c/--component`, `--format table|json|yaml|csv|tsv|tree`, `--provenance` (tree only), `--columns`,
+  `--sort`.
 - `list components`: `-s/--stack`, `--type real|abstract|all` (default `real`), `--abstract`, `--enabled`, `--locked`,
   `--format`, `--columns`, `--sort`, `--query`.
-- Selectors on both: `--tags` matches **any** tag in `metadata.tags`; `--labels` matches **all** `key=value` pairs in
+- `--tags` matches **any** of the given `metadata.tags`; `--labels` must match **all** `key=value` pairs of
   `metadata.labels`.
-- `list components` returns each component once; it reports a component as disabled or locked if any of its stack
-  instances is. `atmos list instances` shows one row per component per stack.
+- `list components` shows each component once, and reports it disabled or locked if any stack instance is;
+  `atmos list instances` shows one row per component per stack.
 
 See [list stacks](/cli/commands/list/stacks) and [list components](/cli/commands/list/components).
 
 ### 4.4 `validate stacks`
 
-```bash
-atmos validate stacks
-atmos validate stacks --schemas-atmos-manifest schemas/atmos-manifest.json
-```
-
-It checks every manifest for:
+`atmos validate stacks` (alias `atmos stack validate`) checks all manifests for:
 
 - YAML syntax errors,
-- imports that are malformed or point to missing files (or import themselves),
-- the Atmos manifest JSON Schema (wrong types, unknown structure),
+- imports that are invalid, missing, or import themselves,
+- violations of the Atmos manifest JSON Schema (wrong types or structure),
 - the same Atmos component in the same stack defined in more than one top-level manifest with different
   configurations.
 
-Details:
-
-- An embedded schema is used unless you set `schemas.atmos.manifest`, `ATMOS_SCHEMAS_ATMOS_MANIFEST` or
-  `--schemas-atmos-manifest` (path or URL).
-- Template files (`.yaml.tmpl`, `.yml.tmpl`, `.tmpl`) are skipped, since they are not valid YAML before rendering.
-- Deprecated fields produce warnings, not errors.
-- `atmos stack validate` is an alias. `atmos validate component` is different: it runs JSON Schema or OPA policies
-  against one component's configuration.
+Details: an embedded schema is used unless you set `schemas.atmos.manifest`, `ATMOS_SCHEMAS_ATMOS_MANIFEST` or
+`--schemas-atmos-manifest` (path or URL). Template files (`.yaml.tmpl`, `.yml.tmpl`, `.tmpl`) are skipped because they
+are not valid YAML before rendering. Deprecated fields give warnings, not errors. `atmos validate component` is a
+different command: it runs JSON Schema or OPA policies against one component's configuration.
 
 See [validate stacks](/cli/commands/validate/stacks).
 
 ### 4.5 Global flags
 
-Global flags work with every command and beat environment variables and config files.
+Global flags work on every command and beat environment variables and config files.
 
 | Flag | Purpose | Env var |
 |---|---|---|
 | `--chdir` / `-C` | Change the working directory first, like `cd` | `ATMOS_CHDIR` |
 | `--base-path` | Set the project base path without changing directory | `ATMOS_BASE_PATH` |
-| `--config` | Load a specific config file (repeatable) | `ATMOS_CONFIG` |
-| `--config-path` | Load config from a directory (repeatable) | `ATMOS_CONFIG_PATH` |
+| `--config` / `--config-path` | Load a config file / a config directory (repeatable) | `ATMOS_CONFIG` / `ATMOS_CONFIG_PATH` |
 | `--profile` | Activate profiles (comma-separated) | `ATMOS_PROFILE` |
 | `--edition` | Pin defaults to an edition for this run | `ATMOS_EDITION` |
 | `--logs-level` | `Trace`, `Debug`, `Info`, `Warning`, `Off` | `ATMOS_LOGS_LEVEL` |
 | `--logs-file` | Log destination, for example `/dev/stdout` | `ATMOS_LOGS_FILE` |
-| `--no-color` | Disable color; overrides every other color setting | `NO_COLOR` |
+| `--no-color` | Disable color; beats every other color setting | `NO_COLOR` |
 | `--force-color` / `--force-tty` | Force color or TTY mode | `ATMOS_FORCE_COLOR` / `ATMOS_FORCE_TTY` |
 | `--pager` | Enable, disable or choose a pager | `ATMOS_PAGER` |
 | `--redirect-stderr` | Send stderr to a file or descriptor | - |
 | `--settings-list-merge-strategy` | `replace`, `append` or `merge` for this run | `ATMOS_SETTINGS_LIST_MERGE_STRATEGY` |
 | `--version` | Print the Atmos version | - |
 
-`--chdir` changes the process directory before anything loads; `--base-path` is only a path prefix used when joining
-paths. Flags that many commands share but are not global include `--stack`, `--identity` (`-i`, `--identity=false`
-turns Atmos auth off), `--format`, `--query`, `--process-templates`, `--process-functions` and `--skip`.
+`--chdir` changes the process directory before any config loads; `--base-path` is only a prefix for joining paths.
+Shared but not global: `--stack`, `--identity` (`-i`; `--identity=false` turns Atmos auth off), `--format`,
+`--query`, `--process-templates`, `--process-functions`, `--skip`.
 
 See [Global flags](/cli/global-flags).
 
@@ -749,8 +591,8 @@ See [Global flags](/cli/global-flags).
 
 ### 5.1 `vendor.yaml` and `atmos vendor pull`
 
-Root modules must exist on disk. Vendoring copies external code (components, stacks, other files) into your
-repository, so you review changes with `git diff` and choose when to update.
+Root modules must exist on disk. Vendoring copies external components, stacks and files into your repository, so
+you review changes with `git diff` and choose when to update.
 
 ```yaml
 # vendor.yaml
@@ -759,55 +601,42 @@ kind: AtmosVendorConfig
 metadata:
   name: my-vendor-config
 spec:
-  imports:
-    - vendor/networking.yaml
+  imports: [vendor/networking.yaml]
   sources:
     - component: vpc
       source: "github.com/acme/components.git//modules/vpc?ref={{ .Version }}"
       version: "1.4.0"
-      targets:
-        - "components/terraform/vpc/{{ .Version }}"
-      included_paths:
-        - "**/*.tf"
-      excluded_paths:
-        - "**/*.yaml"
-      tags:
-        - networking
+      targets: ["components/terraform/vpc/{{ .Version }}"]
+      included_paths: ["**/*.tf"]
+      excluded_paths: ["**/*.yaml"]
+      tags: [networking]
 ```
 
-- `source` accepts go-getter URLs (Git, GitHub shorthand, S3, GCS, HTTP), `oci://` images and local paths. Pin a
-  version with `?ref=`. `{{ .Component }}` and `{{ .Version }}` are the template variables in `source` and
-  `targets`.
-- `targets` can list several destinations. `included_paths` / `excluded_paths` filter files with globs.
-- Atmos uses the `vendor.yaml` in the directory you run from, or the one named by `vendor.base_path` in `atmos.yaml`
-  (a file or a directory of manifests).
-- A `component.yaml` inside a component folder is the legacy, one-component form.
+- `source` takes go-getter URLs (Git, GitHub shorthand, S3, GCS, HTTP), `oci://` images and local paths; pin with
+  `?ref=`. `{{ .Component }}` and `{{ .Version }}` work in `source` and `targets`. `targets` can list several
+  destinations; `included_paths` / `excluded_paths` filter files with globs.
+- Atmos reads the `vendor.yaml` in the directory you run from, or the file or directory set in `vendor.base_path` in
+  `atmos.yaml`. A `component.yaml` inside one component folder is the legacy form.
 
-```bash
-atmos vendor pull                     # everything in vendor.yaml
-atmos vendor pull -c vpc              # one component
-atmos vendor pull --tags networking   # sources with any of these tags
-atmos vendor pull --dry-run
-atmos vendor list
-```
-
+- `atmos vendor pull` pulls everything in `vendor.yaml`; `-c vpc` pulls one component; `--tags networking` pulls
+  the sources with any of those tags; `--dry-run` previews.
 - Each pull writes `vendor.lock.yaml` with a SHA-256 receipt per file; `atmos vendor verify` checks for drift.
-- For scheme-less GitHub URLs (`github.com/org/repo.git`), Atmos uses HTTPS and injects `ATMOS_GITHUB_TOKEN` or
-  `GITHUB_TOKEN`. A full `git::https://...` URL is used as written.
+- Scheme-less GitHub URLs (`github.com/org/repo.git`) use HTTPS with `ATMOS_GITHUB_TOKEN` or `GITHUB_TOKEN` injected; a
+  full `git::https://...` URL is used as written.
 
 See [Vendoring](/vendor), [vendor.yaml](/vendor/vendor-config) and [vendor pull](/cli/commands/vendor/pull).
 
 ### 5.2 Workflows
 
-Workflows are named, versioned runbooks of steps. Files live under `workflows.base_path` (default
-`stacks/workflows`) and each has a top-level `workflows` map.
+Workflows are named, versioned runbooks. Files live under `workflows.base_path` (default `stacks/workflows`), each
+with a top-level `workflows` map.
 
 ```yaml
 # stacks/workflows/networking.yaml
 workflows:
   deploy-networking:
     description: Deploy networking in order
-    stack: plat-ue2-prod            # default stack for atmos steps
+    stack: plat-ue2-prod                      # default stack for Atmos steps
     steps:
       - command: terraform apply vpc -auto-approve
       - name: dns
@@ -817,102 +646,83 @@ workflows:
         command: ./scripts/smoke-test.sh
 ```
 
-- A step with `command` and no `type` is an **Atmos command**: write it without the leading `atmos`. Use
-  `type: shell` for shell commands. Many other step types exist (prompts, tables, scripts and more).
-- Steps run in order. Unnamed steps get names `step1`, `step2`, and so on.
-- Stack priority, lowest to highest: a `-s` inside the step command, the workflow `stack`, the step `stack`, then the
-  `--stack` flag on `atmos workflow`.
+- A step with `command` and no `type` is an **Atmos command**, written without the leading `atmos`. Use
+  `type: shell` for shell commands; many other step types exist (prompts, tables, scripts).
+- Steps run in order; unnamed steps are named `step1`, `step2`, and so on.
+- Stack priority, lowest to highest: a `-s` inside the step command, the workflow `stack`, the step `stack`, the
+  `--stack` flag of `atmos workflow`.
 
 ```bash
-atmos workflow deploy-networking                    # found by name if unique
-atmos workflow deploy-networking -f networking      # file relative to workflows.base_path
-atmos workflow deploy-networking -s plat-ue2-dev    # same steps, another stack
-atmos workflow deploy-networking --from-step dns
-atmos workflow deploy-networking --dry-run
-atmos workflow                                      # interactive UI
+atmos workflow deploy-networking                  # found by name when unique
+atmos workflow deploy-networking -f networking    # file relative to workflows.base_path
+atmos workflow deploy-networking -s plat-ue2-dev --from-step dns --dry-run
+atmos workflow                                    # interactive UI
 ```
 
-Workflows are best for multi-step orchestration; custom commands are best for new first-class CLI commands. Each can
-call the other.
+Workflows suit multi-step orchestration; custom commands suit new first-class CLI commands. Each can call the other.
 
 See [Workflows](/workflows), [atmos workflow](/cli/commands/workflow) and [Step types](/steps/type).
 
 ### 5.3 Custom commands
 
-Custom commands extend the CLI. Define them in the `commands` list of `atmos.yaml` (or in a `.atmos.d/` fragment);
-they appear in `atmos help`.
+Custom commands extend the CLI. Define them in the `commands` list of `atmos.yaml` (or a `.atmos.d/` fragment); they
+show up in `atmos help`.
 
 ```yaml
 commands:
   - name: deploy
-    description: Plan and apply a component
+    description: Plan a component in a stack
     arguments:
       - name: component
-        description: Component to deploy
+        description: Component to plan
         required: true
     flags:
       - name: stack
         shorthand: s
-        description: Stack to deploy to
+        description: Stack to use
         required: true
-      - name: dry-run
-        type: bool
-        description: Plan only
-    env:
-      - key: ATMOS_STACK
-        value: "{{ .Flags.stack }}"
     steps:
       - atmos terraform plan {{ .Arguments.component }} -s {{ .Flags.stack }}
 ```
 
-```bash
-atmos deploy vpc -s plat-ue2-dev
-```
+Run it with `atmos deploy vpc -s plat-ue2-dev`.
 
 - `name` and `description` are required. Arguments are positional (`{{ .Arguments.<name> }}`); flags have a long name,
   optional `shorthand`, `type` (`string` default, `bool`, `int`), `required` and `default` (`{{ .Flags.<name> }}`).
-  Anything after `--` is in `{{ .TrailingArgs }}`.
+  Text after `--` is `{{ .TrailingArgs }}`.
 - Plain string steps are **shell** commands, so they include `atmos` when they call Atmos. Structured steps use the
-  same step types as workflows (`type: atmos`, `type: shell`, prompts and more).
-- `env` exports variables to every step. Nested `commands` (or a path name such as `name: list stacks`) build
+  workflow step types (`type: atmos`, `type: shell`, prompts and more).
+- `env` (a list of `key` / `value` pairs) exports variables to every step. Nested `commands` (or a path name such as `name: list stacks`) build
   subcommands; `aliases` add extra names.
-- A `component:` block (with an argument and flag marked `provides: component` / `provides: stack`) defines a custom
-  component type and exposes its stack configuration as `{{ .Component.vars... }}`.
+- A `component:` block, with an argument and a flag marked `provides: component` / `provides: stack`, defines a custom
+  component type and exposes its stack configuration as `{{ .Component.vars.<name> }}`.
 
 See [Custom commands](/cli/configuration/commands).
 
 ## 6. YAML functions and templates (basics) (10%)
 
-YAML functions are YAML tags. Write the tag outside the quotes: `key: !env NAME` is a function, while
+YAML functions are YAML tags. Keep the tag outside the quotes: `key: !env NAME` calls the function, while
 `key: "!env NAME"` is literal text under current editions.
 
 ### 6.1 `!env` and `!exec`
 
 ```yaml
 vars:
-  api_key: !env API_KEY                  # empty string (and a warning) if unset
-  app_name: !env APP_NAME my-app         # default after a space
-  title: !env 'APP_TITLE "my app"'       # default with spaces
+  api_key: !env API_KEY              # empty string plus a warning if unset
+  app_name: !env APP_NAME my-app     # default after a space
+  title: !env 'APP_TITLE "my app"'   # default containing spaces
   git_sha: !exec git rev-parse HEAD
-  subnets: !exec ./get-subnets.sh        # JSON output becomes a list or map
+  subnets: !exec ./get-subnets.sh    # JSON output becomes a list or map
 ```
 
-`!env NAME [default]` looks up, in order:
-
-1. The component's merged `env` section (globals, imports, base components, the component).
-2. The OS environment.
-3. The default argument.
-
-YAML functions in one section are resolved in a single pass, so `!env` cannot read a variable that another YAML
-function in the same section creates.
-
-`!exec <script>` runs a shell command (inline or a script file) with a built-in POSIX-style interpreter and assigns
-its stdout. A plain result (string, number, boolean) is used as is; for a list or map the script must print JSON,
-which Atmos decodes. Do not use `!exec atmos terraform output ...`; use `!terraform.output` instead (simpler syntax,
-handles complex types, cached).
-
-In stack component values, Go templates are rendered **before** YAML functions run, so a function's arguments can
-come from a template, for example `!terraform.output vpc {{ .stack }} vpc_id`.
+- `!env NAME [default]` looks in the component's merged `env` section first (globals, imports, base components, the
+  component), then the OS environment, then the default. Functions in a section resolve in a single pass, so `!env`
+  cannot read a variable that another YAML function in the same section creates.
+- `!exec` runs a shell command or script with a built-in POSIX-style interpreter and assigns its stdout. Plain
+  results are used as is; for lists and maps the script must print JSON, which Atmos decodes.
+- Do not use `!exec atmos terraform output ...`: `!terraform.output` is simpler, handles complex types and caches.
+- In stack values, Go templates render **before** YAML functions, so arguments can come from templates:
+  `!terraform.output vpc {{ .stack }} vpc_id`.
 
 See [!env](/functions/yaml/env) and [!exec](/functions/yaml/exec).
 
@@ -920,125 +730,96 @@ See [!env](/functions/yaml/env) and [!exec](/functions/yaml/exec).
 
 ```yaml
 vars:
-  network: !include config/network.yaml            # base_path-relative
-  tags: !include ./tags.json                       # relative to this manifest
+  network: !include config/network.yaml               # relative to base_path
+  tags: !include ./tags.json                          # relative to this manifest
   first_subnet: !include config/net.yaml .subnets[0]  # YQ expression
-  legacy: !include ../legacy/terraform.tfvars      # HCL becomes YAML data
-  readme: !include docs/notes.md                   # unknown extension: a string
-  settings: !include catalog/settings.yaml | eval  # evaluate functions inside
-env: !include .env                                 # dotenv file becomes a map
+  legacy: !include ../legacy/terraform.tfvars         # HCL parsed into data
+  notes: !include docs/notes.md                       # other extensions: a string
+  settings: !include catalog/settings.yaml | eval     # evaluate functions inside
+env: !include .env                                    # dotenv file becomes a map
 ```
 
-- Syntax: `!include <path> [<yq-expression>] [| eval]`.
-- Format comes from the extension: `.json`, `.yaml`/`.yml`, `.hcl`/`.tf`/`.tfvars` are parsed into data;
-  `.env`-style files become maps; every other extension (or none) is a raw string. `!include.raw` always returns the
-  text.
-- Paths: absolute as written; `./` and `../` relative to the file that contains the tag; any other relative path
-  relative to `base_path`.
-- Remote files work through go-getter (`https://`, GitHub URLs, `s3::`, `gcs::`, `oci://` with a `//` path).
+- Syntax: `!include <path> [<yq-expression>] [| eval]`. The format comes from the extension: `.json`, `.yaml`/`.yml`
+  and `.hcl`/`.tf`/`.tfvars` are parsed; dotenv files become maps; anything else is a raw string (`!include.raw`
+  always returns text).
+- Paths: absolute as written; `./` and `../` relative to the file containing the tag; other relative paths relative
+  to `base_path`. Remote files work through go-getter (`https://`, GitHub URLs, `s3::`, `gcs::`, `oci://...//path`).
 - Included content is **data**: YAML functions inside an included YAML file are not evaluated unless you add
-  `| eval`. Use imports when you need a manifest that is processed.
+  `| eval`. Use `import` when you want a manifest that Atmos processes.
 
 See [!include](/functions/yaml/include).
 
 ### 6.3 `!terraform.output` vs `!terraform.state`
 
-Both read another component's outputs with the same arguments:
+Both read another component's outputs and take the same arguments: `<component> [<stack>] <output or yq>`.
 
 ```yaml
 vars:
-  vpc_id: !terraform.state vpc vpc_id                    # current stack
-  shared_vpc: !terraform.state vpc plat-ue2-shared vpc_id   # another stack
+  vpc_id: !terraform.state vpc vpc_id                     # current stack
+  shared_vpc: !terraform.state vpc plat-ue2-shared vpc_id  # another stack
   first_subnet: !terraform.output vpc .private_subnet_ids[0]
   username: !terraform.state config '.username // "default-user"'
 ```
 
 | | `!terraform.output` | `!terraform.state` |
 |---|---|---|
-| How | Generates varfile and backend, selects workspace, runs `init` and `terraform output` | Reads the state file straight from the backend |
+| How | Writes varfile and backend, selects workspace, runs `init` and `output` | Reads the state file straight from the backend |
 | Speed | Slow: downloads providers, runs Terraform | Fast: no Terraform, no providers |
 | Backends | Any backend Terraform supports | `local`, `s3`, `gcs`, `azurerm` |
-| Arguments | `<component> [<stack>] <output or yq>` | same |
 
-- Prefer `!terraform.state` for speed when the backend is supported; use `!terraform.output` (or `!store`) for other
-  backends.
-- `!terraform.state` uses the component's `remote_state_backend` when one is configured.
-- A YQ default with `//` covers a component that is not provisioned yet or a missing output. Backend or
-  authentication failures are still errors, even with a default.
-- Skip them while inspecting configuration with `--skip=terraform.state`, `--skip=terraform.output` or
+- Prefer `!terraform.state` when the backend is supported; use `!terraform.output` (or `!store`) otherwise.
+  `!terraform.state` reads through `remote_state_backend` when one is configured.
+- A YQ default with `//` covers an unprovisioned component or a missing output. Backend and authentication failures
+  are still errors, even with a default.
+- Avoid the lookups while inspecting with `--skip=terraform.state`, `--skip=terraform.output` or
   `--process-functions=false`.
 
 See [!terraform.output](/functions/yaml/terraform.output) and [!terraform.state](/functions/yaml/terraform.state).
 
 ### 6.4 When Go templates are evaluated
 
-Templates in stack manifests are on by default (`templates.settings.enabled: true`, with Sprig and Gomplate
-functions). They are processed at different phases:
+Templates are on by default (`templates.settings.enabled: true`, with Sprig and Gomplate functions). The phases:
 
-- **Stack manifest templates** are rendered **last**: after all imports are merged, inheritance is applied and the
-  component in the stack is found. The context is everything `atmos describe component` returns, such as `.vars`,
-  `.settings`, `.env`, `.metadata`, `.atmos_component`, `.atmos_stack`, `.atmos_stack_file` and `.workspace`.
+- **Stack manifest templates** render **last**: after imports are merged, inheritance is applied and the component
+  is found in the stack. Their context is what `atmos describe component` returns: `.vars`, `.settings`, `.env`,
+  `.metadata`, `.atmos_component`, `.atmos_stack`, `.atmos_stack_file`, `.workspace` and more. Example:
+  `terraform.vars.tags.atmos_stack: "{{ .atmos_stack }}"` tags every Terraform component with its stack name.
 
-```yaml
-terraform:
-  vars:
-    tags:
-      atmos_component: "{{ .atmos_component }}"
-      atmos_stack: "{{ .atmos_stack }}"
-      workspace: "{{ .workspace }}"
-```
-
-- **Import templates** are rendered **first**, before imports are processed, using only the static `context` of the
-  import entry. `.yaml.tmpl` / `.yml.tmpl` files are always rendered as templates.
-- **YAML functions** in stack values run after the templates are rendered. Inside `locals`, YAML functions resolve
-  before templates.
-- **Vendoring** templates (`{{ .Version }}`) are rendered by `atmos vendor pull`; custom command templates
+- **Import templates** render **first**, before imports are processed, with only the import's static `context`.
+  `.yaml.tmpl` / `.yml.tmpl` files are always rendered.
+- **YAML functions** in stack values run after the templates (inside `locals`, functions run first).
+- Vendoring templates (`{{ .Version }}`) render during `atmos vendor pull`; custom command templates
   (`{{ .Arguments.x }}`) when the command runs.
 
-Useful controls:
-
-- `templates.settings.evaluations: 2` adds a second pass, for templates that produce templates.
-- Keep text for another tool (Helm, ArgoCD, Datadog) with ``{{`{{ .value }}`}}``, or set
-  `skip_templates_processing: true` on the import.
-- `atmos describe component <c> -s <s> --process-templates=false` shows the configuration before rendering.
-- Templates are an escape hatch. Functions such as `atmos.Component` can slow every command that evaluates them.
+Controls: `templates.settings.evaluations: 2` adds a second pass. Pass text through to another tool (Helm, ArgoCD,
+Datadog) with ``{{`{{ .value }}`}}``, or set `skip_templates_processing: true` on the import. View the configuration
+before rendering with `--process-templates=false`. Treat templates as an escape hatch: functions like
+`atmos.Component` slow down every command that evaluates them.
 
 See [Templates](/templates).
 
 ## Key Concepts Cheat Sheet
 
-### Configuration
+### Configuration and stacks
 
 | Concept | Remember |
 |---|---|
-| `atmos.yaml` | CLI configuration: paths, naming, settings; not a stack manifest |
+| `atmos.yaml` | CLI configuration (paths, naming, settings), not a stack manifest |
 | `base_path: "."` | Relative to the `atmos.yaml` directory, not the current directory |
-| Folders | `components.terraform.base_path`, `stacks.base_path`, `workflows.base_path` are relative to `base_path` |
+| Folders | Component, stack and workflow base paths are relative to `base_path` |
 | Top-level stacks | `stacks.included_paths` minus `stacks.excluded_paths` |
 | `_defaults.yaml` | Convention; excluded by glob; must be imported explicitly |
-| Stack name priority | `name` in manifest > `name_template` > `name_pattern` > file name |
-| Config discovery | flags > env > profiles > `./atmos.yaml` > Git root > parent dirs > home > system |
-| `.atmos.d/` | Fragments auto-merged (Git root first, then next to `atmos.yaml`) |
+| Stack name | `name` in manifest > `name_template` > `name_pattern` > file name |
+| Config discovery | flags > env > profiles > `./atmos.yaml` > Git root > parents > home > system |
 | CLI config `import` | String entries optional, object entries required; main file wins |
-| Edition | `edition: "2026-12"` pins defaults; explicit config always wins |
-| Toolchain | `.tool-versions` + `atmos toolchain install`; `toolchain.lock.yaml` for checksums |
-| Pin Atmos | `version.use` in `atmos.yaml`, `--use-version` per run |
-
-### Stacks
-
-| Concept | Remember |
-|---|---|
+| Toolchain | `.tool-versions` + `atmos toolchain install`; `toolchain.lock.yaml`; `version.use` pins Atmos |
 | Import order | Imports in list order, then the importing file (last wins at the same level) |
 | Scope order | global < component type < base components < component < `overrides` |
-| Scope vs order | Component-level beats global-level, whatever the import order |
-| Maps | Deep-merged key by key |
-| Lists | Replaced by default; `list_merge_strategy: append` or `merge` to change |
-| `vars` | Terraform inputs (varfile) |
-| `env` | Process environment variables |
-| `settings` | Free-form data for Atmos and integrations; not passed to Terraform |
-| `metadata` | How Atmos treats the component |
-| `overrides` | File-scoped: this manifest and its imports; highest priority |
-| Imported overrides | Apply only to components imported after them |
+| Scope vs order | Component level beats global level, whatever the import order |
+| Maps / lists | Maps deep-merge; lists replace by default (`list_merge_strategy`) |
+| `vars` / `env` | Terraform inputs / process environment variables |
+| `settings` / `metadata` | Data for Atmos and integrations / how Atmos treats the component |
+| `overrides` | File-scoped (manifest + its imports); highest priority; imported ones affect later imports only |
 | `locals` | File-scoped, not inherited across imports, not passed to components |
 
 ### Components
@@ -1046,47 +827,43 @@ See [Templates](/templates).
 | Concept | Remember |
 |---|---|
 | `metadata.component` | Terraform folder; default is the Atmos component name |
-| `metadata.inherits` | List; later bases win; own values win over all |
-| `metadata.type: abstract` | Blueprint; plan/apply/deploy refused; hidden from `list components` |
-| Not inherited | `metadata.inherits` and `metadata.type` |
-| `metadata.enabled: false` | Component skipped, no error |
-| `metadata.locked: true` | `plan` allowed; `apply`, `deploy`, `destroy`, `import`, `state`, `taint` refused |
+| `metadata.inherits` | List; later bases win; the component's own values win over all |
+| `type: abstract` | Blueprint; plan/apply/deploy refused; hidden from `list components` |
+| Never inherited | `metadata.inherits` and `metadata.type` |
+| `enabled: false` | Component skipped, no error |
+| `locked: true` | `plan` works; `apply`, `deploy`, `destroy`, `import`, `state`, `taint` refused |
 | Backend | `backend_type` + `backend.<type>`; Atmos writes `backend.tf.json` |
 | `workspace_key_prefix` | explicit > `metadata.name` > `metadata.component` > Atmos component name |
 | Workspace | Stack name; `<stack>-<component>` when `metadata.component` differs |
-| Workspace override | template > pattern > literal `terraform_workspace` |
+| Workspace override | `terraform_workspace_template` > `_pattern` > `terraform_workspace` |
 
 ### Commands
 
 | Task | Command |
 |---|---|
-| Plan | `atmos terraform plan vpc -s dev` |
-| Apply with approval prompt | `atmos terraform apply vpc -s dev` |
-| Apply the saved plan | `atmos terraform apply vpc -s dev --from-plan` |
+| Plan, then apply the saved plan | `atmos terraform plan vpc -s dev`, then `apply vpc -s dev --from-plan` |
 | Apply without a prompt | `atmos terraform deploy vpc -s dev` |
-| Pass native flags | `atmos terraform plan vpc -s dev -- -refresh=false` |
+| Native Terraform flags | `atmos terraform plan vpc -s dev -- -refresh=false` |
 | Final config of a component | `atmos describe component vpc -s dev` |
-| All stacks, some sections | `atmos describe stacks --sections=vars` |
-| CLI config after merging | `atmos describe config` |
-| Stacks with a component | `atmos list stacks -c vpc` |
+| Merged CLI config | `atmos describe config` |
+| Stacks containing a component | `atmos list stacks -c vpc` |
 | Include abstract components | `atmos list components --abstract` |
 | Check manifests | `atmos validate stacks` |
 | Pull vendored code | `atmos vendor pull [-c vpc] [--tags t]` |
 | Run a workflow | `atmos workflow <name> [-f file] [-s stack]` |
-| Run from another directory | `atmos -C /path/to/repo <command>` |
+| Run against another directory | `atmos -C /path/to/repo <command>` |
 
 ### YAML functions and templates
 
 | Concept | Remember |
 |---|---|
 | `!env NAME default` | Component `env` section, then OS env, then default |
-| `!exec` | Shell output; JSON output becomes a list or map |
+| `!exec` | Shell stdout; JSON output becomes a list or map |
 | `!include` | Parsed by extension; data only unless `\| eval`; `./` is file-relative |
 | `!terraform.state` | Reads the backend directly; fast; `local`, `s3`, `gcs`, `azurerm` |
 | `!terraform.output` | Runs `init` and `output`; slower; any backend |
-| `//` in YQ | Default when the component is not provisioned or the output is missing |
+| `//` in a YQ expression | Default for an unprovisioned component or a missing output |
 | Tag placement | `!env X` is a function; `"!env X"` is a literal string |
 | Stack templates | Rendered last, after merging; context = `describe component` output |
 | Import templates | Rendered first, with the import's static `context` |
-| Order in values | Templates first, then YAML functions (inside `locals`: functions first) |
-| Escape a template | ``{{`{{ ... }}`}}`` |
+| Templates vs functions | In stack values templates run first; in `locals` functions run first |

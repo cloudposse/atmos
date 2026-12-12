@@ -1,0 +1,9 @@
+question: 29
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.tags
+    equals:
+      Namespace: acme
+      ManagedBy: platform
+      Service: database
+      Stage: prod

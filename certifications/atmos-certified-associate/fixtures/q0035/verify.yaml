@@ -1,0 +1,10 @@
+question: 35
+checks:
+  - args: [list, stacks]
+    output_contains: [prod-ue2, prod-uw2]
+  - args: [describe, component, vpc, -s, prod-ue2, --format, json]
+    query: vars.nat_gateway_enabled
+    equals: true
+  - args: [describe, component, vpc, -s, prod-uw2, --format, json]
+    query: vars.nat_gateway_enabled
+    equals: true

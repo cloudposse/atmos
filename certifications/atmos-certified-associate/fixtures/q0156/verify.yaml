@@ -1,0 +1,11 @@
+question: 156
+checks:
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "backend.bucket"
+    equals: "fintech-prod-tfstate"
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "backend.encrypt"
+    equals: true
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "backend.region"
+    equals: "us-east-1"

@@ -1,0 +1,8 @@
+question: 42
+checks:
+  - args: [describe, component, rds/replica, -s, prod, --format, json]
+    query: backend.workspace_key_prefix
+    equals: rds
+  - args: [describe, component, rds/replica, -s, prod, --format, json]
+    query: workspace
+    equals: prod-rds-replica

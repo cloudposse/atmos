@@ -1,0 +1,15 @@
+# Fixture for question 162 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+  helmfile:
+    base_path: "components/helmfile"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  excluded_paths:
+    - "**/_defaults.yaml"
+  name_template: "{{ .vars.tenant }}-{{ .vars.stage }}"

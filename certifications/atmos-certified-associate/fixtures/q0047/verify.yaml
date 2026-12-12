@@ -1,0 +1,5 @@
+question: 47
+checks:
+  - args: [describe, component, eks/blue, -s, staging, --format, json]
+    query: workspace
+    equals: acme-staging-eks-blue

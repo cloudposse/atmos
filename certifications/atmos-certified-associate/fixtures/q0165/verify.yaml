@@ -1,0 +1,5 @@
+question: 165
+checks:
+  - args: [describe, config, --format, json]
+    query: "logs.level"
+    equals: "Info"

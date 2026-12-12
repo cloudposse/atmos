@@ -1,0 +1,5 @@
+question: 147
+checks:
+  - args: [describe, component, bucket, -s, payments-sandbox, --format, json]
+    query: "vars.bucket_name"
+    equals: "<no value>-payments-sandbox"

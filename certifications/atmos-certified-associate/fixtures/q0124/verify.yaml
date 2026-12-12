@@ -1,0 +1,11 @@
+question: 124
+checks:
+  - args: [describe, component, iam/role, -s, core-staging, --format, json]
+    query: "component"
+    equals: "iam/role"
+  - args: [describe, component, iam/role, -s, core-staging, --format, json]
+    query: "component_info.component_type"
+    equals: "terraform"
+  - args: [describe, component, iam/role, -s, core-staging, --format, json]
+    query: "vars.role_name"
+    equals: "deployer"

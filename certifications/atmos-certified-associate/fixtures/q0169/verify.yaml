@@ -1,0 +1,4 @@
+question: 169
+checks:
+  - args: [vendor, pull, --tags, storage, --dry-run]
+    output_contains: ["bucket (1.4.0)"]

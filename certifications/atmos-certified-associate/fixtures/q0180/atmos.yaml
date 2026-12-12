@@ -1,0 +1,26 @@
+# Fixture for question 180 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  excluded_paths:
+    - "**/_defaults.yaml"
+  name_template: "{{ .vars.tenant }}-{{ .vars.stage }}"
+commands:
+  - name: dns
+    description: DNS helper commands.
+    commands:
+      - name: flush
+        description: Flush the resolver cache for a zone.
+        flags:
+          - name: zone
+            shorthand: z
+            description: The DNS zone to flush.
+            required: true
+        steps:
+          - echo "Flushing {{ .Flags.zone }}"

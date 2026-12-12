@@ -1,0 +1,8 @@
+question: 34
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.xlarge
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.sizing.allocated_storage
+    equals: 500

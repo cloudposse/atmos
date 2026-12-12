@@ -1,0 +1,5 @@
+question: 25
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: vars.name
+    equals: acme-prod-vpc

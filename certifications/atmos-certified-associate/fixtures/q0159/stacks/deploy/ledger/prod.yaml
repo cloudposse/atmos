@@ -1,0 +1,14 @@
+import:
+  - catalog/dns/defaults
+vars:
+  tenant: ledger
+  stage: prod
+terraform:
+  overrides:
+    vars:
+      record_ttl: 30
+components:
+  terraform:
+    dns:
+      vars:
+        record_ttl: 120

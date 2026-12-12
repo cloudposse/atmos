@@ -1,0 +1,8 @@
+question: 162
+checks:
+  - args: [describe, component, dns, -s, payments-staging, --format, json]
+    query: "env.TF_IN_AUTOMATION"
+    equals: "true"
+  - args: [describe, component, ingress, -s, payments-staging, --format, json]
+    query: "env"
+    equals: {}

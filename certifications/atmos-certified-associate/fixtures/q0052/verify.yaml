@@ -1,0 +1,8 @@
+question: 52
+checks:
+  - args: [describe, component, rds-orders, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.large
+  - args: [describe, component, rds-orders, -s, prod, --format, json]
+    query: vars.name
+    equals: orders

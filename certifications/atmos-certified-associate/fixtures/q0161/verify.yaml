@@ -1,0 +1,8 @@
+question: 161
+checks:
+  - args: [describe, component, bucket-ledger, -s, ledger-prod, --format, json]
+    query: "vars.sse_algorithm"
+    equals: "aws:kms"
+  - args: [describe, component, bucket-ledger, -s, ledger-prod, --format, json]
+    query: "vars.versioning_enabled"
+    equals: true

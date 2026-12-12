@@ -1,0 +1,5 @@
+question: 159
+checks:
+  - args: [describe, component, dns, -s, ledger-prod, --format, json]
+    query: "vars.record_ttl"
+    equals: 30

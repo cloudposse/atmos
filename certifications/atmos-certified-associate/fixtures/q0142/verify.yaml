@@ -1,0 +1,5 @@
+question: 142
+checks:
+  - args: [describe, component, bucket-statements, -s, payments-prod, --format, json]
+    query: "vars.bucket_name"
+    equals: "payments-prod-statements"

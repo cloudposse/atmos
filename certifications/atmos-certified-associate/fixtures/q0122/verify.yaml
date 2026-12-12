@@ -1,0 +1,11 @@
+question: 122
+checks:
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "vars.tags.CostCenter"
+    equals: "200"
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "vars.tags.Team"
+    equals: "payments"
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "vars.tags.Compliance"
+    equals: "pci"

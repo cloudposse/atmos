@@ -1,0 +1,8 @@
+question: 15
+checks:
+  - args: [describe, component, rds, -s, staging, --format, json]
+    query: vars.port
+    equals: "6432"
+  - args: [describe, component, rds, -s, staging, --format, json]
+    query: vars.backup_window
+    equals: 03:00-04:00

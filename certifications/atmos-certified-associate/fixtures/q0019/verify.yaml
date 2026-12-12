@@ -1,0 +1,8 @@
+question: 19
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: vars.owner
+    equals: platform-team
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.owner
+    equals: data-team

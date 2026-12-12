@@ -1,0 +1,8 @@
+question: 164
+checks:
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "vars.policy.Version"
+    equals: "2012-10-17"
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "vars.policy.Statement[0].Effect"
+    equals: "Deny"

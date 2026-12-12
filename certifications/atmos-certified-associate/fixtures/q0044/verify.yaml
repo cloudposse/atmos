@@ -1,0 +1,4 @@
+question: 44
+checks:
+  - args: [kubeconfig, --help]
+    output_contains: [cluster, AWS region of the cluster]

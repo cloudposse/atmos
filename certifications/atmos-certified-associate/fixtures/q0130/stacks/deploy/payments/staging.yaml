@@ -1,0 +1,10 @@
+vars:
+  tenant: payments
+  stage: staging
+env:
+  FINTECH_DATA_TIER: gold
+components:
+  terraform:
+    bucket:
+      vars:
+        data_tier: !env FINTECH_DATA_TIER standard

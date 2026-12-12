@@ -1,0 +1,5 @@
+question: 150
+checks:
+  - args: [describe, component, dns, -s, core-sandbox, --format, json]
+    query: "vars.zone_name"
+    equals: "sandbox.fintech.example"

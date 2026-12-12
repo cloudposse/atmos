@@ -1,0 +1,8 @@
+question: 125
+checks:
+  - args: [describe, component, dns, -s, ledger-prod, --format, json]
+    query: "vars.zone_name"
+    equals: "ledger.example.com"
+  - args: [describe, component, dns, -s, ledger-prod, --format, json]
+    query: "vars.tenant"
+    equals: "ledger"

@@ -1,0 +1,8 @@
+vars:
+  tenant: core
+  stage: sandbox
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: sandbox.fintech.example

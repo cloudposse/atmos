@@ -1,0 +1,8 @@
+question: 127
+checks:
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "backend_type"
+    equals: "s3"
+  - args: [describe, component, bucket, -s, payments-prod, --format, json]
+    query: "backend.bucket"
+    equals: "fintech-prod-tfstate"

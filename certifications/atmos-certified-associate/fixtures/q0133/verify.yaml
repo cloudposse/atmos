@@ -1,0 +1,11 @@
+question: 133
+checks:
+  - args: [describe, component, dns-private, -s, payments-prod, --format, json]
+    query: "component"
+    equals: "dns"
+  - args: [describe, component, dns-public, -s, payments-prod, --format, json]
+    query: "component"
+    equals: "dns"
+  - args: [describe, component, dns-private, -s, payments-prod, --format, json]
+    query: "vars.private_zone"
+    equals: true

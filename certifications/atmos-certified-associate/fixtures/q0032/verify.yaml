@@ -1,0 +1,11 @@
+question: 32
+checks:
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.region
+    equals: us-east-2
+  - args: [describe, component, ingress-nginx, -s, dev, --format, json]
+    query: vars
+    equals:
+      namespace: acme
+      stage: dev
+      replicas: 2

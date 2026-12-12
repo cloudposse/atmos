@@ -1,0 +1,23 @@
+vars:
+  tenant: ledger
+  stage: prod
+components:
+  terraform:
+    bucket/base:
+      metadata:
+        type: abstract
+      vars:
+        versioning_enabled: true
+        sse_algorithm: AES256
+    bucket/pci:
+      metadata:
+        type: abstract
+        inherits: [bucket/base]
+      vars:
+        sse_algorithm: aws:kms
+    bucket-ledger:
+      metadata:
+        component: bucket
+        inherits: [bucket/pci]
+      vars:
+        retention_days: 2555

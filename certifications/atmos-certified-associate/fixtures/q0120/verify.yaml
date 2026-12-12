@@ -1,0 +1,8 @@
+question: 120
+checks:
+  - args: [describe, component, app-db, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.t3.medium
+  - args: [describe, component, app-db, -s, prod, --format, json]
+    query: vars.allocated_storage
+    equals: 50

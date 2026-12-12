@@ -1,0 +1,8 @@
+question: 24
+checks:
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: env.AWS_PROFILE
+    equals: acme-dev
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.node_count
+    equals: 2

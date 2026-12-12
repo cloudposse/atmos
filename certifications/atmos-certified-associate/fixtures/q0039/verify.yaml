@@ -1,0 +1,5 @@
+question: 39
+checks:
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: vars.cluster_name
+    equals: acme-prod-platform

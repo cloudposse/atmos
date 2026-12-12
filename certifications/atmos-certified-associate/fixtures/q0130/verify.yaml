@@ -1,0 +1,5 @@
+question: 130
+checks:
+  - args: [describe, component, bucket, -s, payments-staging, --format, json]
+    query: "vars.data_tier"
+    equals: "gold"

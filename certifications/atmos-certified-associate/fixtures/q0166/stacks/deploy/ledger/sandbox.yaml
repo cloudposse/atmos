@@ -1,0 +1,10 @@
+import:
+  - catalog/dns/missing-defaults
+vars:
+  tenant: ledger
+  stage: sandbox
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: sandbox.ledger.example

@@ -1,0 +1,11 @@
+question: 53
+checks:
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: vars.node_groups
+    equals:
+      - name: gpu
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: vars.addon_versions
+    equals:
+      coredns: v1.11.3
+      kube-proxy: v1.31.0

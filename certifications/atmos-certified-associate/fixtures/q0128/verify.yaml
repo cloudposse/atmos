@@ -1,0 +1,5 @@
+question: 128
+checks:
+  - args: [describe, component, iam-role, -s, payments-prod, --format, json]
+    query: "env.AWS_PROFILE"
+    equals: "fintech-prod-admin"

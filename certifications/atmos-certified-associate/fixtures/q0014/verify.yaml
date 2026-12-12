@@ -1,0 +1,8 @@
+question: 14
+checks:
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: vars.engine_version
+    equals: "16.3"
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: vars.parameter_group
+    equals: pg-<no value>

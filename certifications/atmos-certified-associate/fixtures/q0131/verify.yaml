@@ -1,0 +1,8 @@
+question: 131
+checks:
+  - args: [list, stacks, --format, json]
+    query: "[0].Stack"
+    equals: "payments-prod"
+  - args: [describe, component, dns, -s, payments-prod, --format, json]
+    query: "vars.tenant"
+    equals: "payments"

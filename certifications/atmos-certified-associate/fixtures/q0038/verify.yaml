@@ -1,0 +1,10 @@
+question: 38
+checks:
+  - args: [list, stacks, --format, json]
+    query: "[0].Stack"
+    equals: acme-dev
+  - args: [list, stacks, --format, json]
+    query: "[2].Stack"
+    equals: acme-staging
+  - args: [validate, stacks]
+    exit_code: 0

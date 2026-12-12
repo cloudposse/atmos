@@ -1,0 +1,4 @@
+question: 46
+checks:
+  - args: [validate, stacks]
+    exit_code: 0

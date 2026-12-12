@@ -1,0 +1,8 @@
+question: 175
+checks:
+  - args: [list, components, --type, abstract, --format, json]
+    query: "[0].Component"
+    equals: "bucket/defaults"
+  - args: [list, components, --format, json]
+    query: "[0].Component"
+    equals: "bucket-statements"

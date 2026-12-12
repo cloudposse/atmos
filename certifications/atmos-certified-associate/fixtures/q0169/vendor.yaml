@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: fintech-vendor-config
+spec:
+  sources:
+    - component: bucket
+      source: "./upstream/bucket"
+      version: "1.4.0"
+      targets:
+        - "components/terraform/{{ .Component }}"
+      tags:
+        - storage

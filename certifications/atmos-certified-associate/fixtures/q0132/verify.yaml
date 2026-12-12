@@ -1,0 +1,5 @@
+question: 132
+checks:
+  - args: [describe, component, dns, -s, ledger-staging, --format, json]
+    query: "vars.record_ttl"
+    equals: 300

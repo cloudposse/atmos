@@ -1,0 +1,8 @@
+question: 146
+checks:
+  - args: [describe, component, dns-public, -s, ledger-prod, --format, json]
+    query: "workspace"
+    equals: "ledger-prod-dns-public"
+  - args: [describe, component, dns, -s, ledger-prod, --format, json]
+    query: "workspace"
+    equals: "ledger-prod"

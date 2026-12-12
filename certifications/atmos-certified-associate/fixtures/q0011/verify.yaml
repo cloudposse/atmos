@@ -1,0 +1,8 @@
+question: 11
+checks:
+  - args: [describe, component, eks, -s, staging, --format, json]
+    query: vars.kubernetes_version
+    equals: "1.29"
+  - args: [describe, component, eks, -s, staging, --format, json]
+    query: vars.node_count
+    equals: 2

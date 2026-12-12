@@ -1,0 +1,8 @@
+question: 17
+checks:
+  - args: [describe, component, eks, -s, staging, --format, json]
+    query: workspace
+    equals: staging
+  - args: [describe, component, vpc/egress, -s, staging, --format, json]
+    query: workspace
+    equals: staging-vpc-egress

@@ -1,0 +1,10 @@
+question: 56
+checks:
+  - args: [list, stacks]
+    output_contains: [prod]
+  - args: [describe, config, --format, json]
+    query: stacks.name_template
+    equals: "{{ .vars.stage }}"
+  - args: [describe, config, --format, json]
+    query: stacks.included_paths
+    equals: [deploy/**/*]

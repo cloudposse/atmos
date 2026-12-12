@@ -1,0 +1,8 @@
+question: 144
+checks:
+  - args: [describe, component, iam-role, -s, ledger-prod, --format, json]
+    query: "vars.trusted_principals[0]"
+    equals: "arn:aws:iam::111111111111:role/ci"
+  - args: [describe, component, iam-role, -s, ledger-prod, --format, json]
+    query: "vars.trusted_principals[1]"
+    equals: "arn:aws:iam::111111111111:role/break-glass"

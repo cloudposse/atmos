@@ -1,0 +1,14 @@
+vars:
+  tenant: payments
+  stage: prod
+components:
+  terraform:
+    bucket/defaults:
+      metadata:
+        type: abstract
+      vars:
+        versioning_enabled: true
+    bucket-statements:
+      metadata:
+        component: bucket
+        inherits: [bucket/defaults]

@@ -1,0 +1,15 @@
+vars:
+  tenant: payments
+  stage: staging
+terraform:
+  env:
+    TF_IN_AUTOMATION: "true"
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: staging.payments.example
+  helmfile:
+    ingress:
+      vars:
+        replicas: 2
