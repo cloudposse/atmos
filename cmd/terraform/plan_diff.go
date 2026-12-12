@@ -72,25 +72,39 @@ Example usage:
 			return err
 		}
 
-		// Build ConfigAndStacksInfo for TerraformPlanDiff
-		info := &schema.ConfigAndStacksInfo{
-			ComponentFromArg: component,
-			Stack:            stack,
-			SubCommand:       "plan-diff",
-			ComponentType:    cfg.TerraformComponentType,
-			ProcessTemplates: opts.ProcessTemplates,
-			ProcessFunctions: opts.ProcessFunctions,
-			SkipInit:         opts.SkipInit,
-		}
-
-		// Store plan file paths in AdditionalArgsAndFlags for backward compatibility
-		info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, "--orig="+orig)
-		if newPlan != "" {
-			info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, "--new="+newPlan)
-		}
+		info := newPlanDiffInfo(cmd, v, component, stack, orig, newPlan, opts)
 
 		return e.TerraformPlanDiff(&atmosConfig, info)
 	},
+}
+
+// newPlanDiffInfo builds the execution info for plan-diff.
+// Identity is the normalized --identity / ATMOS_IDENTITY selection. An empty
+// value leaves authentication on the configured default identity.
+func newPlanDiffInfo(
+	cmd *cobra.Command,
+	v *viper.Viper,
+	component, stack, orig, newPlan string,
+	opts *TerraformRunOptions,
+) *schema.ConfigAndStacksInfo {
+	info := &schema.ConfigAndStacksInfo{
+		ComponentFromArg: component,
+		Stack:            stack,
+		SubCommand:       "plan-diff",
+		ComponentType:    cfg.TerraformComponentType,
+		ProcessTemplates: opts.ProcessTemplates,
+		ProcessFunctions: opts.ProcessFunctions,
+		SkipInit:         opts.SkipInit,
+		Identity:         flags.ParseGlobalFlags(cmd, v).Identity.Value(),
+	}
+
+	// Store plan file paths in AdditionalArgsAndFlags for backward compatibility.
+	info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, "--orig="+orig)
+	if newPlan != "" {
+		info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, "--new="+newPlan)
+	}
+
+	return info
 }
 
 func init() {
