@@ -1422,7 +1422,8 @@ func processYAMLConfigFileWithContextInternal(
 		positions = hclPositions
 	}
 
-	if err := normalizeVariableLayers(stackConfigMap, relativeFilePath); err != nil {
+	deferredLayers, err := normalizeVariableLayers(stackConfigMap, relativeFilePath, atmosConfig)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -2073,6 +2074,10 @@ func processYAMLConfigFileWithContextInternal(
 	if err != nil {
 		return nil, nil, err
 	}
+	rawStackConfig, err := rawVariableLayerManifest(stackConfigMap, deferredLayers)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &schema.StackManifestProcessingResult{
 		DeepMergedConfig:          stackConfigsDeepMerged,
 		YAMLConfig:                yamlConfig,
@@ -2080,7 +2085,7 @@ func processYAMLConfigFileWithContextInternal(
 		ImportedUnitSources:       importedUnitSources,
 		ImportMetadata:            finalMetadata,
 		ImportsConfig:             importsConfig,
-		StackConfig:               stackConfigMap,
+		StackConfig:               rawStackConfig,
 		TerraformOverridesInline:  parentTerraformOverridesInline,
 		TerraformOverridesImports: parentTerraformOverridesImports,
 		HelmfileOverridesInline:   parentHelmfileOverridesInline,

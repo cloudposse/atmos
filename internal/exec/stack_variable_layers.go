@@ -3,14 +3,26 @@ package exec
 import (
 	"fmt"
 	"maps"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	m "github.com/cloudposse/atmos/pkg/merge"
+	"github.com/cloudposse/atmos/pkg/schema"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
+
+// deferredVariableLayer retains the source list for raw manifest inspection.
+type deferredVariableLayer struct {
+	kind, name string
+	layers     []any
+}
 
 // Normalize a component's ordered input files before inheritance merges its
 // manifest with others. Native -var-file replaces an entire variable value.
-func normalizeVariableLayers(manifest map[string]any, file string) error {
+func normalizeVariableLayers(manifest map[string]any, file string, config *schema.AtmosConfiguration) ([]deferredVariableLayer, error) {
+	var deferred []deferredVariableLayer
 	components, _ := manifest[cfg.ComponentsSectionName].(map[string]any)
 	for _, kind := range []string{cfg.TerraformComponentType, cfg.PackerComponentType} {
 		entries, _ := components[kind].(map[string]any)
@@ -20,16 +32,68 @@ func normalizeVariableLayers(manifest map[string]any, file string) error {
 			if !ok {
 				continue
 			}
-			vars := make(map[string]any)
-			for i, layer := range layers {
-				values, ok := layer.(map[string]any)
-				if !ok {
-					return fmt.Errorf("%w: %s: components.%s.%s.vars[%d] must resolve to a mapping", errUtils.ErrInvalidVarsSection, file, kind, name, i)
-				}
-				maps.Copy(vars, values)
+			vars, hasInclude, err := mergeVariableLayers(layers, file, kind, name, config)
+			if err != nil {
+				return nil, err
+			}
+			if hasInclude {
+				deferred = append(deferred, deferredVariableLayer{kind, name, layers})
 			}
 			component[cfg.VarsSectionName] = vars
 		}
 	}
-	return nil
+	return deferred, nil
+}
+
+func mergeVariableLayers(layers []any, file, kind, name string, config *schema.AtmosConfiguration) (map[string]any, bool, error) {
+	vars := make(map[string]any)
+	deferred := false
+	for i, layer := range layers {
+		if mapping, ok := layer.(map[string]any); ok {
+			maps.Copy(vars, mapping)
+			continue
+		}
+		if isDeferredVariableInclude(layer, config) {
+			// Any earlier assignment could be replaced by this include. Keep it
+			// visibly unresolved until a later mapping supplies a known value.
+			for key := range vars {
+				vars[key] = layer
+			}
+			deferred = true
+			continue
+		}
+		return nil, false, fmt.Errorf("%w: %s: components.%s.%s.vars[%d] must resolve to a mapping", errUtils.ErrInvalidVarsSection, file, kind, name, i)
+	}
+	return vars, deferred, nil
+}
+
+func isDeferredVariableInclude(layer any, config *schema.AtmosConfiguration) bool {
+	text, ok := layer.(string)
+	if !ok || config == nil || !config.DeferStackIncludes {
+		return false
+	}
+	if source, tagged := yamlsource.Decode(text); tagged {
+		return source.Tag == u.AtmosYamlFuncInclude
+	}
+	strict, err := u.ExplicitYAMLTags(config)
+	tag, _, _ := strings.Cut(text, " ")
+	return err == nil && !strict && tag == u.AtmosYamlFuncInclude
+}
+
+// Keep the ordered include expressions in StackConfig. Consumers of
+// DeepMergedConfig need a mapping even when an included file is unavailable.
+func rawVariableLayerManifest(manifest map[string]any, deferred []deferredVariableLayer) (map[string]any, error) {
+	if len(deferred) == 0 {
+		return manifest, nil
+	}
+	raw, err := m.DeepCopyMap(manifest)
+	if err != nil {
+		return nil, err
+	}
+	components := raw[cfg.ComponentsSectionName].(map[string]any)
+	for _, item := range deferred {
+		entries := components[item.kind].(map[string]any)
+		entries[item.name].(map[string]any)[cfg.VarsSectionName] = item.layers
+	}
+	return raw, nil
 }
