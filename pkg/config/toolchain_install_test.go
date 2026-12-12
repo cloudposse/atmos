@@ -1,12 +1,16 @@
 package config
 
 import (
+	"encoding/json"
 	"testing"
 
+	stjsonschema "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	configschema "github.com/cloudposse/atmos/pkg/config/schema"
+	"github.com/cloudposse/atmos/pkg/datafetcher"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -150,24 +154,51 @@ func TestInvalidToolchainInstallFailsCLIConfigLoad(t *testing.T) {
 }
 
 func TestToolchainPreferenceAtConfigLoad(t *testing.T) {
+	served, err := datafetcher.NewDataFetcher(nil).GetData(configschema.EmbeddedSource)
+	require.NoError(t, err)
+	compiled, err := stjsonschema.CompileString("config.json", string(served))
+	require.NoError(t, err)
+	validate := func(prefer any) error {
+		return compiled.Validate(map[string]any{"toolchain": map[string]any{"prefer": prefer}})
+	}
 	for _, tt := range []struct {
-		input string
+		input any
 		want  []string
 	}{
-		{"[nix, host, atmos]", []string{"nix", "host", "atmos"}},
-		{"[brew, apt, apk]", []string{"brew", "apt", "apk"}},
-		{"[mise]", nil},
+		{[]any{"nix", "host", "atmos"}, []string{"nix", "host", "atmos"}},
+		{[]any{"brew", "apt", "apk"}, []string{"brew", "apt", "apk"}},
+		{"brew", []string{"brew"}},
+		{"nix,host,atmos", []string{"nix", "host", "atmos"}},
+		{"", []string{}},
+		{"mise", nil},
+		{[]any{"mise"}, nil},
+		{"brew,mise", nil},
+		{"brew, apt", nil},
+		{"brew,", nil},
 	} {
-		t.Run(tt.input, func(t *testing.T) {
-			writeEditionTestConfig(t, "base_path: ./\ntoolchain:\n  prefer: "+tt.input+"\n")
+		input, err := json.Marshal(tt.input)
+		require.NoError(t, err)
+		t.Run(string(input), func(t *testing.T) {
+			writeEditionTestConfig(t, "base_path: ./\ntoolchain:\n  prefer: "+string(input)+"\n")
 			cfg, err := InitCliConfig(schema.ConfigAndStacksInfo{}, false)
 			if tt.want == nil {
+				require.Error(t, validate(tt.input))
 				require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 				require.ErrorContains(t, err, "toolchain.prefer")
 				return
 			}
+			require.NoError(t, validate(tt.input))
 			require.NoError(t, err)
-			require.Equal(t, tt.want, cfg.Toolchain.Prefer)
+			require.Equal(t, tt.want, append([]string{}, cfg.Toolchain.Prefer...))
 		})
 	}
+	t.Run("YAML function", func(t *testing.T) {
+		const tag = "!env TEST_PREFERRED_INSTALLERS"
+		t.Setenv("TEST_PREFERRED_INSTALLERS", "host,atmos")
+		writeEditionTestConfig(t, "base_path: ./\ntoolchain:\n  prefer: "+tag+"\n")
+		require.NoError(t, validate(tag))
+		cfg, err := InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+		require.NoError(t, err)
+		require.Equal(t, []string{"host", "atmos"}, cfg.Toolchain.Prefer)
+	})
 }
