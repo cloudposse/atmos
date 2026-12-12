@@ -1,0 +1,30 @@
+components:
+  terraform:
+    worker:
+      dependencies:
+        tools:
+          opentofu: "^1.10.0"
+      vars:
+        image: 'localhost:15501/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+      hooks:
+        image:
+          events: [before.terraform.apply]
+          kind: steps
+          on_failure: fail
+          with:
+            - name: image
+              type: container
+              action: build
+              provider: docker
+              artifacts:
+                images:
+                  - 'localhost:15501/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
+              with:
+                engine: buildx
+                context: .
+                dockerfile: deployment/Dockerfile
+                target: instance
+                platforms: [linux/amd64]
+                push: true
+                tags:
+                  - 'localhost:15501/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'

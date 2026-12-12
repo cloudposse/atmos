@@ -2024,6 +2024,33 @@
             }
           ],
           "description": "Paths lists glob patterns for this step's expected output files. Named Paths, not Files,\nsince artifacts aren't always known file-by-file (e.g. a directory glob)."
+        },
+        "images": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Images lists container image references (`registry/repository:tag`) this step is expected\nto publish. An image that does not resolve in its registry is a missing artifact, exactly\nlike a Paths pattern that matches nothing. Unlike Paths, an image is remote state: with no\nInputs declared, existence alone decides freshness and no local checksum record is needed,\nso a fresh CI runner skips the step when another run already published the image."
         }
       },
       "type": "object",
