@@ -21,7 +21,7 @@ func findDescribeStacksMap(config *schema.AtmosConfiguration, stack string, igno
 	}
 	_, stacks, raw, deferred, err := processYAMLConfigFilesWithOptions(config, config.StacksBaseAbsolutePath,
 		config.TerraformDirAbsolutePath, config.HelmfileDirAbsolutePath, config.PackerDirAbsolutePath,
-		config.AnsibleDirAbsolutePath, files, false, true, ignoreMissing, &StackLoadOptions{SkipTemplates: true, StaticOnly: true})
+		config.AnsibleDirAbsolutePath, files, false, true, ignoreMissing, &StackLoadOptions{SkipTemplates: true, StaticOnly: true, selectedStack: stack})
 	if err != nil {
 		return nil, nil, nil, err
 	}

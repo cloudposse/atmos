@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/downloadidle"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -164,27 +165,10 @@ func TestDownloadPRArtifact_Inactivity(t *testing.T) {
 	}
 }
 
-func TestArtifactDownloadWatchdog_StaleCallbackAndStop(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, watchdog := newArtifactDownloadWatchdog(context.Background(), time.Second)
-		defer watchdog.stop()
-		time.Sleep(750 * time.Millisecond)
-		watchdog.progress()
-		// Simulate a previously queued callback running after a progress reset.
-		watchdog.expire()
-		time.Sleep(750 * time.Millisecond)
-		require.NoError(t, ctx.Err())
-		watchdog.stop()
-		time.Sleep(2 * time.Second)
-		assert.ErrorIs(t, context.Cause(ctx), context.Canceled)
-		assert.NotErrorIs(t, context.Cause(ctx), errArtifactDownloadStalled)
-	})
-}
-
 func TestArtifactDownloadWatchdog_DefaultTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, watchdog := newArtifactDownloadWatchdog(context.Background(), prArtifactIdleTimeout)
-		defer watchdog.stop()
+		ctx, watchdog := downloadidle.New(context.Background(), prArtifactIdleTimeout, errArtifactDownloadStalled)
+		defer watchdog.Stop()
 		<-ctx.Done()
 		assert.EqualError(t, context.Cause(ctx), "artifact download timed out: no download progress for 5m")
 	})

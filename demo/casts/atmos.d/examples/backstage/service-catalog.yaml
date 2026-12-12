@@ -1,8 +1,8 @@
 commands:
-  # Opt-in recording: requires `atmos portal up` and merges a new demo PR.
+  # Opt-in recording: requires `atmos backstage up` and merges a new demo PR.
   # Do not include this live, stateful recording in the bulk generator.
   - name: casts generate examples backstage service-catalog
-    description: Record Backstage tests and a live Gitea provisioning flow (requires portal up)
+    description: Record Backstage tests and a live Gitea provisioning flow (requires backstage up)
     env: !include cast-defaults.yaml .env.command
     steps:
       - name: setup

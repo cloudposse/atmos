@@ -11,7 +11,7 @@ underlying IaC tool, as in the common Terramate quickstart shape.
 | Signal in the repo                                                 | Terramate construct                   |
 |----------------------------------------------------------------------|----------------------------------------|
 | Any `*.tm.hcl` file                                                   | Terramate config file (any kind)       |
-| A `stack {}` block in any `.tm.hcl` file (conventionally `stack.tm.hcl`) | Stack definition                       |
+| A `stack {}` block in any `.tm` or `.tm.hcl` file (conventionally `stack.tm.hcl`) | Stack definition                       |
 | `terramate { config { ... } }` block                                 | Root Terramate config                  |
 | `globals "a" "b" { }` blocks                                         | Namespaced globals                     |
 | `generate_hcl "file.tf" { ... }`                                     | Code generator                         |
@@ -24,7 +24,50 @@ If any of these are present, this is a Terramate migration -- use this reference
 [from-native-terraform.md](from-native-terraform.md) or
 [from-terraform-workspaces.md](from-terraform-workspaces.md).
 
-## Construct Mapping Overview
+## Inventory existing stacks
+
+When the team wants to list stacks or identify affected components, start with the native Terramate
+plugin. Keep the existing project layout, generated files, backend, workspace, and deployment CI.
+With the plugin package installed, enable it in the Terramate project's `atmos.yaml`:
+
+```yaml
+components:
+  terraform:
+    terramate:
+      enabled: true
+      discovery:
+        enabled: true
+        included_paths: ["live/**"]
+```
+
+Run `atmos list instances`. A Terramate stack in `live/prod/vpc` appears as component `vpc` in
+Atmos stack `live-prod`. To place it in an existing Atmos stack, import its project-relative
+directory. Explicit imports also work with automatic discovery disabled.
+
+```yaml
+# stacks/production.yaml
+name: production
+import:
+  - terramate://live/prod/vpc
+```
+
+Run `atmos describe component vpc -s production` to inspect `settings.terramate` and
+`metadata.tags`. The plugin uses Terramate's Go loader for discovery, so this step does not
+require the Terramate CLI. Terramate evaluates functions in stack attributes during loading;
+expressions inside generators run during `terramate generate`.
+
+For affected reporting, Atmos maps `stack.watch` entries to literal `dependencies.files`
+paths. For example, a change to `shared/network.yaml` matches `watch = ["/shared/network.yaml"]`.
+A path without a leading slash is relative to the Terramate stack directory. Use
+`atmos describe affected` to inspect the result. Terramate-specific ordering and
+`.tmtriggers/` overrides still belong to the Terramate workflow.
+
+These plugin instances support inventory only. Keep using Terramate for generation, dependency
+ordering, execution, and state access. To run plans or read state through Atmos, migrate one
+directory to a native Atmos-managed component using the recipes below and verify its backend and
+workspace before the first plan.
+
+## Construct mapping for a native migration
 
 | Terramate construct | Atmos equivalent | Parity |
 |---|---|---|
@@ -35,7 +78,7 @@ If any of these are present, this is a Terramate migration -- use this reference
 | `script { job { commands } }` | `workflows:` + `commands:` + `dependencies.components` | Partial -- 3-way decomposition |
 | Tags/labels (`tags=[...]`, `--tags`) | `metadata.tags`/`metadata.labels` + stack-wide defaults + `--tags`/`--labels` CLI flags | Full |
 | `after = ["tag:x"]` dependency ordering | `dependencies.components[].name` (the only way to declare the edge) + `--include-dependencies`/`--include-dependents` to expand a seed through it | Partial |
-| `tm_*` functions | Go templates (Sprig/Gomplate/`atmos.*`) + YAML functions incl. `!tags`/`!labels`/`!labels.keys`/`!labels.values` | Full (superset) |
+| `tm_*` functions | Go templates (Sprig/Gomplate/`atmos.*`) + YAML functions incl. `!tags`/`!labels`/`!labels.keys`/`!labels.values` | Rewrite per expression |
 | Terramate Cloud sync flags | Atmos Pro `settings.pro` | Full (GitHub-centric today) |
 | `_bootstrap/` two-phase pattern | One-time bootstrap component/stack, run outside the dependency graph | Full (pattern) |
 | `.tmtriggers/` ignore-change records | *(none)* | **Gap** |

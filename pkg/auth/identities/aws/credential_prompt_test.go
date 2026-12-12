@@ -240,7 +240,8 @@ func TestFieldConstants(t *testing.T) {
 
 func TestAssumeRoleRequiresAWSUpstreamCredentials(t *testing.T) {
 	contract := (&assumeRoleIdentity{}).CredentialContract()
-	require.Equal(t, []string{"aws/v1"}, contract.Accepts)
+	// A workload identity token is exchanged with AssumeRoleWithWebIdentity.
+	require.Equal(t, []string{"aws/v1", types.WorkloadJWTContract}, contract.Accepts)
 	require.Equal(t, []string{"aws/v1"}, contract.Produces)
 	credentials, err := LoadCredentialsFromEnvironment(t.Context(), map[string]string{})
 	require.Error(t, err, "a materializer must provide isolated AWS file paths")

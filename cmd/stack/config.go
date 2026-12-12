@@ -15,7 +15,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	pkgstack "github.com/cloudposse/atmos/pkg/stack"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -158,7 +157,7 @@ func runStackConfigList() ([]listpkg.PathRow, error) {
 }
 
 func buildStackConfigRowsFromDescribe(atmosConfig *schema.AtmosConfiguration, result *exec.DescribeComponentResult, component string) ([]listpkg.PathRow, error) {
-	sectionYAML, err := u.ConvertToYAML(result.ComponentSection)
+	sectionYAML, err := atmosyaml.ConvertToYAMLWithFunctionExpressions(result.ComponentSection)
 	if err != nil {
 		return nil, err
 	}

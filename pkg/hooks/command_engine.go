@@ -999,16 +999,13 @@ func hookDisplayName(ctx *ExecContext) string {
 	return fmt.Sprintf("%q", ctx.Hook.Kind)
 }
 
-// applyOnFailure returns nil or an error depending on the configured failure
-// mode. "warn" (default) logs and returns nil; "fail" propagates the error;
-// "ignore" drops it entirely.
+// applyOnFailure returns nil or an error depending on the effective failure
+// mode (see EffectiveOnFailure). "warn" (the default for most kinds) logs and returns nil;
+// "fail" propagates the error; "ignore" drops it entirely.
 func applyOnFailure(ctx *ExecContext, runErr error) error {
-	mode := ctx.Hook.OnFailure
-	if mode == "" && ctx.Kind != nil {
-		mode = ctx.Kind.OnFailure
-	}
-	if mode == "" {
-		mode = OnFailureWarn
+	mode, err := EffectiveOnFailure(ctx.Hook, ctx.Kind, ctx.Event, editionPin(ctx.AtmosConfig))
+	if err != nil {
+		return errors.Join(runErr, err)
 	}
 	switch mode {
 	case OnFailureFail:

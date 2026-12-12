@@ -16,14 +16,14 @@ import (
 // YAML functions have completed their typed merges. Remembering source paths
 // prevents returned strings from being interpreted as new configuration code.
 func prepareConfigurationValues(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, skip, sections []string) ([]string, func() error) {
-	noop := func() error { return nil }
+	finishBindings := func() error { return applyResolvedInputTypes(info, sections) }
 	if skipFunc(skip, starlarksource.Tag) {
-		return skip, noop
+		return skip, finishBindings
 	}
 	selected, _ := deferred.SplitSectionsByRequirement(info.ComponentSection, sections)
 	selected, _ = deferred.SplitEvaluationFields(selected, info.EvaluationPaths)
 	if !containsStarlark(selected) {
-		return skip, noop
+		return skip, finishBindings
 	}
 	sources := make(map[string]string)
 	strict, policyErr := u.ExplicitYAMLTags(config)
@@ -32,7 +32,7 @@ func prepareConfigurationValues(config *schema.AtmosConfiguration, info *schema.
 	}
 	collectConfigurationSources(nil, selected, sources, skip, strict)
 	if len(sources) == 0 {
-		return skip, noop
+		return skip, finishBindings
 	}
 	return append(slices.Clone(skip), "starlark"), func() error {
 		resolver := newConfigurationResolver(config, info.ComponentSection, withConfigurationContext(info.Stack, info), withConfigurationFunctions(skip, nil))
@@ -42,7 +42,7 @@ func prepareConfigurationValues(config *schema.AtmosConfiguration, info *schema.
 			return err
 		}
 		info.ComponentSection = resolved
-		return nil
+		return finishBindings()
 	}
 }
 
