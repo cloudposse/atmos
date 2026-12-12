@@ -207,3 +207,37 @@ func TestIs(t *testing.T) {
 	assert.False(t, Is(errors.New("other")))
 	assert.False(t, Is(nil))
 }
+
+func TestParseStringSignedDaysWithRemainder(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    time.Duration
+		wantErr bool
+	}{
+		{in: "1d12h", want: 36 * time.Hour},
+		{in: "+1d12h", want: 36 * time.Hour},
+		// The sign covers the whole value, as with time.ParseDuration("-1h30m").
+		{in: "-1d12h", want: -36 * time.Hour},
+		{in: "-0.5d30m", want: -12*time.Hour - 30*time.Minute},
+		{in: "-1d", want: -24 * time.Hour},
+		{in: "1d-12h", wantErr: true},
+		{in: "-1d-12h", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseString(tt.in)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("ParseString(%q) = %v, want an error", tt.in, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseString(%q) error: %v", tt.in, err)
+			}
+			if got != tt.want {
+				t.Fatalf("ParseString(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}

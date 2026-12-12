@@ -73,7 +73,7 @@ func (d *DockerRuntime) Build(ctx context.Context, config *BuildConfig) error {
 	applyCommandEnv(cmd, bakeCommandEnv(d.env, config))
 	output, err := runBuildCommand(ctx, cmd, config.Output)
 	if err != nil {
-		return fmt.Errorf("%w: docker build failed: %w: %s", errUtils.ErrContainerRuntimeOperation, err, string(output))
+		return dockerBuildError(err, output)
 	}
 
 	log.Debug("Built docker image", "tags", config.Tags)
@@ -631,4 +631,11 @@ func (d *DockerRuntime) Info(ctx context.Context) (*RuntimeInfo, error) {
 		Version: strings.TrimSpace(string(output)),
 		Running: true,
 	}, nil
+}
+
+// dockerBuildError wraps a failed `docker build` with its captured output. The output starts on
+// its own line so a terminal "ERROR:" line that is the first output line (for example with
+// BUILDKIT_PROGRESS=quiet) still starts a line and is recognised by IsBuildPushRejection.
+func dockerBuildError(err error, output []byte) error {
+	return fmt.Errorf("%w: docker build failed: %w:\n%s", errUtils.ErrContainerRuntimeOperation, err, string(output))
 }

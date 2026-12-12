@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"slices"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	fntag "github.com/cloudposse/atmos/pkg/function/tag"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -23,7 +23,8 @@ func Resolve(config *schema.AtmosConfiguration, data map[string]any, skip []stri
 	if settings.Concurrency() < 1 {
 		return nil, fmt.Errorf("%w: settings.functions.exec.max_concurrency must be at least 1", errUtils.ErrInvalidConfig)
 	}
-	if settings.Concurrency() == 1 || slices.Contains(skip, "exec") {
+	// Skip entries may be bare ("exec") or YAML-prefixed ("!exec"), as the per-value check accepts.
+	if settings.Concurrency() == 1 || fntag.IsSkipped(skip, "exec") {
 		return data, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

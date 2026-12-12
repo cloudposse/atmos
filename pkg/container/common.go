@@ -40,6 +40,7 @@ func buildCreateArgs(config *CreateConfig) []string {
 	args := []string{"create", "--name", config.Name, "-it"}
 
 	args = addRuntimeFlags(args, config)
+	args = addPullFlag(args, config.PullPolicy)
 	args = addNetworkFlags(args, config.Networks)
 	args = addHealthAndRestart(args, config)
 	args = addMetadata(args, config)
@@ -47,6 +48,17 @@ func buildCreateArgs(config *CreateConfig) []string {
 	args = addImageAndCommand(args, config)
 
 	return args
+}
+
+// addPullFlag emits `--pull=never` for the PullNever policy. Docker and Podman
+// both pull a missing image during `create` by default, so without the flag a
+// `never` policy would still download the image. Other policies emit nothing:
+// the caller pulls explicitly for them, and their argument layout is unchanged.
+func addPullFlag(args []string, policy string) []string {
+	if policy != PullNever {
+		return args
+	}
+	return append(args, "--pull=never")
 }
 
 func addNetworkFlags(args []string, networks []NetworkAttachment) []string {
@@ -301,9 +313,7 @@ func buildBuildArgs(config *BuildConfig) []string {
 		}
 		args = appendBuildCacheArgs(args, config.Cache, false)
 
-		if config.Load {
-			args = append(args, "--load")
-		}
+		args = appendBuildxPublishArgs(args, config)
 	}
 
 	if config.NoCache {
@@ -331,6 +341,20 @@ func buildBuildArgs(config *BuildConfig) []string {
 	// Add context and dockerfile.
 	args = append(args, "-f", config.Dockerfile, config.Context)
 
+	return args
+}
+
+// appendBuildxPublishArgs appends the Buildx platform, load, and push flags.
+func appendBuildxPublishArgs(args []string, config *BuildConfig) []string {
+	if len(config.Platforms) > 0 {
+		args = append(args, "--platform", strings.Join(config.Platforms, ","))
+	}
+	if config.Load {
+		args = append(args, "--load")
+	}
+	if config.Push {
+		args = append(args, "--push")
+	}
 	return args
 }
 

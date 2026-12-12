@@ -109,7 +109,7 @@ func ImportConflict(component, first, second, where string) error {
 		WithContext("component", component).
 		WithContext("unit", first).
 		WithContext("other_unit", second).
-		WithHint("Import the units from different stack files, or import a narrower directory or a single `terragrunt.hcl`").
+		WithHint("Import the units into separate Atmos stacks, or narrow the imports so each component name is unique.").
 		Err()
 }
 

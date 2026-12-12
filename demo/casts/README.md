@@ -93,7 +93,7 @@ not provision the example fixtures used by the broader `casts setup`. See
 
 ## Backstage service catalog
 
-Start `examples/backstage` with `atmos portal up`, then run from this directory:
+Start `examples/backstage` with `atmos backstage up`, then run from this directory:
 
 ```sh
 atmos casts generate examples backstage service-catalog

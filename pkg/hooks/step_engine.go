@@ -30,7 +30,8 @@ const stepsKindName = "steps"
 
 // init registers hook kinds that bridge component lifecycle hooks to the
 // workflow/custom-command step registry (pkg/runner/step). `kind: step` runs
-// one step; `kind: steps` runs an ordered list from `with:`.
+// one step; `kind: steps` runs an ordered list from `with:`. Their kind default
+// on_failure is warn; before.* events override it to fail (see defaultOnFailure).
 func init() {
 	if err := RegisterKind(&Kind{
 		Name:      stepKindName,
@@ -87,6 +88,7 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		return nil, err
 	}
 	setDefaultStepWorkingDirectory(ctx, ws)
+	ws.DryRun = ctx.DryRun
 	policy := newHookStepPolicy(ctx)
 
 	executor := runnerstep.NewStepExecutorWithVars(vars)
@@ -98,27 +100,20 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var result *runnerstep.StepResult
 	run := func(attemptCtx context.Context) error {
-		runs, whenErr := policy.shouldRun(ctx, ws, 0)
-		if whenErr != nil {
-			return whenErr
-		}
-		if !runs {
-			log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", ws.Name)
-			return nil
-		}
-		r, runErr := executor.Execute(attemptCtx, ws)
+		r, runErr := runHookStep(&hookStepRun{runCtx: attemptCtx, ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func() (*runnerstep.StepResult, error) {
+			return executor.Execute(attemptCtx, ws)
+		})
 		result = r
-		if runErr == nil {
-			policy.recordSuccess(ws, 0)
-		}
 		return runErr
 	}
 
 	var runErr error
 	switch {
 	case ws.Retry == nil:
-		runErr = run(runCtx)
-	case runnerstep.StepTimeoutBoundsRetries(ws.Type):
+		// The step runs once. Its `timeout:` deadline starts here, so it also bounds applying
+		// the step's identity, and the step's own error is returned as it is.
+		runErr = runUnderStepDeadline(runCtx, ws, vars, run)
+	case runnerstep.StepTimeoutBoundsRetries(effectiveStepType(ws.Type)):
 		// One `timeout:` deadline bounds the whole step, retries and backoff included.
 		runErr = runnerstep.RunWithStepRetry(runCtx, ws, vars, run)
 	default:
@@ -130,6 +125,25 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 		return out, ApplyOnFailure(ctx, runErr)
 	}
 	return out, nil
+}
+
+// runUnderStepDeadline runs fn under the step's `timeout:` deadline when the step type enforces
+// it over its whole execution, so the deadline also bounds applying the step's identity. Other
+// step types give `timeout:` their own meaning and run fn with ctx unchanged.
+func runUnderStepDeadline(ctx context.Context, step *schema.WorkflowStep, vars *runnerstep.Variables, fn func(ctx context.Context) error) error {
+	if !runnerstep.StepTimeoutBoundsRetries(effectiveStepType(step.Type)) {
+		return fn(ctx)
+	}
+	return runnerstep.RunWithStepDeadline(ctx, step, vars, fn)
+}
+
+// effectiveStepType returns the type the executor runs for a step: a `kind: steps` child that
+// omits `type:` is a shell step.
+func effectiveStepType(stepType string) string {
+	if strings.TrimSpace(stepType) == "" {
+		return schema.TaskTypeShell
+	}
+	return stepType
 }
 
 // verifyStepHookType checks, at preflight, that a step-kind hook names a
@@ -273,23 +287,24 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 				return resolveErr
 			}
 			setDefaultStepWorkingDirectory(ctx, step)
+			step.DryRun = ctx.DryRun
 			if step.Name == "" {
 				step.Name = fmt.Sprintf("%s:%d", hookStepLabel(ctx.HookName, "steps"), i+1)
 			}
-			runs, whenErr := policy.shouldRun(ctx, step, i)
-			if whenErr != nil {
-				return whenErr
+			var result *runnerstep.StepResult
+			runErr := runUnderStepDeadline(runCtx, step, vars, func(stepCtx context.Context) error {
+				r, stepErr := runHookStep(&hookStepRun{runCtx: stepCtx, ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func() (*runnerstep.StepResult, error) {
+					return executor.Execute(stepCtx, step)
+				})
+				result = r
+				return stepErr
+			})
+			if result != nil {
+				lastResult = result
 			}
-			if !runs {
-				log.Debug("Skipping hook step, `when` condition did not match", "hook", ctx.HookName, "step", step.Name)
-				continue
-			}
-			result, runErr := executor.Execute(runCtx, step)
-			lastResult = result
 			if runErr != nil {
 				return runErr
 			}
-			policy.recordSuccess(step, i)
 		}
 		return nil
 	}

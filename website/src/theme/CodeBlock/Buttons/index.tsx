@@ -13,7 +13,7 @@ export default function CodeBlockButtons({ className }: { className?: string }):
         <div className={clsx(className, styles.buttonGroup)}>
           <LineNumbersButton />
           <WordWrapButton />
-          <CopyButton />
+          <CopyButton className={styles.bodyCopy} />
         </div>
       )}
     </BrowserOnly>

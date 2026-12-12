@@ -185,9 +185,17 @@ func parseWithDays(raw string) (time.Duration, bool, error) {
 	if rest == "" {
 		return total, true, nil
 	}
+	// Like time.ParseDuration, a leading sign applies to the whole value
+	// ("-1d12h" is -36h), so the remainder may not carry its own sign.
+	if rest[0] == '+' || rest[0] == '-' {
+		return 0, true, fmt.Errorf(errFormat, ErrInvalid, raw)
+	}
 	tail, err := time.ParseDuration(rest)
 	if err != nil {
 		return 0, true, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if strings.HasPrefix(raw, "-") {
+		tail = -tail
 	}
 	if (tail > 0 && total > math.MaxInt64-tail) || (tail < 0 && total < math.MinInt64-tail) {
 		return 0, true, fmt.Errorf(errFormat, ErrOverflow, raw)
