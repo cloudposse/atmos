@@ -197,20 +197,21 @@ func registryIndexUnavailableError(toolName string, cause error) error {
 
 // Installer handles the installation of CLI binaries.
 type Installer struct {
-	registryPath       string
-	cacheDir           string
-	binDir             string
-	registries         []string
-	resolver           ToolResolver
-	configuredReg      registry.ToolRegistry // Registry loaded from atmos.yaml config.
-	useConfiguredReg   bool                  // Whether to use configured registry vs builtin registry list.
-	registryFactory    RegistryFactory       // Factory for creating Aqua registry instances.
-	verificationPolicy verification.Policy
-	frozenLockFile     bool
-	useLockFile        bool
-	verifyAgainstLock  bool // Distinct from useLockFile: false for lock's own force-write/refresh path.
-	lockFilePath       string
-	downloadProgress   func(downloaded, total int64)
+	registryPath        string
+	cacheDir            string
+	binDir              string
+	registries          []string
+	resolver            ToolResolver
+	configuredReg       registry.ToolRegistry // Registry loaded from atmos.yaml config.
+	useConfiguredReg    bool                  // Whether to use configured registry vs builtin registry list.
+	registryFactory     RegistryFactory       // Factory for creating Aqua registry instances.
+	verificationPolicy  verification.Policy
+	frozenLockFile      bool
+	useLockFile         bool
+	verifyAgainstLock   bool // Distinct from useLockFile: false for lock's own force-write/refresh path.
+	lockFilePath        string
+	downloadIdleTimeout time.Duration
+	downloadProgress    func(downloaded, total int64)
 }
 
 // RegistryFactory creates registry instances. This allows dependency injection.
@@ -271,6 +272,7 @@ func WithAtmosConfig(config *schema.AtmosConfiguration) Option {
 			log.Debug("WithAtmosConfig skipped: resolver is not DefaultToolResolver")
 		}
 		if config != nil {
+			i.downloadIdleTimeout = config.Toolchain.DownloadIdleTimeout
 			i.verificationPolicy = verification.PolicyFromConfig(config.Toolchain.Verification)
 			i.frozenLockFile = config.Toolchain.FrozenLockFile
 			i.useLockFile = config.Toolchain.UseLockFile || i.frozenLockFile
@@ -414,7 +416,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 			return findErr
 		}
 		var installErr error
-		binaryPath, installErr = i.installFromTool(tool, version)
+		binaryPath, installErr = i.installFromTool(ctx, tool, version)
 		if installErr != nil {
 			return installErr
 		}
@@ -430,7 +432,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 }
 
 // Helper to handle the rest of the install logic.
-func (i *Installer) installFromTool(tool *registry.Tool, version string) (string, error) {
+func (i *Installer) installFromTool(ctx context.Context, tool *registry.Tool, version string) (string, error) {
 	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
 		return "", err
 	}
@@ -453,7 +455,7 @@ func (i *Installer) installFromTool(tool *registry.Tool, version string) (string
 	}
 	log.Debug("Downloading tool", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(ctx, tool, version, assetURL)
 	if err != nil {
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}
@@ -523,7 +525,7 @@ func (i *Installer) LockTool(tool *registry.Tool, version string) error {
 	}
 	log.Debug("Downloading tool for locking", "owner", tool.RepoOwner, "repo", tool.RepoName, logFieldVersion, version, "url", assetURL)
 
-	downloadResult, err := i.downloadAssetWithVersionFallback(tool, version, assetURL)
+	downloadResult, err := i.downloadAssetWithVersionFallback(context.Background(), tool, version, assetURL)
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, ErrHTTPRequest, err)
 	}

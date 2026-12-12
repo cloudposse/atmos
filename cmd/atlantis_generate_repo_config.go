@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/cmd/internal"
-	e "github.com/cloudposse/atmos/internal/exec"
 )
 
 // atlantisGenerateRepoConfigCmd generates repository configuration for Atlantis.
@@ -20,8 +19,7 @@ var atlantisGenerateRepoConfigCmd = &cobra.Command{
 		}
 		// Check Atmos configuration
 		checkAtmosConfig()
-		err := e.ExecuteAtlantisGenerateRepoConfigCmd(cmd, args)
-		return err
+		return runAtlantisGenerateRepoConfig(cmd, args)
 	},
 }
 
@@ -38,6 +36,13 @@ func init() {
 		"components", "",
 		"Generate Atlantis projects for the specified components only (comma-separated values).",
 	)
+
+	// Share flag values so aliases can be mixed and repeated in command-line order.
+	flags := atlantisGenerateRepoConfigCmd.PersistentFlags()
+	flags.StringArray("labels", nil, "Select components matching every metadata label (repeatable, key=value or key:value)")
+	flags.Var(flags.Lookup("labels").Value, "label", "Alias for --labels, for example --label=atlantis:true")
+	flags.StringSlice("tags", nil, "Select components matching any metadata tag (repeatable or comma-separated)")
+	flags.Var(flags.Lookup("tags").Value, "tag", "Alias for --tags")
 
 	atlantisGenerateRepoConfigCmd.PersistentFlags().Bool(
 		"affected-only", false,

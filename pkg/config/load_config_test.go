@@ -64,6 +64,10 @@ func TestLoadConfigFromCLIArgsMultipleMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to initialize atmos config: %v", err)
 	}
+	assert.Equal(t, []string{atmosConfigFilePath}, atmosConfig.CLIConfigSources.SelectedFiles)
+	assert.Equal(t, []string{tmpDir2}, atmosConfig.CLIConfigSources.SelectedDirs)
+	assert.Contains(t, atmosConfig.CLIConfigSources.Loaded, atmosConfigFilePath)
+	assert.Contains(t, atmosConfig.CLIConfigSources.Loaded, atmosConfigFilePath2)
 	assert.Equal(t, "Debug", atmosConfig.Logs.Level, "Logs level should be Debug")
 	assert.Equal(t, "/dev/stderr", atmosConfig.Logs.File, "Logs file should be /dev/stderr")
 	assert.Equal(t, connectPaths([]string{filepath.Dir(atmosConfigFilePath), tmpDir2}), atmosConfig.CliConfigPath, "CliConfigPath should be the concatenation of config files and directories")
