@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature]
 ---
 
-When a preview environment gets its name at runtime, your script may need to write a manifest under the stacks directory, run a plan, and clean up the file. A standalone Atmos script can now define the stack in memory and plan it in the same invocation. For stacks you keep in source control, you can also convert existing manifests between YAML and native Atmos HCL.
+When a preview environment gets its name at runtime, your script may need to write a manifest under the stacks directory, run a plan, and clean up the file. A standalone Atmos script can now define the stack in memory and plan it in the same invocation. For stacks you keep in source control, you can also [convert existing manifests between YAML and native Atmos HCL](/cli/commands/stack/stack-convert#usage).
 
 <!--truncate-->
 
@@ -15,7 +15,7 @@ Suppose each pull request gets its own network. Every preview uses the same Terr
 
 ## The Fix
 
-Declare the component once with `stack.new` and supply the stack name as a script argument. The returned stack has its own `plan`, `test`, `deploy`, and `destroy` methods. The declaration lasts for this invocation. Keep a version-controlled manifest for stacks you want to compare across revisions with `atmos describe affected`.
+Declare the component once with [`stack.new`](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and supply the stack name as a script argument. The returned stack has its own `plan`, `test`, `deploy`, and `destroy` methods. The declaration lasts for this invocation. Keep a version-controlled manifest for stacks you want to compare across revisions with [`atmos describe affected`](/cli/commands/describe/affected#usage).
 
 ## How to Use It
 
@@ -40,7 +40,7 @@ chmod +x preview-network
 ./preview-network pr-42
 ```
 
-Atmos prints `Would plan terraform/pr-42/network`. Inside the same command you can inspect the computed stack with `atmos.describe`. [Computed stack lifecycle guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack)
+Atmos prints `Would plan terraform/pr-42/network`. Inside the same command you can inspect the computed stack with [`atmos.describe`](/functions/automation/atmos.describe#read-a-component-as-data). [Computed stack lifecycle guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack)
 
 ### Convert a manifest you already maintain
 
@@ -51,7 +51,7 @@ atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos
 atmos stack convert prod-preview.atmos.hcl --to yaml
 ```
 
-Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")` in HCL. Comments and formatting can change. When you adopt the HCL file, update imports and discovery patterns so Atmos selects a single manifest for the stack. [Stack conversion guide](/cli/commands/stack/stack-convert)
+Conversion preserves import paths and deferred Atmos functions. For example, [`!env AWS_REGION`](/functions/yaml/env#usage) becomes `atmos::env("AWS_REGION")` in HCL. Comments and formatting can change. When you adopt the HCL file, update imports and discovery patterns so Atmos selects a single manifest for the stack. [Stack conversion guide](/cli/commands/stack/stack-convert)
 
 ## Get Involved
 
