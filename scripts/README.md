@@ -31,3 +31,22 @@ requests is enforced separately by GitHub's Dependency Review action
 (`.github/workflows/dependency-review.yml`), which also checks that
 `NOTICE` is up to date by running `go tool mage notice:generate` and
 diffing the result.
+
+## Certifications question banks
+
+`certifications/cert_bank.py` checks and converts the question banks of the Atmos certifications
+(`certifications/<slug>/` at the repository root; see `docs/prd/atmos-certifications.md`). It uses
+only the Python 3 standard library:
+
+```bash
+python3 -I scripts/certifications/cert_bank.py check   certifications/<slug> --strict
+python3 -I scripts/certifications/cert_bank.py convert certifications/<slug> --out certifications/<slug>/questions.json
+python3 -I scripts/certifications/cert_bank.py stats   certifications/<slug>/questions.json
+python3 -I scripts/certifications/cert_bank.py export  certifications/<slug>/questions.json certifications/<slug> --title "<Name> (<CODE>)"
+```
+
+Tests:
+
+```bash
+python3 -I -B -m unittest discover -s scripts/certifications -p 'test_*.py' -v
+```
