@@ -44,6 +44,8 @@ When <cert-dir> has a certification.yaml (PRD section 2.2), check and convert al
     fixtures/<fixture>/ folder; when fixtures/<fixture>/verify.yaml has "question: N", N must be
     the id (ERROR);
   - take --exam and --supp from exam.questions and exam.supplementary when not given;
+  - with status: draft, report a file whose question count differs as TARGET instead of ERROR,
+    so that partly written exams can be checked and converted for preview builds;
   - report as TARGET (fails with --strict): a practice exam whose count for a domain is more than
     one question away from the domain weight, and objectives no practice exam covers (once all
     exam.practice_exams files exist).
@@ -347,8 +349,8 @@ def parse_block(num, block, where, errors, warnings):
                 domain=int(objective.split('.')[0]) if objective else None, verify=verify)
 
 
-def load_set(cert_dir, exam_n, supp_n):
-    errors, warnings, out = [], [], []
+def load_set(cert_dir, exam_n, supp_n, draft=False):
+    errors, warnings, misses, out = [], [], [], []
     names = files_of(cert_dir)
     if not names:
         errors.append(f'{cert_dir}: no practice-exam-NN.md / supplementary-questions.md files')
@@ -377,12 +379,13 @@ def load_set(cert_dir, exam_n, supp_n):
             warnings.append(f'{fname}: answer key has {len(key)} rows, file has {len(qs)} questions')
         want = supp_n if fname.startswith('supplementary') else exam_n
         if want and len(qs) != want:
-            errors.append(f'{fname}: {len(qs)} questions, expected {want}')
+            # A draft may hold partly written files: the count is a TARGET (fails with --strict) until it is final.
+            (misses if draft else errors).append(f'{fname}: {len(qs)} questions, expected {want}')
         for q in qs:
             q['source'] = source_name(fname)
             q['file'] = fname
         out.extend(qs)
-    return out, errors, warnings
+    return out, errors, warnings, misses
 
 
 def read_meta(cert_dir):
@@ -391,7 +394,7 @@ def read_meta(cert_dir):
     if not os.path.exists(path):
         return None, []
     errors = []
-    meta = dict(slug=None, exam={}, domains={}, objectives={})
+    meta = dict(slug=None, status=None, exam={}, domains={}, objectives={})
     section = None
     dom = None
     for raw in read_text(path).splitlines():
@@ -401,8 +404,8 @@ def read_meta(cert_dir):
         top = re.match(r'^([a-z_]+):\s*(.*)$', line)
         if top:
             section = top.group(1)
-            if section == 'slug':
-                meta['slug'] = top.group(2).strip().strip('"\'')
+            if section in ('slug', 'status'):
+                meta[section] = top.group(2).strip().strip('"\'')
             continue
         if section == 'exam':
             m = re.match(r'^\s+(questions|supplementary|practice_exams):\s*(\d+)\s*$', line)
@@ -563,8 +566,14 @@ def report(m):
 
 
 def main(argv):
+    if any(a in ('-h', '--help') for a in argv[1:]):
+        print(__doc__)
+        return 0
     if len(argv) < 3 or argv[1] not in ('check', 'convert', 'stats', 'export'):
         print(__doc__)
+        return 2
+    if not argv[2].endswith('.json') and not os.path.isdir(argv[2]):
+        print(f'{argv[2]}: not a certification folder')
         return 2
     cmd = argv[1]
     opt = lambda name: argv[argv.index(name) + 1] if name in argv else None
@@ -588,7 +597,8 @@ def main(argv):
     meta, meta_errors = read_meta(cert_dir)
     exam_n = int(opt('--exam')) if opt('--exam') else (meta or {}).get('exam', {}).get('questions')
     supp_n = int(opt('--supp')) if opt('--supp') else (meta or {}).get('exam', {}).get('supplementary')
-    qs, errors, warnings = load_set(cert_dir, exam_n, supp_n)
+    draft = (meta or {}).get('status') == 'draft'
+    qs, errors, warnings, count_misses = load_set(cert_dir, exam_n, supp_n, draft)
     t_errors, t_warnings, t_misses, verify_notes = tag_checks(qs, meta, cert_dir)
     errors = meta_errors + errors + t_errors
     warnings += t_warnings
@@ -604,7 +614,7 @@ def main(argv):
               f'exam {exam_n}, supplementary {supp_n}')
     m = measure(qs)
     report(m)
-    misses = target_misses(m) + t_misses
+    misses = target_misses(m) + t_misses + count_misses
     for v in verify_notes:
         print('VERIFY', v)
     for w in warnings[:60]:

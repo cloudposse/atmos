@@ -1,0 +1,23 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    ec2/base:
+      metadata:
+        type: abstract
+      vars:
+        instance_type: t3.small
+        monitoring: false
+    ec2/large:
+      metadata:
+        type: abstract
+      vars:
+        instance_type: m5.large
+    ec2:
+      metadata:
+        component: ec2
+        inherits:
+          - ec2/base
+          - ec2/large
+      vars:
+        monitoring: true

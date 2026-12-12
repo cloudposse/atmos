@@ -1,0 +1,333 @@
+package tests
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
+)
+
+// The certification fixtures live in certifications/<slug>/fixtures/q<id>/. Each one is a small Atmos project
+// with a verify.yaml that lists the commands to run and the values the question's correct answer depends on.
+// See docs/prd/atmos-certifications.md, section 4.2.
+
+// certFixture is the content of a verify.yaml file.
+type certFixture struct {
+	Question int         `yaml:"question"`
+	Checks   []certCheck `yaml:"checks"`
+}
+
+// certCheck is one command and its expectations.
+type certCheck struct {
+	Args           []string  `yaml:"args"`
+	Query          string    `yaml:"query"`
+	Equals         yaml.Node `yaml:"equals"`
+	OutputContains []string  `yaml:"output_contains"`
+	ExitCode       *int      `yaml:"exit_code"`
+}
+
+// certAllowedCommands are the only commands a fixture may run: they read local files and never touch a cloud account.
+var certAllowedCommands = map[string]bool{"describe": true, "list": true, "validate": true, "vendor": true}
+
+var (
+	errCertCommandNotAllowed = errors.New("command not allowed in a certification fixture")
+	errCertQueryNotFound     = errors.New("query path not found")
+	certFixtureDirPattern    = regexp.MustCompile(`^q(\d{4})$`)
+	certQuerySegmentPattern  = regexp.MustCompile(`^([^\[\]]+)?((?:\[\d+\])*)$`)
+	certQueryIndexPattern    = regexp.MustCompile(`\[(\d+)\]`)
+)
+
+// TestCertificationFixtures runs every verify.yaml under certifications/*/fixtures/ against the Atmos build.
+func TestCertificationFixtures(t *testing.T) {
+	root := filepath.Join(repoRoot, "certifications")
+	files, err := filepath.Glob(filepath.Join(root, "*", "fixtures", "*", "verify.yaml"))
+	require.NoError(t, err)
+	// Fail loudly when nothing is found: a wrong path must not turn this test into a no-op.
+	require.Positive(t, len(files), "no certification fixtures found under %s", root)
+
+	ensureAtmosRunner(t)
+
+	for _, file := range files {
+		dir := filepath.Dir(file)
+		rel, err := filepath.Rel(root, dir)
+		require.NoError(t, err)
+		t.Run(filepath.ToSlash(rel), func(t *testing.T) {
+			runCertFixture(t, dir, file)
+		})
+	}
+}
+
+// runCertFixture loads one verify.yaml and runs its checks.
+func runCertFixture(t *testing.T, dir, file string) {
+	t.Helper()
+
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var fixture certFixture
+	require.NoError(t, yaml.Unmarshal(data, &fixture), "parse %s", file)
+	require.NotEmpty(t, fixture.Checks, "%s has no checks", file)
+
+	match := certFixtureDirPattern.FindStringSubmatch(filepath.Base(dir))
+	require.NotNil(t, match, "fixture folder %s must be named q<4-digit question id>", filepath.Base(dir))
+	id, err := strconv.Atoi(match[1])
+	require.NoError(t, err)
+	require.Equal(t, id, fixture.Question, "%s: question must match the folder name", file)
+
+	env := certFixtureEnv(t)
+	for i := range fixture.Checks {
+		check := fixture.Checks[i]
+		t.Run(fmt.Sprintf("check-%d", i+1), func(t *testing.T) {
+			runCertCheck(t, dir, env, &check)
+		})
+	}
+}
+
+// runCertCheck runs one command in the fixture folder and reports every failed expectation.
+func runCertCheck(t *testing.T, dir string, env []string, check *certCheck) {
+	t.Helper()
+
+	for _, failure := range evalCertCheck(dir, env, check) {
+		t.Error(failure)
+	}
+}
+
+// evalCertCheck runs one command and returns the failed expectations (empty when the check passes).
+func evalCertCheck(dir string, env []string, check *certCheck) []string {
+	if err := validateCertArgs(check.Args); err != nil {
+		return []string{err.Error()}
+	}
+	command := "atmos " + strings.Join(check.Args, " ")
+
+	cmd := atmosRunner.Command(append([]string{"--chdir", dir}, check.Args...)...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+
+	var failures []string
+	wantExit := 0
+	if check.ExitCode != nil {
+		wantExit = *check.ExitCode
+	}
+	if got := certExitCode(runErr); got != wantExit {
+		failures = append(failures, fmt.Sprintf("%s: exit code %d, want %d\nstderr:\n%s", command, got, wantExit, stderr.String()))
+	}
+
+	output := stdout.String() + stderr.String()
+	for _, want := range check.OutputContains {
+		if !strings.Contains(output, want) {
+			failures = append(failures, fmt.Sprintf("%s: output does not contain %q", command, want))
+		}
+	}
+
+	if check.Query != "" {
+		failures = append(failures, evalCertQuery(command, stdout.Bytes(), check)...)
+	}
+	return failures
+}
+
+// evalCertQuery compares the value at check.Query in the JSON output with check.Equals.
+func evalCertQuery(command string, stdout []byte, check *certCheck) []string {
+	if check.Equals.Kind == 0 {
+		return []string{fmt.Sprintf("%s: a check with query needs equals", command)}
+	}
+	var doc any
+	if err := json.Unmarshal(stdout, &doc); err != nil {
+		return []string{fmt.Sprintf("%s: output is not JSON: %v", command, err)}
+	}
+	got, err := certQuery(doc, check.Query)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", command, err)}
+	}
+	var want any
+	if err := check.Equals.Decode(&want); err != nil {
+		return []string{fmt.Sprintf("%s: equals: %v", command, err)}
+	}
+	if want, err = certNormalize(want); err != nil {
+		return []string{fmt.Sprintf("%s: equals: %v", command, err)}
+	}
+	if !reflect.DeepEqual(want, got) {
+		return []string{fmt.Sprintf("%s: query %s: want %#v, got %#v", command, check.Query, want, got)}
+	}
+	return nil
+}
+
+// validateCertArgs rejects commands that could touch real infrastructure.
+func validateCertArgs(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%w: empty args", errCertCommandNotAllowed)
+	}
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			return nil
+		}
+	}
+	if !certAllowedCommands[args[0]] {
+		return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, or --help)", errCertCommandNotAllowed, args[0])
+	}
+	return nil
+}
+
+// certFixtureEnv returns an environment isolated from the developer's Atmos settings and home folder.
+func certFixtureEnv(t *testing.T) []string {
+	t.Helper()
+
+	home := t.TempDir()
+	var env []string
+	for _, kv := range atmosRunner.Command().Env {
+		if strings.HasPrefix(kv, "ATMOS_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env,
+		"ATMOS_TELEMETRY_ENABLED=false",
+		"HOME="+home,
+		"USERPROFILE="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
+	)
+}
+
+// certExitCode returns the exit code of a finished command.
+func certExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
+}
+
+// certQuery walks a dotted path such as vars.allowed_cidrs[0] through decoded JSON.
+func certQuery(doc any, query string) (any, error) {
+	current := doc
+	for _, segment := range strings.Split(query, ".") {
+		parts := certQuerySegmentPattern.FindStringSubmatch(segment)
+		if parts == nil {
+			return nil, fmt.Errorf("%w: bad segment %q in %q", errCertQueryNotFound, segment, query)
+		}
+		if parts[1] != "" {
+			object, ok := current.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%w: %q is not an object in %q", errCertQueryNotFound, parts[1], query)
+			}
+			if current, ok = object[parts[1]]; !ok {
+				return nil, fmt.Errorf("%w: key %q in %q", errCertQueryNotFound, parts[1], query)
+			}
+		}
+		for _, index := range certQueryIndexPattern.FindAllStringSubmatch(parts[2], -1) {
+			list, ok := current.([]any)
+			n, _ := strconv.Atoi(index[1])
+			if !ok || n >= len(list) {
+				return nil, fmt.Errorf("%w: index %d in %q", errCertQueryNotFound, n, query)
+			}
+			current = list[n]
+		}
+	}
+	return current, nil
+}
+
+// certNormalize converts a YAML-decoded value to the shapes encoding/json produces, so values compare equal.
+func certNormalize(value any) (any, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(data, &out)
+	return out, err
+}
+
+// TestCertQuery covers the query walker used by the fixture checks.
+func TestCertQuery(t *testing.T) {
+	var doc any
+	require.NoError(t, json.Unmarshal([]byte(`{"vars":{"list":["a","b"],"flag":false,"nested":{"n":2}}}`), &doc))
+
+	got, err := certQuery(doc, "vars.list[1]")
+	require.NoError(t, err)
+	assert.Equal(t, "b", got)
+
+	got, err = certQuery(doc, "vars.flag")
+	require.NoError(t, err)
+	assert.Equal(t, false, got)
+
+	got, err = certQuery(doc, "vars.nested.n")
+	require.NoError(t, err)
+	assert.InDelta(t, 2.0, got, 0)
+
+	_, err = certQuery(doc, "vars.missing")
+	require.ErrorIs(t, err, errCertQueryNotFound)
+
+	_, err = certQuery(doc, "vars.list[5]")
+	require.ErrorIs(t, err, errCertQueryNotFound)
+
+	_, err = certQuery(doc, "vars.flag.deeper")
+	require.ErrorIs(t, err, errCertQueryNotFound)
+}
+
+// TestValidateCertArgs makes sure fixtures cannot run commands that touch cloud accounts.
+func TestValidateCertArgs(t *testing.T) {
+	require.NoError(t, validateCertArgs([]string{"describe", "component", "vpc", "-s", "dev"}))
+	require.NoError(t, validateCertArgs([]string{"hello", "--help"}))
+	require.ErrorIs(t, validateCertArgs([]string{"terraform", "apply", "vpc", "-s", "dev"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"auth", "login"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs(nil), errCertCommandNotAllowed)
+}
+
+// TestCertNormalize makes YAML and JSON values comparable.
+func TestCertNormalize(t *testing.T) {
+	got, err := certNormalize(map[string]any{"n": 1, "list": []any{"x"}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"n": 1.0, "list": []any{"x"}}, got)
+}
+
+// TestCertCheckReportsWrongAnswers proves that a check fails, with a clear message, when the expected value is wrong.
+func TestCertCheckReportsWrongAnswers(t *testing.T) {
+	dir := filepath.Join(repoRoot, "certifications", "atmos-certified-associate", "fixtures", "q0001")
+	require.DirExists(t, dir)
+	ensureAtmosRunner(t)
+	env := certFixtureEnv(t)
+
+	var wrong certCheck
+	require.NoError(t, yaml.Unmarshal([]byte(`
+args: [describe, component, vpc, -s, dev, --format, json]
+query: vars.nat_gateway_enabled
+equals: true
+output_contains: [this text is not in the output]
+`), &wrong))
+	failures := evalCertCheck(dir, env, &wrong)
+	require.Len(t, failures, 2)
+	assert.Contains(t, failures[0], `output does not contain "this text is not in the output"`)
+	assert.Contains(t, failures[1], "query vars.nat_gateway_enabled: want true, got false")
+
+	var right certCheck
+	require.NoError(t, yaml.Unmarshal([]byte(`
+args: [describe, component, vpc, -s, dev, --format, json]
+query: vars.nat_gateway_enabled
+equals: false
+`), &right))
+	assert.Empty(t, evalCertCheck(dir, env, &right))
+
+	disallowed := certCheck{Args: []string{"terraform", "apply", "vpc", "-s", "dev"}}
+	failures = evalCertCheck(dir, env, &disallowed)
+	require.Len(t, failures, 1)
+	assert.Contains(t, failures[0], "command not allowed")
+}

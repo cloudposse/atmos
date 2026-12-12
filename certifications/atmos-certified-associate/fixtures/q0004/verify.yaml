@@ -1,0 +1,5 @@
+question: 4
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.allowed_cidrs
+    equals: [10.2.0.0/16]

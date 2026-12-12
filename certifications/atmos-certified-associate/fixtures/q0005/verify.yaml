@@ -1,0 +1,7 @@
+question: 5
+checks:
+  - args: [list, stacks]
+    output_contains: [plat-dev]
+  - args: [describe, component, vpc, -s, plat-dev, --format, json]
+    query: vars.tenant
+    equals: plat

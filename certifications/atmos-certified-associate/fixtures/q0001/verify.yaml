@@ -1,0 +1,8 @@
+question: 1
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.nat_gateway_enabled
+    equals: false
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.cidr_block
+    equals: 10.0.0.0/16

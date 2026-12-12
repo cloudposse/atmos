@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc-primary:
+      metadata:
+        component: vpc
+      vars:
+        cidr_block: 10.0.0.0/16
+    vpc-backup:
+      metadata:
+        component: vpc
+      vars:
+        cidr_block: 10.8.0.0/16

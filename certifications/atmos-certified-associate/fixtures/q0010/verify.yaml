@@ -1,0 +1,4 @@
+question: 10
+checks:
+  - args: [hello, --help]
+    output_contains: [Print a greeting.]

@@ -1,0 +1,5 @@
+question: 7
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.region
+    equals: us-east-2

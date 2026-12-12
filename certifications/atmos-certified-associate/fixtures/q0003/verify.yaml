@@ -1,0 +1,8 @@
+question: 3
+checks:
+  - args: [describe, component, ec2, -s, prod, --format, json]
+    query: vars.instance_type
+    equals: m5.large
+  - args: [describe, component, ec2, -s, prod, --format, json]
+    query: vars.monitoring
+    equals: true

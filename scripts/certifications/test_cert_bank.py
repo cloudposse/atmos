@@ -14,6 +14,7 @@ import cert_bank
 YAML = """slug: {slug}   # must match the folder name
 name: Demo
 code: DEMO-001
+status: {status}
 exam:
   questions: {exam}
   minutes: 10
@@ -103,7 +104,8 @@ class CertBankTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def make(self, slug='demo', exam_qs=None, supp=None, yaml=True, w1=50, w2=50, fixtures=(), yaml_slug=None):
+    def make(self, slug='demo', exam_qs=None, supp=None, yaml=True, w1=50, w2=50, fixtures=(), yaml_slug=None,
+             status='beta', exam_size=None):
         """Create a certification folder. exam_qs and supp are lists of rendered question blocks."""
         d = os.path.join(self.root, slug)
         os.makedirs(d)
@@ -115,7 +117,7 @@ class CertBankTest(unittest.TestCase):
             supp = [Q_FLAG.format(n=1, tag='<!-- objective: 2.2 -->')]
         if yaml:
             with open(os.path.join(d, 'certification.yaml'), 'w', encoding='utf-8') as fh:
-                fh.write(YAML.format(slug=yaml_slug or slug, exam=len(exam_qs), w1=w1, w2=w2))
+                fh.write(YAML.format(slug=yaml_slug or slug, exam=exam_size or len(exam_qs), w1=w1, w2=w2, status=status))
         with open(os.path.join(d, 'practice-exam-01.md'), 'w', encoding='utf-8') as fh:
             fh.write('# Demo - Practice Exam 1\n\n---\n\n' + ''.join(exam_qs))
         with open(os.path.join(d, 'supplementary-questions.md'), 'w', encoding='utf-8') as fh:
@@ -207,6 +209,16 @@ class CertBankTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('practice-exam-01.md: 2 questions, expected 3', text)
 
+    def test_draft_allows_partial_counts_until_strict(self):
+        d = self.make(status='draft', exam_size=60, fixtures=[('q0001', 1)])
+        code, text = run('check', d)
+        self.assertEqual(code, 0, text)
+        self.assertIn('TARGET practice-exam-01.md: 2 questions, expected 60', text)
+        out = os.path.join(self.root, 'questions.json')
+        self.assertEqual(run('convert', d, '--out', out)[0], 0)
+        self.assertEqual(len(json.load(open(out, encoding='utf-8'))), 3)
+        self.assertEqual(run('check', d, '--strict')[0], 1)
+
     def test_domain_weights_and_coverage_fail_only_with_strict(self):
         exam = [Q_MERGE.format(n=1, tag='<!-- objective: 1.1 -->', extra='', suffix=''),
                 Q_MERGE.format(n=2, tag='<!-- objective: 1.1 -->', extra='', suffix=' after the override'),
@@ -219,6 +231,14 @@ class CertBankTest(unittest.TestCase):
         self.assertIn('TARGET objectives no practice exam covers: 2.1, 2.2', text)
         code, _ = run('check', d, '--strict')
         self.assertEqual(code, 1)
+
+    def test_help_and_missing_folder(self):
+        code, text = run('check', '--help')
+        self.assertEqual(code, 0)
+        self.assertIn('Usage', text)
+        code, text = run('check', os.path.join(self.root, 'nope'))
+        self.assertEqual(code, 2)
+        self.assertIn('not a certification folder', text)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,10 @@
+import:
+  - catalog/vpc/defaults
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      vars:
+        allowed_cidrs:
+          - 10.2.0.0/16

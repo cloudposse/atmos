@@ -592,6 +592,15 @@ const config = {
                 installCommandTemplate: 'atmos ai skill install {name}',
             },
         ],
+        [
+            // Certifications (docs/prd/atmos-certifications.md). Drafts show only in development and in builds
+            // with ATMOS_SHOW_DRAFT_CERTIFICATIONS=true (PR previews).
+            path.resolve(__dirname, 'plugins', 'certifications'),
+            {
+                sourceDir: '../certifications',
+                routeBasePath: '/certifications',
+            },
+        ],
     ],
 
     presets: [

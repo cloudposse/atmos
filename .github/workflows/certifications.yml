@@ -1,0 +1,84 @@
+name: Certifications
+
+# Checks the certification question banks (docs/prd/atmos-certifications.md, section 4):
+# the cert_bank.py unit tests, the bank checks, and the fixture test that runs the real
+# Atmos binary against every scenario question's fixture. Runs on changes to the banks or
+# their tooling, and weekly so a change elsewhere in Atmos that breaks a published answer
+# is caught even when no certification file changed.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "certifications/**"
+      - "scripts/certifications/**"
+      - "tests/certifications_test.go"
+      - ".github/workflows/certifications.yml"
+  push:
+    branches: [main]
+    paths:
+      - "certifications/**"
+      - "scripts/certifications/**"
+      - "tests/certifications_test.go"
+      - ".github/workflows/certifications.yml"
+  schedule:
+    # Mondays at 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  banks:
+    name: Question banks and fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: >-
+            github
+            github-archives
+            github-releases
+            github-content
+            go-checksums
+            telemetry
+            go-proxy
+            go-toolchain
+
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Test cert_bank.py
+        run: python3 -I -B -m unittest discover -s scripts/certifications -p 'test_*.py' -v
+
+      - name: Check question banks
+        run: |
+          status=0
+          for dir in certifications/*/; do
+            [ -f "${dir}certification.yaml" ] || continue
+            echo "::group::cert_bank check ${dir}"
+            python3 -I -B scripts/certifications/cert_bank.py check "${dir}" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+        with:
+          go-version-file: "go.mod"
+
+      - name: Download Go modules (with retry)
+        uses: ./.github/actions/go-mod-download-retry
+
+      - name: Run fixture tests
+        run: go test ./tests -run '^(TestCertificationFixtures|TestCertQuery|TestValidateCertArgs|TestCertNormalize|TestCertCheckReportsWrongAnswers)$' -count=1 -timeout 20m -v

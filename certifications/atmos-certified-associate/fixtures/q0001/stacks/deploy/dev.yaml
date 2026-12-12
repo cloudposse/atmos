@@ -1,0 +1,9 @@
+import:
+  - catalog/vpc/defaults
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      vars:
+        nat_gateway_enabled: false

@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+  region: us-east-1
+terraform:
+  vars:
+    region: us-east-2
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

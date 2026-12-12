@@ -1,0 +1,8 @@
+question: 6
+checks:
+  - args: [describe, component, vpc-primary, -s, dev, --format, json]
+    query: component
+    equals: vpc
+  - args: [describe, component, vpc-backup, -s, dev, --format, json]
+    query: component
+    equals: vpc

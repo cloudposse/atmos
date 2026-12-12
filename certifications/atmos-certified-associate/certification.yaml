@@ -1,0 +1,139 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-associate
+name: Atmos Certified Associate
+code: ACA-001
+level: associate
+wave: 1
+status: draft
+order: 10
+summary: Daily use of Atmos on an existing project - stacks, components, the CLI workflow and the basics of vendoring, workflows and YAML functions.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-11"
+exam:
+  questions: 60
+  minutes: 90
+  pass_mark: 700
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Terraform or OpenTofu basics (root modules, variables, state)
+  - YAML
+  - Git
+recommended: []
+successor: null
+domains:
+  - id: 1
+    name: Atmos concepts and project configuration
+    weight: 15
+    objectives:
+      - id: "1.1"
+        text: Explain how Atmos separates reusable components from the stacks that configure them.
+        docs: [/learn/concepts-overview, /learn/why-atmos]
+      - id: "1.2"
+        text: Configure the base path and the component and stack folders in atmos.yaml.
+        docs: [/cli/configuration, /cli/configuration/stacks]
+      - id: "1.3"
+        text: Choose a stack naming scheme with stacks.name_template or stacks.name_pattern, and select manifests with included and excluded paths.
+        docs: [/cli/configuration/stacks, /stacks/name]
+      - id: "1.4"
+        text: Explain how Atmos finds atmos.yaml and merges CLI configuration imports.
+        docs: [/cli/configuration, /cli/configuration/imports]
+      - id: "1.5"
+        text: Recognize how the toolchain installs and pins Atmos and the tools it runs.
+        docs: [/cli/configuration/toolchain, /cli/commands/toolchain/usage]
+  - id: 2
+    name: "Stacks: imports, inheritance and deep merge"
+    weight: 25
+    objectives:
+      - id: "2.1"
+        text: Compose stack manifests from catalog files with import.
+        docs: [/stacks/imports, /learn/imports-basics]
+      - id: "2.2"
+        text: Predict the deep-merge result of imported and local manifests, including how maps and lists merge.
+        docs: [/stacks/imports, /learn/inheritance-basics]
+      - id: "2.3"
+        text: Place configuration in the right section - vars, settings, env or metadata.
+        docs: [/stacks/vars, /stacks/settings, /stacks/env]
+      - id: "2.4"
+        text: Explain the scope of global, component-type and component-level sections.
+        docs: [/stacks/vars, /learn/inheritance-basics]
+      - id: "2.5"
+        text: Use overrides to change the configuration of the components defined in one manifest and its imports.
+        docs: [/stacks/overrides]
+      - id: "2.6"
+        text: Define file-scoped values with locals.
+        docs: [/stacks/locals]
+  - id: 3
+    name: Components
+    weight: 20
+    objectives:
+      - id: "3.1"
+        text: Explain what a Terraform component is and where Atmos finds its root module.
+        docs: [/components/terraform, /components/terraform/root-modules]
+      - id: "3.2"
+        text: Point several stack components at one Terraform folder with metadata.component.
+        docs: [/stacks/components/component-metadata]
+      - id: "3.3"
+        text: Share configuration with metadata.inherits and abstract components.
+        docs: [/stacks/components/component-metadata, /learn/inheritance-basics]
+      - id: "3.4"
+        text: Disable or protect a component with metadata.enabled and metadata.locked.
+        docs: [/stacks/components/component-metadata]
+      - id: "3.5"
+        text: Configure the backend and backend_type of a component.
+        docs: [/components/terraform/backends, /stacks/backend]
+      - id: "3.6"
+        text: Explain how Atmos chooses the Terraform workspace of a component.
+        docs: [/components/terraform/workspaces]
+      - id: "3.7"
+        text: Recognize what each component type is for.
+        docs: [/components]
+  - id: 4
+    name: The CLI workflow
+    weight: 20
+    objectives:
+      - id: "4.1"
+        text: Run atmos terraform plan, apply and deploy for a component in a stack.
+        docs: [/cli/commands/terraform/usage, /cli/commands/terraform/plan, /cli/commands/terraform/deploy]
+      - id: "4.2"
+        text: Inspect the final configuration with describe component and describe stacks.
+        docs: [/cli/commands/describe/component, /cli/commands/describe/stacks]
+      - id: "4.3"
+        text: Find stacks and components with the list commands.
+        docs: [/cli/commands/list/stacks, /cli/commands/list/components]
+      - id: "4.4"
+        text: Validate stack manifests with validate stacks.
+        docs: [/cli/commands/validate/stacks]
+      - id: "4.5"
+        text: Use the global flags that apply to every command.
+        docs: [/cli/global-flags]
+  - id: 5
+    name: Vendoring, workflows and custom commands
+    weight: 10
+    objectives:
+      - id: "5.1"
+        text: Define sources in vendor.yaml and pull them with atmos vendor pull.
+        docs: [/vendor, /cli/commands/vendor/pull]
+      - id: "5.2"
+        text: Run a sequence of steps with atmos workflow.
+        docs: [/workflows, /cli/commands/workflow]
+      - id: "5.3"
+        text: Add a custom command in atmos.yaml.
+        docs: [/cli/configuration/commands]
+  - id: 6
+    name: YAML functions and templates (basics)
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Read environment variables and command output with !env and !exec.
+        docs: [/functions/yaml/env, /functions/yaml/exec]
+      - id: "6.2"
+        text: Include the content of a file with !include.
+        docs: [/functions/yaml/include]
+      - id: "6.3"
+        text: Choose between !terraform.output and !terraform.state.
+        docs: [/functions/yaml/terraform.output, /functions/yaml/terraform.state]
+      - id: "6.4"
+        text: Explain when Go templates in stack manifests are evaluated.
+        docs: [/templates]
