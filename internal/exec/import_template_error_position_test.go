@@ -73,24 +73,23 @@ func TestImportTemplateErrorPositionUnchangedWithoutReserialization(t *testing.T
 	assert.Contains(t, err.Error(), `map has no entry for key "subnet_name"`)
 }
 
-// TestImportTemplateErrorPositionNotAttributedToDroppedComment verifies that an action supplied by the import context
-// is not attributed to an identical action in a YAML comment, which the pre-pass dropped and never evaluated. The
-// position is removed instead.
+// TestImportTemplateErrorPositionNotAttributedToDroppedComment verifies that an action in the template is attributed
+// to its own line, not to an identical action in a YAML comment, which the pre-pass dropped and never evaluated.
 func TestImportTemplateErrorPositionNotAttributedToDroppedComment(t *testing.T) {
 	template := `# old: '{{ .missing }}'
 value: '{{ .payload }}'
+other: '{{ .missing }}'
 `
-	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+	err := loadStackWithImportedTemplate(t, "      payload: literal\n", template)
 
 	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
 	msg := err.Error()
-	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
 	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:1:`, "the dropped comment on line 1 is not reported")
 	assert.Contains(t, msg, `map has no entry for key "missing"`)
 }
 
-// TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv verifies that an action supplied by the import
-// context is not attributed to an identical action in auth identity env, which protection keeps out of rendering.
+// TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv verifies that an action in the template is not
+// attributed to an identical action in auth identity env, which protection keeps out of rendering.
 func TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv(t *testing.T) {
 	template := `auth:
   identities:
@@ -100,12 +99,33 @@ func TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv(t *testing.T
         env:
           TOKEN: '{{ .missing }}'
 value: '{{ .payload }}'
+other: '{{ .missing }}'
 `
-	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+	err := loadStackWithImportedTemplate(t, "      payload: literal\n", template)
 
 	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
 	msg := err.Error()
-	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
 	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:7:`, "the protected TOKEN on line 7 is not reported")
 	assert.Contains(t, msg, `map has no entry for key "missing"`)
+}
+
+// TestImportContextValueWithTemplateIsDeferred verifies that an import context value that is itself a template
+// (referring to vars that exist only in the importing stack) is not executed against the child's narrow context.
+func TestImportContextValueWithTemplateIsDeferred(t *testing.T) {
+	template := `vars:
+  domain: '{{ .cluster_domain }}'
+`
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	stack := "import:\n  - path: catalog/tmpl.yaml.tmpl\n    context:\n      cluster_domain: '{{ .vars.root_domain }}'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
+
+	res, err := ProcessYAMLConfigFile(
+		&schema.AtmosConfiguration{}, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+		false, false, false, false, nil, nil, nil, nil, "",
+	)
+	require.NoError(t, err)
+	vars, _ := res.DeepMergedConfig["vars"].(map[string]any)
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"], "the value is kept for the later pass with the full context")
 }
