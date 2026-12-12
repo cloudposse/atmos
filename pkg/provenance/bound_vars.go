@@ -15,10 +15,11 @@ import (
 var emptyListHash = m.NewProvenanceEntry(m.ProvenanceEntryParams{Value: []any{}}).ValueHash
 
 type boundVarSource struct {
-	appendDefault []any
-	stackVar      string
-	paths         []string
-	fallback      *m.ProvenanceEntry
+	replaceStackLists bool
+	appendDefault     []any
+	stackVar          string
+	paths             []string
+	fallback          *m.ProvenanceEntry
 }
 
 // Build the lookup from the unfiltered component so the already-resolved base component
@@ -49,7 +50,10 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 			paths = append(paths, "components.terraform."+base+".vars."+input)
 		}
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
-		source := boundVarSource{paths: paths, stackVar: name}
+		source := boundVarSource{
+			paths: paths, stackVar: name,
+			replaceStackLists: config == nil || config.Settings.ListMergeStrategy == "" || config.Settings.ListMergeStrategy == m.ListMergeStrategyReplace,
+		}
 		if appendBoundLists(settings, config) {
 			source.appendDefault, _ = binding["default"].([]any)
 		}
@@ -99,7 +103,7 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 }
 
 // An authored empty list overrides the binding default, but contributes no
-// elements. Check both stack scopes before using component indices.
+// elements. With replacement it also clears any lower-priority stack list.
 func (src boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
 	authored := false
 	for _, prefix := range []string{"terraform.vars.", "vars."} {
@@ -111,6 +115,9 @@ func (src boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
 		authored = true
 		if parent.ValueHash != emptyListHash {
 			return path, true
+		}
+		if src.replaceStackLists {
+			return "", true
 		}
 	}
 	return "", authored

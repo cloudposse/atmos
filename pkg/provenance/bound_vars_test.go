@@ -82,16 +82,18 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 		name              string
 		defaults, values  []any
 		global, terraform []any
+		stackStrategy     string
 		want              string
 	}{
-		{"explicit global", []any{"D"}, []any{"S", "local"}, []any{"S"}, nil, `- S[^\n]*stack.yaml:3`},
-		{"explicit terraform", []any{"D"}, []any{"S", "local"}, nil, []any{"S"}, `- S[^\n]*terraform.yaml:3`},
-		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, []any{"S"}, nil, `- S[^\n]*stack.yaml:3`},
-		{"empty authored stack list", []any{}, []any{"local"}, []any{}, nil, `- local[^\n]*component.yaml:8`},
-		{"global list with empty terraform list", []any{}, []any{"S", "local"}, []any{"S"}, []any{}, `- S[^\n]*stack.yaml:3`},
-		{"empty global with terraform list", []any{}, []any{"S", "local"}, []any{}, []any{"S"}, `- S[^\n]*terraform.yaml:3`},
-		{"both scopes empty override default", []any{"D"}, []any{"local"}, []any{}, []any{}, `- local[^\n]*component.yaml:8`},
-		{"empty default", []any{}, []any{"local"}, nil, nil, `- local[^\n]*component.yaml:8`},
+		{"explicit global", []any{"D"}, []any{"S", "local"}, []any{"S"}, nil, m.ListMergeStrategyAppend, `- S[^\n]*stack.yaml:3`},
+		{"explicit terraform", []any{"D"}, []any{"S", "local"}, nil, []any{"S"}, m.ListMergeStrategyAppend, `- S[^\n]*terraform.yaml:3`},
+		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, []any{"S"}, nil, m.ListMergeStrategyAppend, `- S[^\n]*stack.yaml:3`},
+		{"empty authored stack list", []any{}, []any{"local"}, []any{}, nil, m.ListMergeStrategyAppend, `- local[^\n]*component.yaml:8`},
+		{"global list with empty terraform list", []any{}, []any{"S", "local"}, []any{"S"}, []any{}, m.ListMergeStrategyAppend, `- S[^\n]*stack.yaml:3`},
+		{"terraform replaces global before component append", []any{"D"}, []any{"local"}, []any{"G"}, []any{}, m.ListMergeStrategyReplace, `- local[^\n]*component.yaml:8`},
+		{"empty global with terraform list", []any{}, []any{"S", "local"}, []any{}, []any{"S"}, m.ListMergeStrategyAppend, `- S[^\n]*terraform.yaml:3`},
+		{"both scopes empty override default", []any{"D"}, []any{"local"}, []any{}, []any{}, m.ListMergeStrategyAppend, `- local[^\n]*component.yaml:8`},
+		{"empty default", []any{}, []any{"local"}, nil, nil, m.ListMergeStrategyAppend, `- local[^\n]*component.yaml:8`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -114,7 +116,8 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 					"items": map[string]any{"name": "values", "default": tc.defaults, "default_origin": map[string]any{"file": "defaults.tfcomponent.hcl", "line": 2}},
 				}},
 			}}
-			text := RenderComponentProvenance(data, ctx, nil, "component.yaml", data)
+			config := &schema.AtmosConfiguration{Settings: schema.AtmosSettings{ListMergeStrategy: tc.stackStrategy}}
+			text := RenderComponentProvenance(data, ctx, config, "component.yaml", data)
 			require.Regexp(t, tc.want, text)
 			require.NotRegexp(t, `- (S|local)[^\n]*\[default\]`, text)
 		})
