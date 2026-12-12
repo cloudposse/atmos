@@ -34,6 +34,7 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 	_ = mapstructure.Decode(section["inheritance"], &bases)
 	configuration, _ := settings["configuration"].(map[string]any)
 	bindings, _ := configuration["stack_variable_inputs"].(map[string]any)
+	replaceLists := stackListsReplace(config)
 	result := make(map[string]boundVarSource, len(bindings))
 	for input, raw := range bindings {
 		binding, _ := raw.(map[string]any)
@@ -52,7 +53,7 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
 		source := boundVarSource{
 			paths: paths, stackVar: name,
-			replaceStackLists: config == nil || config.Settings.ListMergeStrategy == "" || config.Settings.ListMergeStrategy == m.ListMergeStrategyReplace,
+			replaceStackLists: replaceLists,
 		}
 		if appendBoundLists(settings, config) {
 			source.appendDefault, _ = binding["default"].([]any)
@@ -69,6 +70,10 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 	return result
 }
 
+func stackListsReplace(config *schema.AtmosConfiguration) bool {
+	return config == nil || config.Settings.ListMergeStrategy == "" || config.Settings.ListMergeStrategy == m.ListMergeStrategyReplace
+}
+
 func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration) bool {
 	if strategy, _ := settings["list_merge_strategy"].(string); strategy != "" {
 		return strategy == m.ListMergeStrategyAppend
@@ -78,7 +83,7 @@ func appendBoundLists(settings map[string]any, config *schema.AtmosConfiguration
 
 // With append merging a component's index zero may appear after the whole
 // default list. Only the default prefix has an unambiguous source offset.
-func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.ProvenanceEntry, bool) {
+func (src *boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.ProvenanceEntry, bool) {
 	if src.appendDefault == nil || !strings.HasPrefix(suffix, "[") {
 		return nil, false
 	}
@@ -104,7 +109,7 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 
 // An authored empty list overrides the binding default, but contributes no
 // elements. With replacement it also clears any lower-priority stack list.
-func (src boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
+func (src *boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
 	authored := false
 	for _, prefix := range []string{"terraform.vars.", "vars."} {
 		path := prefix + src.stackVar
