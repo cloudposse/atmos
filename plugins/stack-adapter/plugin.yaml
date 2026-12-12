@@ -2,7 +2,7 @@ apiVersion: atmos/v1
 kind: AtmosPluginConfig
 metadata:
   name: cloudposse/stack-adapter
-  version: 0.1.0
+  version: 0.1.1
   display_name: Stack Adapter
   description: Discover Terraform Stacks components and deployments
   author: Cloud Posse

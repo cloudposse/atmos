@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/cloudposse/atmos/sdk/component"
 	pb "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
@@ -12,8 +13,9 @@ import (
 )
 
 var (
-	errDependencyCycle     = errors.New("component dependency cycle")
-	errInvalidProviderSlot = errors.New("invalid provider slot")
+	errDependencyCycle      = errors.New("component dependency cycle")
+	errInvalidProviderSlot  = errors.New("invalid provider slot")
+	errOccupiedProviderSlot = fmt.Errorf("%w: module already configures", errInvalidProviderSlot)
 )
 
 // Preserve author locations and diagnostics across the SDK process boundary.

@@ -187,6 +187,38 @@ func TestProviderBinding(t *testing.T) {
 	if _, err := stack.providerFile(project, "src/rng", stack.components["rng"], cty.EmptyObjectVal, nil); err == nil || !strings.Contains(err.Error(), "module already configures random.replica") {
 		t.Fatalf("unexpected duplicate slot result: %v", err)
 	}
+	// A dependency on the failed component remains an edge for the host to
+	// diagnose. It must not abort discovery of independent units.
+	if err := os.WriteFile(filepath.Join(root, "src/dependent.tfcomponent.hcl"), []byte(`component "dependent" {
+ source="./dependent"
+ depends_on=[component.rng]
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.DiscoverComponentsRequest{RootDirectory: root, Provider: "tfdeploy", IncludePaths: []string{"src/**"}}
+	found, err := (&provider{}).Discover(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, deployment := range []string{"dev", "prod"} {
+		names := map[string]bool{}
+		for _, unit := range found.Components {
+			if unit.Address.Stack == deployment {
+				names[unit.Address.Component] = true
+			}
+		}
+		if len(names) != 3 || !names["network"] || !names["app"] || !names["dependent"] {
+			t.Fatalf("unexpected %s inventory: %v", deployment, names)
+		}
+	}
+	if len(found.Diagnostics) != 2 {
+		t.Fatalf("unexpected diagnostics: %v", found.Diagnostics)
+	}
+	for i, diag := range found.Diagnostics {
+		if diag.Detail.GetUnit() != "rng" || diag.Detail.GetStack() != []string{"dev", "prod"}[i] || !strings.Contains(diag.Message, "module already configures random.replica") {
+			t.Fatalf("unexpected diagnostic: %v", diag)
+		}
+	}
 	if err := os.Remove(filepath.Join(module, "existing.tf")); err != nil {
 		t.Fatal(err)
 	}

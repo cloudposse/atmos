@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -96,6 +97,11 @@ func discover(ctx context.Context, r *pb.DiscoverComponentsRequest) (*pb.Discove
 			}
 			for _, name := range slices.Sorted(maps.Keys(s.components)) {
 				unit, err := s.instance(project, r.Provider, dir, deployment, name, vars)
+				if errors.Is(err, errOccupiedProviderSlot) {
+					failure := component.NewFailure("stack_adapter_configuration", err.Error()).Unit(deployment, name).Operation("discover")
+					out.Diagnostics = append(out.Diagnostics, failure.Diagnostic())
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}

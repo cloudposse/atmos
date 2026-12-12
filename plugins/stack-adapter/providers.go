@@ -47,7 +47,7 @@ func (s *stack) providerFile(project fs.FS, module string, block *hclsyntax.Bloc
 		}
 		name, alias, _ := strings.Cut(slot, providerSlotSeparator)
 		if mod.ProviderConfigs[slot] != nil {
-			return nil, fmt.Errorf("%s: %w: module already configures %s", pair.Key.Range(), errInvalidProviderSlot, slot)
+			return nil, fmt.Errorf("%s: %w %s", pair.Key.Range(), errOccupiedProviderSlot, slot)
 		}
 		if seen[slot] {
 			return nil, fmt.Errorf("%s: %w: repeated %s", pair.Key.Range(), errInvalidProviderSlot, slot)
