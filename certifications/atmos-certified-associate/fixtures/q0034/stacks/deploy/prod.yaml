@@ -1,0 +1,9 @@
+vars:
+  namespace: acme
+  stage: prod
+components:
+  terraform:
+    rds:
+      vars:
+        instance_class: !include config/rds-sizes.yaml .prod.instance_class
+        sizing: !include config/rds-sizes.yaml .prod

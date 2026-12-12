@@ -1,0 +1,9 @@
+import:
+  - catalog/lobby
+vars:
+  stage: test
+components:
+  terraform:
+    lobby:
+      vars:
+        label: "{{ .locals.game }}-{{ .vars.stage }}"

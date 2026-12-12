@@ -1,0 +1,7 @@
+vars:
+  stage: live
+components:
+  terraform:
+    cdn:
+      vars:
+        price_class: PriceClass_All

@@ -1,0 +1,10 @@
+import:
+  - catalog/rds
+vars:
+  namespace: acme
+  stage: dev
+components:
+  terraform:
+    rds:
+      vars:
+        parameter_group: "pg-{{ .locals.engine_version }}"

@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    app-db:
+      vars:
+        identifier: "retail-{{ .vars.stage }}-app-db"

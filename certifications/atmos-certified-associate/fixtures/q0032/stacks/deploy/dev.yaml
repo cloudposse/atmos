@@ -1,0 +1,15 @@
+vars:
+  namespace: acme
+  stage: dev
+terraform:
+  vars:
+    region: us-east-2
+components:
+  terraform:
+    eks:
+      vars:
+        node_count: 2
+  helmfile:
+    ingress-nginx:
+      vars:
+        replicas: 2

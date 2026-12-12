@@ -1,0 +1,8 @@
+question: 233
+checks:
+  - args: [describe, config, --format, json]
+    query: logs.level
+    equals: Info
+  - args: [describe, config, --format, json]
+    query: logs.file
+    equals: /dev/stderr

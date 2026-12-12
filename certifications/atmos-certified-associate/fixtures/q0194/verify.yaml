@@ -1,0 +1,8 @@
+question: 194
+checks:
+  - args: [describe, component, queue, -s, live, --format, json]
+    query: vars.owner
+    equals: netcode
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.owner
+    equals: platform

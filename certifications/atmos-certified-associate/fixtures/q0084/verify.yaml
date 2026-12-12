@@ -1,0 +1,5 @@
+question: 84
+checks:
+  - args: [describe, component, cache, -s, qa, --format, json]
+    query: vars.cluster_name
+    equals: retail-qa-cache

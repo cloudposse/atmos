@@ -1,0 +1,11 @@
+import:
+  - catalog/eks
+vars:
+  namespace: acme
+  stage: dev
+components:
+  terraform:
+    eks:
+      vars:
+        addons:
+          - aws-ebs-csi-driver

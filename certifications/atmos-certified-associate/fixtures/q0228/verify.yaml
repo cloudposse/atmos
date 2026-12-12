@@ -1,0 +1,8 @@
+question: 228
+checks:
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.edge_regions[0]
+    equals: us-east-1
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.edge_regions[1]
+    equals: eu-west-1

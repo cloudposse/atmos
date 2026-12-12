@@ -1,0 +1,7 @@
+components:
+  terraform:
+    app-db:
+      vars:
+        tags:
+          Team: retail
+          CostCenter: "100"

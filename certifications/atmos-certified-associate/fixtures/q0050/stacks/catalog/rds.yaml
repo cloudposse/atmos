@@ -1,0 +1,5 @@
+components:
+  terraform:
+    rds:
+      vars:
+        deletion_protection: true

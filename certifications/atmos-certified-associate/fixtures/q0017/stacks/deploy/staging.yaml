@@ -1,0 +1,13 @@
+vars:
+  namespace: acme
+  stage: staging
+components:
+  terraform:
+    eks:
+      vars:
+        node_count: 3
+    vpc/egress:
+      metadata:
+        component: vpc
+      vars:
+        cidr_block: 10.20.0.0/16

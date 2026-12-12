@@ -1,0 +1,7 @@
+vars:
+  stage: live
+components:
+  terraform:
+    worker:
+      vars:
+        concurrency: 8

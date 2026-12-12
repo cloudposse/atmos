@@ -1,0 +1,6 @@
+import:
+  - catalog/bucket/compliance
+  - catalog/bucket/defaults
+vars:
+  tenant: ledger
+  stage: prod

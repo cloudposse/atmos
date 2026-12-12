@@ -1,0 +1,14 @@
+vars:
+  tenant: payments
+  stage: prod
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: fintech-prod-tfstate
+      region: us-east-1
+components:
+  terraform:
+    bucket:
+      vars:
+        retention_days: 365

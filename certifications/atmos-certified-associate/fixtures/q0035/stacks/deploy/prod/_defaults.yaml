@@ -1,0 +1,8 @@
+vars:
+  namespace: acme
+  stage: prod
+components:
+  terraform:
+    vpc:
+      vars:
+        nat_gateway_enabled: true

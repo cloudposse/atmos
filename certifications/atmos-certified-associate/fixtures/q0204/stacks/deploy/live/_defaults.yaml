@@ -1,0 +1,3 @@
+vars:
+  stage: live
+  max_lobbies: 500

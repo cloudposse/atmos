@@ -1,0 +1,10 @@
+question: 113
+checks:
+  - args: [describe, component, cache/sessions, -s, prod, --format, json]
+    query: vars.node_type
+    equals: cache.r6g.large
+  - args: [describe, component, cache/catalog, -s, prod, --format, json]
+    query: vars.cluster_name
+    equals: retail-catalog
+  - args: [validate, stacks]
+    exit_code: 0

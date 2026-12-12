@@ -1,0 +1,13 @@
+import:
+  - catalog/eks
+vars:
+  namespace: acme
+  stage: prod
+components:
+  terraform:
+    eks:
+      vars:
+        node_groups:
+          - name: gpu
+        addon_versions:
+          coredns: v1.11.3

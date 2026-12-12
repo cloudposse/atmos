@@ -1,0 +1,14 @@
+vars:
+  stage: live
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: skyrun-live-tfstate
+      region: us-east-1
+      use_lockfile: true
+components:
+  terraform:
+    leaderboard:
+      vars:
+        ttl_days: 30

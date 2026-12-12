@@ -1,0 +1,11 @@
+question: 82
+checks:
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: backend.bucket
+    equals: retail-prod-tfstate
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: backend.region
+    equals: us-east-1
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: backend.encrypt
+    equals: true

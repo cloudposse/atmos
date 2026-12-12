@@ -1,0 +1,7 @@
+vars:
+  region: us-east-1
+components:
+  terraform:
+    worker:
+      vars:
+        concurrency: 4

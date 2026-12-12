@@ -1,0 +1,13 @@
+question: 218
+checks:
+  - args: [describe, component, leaderboard, -s, live, --format, json, --query, '{"backend_type": .backend_type}']
+    query: backend_type
+    equals: s3
+  - args: [describe, component, leaderboard, -s, live, --format, json]
+    query: backend.bucket
+    equals: skyrun-live-tfstate
+  - args: [describe, component, leaderboard, -s, live, --format, json]
+    query: backend.use_lockfile
+    equals: true
+  - args: [validate, stacks]
+    exit_code: 0

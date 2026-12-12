@@ -1,0 +1,11 @@
+question: 182
+checks:
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.tags.team
+    equals: backend
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.tags.tier
+    equals: premium
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.tags.owner
+    equals: liveops

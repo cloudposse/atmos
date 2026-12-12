@@ -1,0 +1,9 @@
+name: payments-legacy
+vars:
+  tenant: payments
+  stage: prod
+components:
+  terraform:
+    iam-role:
+      vars:
+        role_name: legacy-batch

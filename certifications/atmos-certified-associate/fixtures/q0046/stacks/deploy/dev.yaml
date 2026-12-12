@@ -1,0 +1,12 @@
+# The vpc-endpoints Terraform folder does not exist on purpose:
+# validate stacks checks manifests, not Terraform root modules.
+vars:
+  namespace: acme
+  stage: dev
+components:
+  terraform:
+    vpc-endpoints:
+      metadata:
+        component: vpc-endpoints
+      vars:
+        services: [s3, dynamodb]

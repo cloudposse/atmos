@@ -1,0 +1,10 @@
+question: 66
+checks:
+  - args: [describe, component, cache, -s, prod, --format, json]
+    query: vars.node_type
+    equals: cache.t4g.small
+  - args: [describe, component, cache, -s, qa, --format, json]
+    query: vars.node_type
+    equals: cache.t4g.small
+  - args: [validate, stacks]
+    exit_code: 0

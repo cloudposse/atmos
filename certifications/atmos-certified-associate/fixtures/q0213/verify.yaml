@@ -1,0 +1,8 @@
+question: 213
+checks:
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.log_level
+    equals: warn
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.concurrency
+    equals: 16

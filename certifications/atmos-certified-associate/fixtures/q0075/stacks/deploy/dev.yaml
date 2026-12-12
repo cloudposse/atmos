@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+  log_retention_days: 7
+terraform:
+  vars:
+    log_retention_days: 30
+components:
+  terraform:
+    app-db:
+      vars:
+        engine: postgres
+  helmfile:
+    storefront:
+      vars:
+        replicas: 2

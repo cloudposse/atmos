@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      vars:
+        name: "{{ .vars.namespace }}-{{ .vars.stage }}-vpc"

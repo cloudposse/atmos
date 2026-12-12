@@ -1,0 +1,8 @@
+question: 75
+checks:
+  - args: [describe, component, app-db, -s, dev, --format, json]
+    query: vars.log_retention_days
+    equals: 30
+  - args: [describe, component, storefront, -s, dev, --format, json]
+    query: vars.log_retention_days
+    equals: 7

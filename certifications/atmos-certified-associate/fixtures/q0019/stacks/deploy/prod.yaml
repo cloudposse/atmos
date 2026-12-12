@@ -1,0 +1,7 @@
+import:
+  - teams/network
+  - teams/data
+vars:
+  namespace: acme
+  stage: prod
+  owner: platform-team

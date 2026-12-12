@@ -1,0 +1,6 @@
+import:
+  - catalog/eks/upgrade
+  - catalog/eks/defaults
+vars:
+  namespace: acme
+  stage: staging

@@ -1,0 +1,8 @@
+question: 110
+checks:
+  - args: [describe, component, network, -s, dev, --format, json]
+    query: vars.availability_zones
+    equals: [us-east-1a, us-east-1b]
+  - args: [describe, component, network, -s, dev, --format, json]
+    query: vars.nat_gateway_count
+    equals: 2

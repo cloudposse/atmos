@@ -1,0 +1,6 @@
+question: 219
+checks:
+  - args: [list, components, --type, all]
+    output_contains: [worker/defaults, worker]
+  - args: [list, components, --type, abstract]
+    output_contains: [worker/defaults]

@@ -1,0 +1,11 @@
+import:
+  - catalog/worker/defaults
+vars:
+  stage: live
+components:
+  terraform:
+    worker:
+      vars:
+        tags:
+          tier: premium
+          owner: liveops

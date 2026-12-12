@@ -1,0 +1,8 @@
+question: 71
+checks:
+  - args: [describe, component, cache, -s, qa, --format, json]
+    query: vars.log_level
+    equals: debug
+  - args: [describe, component, cache, -s, qa, --format, json]
+    query: vars.eviction_policy
+    equals: allkeys-lru

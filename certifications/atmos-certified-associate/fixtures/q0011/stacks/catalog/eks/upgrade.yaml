@@ -1,0 +1,5 @@
+components:
+  terraform:
+    eks:
+      vars:
+        kubernetes_version: "1.31"

@@ -1,0 +1,12 @@
+vars:
+  stage: test
+components:
+  terraform:
+    worker/defaults:
+      metadata:
+        type: abstract
+      vars:
+        concurrency: 4
+    worker:
+      metadata:
+        inherits: [worker/defaults]

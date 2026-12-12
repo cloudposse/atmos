@@ -1,0 +1,11 @@
+vars:
+  namespace: acme
+  stage: staging
+env:
+  DB_PORT: "6432"
+components:
+  terraform:
+    rds:
+      vars:
+        port: !env DB_PORT 5432
+        backup_window: !env RDS_BACKUP_WINDOW 03:00-04:00

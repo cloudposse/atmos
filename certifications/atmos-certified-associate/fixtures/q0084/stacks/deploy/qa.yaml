@@ -1,0 +1,10 @@
+vars:
+  stage: qa
+locals:
+  prefix: "retail-{{ .vars.stage }}"
+  cache_name: "{{ .locals.prefix }}-cache"
+components:
+  terraform:
+    cache:
+      vars:
+        cluster_name: "{{ .locals.cache_name }}"

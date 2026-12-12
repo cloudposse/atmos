@@ -1,0 +1,10 @@
+vars:
+  namespace: acme
+  stage: dev
+components:
+  terraform:
+    eks:
+      vars:
+        node_count: 2
+      env:
+        AWS_PROFILE: acme-dev

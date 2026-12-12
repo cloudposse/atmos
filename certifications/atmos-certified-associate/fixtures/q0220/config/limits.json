@@ -1,0 +1,6 @@
+{
+  "matchmaking": {
+    "max_players": 64,
+    "regions": ["us-east-1", "eu-west-1"]
+  }
+}

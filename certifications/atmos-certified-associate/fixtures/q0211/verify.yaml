@@ -1,0 +1,5 @@
+question: 211
+checks:
+  - args: [describe, component, cdn, -s, ue1-live, --format, json]
+    query: vars.bucket_name
+    equals: assets-ue1-live

@@ -1,0 +1,5 @@
+import:
+  - catalog/cdn
+vars:
+  environment: ue1
+  stage: live

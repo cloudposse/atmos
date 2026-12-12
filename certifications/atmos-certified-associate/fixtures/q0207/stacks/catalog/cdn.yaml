@@ -1,0 +1,6 @@
+components:
+  terraform:
+    cdn:
+      vars:
+        allowed_origins:
+          - assets.example.com

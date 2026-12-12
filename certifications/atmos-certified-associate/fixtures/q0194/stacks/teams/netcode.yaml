@@ -1,0 +1,5 @@
+import:
+  - catalog/queue
+overrides:
+  vars:
+    owner: netcode

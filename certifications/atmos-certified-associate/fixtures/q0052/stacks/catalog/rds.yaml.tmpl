@@ -1,0 +1,8 @@
+components:
+  terraform:
+    rds-{{ .db_name }}:
+      metadata:
+        component: rds
+      vars:
+        name: "{{ .db_name }}"
+        instance_class: "{{ .instance_class }}"

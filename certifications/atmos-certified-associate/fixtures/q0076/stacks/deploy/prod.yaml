@@ -1,0 +1,13 @@
+import:
+  - catalog/app-db/defaults
+vars:
+  stage: prod
+components:
+  terraform:
+    app-db:
+      metadata:
+        inherits:
+          - app-db/defaults
+          - app-db/ha
+      vars:
+        instance_class: db.r6g.large

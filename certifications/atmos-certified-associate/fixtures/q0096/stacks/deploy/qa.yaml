@@ -1,0 +1,9 @@
+import:
+  - catalog/cache/defaults
+vars:
+  stage: qa
+components:
+  terraform:
+    cache:
+      vars:
+        allowed_cidrs: [10.50.0.0/16]

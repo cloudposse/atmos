@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    app-db:
+      vars:
+        engine: postgres

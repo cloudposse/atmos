@@ -1,0 +1,8 @@
+vars:
+  tenant: core
+  stage: staging
+components:
+  terraform:
+    iam/role:
+      vars:
+        role_name: deployer

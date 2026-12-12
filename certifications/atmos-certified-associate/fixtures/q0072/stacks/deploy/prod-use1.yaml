@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+  region_code: use1
+components:
+  terraform:
+    cache:
+      vars:
+        name: catalog
+    cache/sessions:
+      metadata:
+        component: cache
+      vars:
+        name: sessions

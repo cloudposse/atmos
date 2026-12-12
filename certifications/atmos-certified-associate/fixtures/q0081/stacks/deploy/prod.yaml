@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    app-db:
+      vars:
+        allocated_storage: !include ./config/app-db.tfvars .allocated_storage

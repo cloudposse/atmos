@@ -1,0 +1,5 @@
+import:
+  - catalog/bucket/defaults
+overrides:
+  vars:
+    owner: payments-team

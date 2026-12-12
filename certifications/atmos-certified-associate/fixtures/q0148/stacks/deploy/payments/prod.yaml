@@ -1,0 +1,8 @@
+vars:
+  tenant: payments
+  stage: prod
+components:
+  terraform:
+    bucket:
+      vars:
+        retention_days: 365

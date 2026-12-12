@@ -1,0 +1,13 @@
+vars:
+  environment: ew1
+  stage: live
+components:
+  terraform:
+    queue:
+      vars:
+        fifo: false
+    queue/replays:
+      metadata:
+        component: queue
+      vars:
+        fifo: true

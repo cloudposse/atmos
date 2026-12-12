@@ -1,0 +1,10 @@
+vars:
+  tenant: payments
+  stage: prod
+components:
+  terraform:
+    iam-role:
+      env:
+        AWS_PROFILE: fintech-prod-admin
+      vars:
+        role_name: auditor

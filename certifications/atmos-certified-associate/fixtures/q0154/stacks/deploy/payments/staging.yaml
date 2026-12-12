@@ -1,0 +1,8 @@
+vars:
+  tenant: payments
+  stage: staging
+components:
+  terraform:
+    iam-role:
+      vars:
+        allowed_cidrs: !exec echo '["10.20.0.0/16", "10.21.0.0/16"]'

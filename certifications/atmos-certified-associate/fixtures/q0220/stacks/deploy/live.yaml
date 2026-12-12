@@ -1,0 +1,7 @@
+vars:
+  stage: live
+components:
+  terraform:
+    matchmaker:
+      vars:
+        max_players: !include config/limits.json .matchmaking.max_players

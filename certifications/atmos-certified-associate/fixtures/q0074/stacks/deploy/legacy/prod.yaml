@@ -1,0 +1,9 @@
+name: retail-legacy-prod
+vars:
+  stage: prod
+  region_code: use1
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.20.0.0/16

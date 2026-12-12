@@ -1,0 +1,10 @@
+vars:
+  tags:
+    Namespace: acme
+    ManagedBy: atmos
+components:
+  terraform:
+    rds:
+      vars:
+        tags:
+          Service: database

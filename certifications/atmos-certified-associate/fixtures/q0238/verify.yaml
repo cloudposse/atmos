@@ -1,0 +1,5 @@
+question: 238
+checks:
+  - args: [vendor, list, --format, json]
+    query: "[0].Folder"
+    equals: components/terraform/cdn/2.4.0

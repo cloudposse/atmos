@@ -1,0 +1,8 @@
+question: 224
+checks:
+  - args: [describe, component, lobby, -s, test, --format, json]
+    query: vars.name
+    equals: skyrun-lobby
+  - args: [describe, component, lobby, -s, test, --format, json]
+    query: vars.label
+    equals: <no value>-test

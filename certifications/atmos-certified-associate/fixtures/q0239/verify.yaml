@@ -1,0 +1,5 @@
+question: 239
+checks:
+  - args: [describe, component, worker, -s, live, --format, json]
+    query: vars.log_level
+    equals: info

@@ -1,0 +1,8 @@
+components:
+  terraform:
+    cache/{{ .name }}:
+      metadata:
+        component: cache
+      vars:
+        cluster_name: "retail-{{ .name }}"
+        node_type: "{{ .node_type }}"

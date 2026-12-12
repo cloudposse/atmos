@@ -1,0 +1,7 @@
+question: 72
+checks:
+  - args: [describe, component, cache/sessions, -s, prod-use1, --query, .workspace]
+    output_contains: [prod-use1-cache-sessions]
+  - args: [describe, component, cache, -s, prod-use1, --format, json]
+    query: vars.name
+    equals: catalog

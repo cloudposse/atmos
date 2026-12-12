@@ -1,0 +1,5 @@
+components:
+  terraform:
+    app-db:
+      vars:
+        instance_class: db.r6g.xlarge

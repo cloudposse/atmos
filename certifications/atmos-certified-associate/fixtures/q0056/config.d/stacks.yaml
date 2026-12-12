@@ -1,0 +1,5 @@
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.namespace }}-{{ .vars.stage }}"

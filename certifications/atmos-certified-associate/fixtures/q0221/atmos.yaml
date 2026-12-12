@@ -1,0 +1,11 @@
+# Fixture for question 221 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./infra"
+components:
+  terraform:
+    base_path: "terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "**/*"
+  name_template: "{{ .vars.stage }}"

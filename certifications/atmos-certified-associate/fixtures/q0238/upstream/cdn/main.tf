@@ -1,0 +1,1 @@
+variable "price_class" {}

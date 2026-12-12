@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    app-db:
+      vars:
+        instance_class: db.r6g.large
+    app-db-replica:
+      metadata:
+        component: app-db
+      vars:
+        instance_class: db.r6g.large
+        replicate_source: app-db

@@ -1,0 +1,7 @@
+components:
+  terraform:
+    bucket-statements:
+      metadata:
+        component: bucket
+      vars:
+        bucket_name: "{{ .vars.tenant }}-{{ .vars.stage }}-statements"

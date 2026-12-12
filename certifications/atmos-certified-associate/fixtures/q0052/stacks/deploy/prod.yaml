@@ -1,0 +1,8 @@
+import:
+  - path: catalog/rds.yaml.tmpl
+    context:
+      db_name: orders
+      instance_class: db.r6g.large
+vars:
+  namespace: acme
+  stage: prod

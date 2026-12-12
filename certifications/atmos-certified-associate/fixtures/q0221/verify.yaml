@@ -1,0 +1,9 @@
+question: 221
+checks:
+  - args: [list, stacks]
+    output_contains: [live]
+  - args: [describe, component, cdn, -s, live, --format, json, --query, .component_info.component_path]
+    output_contains: [infra/terraform/cdn]
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.price_class
+    equals: PriceClass_All

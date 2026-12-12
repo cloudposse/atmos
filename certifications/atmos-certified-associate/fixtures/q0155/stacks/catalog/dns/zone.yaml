@@ -1,0 +1,5 @@
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: "{{ .zone }}"

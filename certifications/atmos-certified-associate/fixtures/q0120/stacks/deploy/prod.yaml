@@ -1,0 +1,5 @@
+import:
+  - catalog/app-db/large
+  - catalog/app-db/defaults
+vars:
+  stage: prod

@@ -1,0 +1,24 @@
+# Fixture for question 44 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: kubeconfig
+    description: Print the kubeconfig command for a cluster.
+    arguments:
+      - name: cluster
+        description: Name of the EKS cluster
+    flags:
+      - name: region
+        shorthand: r
+        description: AWS region of the cluster
+        default: us-east-2
+    steps:
+      - "echo aws eks update-kubeconfig --name {{ .Arguments.cluster }} --region {{ .Flags.region }}"

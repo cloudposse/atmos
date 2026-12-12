@@ -1,0 +1,11 @@
+question: 80
+checks:
+  - args: [describe, component, network, -s, prod-use1, --format, json]
+    query: vars.availability_zones
+    equals: [us-east-1c]
+  - args: [describe, component, network, -s, prod-use1, --format, json]
+    query: vars.tags
+    equals: {Environment: prod, Team: retail}
+  - args: [describe, component, network, -s, prod-use1, --format, json]
+    query: settings.alerts
+    equals: {channel: ops-network, enabled: true}

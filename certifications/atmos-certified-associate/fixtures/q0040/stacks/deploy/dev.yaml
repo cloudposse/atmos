@@ -1,0 +1,9 @@
+vars:
+  namespace: acme
+  stage: dev
+components:
+  terraform:
+    eks:
+      vars:
+        availability_zones: !exec echo '["us-east-2a", "us-east-2b"]'
+        cluster_version: !exec echo 1.31

@@ -1,0 +1,6 @@
+dev:
+  instance_class: db.t4g.medium
+  allocated_storage: 20
+prod:
+  instance_class: db.r6g.xlarge
+  allocated_storage: 500

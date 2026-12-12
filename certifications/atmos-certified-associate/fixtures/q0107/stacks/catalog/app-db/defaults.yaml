@@ -1,0 +1,7 @@
+locals:
+  engine: postgres
+components:
+  terraform:
+    app-db:
+      vars:
+        engine: "{{ .locals.engine }}"

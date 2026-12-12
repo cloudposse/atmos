@@ -1,0 +1,13 @@
+components:
+  terraform:
+    app-db/defaults:
+      metadata:
+        type: abstract
+      vars:
+        multi_az: false
+        instance_class: db.t3.medium
+    app-db/ha:
+      metadata:
+        type: abstract
+      vars:
+        multi_az: true

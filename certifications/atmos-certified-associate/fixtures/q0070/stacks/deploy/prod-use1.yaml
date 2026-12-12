@@ -1,0 +1,6 @@
+import:
+  - teams/platform
+  - teams/data
+vars:
+  stage: prod
+  region_code: use1

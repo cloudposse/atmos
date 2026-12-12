@@ -1,0 +1,4 @@
+question: 108
+checks:
+  - args: [describe, component, app-db, -s, prod-use1, --query, .workspace]
+    output_contains: [retail-prod-db]

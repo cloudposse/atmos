@@ -1,0 +1,5 @@
+question: 220
+checks:
+  - args: [describe, component, matchmaker, -s, live, --format, json]
+    query: vars.max_players
+    equals: 64

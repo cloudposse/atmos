@@ -1,0 +1,9 @@
+import:
+  - catalog/rds
+vars:
+  namespace: acme
+  stage: qa
+terraform:
+  overrides:
+    vars:
+      deletion_protection: false

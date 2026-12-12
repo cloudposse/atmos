@@ -1,0 +1,5 @@
+components:
+  terraform:
+    matchmaker:
+      vars:
+        tick_rate: 30

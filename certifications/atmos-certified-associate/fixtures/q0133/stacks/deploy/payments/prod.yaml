@@ -1,0 +1,15 @@
+vars:
+  tenant: payments
+  stage: prod
+components:
+  terraform:
+    dns-public:
+      metadata:
+        component: dns
+      vars:
+        private_zone: false
+    dns-private:
+      metadata:
+        component: dns
+      vars:
+        private_zone: true

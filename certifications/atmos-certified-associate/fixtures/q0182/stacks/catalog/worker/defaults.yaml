@@ -1,0 +1,7 @@
+components:
+  terraform:
+    worker:
+      vars:
+        tags:
+          team: backend
+          tier: standard

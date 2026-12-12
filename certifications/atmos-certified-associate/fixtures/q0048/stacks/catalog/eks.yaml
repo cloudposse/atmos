@@ -1,0 +1,7 @@
+components:
+  terraform:
+    eks:
+      vars:
+        addons:
+          - vpc-cni
+          - coredns

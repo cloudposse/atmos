@@ -1,0 +1,6 @@
+question: 94
+checks:
+  - args: [describe, component, cache, -s, dev, --query, .command]
+    output_contains: [tofu]
+  - args: [describe, component, network, -s, dev, --query, .command]
+    output_contains: [terraform]

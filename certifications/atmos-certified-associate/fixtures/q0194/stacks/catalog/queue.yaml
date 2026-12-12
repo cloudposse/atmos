@@ -1,0 +1,5 @@
+components:
+  terraform:
+    queue:
+      vars:
+        fifo: true

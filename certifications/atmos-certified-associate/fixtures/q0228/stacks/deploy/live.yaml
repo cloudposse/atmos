@@ -1,0 +1,8 @@
+vars:
+  stage: live
+components:
+  terraform:
+    cdn:
+      vars:
+        edge_regions: !exec echo '["us-east-1", "eu-west-1"]'
+        cache_ttl: !exec echo 3600

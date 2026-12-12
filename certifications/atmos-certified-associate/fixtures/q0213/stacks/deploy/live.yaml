@@ -1,0 +1,12 @@
+vars:
+  stage: live
+terraform:
+  overrides:
+    vars:
+      log_level: warn
+components:
+  terraform:
+    worker:
+      vars:
+        log_level: debug
+        concurrency: 16

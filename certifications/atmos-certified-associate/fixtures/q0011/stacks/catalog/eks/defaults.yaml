@@ -1,0 +1,6 @@
+components:
+  terraform:
+    eks:
+      vars:
+        kubernetes_version: "1.29"
+        node_count: 2

@@ -1,0 +1,10 @@
+vars:
+  stage: qa
+env:
+  RETAIL_LOG_LEVEL: debug
+components:
+  terraform:
+    cache:
+      vars:
+        log_level: !env RETAIL_LOG_LEVEL info
+        eviction_policy: !env RETAIL_EVICTION_POLICY allkeys-lru

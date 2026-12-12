@@ -1,0 +1,5 @@
+import:
+  - catalog/bucket/statements
+vars:
+  tenant: payments
+  stage: prod

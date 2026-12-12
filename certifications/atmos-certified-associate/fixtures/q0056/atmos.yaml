@@ -1,0 +1,10 @@
+# Fixture for question 56 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+import:
+  - "config.d/stacks.yaml"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  name_template: "{{ .vars.stage }}"

@@ -1,0 +1,25 @@
+# Fixture for question 227 of ACA-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: drain
+    description: Drain the worker queue in one region.
+    arguments:
+      - name: stage
+        description: Stage to drain
+        required: true
+    flags:
+      - name: region
+        shorthand: r
+        description: Region of the worker queue
+        default: us-east-1
+    steps:
+      - "echo Draining {{ .Arguments.stage }} in {{ .Flags.region }}"

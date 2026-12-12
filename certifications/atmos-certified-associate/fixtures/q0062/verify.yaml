@@ -1,0 +1,11 @@
+question: 62
+checks:
+  - args: [describe, component, app-db, -s, qa, --format, json]
+    query: vars.tags.Team
+    equals: retail
+  - args: [describe, component, app-db, -s, qa, --format, json]
+    query: vars.tags.CostCenter
+    equals: "200"
+  - args: [describe, component, app-db, -s, qa, --format, json]
+    query: vars.tags.Environment
+    equals: qa

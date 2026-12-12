@@ -1,0 +1,7 @@
+vars:
+  stage: test
+components:
+  terraform:
+    leaderboard:
+      vars:
+        read_capacity: 5

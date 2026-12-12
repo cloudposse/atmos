@@ -1,0 +1,11 @@
+vars:
+  tenant: payments
+  stage: sandbox
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: payments.example.com
+    iam-role:
+      vars:
+        role_name: deployer

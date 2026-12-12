@@ -1,0 +1,11 @@
+import:
+  - path: catalog/cache/cluster.yaml.tmpl
+    context:
+      name: sessions
+      node_type: cache.r6g.large
+  - path: catalog/cache/cluster.yaml.tmpl
+    context:
+      name: catalog
+      node_type: cache.t4g.medium
+vars:
+  stage: prod

@@ -1,0 +1,5 @@
+components:
+  terraform:
+    dns:
+      vars:
+        record_ttl: 300

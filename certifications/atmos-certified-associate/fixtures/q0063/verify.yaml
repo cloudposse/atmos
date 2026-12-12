@@ -1,0 +1,8 @@
+question: 63
+checks:
+  - args: [describe, component, app-db-replica, -s, prod, --format, json]
+    query: component
+    equals: app-db
+  - args: [describe, component, app-db-replica, -s, prod, --format, json]
+    query: vars.replicate_source
+    equals: app-db

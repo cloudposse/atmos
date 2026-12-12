@@ -1,0 +1,9 @@
+vars:
+  tenant: ledger
+  stage: sandbox
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: ledger.example.com
+

@@ -1,0 +1,11 @@
+vars:
+  namespace: acme
+  stage: staging
+components:
+  terraform:
+    eks/blue:
+      metadata:
+        component: eks
+        terraform_workspace_pattern: "{namespace}-{stage}-{component}"
+      vars:
+        color: blue

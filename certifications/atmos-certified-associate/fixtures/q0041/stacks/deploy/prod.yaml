@@ -1,0 +1,19 @@
+vars:
+  namespace: acme
+  stage: prod
+components:
+  terraform:
+    eks/defaults:
+      metadata:
+        type: abstract
+      vars:
+        node_count: 3
+    eks:
+      metadata:
+        inherits: [eks/defaults]
+    rds:
+      vars:
+        engine: postgres
+    vpc:
+      metadata:
+        enabled: false

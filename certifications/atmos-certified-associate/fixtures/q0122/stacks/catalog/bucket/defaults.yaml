@@ -1,0 +1,7 @@
+components:
+  terraform:
+    bucket:
+      vars:
+        tags:
+          Team: payments
+          CostCenter: "100"

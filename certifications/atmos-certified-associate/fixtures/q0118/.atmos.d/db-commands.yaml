@@ -1,0 +1,10 @@
+commands:
+  - name: db-snapshot
+    description: Take a manual snapshot of the app database.
+    flags:
+      - name: stack
+        shorthand: s
+        description: Stack to snapshot
+        required: true
+    steps:
+      - echo "Snapshot app-db in {{ .Flags.stack }}"

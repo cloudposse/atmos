@@ -1,0 +1,5 @@
+import:
+  - mixins/region/ew1
+  - catalog/worker/defaults
+vars:
+  stage: test

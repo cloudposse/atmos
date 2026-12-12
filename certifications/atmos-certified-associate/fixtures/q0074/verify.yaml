@@ -1,0 +1,7 @@
+question: 74
+checks:
+  - args: [list, stacks]
+    output_contains: [retail-legacy-prod]
+  - args: [describe, component, network, -s, retail-legacy-prod, --format, json]
+    query: vars.cidr_block
+    equals: 10.20.0.0/16

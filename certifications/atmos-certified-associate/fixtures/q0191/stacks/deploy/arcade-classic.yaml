@@ -1,0 +1,9 @@
+name: arcade-classic
+vars:
+  environment: ue1
+  stage: live
+components:
+  terraform:
+    cdn:
+      vars:
+        price_class: PriceClass_100

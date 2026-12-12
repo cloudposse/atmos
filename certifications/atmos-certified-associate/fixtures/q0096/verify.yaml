@@ -1,0 +1,5 @@
+question: 96
+checks:
+  - args: [describe, component, cache, -s, qa, --format, json]
+    query: vars.allowed_cidrs
+    equals: [10.0.0.0/16, 10.50.0.0/16]

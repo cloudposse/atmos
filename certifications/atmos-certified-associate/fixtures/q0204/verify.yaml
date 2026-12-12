@@ -1,0 +1,7 @@
+question: 204
+checks:
+  - args: [list, stacks]
+    output_contains: [an1-live]
+  - args: [describe, component, matchmaker, -s, an1-live, --format, json]
+    query: vars.max_lobbies
+    equals: 500

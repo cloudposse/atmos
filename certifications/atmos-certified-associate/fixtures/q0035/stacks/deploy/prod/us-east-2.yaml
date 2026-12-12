@@ -1,0 +1,4 @@
+import:
+  - ./_defaults
+vars:
+  environment: ue2

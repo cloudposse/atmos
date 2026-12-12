@@ -1,0 +1,7 @@
+import:
+  - teams/ledger
+  - teams/payments
+vars:
+  tenant: fintech
+  stage: prod
+  owner: platform-team

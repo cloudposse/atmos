@@ -1,0 +1,5 @@
+import:
+  - catalog/rds
+overrides:
+  vars:
+    owner: data-team

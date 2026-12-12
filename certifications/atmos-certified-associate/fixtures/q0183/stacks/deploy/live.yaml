@@ -1,0 +1,14 @@
+vars:
+  stage: live
+components:
+  terraform:
+    queue-matches:
+      metadata:
+        component: services/queue
+      vars:
+        visibility_timeout: 30
+    queue-chat:
+      metadata:
+        component: services/queue
+      vars:
+        visibility_timeout: 5

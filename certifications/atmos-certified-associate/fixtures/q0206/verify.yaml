@@ -1,0 +1,5 @@
+question: 206
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [is defined in more than one top-level stack manifest file]

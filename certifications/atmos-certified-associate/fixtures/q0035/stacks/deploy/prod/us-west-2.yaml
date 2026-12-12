@@ -1,0 +1,4 @@
+import:
+  - deploy/prod/_defaults
+vars:
+  environment: uw2

@@ -1,0 +1,10 @@
+locals:
+  game: skyrun
+  queue_prefix: "{{ .locals.game }}-{{ .vars.stage }}"
+vars:
+  stage: live
+components:
+  terraform:
+    queue:
+      vars:
+        name: "{{ .locals.queue_prefix }}-matches"

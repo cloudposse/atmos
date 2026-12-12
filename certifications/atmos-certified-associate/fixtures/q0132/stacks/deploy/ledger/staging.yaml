@@ -1,0 +1,6 @@
+import:
+  - catalog/dns/defaults
+vars:
+  tenant: ledger
+  stage: staging
+  record_ttl: 60

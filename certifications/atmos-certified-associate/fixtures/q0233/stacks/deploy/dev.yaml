@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    worker:
+      vars:
+        concurrency: 1

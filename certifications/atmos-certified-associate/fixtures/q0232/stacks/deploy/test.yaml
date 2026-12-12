@@ -1,0 +1,14 @@
+vars:
+  stage: test
+  team: gameplay
+helmfile:
+  vars:
+    replicas: 3
+terraform:
+  vars:
+    team: backend
+components:
+  terraform:
+    worker:
+      vars:
+        concurrency: 8

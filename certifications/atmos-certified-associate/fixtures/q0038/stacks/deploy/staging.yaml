@@ -1,0 +1,4 @@
+import:
+  - deploy/_defaults
+vars:
+  stage: staging

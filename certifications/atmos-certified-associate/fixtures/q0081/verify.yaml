@@ -1,0 +1,5 @@
+question: 81
+checks:
+  - args: [describe, component, app-db, -s, prod, --format, json]
+    query: vars.allocated_storage
+    equals: 100

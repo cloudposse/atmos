@@ -1,0 +1,20 @@
+vars:
+  stage: live
+components:
+  terraform:
+    worker/base:
+      metadata:
+        type: abstract
+      vars:
+        log_level: info
+        instance_type: c6i.large
+    worker/gpu:
+      metadata:
+        type: abstract
+        inherits: [worker/base]
+      vars:
+        instance_type: g5.xlarge
+    worker-render:
+      metadata:
+        component: worker
+        inherits: [worker/gpu]

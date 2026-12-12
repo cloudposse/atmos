@@ -1,0 +1,13 @@
+locals:
+  cluster_name: "{{ .locals.prefix }}-{{ .locals.tier }}"
+  prefix: "{{ .locals.namespace }}-prod"
+  namespace: acme
+  tier: platform
+vars:
+  namespace: acme
+  stage: prod
+components:
+  terraform:
+    eks:
+      vars:
+        cluster_name: "{{ .locals.cluster_name }}"

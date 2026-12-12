@@ -1,0 +1,6 @@
+import:
+  - catalog/rds
+vars:
+  namespace: acme
+  stage: dev
+  deletion_protection: false

@@ -1,0 +1,6 @@
+import:
+  - teams/web
+  - teams/netcode
+vars:
+  stage: live
+  owner: platform

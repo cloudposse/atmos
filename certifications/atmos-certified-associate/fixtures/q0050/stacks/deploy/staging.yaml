@@ -1,0 +1,8 @@
+import:
+  - catalog/rds
+vars:
+  namespace: acme
+  stage: staging
+terraform:
+  vars:
+    deletion_protection: false

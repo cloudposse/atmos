@@ -1,0 +1,11 @@
+import:
+  - catalog/app-db/defaults
+vars:
+  stage: qa
+components:
+  terraform:
+    app-db:
+      vars:
+        tags:
+          CostCenter: "200"
+          Environment: qa

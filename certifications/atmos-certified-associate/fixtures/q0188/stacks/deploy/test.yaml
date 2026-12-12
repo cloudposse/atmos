@@ -1,0 +1,10 @@
+vars:
+  stage: test
+env:
+  RELEASE_CHANNEL: beta
+components:
+  terraform:
+    lobby:
+      vars:
+        release_channel: !env RELEASE_CHANNEL stable
+        crash_reports: !env LOBBY_CRASH_REPORTS disabled

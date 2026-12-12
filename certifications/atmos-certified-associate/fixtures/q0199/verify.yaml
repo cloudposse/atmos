@@ -1,0 +1,5 @@
+question: 199
+checks:
+  - args: [describe, component, queue, -s, live, --format, json]
+    query: vars.name
+    equals: skyrun-live-matches

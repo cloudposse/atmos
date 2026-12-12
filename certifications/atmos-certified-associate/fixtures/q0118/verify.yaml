@@ -1,0 +1,4 @@
+question: 118
+checks:
+  - args: [db-snapshot, --help]
+    output_contains: [Take a manual snapshot of the app database.]

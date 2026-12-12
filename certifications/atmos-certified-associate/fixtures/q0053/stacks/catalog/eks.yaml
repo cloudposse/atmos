@@ -1,0 +1,10 @@
+components:
+  terraform:
+    eks:
+      vars:
+        node_groups:
+          - name: general
+            instance_type: m6i.large
+        addon_versions:
+          coredns: v1.11.1
+          kube-proxy: v1.31.0

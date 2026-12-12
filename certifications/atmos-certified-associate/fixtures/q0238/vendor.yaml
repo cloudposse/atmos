@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: studio-vendor
+spec:
+  sources:
+    - component: cdn
+      source: "./upstream/{{ .Component }}"
+      version: "2.4.0"
+      targets:
+        - "components/terraform/{{ .Component }}/{{ .Version }}"
+      tags:
+        - edge

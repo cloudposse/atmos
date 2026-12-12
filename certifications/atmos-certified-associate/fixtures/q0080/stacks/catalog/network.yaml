@@ -1,0 +1,10 @@
+components:
+  terraform:
+    network:
+      vars:
+        availability_zones: [us-east-1a, us-east-1b]
+        tags:
+          Team: retail
+      settings:
+        alerts:
+          enabled: true

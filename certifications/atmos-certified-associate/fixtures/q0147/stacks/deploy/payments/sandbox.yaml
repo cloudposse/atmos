@@ -1,0 +1,10 @@
+import:
+  - catalog/bucket/defaults
+vars:
+  tenant: payments
+  stage: sandbox
+components:
+  terraform:
+    bucket:
+      vars:
+        bucket_name: "{{ .locals.org }}-payments-sandbox"

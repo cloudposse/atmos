@@ -1,0 +1,9 @@
+import:
+  - catalog/app-db/defaults
+vars:
+  stage: qa
+components:
+  terraform:
+    app-db:
+      vars:
+        parameter_group: "{{ .locals.engine }}-qa"

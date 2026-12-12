@@ -1,0 +1,8 @@
+question: 70
+checks:
+  - args: [describe, component, app-db, -s, prod-use1, --format, json]
+    query: vars.backup_retention_days
+    equals: 14
+  - args: [describe, component, network, -s, prod-use1, --format, json]
+    query: vars.backup_retention_days
+    equals: 7

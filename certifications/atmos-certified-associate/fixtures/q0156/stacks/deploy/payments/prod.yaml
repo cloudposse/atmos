@@ -1,0 +1,14 @@
+import:
+  - catalog/backend/defaults
+vars:
+  tenant: payments
+  stage: prod
+terraform:
+  backend:
+    s3:
+      bucket: fintech-prod-tfstate
+components:
+  terraform:
+    bucket:
+      vars:
+        retention_days: 365

@@ -1,0 +1,8 @@
+question: 207
+checks:
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.allowed_origins[0]
+    equals: assets.example.com
+  - args: [describe, component, cdn, -s, live, --format, json]
+    query: vars.allowed_origins[1]
+    equals: patches.example.com

@@ -1,0 +1,8 @@
+question: 76
+checks:
+  - args: [describe, component, app-db, -s, prod, --format, json]
+    query: vars.multi_az
+    equals: true
+  - args: [describe, component, app-db, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.large

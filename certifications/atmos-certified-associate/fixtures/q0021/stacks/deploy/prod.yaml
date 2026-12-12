@@ -1,0 +1,14 @@
+import:
+  - orgs/acme/_defaults
+vars:
+  namespace: acme
+  stage: prod
+terraform:
+  backend:
+    s3:
+      bucket: acme-prod-tfstate
+components:
+  terraform:
+    rds:
+      vars:
+        engine: postgres
