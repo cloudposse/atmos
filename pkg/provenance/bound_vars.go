@@ -83,14 +83,11 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 	if !ok || err != nil || index < 0 {
 		return nil, false
 	}
-	for _, prefix := range []string{"terraform.vars.", "vars."} {
-		path := prefix + src.stackVar
-		if parent := authoredEntry(ctx, path); parent != nil {
-			if parent.ValueHash == emptyListHash {
-				return nil, false
-			}
-			return authoredEntry(ctx, path+suffix), true
+	if path, authored := src.authoredListPath(ctx); authored {
+		if path == "" {
+			return nil, false
 		}
+		return authoredEntry(ctx, path+suffix), true
 	}
 	if len(src.appendDefault) == 0 {
 		return nil, false
@@ -99,6 +96,24 @@ func (src boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m.
 		return src.fallback, true
 	}
 	return nil, true
+}
+
+// An authored empty list overrides the binding default, but contributes no
+// elements. Check both stack scopes before using component indices.
+func (src boundVarSource) authoredListPath(ctx *m.MergeContext) (string, bool) {
+	authored := false
+	for _, prefix := range []string{"terraform.vars.", "vars."} {
+		path := prefix + src.stackVar
+		parent := authoredEntry(ctx, path)
+		if parent == nil {
+			continue
+		}
+		authored = true
+		if parent.ValueHash != emptyListHash {
+			return path, true
+		}
+	}
+	return "", authored
 }
 
 func (lp *lineProvenanceContext) provenanceForPath(path string) *m.ProvenanceEntry {

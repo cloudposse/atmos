@@ -79,29 +79,36 @@ func TestAppendedBoundListProvenance(t *testing.T) {
 func TestAppendedListAuthoredOrigins(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name             string
-		defaults, values []any
-		stackPath        string
-		stackValues      []any
-		want             string
+		name              string
+		defaults, values  []any
+		global, terraform []any
+		want              string
 	}{
-		{"explicit global", []any{"D"}, []any{"S", "local"}, "vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
-		{"explicit terraform", []any{"D"}, []any{"S", "local"}, "terraform.vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
-		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, "vars.values", []any{"S"}, `- S[^\n]*stack.yaml:3`},
-		{"empty authored stack list", []any{}, []any{"local"}, "vars.values", []any{}, `- local[^\n]*component.yaml:8`},
-		{"empty default", []any{}, []any{"local"}, "", nil, `- local[^\n]*component.yaml:8`},
+		{"explicit global", []any{"D"}, []any{"S", "local"}, []any{"S"}, nil, `- S[^\n]*stack.yaml:3`},
+		{"explicit terraform", []any{"D"}, []any{"S", "local"}, nil, []any{"S"}, `- S[^\n]*terraform.yaml:3`},
+		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, []any{"S"}, nil, `- S[^\n]*stack.yaml:3`},
+		{"empty authored stack list", []any{}, []any{"local"}, []any{}, nil, `- local[^\n]*component.yaml:8`},
+		{"global list with empty terraform list", []any{}, []any{"S", "local"}, []any{"S"}, []any{}, `- S[^\n]*stack.yaml:3`},
+		{"empty global with terraform list", []any{}, []any{"S", "local"}, []any{}, []any{"S"}, `- S[^\n]*terraform.yaml:3`},
+		{"both scopes empty override default", []any{"D"}, []any{"local"}, []any{}, []any{}, `- local[^\n]*component.yaml:8`},
+		{"empty default", []any{}, []any{"local"}, nil, nil, `- local[^\n]*component.yaml:8`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := m.NewMergeContext()
 			ctx.EnableProvenance()
 			ctx.RecordProvenance("components.terraform.app.vars.items[0]", m.ProvenanceEntry{File: "component.yaml", Line: 8})
-			if tc.stackPath != "" {
-				ctx.RecordProvenance(tc.stackPath, *m.NewProvenanceEntry(m.ProvenanceEntryParams{File: "stack.yaml", Line: 2, Value: tc.stackValues}))
-				if len(tc.stackValues) > 0 {
-					ctx.RecordProvenance(tc.stackPath+"[0]", m.ProvenanceEntry{File: "stack.yaml", Line: 3})
+			recordList := func(path, file string, values []any) {
+				if values == nil {
+					return
+				}
+				ctx.RecordProvenance(path, *m.NewProvenanceEntry(m.ProvenanceEntryParams{File: file, Line: 2, Value: values}))
+				if len(values) > 0 {
+					ctx.RecordProvenance(path+"[0]", m.ProvenanceEntry{File: file, Line: 3})
 				}
 			}
+			recordList("vars.values", "stack.yaml", tc.global)
+			recordList("terraform.vars.values", "terraform.yaml", tc.terraform)
 			data := map[string]any{"atmos_component": "app", "vars": map[string]any{"items": tc.values}, "settings": map[string]any{
 				"list_merge_strategy": "append", "configuration": map[string]any{schema.ConfigurationOwnedKey: true, "stack_variable_inputs": map[string]any{
 					"items": map[string]any{"name": "values", "default": tc.defaults, "default_origin": map[string]any{"file": "defaults.tfcomponent.hcl", "line": 2}},
