@@ -37,15 +37,6 @@ jobs:
           npm run build --prefix .github/actions/harden-runner
           git diff --exit-code -- .github/actions/harden-runner/runtime/yaml.cjs
 
-      - name: Test CI helper scripts
-        run: >-
-          node --test
-          .github/scripts/*.test.mjs
-          .github/actions/ci-pipeline/*.test.mjs
-          .github/actions/prune-go-caches/*.test.mjs
-          .github/actions/harden-runner/runtime/*.test.cjs
-          .github/actions/harden-runner/diagnostics/*.test.cjs
-
       - name: Set up Go
         uses: $/.github/actions/setup-go-cache
         timeout-minutes: 15
@@ -54,6 +45,15 @@ jobs:
           # than the root module, and go mod tidy runs with GOTOOLCHAIN=local, so a Go taken from the root
           # go.mod cannot tidy that module. The newer toolchain still builds the root module.
           go-version-file: plugins/terragrunt/go.mod
+
+      - name: Test CI helper scripts
+        run: >-
+          node --test
+          .github/scripts/*.test.mjs
+          .github/actions/ci-pipeline/*.test.mjs
+          .github/actions/prune-go-caches/*.test.mjs
+          .github/actions/harden-runner/runtime/*.test.cjs
+          .github/actions/harden-runner/diagnostics/*.test.cjs
 
       - name: Install Go tools
         env:
