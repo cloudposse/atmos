@@ -48,7 +48,7 @@ func TestShuffleRacePackages(t *testing.T) {
 func TestRaceShardMatrix(t *testing.T) {
 	packages := []string{
 		"github.com/cloudposse/atmos/cmd",
-		"github.com/cloudposse/atmos/pkg/toolchain",
+		"github.com/cloudposse/atmos/pkg/toolchain/installer",
 		"github.com/cloudposse/atmos/pkg/store",
 		"github.com/cloudposse/atmos/internal/exec",
 		"github.com/cloudposse/atmos/pkg/schema",
@@ -70,10 +70,9 @@ func TestRaceShardMatrix_BalancesExpensiveSuites(t *testing.T) {
 	expensive := []string{
 		"github.com/cloudposse/atmos/internal/exec",
 		"github.com/cloudposse/atmos/cmd",
-		"github.com/cloudposse/atmos/pkg/toolchain",
 		"github.com/cloudposse/atmos/pkg/describe",
 	}
-	packages := append([]string(nil), expensive...)
+	packages := append([]string{raceToolchainPackage}, expensive...)
 	for index := range 17 {
 		packages = append(packages, fmt.Sprintf("example.com/package%d", index))
 	}
@@ -103,7 +102,7 @@ func TestRaceShardMatrix_BalancesExpensiveSuites(t *testing.T) {
 					assigned = append(assigned, index)
 				}
 			}
-			assert.ElementsMatch(t, packages, allPackages, "every package must run exactly once")
+			assert.ElementsMatch(t, packages[1:], allPackages, "every package outside the toolchain root must run exactly once")
 			assert.LessOrEqual(t, slices.Max(counts)-slices.Min(counts), 1)
 			assert.LessOrEqual(t, slices.Max(expensiveCounts)-slices.Min(expensiveCounts), 1)
 			assert.Len(t, assigned, min(shardCount, len(expensive)), "spread expensive suites over available runners")
@@ -152,7 +151,7 @@ func TestTestRaceMatrix(t *testing.T) {
 		t.Chdir(root)
 		testutil.SetUpFakePathBinary(t, "go")
 		t.Setenv("ATMOS_MAGEFILES_FAKE_BIN_STDOUT",
-			"github.com/cloudposse/atmos/cmd\ngithub.com/cloudposse/atmos/pkg/toolchain\ngithub.com/cloudposse/atmos/tests\n")
+			"github.com/cloudposse/atmos/cmd\ngithub.com/cloudposse/atmos/pkg/toolchain\ngithub.com/cloudposse/atmos/pkg/toolchain/installer\ngithub.com/cloudposse/atmos/tests\n")
 		t.Setenv(raceShardCountEnv, "2")
 		t.Setenv(raceShardSeedEnv, "run-123")
 
@@ -179,7 +178,7 @@ func TestTestRaceMatrix(t *testing.T) {
 		// ever sees it (same exclusion Test.Race relies on).
 		assert.ElementsMatch(t, []string{
 			"github.com/cloudposse/atmos/cmd",
-			"github.com/cloudposse/atmos/pkg/toolchain",
+			"github.com/cloudposse/atmos/pkg/toolchain/installer",
 		}, allAssigned)
 	})
 }

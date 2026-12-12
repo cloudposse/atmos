@@ -52,13 +52,17 @@ const raceParallelDefault = "4"
 // implementation backing the `atmos test race` custom command
 // (.atmos.d/test.yaml) and the `[race] non-acceptance test suite` CI job
 // (.github/workflows/test.yml). The CI job now shards this suite across
-// several parallel jobs by pre-splitting the package list upstream (see
-// Test.RaceMatrix in race_matrix.go) and passing each shard's slice through
-// the TEST override below -- Race itself has no shard-awareness of its own.
+// several parallel jobs. Test.RaceMatrix assigns ordinary packages to each
+// shard via TEST, and the workers divide the root toolchain package by test
+// name when ATMOS_TEST_RACE_SHARD is set.
 func (Test) Race() error {
 	root, err := mageutil.RepoRoot()
 	if err != nil {
 		return err
+	}
+
+	if os.Getenv("ATMOS_TEST_RACE_SHARD") != "" {
+		return runRaceShard(root)
 	}
 
 	packages, err := racePackagesFromEnv(root)
