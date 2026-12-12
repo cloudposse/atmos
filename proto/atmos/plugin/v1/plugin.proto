@@ -276,6 +276,10 @@ message ComponentDependency {
   enum Kind { KIND_UNSPECIFIED = 0; ORDER = 1; OUTPUT = 2; }
   ComponentAddress target = 1;
   Kind kind = 2;
+  // On an OUTPUT edge, Atmos resolves component_output_inputs using the producer's
+  // state. If the provider also reads that producer it must report a separate
+  // OUTPUT edge with host_reads_output unset for the provider's state guard.
+  bool host_reads_output = 3;
 }
 message DiscoveredComponent {
   ComponentAddress address = 1;

@@ -2647,6 +2647,8 @@ type ImportsSettings struct {
 }
 
 type StackImport struct {
+	Deployment string         `yaml:"deployment,omitempty" json:"deployment,omitempty" mapstructure:"deployment"`
+	Inputs     map[string]any `yaml:"inputs,omitempty" json:"inputs,omitempty" mapstructure:"inputs"`
 	// SourceIndex is the original zero-based position in the manifest's import list.
 	// It preserves source locations when conditional imports are filtered out.
 	SourceIndex                 int                 `yaml:"-" json:"-" mapstructure:"-"`

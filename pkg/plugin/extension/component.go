@@ -40,6 +40,20 @@ func ValidateComponent(binding Binding) error {
 	if _, err := ComponentModes(binding.Metadata); err != nil {
 		return err
 	}
+	if raw, declared := binding.Metadata["import_fields"]; declared {
+		fields, ok := raw.([]any)
+		if binding.Capability != ComponentDiscovery || !ok || len(fields) == 0 {
+			return invalidMetadata("Invalid import fields.", "Declare import_fields on component.discovery with inputs or deployment.")
+		}
+		seen := map[string]bool{}
+		for _, item := range fields {
+			field, _ := item.(string)
+			if (field != "inputs" && field != "deployment") || seen[field] {
+				return invalidMetadata("Invalid import field.", "Use inputs or deployment once each.")
+			}
+			seen[field] = true
+		}
+	}
 	_, err = provideroptions.Parse(binding.Name, binding.Metadata["options"])
 	return err
 }
@@ -48,8 +62,8 @@ func ValidateComponent(binding Binding) error {
 // and returns the package-local path of its provider-settings schema.
 func componentExportSchema(metadata map[string]any) (string, error) {
 	for key := range metadata {
-		if key != "component_type" && key != "schema" && key != "modes" && key != "options" {
-			return "", invalidMetadata("Unsupported component configuration export metadata.", "Declare only `component_type`, `schema`, `modes`, and `options` for this contract version.")
+		if key != "component_type" && key != "schema" && key != "modes" && key != "options" && key != "import_fields" {
+			return "", invalidMetadata("Unsupported component configuration export metadata.", "Declare only `component_type`, `schema`, `modes`, `import_fields`, and `options` for this contract version.")
 		}
 	}
 	componentType, ok := metadata["component_type"].(string)

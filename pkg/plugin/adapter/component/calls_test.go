@@ -494,3 +494,10 @@ func TestRegistryResolutionDurationIsAttributedInsideTheProviderSpan(t *testing.
 	require.Zero(t, self["componentadapter.Prepare"], "the registry duration is a child of the provider span, so the span's own time excludes it")
 	require.GreaterOrEqual(t, self["host-parent"], 5*time.Millisecond, "the registry duration is not counted again in the enclosing span")
 }
+
+func TestHostReadRequiresOutputKind(t *testing.T) {
+	for _, kind := range []pluginv1.ComponentDependency_Kind{pluginv1.ComponentDependency_OUTPUT, pluginv1.ComponentDependency_ORDER, 100} {
+		edge := &pluginv1.ComponentDependency{Kind: kind, HostReadsOutput: true, Target: fixtureAddress()}
+		require.Equal(t, kind == pluginv1.ComponentDependency_OUTPUT, validDependencies([]*pluginv1.ComponentDependency{edge}))
+	}
+}

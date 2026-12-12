@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/maphash"
 	"maps"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	yaml "gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	pkgdata "github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
@@ -624,6 +626,7 @@ func convertToYAMLOutput(data any, opts YAMLOptions) (string, error) {
 	if raw, ok := rawScalarOutput(data); ok {
 		return raw, nil
 	}
+	opts.EmbeddedFunctionExpressions = true
 	return ConvertToYAML(data, opts)
 }
 
@@ -642,7 +645,7 @@ func GetHighlightedYAML(atmosConfig *schema.AtmosConfiguration, data any) (strin
 		return raw, nil
 	}
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig)})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig), EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return "", err
 	}
@@ -662,7 +665,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 	}
 
 	indent := getIndentFromConfig(atmosConfig)
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -678,7 +681,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 func WriteToFileAsYAML(filePath string, data any, fileMode os.FileMode) error {
 	defer perf.Track(nil, "utils.WriteToFileAsYAML")()
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -700,7 +703,7 @@ func WriteToFileAsYAMLWithConfig(atmosConfig *schema.AtmosConfiguration, filePat
 	indent := getIndentFromConfig(atmosConfig)
 	log.Debug("WriteToFileAsYAMLWithConfig", "tabWidth", indent, "filePath", filePath)
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -716,6 +719,11 @@ type YAMLOptions struct {
 	Indent int
 	// PreserveFunctionSources is for internal template/serialization passes only.
 	PreserveFunctionSources bool
+	// EmbeddedFunctionExpressions writes each unevaluated YAML function that is left inside larger
+	// text, which cannot be a tag, as its "!tag argument" expression instead of the internal source
+	// transport. Set it for YAML that leaves Atmos (command output and files that Atmos writes);
+	// Atmos must not parse such YAML again to evaluate functions, so internal passes leave it unset.
+	EmbeddedFunctionExpressions bool
 }
 
 // LongString is a string type that encodes as a YAML folded scalar (>).
@@ -821,6 +829,9 @@ func ConvertToYAML(data any, opts ...YAMLOptions) (string, error) {
 		}
 	}
 	yamlsource.RestoreTags(outputNode)
+	if len(opts) > 0 && opts[0].EmbeddedFunctionExpressions {
+		yamlsource.ShowEmbedded(outputNode)
+	}
 	if err := encoder.Encode(outputNode); err != nil {
 		return "", err
 	}
@@ -947,9 +958,34 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 	return false, hasLiteralFieldsKey
 }
 
-// UnmarshalYAML unmarshals YAML into a Go type.
+// UnmarshalYAML unmarshals YAML into a Go type for callers outside the configuration pipeline.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos (for example
+// terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
+// function tag that is not resolved while decoding is returned as a yamlsource.Unevaluated
+// value (see yamlsource.Public), never as the pipeline's internal source transport, which
+// holds a per-process id and the manifest path. On an edition before explicit YAML tags it
+// stays the legacy "!tag argument" string (see yamlsource.Unevaluated). Atmos code that re-parses rendered
+// configuration uses yaml.UnmarshalWithSources (pkg/yaml) to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
-	return UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	defer perf.Track(nil, "utils.UnmarshalYAML")()
+
+	value, err := UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	if err != nil {
+		return value, err
+	}
+	// Convert through a pointer, so the target type decides the form: an unevaluated
+	// function held as any becomes yamlsource.Unevaluated, one held as a string stays text.
+	// Public returns a pointer of the same type.
+	result := yamlsource.Public(&value).(*T)
+	// Public cannot convert a field it could only reach by changing the caller's value, such
+	// as a promoted field of an unexported embedded pointer that a custom UnmarshalYAML
+	// filled. Fail rather than return the internal transport.
+	if yamlsource.HoldsTransport(result) {
+		var zero T
+		return zero, fmt.Errorf("%w: decode the function into an exported field or a value of type any", errUtils.ErrPublicYAMLUnconvertibleFunction)
+	}
+	return *result, nil
 }
 
 // UnmarshalYAMLFromFile unmarshals YAML downloaded from a file into a Go type.
