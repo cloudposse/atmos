@@ -1,0 +1,8 @@
+question: 244
+checks:
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: vars.name
+    equals: api-us-east-2
+  - args: [describe, component, queue, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: [a YAML function value cannot be used in this template expression]

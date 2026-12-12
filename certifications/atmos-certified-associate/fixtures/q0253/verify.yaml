@@ -1,0 +1,11 @@
+question: 253
+checks:
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: backend_type
+    equals: gcs
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: backend
+    equals: {bucket: cargo-analytics-tfstate, prefix: db}
+  - args: [describe, component, api, -s, prod, --format, json]
+    query: backend_type
+    equals: s3

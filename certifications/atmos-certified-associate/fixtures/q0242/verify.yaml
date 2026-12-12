@@ -1,0 +1,8 @@
+question: 242
+checks:
+  - args: [describe, component, queue, -s, prod, --format, json]
+    query: vars.consumers[0]
+    equals: {name: billing, batch_size: 50}
+  - args: [describe, component, queue, -s, prod, --format, json]
+    query: vars.consumers[1]
+    equals: {name: tracking, batch_size: 10}

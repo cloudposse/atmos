@@ -1,0 +1,7 @@
+question: 249
+checks:
+  - args: [vendor, pull, --component, db, --tags, backend, --dry-run]
+    exit_code: 1
+    output_contains: [does not declare any of the requested tags]
+  - args: [vendor, pull, --tags, "messaging,storage", --dry-run]
+    output_contains: [queue (1.8.0), db (2.0.1)]

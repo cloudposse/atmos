@@ -1,0 +1,13 @@
+import:
+  - deploy/_defaults
+vars:
+  tenant: cargo
+  stage: prod
+components:
+  terraform:
+    db:
+      metadata:
+        terraform_workspace: legacy-db
+    queue:
+      vars:
+        fifo: true

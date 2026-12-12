@@ -1,0 +1,16 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    api/defaults:
+      metadata:
+        type: abstract
+        component: api-v2
+        locked: true
+      vars:
+        port: 8080
+    api-blue:
+      metadata:
+        inherits: [api/defaults]
+      vars:
+        color: blue

@@ -1,0 +1,5 @@
+question: 251
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [metadata field is not allowed at global (stack-wide) scope]

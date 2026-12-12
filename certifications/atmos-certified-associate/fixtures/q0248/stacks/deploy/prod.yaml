@@ -1,0 +1,12 @@
+import:
+  - deploy/_defaults
+vars:
+  stage: prod
+locals:
+  prefix: "{{ .vars.namespace }}-{{ .vars.stage }}"
+components:
+  terraform:
+    queue:
+      vars:
+        name: "{{ .locals.prefix }}-orders"
+        alt: "{{ .vars.namespace }}-{{ .vars.stage }}-orders"

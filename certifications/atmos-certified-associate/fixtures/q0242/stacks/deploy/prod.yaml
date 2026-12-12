@@ -1,0 +1,10 @@
+import:
+  - catalog/queue
+vars:
+  stage: prod
+components:
+  terraform:
+    queue:
+      vars:
+        consumers:
+          - batch_size: 50

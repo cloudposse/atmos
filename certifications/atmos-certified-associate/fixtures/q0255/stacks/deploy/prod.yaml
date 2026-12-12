@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    queue:
+      vars:
+        name: "{{ .vars.stage }}-orders"

@@ -1,0 +1,5 @@
+question: 248
+checks:
+  - args: [describe, component, queue, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: ['map has no entry for key "namespace"']

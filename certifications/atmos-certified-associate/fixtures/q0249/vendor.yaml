@@ -1,0 +1,19 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+spec:
+  sources:
+    - component: api
+      source: "./upstream/api"
+      version: "3.2.0"
+      targets: ["components/terraform/api"]
+      tags: [backend, http]
+    - component: queue
+      source: "./upstream/queue"
+      version: "1.8.0"
+      targets: ["components/terraform/queue"]
+      tags: [backend, messaging]
+    - component: db
+      source: "./upstream/db"
+      version: "2.0.1"
+      targets: ["components/terraform/db"]
+      tags: [storage]

@@ -490,19 +490,21 @@ No workspace override is set. Which Terraform workspace does Atmos select for `q
 ### Question 21
 <!-- objective: 4.5 -->
 
-Which THREE flags are global flags that work with every Atmos command? (Select THREE)
+A CI job runs many Atmos commands. For all of them it must run from the `infra` folder, log at the Debug level and
+activate the `ci` profile, without adding flags to each command. Which THREE environment variables do this?
+(Select THREE)
 
-- **a) `--chdir`** <-
-- b) `--stack`
-- **c) `--logs-level`** <-
-- d) `--from-plan`
-- **e) `--config-path`** <-
-- f) `--deploy-run-init`
+- **a) `ATMOS_CHDIR=infra`** <-
+- b) `ATMOS_WORKING_DIR=infra`
+- **c) `ATMOS_LOGS_LEVEL=Debug`** <-
+- d) `ATMOS_LOG_LEVEL=Debug`
+- **e) `ATMOS_PROFILE=ci`** <-
+- f) `ATMOS_PROFILES=ci`
 
-> **Explanation:** The `--chdir` flag changes the working directory before Atmos starts, `--logs-level` sets the log
-> level, and `--config-path` points Atmos at a configuration directory, for any command. The `--stack` flag belongs to
-> commands that work on stacks, `--from-plan` belongs to Terraform apply and deploy, and `--deploy-run-init` belongs to
-> Terraform deploy.
+> **Explanation:** Each global flag has an environment variable: `ATMOS_CHDIR` matches `--chdir`, `ATMOS_LOGS_LEVEL`
+> matches `--logs-level`, and `ATMOS_PROFILE` matches `--profile` (it accepts a comma-separated list). A flag on the
+> command line still wins over its variable. The names with `WORKING_DIR`, a singular `LOG_LEVEL` or a plural
+> `PROFILES` are not read by Atmos, so they have no effect.
 
 ---
 
@@ -1142,17 +1144,19 @@ Which TWO statements about Atmos workflows are true? (Select TWO)
 ### Question 50
 <!-- objective: 3.3 -->
 
-The `live` stack defines `worker/defaults` with `metadata.type: abstract`. What happens when an engineer runs
-`atmos terraform plan worker/defaults -s live`?
+The `live` stack defines `worker/defaults` with `metadata.type: abstract`, and Atmos refuses
+`atmos terraform plan worker/defaults -s live`. The team wants to plan a worker that uses exactly those settings. What
+should they do?
 
-- **a) Atmos fails, because an abstract component cannot be provisioned** <-
-- b) Atmos plans the abstract component in a workspace of its own
-- c) Atmos plans each component that inherits from `worker/defaults`
-- d) Atmos plans the component but refuses to apply the plan later
+- **a) Add a component `worker` with `metadata.inherits: [worker/defaults]` and plan it** <-
+- b) Set `metadata.enabled: true` on `worker/defaults` and run the same plan again
+- c) Add `abstract: false` to the `settings` of `worker/defaults` and plan it again
+- d) Import the catalog file of `worker/defaults` again in the `live` stack manifest
 
-> **Explanation:** An abstract component is a blueprint for inheritance, and Atmos rejects plan, apply and deploy for
-> it with an error. It gets no workspace of its own, Atmos does not run its inheriting components instead, and the
-> refusal happens at plan time, not only at apply time.
+> **Explanation:** An abstract component is a blueprint: it only exists to be inherited, so a real component that
+> lists it in `metadata.inherits` gets its settings and can be planned. Enabling the abstract component does not lift
+> the abstract restriction, `settings` holds open-ended metadata that Atmos does not read for this, and importing the
+> same file twice changes nothing.
 
 ---
 

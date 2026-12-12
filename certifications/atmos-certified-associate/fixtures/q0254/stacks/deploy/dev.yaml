@@ -1,0 +1,20 @@
+vars:
+  stage: dev
+settings:
+  owner: platform
+env:
+  LOG_FORMAT: text
+terraform:
+  settings:
+    owner: data
+  env:
+    LOG_FORMAT: json
+components:
+  terraform:
+    db:
+      env:
+        LOG_FORMAT: logfmt
+  helmfile:
+    api:
+      vars:
+        replicas: 2

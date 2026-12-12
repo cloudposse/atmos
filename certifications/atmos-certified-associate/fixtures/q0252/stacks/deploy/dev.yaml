@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    api:
+      vars:
+        port: 8080

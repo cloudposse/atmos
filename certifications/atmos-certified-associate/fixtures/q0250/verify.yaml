@@ -1,0 +1,8 @@
+question: 250
+checks:
+  - args: [describe, component, api, -s, qa, --format, json]
+    query: vars.region
+    equals: "!env FREIGHT_API_REGION us-west-2"
+  - args: [describe, component, api, -s, qa, --format, json]
+    query: vars.zone
+    equals: us-west-2a

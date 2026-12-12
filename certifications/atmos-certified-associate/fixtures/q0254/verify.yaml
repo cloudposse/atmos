@@ -1,0 +1,14 @@
+question: 254
+checks:
+  - args: [describe, component, db, -s, dev, --format, json]
+    query: settings.owner
+    equals: data
+  - args: [describe, component, db, -s, dev, --format, json]
+    query: env.LOG_FORMAT
+    equals: logfmt
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: settings.owner
+    equals: platform
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: env.LOG_FORMAT
+    equals: text

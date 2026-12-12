@@ -1,0 +1,9 @@
+vars:
+  tenant: hub
+  environment: use1
+  stage: prod
+components:
+  terraform:
+    queue:
+      vars:
+        fifo: true

@@ -1,0 +1,9 @@
+components:
+  terraform:
+    queue:
+      vars:
+        consumers:
+          - name: billing
+            batch_size: 10
+          - name: tracking
+            batch_size: 10

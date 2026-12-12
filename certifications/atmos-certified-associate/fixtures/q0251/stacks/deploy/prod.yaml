@@ -1,0 +1,9 @@
+import:
+  - deploy/_defaults
+vars:
+  stage: prod
+components:
+  terraform:
+    api:
+      vars:
+        port: 8080

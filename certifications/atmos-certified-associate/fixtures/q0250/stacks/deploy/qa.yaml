@@ -1,0 +1,8 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    api:
+      vars:
+        region: "!env FREIGHT_API_REGION us-west-2"
+        zone: !env FREIGHT_API_ZONE us-west-2a

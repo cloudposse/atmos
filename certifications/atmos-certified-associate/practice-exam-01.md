@@ -1061,14 +1061,14 @@ The `prod` stack sets `terraform.backend_type: s3` with a bucket and a region, a
 Which TWO set the Atmos base path for a single run, without editing `atmos.yaml`? (Select TWO)
 
 - **a) The `--base-path` global flag** <-
-- b) The `--stacks-dir` flag
+- b) The `--config-path` global flag
 - **c) The `ATMOS_BASE_PATH` environment variable** <-
 - d) The `ATMOS_CLI_CONFIG_PATH` environment variable
 - e) The `ATMOS_STACKS_BASE_PATH` environment variable
 
 > **Explanation:** The base path can be set with the `--base-path` flag or the `ATMOS_BASE_PATH` variable, which take
-> precedence over the file. The stacks directory flag and `ATMOS_STACKS_BASE_PATH` set only the stacks folder, and
-> `ATMOS_CLI_CONFIG_PATH` tells Atmos where to find `atmos.yaml`.
+> precedence over the file. `ATMOS_STACKS_BASE_PATH` sets only the stacks folder, while the `--config-path` flag and
+> `ATMOS_CLI_CONFIG_PATH` tell Atmos where to find `atmos.yaml` and leave the base path as the file sets it.
 
 ---
 

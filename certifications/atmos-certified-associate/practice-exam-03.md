@@ -791,18 +791,19 @@ passed to Terraform as an input or exported as an environment variable. Which se
 ### Question 32
 <!-- objective: 3.4 -->
 
-In the `payments-prod` stack, the `iam-role` component sets `metadata.locked: true`. Which TWO commands does Atmos refuse
-to run for it? (Select TWO)
+In the `payments-prod` stack, the `iam-role` component sets `metadata.locked: true`. Which TWO Terraform commands does
+Atmos still run for it? (Select TWO)
 
-- a) `atmos terraform plan iam-role -s payments-prod`
-- **b) `atmos terraform apply iam-role -s payments-prod`** <-
-- c) `atmos describe component iam-role -s payments-prod`
-- **d) `atmos terraform destroy iam-role -s payments-prod`** <-
-- e) `atmos terraform output iam-role -s payments-prod`
+- a) `atmos terraform apply iam-role -s payments-prod`
+- **b) `atmos terraform plan iam-role -s payments-prod`** <-
+- c) `atmos terraform import iam-role aws_iam_role.this payments-ci -s payments-prod`
+- **d) `atmos terraform output iam-role -s payments-prod`** <-
+- e) `atmos terraform taint iam-role aws_iam_role.this -s payments-prod`
 
-> **Explanation:** A locked component may still be planned and inspected, but Atmos rejects the commands that change it,
-> such as apply, deploy and destroy. Planning only shows what would change, describing the component reads its stack
-> configuration, and reading outputs does not modify any resource.
+> **Explanation:** A locked component cannot be changed, so Atmos refuses the commands that modify resources or state,
+> such as apply, deploy, destroy, import, state, taint and untaint. Planning only previews changes and reading outputs
+> changes nothing, so both still run. Importing a resource and tainting one both write to the state, which the lock
+> forbids.
 
 ---
 

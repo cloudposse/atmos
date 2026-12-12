@@ -1,0 +1,7 @@
+question: 246
+checks:
+  - args: [describe, component, db/replica, -s, prod, --format, json, --query, .workspace]
+    output_contains: [prod-db-replica]
+  - args: [describe, component, db/replica, -s, prod, --format, json]
+    query: vars.replica
+    equals: true

@@ -1,0 +1,3 @@
+components:
+  terraform:
+    command: terraform

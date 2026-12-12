@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+  region: !env CARGO_REGION us-east-2
+components:
+  terraform:
+    api:
+      vars:
+        name: "api-{{ .vars.region }}"
+    queue:
+      vars:
+        label: "{{ .vars.region | upper }}"

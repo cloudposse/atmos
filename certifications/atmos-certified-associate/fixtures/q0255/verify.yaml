@@ -1,0 +1,5 @@
+question: 255
+checks:
+  - args: [describe, component, queue, -s, prod, --edition=2026-09, --format, json]
+    query: vars.name
+    equals: prod-orders

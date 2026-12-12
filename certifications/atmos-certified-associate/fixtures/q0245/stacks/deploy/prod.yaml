@@ -1,0 +1,18 @@
+vars:
+  stage: prod
+overrides:
+  vars:
+    log_level: warn
+terraform:
+  overrides:
+    vars:
+      log_level: error
+components:
+  terraform:
+    db:
+      vars:
+        log_level: debug
+  helmfile:
+    api:
+      vars:
+        log_level: info

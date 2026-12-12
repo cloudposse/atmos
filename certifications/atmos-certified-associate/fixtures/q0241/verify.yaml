@@ -1,0 +1,9 @@
+question: 241
+checks:
+  - args: [list, stacks]
+    output_contains: [prod-use1]
+  - args: [describe, component, queue, -s, prod-use1, --format, json]
+    query: vars.fifo
+    equals: true
+  - args: [describe, component, queue, -s, hub-use1-prod, --format, json]
+    exit_code: 1

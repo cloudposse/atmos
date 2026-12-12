@@ -1,0 +1,5 @@
+question: 252
+checks:
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: command
+    equals: tofu

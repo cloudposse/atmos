@@ -1,0 +1,8 @@
+question: 245
+checks:
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: vars.log_level
+    equals: error
+  - args: [describe, component, api, -s, prod, --format, json]
+    query: vars.log_level
+    equals: warn

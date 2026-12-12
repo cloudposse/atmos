@@ -1,0 +1,13 @@
+question: 243
+checks:
+  - args: [describe, component, api-blue, -s, prod, --format, json]
+    query: metadata.component
+    equals: api-v2
+  - args: [describe, component, api-blue, -s, prod, --format, json]
+    query: metadata.locked
+    equals: true
+  - args: [describe, component, api-blue, -s, prod, --format, json]
+    query: workspace
+    equals: prod-api-blue
+  - args: [list, components, -s, prod]
+    output_contains: [api-blue]

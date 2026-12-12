@@ -1,0 +1,19 @@
+vars:
+  stage: prod
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: cargo-prod-tfstate
+      region: us-east-1
+    gcs:
+      bucket: cargo-analytics-tfstate
+components:
+  terraform:
+    api:
+      vars:
+        port: 8080
+    db:
+      backend_type: gcs
+      vars:
+        engine: postgres

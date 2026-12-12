@@ -1,0 +1,9 @@
+question: 247
+checks:
+  - args: [describe, component, db, -s, cargo-prod, --format, json, --query, .workspace]
+    output_contains: [cargo-prod-db]
+  - args: [describe, component, queue, -s, cargo-prod, --format, json, --query, .workspace]
+    output_contains: [cargo-prod-queue]
+  - args: [describe, component, db, -s, cargo-prod, --format, json]
+    query: metadata.terraform_workspace
+    equals: legacy-db
