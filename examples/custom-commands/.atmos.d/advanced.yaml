@@ -3,7 +3,7 @@
 # This file demonstrates advanced custom command features.
 # Run examples:
 #   atmos build --verbose --clean
-#   atmos deploy-component vpc -s dev
+#   atmos deploy component vpc -s dev
 #   atmos run-from-root
 #   atmos ops status
 
@@ -53,7 +53,7 @@ commands:
       - echo "Build complete{{ if .Flags.verbose }} (verbose){{ end }}"
 
   # Environment variable usage in commands.
-  - name: deploy-component
+  - name: deploy component
     description: Deploy a component with environment variable support
     arguments:
       - name: component

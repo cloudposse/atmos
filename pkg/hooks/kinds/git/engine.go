@@ -340,6 +340,8 @@ func newAuthEnvProvider(execCtx *hooks.ExecContext) (gitsvc.IdentityEnvironmentP
 			return nil, fmt.Errorf("%w: failed to decode component auth config for git hook: %w", errUtils.ErrInvalidAuthConfig, err)
 		}
 	}
+	// The edition pin is lost in the map form of the auth section.
+	auth.RestoreComponentAuthMetadata(&authConfig, execCtx.AtmosConfig)
 
 	cliConfigPath := ""
 	if execCtx.AtmosConfig != nil {

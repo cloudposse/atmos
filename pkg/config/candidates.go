@@ -199,14 +199,23 @@ func (r *candidateResolver) addDiscovered(cliConfigPath string) error {
 	}
 	r.addExplicitPaths(cliConfigPath)
 
-	// With no config file at all the loader falls back to the built-in defaults and still reads the
-	// git root's atmos.d (mergeDefaultImports on the git root).
+	// Without a base file the loader applies standalone fragments over its defaults.
 	if !r.hasExistingBase() {
-		if root := defaultConfigGitRootDir(r.wd); root != "" {
-			r.addAtmosD(root)
-		}
+		r.addStandaloneAtmosD()
 	}
 	return nil
+}
+
+// addStandaloneAtmosD mirrors mergeStandaloneImports. The resolver does not parse configuration,
+// so it selects the edition behavior from the --edition flag or ATMOS_EDITION only.
+func (r *candidateResolver) addStandaloneAtmosD() {
+	if standaloneFragmentsReported(preConfigEditionPin()) {
+		r.addAtmosD(r.wd)
+		return
+	}
+	if root := defaultConfigGitRootDir(r.wd); root != "" {
+		r.addAtmosD(root)
+	}
 }
 
 // addAmbient adds the system-wide and per-user configs, which sit below project config.

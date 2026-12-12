@@ -54,6 +54,19 @@ spec:
 
     See [Vendor URL Syntax](/vendor/url-syntax) for complete documentation on supported URL formats, authentication, and subdirectory syntax.
 
+    A relative local path in the root manifest is resolved against the directory containing that manifest. When `vendor.base_path` in
+    `atmos.yaml` names a directory of manifests, each file in it is a root manifest, and its relative local paths resolve against the
+    parent of that directory.
+
+    For a source declared in a manifest pulled in through [`spec.imports`](/vendor/config/imports), a relative local path resolves against
+    the imported manifest's own directory — not the directory of the manifest doing the importing. Importing an unchanged manifest from
+    anywhere therefore keeps its local sources pointing at the same files. Moving the manifest itself does not: move its local source
+    tree with it, keeping the same relative layout.
+
+    Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-04` resolve relative local paths in imported
+    manifests against the root manifest's anchor instead: the directory containing the root manifest file, or the parent of the
+    directory that `vendor.base_path` names.
+
     **IMPORTANT:** Include the `{{ .Version }}` parameter in your `source` URI to ensure the correct version of the artifact is downloaded.
 
     For example, for `http` and `https` sources, use the following format:
@@ -77,9 +90,31 @@ spec:
 
   <dt>`targets`</dt>
   <dd>
-  The `targets` in each source supports absolute paths and relative paths (relative to the `vendor.yaml` file). Note: if the `targets` paths
-    are set as relative, and if the `vendor.yaml` file is detected by Atmos using the `base_path` setting in `atmos.yaml`, the `targets` paths
-    will be considered relative to the `base_path`. Multiple targets can be specified.
+  The `targets` in each source supports absolute paths and relative paths. Multiple targets can be specified.
+
+  Relative targets are resolved against one of two roots, depending on how Atmos located the manifest:
+
+  <dl>
+    <dt>The Atmos `base_path`</dt>
+    <dd>
+      When `atmos.yaml` declares where the manifest lives via the [`vendor.base_path`](/cli/configuration/vendor) setting, relative targets
+      resolve against the Atmos `base_path` — the same root that `components.terraform.base_path` and `stacks.base_path` are relative to.
+      This lets you keep `atmos.yaml` and `vendor.yaml` together in a configuration directory while vendored artifacts still land in the
+      project, rather than next to the manifest.
+    </dd>
+
+    <dt>The manifest's own directory</dt>
+    <dd>
+      When `vendor.base_path` is not configured and Atmos discovers `vendor.yaml` in the working directory, relative targets resolve against
+      the directory containing the manifest.
+    </dd>
+  </dl>
+
+  Absolute targets are always used as-is.
+
+  Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-04` always resolve relative targets against the
+  directory containing the manifest file, even when `vendor.base_path` is configured. When `vendor.base_path` names a directory of
+  manifests, that anchor is the directory's parent, the same anchor root manifests use for relative local sources.
   </dd>
 
   <dt>`included_paths` and `excluded_paths`</dt>

@@ -274,25 +274,26 @@ func registryIndexUnavailableError(toolName string, cause error) error {
 
 // Installer handles the installation of CLI binaries.
 type Installer struct {
-	registryPath       string
-	cacheDir           string
-	binDir             string
-	registries         []string
-	resolver           ToolResolver
-	selectedID         string
-	selectedSpec       string
-	selectedCatalog    *schema.ToolchainRegistry
-	selectedBackend    registry.ToolRegistry
-	selectedRegistry   string
-	configuredReg      registry.ToolRegistry // Registry loaded from atmos.yaml config.
-	useConfiguredReg   bool                  // Whether to use configured registry vs builtin registry list.
-	registryFactory    RegistryFactory       // Factory for creating Aqua registry instances.
-	verificationPolicy verification.Policy
-	frozenLockFile     bool
-	useLockFile        bool
-	verifyAgainstLock  bool // Distinct from useLockFile: false for lock's own force-write/refresh path.
-	lockFilePath       string
-	downloadProgress   func(downloaded, total int64)
+	registryPath        string
+	cacheDir            string
+	binDir              string
+	registries          []string
+	resolver            ToolResolver
+	selectedID          string
+	selectedSpec        string
+	selectedCatalog     *schema.ToolchainRegistry
+	selectedBackend     registry.ToolRegistry
+	selectedRegistry    string
+	configuredReg       registry.ToolRegistry // Registry loaded from atmos.yaml config.
+	useConfiguredReg    bool                  // Whether to use configured registry vs builtin registry list.
+	registryFactory     RegistryFactory       // Factory for creating Aqua registry instances.
+	verificationPolicy  verification.Policy
+	frozenLockFile      bool
+	useLockFile         bool
+	verifyAgainstLock   bool // Distinct from useLockFile: false for lock's own force-write/refresh path.
+	lockFilePath        string
+	downloadIdleTimeout time.Duration
+	downloadProgress    func(downloaded, total int64)
 }
 
 // RegistryFactory creates registry instances. This allows dependency injection.
@@ -353,6 +354,7 @@ func WithAtmosConfig(config *schema.AtmosConfiguration) Option {
 			log.Debug("WithAtmosConfig skipped: resolver is not DefaultToolResolver")
 		}
 		if config != nil {
+			i.downloadIdleTimeout = config.Toolchain.DownloadIdleTimeout
 			i.verificationPolicy = verification.PolicyFromConfig(config.Toolchain.Verification)
 			i.frozenLockFile = config.Toolchain.FrozenLockFile
 			i.useLockFile = config.Toolchain.UseLockFile || i.frozenLockFile

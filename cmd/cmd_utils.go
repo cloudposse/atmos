@@ -347,11 +347,19 @@ func processCommandAliases(
 	return nil
 }
 
+// emptyCustomCommandError identifies a command that can neither run nor dispatch.
+type emptyCustomCommandError struct {
+	commandPath string
+}
+
+func (e emptyCustomCommandError) Error() string {
+	return fmt.Sprintf("The `%s` command has no steps or subcommands configured.", e.commandPath)
+}
+
 // preCustomCommand is run before a custom command is executed.
 func preCustomCommand(
 	cmd *cobra.Command,
 	args []string,
-	parentCommand *cobra.Command,
 	commandConfig *schema.Command,
 ) {
 	var sb strings.Builder
@@ -363,25 +371,14 @@ func preCustomCommand(
 		return
 	}
 
-	// checking for zero arguments in config
-	if len(commandConfig.Arguments) == 0 {
-		if len(commandConfig.Steps) > 0 {
-			// do nothing here; let the code proceed
-		} else if len(commandConfig.Commands) > 0 {
-			// show sub-commands
-			sb.WriteString("Available command(s):\n")
-			for i, c := range commandConfig.Commands {
-				sb.WriteString(
-					fmt.Sprintf("%d. %s %s %s\n", i+1, parentCommand.Use, commandConfig.Name, c.Name),
-				)
-			}
-			ui.Writeln(sb.String())
-			errUtils.Exit(1)
-		} else {
-			// truly invalid, nothing to do
-			er := errors.New(fmt.Sprintf("The `%s` command has no steps or subcommands configured.", cmd.CommandPath()))
-			errUtils.CheckErrorPrintAndExit(er, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+	if len(commandConfig.Arguments) == 0 && len(commandConfig.Steps) == 0 {
+		if len(commandConfig.Commands) > 0 {
+			showErrorExampleFromMarkdown(cmd, "")
+			return
 		}
+		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
+		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		return
 	}
 
 	// Check on many arguments required and have no default value
@@ -583,7 +580,7 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
-			preCustomCommand(cmd, args, parentCommand, commandConfig)
+			preCustomCommand(cmd, args, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
 			positionalArgs, trailingArgs := pkgFlags.SplitArgsAtDash(cmd, args)
@@ -1164,6 +1161,19 @@ func executeCustomCommand(
 	// The resolved identity also includes inherited identity selection.
 	stepVars.SetFlag("identity", commandIdentity)
 
+	// The invocation roots every step's templates see, built fresh per use so a step's component data
+	// never leaks into another step or into a freshness render.
+	invocationTemplateData := func() map[string]any {
+		return map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+	}
+
 	// Execute custom command's steps
 	var commandErr error
 	commandErrorsReported := true
@@ -1191,8 +1201,36 @@ func executeCustomCommand(
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
+		// Template data with the custom component resolved, built only when a freshness lookup needs it.
+		var preparedData map[string]any
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
+			// (command env, identity, step env), for the image references rendered with the invocation roots the
+			// step's own fields see (the copy in declared), with the environment the step runs with exposed as
+			// `.env`. The component data and its env load before the lookup, and the step then reuses them
+			// (preparedData).
+			stepVars.SetTemplateData(invocationTemplateData())
+			var envErr error
+			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
+			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv, When: effectiveWhen}
+			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+				freshnessOpts.LoadTemplateData = func() error {
+					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)
+					if loadErr != nil {
+						return loadErr
+					}
+					preparedData = invocationTemplateData()
+					preparedData["Component"] = componentConfig
+					stepVars.SetTemplateData(preparedData)
+					freshnessEnv.ComponentEnv = appendComponentEnvVars(nil, componentConfig)
+					return nil
+				}
+			}
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, freshnessOpts); envErr != nil {
+				exitOrRecordDependencyErr(cmd, envErr, "", "")
+				return
+			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				exitOrRecordDependencyErr(cmd, factsErr, "", "")
@@ -1211,24 +1249,24 @@ func executeCustomCommand(
 		}
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(stepFreshnessName(step.Name, i), declared.Artifacts)
+			}
 			continue
 		}
 
 		// Prepare template data
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
-		}
+		data := invocationTemplateData()
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.
-		if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+		switch {
+		case preparedData != nil:
+			// The freshness lookup already resolved the component for this step.
+			data = preparedData
+		case commandConfig.Component != nil && commandConfig.Component.Type != "":
 			processCustomComponentType(&atmosConfig, commandConfig, argumentsData, flagsData, data, authManager)
-		} else if commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "" {
+		case commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "":
 			// Legacy: If the custom command defines 'component_config' section with 'component' and 'stack' attributes,
 			// process the component stack config and expose it in {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 			// Process Go templates in the command's 'component_config.component'.

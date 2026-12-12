@@ -2,6 +2,8 @@ package configuration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,10 +32,10 @@ const importRejectedCharacters = `\?#*[{`
 func (s *Session) ImportComponents(ctx context.Context, uri string) (map[string]any, bool, error) {
 	defer perf.Track(nil, "configuration.Session.ImportComponents")()
 
-	return s.importComponents(ctx, uri, false)
+	return s.importComponents(ctx, uri, false, "", nil)
 }
 
-func (s *Session) importComponents(ctx context.Context, uri string, validation bool) (map[string]any, bool, error) {
+func (s *Session) importComponents(ctx context.Context, uri string, validation bool, deployment string, inputs map[string]any) (map[string]any, bool, error) {
 	name, path, found := strings.Cut(uri, "://")
 	if !found {
 		return nil, false, nil
@@ -51,7 +53,14 @@ func (s *Session) importComponents(ctx context.Context, uri string, validation b
 		return nil, true, err
 	}
 
-	instances, err := s.resolveCachedImport(ctx, template, key, validation)
+	cacheKey := key
+	if deployment != "" || inputs != nil {
+		template, cacheKey, err = s.bindImport(ctx, template, key, deployment, inputs)
+		if err != nil {
+			return nil, true, err
+		}
+	}
+	instances, err := s.resolveCachedImport(ctx, template, key, cacheKey, validation)
 	if err != nil {
 		return nil, true, err
 	}
@@ -61,7 +70,7 @@ func (s *Session) importComponents(ctx context.Context, uri string, validation b
 
 // resolveCachedImport serializes import evaluation and orders executable imports
 // before discovery starts. Validation reads share results without changing inventory.
-func (s *Session) resolveCachedImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key string, validation bool) ([]*pluginv1.DiscoveredComponent, error) {
+func (s *Session) resolveCachedImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key, cacheKey string, validation bool) ([]*pluginv1.DiscoveredComponent, error) {
 	if err := s.importMu.lockContext(ctx, s.ctx); err != nil {
 		return nil, err
 	}
@@ -74,10 +83,7 @@ func (s *Session) resolveCachedImport(ctx context.Context, template *pluginv1.Di
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
 	}
-	instances, resolved := s.importResults[key]
-	if validation && !resolved {
-		instances, resolved = s.validationImports[key]
-	}
+	instances, resolved := s.cachedInstances(cacheKey, validation)
 	if resolved {
 		return instances, nil
 	}
@@ -88,7 +94,10 @@ func (s *Session) resolveCachedImport(ctx context.Context, template *pluginv1.Di
 	if err != nil {
 		return nil, err
 	}
-	s.cacheImport(key, instances, validation)
+	s.cacheImport(cacheKey, instances, validation)
+	if !validation && key != cacheKey {
+		s.cacheBoundRequest(template, key, cacheKey)
+	}
 	return instances, nil
 }
 
@@ -181,10 +190,7 @@ func (s *Session) resolveImport(ctx context.Context, template *pluginv1.Discover
 		return nil, err
 	}
 	if len(discovered.Components) == 0 {
-		return nil, errUtils.Build(errUtils.ErrConfigurationImportEmpty).
-			WithContext("import", key).
-			WithHint("Point the import at a directory below which a `terragrunt.hcl` with a `terraform { source = ... }` block or a `terragrunt.stack.hcl` exists, or at one of those files").
-			Err()
+		return nil, emptyProviderImport(key, request.Provider)
 	}
 	names := make(map[string]*pluginv1.DiscoveredComponent, len(discovered.Components))
 	for _, instance := range discovered.Components {
@@ -231,5 +237,90 @@ type validationSession struct{ *Session }
 
 func (s *validationSession) ImportComponents(ctx context.Context, uri string) (map[string]any, bool, error) {
 	defer perf.Track(nil, "configuration.validationSession.ImportComponents")()
-	return s.importComponents(ctx, uri, true)
+	return s.importComponents(ctx, uri, true, "", nil)
+}
+
+func (s *Session) ImportWithBindings(ctx context.Context, uri, deployment string, inputs map[string]any) (map[string]any, bool, error) {
+	defer perf.Track(nil, "configuration.Session.ImportWithBindings")()
+	return s.importComponents(ctx, uri, false, deployment, inputs)
+}
+
+func (s *validationSession) ImportWithBindings(ctx context.Context, uri, deployment string, inputs map[string]any) (map[string]any, bool, error) {
+	defer perf.Track(nil, "configuration.validationSession.ImportWithBindings")()
+	return s.importComponents(ctx, uri, true, deployment, inputs)
+}
+
+func acceptsImportField(provider Provider, field string) bool {
+	p, ok := provider.(interface{ SupportsImportField(string) bool })
+	return ok && p.SupportsImportField(field)
+}
+
+func (s *Session) bindImport(ctx context.Context, template *pluginv1.DiscoverComponentsRequest, key, deployment string, inputs map[string]any) (*pluginv1.DiscoverComponentsRequest, string, error) {
+	provider, err := s.importProvider(ctx, template.Provider)
+	if err != nil {
+		return nil, "", err
+	}
+	bindings, err := importBindings(provider, deployment, inputs)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := json.Marshal(bindings)
+	if err != nil {
+		return nil, "", err
+	}
+	cacheKey := fmt.Sprintf("%s#%x", key, sha256.Sum256(data))
+	template = proto.Clone(template).(*pluginv1.DiscoverComponentsRequest)
+	if template.Operation == nil {
+		template.Operation = &pluginv1.ComponentOperation{}
+	}
+	if template.Operation.Options == nil {
+		template.Operation.Options = map[string]*pluginv1.ComponentValue{}
+	}
+	template.Operation.Options["import_bindings"], err = adapter.EncodeObject(bindings)
+	if err != nil {
+		return nil, "", err
+	}
+	return template, cacheKey, nil
+}
+
+func (s *Session) cacheBoundRequest(template *pluginv1.DiscoverComponentsRequest, key, cacheKey string) {
+	request := proto.Clone(template).(*pluginv1.DiscoverComponentsRequest)
+	request.Imports = []string{key}
+	request.IncludePaths = nil
+	request.ExcludePaths = nil
+	if s.boundImports == nil {
+		s.boundImports = map[string]*pluginv1.DiscoverComponentsRequest{}
+	}
+	s.boundImports[cacheKey] = request
+}
+
+func (s *Session) cachedInstances(cacheKey string, validation bool) ([]*pluginv1.DiscoveredComponent, bool) {
+	instances, resolved := s.importResults[cacheKey]
+	if validation && !resolved {
+		instances, resolved = s.validationImports[cacheKey]
+	}
+	return instances, resolved
+}
+
+func importBindings(provider Provider, deployment string, inputs map[string]any) (map[string]any, error) {
+	if inputs != nil && !acceptsImportField(provider, "inputs") || deployment != "" && !acceptsImportField(provider, "deployment") {
+		return nil, errUtils.ErrPluginUnsupportedExtension
+	}
+	bindings := map[string]any{}
+	if deployment != "" {
+		bindings["deployment"] = deployment
+	}
+	if inputs != nil {
+		bindings["inputs"] = inputs
+	}
+	return bindings, nil
+}
+
+// emptyProviderImport gives the remedy for the provider that owns the import scheme.
+func emptyProviderImport(uri, provider string) error {
+	hint := fmt.Sprintf("Point the import at a configuration that declares components for the %s provider.", provider)
+	if provider == "terragrunt" {
+		hint = "Point the import at a terragrunt.hcl with a Terraform source, a terragrunt.stack.hcl, or a directory containing those files."
+	}
+	return errUtils.Build(fmt.Errorf("%w: %s", errUtils.ErrConfigurationImportEmpty, uri)).WithContext("import", uri).WithHint(hint).Err()
 }
