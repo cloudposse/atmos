@@ -33,26 +33,26 @@ func (s staticNameInputs) staticCommandPath(node *parse.CommandNode) ([]string, 
 	if len(node.Args) == 1 {
 		return s.staticReferencePath(node.Args[0])
 	}
-	path, rest, ok := s.staticIndexPath(node)
+	path, rest, ok := s.staticIndexPath(node.Args)
 	return path, ok && len(rest) == 0
 }
 
 // staticIndexPath narrows index to its literal prefix. Any remaining indices
 // still need checking as expressions, and cannot select from an open map.
-func (s staticNameInputs) staticIndexPath(node *parse.CommandNode) ([]string, []parse.Node, bool) {
-	if len(node.Args) < 3 {
+func (s staticNameInputs) staticIndexPath(args []parse.Node) ([]string, []parse.Node, bool) {
+	if len(args) < 3 {
 		return nil, nil, false
 	}
-	fn, ok := node.Args[0].(*parse.IdentifierNode)
+	fn, ok := args[0].(*parse.IdentifierNode)
 	if !ok || fn.Ident != "index" {
 		return nil, nil, false
 	}
-	path, ok := s.staticReferencePath(node.Args[1])
+	path, ok := s.staticReferencePath(args[1])
 	if !ok {
 		return nil, nil, false
 	}
 	path = slices.Clone(path)
-	indices := node.Args[2:]
+	indices := args[2:]
 	for i, arg := range indices {
 		key, literal := arg.(*parse.StringNode)
 		if !literal {

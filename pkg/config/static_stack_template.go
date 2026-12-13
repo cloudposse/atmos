@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"text/template/parse"
 
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
@@ -29,22 +30,34 @@ func (s staticNameInputs) unresolvedNode(node parse.Node) bool {
 	case *parse.ActionNode:
 		return s.unresolvedNode(node.Pipe)
 	case *parse.PipeNode:
+		var previous *parse.CommandNode
 		for _, command := range node.Cmds {
-			if s.unresolvedNode(command) {
+			if s.unresolvedCommand(command, previous) {
 				return true
 			}
+			previous = command
 		}
 	case *parse.CommandNode:
-		if s.partialVars {
-			if path, rest, ok := s.staticIndexPath(node); ok {
-				return s.unresolvedField(path) || s.unresolvedNodes(rest)
-			}
-		}
-		return s.unresolvedNodes(node.Args)
+		return s.unresolvedCommand(node, nil)
 	default:
 		return s.unresolvedReference(node)
 	}
 	return false
+}
+
+func (s staticNameInputs) unresolvedCommand(node, previous *parse.CommandNode) bool {
+	args := node.Args
+	if previous != nil && len(previous.Args) == 1 {
+		// Go templates pass the piped value after the explicit arguments.
+		// The traversal has already checked nonliteral inputs.
+		if key, ok := previous.Args[0].(*parse.StringNode); ok {
+			args = append(slices.Clone(args), key)
+		}
+	}
+	if path, rest, ok := s.staticIndexPath(args); ok {
+		return s.unresolvedField(path) || s.unresolvedNodes(rest)
+	}
+	return s.unresolvedNodes(node.Args)
 }
 
 func (s staticNameInputs) unresolvedReference(node parse.Node) bool {

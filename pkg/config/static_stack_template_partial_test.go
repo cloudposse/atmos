@@ -21,6 +21,8 @@ func TestValidateStaticStackNamePartialVars(t *testing.T) {
 		"{{ .vars.stage }}",
 		"{{ .vars.nil }}",
 		"{{ index .vars \"stage\" }}",
+		"{{ \"stage\" | index .vars }}",
+		"{{ \"stage\" | index . \"vars\" }}",
 		"{{ index . \"vars\" \"stage\" }}",
 		"{{ (index . \"vars\").stage }}",
 		"{{ (.vars).stage }}",
@@ -40,6 +42,8 @@ func TestValidateStaticStackNamePartialVarsRejectsUnknownReads(t *testing.T) {
 	for _, source := range []string{
 		"{{ .vars.missing }}",
 		"{{ index .vars \"missing\" }}",
+		"{{ \"missing\" | index .vars }}",
+		"{{ .metadata.key | index .vars }}",
 		"{{ index .vars .metadata.key }}",
 		"{{ len .vars }}",
 		"{{ .vars | len }}",
