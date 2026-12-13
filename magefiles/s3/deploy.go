@@ -90,7 +90,7 @@ func (l s3DeployLocation) relativeKey(key string) (string, bool) {
 
 type s3ProtectedPattern struct {
 	Raw  string
-	Glob glob.Glob
+	Glob *glob.Pattern
 }
 
 type s3Deployer struct {
