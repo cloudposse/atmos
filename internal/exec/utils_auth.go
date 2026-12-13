@@ -340,13 +340,7 @@ func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepT
 	case "container":
 		return auth.WithUnverifiedCredentialEnvironment(ctx)
 	case schema.TaskTypeShell:
-		if containerStep {
-			return auth.WithUnverifiedCredentialEnvironment(ctx)
-		}
-		if step.Tty || step.Interactive {
-			return ctx
-		}
-		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
+		return shellCredentialContext(ctx, step, containerStep)
 	case schema.TaskTypeScript:
 		// ScriptHandler resolves and reapplies the declared env at execution.
 		// A credential selector in that layer can replace the prepared profile.
@@ -357,6 +351,16 @@ func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepT
 		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.SliceToMap(envpkg.MergeGlobalEnv(os.Environ(), globalEnv)))
 	}
 	return ctx
+}
+
+func shellCredentialContext(ctx context.Context, step *schema.WorkflowStep, containerStep bool) context.Context {
+	if containerStep {
+		return auth.WithUnverifiedCredentialEnvironment(ctx)
+	}
+	if step.Tty || step.Interactive {
+		return ctx
+	}
+	return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
 }
 
 func scriptCanOverrideAWSEnvironment(environment map[string]string) bool {
