@@ -75,7 +75,14 @@ func (Test) RaceMatrix() error {
 // while keeping total package counts balanced and preserving seeded ordering
 // within each group. It returns one raceShardEntry per shard in shard order.
 func raceShardMatrix(packages []string, shardCount int, seedValue string) []raceShardEntry {
-	shuffled := prioritizeExpensiveRacePackages(shuffleRacePackages(packages, seedValue))
+	// Toolchain is distributed by test name inside every worker, not assigned whole.
+	var general []string
+	for _, pkg := range packages {
+		if pkg != raceToolchainPackage {
+			general = append(general, pkg)
+		}
+	}
+	shuffled := prioritizeExpensiveRacePackages(shuffleRacePackages(general, seedValue))
 	buckets := make([][]string, shardCount)
 	for index, pkg := range shuffled {
 		bucket := index % shardCount
@@ -112,7 +119,6 @@ func isExpensiveRacePackage(pkg string) bool {
 	switch pkg {
 	case "github.com/cloudposse/atmos/internal/exec",
 		"github.com/cloudposse/atmos/cmd",
-		"github.com/cloudposse/atmos/pkg/toolchain",
 		"github.com/cloudposse/atmos/pkg/describe":
 		return true
 	default:

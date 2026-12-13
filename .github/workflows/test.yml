@@ -1060,7 +1060,17 @@ jobs:
           # racePackagesFromEnv (magefiles/test/race.go) treats a non-empty
           # TEST the same as every other manual TEST override in this repo.
           TEST: ${{ matrix.packages }}
+          ATMOS_TEST_RACE_SHARD: ${{ matrix.shard }}
+          ATMOS_TEST_RACE_REPORT_DIR: ${{ runner.temp }}/race-timings
         run: atmos test race
+      - name: Upload race test timings
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: race-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/race-timings
+          retention-days: 7
+          if-no-files-found: warn
 
   template-compatibility:
     if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && success() }}
