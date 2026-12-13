@@ -1,6 +1,7 @@
 package provenance
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,14 +81,66 @@ type baseListItem struct {
 }
 
 func (item *baseListItem) entry(ctx *m.MergeContext, tail string) *m.ProvenanceEntry {
-	if strings.HasPrefix(tail, ".") {
-		for _, path := range slices.Backward(item.overlays) {
-			if entry := authoredEntry(ctx, path+tail); entry != nil {
-				return entry
-			}
-		}
+	if len(item.overlays) == 0 {
+		return authoredEntry(ctx, item.path+tail)
 	}
-	return authoredEntry(ctx, item.path+tail)
+	paths := append([]string{item.path}, item.overlays...)
+	return positionalOrigin(ctx, paths, tail)
+}
+
+// Follow the requested path using the native merge rules at each level.
+// At list indices the destination wins unless both elements are maps.
+// At map keys later fields win, with compatible containers merged recursively.
+func positionalOrigin(ctx *m.MergeContext, paths []string, tail string) *m.ProvenanceEntry {
+	indexed := true
+	for {
+		var origin *m.ProvenanceEntry
+		paths, origin = positionalContributors(ctx, paths, indexed)
+		if origin == nil || tail == "" {
+			return origin
+		}
+		if len(paths) == 1 {
+			return authoredEntry(ctx, paths[0]+tail)
+		}
+		indexed = tail[0] == '['
+		end := strings.IndexAny(tail[1:], ".[") + 1
+		if end == 0 {
+			end = len(tail)
+		}
+		for i := range paths {
+			paths[i] += tail[:end]
+		}
+		tail = tail[end:]
+	}
+}
+
+// Filter the private path slice in place. When a field changes type, its old
+// children no longer participate even if another layer later restores that type.
+func positionalContributors(ctx *m.MergeContext, paths []string, indexed bool) ([]string, *m.ProvenanceEntry) {
+	active := paths[:0]
+	var origin *m.ProvenanceEntry
+	for _, path := range paths {
+		entry := authoredEntry(ctx, path)
+		if entry == nil {
+			continue
+		}
+		if indexed && origin != nil {
+			if origin.ValueKind == reflect.Map && entry.ValueKind == reflect.Map {
+				active = append(active, path)
+			}
+			continue
+		}
+		if origin != nil && !mergeableContainers(origin.ValueKind, entry.ValueKind) {
+			active = active[:0]
+		}
+		active = append(active, path)
+		origin = entry
+	}
+	return active, origin
+}
+
+func mergeableContainers(dst, src reflect.Kind) bool {
+	return dst == src && (src == reflect.Map || src == reflect.Slice)
 }
 
 // Replay base list strategies in the same order that the stack processor
@@ -206,12 +259,11 @@ type listSegment struct {
 // Only overlapping maps merge their children. The enclosing element and
 // non-map elements retain the destination's origin.
 func (s *listSegment) entry(ctx *m.MergeContext, index int, tail string) *m.ProvenanceEntry {
-	if index < s.overlap && strings.HasPrefix(tail, ".") {
-		if entry := authoredEntry(ctx, indexedPath(s.mapOverlay, index, tail)); entry != nil {
-			return entry
-		}
+	path := indexedPath(s.path, s.offset+index, "")
+	if index < s.overlap {
+		return positionalOrigin(ctx, []string{path, indexedPath(s.mapOverlay, index, "")}, tail)
 	}
-	return authoredEntry(ctx, indexedPath(s.path, s.offset+index, tail))
+	return authoredEntry(ctx, path+tail)
 }
 
 // An explicit stack list, even an empty one, displaces the binding default.

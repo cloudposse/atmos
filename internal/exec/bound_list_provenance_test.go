@@ -152,3 +152,63 @@ components:
 		})
 	}
 }
+
+func TestNestedPositionalListOrigins(t *testing.T) {
+	const manifest = `name: prod
+components:
+  terraform:
+    a:
+      metadata: {type: abstract}
+      vars:
+        items:
+          - options:
+              - A0
+              - A1
+            label: before
+            rows:
+              - keep: kept
+                edit: old
+    b:
+      metadata: {type: abstract}
+      settings: {list_merge_strategy: merge}
+      vars:
+        items:
+          - options:
+              - B0
+            label: after
+            rows:
+              - edit: new
+              - extra: added
+    app:
+      metadata: {inherits: [a,b]}
+      settings:
+        list_merge_strategy: append
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            items:
+              name: values
+              default: [D]
+              default_origin: {file: defaults.tfcomponent.hcl, line: 7}
+`
+	config := bindingTestConfig(t, manifest)
+	config.TrackProvenance = true
+	result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{
+		AtmosConfig: &config, Component: "app", ComponentType: "terraform", Stack: "prod", ProcessTemplates: true, ProcessYamlFunctions: true,
+	})
+	require.NoError(t, err)
+	vars := result.ComponentSection["vars"].(map[string]any)
+	require.Equal(t, []any{"D", map[string]any{
+		"options": []any{"A0", "A1"}, "label": "after",
+		"rows": []any{map[string]any{"keep": "kept", "edit": "new"}, map[string]any{"extra": "added"}},
+	}}, vars["items"])
+	text := p.RenderComponentProvenance(map[string]any{"vars": vars}, result.MergeContext, &config, result.StackFile, result.ComponentSection)
+	for _, tc := range []struct {
+		value string
+		line  int
+	}{
+		{"- A0", 9}, {"- A1", 10}, {"label: after", 22}, {"keep: kept", 13}, {"edit: new", 24}, {"extra: added", 25},
+	} {
+		require.Regexp(t, fmt.Sprintf(`%s[^\n]*prod\.yaml:%d\b`, tc.value, tc.line), text)
+	}
+}

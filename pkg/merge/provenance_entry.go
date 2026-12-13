@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // ProvenanceType represents the type of provenance entry.
@@ -50,6 +51,9 @@ type ProvenanceEntry struct {
 
 	// ListLength records the number of elements before list merging changes their indices.
 	ListLength int `json:"-" yaml:"-"`
+
+	// ValueKind distinguishes containers when replaying positional merge precedence.
+	ValueKind reflect.Kind `json:"-" yaml:"-"`
 }
 
 // ProvenanceEntryParams contains parameters for creating a provenance entry.
@@ -67,6 +71,7 @@ func NewProvenanceEntry(params ProvenanceEntryParams) *ProvenanceEntry {
 	list, _ := params.Value.([]any)
 	return &ProvenanceEntry{
 		ListLength: len(list),
+		ValueKind:  reflect.ValueOf(params.Value).Kind(),
 		File:       params.File,
 		Line:       params.Line,
 		Column:     params.Column,
@@ -106,7 +111,7 @@ func (p *ProvenanceEntry) Equals(other *ProvenanceEntry) bool {
 		p.Column == other.Column &&
 		p.Type == other.Type &&
 		p.ValueHash == other.ValueHash &&
-		p.Depth == other.Depth && p.ListLength == other.ListLength
+		p.Depth == other.Depth && p.ListLength == other.ListLength && p.ValueKind == other.ValueKind
 }
 
 // Clone creates a deep copy of the provenance entry.
