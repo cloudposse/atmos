@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/lockfile"
@@ -609,5 +612,48 @@ func TestMiseLatestCacheHitAndEnvironment(t *testing.T) {
 		require.Equal(t, []string{want}, entries)
 		require.Len(t, tools, 1)
 		require.Equal(t, want, tools[0].Path)
+	})
+	t.Run("retry after canceled selector update", func(t *testing.T) {
+		require.NoError(t, bound.CreateLatestFile(owner, repo, "1"))
+		selectors, err := filepath.Glob(filepath.Join(cfg.Toolchain.InstallPath, "installed-bindings", "*.latest"))
+		require.NoError(t, err)
+		require.Len(t, selectors, 1)
+		latest := filepath.Join(bound.GetToolDir(owner, repo), "latest")
+		cancelUpdate := func() {
+			t.Helper()
+			require.NoError(t, filelock.New(selectors[0]+".lock").WithExclusive(t.Context(), func() error {
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- bound.CreateLatestFileContext(ctx, owner, repo, "2") }()
+				assert.Eventually(t, func() bool {
+					data, readErr := os.ReadFile(latest)
+					return readErr == nil && string(data) == "2"
+				}, 5*time.Second, 10*time.Millisecond)
+				cancel()
+				assert.ErrorIs(t, <-done, context.Canceled)
+				return nil
+			}))
+		}
+		cancelUpdate()
+		state, err := installOrSkipTool(inst, toolInfo{name: name, version: "latest"}, false, false)
+		require.NoError(t, err)
+		require.Equal(t, resultSkipped, state)
+		path, found, err := inst.InstalledLatest(name)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, inst.GetBinaryPath(owner, repo, "1", "tool"), path)
+		version, err := bound.ReadLatestFile(owner, repo)
+		require.NoError(t, err)
+		require.Equal(t, "1", version, "retry must keep lookup and uninstall on the same version")
+		require.NoError(t, bound.Uninstall(owner, repo, "latest"))
+		require.NoFileExists(t, path)
+		require.FileExists(t, inst.GetBinaryPath(owner, repo, "2", "tool"))
+
+		// An interrupted first publication must leave both pointers absent.
+		require.NoError(t, os.Remove(latest))
+		require.NoError(t, os.Remove(selectors[0]))
+		cancelUpdate()
+		require.NoFileExists(t, latest)
+		require.NoFileExists(t, selectors[0])
 	})
 }

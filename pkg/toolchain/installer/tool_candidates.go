@@ -399,13 +399,6 @@ func (i *Installer) selectorLatest(name string) (installedBinding, bool) {
 	return i.loadBinding(dir + ".latest")
 }
 
-func (i *Installer) recordSelectorLatest(ctx context.Context, owner, repo, version string) error {
-	if i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
-		return nil
-	}
-	return i.storeSelectorLatest(ctx, i.selectedSpec, InstalledToolVersion{owner, repo, version}, false)
-}
-
 // ReuseInstalledTool commits the identity of the exact binary found before a batch skips its installation.
 func (i *Installer) ReuseInstalledTool(ctx context.Context, owner, repo, version string) (bool, error) {
 	defer perf.Track(nil, "installer.Installer.ReuseInstalledTool")()

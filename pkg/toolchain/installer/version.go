@@ -2,6 +2,7 @@ package installer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,15 +35,53 @@ func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, ve
 		if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 			return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 		}
-		if err := os.WriteFile(latestFilePath, []byte(version), defaultFileWritePermissions); err != nil {
-			return fmt.Errorf("%w: failed to write latest file: %w", ErrFileOperation, err)
+		dir, err := os.OpenRoot(latestDir)
+		if err != nil {
+			return fmt.Errorf("%w: failed to open latest directory: %w", ErrFileOperation, err)
 		}
-		return i.recordSelectorLatest(ctx, owner, repo, version)
+		defer dir.Close()
+		return i.writeLatestPointers(ctx, dir, InstalledToolVersion{owner, repo, version})
 	}); err != nil {
 		return err
 	}
 
 	log.Debug("Created latest file", "path", latestFilePath, "version", version)
+	return nil
+}
+
+// writeLatestPointers runs under the repository lock. Restore the prior repository
+// pointer before releasing that lock if the selector cannot be published.
+func (i *Installer) writeLatestPointers(ctx context.Context, dir *os.Root, actual InstalledToolVersion) error {
+	if i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
+		return writeLatestFile(dir, []byte(actual.Version))
+	}
+
+	previous, readErr := dir.ReadFile(latestSelector)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("%w: failed to read previous latest file: %w", ErrFileOperation, readErr)
+	}
+	if err := writeLatestFile(dir, []byte(actual.Version)); err != nil {
+		return err
+	}
+	if err := i.storeSelectorLatest(ctx, i.selectedSpec, actual, false); err != nil {
+		var restoreErr error
+		if readErr == nil {
+			restoreErr = writeLatestFile(dir, previous)
+		} else {
+			restoreErr = dir.Remove(latestSelector)
+		}
+		if restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("%w: failed to restore latest file: %w", ErrFileOperation, restoreErr))
+		}
+		return err
+	}
+	return nil
+}
+
+func writeLatestFile(dir *os.Root, data []byte) error {
+	if err := dir.WriteFile(latestSelector, data, defaultFileWritePermissions); err != nil {
+		return fmt.Errorf("%w: failed to write latest file: %w", ErrFileOperation, err)
+	}
 	return nil
 }
 
