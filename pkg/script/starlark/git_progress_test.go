@@ -17,6 +17,7 @@ import (
 
 func TestSandboxProgressMasksScopedStderr(t *testing.T) {
 	const sentinel = "sandbox-output-sentinel-95a20"
+	initCIFormatter(t)
 	iolib.ApplyMaskingConfig(&iolib.Config{DisableMasking: false})
 	iolib.RegisterSecret(sentinel)
 	root := sandboxRepo(t)

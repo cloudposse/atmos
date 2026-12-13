@@ -44,9 +44,9 @@ var ciFormatterOnce sync.Once
 func initCIFormatter(t *testing.T) {
 	t.Helper()
 	ciFormatterOnce.Do(func() {
-		ioCtx, err := iolib.NewContext()
-		require.NoError(t, err)
-		ui.InitFormatter(ioCtx)
+		// Match CLI startup so registered secrets reach the formatter's masker.
+		require.NoError(t, iolib.Initialize())
+		ui.InitFormatter(iolib.GetContext())
 	})
 }
 
