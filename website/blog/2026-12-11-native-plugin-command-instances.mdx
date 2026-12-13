@@ -1,0 +1,32 @@
+---
+slug: native-plugin-command-instances
+title: "Run Native Plugin Commands with Project-Specific Settings"
+authors: [osterman]
+tags: [feature]
+---
+
+A team can install one native plugin for multiple environments and give each
+installation its own settings and environment grants. Commands that offer an
+instance selector let callers choose the installation for a single invocation.
+
+<!--truncate-->
+
+Suppose a platform team gives two groups access to the same service through a
+plugin. Each group needs a different endpoint and caller identity. The team can
+declare two aliases for one plugin release and configure each alias separately.
+Atmos checks that the selected alias points to the same command and artifact
+before starting it.
+
+An installed command with a unique name also appears in the top-level CLI.
+For example, the OIDC starter's `about` command can be run as `atmos about`.
+When names overlap, the package alias still identifies the command:
+
+```shell
+atmos plugin run corporate --
+```
+
+The plugin controls which operations can prompt for missing inputs or open a
+terminal. Scripts can continue to call the command with explicit arguments and
+receive its output and exit status.
+
+[Read the plugin command guide](/cli/commands/plugin/run).

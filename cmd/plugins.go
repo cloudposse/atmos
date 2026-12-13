@@ -1,9 +1,14 @@
 package cmd
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 
 	plugincmd "github.com/cloudposse/atmos/cmd/plugin"
+	atmosio "github.com/cloudposse/atmos/pkg/io"
+	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -44,4 +49,44 @@ func preparePlugins(command *cobra.Command, config *schema.AtmosConfiguration) e
 	}
 	releasePlugins = cleanup
 	return nil
+}
+
+func registerPluginCommands(root *cobra.Command, config *schema.AtmosConfiguration) func() {
+	defer perf.Track(config, "cmd.registerPluginCommands")()
+	shortcuts, err := bootstrap.CommandShortcuts(context.Background(), config)
+	if err != nil {
+		log.Debug("Unable to discover installed plugin commands", "error", err)
+		return func() {}
+	}
+	var commands []*cobra.Command
+	for _, shortcut := range shortcuts {
+		existing, _, _ := root.Find([]string{shortcut.Name})
+		if shortcut.Name == "help" || shortcut.Name == "completion" || existing != root {
+			log.Debug("Plugin command shortcut is in use", "command", shortcut.Name, "package", shortcut.Alias)
+			continue
+		}
+		command := &cobra.Command{
+			Annotations: map[string]string{nativeShortcutAnnotation: shortcut.Alias},
+			Use:         shortcut.Name, Short: shortcut.Description, DisableFlagParsing: true,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				streams := atmosio.GetContext()
+				return bootstrap.Run(cmd.Context(), config, shortcut.Alias, args, bootstrap.Output{Stdout: streams.Data(), Stderr: streams.UI(), Export: shortcut.Name})
+			},
+		}
+		root.AddCommand(command)
+		commands = append(commands, command)
+	}
+	return func() { root.RemoveCommand(commands...) }
+}
+
+const nativeShortcutAnnotation = "atmos/native-plugin-command"
+
+// pluginShortcutArgs separates root flags from the plugin's literal argument vector.
+func pluginShortcutArgs(root *cobra.Command, args []string) ([]string, bool) {
+	tail, ok := skipLeadingRootFlags(args)
+	if !ok || len(tail) == 0 {
+		return nil, false
+	}
+	command, _, err := root.Find(tail[:1])
+	return tail, err == nil && command.Annotations[nativeShortcutAnnotation] != ""
 }

@@ -31,7 +31,7 @@ func checkCollisions(file *pluginlock.File) error {
 		entry := file.Spec.Packages[alias]
 		for _, export := range entry.Exports {
 			key := export.Capability + ":" + export.Name
-			if len(owners[key]) > 1 {
+			if len(owners[key]) > 1 && !commandAliases(file, export, owners[key]) {
 				return errUtils.Build(fmt.Errorf("%w: %s is exported by %s", errUtils.ErrDuplicatePluginExtension, key, joinOwners(owners[key]))).
 					WithHint("Remove or pin only one of these plugins, or choose a plugin version that renames the colliding export.").Err()
 			}
@@ -42,6 +42,25 @@ func checkCollisions(file *pluginlock.File) error {
 		}
 	}
 	return nil
+}
+
+// Multiple aliases may configure one immutable command release independently.
+// Other extension types register globally by kind and must have a single owner.
+func commandAliases(file *pluginlock.File, export pluginlock.Export, aliases []string) bool {
+	if export.Capability != "command" {
+		return false
+	}
+	first := file.Spec.Packages[aliases[0]]
+	if slices.Contains([]string{first.Source, first.Plugin, first.Version, first.IndexDigest}, "") {
+		return false
+	}
+	for _, alias := range aliases[1:] {
+		other := file.Spec.Packages[alias]
+		if other.Source != first.Source || other.Plugin != first.Plugin || other.Version != first.Version || other.IndexDigest != first.IndexDigest {
+			return false
+		}
+	}
+	return true
 }
 
 // joinOwners renders "a and b" or "a, b, and c".

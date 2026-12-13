@@ -266,3 +266,42 @@ func TestPluginPreparationExemptsOnlyTopLevelLifecycleCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeShortcutCollisionsAndLiteralArguments(t *testing.T) {
+	dir := t.TempDir()
+	source := `apiVersion: atmos/v1
+kind: AtmosPluginConfig
+metadata: {name: example/shortcut, version: 1.0.0}
+spec:
+  runtime: {type: native, protocol: 1, executable: bin/plugin}
+  compatibility: {protocol: ">=1 <2"}
+  capabilities:
+    commands:
+      example: {description: Example command}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(source), 0o600))
+	selection := schema.PluginPackage{Path: dir}
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir(), Plugins: schema.PluginsConfig{
+		CacheDir: t.TempDir(), Packages: map[string]schema.PluginPackage{"first": selection},
+	}}
+	root := &cobra.Command{Use: "atmos"}
+	clear := registerPluginCommands(root, config)
+	args := []string{"example", "--", "--help=all", "--identity", "literal value"}
+	got, ok := pluginShortcutArgs(root, args)
+	require.True(t, ok)
+	require.Equal(t, args, got)
+	clear()
+	require.Empty(t, root.Commands())
+
+	builtin := &cobra.Command{Use: "builtin", Aliases: []string{"example"}}
+	root.AddCommand(builtin)
+	clear = registerPluginCommands(root, config)
+	require.Equal(t, []*cobra.Command{builtin}, root.Commands())
+	clear()
+	root.RemoveCommand(builtin)
+
+	config.Plugins.Packages["second"] = selection
+	clear = registerPluginCommands(root, config)
+	require.Empty(t, root.Commands())
+	clear()
+}

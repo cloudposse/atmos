@@ -36,13 +36,14 @@ var handshake = plugin.HandshakeConfig{ProtocolVersion: 1, MagicCookieKey: "ATMO
 type (
 	Option  func(*options)
 	options struct {
-		directory        string
-		environment      []string
-		api              *bridge.Server
-		expected         *pluginv1.DescribeResponse
-		callTimeout      time.Duration
-		interactionLimit time.Duration
-		startTimeout     time.Duration
+		directory          string
+		environment        []string
+		api                *bridge.Server
+		expected           *pluginv1.DescribeResponse
+		callTimeout        time.Duration
+		interactionLimit   time.Duration
+		startTimeout       time.Duration
+		foregroundTerminal bool
 		// packageAlias is the package's key under plugins.packages, used to name its configuration in errors.
 		packageAlias string
 	}
@@ -52,6 +53,13 @@ type (
 //
 //nolint:lintroller // Trivial accessor, pure lookup, factory option, or delegation; exempt under repository tracking policy.
 func WithDirectory(directory string) Option { return func(o *options) { o.directory = directory } }
+
+// WithForegroundTerminal keeps an explicitly interactive command in the terminal's
+// foreground group. The plugin inherits stdin, while stdout remains RPC data.
+func WithForegroundTerminal(enabled bool) Option {
+	defer perf.Track(nil, "native.WithForegroundTerminal")()
+	return func(o *options) { o.foregroundTerminal = enabled }
+}
 
 // WithEnvironment supplies explicitly approved process environment entries.
 //
@@ -91,7 +99,8 @@ type Handle struct {
 	process     *plugin.Client
 	close       sync.Once
 	// command is the plugin process, kept to stop its process group.
-	command *exec.Cmd
+	command            *exec.Cmd
+	foregroundTerminal bool
 	// interrupt ends on SIGINT or SIGTERM so in-flight calls stop together with the process.
 	interrupt        *interrupt
 	forget           func()
@@ -118,23 +127,30 @@ func Start(ctx context.Context, executable string, opts ...Option) (*Handle, err
 	// rather than dying and leaving the plugin running unsupervised.
 	stopped := newInterrupt(ctx)
 	command := exec.CommandContext(stopped.ctx, executable)
-	configureProcess(command)
+	if !settings.foregroundTerminal {
+		configureProcess(command)
+	}
 	command.Dir, command.Env = settings.directory, settings.environment
 	client := newClient(command, settings.startTimeout)
 	// The process-level signal handler exits without unwinding, so it runs this first.
 	forget := signals.RegisterExitCleanup(func() {
 		client.Kill()
-		killProcessGroup(command)
+		if !settings.foregroundTerminal {
+			killProcessGroup(command)
+		}
 	})
 	handle, err := dispense(client)
 	if err != nil {
 		err = startupError(stopped.ctx, err)
 		client.Kill()
-		killProcessGroup(command)
+		if !settings.foregroundTerminal {
+			killProcessGroup(command)
+		}
 		forget()
 		stopped.stop()
 		return nil, err
 	}
+	handle.foregroundTerminal = settings.foregroundTerminal
 	handle.process, handle.api, handle.command = client, settings.api, command
 	handle.interrupt, handle.forget, handle.callTimeout = stopped, forget, settings.callTimeout
 	handle.interactionLimit, handle.packageAlias = settings.interactionLimit, settings.packageAlias
@@ -242,7 +258,9 @@ func (h *Handle) Close() {
 		if h.process != nil {
 			h.process.Kill()
 		}
-		killProcessGroup(h.command)
+		if !h.foregroundTerminal {
+			killProcessGroup(h.command)
+		}
 		if h.forget != nil {
 			h.forget()
 		}
