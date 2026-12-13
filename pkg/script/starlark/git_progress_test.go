@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,11 +18,14 @@ import (
 
 func TestSandboxProgressMasksScopedStderr(t *testing.T) {
 	const sentinel = "sandbox-output-sentinel-95a20"
+	const unicodeSentinel = "λ-sandbox-output-sentinel-f47c1"
 	initCIFormatter(t)
 	iolib.ApplyMaskingConfig(&iolib.Config{DisableMasking: false})
 	iolib.RegisterSecret(sentinel)
+	iolib.RegisterSecret(unicodeSentinel)
 	root := sandboxRepo(t)
 	require.NoError(t, os.Rename(filepath.Join(root, "file.txt"), filepath.Join(root, sentinel+".txt")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, unicodeSentinel+".log"), []byte("staged\n"), 0o600))
 	sandboxGit(t, root, "add", "-A")
 
 	for _, prefix := range []string{"", "[checks] "} {
@@ -38,8 +42,12 @@ func TestSandboxProgressMasksScopedStderr(t *testing.T) {
 
 			require.Empty(t, stdout.String())
 			require.NotContains(t, stderr.String(), sentinel)
-			require.Contains(t, stderr.String(), prefix+"Staged paths selected for checks: 1\n"+prefix+"  \""+iolib.MaskReplacement+".txt\"\n")
-			require.Contains(t, stderr.String(), prefix+"Preparing staged snapshot · tracked paths: 1\n")
+			require.NotContains(t, stderr.String(), unicodeSentinel)
+			require.NotContains(t, stderr.String(), strconv.QuoteToASCII(unicodeSentinel+".log"))
+			require.Contains(t, stderr.String(), prefix+"Staged paths selected for checks: 2\n")
+			require.Contains(t, stderr.String(), prefix+"  \""+iolib.MaskReplacement+".txt\"\n")
+			require.Contains(t, stderr.String(), prefix+"  \""+iolib.MaskReplacement+".log\"\n")
+			require.Contains(t, stderr.String(), prefix+"Preparing staged snapshot · tracked paths: 2\n")
 		})
 	}
 }

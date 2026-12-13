@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/git/sandbox"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/terminal"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
@@ -89,7 +90,7 @@ func stagedSelectionMessage(paths []string) string {
 	var message strings.Builder
 	fmt.Fprintf(&message, "Staged paths selected for checks: %d", len(paths))
 	for _, path := range paths[:min(len(paths), maxShown)] {
-		fmt.Fprintf(&message, "\n  %s", strconv.QuoteToASCII(path))
+		fmt.Fprintf(&message, "\n  %s", strconv.QuoteToASCII(iolib.MaskString(path)))
 	}
 	if remaining := len(paths) - maxShown; remaining > 0 {
 		fmt.Fprintf(&message, "\n  … and %d more", remaining)
