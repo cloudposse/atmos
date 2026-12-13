@@ -646,7 +646,7 @@ func processYAMLConfigFilesWithOptions(
 			name, err := cfg.StaticStackManifestName(atmosConfig, input.path, input.document.Name)
 			relative := u.TrimBasePathFromPath(stacksBasePath+"/", input.path)
 			physical := trimStackSuffix(relative, manifest.HCLExtension)
-			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
+			return err == nil && input.key(stacksBasePath) != loadOptions.selectedStack && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
 	keys, err := manifestKeys(inputs, stacksBasePath)

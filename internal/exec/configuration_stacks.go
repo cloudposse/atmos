@@ -135,10 +135,10 @@ func importConfigurationComponents(config *schema.AtmosConfiguration, uri string
 }
 
 type boundInputs struct {
+	explicitTags bool
 	values       map[string]any
 	conversions  map[string]func(any, bool) (any, error)
 	delims       delimiters.Delimiters
-	explicitTags bool
 }
 
 func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcessorOptions, result *ComponentProcessorResult, effectiveSettings map[string]any) (boundInputs, error) {
@@ -207,12 +207,12 @@ func (inputs boundInputs) bind(key string, binding, vars map[string]any, result 
 	}
 	constraint, _ := binding["type_constraint"].(string)
 	bound := stackInputType{key: key, name: name, encodedType: typ, constraint: constraint, explicitTags: inputs.explicitTags}
-	if deferredInput(value, inputs.delims) {
+	if bound.deferredInput(value, inputs.delims) {
 		convertValue := bound.afterEvaluation(value, inputs.delims)
 		if !overridden {
 			inputs.conversions[key] = convertValue
 		} else if overrides != nil {
-			inputs.conversions[key] = overrides.convertSurvivors(convertValue)
+			inputs.conversions[key] = overrides.convertSurvivors(convertValue, constraint != "")
 		}
 		inputs.values[key] = value
 		return nil
@@ -245,7 +245,7 @@ func (inputs boundInputs) bindImmediate(bound stackInputType, value any, overrid
 func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimiters) func(any, bool) (any, error) {
 	mayMask := containsInputString(source, isSecretInput)
 	return func(value any, secretsMaskOnly bool) (any, error) {
-		if deferredInput(value, delims) {
+		if bound.deferredInput(value, delims) {
 			return value, nil
 		}
 		if secretsMaskOnly && mayMask {
@@ -299,8 +299,10 @@ func isSecretInput(text string) bool {
 }
 
 // Deferred expressions remain in the structural map until template and YAML evaluation.
-func deferredInput(value any, delims delimiters.Delimiters) bool {
-	return containsInputString(value, func(s string) bool { return delims.Contains(s) || strings.HasPrefix(s, "!") })
+func (bound stackInputType) deferredInput(value any, delims delimiters.Delimiters) bool {
+	return containsInputString(value, func(s string) bool {
+		return delims.Contains(s) || yamlsource.Contains(s) || (!bound.explicitTags && strings.HasPrefix(s, "!"))
+	})
 }
 
 func containsInputString(value any, matches func(string) bool) bool {
@@ -324,8 +326,8 @@ func containsInputString(value any, matches func(string) bool) bool {
 }
 
 type stackInputType struct {
-	key, name, encodedType, constraint string
 	explicitTags                       bool
+	key, name, encodedType, constraint string
 }
 
 func (b stackInputType) convert(input, secretSource any) (any, error) {
@@ -479,14 +481,14 @@ func (layers inputLayers) children(key string) (inputLayers, bool) {
 // Convert a projection with null placeholders for authored fields. Placeholders
 // satisfy object shape checks without coercing replacement values. Restore the
 // original fields afterwards, including extra keys outside the binding type.
-func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, error)) func(any, bool) (any, error) {
+func (layers inputLayers) convertSurvivors(convertValue func(any, bool) (any, error), hasDefaults bool) func(any, bool) (any, error) {
 	return func(value any, mask bool) (any, error) {
 		object, ok := value.(map[string]any)
 		if !ok {
 			return value, nil
 		}
 		projected, survives := layers.project(object)
-		if !survives {
+		if !survives && !hasDefaults {
 			return value, nil
 		}
 		converted, err := convertValue(projected, mask)

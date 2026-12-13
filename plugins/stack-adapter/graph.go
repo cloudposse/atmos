@@ -26,7 +26,9 @@ func validateGraph(units []*pb.DiscoveredComponent, origins dependencyOrigins) e
 	active := map[key]bool{}
 	var visit func(key, []string, *pb.ComponentDependency) error
 	visit = func(k key, trail []string, incoming *pb.ComponentDependency) error {
-		if done[k] {
+		// instance validates declared targets. A target omitted after a scoped
+		// diagnostic is propagated to dependents by the host.
+		if done[k] || byAddress[k] == nil {
 			return nil
 		}
 		if active[k] {
