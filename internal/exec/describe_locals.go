@@ -18,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -515,7 +516,18 @@ func deriveStackNameFromTemplate(
 		"vars": varsSection,
 	}
 
-	stackName, err := ProcessStackNameTmpl(atmosConfig, "describe-locals-name-template", atmosConfig.Stacks.NameTemplate, templateData, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+	delims, err := delimiters.ForStackName(atmosConfig)
+	if err != nil {
+		log.Debug("Failed to select name template delimiters", "file", stackFileName, "error", err)
+		return ""
+	}
+	stackName, err := processTmpl(atmosConfig, &tmplInput{
+		name:          "describe-locals-name-template",
+		value:         atmosConfig.Stacks.NameTemplate,
+		data:          templateData,
+		delims:        delims,
+		ignoreMissing: atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
+	})
 	if err != nil {
 		log.Debug("Failed to evaluate name template for stack", "file", stackFileName, "error", err)
 		return ""
@@ -525,9 +537,8 @@ func deriveStackNameFromTemplate(
 		return ""
 	}
 
-	// If vars contain unresolved templates (e.g., "{{ .locals.* }}"), the result
-	// will contain raw template markers. Fall back to empty (use filename).
-	if strings.Contains(stackName, "{{") || strings.Contains(stackName, "}}") {
+	// Unresolved name expressions use the active delimiters. Inactive syntax is literal.
+	if delims.ContainsAny(stackName) {
 		log.Debug("Name template result contains unresolved templates, using filename", "file", stackFileName, "result", stackName)
 		return ""
 	}
