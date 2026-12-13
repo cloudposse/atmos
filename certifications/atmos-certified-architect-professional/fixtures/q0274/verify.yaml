@@ -1,0 +1,19 @@
+question: 274
+checks:
+  # Neither top-level nor container-level stack auth reaches a container component.
+  - args: [describe, component, worker, -s, prod, --format, json]
+    query: auth.identities.prod-deployer.default
+    equals: false
+  - args: [describe, component, worker, -s, prod, --format, json]
+    query: auth.identities.dev-reader.default
+    equals: false
+  # A base component that the container inherits does set the default.
+  - args: [describe, component, indexer, -s, prod, --format, json]
+    query: auth.identities.prod-deployer.default
+    equals: true
+  # Terraform components do receive the stack-level default.
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: auth.identities.prod-deployer.default
+    equals: true
+  - args: [validate, stacks]
+    exit_code: 0

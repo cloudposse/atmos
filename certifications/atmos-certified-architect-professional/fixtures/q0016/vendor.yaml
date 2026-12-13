@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: fixture-vendor
+spec:
+  sources:
+    - component: vpc
+      source: "sources/vpc"
+      version: "1.323.4"
+      targets:
+        - "components/terraform/{{ .Component }}/{{ (slice (splitList \".\" .Version) 0 2) | join \".\" }}"

@@ -1,0 +1,16 @@
+import:
+  - catalog/vpc
+vars:
+  stage: staging
+terraform:
+  provision:
+    backend:
+      enabled: false
+components:
+  terraform:
+    vpc:
+      metadata:
+        inherits: [vpc/defaults]
+    dns:
+      vars:
+        zone: staging.example.com

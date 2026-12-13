@@ -1,0 +1,4 @@
+import:
+  - catalog/rds/ha
+vars:
+  stage: prod

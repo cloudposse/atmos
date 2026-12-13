@@ -1,0 +1,14 @@
+question: 48
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.engine
+    equals: postgres
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.storage_encrypted
+    equals: true
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.multi_az
+    equals: true
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.backup_retention_period
+    equals: 14

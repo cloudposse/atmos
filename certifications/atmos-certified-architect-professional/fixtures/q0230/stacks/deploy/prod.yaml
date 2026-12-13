@@ -1,0 +1,10 @@
+import:
+  - catalog/size/large
+  - catalog/env/prod
+vars:
+  stage: prod
+components:
+  terraform:
+    db:
+      metadata:
+        inherits: [env/prod, size/large]

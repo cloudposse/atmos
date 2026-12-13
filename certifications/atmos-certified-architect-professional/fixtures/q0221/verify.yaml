@@ -1,0 +1,11 @@
+question: 221
+checks:
+  - args: [describe, config, --format, json]
+    query: auth.providers.acme-corp.kind
+    equals: aws/iam-identity-center
+  - args: [describe, config, --profile, ci, --format, json]
+    query: auth.providers.acme-corp.kind
+    equals: github/oidc
+  - args: [describe, config, --profile, ci, --format, json]
+    query: auth.identities.deployer.via.provider
+    equals: acme-corp

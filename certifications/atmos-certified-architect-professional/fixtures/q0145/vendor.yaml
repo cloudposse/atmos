@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: network-versions
+spec:
+  sources:
+    - component: network
+      source: "./sources/network/{{ .Version }}"
+      version: "1.4.0"
+      targets:
+        - "components/terraform/network/{{ .Version }}"
+        - path: "components/terraform/network/next"
+          version: "2.0.0"

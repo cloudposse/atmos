@@ -1,0 +1,17 @@
+components:
+  terraform:
+    vpc/base:
+      metadata:
+        type: abstract
+      providers:
+        aws:
+          region: eu-west-1
+    vpc:
+      metadata:
+        component: vpc
+        inherits: [vpc/base]
+      providers:
+        aws:
+          default_tags:
+            tags:
+              Team: network

@@ -1,0 +1,11 @@
+question: 100
+checks:
+  - args: [describe, component, orders-db, -s, prod, --format, json]
+    query: component
+    equals: rds/v2
+  - args: [describe, component, orders-db, -s, prod, --format, json]
+    query: vars.engine
+    equals: postgres
+  - args: [describe, component, orders-db, -s, prod, --format, json]
+    query: vars.storage_encrypted
+    equals: true

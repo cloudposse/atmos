@@ -1,0 +1,8 @@
+components:
+  terraform:
+    eks/cluster:
+      vars:
+        cluster_kubernetes_version: "1.30"
+        addons:
+          coredns:
+            addon_version: v1.11.1-eksbuild.9

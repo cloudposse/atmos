@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      metadata:
+        component: net/v2
+      vars:
+        cidr_block: 10.0.0.0/16
+      generate:
+        "context.auto.tfvars.json":
+          root_module: "{{ .component }}"
+          instance: "{{ .atmos_component }}"

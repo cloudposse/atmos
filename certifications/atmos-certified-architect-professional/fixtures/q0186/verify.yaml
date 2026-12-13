@@ -1,0 +1,14 @@
+question: 186
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: remote_state_backend.assume_role.role_arn
+    equals: arn:aws:iam::111111111111:role/tfstate-read-only
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: remote_state_backend.bucket
+    equals: acme-prod-tfstate
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: remote_state_backend.region
+    equals: us-east-2
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: backend.assume_role.role_arn
+    equals: arn:aws:iam::111111111111:role/tfstate-read-write

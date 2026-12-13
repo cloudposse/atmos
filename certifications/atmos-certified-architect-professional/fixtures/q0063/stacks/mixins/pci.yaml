@@ -1,0 +1,5 @@
+components:
+  terraform:
+    app:
+      vars:
+        audit_log_retention_days: 365

@@ -1,0 +1,6 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        nat_gateway_enabled: true
+        max_subnet_count: 3

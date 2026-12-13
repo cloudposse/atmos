@@ -1,0 +1,8 @@
+components:
+  terraform:
+    eks/cluster:
+      vars:
+        node_groups:
+          main:
+            instance_types: [m6i.large]
+            min_size: 3

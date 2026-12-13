@@ -1,0 +1,9 @@
+components:
+  terraform:
+    bucket/defaults:
+      metadata:
+        type: abstract
+        component: bucket
+      vars:
+        versioning: true
+        encryption: aes256

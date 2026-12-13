@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+generate:
+  "context.json":
+    owner: platform
+    stack: dev
+components:
+  terraform:
+    vpc: {}
+  helmfile:
+    ingress: {}

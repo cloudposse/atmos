@@ -1,0 +1,6 @@
+terraform:
+  providers:
+    aws:
+      region: us-west-2
+      assume_role:
+        role_arn: "arn:aws:iam::{{ .vars.account_id }}:role/platform-deployer"

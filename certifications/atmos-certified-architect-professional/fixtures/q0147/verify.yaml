@@ -1,0 +1,13 @@
+question: 147
+checks:
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].component"
+    equals: app
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[1].component"
+    equals: eks
+  - args: [describe, dependents, vpc, -s, prod, --format, json]
+    query: "[0].component"
+    equals: dns
+  - args: [validate, stacks]
+    exit_code: 0

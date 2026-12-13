@@ -1,0 +1,8 @@
+question: 36
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.t3.small
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.backup_retention_days
+    equals: 35

@@ -1,0 +1,8 @@
+question: 17
+checks:
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: vars.flow_logs_enabled
+    equals: false
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: vars.flow_logs_enabled
+    equals: true

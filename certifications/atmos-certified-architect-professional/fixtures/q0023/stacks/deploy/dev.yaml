@@ -1,0 +1,20 @@
+import:
+  - catalog/vpc
+vars:
+  namespace: acme
+  tenant: plat
+  stage: dev
+components:
+  terraform:
+    vpc/blue:
+      metadata:
+        component: vpc
+        inherits: [vpc/defaults]
+      vars:
+        ipv4_primary_cidr_block: 10.9.0.0/18
+    vpc/green:
+      metadata:
+        component: vpc
+        inherits: [vpc/defaults]
+      vars:
+        ipv4_primary_cidr_block: 10.10.0.0/18

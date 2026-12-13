@@ -1,0 +1,7 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: root
+spec:
+  imports:
+    - vendor/networking/manifest.yaml

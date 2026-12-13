@@ -1,0 +1,5 @@
+components:
+  terraform:
+    kafka:
+      vars:
+        kafka_version: "3.6.0"

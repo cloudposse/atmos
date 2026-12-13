@@ -1,0 +1,16 @@
+import:
+  - catalog/redis/defaults
+vars:
+  stage: prod
+components:
+  terraform:
+    redis/sessions:
+      metadata:
+        inherits: [redis/defaults]
+      vars:
+        name: sessions
+    redis/jobs:
+      metadata:
+        inherits: [redis/defaults]
+      vars:
+        name: jobs

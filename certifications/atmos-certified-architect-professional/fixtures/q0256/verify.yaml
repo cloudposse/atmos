@@ -1,0 +1,6 @@
+question: 256
+checks:
+  # atmos.yaml has an unquoted edition: 2026-09-14, which YAML reads as a timestamp.
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["invalid edition: expected YYYY, YYYY-MM, or YYYY-MM-DD"]

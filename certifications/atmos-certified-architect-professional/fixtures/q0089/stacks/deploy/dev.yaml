@@ -1,0 +1,12 @@
+metadata:
+  labels:
+    cost-center: platform
+  locked: true
+  terraform_workspace_template: "{{ .vars.stage }}-{{ .atmos_component }}"
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

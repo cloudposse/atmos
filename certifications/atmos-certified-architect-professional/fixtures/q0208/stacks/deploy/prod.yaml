@@ -1,0 +1,15 @@
+import:
+  - catalog/bucket/static-site
+  - catalog/bucket/audit-logs
+vars:
+  stage: prod
+components:
+  terraform:
+    site-assets:
+      metadata:
+        component: bucket
+        inherits: [bucket/static-site]
+    audit-trail:
+      metadata:
+        component: bucket
+        inherits: [bucket/audit-logs]

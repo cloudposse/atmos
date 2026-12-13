@@ -1,0 +1,11 @@
+question: 278
+checks:
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.subnet_id
+    equals: subnet-0bbb2222
+  - args: [describe, component, ghost, -s, dev, --format, json]
+    query: workspace
+    equals: dev-ghost
+  - args: [describe, component, net, -s, dev, --format, json]
+    query: workspace
+    equals: dev

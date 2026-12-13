@@ -1,0 +1,8 @@
+import:
+  - catalog/rds/defaults
+components:
+  terraform:
+    rds:
+      vars:
+        multi_az: true
+        backup_retention_period: 14

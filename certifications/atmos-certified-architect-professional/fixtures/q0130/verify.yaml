@@ -1,0 +1,16 @@
+question: 130
+checks:
+  - args: [describe, component, search, -s, dev, --format, json]
+    query: vars.network_cidr
+    equals: 10.40.0.0/16
+  - args: [describe, component, search, -s, dev, --format, json]
+    query: vars.replicas
+    equals: 2
+  - args: [describe, component, search, -s, prod, --format, json]
+    query: vars.network_cidr
+    equals: 10.40.0.0/16
+  - args: [describe, component, search, -s, prod, --format, json]
+    query: vars.replicas
+    equals: 4
+  - args: [validate, stacks]
+    exit_code: 0

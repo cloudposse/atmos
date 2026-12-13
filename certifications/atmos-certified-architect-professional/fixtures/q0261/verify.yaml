@@ -1,0 +1,7 @@
+question: 261
+checks:
+  - args: [list, stacks]
+    output_contains: [acme-platform]
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [defined in more than one top-level stack manifest]

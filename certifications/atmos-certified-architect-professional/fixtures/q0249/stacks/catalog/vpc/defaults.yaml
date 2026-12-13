@@ -1,0 +1,6 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        enabled: true
+        nat_gateways: 3

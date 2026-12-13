@@ -1,0 +1,8 @@
+question: 74
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: providers.aws.assume_role.role_arn
+    equals: "arn:aws:iam::222222222222:role/platform-deployer"
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: providers.aws.assume_role.role_arn
+    equals: "arn:aws:iam::111111111111:role/platform-deployer"

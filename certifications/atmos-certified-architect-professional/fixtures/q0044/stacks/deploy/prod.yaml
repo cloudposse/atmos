@@ -1,0 +1,18 @@
+vars:
+  stage: prod
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-prod-tfstate
+      region: us-east-1
+      key: terraform.tfstate
+      workspace_key_prefix: platform
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16
+    eks:
+      vars:
+        cluster_version: "1.31"

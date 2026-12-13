@@ -1,0 +1,8 @@
+question: 272
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: [backend_type does not match any key configured under backend]
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [backend_type does not match any key configured under backend]

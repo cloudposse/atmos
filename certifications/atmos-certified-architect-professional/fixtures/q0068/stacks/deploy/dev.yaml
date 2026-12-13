@@ -1,0 +1,16 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    network:
+      vars:
+        cidr: 10.10.0.0/16
+    observability:
+      metadata:
+        enabled: false
+    app:
+      dependencies:
+        components:
+          - name: network
+          - name: observability
+            required: false

@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: platform
+spec:
+  imports:
+    - vendor/observability
+    - vendor/storage
+  sources:
+    - component: dns
+      source: "src/modules/dns"
+      targets:
+        - "components/terraform/dns"

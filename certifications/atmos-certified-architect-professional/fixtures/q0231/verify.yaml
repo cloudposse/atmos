@@ -1,0 +1,15 @@
+question: 231
+checks:
+  # worker (index 1) has no spacelift_stack key; api inherits settings.spacelift.workspace_enabled from app/base.
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].component"
+    equals: api
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].spacelift_stack"
+    equals: dev-api
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[1].component"
+    equals: worker
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[1].stack_slug"
+    equals: dev-worker

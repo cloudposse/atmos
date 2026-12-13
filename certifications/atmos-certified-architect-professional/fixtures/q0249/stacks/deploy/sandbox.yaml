@@ -1,0 +1,5 @@
+import:
+  - catalog/vpc/defaults
+  - catalog/vpc/disabled
+vars:
+  stage: sandbox

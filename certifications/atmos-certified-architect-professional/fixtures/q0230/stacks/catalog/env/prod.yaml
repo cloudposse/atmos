@@ -1,0 +1,8 @@
+components:
+  terraform:
+    env/prod:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.r6g.large
+        multi_az: true

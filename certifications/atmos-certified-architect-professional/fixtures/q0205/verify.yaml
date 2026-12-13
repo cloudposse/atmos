@@ -1,0 +1,21 @@
+question: 205
+checks:
+  - args: [describe, locals, vpc, -s, dev, --format, json]
+    query: components.terraform.vpc.locals.tier
+    equals: critical
+  - args: [describe, locals, vpc, -s, dev, --format, json]
+    query: components.terraform.vpc.locals.nat
+    equals: single
+  - args: [describe, locals, vpc/base, -s, dev, --format, json]
+    query: components.terraform.vpc/base.locals.tier
+    equals: standard
+  - args: [describe, locals, -s, dev, --format, json]
+    query: locals
+    equals:
+      prefix: acme-dev
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.name
+    equals: vpc-critical
+  - args: [describe, locals, vpc, -s, dev, --format, json]
+    query: components.terraform.vpc.locals.prefix
+    equals: acme-dev

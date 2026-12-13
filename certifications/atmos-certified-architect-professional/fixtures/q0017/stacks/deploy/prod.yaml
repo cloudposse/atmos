@@ -1,0 +1,8 @@
+import:
+  - catalog/vpc
+vars:
+  stage: prod
+terraform:
+  overrides:
+    vars:
+      flow_logs_enabled: true

@@ -1,0 +1,4 @@
+import:
+  - teams/platform
+vars:
+  stage: dev

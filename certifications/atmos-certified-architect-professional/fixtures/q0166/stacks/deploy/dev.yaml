@@ -1,0 +1,19 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}
+    dns: {}
+    app:
+      dependencies:
+        components:
+          - name: vpc
+      settings:
+        depends_on:
+          1:
+            component: dns
+    worker:
+      settings:
+        depends_on:
+          1:
+            component: dns

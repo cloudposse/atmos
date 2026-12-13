@@ -1,0 +1,10 @@
+components:
+  terraform:
+    redis/defaults:
+      metadata:
+        type: abstract
+        component: redis
+      settings:
+        alarms_enabled: true
+      vars:
+        node_type: cache.t3.medium

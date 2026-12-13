@@ -1,0 +1,12 @@
+import: [catalog/api]
+vars: {stage: prod}
+components:
+  terraform:
+    api:
+      metadata:
+        component: service
+        inherits: [svc/debug, svc/quiet]
+    worker:
+      metadata:
+        component: service
+        inherits: [svc/quiet, svc/debug]

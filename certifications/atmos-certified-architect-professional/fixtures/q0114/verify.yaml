@@ -1,0 +1,10 @@
+question: 114
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["terraform.overrides: additionalProperties 'backend' not allowed"]
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.owner
+    equals: network-team
+  - args: [describe, component, vpc, -s, dev, --format, json, --query, .providers.aws.region]
+    output_contains: ['"us-east-2"']

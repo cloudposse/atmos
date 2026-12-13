@@ -1,0 +1,7 @@
+question: 26
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [validate, component, vpc, -s, prod]
+    exit_code: 1
+    output_contains: [Public IPs on launch are not allowed in prod]

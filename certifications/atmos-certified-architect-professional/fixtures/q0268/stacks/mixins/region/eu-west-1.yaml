@@ -1,0 +1,5 @@
+import:
+  - catalog/vpc/euw1
+vars:
+  region: eu-west-1
+  environment: euw1

@@ -1,0 +1,8 @@
+question: 59
+checks:
+  - args: [vendor, pull, --dry-run]
+    exit_code: 1
+    output_contains: [duplicate component names]
+  - args: [vendor, pull, --dry-run, --component, vpc]
+    exit_code: 1
+    output_contains: [duplicate component names]

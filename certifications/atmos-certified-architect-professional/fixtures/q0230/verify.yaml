@@ -1,0 +1,8 @@
+question: 230
+checks:
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.2xlarge
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: vars.multi_az
+    equals: true

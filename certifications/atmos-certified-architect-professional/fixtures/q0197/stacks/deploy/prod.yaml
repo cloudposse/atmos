@@ -1,0 +1,10 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    eks:
+      metadata:
+        terraform_workspace: team/eks
+    dns:
+      metadata:
+        terraform_workspace_template: "{{ .vars.stage }}/dns"

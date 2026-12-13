@@ -1,0 +1,10 @@
+question: 145
+checks:
+  - args: [list, vendor, --format, json]
+    query: "[0].Folder"
+    equals: components/terraform/network/1.4.0
+  - args: [list, vendor, --format, json]
+    query: "[1].Folder"
+    equals: components/terraform/network/next
+  - args: [vendor, pull, --dry-run]
+    output_contains: ["network (1.4.0)", "network (2.0.0)"]

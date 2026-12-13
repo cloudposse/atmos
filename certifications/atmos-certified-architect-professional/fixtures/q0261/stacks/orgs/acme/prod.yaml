@@ -1,0 +1,9 @@
+import:
+  - orgs/acme/_defaults
+vars:
+  stage: prod
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.20.0.0/16

@@ -1,0 +1,11 @@
+question: 128
+checks:
+  - args: [describe, component, service, -s, dev, --format, json, --use-mocks]
+    query: vars.vpc_id
+    equals: vpc-mock
+  - args: [describe, component, service, -s, dev, --format, json, --use-mocks]
+    query: vars.subnet_id
+    equals: subnet-fallback
+  - args: [describe, component, service, -s, dev, --format, json]
+    query: vars.vpc_id
+    equals: vpc-fallback

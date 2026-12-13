@@ -1,0 +1,9 @@
+components:
+  terraform:
+    rds:
+      metadata:
+        component: rds
+      vars:
+        engine: postgres
+        storage_encrypted: true
+        multi_az: false

@@ -1,0 +1,10 @@
+vars:
+  stage: staging
+import:
+  - defaults/flow-logs-bucket
+  - defaults/vpc
+components:
+  terraform:
+    vpc:
+      vars:
+        map_public_ip_on_launch: false

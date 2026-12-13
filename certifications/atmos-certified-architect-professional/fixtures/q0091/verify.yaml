@@ -1,0 +1,8 @@
+question: 91
+checks:
+  - args: [describe, component, app, -s, dev, --format, json]
+    exit_code: 77
+    output_contains: [policy denied execution, block-exec/guard]
+  - args: [describe, component, app, -s, dev, --format, json, --process-functions=false]
+    query: vars.image_tag
+    equals: "!exec echo v1.4.2"

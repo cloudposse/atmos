@@ -1,0 +1,8 @@
+question: 35
+checks:
+  - args: [list, dependencies, -s, dev, --direction, reverse, --format, json]
+    query: "[2]"
+    equals: {component: vpc, stack: dev, required_by: [{component: eks, stack: dev}]}
+  - args: [list, dependencies, -s, dev, --direction, forward, --format, json]
+    query: "[2]"
+    equals: {component: vpc, stack: dev, depends_on: []}

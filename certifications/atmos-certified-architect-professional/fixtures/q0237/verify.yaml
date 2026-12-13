@@ -1,0 +1,13 @@
+question: 237
+checks:
+  # The local state components/terraform/vpc/dev-state.json (backend.local.path) has config = {a: 1} and
+  # subnet_ids = [subnet-real], and no vpc_id output.
+  - args: [describe, component, app, -s, dev, --use-mocks, --format, json]
+    query: vars.config
+    equals: {a: 1, b: 2}
+  - args: [describe, component, app, -s, dev, --use-mocks, --format, json]
+    query: vars.subnet_ids
+    equals: [subnet-real]
+  - args: [describe, component, app, -s, dev, --use-mocks, --format, json]
+    query: vars.vpc_id
+    equals: vpc-mock

@@ -1,0 +1,10 @@
+question: 264
+checks:
+  - args: [describe, dependents, vpc, -s, hub, --format, json]
+    query: "[0].component"
+    equals: app
+  - args: [describe, dependents, vpc, -s, hub, --format, json, --process-templates=false]
+    output_contains: ["[]"]
+  - args: [list, dependencies, --process-templates=false]
+    exit_code: 1
+    output_contains: [dependency target not found]

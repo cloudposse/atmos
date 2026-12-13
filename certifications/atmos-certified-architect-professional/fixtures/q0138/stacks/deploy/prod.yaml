@@ -1,0 +1,5 @@
+import:
+  - catalog/sqs-queue/standard
+  - catalog/sqs-queue/fifo
+vars:
+  stage: prod

@@ -1,0 +1,7 @@
+question: 107
+checks:
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    output_contains: ["[]"]
+  - args: [list, dependencies, app, -s, dev, --direction, forward, --format, json]
+    query: "[0].depends_on"
+    equals: []

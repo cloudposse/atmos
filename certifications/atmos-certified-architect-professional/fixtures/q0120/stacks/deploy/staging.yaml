@@ -1,0 +1,4 @@
+import:
+  - teams/platform-tf-only
+vars:
+  stage: staging

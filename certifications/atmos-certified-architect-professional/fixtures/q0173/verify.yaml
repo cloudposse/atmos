@@ -1,0 +1,13 @@
+question: 173
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [list, dependencies, event-bus, --stack, dev, --direction, forward]
+    exit_code: 0
+    output_contains: ["event-bus (circular reference)"]
+  - args: [list, dependencies, --format, json]
+    query: "[0].component"
+    equals: event-archive
+  - args: [list, dependencies, --format, json]
+    query: "[0].depends_on[0].component"
+    equals: event-bus

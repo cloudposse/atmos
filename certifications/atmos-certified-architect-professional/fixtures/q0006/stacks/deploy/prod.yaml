@@ -1,0 +1,11 @@
+vars:
+  stage: prod
+auth:
+  identities:
+    prod-deployer:
+      default: true
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.20.0.0/16

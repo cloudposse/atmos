@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: data
+spec:
+  sources:
+    - component: cache
+      source: ../src/cache
+      version: 2.1.0
+      targets:
+        - components/terraform/cache

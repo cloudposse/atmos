@@ -1,0 +1,5 @@
+question: 111
+checks:
+  - args: [describe, affected, --flatten, --format, matrix]
+    exit_code: 1
+    output_contains: ["--flatten requires --include-dependents"]

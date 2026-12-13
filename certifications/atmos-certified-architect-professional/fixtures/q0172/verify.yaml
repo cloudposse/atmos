@@ -1,0 +1,16 @@
+question: 172
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: vars.owner_team
+    equals: data
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: vars.cost_center
+    equals: "4200"
+  - args: [describe, component, rds, -s, dev, --format, json]
+    query: overrides.vars.owner_team
+    equals: data
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: overrides
+    equals: {}

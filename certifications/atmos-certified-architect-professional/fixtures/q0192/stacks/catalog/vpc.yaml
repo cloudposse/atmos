@@ -1,0 +1,12 @@
+components:
+  terraform:
+    vpc/defaults:
+      metadata:
+        type: abstract
+        component: vpc
+      vars:
+        nat_gateway_count: 1
+    trait/own-workspace:
+      metadata:
+        type: abstract
+        terraform_workspace_pattern: "{stage}-{component}"

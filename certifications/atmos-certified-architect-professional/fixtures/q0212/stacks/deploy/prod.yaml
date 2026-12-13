@@ -1,0 +1,20 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    cluster/base:
+      metadata:
+        type: abstract
+      vars:
+        tags: {team: core, cost_center: "100"}
+        zones: [a, b, c]
+    cluster/hardened:
+      metadata:
+        type: abstract
+      vars:
+        tags: {team: security, compliance: pci}
+        zones: [a]
+    cluster:
+      metadata:
+        component: cluster
+        inherits: [cluster/base, cluster/hardened]

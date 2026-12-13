@@ -1,0 +1,7 @@
+import:
+  - catalog/vpc/defaults
+components:
+  terraform:
+    vpc:
+      vars:
+        availability_zones: [eu-west-1a, eu-west-1b]

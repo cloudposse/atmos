@@ -1,0 +1,17 @@
+import:
+  - catalog/redis/defaults
+vars:
+  stage: dev
+components:
+  terraform:
+    redis/sessions:
+      metadata:
+        inherits: [redis/defaults]
+      vars:
+        name: sessions
+    redis/jobs:
+      metadata:
+        inherits: [redis/defaults]
+      vars:
+        name: jobs
+        node_type: cache.r6g.large

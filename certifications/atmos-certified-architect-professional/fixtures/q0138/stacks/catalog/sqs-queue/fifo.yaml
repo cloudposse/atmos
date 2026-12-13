@@ -1,0 +1,7 @@
+components:
+  terraform:
+    sqs-queue:
+      vars:
+        fifo_queue: true
+        content_based_deduplication: true
+        visibility_timeout_seconds: 60

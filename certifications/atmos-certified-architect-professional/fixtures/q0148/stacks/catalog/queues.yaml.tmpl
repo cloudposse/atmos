@@ -1,0 +1,8 @@
+# TODO: tag with {{ .owner }}
+components:
+  terraform:
+{{- range .queues }}
+    queue-{{ . }}:
+      vars:
+        queue_name: "{{ $.env }}-{{ . }}"
+{{- end }}

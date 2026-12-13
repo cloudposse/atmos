@@ -1,0 +1,17 @@
+question: 158
+checks:
+  - args: [describe, component, redis/sessions, -s, dev, --format, json]
+    query: vars.node_type
+    equals: cache.t3.medium
+  - args: [describe, component, redis/jobs, -s, dev, --format, json]
+    query: vars.node_type
+    equals: cache.r6g.large
+  - args: [describe, component, redis/jobs, -s, prod, --format, json]
+    query: vars.node_type
+    equals: cache.t3.medium
+  - args: [describe, component, redis/sessions, -s, prod, --format, json]
+    query: vars.node_type
+    equals: cache.t3.medium
+  - args: [describe, component, redis/jobs, -s, dev, --format, json]
+    query: settings.alarms_enabled
+    equals: true

@@ -1,0 +1,16 @@
+question: 80
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: auth.identities.plat-deployer.default
+    equals: true
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: auth.identities.org-reader.default
+    equals: false
+  - args: [describe, component, dns, -s, prod, --format, json]
+    query: auth.identities.dns-admin.default
+    equals: true
+  - args: [describe, component, dns, -s, prod, --format, json]
+    query: auth.identities.plat-deployer.default
+    equals: false
+  - args: [validate, stacks]
+    exit_code: 0

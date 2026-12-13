@@ -1,0 +1,24 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}
+    app/base:
+      metadata:
+        type: abstract
+      settings:
+        spacelift:
+          workspace_enabled: true
+    api:
+      metadata:
+        component: app
+        inherits: [app/base]
+      dependencies:
+        components:
+          - name: vpc
+    worker:
+      metadata:
+        component: app
+      dependencies:
+        components:
+          - name: vpc

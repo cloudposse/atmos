@@ -1,0 +1,25 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    rds/sizing:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.t3.small
+    rds/hardened:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.r6g.large
+        backup_retention_days: 7
+    rds/compliance:
+      metadata:
+        type: abstract
+        inherits: [rds/sizing]
+      vars:
+        backup_retention_days: 35
+    rds:
+      metadata:
+        component: rds
+        inherits: [rds/hardened, rds/compliance]

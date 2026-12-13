@@ -1,0 +1,9 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    monitor:
+      dependencies:
+        components:
+          - name: network
+            stack: dev

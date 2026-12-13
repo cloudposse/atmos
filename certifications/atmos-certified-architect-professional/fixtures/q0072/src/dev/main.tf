@@ -1,0 +1,1 @@
+variable "channel" { default = "dev" }

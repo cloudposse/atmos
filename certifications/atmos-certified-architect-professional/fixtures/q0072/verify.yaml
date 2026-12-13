@@ -1,0 +1,11 @@
+question: 72
+checks:
+  - args: [vendor, list, --format, json]
+    query: "[0].Folder"
+    equals: components/terraform/vpc
+  - args: [vendor, list, --format, json]
+    query: "[1].Folder"
+    equals: components/terraform/vpc
+  - args: [vendor, verify]
+    exit_code: 1
+    output_contains: [vpc-dev, checksum mismatch]

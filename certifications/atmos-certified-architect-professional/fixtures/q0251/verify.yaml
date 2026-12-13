@@ -1,0 +1,9 @@
+question: 251
+checks:
+  # !terraform.state reads the state file directly: no terraform binary, init or workspace selection is needed.
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.vpc_id
+    equals: vpc-0a1b2c3d
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.first_subnet
+    equals: subnet-11

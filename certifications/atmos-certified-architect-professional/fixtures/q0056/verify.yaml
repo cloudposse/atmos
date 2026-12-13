@@ -1,0 +1,14 @@
+question: 56
+checks:
+  - args: [describe, dependents, vpc, -s, shared, --format, json]
+    query: "[0].component"
+    equals: app
+  - args: [describe, dependents, vpc, -s, shared, --format, json]
+    query: "[0].stack"
+    equals: prod
+  - args: [describe, dependents, vpc, -s, shared, --format, json]
+    query: "[1].component"
+    equals: dns
+  - args: [describe, dependents, vpc, -s, shared, --format, json]
+    query: "[1].stack"
+    equals: shared

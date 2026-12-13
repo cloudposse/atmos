@@ -1,0 +1,24 @@
+version: 1
+artifacts:
+  6d294bb48f7cfa233e005a244f963cf08684dc8522ba10de07f2a1b94784672c:
+    name: eks
+    kind: local
+    target: components/terraform/eks
+    source:
+      declared: src/eks
+      resolved: src/eks
+      digest: sha256:347c551c56b0e080ec09678827a13816c391a037e4afd9c70bea5e339891ac3f
+    files:
+      - path: main.tf
+        type: file
+        mode: 420
+        sha256: 9b8cd752f767d5017999bc4f8195795f518b565273ab50a4ccc82c17c4c2a07a
+      - path: variables.tf
+        type: file
+        mode: 420
+        sha256: 1ea3e30d29305f96bb4af341363396078a66c921729cb2a49f8392eb32429fac
+    order: 1
+    included_paths:
+      - '*.tf'
+    excluded_paths:
+      - '**/examples/**'

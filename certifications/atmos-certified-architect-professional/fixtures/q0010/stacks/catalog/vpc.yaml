@@ -1,0 +1,8 @@
+components:
+  terraform:
+    vpc/base:
+      metadata:
+        type: abstract
+        component: vpc
+      vars:
+        nat_gateway_count: 2

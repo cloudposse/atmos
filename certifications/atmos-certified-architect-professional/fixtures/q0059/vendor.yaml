@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: platform
+spec:
+  imports:
+    - vendor/networking.yaml
+  sources:
+    - component: vpc
+      source: "sources/vpc"
+      version: "2.1.0"
+      targets:
+        - "components/terraform/vpc/v2"

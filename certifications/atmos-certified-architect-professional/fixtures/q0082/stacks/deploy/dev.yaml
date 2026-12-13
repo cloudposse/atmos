@@ -1,0 +1,16 @@
+locals:
+  team: platform
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      locals:
+        cidr: 10.8.0.0/16
+      vars:
+        cidr_block: "{{ .locals.cidr }}"
+        owner: "{{ .locals.team }}"
+    eks:
+      vars:
+        vpc_cidr: "{{ .locals.cidr }}"
+        owner: "{{ .locals.team }}"

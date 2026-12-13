@@ -1,0 +1,12 @@
+vars:
+  stage: rejected
+terraform:
+  overrides:
+    backend:
+      s3:
+        key: network/terraform.tfstate
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

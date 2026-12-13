@@ -1,0 +1,10 @@
+import:
+  - catalog/db
+vars:
+  stage: prod
+components:
+  terraform:
+    db:
+      dependencies:
+        components:
+          - name: vpc

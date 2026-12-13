@@ -1,0 +1,4 @@
+import:
+  - catalog/vpc/defaults
+vars:
+  stage: prod

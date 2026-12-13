@@ -1,0 +1,12 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: observability
+spec:
+  imports:
+    - vendor/caching
+  sources:
+    - component: alarm
+      source: "src/modules/alarm"
+      targets:
+        - "components/terraform/alarm"

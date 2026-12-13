@@ -1,0 +1,9 @@
+question: 76
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json, --query, '.generate."context.auto.tfvars.json".root_module']
+    output_contains: ['"net/v2"']
+  - args: [describe, component, vpc, -s, dev, --format, json, --query, '.generate."context.auto.tfvars.json".instance']
+    output_contains: ['"vpc"']
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: component
+    equals: net/v2

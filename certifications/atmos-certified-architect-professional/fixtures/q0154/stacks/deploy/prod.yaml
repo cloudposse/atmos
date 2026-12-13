@@ -1,0 +1,16 @@
+import:
+  - catalog/traits/compliance
+  - catalog/traits/logging
+vars:
+  stage: prod
+terraform:
+  vars:
+    log_retention_days: 90
+components:
+  terraform:
+    audit-api:
+      metadata:
+        component: api
+        inherits:
+          - trait/compliance
+          - trait/logging

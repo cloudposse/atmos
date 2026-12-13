@@ -1,0 +1,9 @@
+components:
+  terraform:
+    app/defaults:
+      metadata:
+        type: abstract
+        component: app
+      dependencies:
+        components:
+          - name: vpc

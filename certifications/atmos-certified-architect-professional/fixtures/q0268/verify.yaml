@@ -1,0 +1,5 @@
+question: 268
+checks:
+  - args: [describe, component, vpc, -s, qa-euw1, --format, json]
+    query: vars
+    equals: {environment: euw1, ipv4_primary_cidr_block: 10.30.0.0/18, region: eu-west-1, stage: qa}

@@ -1,0 +1,10 @@
+import:
+  - orgs/_defaults
+vars:
+  stage: dev
+  account_id: "111111111111"
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

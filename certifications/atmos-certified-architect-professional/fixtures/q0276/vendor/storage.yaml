@@ -1,0 +1,10 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: storage
+spec:
+  sources:
+    - component: bucket
+      source: "src/modules/bucket"
+      targets:
+        - "components/terraform/bucket"

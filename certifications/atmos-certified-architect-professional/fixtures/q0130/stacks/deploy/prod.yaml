@@ -1,0 +1,10 @@
+import:
+  - catalog/network.atmos.hcl
+  - catalog/search
+vars:
+  stage: prod
+components:
+  terraform:
+    search:
+      vars:
+        replicas: 4

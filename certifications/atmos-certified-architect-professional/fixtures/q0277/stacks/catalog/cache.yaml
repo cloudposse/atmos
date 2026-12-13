@@ -1,0 +1,10 @@
+locals:
+  version: "7.1"
+components:
+  terraform:
+    cache/base:
+      metadata:
+        type: abstract
+      locals:
+        engine: redis
+        engine_version: "{{ .locals.version }}"

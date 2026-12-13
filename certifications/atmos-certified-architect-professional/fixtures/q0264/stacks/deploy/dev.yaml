@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+  network_stage: hub
+components:
+  terraform:
+    app:
+      dependencies:
+        components:
+          - name: vpc
+            stack: "{{ .vars.network_stage }}"

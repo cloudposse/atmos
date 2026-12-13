@@ -1,0 +1,8 @@
+question: 18
+checks:
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: vars.vpc_id
+    equals: vpc-0a1b2c3d
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: vars.first_subnet
+    equals: subnet-111

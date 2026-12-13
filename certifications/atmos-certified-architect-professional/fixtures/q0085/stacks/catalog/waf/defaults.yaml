@@ -1,0 +1,5 @@
+components:
+  terraform:
+    waf:
+      vars:
+        managed_rules: true

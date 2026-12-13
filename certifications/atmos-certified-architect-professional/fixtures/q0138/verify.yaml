@@ -1,0 +1,18 @@
+question: 138
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, sqs-queue, -s, prod, --format, json]
+    query: vars.fifo_queue
+    equals: true
+  - args: [describe, component, sqs-queue, -s, prod, --format, json]
+    query: vars.visibility_timeout_seconds
+    equals: 60
+  - args: [describe, component, sqs-queue, -s, prod, --format, json]
+    query: vars.max_receive_count
+    equals: 5
+  - args: [describe, component, sqs-queue, -s, prod, --format, json]
+    query: vars.content_based_deduplication
+    equals: true
+  - args: [list, components, -s, prod]
+    output_contains: [sqs-queue]

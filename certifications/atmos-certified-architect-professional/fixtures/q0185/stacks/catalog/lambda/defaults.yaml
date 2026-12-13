@@ -1,0 +1,13 @@
+components:
+  terraform:
+    lambda/defaults:
+      metadata:
+        type: abstract
+        component: lambda
+      generate:
+        context.auto.tfvars.json:
+          cost_center: data
+          tier: gold
+        locals.tf:
+          locals:
+            managed_by: Atmos

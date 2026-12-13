@@ -1,0 +1,10 @@
+question: 211
+checks:
+  # components/terraform/eks and vendor.lock.yaml were written by a real local `atmos vendor pull`: with
+  # included_paths ["*.tf"] only the top-level main.tf and variables.tf were copied (the lock lists exactly those two
+  # files); `*` does not cross folders, so modules/ and examples/ were not vendored, and README.md does not match.
+  - args: [vendor, pull, --dry-run]
+    output_contains: [eks (1.0.0)]
+  - args: [vendor, verify]
+    exit_code: 0
+    output_contains: [No drift detected]

@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    app:
+      vars:
+        api_url: !store ssm/shared api endpoint | default "https://api.dev.internal"

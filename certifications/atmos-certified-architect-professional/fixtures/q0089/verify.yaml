@@ -1,0 +1,16 @@
+question: 89
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains:
+      - "metadata: additionalProperties 'inherits' not allowed"
+      - "metadata: additionalProperties 'component' not allowed"
+      - "metadata: additionalProperties 'terraform_workspace' not allowed"
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: metadata.labels.cost-center
+    equals: platform
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: metadata.locked
+    equals: true
+  - args: [describe, component, vpc, -s, dev, --format, json, --query, .workspace]
+    output_contains: ['"dev-vpc"']

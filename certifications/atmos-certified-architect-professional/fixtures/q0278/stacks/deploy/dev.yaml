@@ -1,0 +1,19 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: local
+  backend:
+    local: {}
+components:
+  terraform:
+    net:
+      vars:
+        name: shared
+    ghost:
+      metadata:
+        component: net
+      vars:
+        name: ghost
+    app:
+      vars:
+        subnet_id: !terraform.state ghost .subnet_id

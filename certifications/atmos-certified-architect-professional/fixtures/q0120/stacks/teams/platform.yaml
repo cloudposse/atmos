@@ -1,0 +1,11 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16
+  helmfile:
+    ingress:
+      vars:
+        replicas: 2
+overrides:
+  command: tofu

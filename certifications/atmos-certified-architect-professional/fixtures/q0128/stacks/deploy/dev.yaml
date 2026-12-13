@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: local
+components:
+  terraform:
+    network:
+      mocks:
+        vpc_id: vpc-mock
+    service:
+      vars:
+        vpc_id: !terraform.state network '.vpc_id // "vpc-fallback"'
+        subnet_id: !terraform.state network '.subnet_id // "subnet-fallback"'

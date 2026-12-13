@@ -1,0 +1,14 @@
+question: 123
+checks:
+  - args: [describe, component, vpc, -s, before, --format, json]
+    query: workspace
+    equals: before
+  - args: [describe, component, vpc, -s, after, --format, json]
+    query: workspace
+    equals: after-vpc
+  - args: [describe, component, vpc, -s, before, --format, json]
+    query: backend.workspace_key_prefix
+    equals: vpc
+  - args: [describe, component, vpc, -s, after, --format, json]
+    query: backend.workspace_key_prefix
+    equals: vpc

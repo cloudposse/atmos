@@ -1,0 +1,11 @@
+# Fixture for supplementary question 2 of ACAP-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*.atmos.hcl"
+  name_template: "{{ .vars.stage }}"

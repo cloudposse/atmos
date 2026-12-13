@@ -1,0 +1,17 @@
+question: 65
+checks:
+  - args: [list, stacks]
+    output_contains: [plat-prod-compute, plat-staging-compute]
+  - args: [describe, component, eks, -s, plat-prod-compute, --format, json]
+    query: vars.stage
+    equals: prod
+  - args: [describe, component, vpc, -s, plat-staging-compute, --format, json]
+    query: vars.stage
+    equals: staging
+  - args: [describe, component, vpc, -s, plat-staging-compute, --format, json]
+    query: vars.namespace
+    equals: acme
+  - args: [describe, component, vpc, -s, plat-prod-compute]
+    exit_code: 1
+  - args: [validate, stacks]
+    exit_code: 0

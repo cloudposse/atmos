@@ -1,0 +1,10 @@
+import:
+  - catalog/vpc
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc-east:
+      metadata:
+        inherits:
+          - vpc/base

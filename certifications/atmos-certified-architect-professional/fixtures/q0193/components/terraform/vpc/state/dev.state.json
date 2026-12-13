@@ -1,0 +1,13 @@
+{
+  "version": 4,
+  "terraform_version": "1.9.8",
+  "serial": 3,
+  "lineage": "6f1c2a4e-0000-4000-8000-000000000001",
+  "outputs": {
+    "vpc_id": {
+      "value": "vpc-0a1b2c3d",
+      "type": "string"
+    }
+  },
+  "resources": []
+}

@@ -1,0 +1,10 @@
+question: 63
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, app, -s, payments, --format, json]
+    query: vars.audit_log_retention_days
+    equals: 365
+  - args: [describe, component, app, -s, sandbox, --format, json]
+    query: vars
+    equals: {stage: sandbox, team: growth}

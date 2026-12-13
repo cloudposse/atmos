@@ -1,0 +1,12 @@
+question: 68
+checks:
+  - args: [list, dependencies, app, -s, dev, --direction, forward, --format, json]
+    query: "[0].depends_on"
+    equals:
+      - component: network
+        stack: dev
+  - args: [list, dependencies, app, -s, prod, --direction, forward, --format, json]
+    query: "[0].depends_on[1].optional"
+    equals: true
+  - args: [validate, stacks]
+    exit_code: 0

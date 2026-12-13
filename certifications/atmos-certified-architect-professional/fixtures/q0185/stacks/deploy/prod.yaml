@@ -1,0 +1,17 @@
+import:
+  - catalog/lambda/defaults
+vars:
+  stage: prod
+terraform:
+  generate:
+    context.auto.tfvars.json:
+      owner: platform
+      cost_center: shared
+components:
+  terraform:
+    ingest:
+      metadata:
+        inherits: [lambda/defaults]
+      generate:
+        context.auto.tfvars.json:
+          tier: platinum

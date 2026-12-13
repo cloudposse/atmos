@@ -1,0 +1,8 @@
+question: 124
+checks:
+  - args: [vendor, pull]
+    exit_code: 1
+    output_contains: ["blocked by enforcement: strict: vpc (declared source changed)"]
+  - args: [vendor, verify]
+    exit_code: 0
+    output_contains: [No drift detected]

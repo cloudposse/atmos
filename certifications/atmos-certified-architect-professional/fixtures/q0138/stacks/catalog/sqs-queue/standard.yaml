@@ -1,0 +1,7 @@
+components:
+  terraform:
+    sqs-queue:
+      vars:
+        fifo_queue: false
+        visibility_timeout_seconds: 30
+        max_receive_count: 5

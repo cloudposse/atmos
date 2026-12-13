@@ -85,11 +85,16 @@ func runCertFixture(t *testing.T, dir, file string) {
 	require.NoError(t, err)
 	require.Equal(t, id, fixture.Question, "%s: question must match the folder name", file)
 
+	// Run the checks in a copy of the fixture: commands such as `vendor pull` write files, which must never land in
+	// the repository, and a folder outside the repository keeps its atmos.yaml out of config discovery.
+	work := filepath.Join(t.TempDir(), filepath.Base(dir))
+	require.NoError(t, os.CopyFS(work, os.DirFS(dir)), "copy fixture %s", dir)
+
 	env := certFixtureEnv(t)
 	for i := range fixture.Checks {
 		check := fixture.Checks[i]
 		t.Run(fmt.Sprintf("check-%d", i+1), func(t *testing.T) {
-			runCertCheck(t, dir, env, &check)
+			runCertCheck(t, work, env, &check)
 		})
 	}
 }

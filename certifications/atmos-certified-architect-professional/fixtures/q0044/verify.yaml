@@ -1,0 +1,14 @@
+question: 44
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: backend.workspace_key_prefix
+    equals: platform
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: backend.workspace_key_prefix
+    equals: platform
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: workspace
+    equals: prod
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: workspace
+    equals: prod

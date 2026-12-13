@@ -1,0 +1,16 @@
+question: 280
+checks:
+  # name_pattern knows only namespace, tenant, environment and stage; {account} is skipped.
+  - args: [describe, component, vpc, -s, core-prod-gbl-prod, --format, json]
+    exit_code: 1
+    output_contains: [core-prod-gbl-prod]
+  - args: [list, stacks]
+    exit_code: 0
+    output_contains: [core-prod]
+  # Both manifests resolve to core-prod, so the two different vpc definitions collide.
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [core-prod]
+  - args: [describe, component, vpc, -s, core-prod, --format, json]
+    exit_code: 1
+    output_contains: [duplicate config]

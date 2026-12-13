@@ -1,0 +1,10 @@
+question: 49
+checks:
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.log_exports
+    equals: [postgresql]
+  - args: [describe, component, rds, -s, prod, --format, json]
+    query: vars.instance_class
+    equals: db.r6g.xlarge
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,0 +1,6 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        nat_gateways: 3
+        flow_logs_enabled: true

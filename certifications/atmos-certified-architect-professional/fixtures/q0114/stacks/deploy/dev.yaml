@@ -1,0 +1,17 @@
+vars:
+  stage: dev
+terraform:
+  overrides:
+    vars:
+      owner: network-team
+    providers:
+      aws:
+        region: us-east-2
+    generate:
+      "team.auto.tfvars.json":
+        team: network
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

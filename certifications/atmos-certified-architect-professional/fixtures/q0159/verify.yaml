@@ -1,0 +1,14 @@
+question: 159
+checks:
+  - args: [describe, component, vpc/1, -s, ue2-dev, --format, json]
+    query: workspace
+    equals: ue2-dev
+  - args: [describe, component, vpc/2, -s, ue2-dev, --format, json]
+    query: workspace
+    equals: ue2-dev
+  - args: [describe, component, vpc/1, -s, ue2-dev, --format, json]
+    query: backend.workspace_key_prefix
+    equals: vpc
+  - args: [describe, component, vpc/2, -s, ue2-dev, --format, json]
+    query: backend.workspace_key_prefix
+    equals: vpc

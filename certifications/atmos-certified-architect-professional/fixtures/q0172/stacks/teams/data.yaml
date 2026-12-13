@@ -1,0 +1,10 @@
+locals:
+  team: data
+  cost_center: "4200"
+import:
+  - catalog/rds
+terraform:
+  overrides:
+    vars:
+      owner_team: "{{ .locals.team }}"
+      cost_center: "{{ .locals.cost_center }}"

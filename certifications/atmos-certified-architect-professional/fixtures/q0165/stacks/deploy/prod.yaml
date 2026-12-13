@@ -1,0 +1,12 @@
+import:
+  - catalog/aurora/defaults
+vars:
+  stage: prod
+components:
+  terraform:
+    orders:
+      metadata:
+        inherits: [aurora/defaults]
+    billing:
+      metadata:
+        inherits: [aurora/defaults]

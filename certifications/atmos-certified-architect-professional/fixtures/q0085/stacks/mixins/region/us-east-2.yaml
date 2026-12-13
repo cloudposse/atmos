@@ -1,0 +1,6 @@
+import:
+  - catalog/vpc/defaults
+  - catalog/waf/defaults
+vars:
+  region: us-east-2
+  environment: ue2

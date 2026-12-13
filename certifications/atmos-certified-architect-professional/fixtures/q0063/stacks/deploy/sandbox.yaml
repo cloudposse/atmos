@@ -1,0 +1,10 @@
+import:
+  - path: mixins/pci
+    when: !cel labels.pci == true
+vars:
+  stage: sandbox
+components:
+  terraform:
+    app:
+      vars:
+        team: growth

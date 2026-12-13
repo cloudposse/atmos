@@ -1,0 +1,6 @@
+vars:
+  stage: prod
+import:
+  - path: catalog/app/broken.yaml.tmpl
+    context:
+      app_name: orders

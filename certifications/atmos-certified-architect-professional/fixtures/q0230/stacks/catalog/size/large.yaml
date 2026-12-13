@@ -1,0 +1,8 @@
+components:
+  terraform:
+    size/large:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.r6g.2xlarge
+        storage_gb: 500

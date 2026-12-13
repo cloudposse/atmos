@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      vars: {}
+    eks:
+      dependencies:
+        components:
+          - name: vpc
+    app:
+      dependencies:
+        components:
+          - name: eks

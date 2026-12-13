@@ -1,0 +1,9 @@
+apiVersion: atmos/v1
+kind: ComponentVendorConfig
+metadata:
+  name: vpc
+spec:
+  source:
+    uri: "../../../sources/vpc"
+    included_paths:
+      - "**/*.tf"

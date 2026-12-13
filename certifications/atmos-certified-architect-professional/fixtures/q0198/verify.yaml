@@ -1,0 +1,18 @@
+question: 198
+checks:
+  # teams/data.yaml overrides only the hook name for the components in its own scope (rds); vpc is imported by the
+  # stack itself and keeps the catalog value. The override merges by hook name, so events and outputs survive.
+  - args: [describe, component, rds, -s, prod, --format, json, --query, .hooks.publish]
+    query: name
+    equals: data/ssm
+  - args: [describe, component, rds, -s, prod, --format, json, --query, .hooks.publish]
+    query: outputs.endpoint
+    equals: .endpoint
+  - args: [describe, component, rds, -s, prod, --format, json, --query, .hooks.publish]
+    query: "events[0]"
+    equals: after.terraform.apply
+  - args: [describe, component, vpc, -s, prod, --format, json, --query, .hooks.publish]
+    query: name
+    equals: shared/ssm
+  - args: [validate, stacks]
+    exit_code: 0

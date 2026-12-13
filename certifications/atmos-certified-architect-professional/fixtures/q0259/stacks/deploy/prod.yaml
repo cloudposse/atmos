@@ -1,0 +1,19 @@
+vars:
+  stage: prod
+terraform:
+  providers:
+    aws.usw2:
+      region: us-west-2
+    google:
+      - project: acme-shared
+      - alias: second
+        project: acme-data
+components:
+  terraform:
+    net:
+      providers:
+        aws.usw2:
+          assume_role:
+            role_arn: arn:aws:iam::222222222222:role/net
+        google:
+          - project: acme-net

@@ -1,0 +1,5 @@
+import:
+  - catalog/vpc/defaults
+vars:
+  region: us-west-2
+  environment: uw2

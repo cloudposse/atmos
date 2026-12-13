@@ -1,0 +1,11 @@
+question: 270
+checks:
+  # describe dependents resolves the Terraform net, which has no dependents.
+  - args: [describe, dependents, net, -s, dev, --format, json]
+    output_contains: ["[]"]
+  - args: [list, dependencies, --format, json]
+    query: "[0].component"
+    equals: ingress
+  - args: [list, dependencies, --format, json]
+    query: "[0].depends_on[0].component"
+    equals: net

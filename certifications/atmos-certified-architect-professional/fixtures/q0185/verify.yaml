@@ -1,0 +1,14 @@
+question: 185
+checks:
+  - args: [describe, component, ingest, -s, prod, --format, json, --query, '.generate["context.auto.tfvars.json"]']
+    query: owner
+    equals: platform
+  - args: [describe, component, ingest, -s, prod, --format, json, --query, '.generate["context.auto.tfvars.json"]']
+    query: cost_center
+    equals: data
+  - args: [describe, component, ingest, -s, prod, --format, json, --query, '.generate["context.auto.tfvars.json"]']
+    query: tier
+    equals: platinum
+  - args: [describe, component, ingest, -s, prod, --format, json, --query, '.generate["locals.tf"]']
+    query: locals.managed_by
+    equals: Atmos

@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    network:
+      vars:
+        cidr: 10.1.0.0/16
+    app:
+      dependencies:
+        components:
+          - name: network
+    worker:
+      dependencies:
+        components:
+          - name: app

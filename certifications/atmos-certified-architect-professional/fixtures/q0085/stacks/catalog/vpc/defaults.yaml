@@ -1,0 +1,5 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        max_subnet_count: 3

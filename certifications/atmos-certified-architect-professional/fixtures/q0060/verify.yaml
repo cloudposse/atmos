@@ -1,0 +1,8 @@
+question: 60
+checks:
+  - args: [describe, affected, --upload, --tags, networking]
+    exit_code: 1
+    output_contains: [--tags/--labels is not supported with --upload]
+  - args: [describe, affected, --upload, --flatten]
+    exit_code: 1
+    output_contains: [--flatten is not supported with --upload]

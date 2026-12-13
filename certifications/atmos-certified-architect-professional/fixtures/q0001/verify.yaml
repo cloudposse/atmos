@@ -1,0 +1,16 @@
+question: 1
+checks:
+  - args: [list, stacks]
+    output_contains: [plat-dev-data, plat-dev-reporting]
+  - args: [describe, component, rds, -s, plat-dev-data, --format, json]
+    query: vars.instance_class
+    equals: db.t3.small
+  - args: [describe, component, rds, -s, plat-dev-reporting, --format, json]
+    query: vars.instance_class
+    equals: db.t3.medium
+  - args: [describe, component, rds, -s, plat-dev-data, --format, json]
+    query: workspace
+    equals: plat-dev-data
+  - args: [describe, component, rds, -s, plat-dev-reporting, --format, json]
+    query: workspace
+    equals: plat-dev-reporting

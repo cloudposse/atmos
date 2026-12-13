@@ -1,0 +1,6 @@
+vars:
+  tenant: core
+  stage: network
+components:
+  terraform:
+    tgw-hub: {}

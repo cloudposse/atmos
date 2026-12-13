@@ -1,0 +1,12 @@
+components:
+  terraform:
+    vpc/base:
+      metadata:
+        type: abstract
+      vars:
+        flow_logs_enabled: false
+    vpc:
+      metadata:
+        component: vpc
+        inherits:
+          - vpc/base

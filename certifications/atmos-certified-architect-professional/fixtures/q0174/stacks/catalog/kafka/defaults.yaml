@@ -1,0 +1,8 @@
+components:
+  terraform:
+    kafka:
+      metadata:
+        component: msk/cluster
+      vars:
+        broker_count: 3
+        kafka_version: "3.5.1"

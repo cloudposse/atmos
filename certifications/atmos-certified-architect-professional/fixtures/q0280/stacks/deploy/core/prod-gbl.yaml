@@ -1,0 +1,9 @@
+vars:
+  tenant: core
+  account: prod-gbl
+  stage: prod
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

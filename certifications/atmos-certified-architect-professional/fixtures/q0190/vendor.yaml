@@ -1,0 +1,14 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: shared-components
+spec:
+  sources:
+    - component: vpc
+      source: "./sources/vpc"
+      targets: ["components/terraform/vpc"]
+      tags: [networking]
+    - component: rds
+      source: "./sources/rds"
+      targets: ["components/terraform/rds"]
+      tags: [data]

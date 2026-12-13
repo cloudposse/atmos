@@ -1,0 +1,4 @@
+import:
+  - mixins/region/us-west-2
+vars:
+  stage: prod

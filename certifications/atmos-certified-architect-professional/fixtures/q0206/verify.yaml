@@ -1,0 +1,8 @@
+question: 206
+checks:
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.region
+    equals: us-east-2
+  - args: [describe, component, network, -s, dev, --format, json]
+    query: vars.region
+    equals: us-east-2

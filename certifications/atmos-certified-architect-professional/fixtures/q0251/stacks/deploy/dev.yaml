@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: local
+  backend:
+    local:
+      # A .json name, because the repository .gitignore excludes *.tfstate files.
+      path: ci-state.json
+components:
+  terraform:
+    net: {}
+    app:
+      vars:
+        vpc_id: !terraform.state net vpc_id
+        first_subnet: !terraform.state net .private_subnet_ids[0]

@@ -1,0 +1,16 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    legacy-network:
+      remote_state_backend_type: static
+      remote_state_backend:
+        static:
+          vpc_id: vpc-0a1b2c3d
+          subnets:
+            - subnet-111
+            - subnet-222
+    eks:
+      vars:
+        vpc_id: !terraform.state legacy-network vpc_id
+        first_subnet: !terraform.output legacy-network .subnets[0]

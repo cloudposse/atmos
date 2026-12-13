@@ -1,0 +1,34 @@
+version: 1
+artifacts:
+  332472219631c380e1b4542767091b5e2cd019f1496c0557e2bf5861948f9e2c:
+    name: vpc-prod
+    kind: local
+    target: components/terraform/vpc
+    source:
+      declared: src/prod
+      resolved: src/prod
+      digest: sha256:2cc88de3727b6bce24f652e08b30851759b395b0adf20a606da1cd7aea3f6354
+    files:
+      - path: main.tf
+        type: file
+        mode: 420
+        sha256: bf3466391eabb4b04119eb37ae6ebb098259ea1548d325c7f9926deb21092015
+    order: 2
+  f28be430896939e0471382550bc3a47794b7e3b0587640154ab4eb9247c7be97:
+    name: vpc-dev
+    kind: local
+    target: components/terraform/vpc
+    source:
+      declared: src/dev
+      resolved: src/dev
+      digest: sha256:1f6b53848d6dd9649ab5074c36917e8649578a34b52f41355342ab7f80a09775
+    files:
+      - path: main.tf
+        type: file
+        mode: 420
+        sha256: 7f7642ce7b0c43aa4827aa0332e96b033cde494637c884052f3652d0fda8cbc4
+      - path: outputs.tf
+        type: file
+        mode: 420
+        sha256: 885fcfacb2ae55a5ea86868f234f23fbd3227471e059e0b18fdb67109b1fd96f
+    order: 1

@@ -1,0 +1,14 @@
+question: 263
+checks:
+  - args: [describe, component, app, -s, prod, --format, json]
+    query: vars.retention_days
+    equals: 400
+  - args: [describe, component, app, -s, prod, --format, json]
+    query: vars.replicas
+    equals: 3
+  - args: [describe, component, app, -s, prod, --format, json]
+    query: vars
+    equals: {replicas: 3, retention_days: 400, stage: prod}
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.retention_days
+    equals: 7

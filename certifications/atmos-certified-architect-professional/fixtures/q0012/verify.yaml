@@ -1,0 +1,10 @@
+question: 12
+checks:
+  - args: [list, stacks]
+    output_contains: [dev, prod]
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: vars.cidr_block
+    equals: 10.2.0.0/16
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.cidr_block
+    equals: 10.1.0.0/16

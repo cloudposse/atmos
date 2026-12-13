@@ -1,0 +1,17 @@
+import:
+  - catalog/vpc
+vars:
+  stage: prod
+metadata:
+  terraform_workspace_pattern: "{stage}"
+components:
+  terraform:
+    vpc/blue:
+      metadata:
+        inherits:
+          - trait/own-workspace
+          - vpc/defaults
+    vpc/green:
+      metadata:
+        inherits:
+          - vpc/defaults

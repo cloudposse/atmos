@@ -1,0 +1,11 @@
+question: 38
+checks:
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: providers.aws.region
+    equals: eu-west-1
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: providers.aws.assume_role.role_arn
+    equals: arn:aws:iam::222222222222:role/deployer
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: providers.aws.default_tags.tags
+    equals: {Org: acme, Team: network}

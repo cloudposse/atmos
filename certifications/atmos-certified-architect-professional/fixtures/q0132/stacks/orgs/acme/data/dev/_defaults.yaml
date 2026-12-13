@@ -1,0 +1,2 @@
+import: [orgs/acme/plat/_defaults]
+vars: {stage: dev}

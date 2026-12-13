@@ -1,0 +1,12 @@
+{
+  "version": 4,
+  "terraform_version": "1.9.8",
+  "serial": 3,
+  "lineage": "6b0c9c51-3c4e-4f7a-9d55-0d4f5a1b2c3d",
+  "outputs": {
+    "config": {"value": {"a": 1}, "type": ["object", {"a": "number"}]},
+    "subnet_ids": {"value": ["subnet-real"], "type": ["list", "string"]}
+  },
+  "resources": [],
+  "check_results": null
+}

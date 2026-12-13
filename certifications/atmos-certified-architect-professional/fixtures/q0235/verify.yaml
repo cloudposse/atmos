@@ -1,0 +1,10 @@
+question: 235
+checks:
+  # vendor.yaml imports vendor/network.yaml, which imports "vendor/data.yaml" (a path from the Atmos base path,
+  # not from vendor/). components/terraform/cache and vendor.lock.yaml come from a real local `atmos vendor pull`;
+  # the source ../src/cache in vendor/data.yaml is relative to that file's own folder.
+  - args: [vendor, pull, --dry-run]
+    output_contains: [cache (2.1.0)]
+  - args: [vendor, verify]
+    exit_code: 0
+    output_contains: [No drift detected]

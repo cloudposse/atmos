@@ -1,0 +1,13 @@
+question: 122
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.nat_gateways
+    equals: 1
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: vars.nat_gateways
+    equals: 3
+  - args: [describe, component, flow-logs-bucket, -s, dev, --format, json]
+    exit_code: 1
+  - args: [describe, component, flow-logs-bucket, -s, staging, --format, json]
+    query: vars.retention_days
+    equals: 90

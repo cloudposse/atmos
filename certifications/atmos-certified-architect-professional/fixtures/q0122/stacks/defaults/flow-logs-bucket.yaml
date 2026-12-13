@@ -1,0 +1,5 @@
+components:
+  terraform:
+    flow-logs-bucket:
+      vars:
+        retention_days: 90

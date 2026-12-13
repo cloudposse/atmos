@@ -1,0 +1,5 @@
+components:
+  terraform:
+    search:
+      vars:
+        replicas: 2

@@ -1,0 +1,45 @@
+# Fixture for question 15 of ACAP-001 practice exam 02. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+describe:
+  component:
+    filter: full
+auth:
+  providers:
+    corp-sso:
+      kind: aws/iam-identity-center
+      region: us-east-1
+      start_url: https://example.awsapps.com/start
+  identities:
+    org-reader:
+      kind: aws/permission-set
+      via:
+        provider: corp-sso
+      principal:
+        name: ReadOnly
+        account:
+          id: "111111111111"
+    plat-deployer:
+      kind: aws/permission-set
+      via:
+        provider: corp-sso
+      principal:
+        name: Deployer
+        account:
+          id: "222222222222"
+    dns-admin:
+      kind: aws/permission-set
+      via:
+        provider: corp-sso
+      principal:
+        name: DnsAdmin
+        account:
+          id: "333333333333"

@@ -1,0 +1,7 @@
+question: 92
+checks:
+  - args: [vendor, pull, --dry-run]
+    output_contains: [vpc (1.2.0)]
+  - args: [vendor, verify]
+    exit_code: 0
+    output_contains: [No drift detected]

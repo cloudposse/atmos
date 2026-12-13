@@ -1,0 +1,5 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}

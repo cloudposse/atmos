@@ -1,0 +1,29 @@
+vars:
+  stage: prod
+auth:
+  identities:
+    prod-deployer:
+      default: true
+container:
+  auth:
+    identities:
+      prod-deployer:
+        default: true
+components:
+  terraform:
+    vpc:
+      vars: { cidr_block: 10.2.0.0/16 }
+  container:
+    worker:
+      image: registry.example.com/worker:1.4.0
+    job-base:
+      metadata:
+        type: abstract
+      auth:
+        identities:
+          prod-deployer:
+            default: true
+    indexer:
+      metadata:
+        inherits: [job-base]
+      image: registry.example.com/indexer:2.0.0

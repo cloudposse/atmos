@@ -1,0 +1,15 @@
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: root
+spec:
+  sources:
+    - component: eks
+      source: ./src/eks
+      version: 1.0.0
+      targets:
+        - components/terraform/eks
+      included_paths:
+        - "*.tf"
+      excluded_paths:
+        - "**/examples/**"

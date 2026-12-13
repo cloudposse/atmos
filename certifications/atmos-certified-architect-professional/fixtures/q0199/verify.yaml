@@ -1,0 +1,14 @@
+question: 199
+checks:
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].component"
+    equals: eks
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].component_type"
+    equals: terraform
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[1].component"
+    equals: ingress
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[1].component_type"
+    equals: helmfile

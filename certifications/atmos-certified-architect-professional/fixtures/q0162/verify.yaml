@@ -1,0 +1,8 @@
+question: 162
+checks:
+  - args: [describe, component, network, -s, dev, --format, json]
+    query: workspace
+    equals: dev
+  - args: [describe, component, network-adopted, -s, dev, --format, json]
+    query: workspace
+    equals: default

@@ -1,0 +1,16 @@
+version: 1
+artifacts:
+  c0c04c2d335c5bd2d57ebe7a3b694f106c8b63758f9f425a537a49ea6bb85262:
+    name: vpc
+    kind: local
+    target: components/terraform/vpc
+    source:
+      declared: vendor/networking/src/vpc
+      resolved: vendor/networking/src/vpc
+      digest: sha256:8c1e75348a4b0c524248c651db8942e472b00d9f6fa2c1cac9cccd51c55c7ca7
+    files:
+      - path: main.tf
+        type: file
+        mode: 420
+        sha256: b3af973df4ba89f30a9237090a24f7e3f77dafad861e3943a983aae43e2472aa
+    order: 1

@@ -1,0 +1,10 @@
+question: 164
+checks:
+  - args: [describe, component, dns, -s, dev, --format, json]
+    query: provision.backend.bucket_namespace
+    equals: account-regional
+  - args: [describe, component, dns, -s, dev, --format, json]
+    query: backend.bucket
+    equals: acme-dev-tfstate
+  - args: [validate, stacks]
+    exit_code: 0

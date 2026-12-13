@@ -1,0 +1,24 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    trait/size:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.r6g.large
+        log_exports: [postgresql]
+    trait/logging:
+      metadata:
+        type: abstract
+      vars:
+        log_exports: !append [upgrade]
+    trait/hardening:
+      metadata:
+        type: abstract
+      vars:
+        instance_class: db.r6g.xlarge
+    rds:
+      metadata:
+        component: rds
+        inherits: [trait/logging, trait/size, trait/hardening]

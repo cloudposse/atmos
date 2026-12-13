@@ -1,0 +1,14 @@
+question: 132
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, redshift, -s, plat-dev, --format, json]
+    query: vars.tenant
+    equals: plat
+  - args: [describe, component, vpc, -s, plat-dev, --format, json]
+    query: vars.tenant
+    equals: plat
+  - args: [describe, component, redshift, -s, data-dev, --format, json]
+    exit_code: 1
+  - args: [list, stacks]
+    output_contains: [plat-dev]

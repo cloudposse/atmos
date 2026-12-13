@@ -1,0 +1,14 @@
+question: 23
+checks:
+  - args: [describe, component, vpc/blue, -s, plat-dev, --format, json]
+    query: vars.name
+    equals: vpc
+  - args: [describe, component, vpc/green, -s, plat-dev, --format, json]
+    query: vars.name
+    equals: vpc
+  - args: [describe, component, vpc/blue, -s, plat-dev, --format, json]
+    query: workspace
+    equals: plat-dev-vpc-blue
+  - args: [describe, component, vpc/green, -s, plat-dev, --format, json]
+    query: workspace
+    equals: plat-dev-vpc-green

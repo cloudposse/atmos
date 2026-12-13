@@ -1,0 +1,9 @@
+import:
+  - orgs/acme/dev/_defaults
+vars:
+  layer: data
+components:
+  terraform:
+    rds:
+      vars:
+        instance_class: db.t4g.small

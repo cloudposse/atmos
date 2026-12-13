@@ -1,0 +1,9 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    app:
+      dependencies:
+        components:
+          - name: vpc
+            stack: shared

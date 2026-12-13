@@ -1,0 +1,7 @@
+question: 148
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains:
+      - "catalog/queues.yaml.tmpl"
+      - 'map has no entry for key "owner"'

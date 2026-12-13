@@ -1,0 +1,3 @@
+# The fixture commits local Terraform state on purpose: !terraform.state reads it.
+!terraform.tfstate.d/
+!terraform.tfstate

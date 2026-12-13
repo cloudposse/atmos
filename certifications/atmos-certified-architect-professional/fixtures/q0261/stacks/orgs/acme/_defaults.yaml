@@ -1,0 +1,3 @@
+name: acme-platform
+vars:
+  tenant: acme

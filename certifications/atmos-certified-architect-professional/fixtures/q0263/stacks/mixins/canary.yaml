@@ -1,0 +1,8 @@
+metadata:
+  labels:
+    canary: true
+components:
+  terraform:
+    app:
+      vars:
+        canary_enabled: true

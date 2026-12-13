@@ -1,0 +1,9 @@
+question: 16
+checks:
+  # vendor.lock.yaml and components/terraform/vpc/1.323 were written by a real local `atmos vendor pull`
+  # of this vendor.yaml: the target template turned version 1.323.4 into the folder vpc/1.323.
+  - args: [vendor, verify]
+    exit_code: 0
+    output_contains: [No drift detected]
+  - args: [vendor, pull, --dry-run]
+    output_contains: [vpc (1.323.4)]

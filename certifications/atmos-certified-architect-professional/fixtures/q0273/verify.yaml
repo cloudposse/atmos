@@ -1,0 +1,19 @@
+question: 273
+checks:
+  # Without the layer in the name template, the layer files of a stage form one stack.
+  - args: [describe, component, vpc, -s, acme-dev, --format, json]
+    query: vars.cidr_block
+    equals: 10.10.0.0/16
+  - args: [describe, component, rds, -s, acme-dev, --format, json]
+    query: vars.instance_class
+    equals: db.t4g.small
+  - args: [describe, component, vpc, -s, acme-dev-network, --format, json]
+    exit_code: 1
+    output_contains: [acme-dev-network]
+  # A component defined differently in two layer files of one stage is not merged.
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [acme-prod]
+  - args: [describe, component, vpc, -s, acme-prod, --format, json]
+    exit_code: 1
+    output_contains: [duplicate config]

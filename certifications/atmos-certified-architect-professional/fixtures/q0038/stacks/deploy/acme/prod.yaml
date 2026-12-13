@@ -1,0 +1,10 @@
+import:
+  - deploy/acme/_defaults
+  - catalog/vpc
+vars:
+  stage: prod
+terraform:
+  providers:
+    aws:
+      assume_role:
+        role_arn: arn:aws:iam::222222222222:role/deployer

@@ -1,0 +1,13 @@
+import:
+  - catalog/base
+  - path: mixins/pci
+    when: !cel labels.pci == true
+  - path: mixins/gold
+    when: !cel labels.tier == "gold"
+  - path: mixins/canary
+    when: !cel has(labels.canary) && labels.canary == true
+vars:
+  stage: prod
+metadata:
+  labels:
+    pci: true

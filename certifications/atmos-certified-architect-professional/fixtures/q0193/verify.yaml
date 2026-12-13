@@ -1,0 +1,14 @@
+question: 193
+checks:
+  - args: [describe, component, app, -s, dev, --format, json, --error-mode=strict]
+    query: vars.vpc_id
+    equals: vpc-0a1b2c3d
+  - args: [describe, component, app, -s, dev, --format, json, --error-mode=strict]
+    query: vars.nat_gateway_ids
+    equals: null
+  - args: [describe, component, api, -s, dev, --format, json, --error-mode=strict]
+    exit_code: 1
+    output_contains: ["terraform state not provisioned for component dns in stack dev"]
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: vars.zone_id
+    equals: (computed)

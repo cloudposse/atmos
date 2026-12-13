@@ -1,0 +1,14 @@
+question: 120
+checks:
+  - args: [describe, component, ingress, -s, dev, --format, json]
+    query: command
+    equals: tofu
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: command
+    equals: tofu
+  - args: [describe, component, ingress, -s, staging, --format, json]
+    query: command
+    equals: helmfile
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: command
+    equals: tofu

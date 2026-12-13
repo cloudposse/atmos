@@ -1,0 +1,26 @@
+import:
+  - catalog/app
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}
+    app:
+      metadata:
+        inherits:
+          - app/defaults
+    eks:
+      dependencies:
+        components:
+          - name: vpc
+    worker:
+      metadata:
+        enabled: false
+      dependencies:
+        components:
+          - name: vpc
+    dns:
+      dependencies:
+        components:
+          - name: vpc
+            stack: prod

@@ -1,0 +1,7 @@
+import:
+  - catalog/rds
+terraform:
+  overrides:
+    hooks:
+      publish:
+        name: data/ssm

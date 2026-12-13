@@ -1,0 +1,10 @@
+import:
+  - orgs/acme/plat/dev/_defaults
+  - catalog/rds/defaults
+vars:
+  layer: data
+components:
+  terraform:
+    rds:
+      vars:
+        instance_class: db.t3.small

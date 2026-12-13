@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}
+    network: {}
+    app:
+      dependencies:
+        components:
+          - name: network
+            component: vpc

@@ -1,0 +1,5 @@
+question: 160
+checks:
+  - args: [describe, component, app, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["store not found", "ssm/shared"]

@@ -1,0 +1,10 @@
+question: 155
+checks:
+  - args: [describe, dependents, tgw-hub, -s, core-network, --format, json]
+    query: "[0].stack"
+    equals: plat-dev
+  - args: [describe, dependents, tgw-hub, -s, core-network, --format, json]
+    query: "[0].component"
+    equals: tgw-attachment
+  - args: [validate, stacks]
+    exit_code: 0

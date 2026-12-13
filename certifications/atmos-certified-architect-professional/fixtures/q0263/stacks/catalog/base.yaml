@@ -1,0 +1,10 @@
+metadata:
+  labels:
+    pci: false
+    tier: gold
+components:
+  terraform:
+    app:
+      vars:
+        retention_days: 7
+        replicas: 1

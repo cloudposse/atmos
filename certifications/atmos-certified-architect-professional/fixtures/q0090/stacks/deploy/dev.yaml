@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    db:
+      vars:
+        engine: postgres
+    app:
+      vars:
+        db_password: !store app/secrets db password

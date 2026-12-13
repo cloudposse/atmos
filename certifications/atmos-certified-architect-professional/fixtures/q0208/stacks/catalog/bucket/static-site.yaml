@@ -1,0 +1,10 @@
+import:
+  - catalog/bucket/defaults
+components:
+  terraform:
+    bucket/static-site:
+      metadata:
+        type: abstract
+        inherits: [bucket/defaults]
+      vars:
+        public_read: true

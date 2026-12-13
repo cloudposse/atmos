@@ -1,0 +1,3 @@
+vars:
+  tenant: acme
+  stage: prod

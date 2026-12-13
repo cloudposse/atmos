@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+env:
+  LOG_FORMAT: json
+locals:
+  log_format: "{{ .env.LOG_FORMAT }}"
+components:
+  terraform:
+    api:
+      vars:
+        log_format: "{{ .locals.log_format }}"

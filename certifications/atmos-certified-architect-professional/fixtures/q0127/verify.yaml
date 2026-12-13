@@ -1,0 +1,11 @@
+question: 127
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ['map has no entry for key "tier"']
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.tier
+    equals: standard
+  - args: [describe, component, app, -s, staging, --format, json]
+    query: vars.tier
+    equals: standard

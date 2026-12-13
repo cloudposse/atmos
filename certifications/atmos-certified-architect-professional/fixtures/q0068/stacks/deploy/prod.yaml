@@ -1,0 +1,16 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    network:
+      vars:
+        cidr: 10.20.0.0/16
+    observability:
+      vars:
+        retention_days: 30
+    app:
+      dependencies:
+        components:
+          - name: network
+          - name: observability
+            required: false

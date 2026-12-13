@@ -1,0 +1,14 @@
+question: 154
+checks:
+  - args: [describe, component, audit-api, -s, prod, --format, json]
+    query: vars.log_retention_days
+    equals: 30
+  - args: [describe, component, audit-api, -s, prod, --format, json, --query, .sources.vars.log_retention_days.stack_dependencies]
+    query: "[0].stack_file"
+    equals: catalog/traits/logging
+  - args: [describe, component, audit-api, -s, prod, --format, json, --query, .sources.vars.log_retention_days.stack_dependencies]
+    query: "[1].stack_file"
+    equals: catalog/traits/compliance
+  - args: [describe, component, audit-api, -s, prod, --format, json, --query, .sources.vars.log_retention_days.stack_dependencies]
+    query: "[2].stack_file_section"
+    equals: terraform.vars

@@ -1,0 +1,14 @@
+question: 179
+checks:
+  - args: [describe, component, app, -s, dev, --use-mocks=always, --format, json]
+    query: vars.vpc_id
+    equals: vpc-mock
+  - args: [describe, component, app, -s, dev, --use-mocks=always, --format, json]
+    query: vars.zone_id
+    equals: Z-none
+  - args: [describe, component, api, -s, dev, --use-mocks=always, --format, json]
+    exit_code: 1
+    output_contains: ["mocked terraform output is not declared"]
+  - args: [describe, component, app, -s, dev, --use-mocks, always, --format, json]
+    exit_code: 1
+    output_contains: ["--use-mocks=always"]

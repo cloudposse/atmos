@@ -1,0 +1,23 @@
+vars:
+  stage: prod
+auth:
+  identities:
+    org-reader:
+      default: true
+terraform:
+  auth:
+    identities:
+      plat-deployer:
+        default: true
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16
+    dns:
+      auth:
+        identities:
+          dns-admin:
+            default: true
+      vars:
+        zone: example.com

@@ -1,0 +1,20 @@
+locals:
+  prefix: acme-dev
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc/base:
+      metadata:
+        type: abstract
+      locals:
+        tier: standard
+        nat: single
+    vpc:
+      metadata:
+        component: vpc
+        inherits: [vpc/base]
+      locals:
+        tier: critical
+      vars:
+        name: "vpc-{{ .locals.tier }}"

@@ -1,0 +1,8 @@
+question: 279
+checks:
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: provision.backend.enabled
+    equals: true
+  - args: [describe, component, dns, -s, staging, --format, json]
+    query: provision.backend.enabled
+    equals: false

@@ -1,0 +1,12 @@
+components:
+  terraform:
+    rds:
+      vars:
+        engine: postgres
+      hooks:
+        publish:
+          events: [after.terraform.apply]
+          kind: store
+          name: shared/ssm
+          outputs:
+            endpoint: .endpoint

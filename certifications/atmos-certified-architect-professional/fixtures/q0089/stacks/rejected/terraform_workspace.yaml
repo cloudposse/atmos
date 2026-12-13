@@ -1,0 +1,9 @@
+metadata:
+  terraform_workspace: dev-shared
+vars:
+  stage: terraform_workspace
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16

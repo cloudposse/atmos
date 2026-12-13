@@ -1,0 +1,22 @@
+vars:
+  tenant: plat
+  stage: dev
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-dev-tfstate
+      region: us-east-1
+      key: terraform.tfstate
+components:
+  terraform:
+    vpc/1:
+      metadata:
+        component: vpc
+      vars:
+        cidr_block: 10.1.0.0/16
+    vpc/secondary:
+      metadata:
+        component: vpc
+      vars:
+        cidr_block: 10.2.0.0/16

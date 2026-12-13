@@ -1,0 +1,8 @@
+question: 10
+checks:
+  - args: [describe, component, vpc-east, -s, dev, --format, json]
+    query: component
+    equals: vpc-east
+  - args: [describe, component, vpc-east, -s, dev, --format, json]
+    query: vars.nat_gateway_count
+    equals: 2

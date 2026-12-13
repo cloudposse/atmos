@@ -1,0 +1,5 @@
+import:
+  - catalog/kafka/defaults
+  - catalog/kafka/mixins/kafka-3-7
+vars:
+  stage: dev

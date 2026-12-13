@@ -1,0 +1,5 @@
+components:
+  terraform:
+    vpc:
+      vars:
+        enabled: false

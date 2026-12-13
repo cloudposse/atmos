@@ -1,0 +1,11 @@
+vars:
+  tenant: plat
+  stage: dev
+  hub_tenant: core
+components:
+  terraform:
+    tgw-attachment:
+      dependencies:
+        components:
+          - name: tgw-hub
+            stack: "{{ .vars.hub_tenant }}-network"

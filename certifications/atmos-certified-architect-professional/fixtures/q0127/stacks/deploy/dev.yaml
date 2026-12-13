@@ -1,0 +1,6 @@
+vars:
+  stage: dev
+import:
+  - path: catalog/app/indexed.yaml.tmpl
+    context:
+      app_name: orders

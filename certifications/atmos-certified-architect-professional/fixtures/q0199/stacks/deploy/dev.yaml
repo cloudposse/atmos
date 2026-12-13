@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc: {}
+    eks:
+      dependencies:
+        components:
+          - name: vpc
+  helmfile:
+    ingress:
+      dependencies:
+        components:
+          - name: vpc
+            kind: terraform

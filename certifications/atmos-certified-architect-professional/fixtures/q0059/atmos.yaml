@@ -1,0 +1,8 @@
+# Fixture for question 59 of ACAP-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+vendor:
+  base_path: "./vendor.yaml"

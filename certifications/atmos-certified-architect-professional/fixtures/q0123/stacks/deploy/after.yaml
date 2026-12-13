@@ -1,0 +1,13 @@
+# The same component after the move into a versioned folder.
+import:
+  - orgs/_defaults
+vars:
+  stage: after
+components:
+  terraform:
+    vpc:
+      metadata:
+        component: vpc/v2
+        name: vpc
+      vars:
+        cidr_block: 10.0.0.0/16

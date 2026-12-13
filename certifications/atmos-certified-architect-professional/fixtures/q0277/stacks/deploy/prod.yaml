@@ -1,0 +1,13 @@
+import:
+  - catalog/cache
+vars:
+  stage: prod
+components:
+  terraform:
+    sessions:
+      metadata:
+        component: cache
+        inherits: [cache/base]
+      vars:
+        cluster_name: "sessions-{{ .locals.engine }}-{{ .locals.engine_version }}"
+        family: "redis{{ .locals.version }}"

@@ -1,0 +1,5 @@
+question: 220
+checks:
+  - args: [list, dependencies, app, -s, dev]
+    exit_code: 1
+    output_contains: ["has both 'name' and 'component' set with different values"]

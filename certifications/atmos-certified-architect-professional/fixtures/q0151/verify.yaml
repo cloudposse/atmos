@@ -1,0 +1,13 @@
+question: 151
+checks:
+  - args: [list, editions, --from=2026-11, --to=2026-12-04, --format, json]
+    query: "[0].Date"
+    equals: "2026-12-04"
+  - args: [list, editions, --from=2026-11, --to=2026-12-04, --format, json]
+    query: "[1].Date"
+    equals: "2026-12-02"
+  - args: [list, editions, --from=2026-11-01, --to=2026-12-04, --format, json]
+    query: "[2].Date"
+    equals: "2026-11-21"
+  - args: [list, editions, --from=2026-12-04, --to=2026-11]
+    output_contains: ["No default changes in the selected edition range"]

@@ -1,0 +1,13 @@
+import:
+  - catalog/rds
+vars:
+  stage: prod
+components:
+  terraform:
+    orders-db:
+      metadata:
+        inherits:
+          - rds/defaults
+          - rds/encrypted
+      vars:
+        name: orders

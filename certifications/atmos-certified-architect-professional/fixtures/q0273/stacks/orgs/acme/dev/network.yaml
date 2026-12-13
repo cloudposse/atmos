@@ -1,0 +1,9 @@
+import:
+  - orgs/acme/dev/_defaults
+vars:
+  layer: network
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.10.0.0/16

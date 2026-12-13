@@ -1,0 +1,11 @@
+question: 82
+checks:
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.vpc_cidr
+    equals: "<no value>"
+  - args: [describe, component, eks, -s, dev, --format, json]
+    query: vars.owner
+    equals: platform
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars.cidr_block
+    equals: 10.8.0.0/16

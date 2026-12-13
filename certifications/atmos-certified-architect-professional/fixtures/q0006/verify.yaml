@@ -1,0 +1,13 @@
+question: 6
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: auth.identities.prod-deployer.default
+    equals: true
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: auth.identities.staging-deployer.default
+    equals: false
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: auth.identities.staging-deployer.default
+    equals: true

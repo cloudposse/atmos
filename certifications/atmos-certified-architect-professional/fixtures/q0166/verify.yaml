@@ -1,0 +1,11 @@
+question: 166
+checks:
+  - args: [describe, dependents, vpc, -s, dev, --format, json]
+    query: "[0].component"
+    equals: app
+  - args: [describe, dependents, dns, -s, dev, --format, json]
+    query: "[0].component"
+    equals: worker
+  - args: [validate, stacks]
+    exit_code: 0
+    output_contains: ["settings.depends_on is deprecated"]

@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    vpc:
+      settings:
+        validation:
+          no-public-ips:
+            schema_type: opa
+            schema_path: vpc/public-ip.rego
+            description: Deny public IPs on launch in prod
+      vars:
+        map_public_ip_on_launch: true

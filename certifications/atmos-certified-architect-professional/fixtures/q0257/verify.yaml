@@ -1,0 +1,8 @@
+question: 257
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+    output_contains: ["dev.yaml:9:11: warning", "components.terraform.app.settings.depends_on is deprecated; use dependencies.components"]
+  - args: [list, dependencies, app, -s, dev, --direction, forward, --format, json]
+    query: "[0].depends_on[0].component"
+    equals: vpc

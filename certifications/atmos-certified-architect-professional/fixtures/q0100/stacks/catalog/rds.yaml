@@ -1,0 +1,14 @@
+components:
+  terraform:
+    rds/defaults:
+      metadata:
+        type: abstract
+        component: rds/v1
+      vars:
+        engine: postgres
+    rds/encrypted:
+      metadata:
+        type: abstract
+        component: rds/v2
+      vars:
+        storage_encrypted: true

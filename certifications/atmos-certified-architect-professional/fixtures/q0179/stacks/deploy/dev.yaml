@@ -1,0 +1,21 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-dev-tfstate
+      key: terraform.tfstate
+      region: us-east-1
+components:
+  terraform:
+    vpc:
+      mocks:
+        vpc_id: vpc-mock
+    app:
+      vars:
+        vpc_id: !terraform.state vpc vpc_id
+        zone_id: !terraform.state vpc '.zone_id // "Z-none"'
+    api:
+      vars:
+        nat_ip: !terraform.state vpc nat_ip

@@ -1,0 +1,16 @@
+version: 1
+artifacts:
+  ec928537986f68577e22ca6c8a98469341fa141aa6ed31e6d580914316b9902d:
+    name: cache
+    kind: local
+    target: components/terraform/cache
+    source:
+      declared: src/cache
+      resolved: src/cache
+      digest: sha256:e9a2c2771a83b2e5437ce00a25cbc709306effbb89e9876652082efea6737e98
+    files:
+      - path: main.tf
+        type: file
+        mode: 420
+        sha256: 6237511a0ee6c92b68bc1c88588c43f467337f16c09bba2718497c5008bdd691
+    order: 1

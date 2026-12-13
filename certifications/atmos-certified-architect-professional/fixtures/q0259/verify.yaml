@@ -1,0 +1,11 @@
+question: 259
+checks:
+  - args: [describe, component, net, -s, prod, --format, json, --query, '.providers["aws.usw2"]']
+    query: region
+    equals: us-west-2
+  - args: [describe, component, net, -s, prod, --format, json, --query, '.providers["aws.usw2"]']
+    query: assume_role.role_arn
+    equals: arn:aws:iam::222222222222:role/net
+  - args: [describe, component, net, -s, prod, --format, json]
+    query: providers.google
+    equals: [{project: acme-net}]

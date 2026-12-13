@@ -1,0 +1,8 @@
+components:
+  terraform:
+    trait/compliance:
+      metadata:
+        type: abstract
+      vars:
+        log_retention_days: 365
+        encryption: kms

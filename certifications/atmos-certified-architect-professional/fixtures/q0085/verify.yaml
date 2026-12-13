@@ -1,0 +1,13 @@
+question: 85
+checks:
+  - args: [describe, component, waf, -s, ue2-dev, --format, json]
+    query: vars.managed_rules
+    equals: true
+  - args: [describe, component, waf, -s, ue2-prod, --format, json]
+    query: vars.managed_rules
+    equals: true
+  - args: [describe, component, waf, -s, uw2-prod, --format, json]
+    exit_code: 1
+  - args: [describe, component, vpc, -s, uw2-prod, --format, json]
+    query: vars.max_subnet_count
+    equals: 3

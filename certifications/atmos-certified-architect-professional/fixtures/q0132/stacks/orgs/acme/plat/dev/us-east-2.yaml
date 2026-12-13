@@ -1,0 +1,5 @@
+import: [orgs/acme/plat/dev/_defaults]
+components:
+  terraform:
+    vpc:
+      vars: {cidr: 10.1.0.0/16}

@@ -1,0 +1,7 @@
+terraform:
+  providers:
+    aws:
+      region: us-east-1
+      default_tags:
+        tags:
+          Org: acme

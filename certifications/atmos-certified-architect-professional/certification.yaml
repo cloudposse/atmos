@@ -45,14 +45,14 @@ domains:
         docs: [/design-patterns/inheritance-patterns/multiple-component-instances]
       - id: "1.6"
         text: Recognize anti-patterns in stack and component design and their fixes.
-        docs: [/best-practices/stacks, /best-practices/components, /design-patterns/design-patterns]
+        docs: [/best-practices/stacks, /best-practices/components, /design-patterns]
   - id: 2
     name: Advanced composition
     weight: 15
     objectives:
       - id: "2.1"
         text: Predict the result of multiple inheritance from the order of metadata.inherits.
-        docs: [/design-patterns/inheritance-patterns/multiple-inheritance, /stacks/components/metadata]
+        docs: [/design-patterns/inheritance-patterns/multiple-inheritance, /stacks/components/component-metadata]
       - id: "2.2"
         text: Design abstract base components and multi-level inheritance chains.
         docs: [/design-patterns/inheritance-patterns/abstract-component, /design-patterns/inheritance-patterns/component-inheritance]
@@ -131,10 +131,10 @@ domains:
         docs: [/cli/configuration/auth, /stacks/auth]
       - id: "6.2"
         text: Decide where validation and policies run.
-        docs: [/validation/validate, /policies]
+        docs: [/validation/validating, /policies]
       - id: "6.3"
         text: Plan a CI topology around describe affected and dependency order.
-        docs: [/cli/commands/describe/affected, /ci/ci]
+        docs: [/cli/commands/describe/affected, /ci]
       - id: "6.4"
         text: Choose between stores and remote state for data that crosses components.
         docs: [/stacks/sharing-state/stores, /stacks/remote-state]

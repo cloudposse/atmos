@@ -1,0 +1,13 @@
+import:
+  - orgs/acme/prod/_defaults
+vars:
+  layer: data
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.20.0.0/16
+        flow_logs_enabled: true
+    rds:
+      vars:
+        instance_class: db.r6g.large

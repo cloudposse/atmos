@@ -1,0 +1,6 @@
+components:
+  terraform:
+    app:
+      vars:
+        name: "{{ .app_name }}"
+        tier: '{{ .tier | default "standard" }}'

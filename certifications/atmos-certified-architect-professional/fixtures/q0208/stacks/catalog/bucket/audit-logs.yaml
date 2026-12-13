@@ -1,0 +1,11 @@
+import:
+  - catalog/bucket/defaults
+components:
+  terraform:
+    bucket/audit-logs:
+      metadata:
+        type: abstract
+        inherits: [bucket/defaults]
+      vars:
+        versioning: false
+        expire_days: 90

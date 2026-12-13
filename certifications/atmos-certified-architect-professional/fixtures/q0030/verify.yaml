@@ -1,0 +1,11 @@
+question: 30
+checks:
+  - args: [describe, component, db, -s, prod, --format, json]
+    query: dependencies.components
+    equals: [{name: vpc}]
+  - args: [list, dependencies, -s, prod, --format, json]
+    query: "[1].component"
+    equals: kms
+  - args: [list, dependencies, -s, prod, --format, json]
+    query: "[1].required_by"
+    equals: []

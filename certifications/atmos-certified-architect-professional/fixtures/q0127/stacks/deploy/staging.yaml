@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+import:
+  - path: catalog/app/broken.yaml.tmpl
+    ignore_missing_template_values: true
+    context:
+      app_name: orders

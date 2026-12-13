@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    app:
+      vars:
+        image_tag: !exec echo v1.4.2
+        replicas: 2

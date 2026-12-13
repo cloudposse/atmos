@@ -1,0 +1,6 @@
+import:
+  - catalog/vpc/qa
+vars:
+  stage: qa
+  environment: euw1
+  region: eu-west-1

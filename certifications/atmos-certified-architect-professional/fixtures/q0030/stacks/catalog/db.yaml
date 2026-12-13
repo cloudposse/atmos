@@ -1,0 +1,12 @@
+components:
+  terraform:
+    kms:
+      vars:
+        alias: db
+    vpc:
+      vars:
+        cidr_block: 10.0.0.0/16
+    db:
+      dependencies:
+        components:
+          - name: kms

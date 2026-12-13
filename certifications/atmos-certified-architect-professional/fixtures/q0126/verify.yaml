@@ -1,0 +1,8 @@
+question: 126
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [unknown section under components.terraform, auto_generate_backend_flie]
+  - args: [validate, stacks, --edition, "2026-12-06"]
+    exit_code: 0
+    output_contains: [Ignoring an unknown section under components.terraform]

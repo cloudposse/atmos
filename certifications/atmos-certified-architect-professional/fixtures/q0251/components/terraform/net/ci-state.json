@@ -1,0 +1,12 @@
+{
+  "version": 4,
+  "terraform_version": "1.9.8",
+  "serial": 7,
+  "lineage": "2f1d6a0e-8b5c-4c1e-9a73-5e2b8d4c1a90",
+  "outputs": {
+    "vpc_id": {"value": "vpc-0a1b2c3d", "type": "string"},
+    "private_subnet_ids": {"value": ["subnet-11", "subnet-22"], "type": ["list", "string"]}
+  },
+  "resources": [],
+  "check_results": null
+}

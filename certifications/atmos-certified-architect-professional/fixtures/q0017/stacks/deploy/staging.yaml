@@ -1,0 +1,5 @@
+import:
+  - catalog/vpc
+vars:
+  stage: staging
+  flow_logs_enabled: true

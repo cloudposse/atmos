@@ -1,0 +1,10 @@
+components:
+  terraform:
+    svc/debug:
+      metadata: {type: abstract}
+      vars: {log_level: debug, sampling_rate: 0.5, memory: 512}
+    svc/quiet:
+      metadata: {type: abstract}
+      vars:
+        log_level: null
+        sampling_rate: !unset

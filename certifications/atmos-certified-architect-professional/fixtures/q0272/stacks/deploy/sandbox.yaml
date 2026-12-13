@@ -1,0 +1,13 @@
+vars:
+  stage: sandbox
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-sandbox-tfstate
+components:
+  terraform:
+    bucket:
+      backend_type: gcs
+      vars:
+        name: scratch

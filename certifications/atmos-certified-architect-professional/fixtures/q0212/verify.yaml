@@ -1,0 +1,8 @@
+question: 212
+checks:
+  - args: [describe, component, cluster, -s, prod, --format, json]
+    query: vars.tags
+    equals: {team: security, cost_center: "100", compliance: pci}
+  - args: [describe, component, cluster, -s, prod, --format, json]
+    query: vars.zones
+    equals: [a]

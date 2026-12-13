@@ -1,0 +1,17 @@
+question: 39
+checks:
+  - args: [describe, component, eks/cluster, -s, staging, --format, json]
+    query: vars.cluster_kubernetes_version
+    equals: "1.31"
+  - args: [describe, component, eks/cluster, -s, staging, --format, json]
+    query: vars.addons.coredns.addon_version
+    equals: v1.11.3-eksbuild.2
+  - args: [describe, component, eks/cluster, -s, prod, --format, json]
+    query: vars.cluster_kubernetes_version
+    equals: "1.30"
+  - args: [describe, component, eks/cluster, -s, staging, --format, json]
+    query: vars.node_groups.main.min_size
+    equals: 3
+  - args: [describe, component, eks/cluster, -s, prod, --format, json]
+    query: vars.node_groups.main.min_size
+    equals: 3

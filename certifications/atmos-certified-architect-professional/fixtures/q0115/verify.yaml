@@ -1,0 +1,11 @@
+question: 115
+checks:
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.vpc_id
+    equals: (computed)
+  - args: [describe, component, app, -s, dev, --format, json]
+    query: vars.subnet_id
+    equals: subnet-pending
+  - args: [describe, component, app, -s, dev, --format, json, --error-mode=strict]
+    exit_code: 1
+    output_contains: [terraform state not provisioned for component vpc in stack dev]

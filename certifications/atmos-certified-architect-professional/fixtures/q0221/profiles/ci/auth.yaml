@@ -1,0 +1,7 @@
+auth:
+  providers:
+    acme-corp:
+      kind: github/oidc
+      region: us-east-1
+      spec:
+        audience: sts.amazonaws.com

@@ -1,0 +1,10 @@
+import:
+  - path: catalog/worker.yaml.tmpl
+    context:
+      env: dev
+  - path: catalog/queues.yaml.tmpl
+    context:
+      env: dev
+      queues: [orders, billing]
+vars:
+  stage: dev

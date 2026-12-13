@@ -1,0 +1,12 @@
+question: 190
+checks:
+  - args: [vendor, pull, --stack, dev, --dry-run]
+    output_contains:
+      - "installs from its own component.yaml and ignores it"
+      - "vpc (checked)"
+      - "Checked 1 packages"
+  - args: [vendor, pull, --tags, data, --dry-run]
+    output_contains: ["rds (checked)", "Checked 1 packages"]
+  - args: [vendor, pull, --stack, dev, --tags, data, --dry-run]
+    exit_code: 1
+    output_contains: ["No components matched the given selector"]

@@ -1,0 +1,16 @@
+question: 192
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, vpc/blue, -s, prod, --format, json]
+    query: workspace
+    equals: prod-vpc-blue
+  - args: [describe, component, vpc/green, -s, prod, --format, json]
+    query: workspace
+    equals: prod
+  - args: [describe, component, vpc/blue, -s, prod, --format, json]
+    query: metadata.terraform_workspace_pattern
+    equals: "{stage}-{component}"
+  - args: [describe, component, vpc/blue, -s, prod, --format, json]
+    query: component
+    equals: vpc

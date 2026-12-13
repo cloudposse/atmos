@@ -1,0 +1,5 @@
+import: [orgs/acme/data/dev/_defaults]
+components:
+  terraform:
+    redshift:
+      vars: {nodes: 2}

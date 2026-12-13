@@ -1,0 +1,12 @@
+question: 54
+checks:
+  # vpc/secondary is the instance that was renamed from vpc/2.
+  - args: [describe, component, vpc/secondary, -s, plat-dev, --format, json]
+    query: workspace
+    equals: plat-dev-vpc-secondary
+  - args: [describe, component, vpc/secondary, -s, plat-dev, --format, json]
+    query: backend.workspace_key_prefix
+    equals: vpc
+  - args: [describe, component, vpc/1, -s, plat-dev, --format, json]
+    query: workspace
+    equals: plat-dev-vpc-1

@@ -1,0 +1,8 @@
+import:
+  - catalog/region
+vars:
+  stage: dev
+components:
+  terraform:
+    network: {}
+    app: {}

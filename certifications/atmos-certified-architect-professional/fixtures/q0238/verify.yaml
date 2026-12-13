@@ -1,0 +1,11 @@
+question: 238
+checks:
+  - args: [describe, component, vpc, -s, dev, --format, json, --query, '.generate["context.json"]']
+    query: owner
+    equals: platform
+  # The Helmfile component has no generate section at all.
+  - args: [describe, component, ingress, -s, dev, --format, json, --query, '{"generate": .generate}']
+    query: generate
+    equals: null
+  - args: [validate, stacks]
+    exit_code: 0

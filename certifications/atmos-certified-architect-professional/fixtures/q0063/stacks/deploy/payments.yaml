@@ -1,0 +1,13 @@
+metadata:
+  labels:
+    pci: true
+import:
+  - path: mixins/pci
+    when: !cel labels.pci == true
+vars:
+  stage: payments
+components:
+  terraform:
+    app:
+      vars:
+        team: payments

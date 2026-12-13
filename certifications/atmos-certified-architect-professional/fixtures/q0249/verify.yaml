@@ -1,0 +1,13 @@
+question: 249
+checks:
+  - args: [describe, component, vpc, -s, sandbox, --format, json]
+    query: vars.enabled
+    equals: false
+  - args: [describe, component, vpc, -s, sandbox, --format, json]
+    query: vars.nat_gateways
+    equals: 3
+  - args: [describe, component, vpc, -s, prod, --format, json]
+    query: vars.enabled
+    equals: true
+  - args: [list, components, -s, sandbox]
+    output_contains: [vpc]

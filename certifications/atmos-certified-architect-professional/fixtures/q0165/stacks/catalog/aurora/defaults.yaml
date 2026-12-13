@@ -1,0 +1,8 @@
+components:
+  terraform:
+    aurora/defaults:
+      metadata:
+        type: abstract
+        component: aurora
+      vars:
+        cluster_name: "{{ .vars.stage }}-{{ .atmos_component }}-cluster"

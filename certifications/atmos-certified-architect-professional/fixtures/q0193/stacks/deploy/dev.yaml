@@ -1,0 +1,20 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: local
+components:
+  terraform:
+    vpc:
+      backend:
+        local:
+          path: state/dev.state.json
+    dns: {}
+    app:
+      vars:
+        vpc_id: !terraform.state vpc vpc_id
+        nat_gateway_ids: !terraform.state vpc nat_gateway_ids
+    api:
+      metadata:
+        component: app
+      vars:
+        zone_id: !terraform.state dns zone_id

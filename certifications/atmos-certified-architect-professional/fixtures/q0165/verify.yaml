@@ -1,0 +1,8 @@
+question: 165
+checks:
+  - args: [describe, component, orders, -s, prod, --format, json]
+    query: vars.cluster_name
+    equals: prod-orders-cluster
+  - args: [describe, component, billing, -s, prod, --format, json]
+    query: vars.cluster_name
+    equals: prod-billing-cluster

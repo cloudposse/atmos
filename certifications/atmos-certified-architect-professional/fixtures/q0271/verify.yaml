@@ -1,0 +1,12 @@
+question: 271
+checks:
+  # null from the later base replaces the value; !unset from the later base removes the key.
+  - args: [describe, component, api, -s, prod, --format, json]
+    query: vars
+    equals: {log_level: null, memory: 512, stage: prod}
+  # With the order reversed, the later base restores both values.
+  - args: [describe, component, worker, -s, prod, --format, json]
+    query: vars
+    equals: {log_level: debug, memory: 512, sampling_rate: 0.5, stage: prod}
+  - args: [validate, stacks]
+    exit_code: 0

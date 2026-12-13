@@ -1,0 +1,6 @@
+import:
+  - catalog/base
+  - path: mixins/pci
+    when: !cel labels.pci == true
+vars:
+  stage: dev

@@ -1,0 +1,8 @@
+components:
+  terraform:
+    vpc/defaults:
+      metadata:
+        type: abstract
+        component: vpc
+      vars:
+        name: vpc

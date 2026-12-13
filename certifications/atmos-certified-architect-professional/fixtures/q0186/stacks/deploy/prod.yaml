@@ -1,0 +1,19 @@
+vars:
+  stage: prod
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-prod-tfstate
+      key: terraform.tfstate
+      region: us-east-2
+      assume_role:
+        role_arn: arn:aws:iam::111111111111:role/tfstate-read-write
+  remote_state_backend_type: s3
+  remote_state_backend:
+    s3:
+      assume_role:
+        role_arn: arn:aws:iam::111111111111:role/tfstate-read-only
+components:
+  terraform:
+    vpc: {}

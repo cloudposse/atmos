@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: block-exec
+spec:
+  policies:
+    guard:
+      on: function
+      action: deny
+      reason: Stack manifests must not run shell commands.
+      rule: input.name == 'exec'

@@ -1,0 +1,10 @@
+question: 277
+checks:
+  # The base's component locals are inherited across the import, resolved in the catalog file.
+  - args: [describe, component, sessions, -s, prod, --format, json]
+    query: vars.cluster_name
+    equals: sessions-redis-7.1
+  # The catalog's file-level local does not cross the import.
+  - args: [describe, component, sessions, -s, prod, --format, json]
+    query: vars.family
+    equals: redis<no value>

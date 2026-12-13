@@ -1,0 +1,4 @@
+vars:
+  namespace: acme
+  tenant: plat
+  stage: dev

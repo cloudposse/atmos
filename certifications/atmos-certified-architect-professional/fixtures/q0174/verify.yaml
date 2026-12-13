@@ -1,0 +1,14 @@
+question: 174
+checks:
+  - args: [describe, component, kafka, -s, dev, --format, json]
+    query: component
+    equals: msk/cluster
+  - args: [describe, component, kafka, -s, dev, --format, json]
+    query: vars.kafka_version
+    equals: "3.7.0"
+  - args: [describe, component, kafka, -s, prod, --format, json]
+    query: vars.kafka_version
+    equals: "3.6.0"
+  - args: [describe, component, kafka, -s, prod, --format, json]
+    query: vars.broker_count
+    equals: 3

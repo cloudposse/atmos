@@ -1,0 +1,8 @@
+question: 197
+checks:
+  - args: [describe, component, eks, -s, prod, --format, json]
+    query: workspace
+    equals: team-eks
+  - args: [describe, component, dns, -s, prod, --format, json]
+    query: workspace
+    equals: prod-dns

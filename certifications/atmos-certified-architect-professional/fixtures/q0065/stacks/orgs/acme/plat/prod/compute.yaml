@@ -1,0 +1,10 @@
+import:
+  - orgs/acme/plat/prod/_defaults
+  - catalog/eks
+vars:
+  layer: compute
+components:
+  terraform:
+    vpc:
+      vars:
+        stage: staging

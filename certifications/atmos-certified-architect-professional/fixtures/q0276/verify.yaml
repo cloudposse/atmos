@@ -1,0 +1,4 @@
+question: 276
+checks:
+  - args: [vendor, pull, --dry-run]
+    output_contains: ["cache (checked)\n✓ alarm (checked)\n✓ bucket (checked)\n✓ dns (checked)"]

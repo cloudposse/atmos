@@ -1,0 +1,20 @@
+vars:
+  stage: dev
+terraform:
+  backend_type: local
+  backend:
+    local:
+      # A .json name, because the repository .gitignore excludes *.tfstate files.
+      path: dev-state.json
+components:
+  terraform:
+    vpc:
+      mocks:
+        config: {a: 0, b: 2}
+        subnet_ids: [subnet-mock-1, subnet-mock-2]
+        vpc_id: vpc-mock
+    app:
+      vars:
+        config: !terraform.state vpc config
+        subnet_ids: !terraform.state vpc subnet_ids
+        vpc_id: !terraform.state vpc vpc_id

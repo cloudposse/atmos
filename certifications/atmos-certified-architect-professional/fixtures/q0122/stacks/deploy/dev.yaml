@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+import:
+  - defaults/vpc
+components:
+  terraform:
+    vpc:
+      vars:
+        nat_gateways: 1
+        flow_logs_enabled: false
