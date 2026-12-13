@@ -573,36 +573,9 @@ var RootCmd = &cobra.Command{
 		// For example, "atmos devcontainer list" should trigger the devcontainer warning.
 		experimentalCmd := findExperimentalParent(cmd)
 		if experimentalCmd != "" {
-			experimentalMode := tmpConfig.Settings.Experimental
-			if experimentalMode == "" {
-				experimentalMode = "warn-daily" // Default.
-			}
-
-			switch experimentalMode {
-			case "silence":
-				// Do nothing - completely silent.
-			case "disable":
-				// Command is registered but disabled at runtime.
-				errUtils.CheckErrorPrintAndExit(
-					errUtils.Build(errUtils.ErrExperimentalDisabled).
-						WithContext("command", experimentalCmd).
-						WithHint("Enable with settings.experimental: warn").
-						Err(),
-					"", "",
-				)
-			case "warn", "warn-daily":
-				if shouldShowExperimentalWarning(experimentalWarningKey(cmd, experimentalCmd), experimentalMode) {
-					showExperimentalCommandNotice(cmd, experimentalCmd)
-				}
-			case "error":
-				showExperimentalCommandNotice(cmd, experimentalCmd)
-				errUtils.CheckErrorPrintAndExit(
-					errUtils.Build(errUtils.ErrExperimentalRequiresIn).
-						WithContext("command", experimentalCmd).
-						WithHint("Enable with settings.experimental: warn").
-						Err(),
-					"", "",
-				)
+			key := experimentalWarningKey(cmd, experimentalCmd)
+			if err := experimentalCommandError(cmd, experimentalCmd, key, tmpConfig.Settings.Experimental); err != nil {
+				errUtils.CheckErrorPrintAndExit(err, "", "")
 			}
 		}
 
