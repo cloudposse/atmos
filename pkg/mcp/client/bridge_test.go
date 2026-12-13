@@ -372,15 +372,26 @@ func TestMapJSONSchemaType(t *testing.T) {
 func TestBridgedTool_Parameters_ArrayItems(t *testing.T) {
 	nested := map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
 	object := map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer"}}}
+	propNamedRef := map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"$ref": map[string]any{"type": "string"}},
+		"required":   []any{"$ref"},
+	}
+	nestedRef := map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"id": map[string]any{"$ref": "#/$defs/id"}},
+	}
 	cases := map[string]struct {
 		items any
 		want  map[string]any
 	}{
-		"declared": {object, object},
-		"nested":   {nested, nested},
-		"missing":  {nil, map[string]any{}},
-		"untyped":  {map[string]any{}, map[string]any{}},
-		"ref":      {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
+		"declared":           {object, object},
+		"nested":             {nested, nested},
+		"missing":            {nil, map[string]any{}},
+		"untyped":            {map[string]any{}, map[string]any{}},
+		"ref":                {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
+		"nested ref":         {nestedRef, map[string]any{}},
+		"property named ref": {propNamedRef, propNamedRef},
 	}
 
 	for name, tc := range cases {

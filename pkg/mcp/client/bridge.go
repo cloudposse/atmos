@@ -1,9 +1,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -130,14 +128,70 @@ func (t *BridgedTool) Parameters() []tools.Parameter {
 // no object schema, or one with a $ref, whose definitions are not carried over.
 func arrayItemSchema(prop map[string]any) map[string]any {
 	items, ok := prop["items"].(map[string]any)
-	if !ok {
-		return map[string]any{}
-	}
-	encoded, err := json.Marshal(items)
-	if err != nil || bytes.Contains(encoded, []byte(`"$ref":`)) {
+	if !ok || hasSchemaRef(items) {
 		return map[string]any{}
 	}
 	return items
+}
+
+var (
+	// subschemaKeywords hold a single nested JSON Schema.
+	subschemaKeywords = []string{
+		"items", "additionalItems", "additionalProperties", "contains",
+		"not", "if", "then", "else", "propertyNames",
+		"unevaluatedItems", "unevaluatedProperties", "contentSchema",
+	}
+	// subschemaMapKeywords map arbitrary names (such as property names) to nested JSON Schemas.
+	subschemaMapKeywords = []string{
+		"properties", "patternProperties", "dependentSchemas", "$defs", "definitions",
+	}
+	// subschemaListKeywords hold a list of nested JSON Schemas.
+	subschemaListKeywords = []string{
+		"allOf", "anyOf", "oneOf", "prefixItems", "items",
+	}
+)
+
+// hasSchemaRef reports whether schema or any nested subschema contains a $ref keyword.
+func hasSchemaRef(schema map[string]any) bool {
+	if _, ok := schema["$ref"]; ok {
+		return true
+	}
+	for _, key := range subschemaKeywords {
+		if sub, ok := schema[key].(map[string]any); ok && hasSchemaRef(sub) {
+			return true
+		}
+	}
+	for _, key := range subschemaMapKeywords {
+		if entries, ok := schema[key].(map[string]any); ok && mapHasSchemaRef(entries) {
+			return true
+		}
+	}
+	for _, key := range subschemaListKeywords {
+		if list, ok := schema[key].([]any); ok && listHasSchemaRef(list) {
+			return true
+		}
+	}
+	return false
+}
+
+// mapHasSchemaRef reports whether any schema value in entries contains a $ref keyword.
+func mapHasSchemaRef(entries map[string]any) bool {
+	for _, entry := range entries {
+		if sub, ok := entry.(map[string]any); ok && hasSchemaRef(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// listHasSchemaRef reports whether any schema element in list contains a $ref keyword.
+func listHasSchemaRef(list []any) bool {
+	for _, entry := range list {
+		if sub, ok := entry.(map[string]any); ok && hasSchemaRef(sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // Execute calls the tool on the external MCP server and returns a tools.Result.

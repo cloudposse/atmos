@@ -438,10 +438,24 @@ func convertGeminiItemSchema(schema map[string]interface{}) *genai.Schema {
 			result.Properties[name] = convertGeminiItemSchema(nested)
 		}
 	}
-	result.Required = stringValues(schema["required"])
+	result.Required = filterRequired(stringValues(schema["required"]), result.Properties)
 	result.Enum = stringValues(schema["enum"])
 
 	return result
+}
+
+// filterRequired keeps only required names that exist in properties.
+func filterRequired(required []string, properties map[string]*genai.Schema) []string {
+	if len(required) == 0 || len(properties) == 0 {
+		return nil
+	}
+	var filtered []string
+	for _, name := range required {
+		if _, ok := properties[name]; ok {
+			filtered = append(filtered, name)
+		}
+	}
+	return filtered
 }
 
 // allStrings reports whether value is a decoded JSON array of strings.

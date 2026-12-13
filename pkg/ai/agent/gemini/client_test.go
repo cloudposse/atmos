@@ -911,6 +911,24 @@ func TestConvertGeminiItemSchema_Nested(t *testing.T) {
 	assert.Equal(t, genai.TypeString, convertGeminiItemSchema(nil).Type)
 }
 
+func TestConvertGeminiItemSchema_DropsOrphanRequired(t *testing.T) {
+	schema := convertGeminiItemSchema(map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"id": map[string]interface{}{"type": "string"},
+			"nested": map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"name": map[string]interface{}{"type": "string"}},
+				"required":   []interface{}{"ghost"},
+			},
+		},
+		"required": []interface{}{"id", "extra"},
+	})
+
+	assert.Equal(t, []string{"id"}, schema.Required)
+	assert.Empty(t, schema.Properties["nested"].Required)
+}
+
 func TestConvertToolsToGeminiFormat_UntypedArrayItems(t *testing.T) {
 	tests := map[string]map[string]interface{}{
 		"unconstrained":                {},
