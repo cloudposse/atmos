@@ -913,12 +913,14 @@ func TestConvertGeminiItemSchema_Nested(t *testing.T) {
 
 func TestConvertToolsToGeminiFormat_UntypedArrayItems(t *testing.T) {
 	tests := map[string]map[string]interface{}{
-		"unconstrained":           {},
-		"untyped with anyOf":      {"anyOf": []interface{}{map[string]interface{}{"type": "number"}}},
-		"nested array":            {"type": "array"},
-		"untyped object property": {"type": "object", "properties": map[string]interface{}{"value": map[string]interface{}{}}},
-		"integer enum":            {"type": "integer", "enum": []interface{}{float64(1), float64(2)}},
-		"number minimum":          {"type": "number", "minimum": float64(0)},
+		"unconstrained":                {},
+		"object without properties":    {"type": "object"},
+		"object with empty properties": {"type": "object", "properties": map[string]interface{}{}},
+		"untyped with anyOf":           {"anyOf": []interface{}{map[string]interface{}{"type": "number"}}},
+		"nested array":                 {"type": "array"},
+		"untyped object property":      {"type": "object", "properties": map[string]interface{}{"value": map[string]interface{}{}}},
+		"integer enum":                 {"type": "integer", "enum": []interface{}{float64(1), float64(2)}},
+		"number minimum":               {"type": "number", "minimum": float64(0)},
 		"nested string pattern": {"type": "object", "properties": map[string]interface{}{
 			"name": map[string]interface{}{"type": "string", "pattern": "^[a-z]+$"},
 		}},

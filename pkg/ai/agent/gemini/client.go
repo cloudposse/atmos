@@ -313,7 +313,7 @@ func convertToolsToGeminiFormat(availableTools []tools.Tool) []*genai.Tool {
 // setGeminiParameters sets the parameters schema of a function declaration.
 // The genai.Schema conversion needs a type for every array element and keeps only
 // some keywords, so tools with untyped elements or other constraints (numeric
-// enums, minimum, pattern...) are declared with plain JSON Schema instead.
+// enums, minimum, pattern and so on) are declared with plain JSON Schema instead.
 func setGeminiParameters(decl *genai.FunctionDeclaration, params []tools.Parameter) {
 	for _, param := range params {
 		if param.Type == tools.ParamTypeArray && !isTypedSchema(param.ItemSchema()) {
@@ -359,17 +359,23 @@ func isTypedSchema(schema map[string]interface{}) bool {
 		items, _ := schema["items"].(map[string]interface{})
 		return isTypedSchema(items)
 	case tools.ParamTypeObject:
-		properties, _ := schema["properties"].(map[string]interface{})
-		for _, property := range properties {
-			nested, _ := property.(map[string]interface{})
-			if !isTypedSchema(nested) {
-				return false
-			}
-		}
-		return true
+		return hasTypedProperties(schema)
 	default:
 		return false
 	}
+}
+
+// hasTypedProperties reports whether an object schema declares at least one
+// property and all of them are typed. Gemini rejects an OBJECT with empty properties.
+func hasTypedProperties(schema map[string]interface{}) bool {
+	properties, _ := schema["properties"].(map[string]interface{})
+	for _, property := range properties {
+		nested, _ := property.(map[string]interface{})
+		if !isTypedSchema(nested) {
+			return false
+		}
+	}
+	return len(properties) > 0
 }
 
 // mapGeminiType maps a parameter type to a Gemini Type.
