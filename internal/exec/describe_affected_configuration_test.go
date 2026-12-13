@@ -606,3 +606,61 @@ func TestAffectedSpaceliftAdminStackWithOutputBoundContext(t *testing.T) {
 		})
 	}
 }
+
+func TestSpaceliftAdminCandidateOrder(t *testing.T) {
+	t.Parallel()
+
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .stage", ComponentOutput: true}.Encode()
+	enabled := map[string]any{"spacelift": map[string]any{"workspace_enabled": true}}
+	disabled := map[string]any{"spacelift": map[string]any{"workspace_enabled": false}}
+	for _, tc := range []struct {
+		name      string
+		stage     string
+		settings  map[string]any
+		wantError bool
+	}{
+		{"missing settings", output, nil, false},
+		{"missing Spacelift", output, map[string]any{}, false},
+		{"disabled possible match", output, disabled, false},
+		{"disabled definite match", "dev", disabled, true},
+	} {
+		for _, order := range [][]string{{"candidate", "valid"}, {"valid", "candidate"}} {
+			t.Run(tc.name+"/"+order[0]+" first", func(t *testing.T) {
+				t.Parallel()
+
+				config := &schema.AtmosConfiguration{Stacks: schema.Stacks{NamePattern: "{tenant}-{stage}"}}
+				selector := spaceliftAdminSelector{
+					config: config, info: &schema.ConfigAndStacksInfo{},
+					context: schema.Context{Component: "admin", Tenant: "acme", Stage: "dev"},
+					prefix:  "acme-dev",
+				}
+				inventory := func(yield func(string, any) bool) {
+					for _, stack := range order {
+						stage, workspace := "dev", enabled
+						if stack == "candidate" {
+							stage, workspace = tc.stage, tc.settings
+						}
+						admin := map[string]any{"vars": map[string]any{"tenant": "acme", "stage": stage}}
+						if workspace != nil {
+							admin["settings"] = workspace
+						}
+						components := map[string]any{"terraform": map[string]any{"admin": admin}}
+						if !yield(stack, map[string]any{"components": components}) {
+							return
+						}
+					}
+				}
+				var affected []schema.Affected
+				err := selector.appendMatches(inventory, &affected, false)
+				if tc.wantError {
+					require.ErrorContains(t, err, "Spacelift workspace disabled")
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, affected, 1)
+				require.Equal(t, "admin", affected[0].Component)
+				require.Equal(t, "valid", affected[0].Stack)
+			})
+		}
+	}
+}
