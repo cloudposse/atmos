@@ -518,3 +518,49 @@ func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
 		require.Empty(t, dep.Dependents)
 	}
 }
+
+func TestAffectedSpaceliftAdminStackScansUnrelatedAttributes(t *testing.T) {
+	t.Parallel()
+
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .attrs", ComponentOutput: true}.Encode()
+	for _, tc := range []struct {
+		name       string
+		attributes any
+		wantError  bool
+	}{
+		{name: "output binding", attributes: output},
+		{name: "concrete list", attributes: []any{"blue", "green"}},
+		{name: "invalid concrete scalar", attributes: "blue", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := &schema.AtmosConfiguration{}
+			config.Stacks.NamePattern = "{stage}"
+			vars := map[string]any{"attributes": tc.attributes}
+			components := map[string]any{
+				"unrelated": map[string]any{"vars": vars},
+				"producer":  map[string]any{},
+				"admin": map[string]any{
+					"vars":     map[string]any{"stage": "dev"},
+					"settings": map[string]any{"spacelift": map[string]any{"workspace_enabled": true}},
+				},
+			}
+			stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+			settings := map[string]any{"spacelift": map[string]any{
+				"admin_stack_selector": map[string]any{"component": "admin", "stage": "dev"},
+			}}
+			var affected []schema.Affected
+			_, err := addAffectedSpaceliftAdminStack(config, &affected, &settings, &stacks, "dev", "workload", &schema.ConfigAndStacksInfo{}, false)
+			require.Equal(t, tc.attributes, vars["attributes"])
+			if tc.wantError {
+				require.ErrorContains(t, err, "attributes")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, affected, 1)
+			require.Equal(t, "admin", affected[0].Component)
+			require.Equal(t, "dev", affected[0].Stack)
+		})
+	}
+}

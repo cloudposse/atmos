@@ -529,13 +529,17 @@ func addAffectedSpaceliftAdminStack(
 						if componentSection, ok := compSection.(map[string]any); ok {
 
 							if componentVarsSection, ok = componentSection["vars"].(map[string]any); !ok {
-								return affectedList, nil
+								continue
 							}
 
 							var context schema.Context
-							err = mapstructure.Decode(componentVarsSection, &context)
+							err = decodeDependencyContext(componentVarsSection, &context)
 							if err != nil {
 								return nil, err
+							}
+
+							if componentName != adminStackContext.Component {
+								continue
 							}
 
 							var contextPrefix string
@@ -555,7 +559,7 @@ func addAffectedSpaceliftAdminStack(
 								return nil, err
 							}
 
-							if adminStackContext.Component == componentName && adminStackContextPrefix == contextPrefix {
+							if adminStackContextPrefix == contextPrefix {
 								if componentSettingsSection, ok = componentSection[cfg.SettingsSectionName].(map[string]any); !ok {
 									return affectedList, nil
 								}
