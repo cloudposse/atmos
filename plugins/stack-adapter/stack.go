@@ -51,6 +51,9 @@ func loadStack(project fs.FS, dir string, catalog bool) (*stack, error) {
 		return nil, err
 	}
 	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
 		deployment := strings.HasSuffix(entry.Name(), ".tfdeploy.hcl")
 		if deployment && catalog || !deployment && !strings.HasSuffix(entry.Name(), ".tfcomponent.hcl") {
 			continue

@@ -64,16 +64,38 @@ func ResolvedIntegrationName(name string) string {
 	return name
 }
 
+func contextPatternValues(context *schema.Context) map[string]string {
+	return map[string]string{
+		"{namespace}": context.Namespace, "{tenant}": context.Tenant,
+		"{environment}": context.Environment, "{stage}": context.Stage,
+	}
+}
+
+// ContextPatternMayMatchOutput checks whether two unequal prefixes could match
+// after evaluating component outputs. Every concrete pattern field must agree.
+func ContextPatternMayMatchOutput(pattern string, selector, candidate *schema.Context) bool {
+	selected, actual := contextPatternValues(selector), contextPatternValues(candidate)
+	unresolved := false
+	for _, token := range strings.Split(pattern, contextSeparator) {
+		want, got := selected[token], actual[token]
+		if want == got {
+			continue
+		}
+		if !yamlsource.ContainsComponentOutput(want) && !yamlsource.ContainsComponentOutput(got) {
+			return false
+		}
+		unresolved = true
+	}
+	return unresolved
+}
+
 // GetContextPrefix calculates context prefix from the context.
 func GetContextPrefix(stack string, context *schema.Context, stackNamePattern string, stackFile string) (string, error) {
 	if len(stackNamePattern) == 0 {
 		return "", errUtils.ErrMissingStackNameTemplateAndPattern
 	}
 
-	values := map[string]string{
-		"{namespace}": context.Namespace, "{tenant}": context.Tenant,
-		"{environment}": context.Environment, "{stage}": context.Stage,
-	}
+	values := contextPatternValues(context)
 	var parts []string
 	for _, token := range strings.Split(stackNamePattern, contextSeparator) {
 		value, known := values[token]

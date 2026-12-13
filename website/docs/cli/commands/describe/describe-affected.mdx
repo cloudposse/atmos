@@ -197,7 +197,11 @@ an input such as `component.network.cidr` by its producer and output name. CI ca
 run `atmos describe affected --base HEAD~1` before the first deployment and for
 discovery-only deployments managed by HCP Terraform. The comparison uses the
 declared dependency and its source files, so you can leave the deployment out
-of `managed_stacks`. An explicit `!terraform.state` in an Atmos manifest still
+of `managed_stacks`. To include unchanged consumers of a changed producer as
+separate CI matrix entries, use `--include-dependents --flatten` as shown in
+[Filtering and Flattening Dependents](#filtering-and-flattening-dependents).
+
+An explicit `!terraform.state` in an Atmos manifest still
 uses the normal function evaluation rules. Pass `--process-functions=false` to
 compare those expressions without reading their state.
 :::
