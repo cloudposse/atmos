@@ -76,6 +76,11 @@ func NewProvenanceEntry(params ProvenanceEntryParams) *ProvenanceEntry {
 	}
 }
 
+// MatchesValue reports whether this entry records the supplied authored value.
+func (p *ProvenanceEntry) MatchesValue(value any) bool {
+	return p != nil && p.ValueHash == hashValue(value)
+}
+
 // String returns a human-readable representation of the provenance entry.
 func (p *ProvenanceEntry) String() string {
 	if p == nil {

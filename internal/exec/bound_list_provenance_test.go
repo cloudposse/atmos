@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,6 +68,77 @@ terraform:
 			text := p.RenderComponentProvenance(map[string]any{"vars": vars}, result.MergeContext, &config, result.StackFile, result.ComponentSection)
 			for _, pattern := range tc.origins {
 				require.Regexp(t, pattern, text)
+			}
+		})
+	}
+}
+
+func TestBoundListBaseReplacementOrigins(t *testing.T) {
+	const manifest = `name: prod
+components:
+  terraform:
+    a:
+      metadata: {type: abstract}
+      vars:
+        items:
+          - A
+    b:
+      metadata: {type: abstract}
+      settings: {list_merge_strategy: %s}
+      vars:
+        %s
+    c:
+      metadata: {type: abstract}
+      settings: {list_merge_strategy: %s}
+      vars:
+        items:
+          - C
+    app:
+      metadata: {inherits: [%s]}
+      settings:
+        list_merge_strategy: append
+        configuration:
+          provider: adapter
+          stack_variable_inputs:
+            items:
+              name: values
+              default: [D]
+              default_origin: {file: defaults.tfcomponent.hcl, line: 7}
+      vars:
+        items:
+          - L
+`
+	origins := map[string]string{
+		"D": `defaults\.tfcomponent\.hcl:7\b`,
+		"A": `prod\.yaml:8\b`, "B": `prod\.yaml:13\b`, "C": `prod\.yaml:19\b`, "L": `prod\.yaml:33\b`,
+	}
+	for _, tc := range []struct {
+		name, b, c, bVars, inherits string
+		want                        []string
+	}{
+		{"replace", "replace", "append", "items: [B]", "a,b", []string{"D", "B", "L"}},
+		{"replace then append", "replace", "append", "items: [B]", "a,b,c", []string{"D", "B", "C", "L"}},
+		{"append then replace", "append", "replace", "items: [B]", "a,b,c", []string{"D", "C", "L"}},
+		{"all append", "append", "append", "items: [B]", "a,b,c", []string{"D", "A", "B", "C", "L"}},
+		{"empty replacement", "replace", "append", "items: []", "a,b,c", []string{"D", "C", "L"}},
+		{"unrelated replacement", "replace", "append", "other: [B]", "a,b,c", []string{"D", "A", "C", "L"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := bindingTestConfig(t, fmt.Sprintf(manifest, tc.b, tc.bVars, tc.c, tc.inherits))
+			config.TrackProvenance = true
+			result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{
+				AtmosConfig: &config, Component: "app", ComponentType: "terraform", Stack: "prod", ProcessTemplates: true, ProcessYamlFunctions: true,
+			})
+			require.NoError(t, err)
+			vars := result.ComponentSection["vars"].(map[string]any)
+			items := vars["items"].([]any)
+			require.Len(t, items, len(tc.want))
+			for i, item := range tc.want {
+				require.Equal(t, item, items[i])
+			}
+			text := p.RenderComponentProvenance(map[string]any{"vars": vars}, result.MergeContext, &config, result.StackFile, result.ComponentSection)
+			for _, item := range tc.want {
+				require.Regexp(t, "- "+item+`[^\n]*`+origins[item], text)
 			}
 		})
 	}

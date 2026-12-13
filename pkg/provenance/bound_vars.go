@@ -12,6 +12,7 @@ import (
 )
 
 type boundVarSource struct {
+	componentEnd  int
 	stackStrategy string
 	appendDefault []any
 	stackVar      string
@@ -21,7 +22,7 @@ type boundVarSource struct {
 
 // Build the lookup from the unfiltered component so the already-resolved base component
 // chain remains available even when the user chooses the schema-only output.
-func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) map[string]boundVarSource {
+func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration, ctx *m.MergeContext) map[string]boundVarSource {
 	settings, _ := section["settings"].(map[string]any)
 	if !schema.ConfigurationOwned(settings) {
 		return nil
@@ -50,10 +51,12 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
 		source := boundVarSource{
 			paths: paths, stackVar: name,
+			componentEnd:  len(paths) - 2,
 			stackStrategy: stackStrategy,
 		}
 		if appendBoundLists(settings, config) {
 			source.appendDefault, _ = binding["default"].([]any)
+			source.componentEnd -= discardedBaseCount(ctx, bases, input)
 		}
 		var loc struct {
 			File string
@@ -65,6 +68,19 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration) ma
 		result[input] = source
 	}
 	return result
+}
+
+// Bases are ordered from highest precedence to lowest. Once a base replaces
+// this input, earlier bases no longer contribute indices to the component list.
+func discardedBaseCount(ctx *m.MergeContext, bases []string, input string) int {
+	for i, base := range bases {
+		prefix := "components.terraform." + base
+		strategy := authoredEntry(ctx, prefix+".settings.list_merge_strategy")
+		if strategy.MatchesValue(m.ListMergeStrategyReplace) && authoredEntry(ctx, prefix+".vars."+input) != nil {
+			return len(bases) - i - 1
+		}
+	}
+	return 0
 }
 
 func stackListStrategy(config *schema.AtmosConfiguration) string {
@@ -103,7 +119,7 @@ func (src *boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m
 // Paths are stored in lookup precedence order. Appending consumes the same
 // layers in the opposite order, with index zero local to each layer.
 func (src *boundVarSource) componentListEntry(ctx *m.MergeContext, index int, tail string) *m.ProvenanceEntry {
-	componentPaths := src.paths[:len(src.paths)-2]
+	componentPaths := src.paths[:src.componentEnd]
 	for _, path := range slices.Backward(componentPaths) {
 		parent := authoredEntry(ctx, path)
 		if parent == nil {
