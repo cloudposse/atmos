@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,10 +26,14 @@ func TestInstallViewportOnTerminal(t *testing.T) {
 		require.NoError(t, iolib.Initialize())
 		err := RunInstallViewport("Installing sample (brew)", func(w io.Writer) error {
 			w.(interface{ SetInstallRows([]string) }).SetInstallRows([]string{"Installing native@1.2"})
+			// Publish one batch so every rendered frame sees either no manager
+			// rows or the complete batch. The PTY transcript retains earlier frames.
+			var rows strings.Builder
 			for i := range 12 {
-				if _, err := fmt.Fprintf(w, "manager-line-%02d\n", i); err != nil {
-					return err
-				}
+				fmt.Fprintf(&rows, "manager-line-%02d\n", i)
+			}
+			if _, err := io.WriteString(w, rows.String()); err != nil {
+				return err
 			}
 			deadline := time.Now().Add(10 * time.Second)
 			for time.Now().Before(deadline) {
@@ -83,7 +88,9 @@ func TestInstallViewportOnTerminal(t *testing.T) {
 	require.NoError(t, captured.err)
 	require.Contains(t, captured.output, "Installing native@1.2")
 	require.Contains(t, captured.output, "Installing sample (brew)")
-	require.Contains(t, captured.output, "manager-line-07")
+	for i := 7; i < 12; i++ {
+		require.Contains(t, captured.output, fmt.Sprintf("manager-line-%02d", i))
+	}
 	require.NotContains(t, captured.output, "manager-line-06")
 	require.FileExists(t, release)
 }

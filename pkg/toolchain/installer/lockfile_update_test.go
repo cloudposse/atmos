@@ -399,13 +399,20 @@ func TestInterruptedInstallationVisibility(t *testing.T) {
 }
 
 func TestPendingMarkerErrorCauses(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "not-a-directory")
-	require.NoError(t, os.WriteFile(p, nil, 0o600))
-	inst := &Installer{binDir: p, useLockFile: true, lockFilePath: "project.lock.yaml"}
+	// A NUL is invalid on both Windows and Unix. A file used as a parent
+	// can instead be reported as a missing path on Windows.
+	invalidDir := t.TempDir() + "\x00"
+	inst := &Installer{binDir: invalidDir, useLockFile: true, lockFilePath: "project.lock.yaml"}
 	_, createErr := inst.beginLockRecord(&registry.Tool{RepoOwner: "org", RepoName: "tool"}, "1", &verification.Result{Checksum: "verified"})
-	for _, err := range []error{createErr, finishLockRecord(filepath.Join(p, "marker")), inst.checkPendingLock("org", "tool", "1")} {
-		require.ErrorIs(t, err, ErrFileOperation)
-		var fsErr *os.PathError
-		require.ErrorAs(t, err, &fsErr)
+	for name, err := range map[string]error{
+		"create":  createErr,
+		"remove":  finishLockRecord(filepath.Join(invalidDir, "marker")),
+		"inspect": inst.checkPendingLock("org", "tool", "1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, err, ErrFileOperation)
+			var fsErr *os.PathError
+			require.ErrorAs(t, err, &fsErr)
+		})
 	}
 }
