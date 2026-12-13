@@ -337,6 +337,8 @@ func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepT
 		ctx = context.Background()
 	}
 	switch stepType {
+	case "container":
+		return auth.WithUnverifiedCredentialEnvironment(ctx)
 	case schema.TaskTypeShell:
 		if containerStep {
 			return auth.WithUnverifiedCredentialEnvironment(ctx)

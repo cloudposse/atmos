@@ -96,6 +96,16 @@ components:
         env:
           AWS_ACCESS_KEY_ID: another-key
           AWS_SECRET_ACCESS_KEY: another-secret
+  container-env:
+    steps:
+      - type: container
+        identity: operator
+        env:
+          AWS_ACCESS_KEY_ID: container-key
+          AWS_SECRET_ACCESS_KEY: container-secret
+        with:
+          image: example.invalid/synthetic:local
+          command: echo child-launched
   terminal:
     steps:
       - type: shell
@@ -299,6 +309,11 @@ spec:
 	assert.Contains(t, output, "Denied by synthetic-session/require-target", "host profile cannot prove a container target")
 	assert.NotContains(t, output, "child-launched")
 
+	output, err = run(t, "workflow", "container-env", "-f", "demo", "--dry-run")
+	require.Error(t, err)
+	assert.Contains(t, output, "Denied by synthetic-session/require-target")
+	assert.NotContains(t, output, "child-launched")
+
 	output, err = run(t, "workflow", "script-override", "-f", "demo")
 	require.Error(t, err)
 	assert.Contains(t, output, "Denied by synthetic-session/require-target")
@@ -342,6 +357,10 @@ spec:
 		assert.Contains(t, output, "Denied by synthetic-session/require-target")
 		assert.NotContains(t, output, "child-launched")
 	}
+
+	policy("input.delivery == 'environment' && !(has(input.identity) && input.identity == 'operator' && !has(input.aws))")
+	output, err = run(t, "workflow", "container-env", "-f", "demo", "--dry-run")
+	require.NoError(t, err, "container handoff must retain identity without asserting a host AWS target: %s", output)
 
 	policy("input.delivery == 'identity' && !(input.command_path == ['aws', 'credential-process'] && " + target + ")")
 	output, err = run(t, "aws", "credential-process", "--identity=operator")
