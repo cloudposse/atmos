@@ -11,3 +11,8 @@ paths:
   .github/workflows/*:
     ignore:
       - '^specifying action "\$/\.github/actions/[A-Za-z0-9_/-]+" in invalid format because ref is missing\.'
+  # These two workflows retain pending deploys and cleanups in the same PR queue.
+  # GitHub supports queue: max at workflow and job level. The pinned linter predates it.
+  ".github/workflows/website-preview-{deploy,destroy}.yml":
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'

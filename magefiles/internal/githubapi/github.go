@@ -40,6 +40,12 @@ type Run struct {
 	} `json:"head_repository"`
 	PullRequests []struct {
 		Number int `json:"number"`
+		Base   struct {
+			SHA string `json:"sha"`
+		} `json:"base"`
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
 	} `json:"pull_requests"`
 }
 

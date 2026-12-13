@@ -1,79 +1,84 @@
 name: "Website Preview Destroy"
 
 on:
+  workflow_run:
+    workflows: [Quality Gate Signal]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Closed pull request number
+        type: number
+        required: true
+      head_sha:
+        description: Expected full PR head SHA
+        type: string
+        required: true
 
-  pull_request_target:
-    types:
-      - closed
-
-# Least-privilege default; the job below declares its own narrower
-# job-level permissions that override this baseline.
-permissions:
-  contents: read
-
-env:
-  AWS_REGION: us-east-2
-  IAM_ROLE_ARN: arn:aws:iam::068007702576:role/cplive-plat-ue2-dev-atmos-docs-gha
-  IAM_ROLE_SESSION_NAME: cloudposse-atmos-ci-destroy-pr-${{ github.event.pull_request.number }}
-  S3_BUCKET_NAME: cplive-plat-ue2-dev-atmos-docs-origin
-  PR_NUMBER: ${{ github.event.pull_request.number }}
+permissions: {}
 
 jobs:
-  website-destroy-preview:
-    # Do not deploy the website to the preview environment if the PR has the label 'website-no-deploy'
-    if: ${{ !contains(github.event.*.labels.*.name, 'website-no-deploy') }}
-
+  resolve:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
-    # id-token: write is needed to interact with GitHub's OIDC token endpoint
-    # (Configure AWS Credentials); deployments: write to inactivate the
-    # deployment below.
     permissions:
       contents: read
-      id-token: write
-      deployments: write
-
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      sha: ${{ steps.pr.outputs.sha }}
     steps:
       - name: Harden Runner
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          policies: >-
-            github-api
-            github-actions
-            website-preview-storage
+          policies: github github-api github-archives
+      - name: Resolve closed PR
+        id: pr
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          operation: resolve-closed
+
+  website-destroy-preview:
+    needs: resolve
+    if: needs.resolve.outputs.number != ''
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: Website Preview Deploy-pr-${{ needs.resolve.outputs.number }}
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+      deployments: write
+    steps:
+      - name: Harden Runner
+        uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          policies: github github-archives github-actions website-preview-storage
+      - name: Verify deployment ownership under the preview lock
+        id: target
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          operation: cleanup-target
+          pr-number: ${{ needs.resolve.outputs.number }}
+          expected-sha: ${{ needs.resolve.outputs.sha }}
       - name: Configure AWS Credentials
+        if: steps.target.outputs.deployment != ''
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          aws-region: ${{ env.AWS_REGION }}
-          role-to-assume: ${{ env.IAM_ROLE_ARN }}
-          role-session-name: ${{ env.IAM_ROLE_SESSION_NAME }}
-
-      - name: Delete S3 Bucket PR Folder
-        run: |
-          aws sts get-caller-identity
-          aws s3 rm s3://${{ env.S3_BUCKET_NAME }}/ --recursive --exclude "*" --include "pr-${{ env.PR_NUMBER }}/*"
-
-      # see https://dev.to/bobheadxi/branch-previews-with-google-app-engine-and-github-actions-3pco
-      - name: extract branch name
-        id: get_branch
-        shell: bash
+          aws-region: us-east-2
+          role-to-assume: arn:aws:iam::068007702576:role/cplive-plat-ue2-dev-atmos-docs-gha
+          role-session-name: cloudposse-atmos-ci-destroy-pr-${{ needs.resolve.outputs.number }}
+      - name: Clean up the verified closed preview
+        if: steps.target.outputs.deployment != ''
+        uses: $/.github/actions/website-preview # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         env:
-          PR_HEAD: ${{ github.head_ref }}
-        run: echo "branch=$(echo ${PR_HEAD#refs/heads/} | tr / -)" >> $GITHUB_OUTPUT
-
-      - name: Seek deployment
-        uses: cloudposse/github-action-seek-deployment@9c18326d279eaf1683777086a61ca3c744aeb246 # 0.1.1
-        id: deployment
+          S3_BUCKET_NAME: cplive-plat-ue2-dev-atmos-docs-origin
         with:
-          environment: preview
-          github-token: ${{ github.token }}
-          ref: ${{ steps.get_branch.outputs.branch }}
-          status: success
-
-      - name: Inactivate deployment
-        uses: chrnorm/deployment-status@6df8d036fd2fee9eb82936733953da1f8382b41e # v2.0.4
-        if: ${{ steps.deployment.outputs.id != '' }}
-        with:
-          state: inactive
-          token: ${{ github.token }}
-          deployment-id: ${{ steps.deployment.outputs.id }}
+          operation: cleanup
+          pr-number: ${{ needs.resolve.outputs.number }}
+          expected-sha: ${{ needs.resolve.outputs.sha }}
+          deployment-id: ${{ steps.target.outputs.deployment }}
