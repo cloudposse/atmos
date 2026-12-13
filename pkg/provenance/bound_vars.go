@@ -12,12 +12,13 @@ import (
 )
 
 type boundVarSource struct {
-	componentEnd  int
-	stackStrategy string
-	appendDefault []any
-	stackVar      string
-	paths         []string
-	fallback      *m.ProvenanceEntry
+	baseItems      []baseListItem
+	componentPaths []string
+	stackStrategy  string
+	appendDefault  []any
+	stackVar       string
+	paths          []string
+	fallback       *m.ProvenanceEntry
 }
 
 // Build the lookup from the unfiltered component so the already-resolved base component
@@ -45,18 +46,19 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration, ct
 			prefix + "overrides.vars." + input, "terraform.overrides.vars." + input, "overrides.vars." + input,
 			prefix + "vars." + input,
 		}
+		componentPaths := paths
 		for _, base := range bases {
 			paths = append(paths, "components.terraform."+base+".vars."+input)
 		}
 		paths = append(paths, "terraform.vars."+name, "vars."+name)
 		source := boundVarSource{
 			paths: paths, stackVar: name,
-			componentEnd:  len(paths) - 2,
-			stackStrategy: stackStrategy,
+			componentPaths: componentPaths,
+			stackStrategy:  stackStrategy,
 		}
 		if appendBoundLists(settings, config) {
 			source.appendDefault, _ = binding["default"].([]any)
-			source.componentEnd -= discardedBaseCount(ctx, bases, input)
+			source.baseItems = mergedBaseListItems(ctx, bases, input)
 		}
 		var loc struct {
 			File string
@@ -70,17 +72,56 @@ func boundVarPaths(section map[string]any, config *schema.AtmosConfiguration, ct
 	return result
 }
 
-// Bases are ordered from highest precedence to lowest. Once a base replaces
-// this input, earlier bases no longer contribute indices to the component list.
-func discardedBaseCount(ctx *m.MergeContext, bases []string, input string) int {
-	for i, base := range bases {
-		prefix := "components.terraform." + base
-		strategy := authoredEntry(ctx, prefix+".settings.list_merge_strategy")
-		if strategy.MatchesValue(m.ListMergeStrategyReplace) && authoredEntry(ctx, prefix+".vars."+input) != nil {
-			return len(bases) - i - 1
+// Paths include the index local to their author, even when the rendered index
+// changes after a later append. Positional overlays can contribute map children.
+type baseListItem struct {
+	path     string
+	overlays []string
+}
+
+func (item *baseListItem) entry(ctx *m.MergeContext, tail string) *m.ProvenanceEntry {
+	if strings.HasPrefix(tail, ".") {
+		for _, path := range slices.Backward(item.overlays) {
+			if entry := authoredEntry(ctx, path+tail); entry != nil {
+				return entry
+			}
 		}
 	}
-	return 0
+	return authoredEntry(ctx, item.path+tail)
+}
+
+// Replay base list strategies in the same order that the stack processor
+// accumulates inherited vars. The component and its overrides append afterward.
+func mergedBaseListItems(ctx *m.MergeContext, bases []string, input string) []baseListItem {
+	var items []baseListItem
+	for _, base := range slices.Backward(bases) {
+		prefix := "components.terraform." + base
+		path := prefix + ".vars." + input
+		list := authoredEntry(ctx, path)
+		if list == nil {
+			continue
+		}
+		strategy := authoredEntry(ctx, prefix+".settings.list_merge_strategy")
+		items = mergeBaseListItems(items, path, list.ListLength, strategy)
+	}
+	return items
+}
+
+func mergeBaseListItems(items []baseListItem, path string, length int, strategy *m.ProvenanceEntry) []baseListItem {
+	overlap := 0
+	switch {
+	case strategy.MatchesValue(m.ListMergeStrategyReplace):
+		items = nil
+	case strategy.MatchesValue(m.ListMergeStrategyMerge):
+		overlap = min(len(items), length)
+	}
+	for i := range overlap {
+		items[i].overlays = append(items[i].overlays, indexedPath(path, i, ""))
+	}
+	for i := overlap; i < length; i++ {
+		items = append(items, baseListItem{path: indexedPath(path, i, "")})
+	}
+	return items
 }
 
 func stackListStrategy(config *schema.AtmosConfiguration) string {
@@ -119,8 +160,11 @@ func (src *boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m
 // Paths are stored in lookup precedence order. Appending consumes the same
 // layers in the opposite order, with index zero local to each layer.
 func (src *boundVarSource) componentListEntry(ctx *m.MergeContext, index int, tail string) *m.ProvenanceEntry {
-	componentPaths := src.paths[:src.componentEnd]
-	for _, path := range slices.Backward(componentPaths) {
+	if index < len(src.baseItems) {
+		return src.baseItems[index].entry(ctx, tail)
+	}
+	index -= len(src.baseItems)
+	for _, path := range slices.Backward(src.componentPaths) {
 		parent := authoredEntry(ctx, path)
 		if parent == nil {
 			// A sparse context can have an element position without a list position.

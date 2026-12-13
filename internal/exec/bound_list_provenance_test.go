@@ -2,6 +2,7 @@ package exec
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,6 +88,7 @@ components:
       settings: {list_merge_strategy: %s}
       vars:
         %s
+%s
     c:
       metadata: {type: abstract}
       settings: {list_merge_strategy: %s}
@@ -110,12 +112,18 @@ components:
 `
 	origins := map[string]string{
 		"D": `defaults\.tfcomponent\.hcl:7\b`,
-		"A": `prod\.yaml:8\b`, "B": `prod\.yaml:13\b`, "C": `prod\.yaml:19\b`, "L": `prod\.yaml:33\b`,
+		"A": `prod\.yaml:8\b`, "B": `prod\.yaml:13\b`, "E": `prod\.yaml:14\b`,
+		"C": `prod\.yaml:20\b`, "L": `prod\.yaml:34\b`,
 	}
 	for _, tc := range []struct {
 		name, b, c, bVars, inherits string
 		want                        []string
 	}{
+		{"equal positional bases", "merge", "append", "items: [B]", "a,b", []string{"D", "A", "L"}},
+		{"longer positional base", "merge", "append", "items: [B,\n          E]", "a,b", []string{"D", "A", "E", "L"}},
+		{"shorter positional base", "append", "merge", "items: [B]", "a,b,c", []string{"D", "A", "B", "L"}},
+		{"replace then positional", "replace", "merge", "items: [B]", "a,b,c", []string{"D", "B", "L"}},
+		{"positional then append", "merge", "append", "items: [B,\n          E]", "a,b,c", []string{"D", "A", "E", "C", "L"}},
 		{"replace", "replace", "append", "items: [B]", "a,b", []string{"D", "B", "L"}},
 		{"replace then append", "replace", "append", "items: [B]", "a,b,c", []string{"D", "B", "C", "L"}},
 		{"append then replace", "append", "replace", "items: [B]", "a,b,c", []string{"D", "C", "L"}},
@@ -124,7 +132,8 @@ components:
 		{"unrelated replacement", "replace", "append", "other: [B]", "a,b,c", []string{"D", "A", "C", "L"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config := bindingTestConfig(t, fmt.Sprintf(manifest, tc.b, tc.bVars, tc.c, tc.inherits))
+			firstLine, secondLine, _ := strings.Cut(tc.bVars, "\n")
+			config := bindingTestConfig(t, fmt.Sprintf(manifest, tc.b, firstLine, secondLine, tc.c, tc.inherits))
 			config.TrackProvenance = true
 			result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{
 				AtmosConfig: &config, Component: "app", ComponentType: "terraform", Stack: "prod", ProcessTemplates: true, ProcessYamlFunctions: true,
