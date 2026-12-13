@@ -1,0 +1,13 @@
+import:
+  - catalog/worker
+vars:
+  stage: prod
+components:
+  terraform:
+    worker:
+      metadata:
+        component: worker
+        inherits:
+          - worker/defaults
+      vars:
+        replicas: 4

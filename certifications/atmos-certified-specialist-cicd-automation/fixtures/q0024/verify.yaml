@@ -1,0 +1,8 @@
+question: 24
+checks:
+  - args: [describe, component, eks-blue, -s, staging, --format, json, --query, '.settings.pro.pull_request.synchronize.workflows."atmos-terraform-plan.yaml".inputs.runner']
+    output_contains: ['"gpu-builder"']
+  - args: [describe, component, eks-green, -s, staging, --format, json, --query, '.settings.pro.pull_request.synchronize.workflows."atmos-terraform-plan.yaml".inputs.runner']
+    output_contains: ['"ubuntu-latest"']
+  - args: [validate, stacks]
+    exit_code: 0

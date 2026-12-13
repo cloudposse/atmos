@@ -1,0 +1,12 @@
+question: 177
+checks:
+  - args: [list, dependencies, web, -s, staging, --direction, forward, --format, json]
+    query: "[0]"
+    equals:
+      component: web
+      stack: staging
+      depends_on:
+        - component: cluster
+          stack: staging
+  - args: [list, dependencies, web, -s, staging, --direction, forward]
+    output_contains: [cluster, network]

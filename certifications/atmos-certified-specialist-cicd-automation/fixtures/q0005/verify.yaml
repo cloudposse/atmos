@@ -1,0 +1,8 @@
+question: 5
+checks:
+  - args: [describe, config, --format, json]
+    query: toolchain.install
+    equals: declared
+  - args: [describe, config, --format, json, --edition, "2026-12"]
+    query: toolchain.install
+    equals: auto

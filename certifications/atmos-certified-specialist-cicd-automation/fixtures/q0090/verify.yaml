@@ -1,0 +1,11 @@
+question: 90
+checks:
+  - args: [list, aliases, --format, json]
+    output_contains:
+      - '"Alias": "svc rs"'
+      - '"Command": "svc restart"'
+      - '"Type": "custom"'
+      - '"Alias": "tfa"'
+      - '"Type": "configured"'
+  - args: [svc, rs, --help]
+    output_contains: ["restart, rs"]

@@ -1,0 +1,5 @@
+import:
+  - catalog/services
+vars:
+  stage: dev
+  region: use1

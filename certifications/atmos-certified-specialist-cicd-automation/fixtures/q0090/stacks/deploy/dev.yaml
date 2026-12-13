@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    cache:
+      vars:
+        node_type: cache.t3.micro

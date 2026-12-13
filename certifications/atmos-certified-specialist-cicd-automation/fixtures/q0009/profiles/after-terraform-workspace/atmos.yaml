@@ -1,0 +1,3 @@
+# Loads a stack whose only hook event is after.terraform.workspace (a wrong option of question 9).
+stacks:
+  base_path: "negative/after-terraform-workspace"

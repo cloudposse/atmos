@@ -183,8 +183,13 @@ func validateCertArgs(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%w: empty args", errCertCommandNotAllowed)
 	}
+	// Help in any form (--help, -h, --help=all, --help=hidden) only prints text. Arguments after "--" belong
+	// to the wrapped tool, so a help flag there does not make the Atmos command safe.
 	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
+		if arg == "--" {
+			break
+		}
+		if arg == "--help" || arg == "-h" || strings.HasPrefix(arg, "--help=") {
 			return nil
 		}
 	}
@@ -303,6 +308,8 @@ func TestCertQuery(t *testing.T) {
 func TestValidateCertArgs(t *testing.T) {
 	require.NoError(t, validateCertArgs([]string{"describe", "component", "vpc", "-s", "dev"}))
 	require.NoError(t, validateCertArgs([]string{"hello", "--help"}))
+	require.NoError(t, validateCertArgs([]string{"release", "images", "--help=hidden"}))
+	require.ErrorIs(t, validateCertArgs([]string{"terraform", "apply", "vpc", "-s", "dev", "--", "--help"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"terraform", "apply", "vpc", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"auth", "login"}), errCertCommandNotAllowed)
 	require.NoError(t, validateCertArgs([]string{"auth", "validate"}))

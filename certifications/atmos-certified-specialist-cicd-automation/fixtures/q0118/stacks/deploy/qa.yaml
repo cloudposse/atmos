@@ -1,0 +1,19 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.20.0.0/16
+    cluster:
+      dependencies:
+        components:
+          - name: network
+    dns-zone:
+      dependencies:
+        components:
+          - name: network
+    web:
+      dependencies:
+        components:
+          - name: cluster

@@ -1,0 +1,9 @@
+workflows:
+  release:
+    description: Lint, plan and apply the network
+    steps:
+      - name: lint
+        type: shell
+        command: echo "lint ok"
+      - command: terraform plan vpc -s dev
+      - command: terraform apply vpc -s dev -auto-approve

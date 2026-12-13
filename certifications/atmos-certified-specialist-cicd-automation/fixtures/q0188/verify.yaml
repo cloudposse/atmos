@@ -1,0 +1,15 @@
+question: 188
+checks:
+  - args: [describe, component, queue, -s, prod, --format, json]
+    query: hooks.budget
+    equals:
+      kind: infracost
+      events: [after.terraform.apply]
+  - args: [describe, component, queue, -s, prod, --format, json]
+    query: hooks.scan.on_failure
+    equals: fail
+  - args: [describe, component, cache, -s, prod, --format, json]
+    query: hooks.budget.events
+    equals: [after.terraform.plan]
+  - args: [validate, stacks]
+    exit_code: 0

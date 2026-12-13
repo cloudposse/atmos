@@ -1,0 +1,12 @@
+question: 50
+checks:
+  - args: [release, images, --help]
+    output_contains: ["publish", "Publish the release images."]
+  - args: [release, images, --help=hidden]
+    output_contains: ["HIDDEN COMMANDS", "sign-images"]
+  - args: [release, images, sign-images, --help]
+    exit_code: 0
+    output_contains: ["Sign the built images"]
+  - args: [describe, config, --format, json]
+    query: commands[0].commands[0].commands[1].internal
+    equals: true

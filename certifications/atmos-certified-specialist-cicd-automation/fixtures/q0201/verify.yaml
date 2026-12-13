@@ -1,0 +1,13 @@
+question: 201
+checks:
+  - args: [describe, component, billing, -s, staging, --format, json]
+    query: dependencies.tools.terraform
+    equals: "1.5.7"
+  - args: [describe, component, billing, -s, staging, --format, json]
+    query: dependencies.tools.tflint
+    equals: "0.50.0"
+  - args: [describe, component, billing, -s, staging, --format, json]
+    query: dependencies.tools.jq
+    equals: "1.7.1"
+  - args: [validate, stacks]
+    exit_code: 0

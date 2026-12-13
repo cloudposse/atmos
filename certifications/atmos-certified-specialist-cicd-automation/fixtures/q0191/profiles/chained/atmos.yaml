@@ -1,0 +1,7 @@
+auth:
+  identities:
+    runner-base:
+      kind: aws/ambient
+    sandbox-aws:
+      via:
+        identity: runner-base

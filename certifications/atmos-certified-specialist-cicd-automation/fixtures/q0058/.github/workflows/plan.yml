@@ -1,0 +1,8 @@
+name: plan
+on:
+  pull_request:
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - run: atmos terraform plan network -s staging

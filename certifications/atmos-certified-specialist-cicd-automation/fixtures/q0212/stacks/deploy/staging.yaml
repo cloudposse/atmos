@@ -1,0 +1,17 @@
+vars:
+  stage: staging
+dependencies:
+  folders:
+    - config/global
+terraform:
+  dependencies:
+    files:
+      - config/providers.json
+components:
+  terraform:
+    vpc:
+      vars: {}
+    eks:
+      dependencies:
+        folders:
+          - charts/eks

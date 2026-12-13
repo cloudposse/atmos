@@ -1,0 +1,12 @@
+question: 75
+checks:
+  - args: [cache, flush, --help]
+    output_contains: ["<cluster> [zone]", "Cache cluster to flush (required)", '(default "eu-west-1b")']
+  - args: [describe, config, --format, json]
+    query: commands[0].commands[0].arguments[1].required
+    equals: true
+  - args: [describe, config, --format, json]
+    query: commands[0].commands[0].arguments[1].default
+    equals: eu-west-1b
+  - args: [validate, stacks]
+    exit_code: 0

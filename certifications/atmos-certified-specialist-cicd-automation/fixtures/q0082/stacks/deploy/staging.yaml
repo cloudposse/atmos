@@ -1,0 +1,16 @@
+import:
+  - catalog/web
+vars:
+  stage: staging
+components:
+  container:
+    web:
+      metadata:
+        inherits: [web-base]
+      image: "localhost:5001/web:staging"
+      run:
+        ports:
+          - host: "127.0.0.1:8443"
+            container: 3000
+        restart:
+          policy: unless-stopped

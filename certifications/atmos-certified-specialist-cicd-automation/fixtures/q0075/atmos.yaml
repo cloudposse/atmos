@@ -1,0 +1,27 @@
+# Fixture for question 75 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: cache
+    description: Cache helpers.
+    commands:
+      - name: flush
+        description: Flush a cache cluster.
+        arguments:
+          - name: cluster
+            description: Cache cluster to flush
+            required: true
+          - name: zone
+            description: Availability zone of the cluster
+            required: true
+            default: eu-west-1b
+        steps:
+          - "echo flushing {{ .Arguments.cluster }} in {{ .Arguments.zone }}"

@@ -1,0 +1,13 @@
+question: 82
+checks:
+  - args: [describe, component, web, -s, staging, --format, json, --query, .run]
+    query: ports
+    equals:
+      - container: 3000
+        host: "127.0.0.1:8443"
+  - args: [describe, component, web, -s, staging, --format, json, --query, .run]
+    query: healthcheck.retries
+    equals: 5
+  - args: [describe, component, web, -s, staging, --format, json, --query, .run]
+    query: restart.policy
+    equals: unless-stopped

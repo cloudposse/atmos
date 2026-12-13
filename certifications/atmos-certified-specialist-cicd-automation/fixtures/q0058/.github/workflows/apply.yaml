@@ -1,0 +1,9 @@
+name: apply
+on:
+  push:
+    branches: [main]
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: atmos terraform deploy network -s staging

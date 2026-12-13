@@ -1,0 +1,12 @@
+question: 79
+checks:
+  - args: [validate, ci, --workflow-path, ci/workflows, .github/workflows/drift.yml]
+    exit_code: 1
+    output_contains: ["workflow-file arguments cannot be used with --workflow-path"]
+  - args: [validate, ci, --format, sarif]
+    exit_code: 1
+    query: runs[0].results[0].ruleId
+    equals: syntax-check
+  - args: [validate, ci, --workflow-path, ci/workflows]
+    exit_code: 0
+    output_contains: ["Validated 1 GitHub Actions workflow file(s)"]

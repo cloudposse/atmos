@@ -1,0 +1,11 @@
+vars:
+  stage: staging
+env:
+  APP_MODE: staging
+  HTTP_PORT: "3000"
+components:
+  container:
+    web:
+      image: "localhost:5001/web:staging"
+      env:
+        HTTP_PORT: "8443"

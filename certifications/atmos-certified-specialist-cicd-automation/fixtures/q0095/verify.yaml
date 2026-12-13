@@ -1,0 +1,22 @@
+question: 95
+checks:
+  - args: [list, instances, --format=matrix, --stack, "prod-*"]
+    query: include[0].stack
+    equals: prod-use1
+  - args: [list, instances, --format=matrix, --stack, "prod-*"]
+    query: include[3].stack
+    equals: prod-usw2
+  - args: [list, instances, --format=matrix, --process-functions=false]
+    query: include[0].stack
+    equals: dev-use1
+  - args: [list, instances, --format=matrix, --output-file, github-output.txt]
+    exit_code: 0
+  - args: [list, instances, --format=matrix, --labels, rollout=auto]
+    exit_code: 1
+    output_contains: ["--tags/--labels is not supported with --format=matrix"]
+  - args: [list, instances, --format=matrix, --query, .component]
+    exit_code: 1
+    output_contains: ["--query is not supported with --format=matrix"]
+  - args: [list, instances, --format=matrix, --include-dependents]
+    exit_code: 1
+    output_contains: ["--include-dependencies/--include-dependents is not supported with --format=matrix"]

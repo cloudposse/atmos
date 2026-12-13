@@ -1,0 +1,11 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.40.0.0/16
+    cluster:
+      dependencies:
+        components:
+          - name: network

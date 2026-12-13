@@ -1,0 +1,7 @@
+git:
+  repositories:
+    charts-sync:
+      uri: https://github.com/example-org/helm-charts.git
+      branch: main
+      commit:
+        signing: always

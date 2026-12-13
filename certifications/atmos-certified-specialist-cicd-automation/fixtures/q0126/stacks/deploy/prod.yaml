@@ -1,0 +1,16 @@
+vars:
+  stage: prod
+hooks:
+  pricing:
+    events: [after.terraform.plan]
+    kind: infracost
+  lint:
+    events: [after.terraform.plan]
+    kind: tflint
+components:
+  terraform:
+    bucket:
+      hooks:
+        pricing: !unset
+    cdn:
+      vars: {}

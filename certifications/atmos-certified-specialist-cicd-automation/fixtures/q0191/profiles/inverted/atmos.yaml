@@ -1,0 +1,6 @@
+auth:
+  identities:
+    sandbox-aws:
+      kind: emulator/aws
+      emulator: cloud-sim
+      default: true

@@ -1,0 +1,25 @@
+# Fixture for question 120 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: workers
+    description: Worker pool helpers.
+    commands:
+      - name: resize
+        description: Resize the worker pool.
+        flags:
+          - name: replicas
+            shorthand: r
+            type: int
+            default: 4
+            description: Number of workers
+        steps:
+          - "echo resizing to {{ .Flags.replicas }}"

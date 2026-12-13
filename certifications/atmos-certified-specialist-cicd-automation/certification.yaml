@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-specialist-cicd-automation
+name: Atmos Certified Specialist - CI/CD & Automation
+code: ACS-CICD-001
+level: specialty
+wave: 2
+status: draft
+order: 40
+summary: Delivering infrastructure with Atmos in CI - change detection, native CI integration, workflows, steps and custom commands, hooks, the toolchain and reproducible environments, and Atmos Pro.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-13"
+exam:
+  questions: 50
+  minutes: 100
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - CI/CD pipelines, preferably GitHub Actions (jobs, matrices, environments, OIDC)
+  - Git branching and pull request workflows
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: Change detection
+    weight: 20
+    objectives:
+      - id: "1.1"
+        text: Run atmos describe affected against the right base - refs, SHAs, clones and checkouts - and read its output.
+        docs: [/cli/commands/describe/affected]
+      - id: "1.2"
+        text: Control what marks a component affected - component folders, file and folder dependencies, and the sections compared.
+        docs: [/cli/commands/describe/affected, /stacks/dependencies/components]
+      - id: "1.3"
+        text: List affected components and stacks with atmos list affected.
+        docs: [/cli/commands/list/affected]
+      - id: "1.4"
+        text: Find dependents and the deploy order with describe dependents, list dependencies and component dependencies.
+        docs: [/cli/commands/describe/dependents, /cli/commands/list/dependencies, /stacks/dependencies]
+  - id: 2
+    name: CI integration
+    weight: 25
+    objectives:
+      - id: "2.1"
+        text: Enable native CI and use atmos ci context, status and validate.
+        docs: [/ci, /cli/configuration/ci, /cli/commands/ci, /cli/commands/ci/context, /cli/commands/ci/status, /cli/commands/ci/validate]
+      - id: "2.2"
+        text: Report results with job summaries, comments, checks, log groups, outputs and templates.
+        docs: [/ci/job-summaries, /cli/configuration/ci/summary, /cli/configuration/ci/comments, /cli/configuration/ci/checks, /cli/configuration/ci/groups, /cli/configuration/ci/output, /cli/configuration/ci/templates]
+      - id: "2.3"
+        text: Store and reuse plan files between CI jobs.
+        docs: [/ci/planfile-storage]
+      - id: "2.4"
+        text: Cache Atmos and tool data between CI runs with the CI cache.
+        docs: [/cli/configuration/ci/cache, /cli/commands/ci/cache]
+      - id: "2.5"
+        text: Build GitHub Actions pipelines - setup, plan on pull request, apply on merge, deploy affected or all, approvals and authentication.
+        docs: [/integrations/github-actions, /integrations/github-actions/setup-atmos, /integrations/github-actions/plan-on-pull-request, /integrations/github-actions/apply-on-merge, /integrations/github-actions/deploy-affected, /integrations/github-actions/deployment-approvals, /integrations/github-actions/authentication]
+      - id: "2.6"
+        text: Run Atmos in Gitea Actions and migrate from the legacy GitHub actions.
+        docs: [/integrations/gitea-actions, /integrations/gitea-actions/setup, /integrations/gitea-actions/plan-on-pull-request, /ci/migrate-legacy-actions]
+  - id: 3
+    name: Workflows, steps and custom commands
+    weight: 20
+    objectives:
+      - id: "3.1"
+        text: Write and run workflows - files, steps, stacks, environment, dependencies and resuming from a step.
+        docs: [/workflows, /workflows/workflow, /cli/commands/workflow, /cli/configuration/workflows]
+      - id: "3.2"
+        text: Use the shared step types and step options - retry, continue, preconditions, outputs, working directory, identity and TTY.
+        docs: [/steps, /steps/type, /steps/retry, /steps/continue, /steps/preconditions, /steps/outputs, /steps/working-directory, /steps/identity]
+      - id: "3.3"
+        text: Define custom commands with arguments, flags, environment, component configuration, identity and steps.
+        docs: [/cli/configuration/commands, /cli/configuration/commands/arguments, /cli/configuration/commands/flags, /cli/configuration/commands/component, /cli/configuration/commands/identity, /cli/configuration/commands/steps]
+      - id: "3.4"
+        text: Automate with Atmos scripting - the language, standalone CLI apps and testing automation.
+        docs: [/scripting, /scripting/language, /scripting/standalone-cli-apps, /scripting/testing, /scripting/workflows]
+  - id: 4
+    name: Hooks and lifecycle
+    weight: 10
+    objectives:
+      - id: "4.1"
+        text: Choose hook events and know when each one runs.
+        docs: [/stacks/hooks]
+      - id: "4.2"
+        text: Configure hook kinds, scoping and overrides.
+        docs: [/stacks/hooks]
+      - id: "4.3"
+        text: Write lifecycle hooks in Atmos scripting and skip hooks when needed.
+        docs: [/scripting/lifecycle-hooks, /stacks/hooks]
+  - id: 5
+    name: Toolchain, Git and reproducible environments
+    weight: 15
+    objectives:
+      - id: "5.1"
+        text: Pin and install tools with the toolchain - versions, registries, aliases, locking and verification.
+        docs: [/cli/commands/toolchain/usage, /cli/configuration/toolchain, /cli/configuration/toolchain/registries, /cli/configuration/toolchain/aliases, /cli/configuration/toolchain/verification, /cli/commands/toolchain/install, /cli/commands/toolchain/exec, /cli/commands/toolchain/lock]
+      - id: "5.2"
+        text: Work with repositories and Git hooks through atmos git.
+        docs: [/cli/configuration/git, /cli/commands/git/usage, /cli/commands/git/clone, /cli/commands/git/commit, /cli/commands/git/hooks]
+      - id: "5.3"
+        text: Run containers and devcontainers as reproducible environments.
+        docs: [/stacks/components/container, /cli/commands/container/usage, /cli/commands/devcontainer, /cli/configuration/devcontainer]
+      - id: "5.4"
+        text: Test against local cloud emulators.
+        docs: [/stacks/components/emulator, /cli/commands/emulator/usage]
+  - id: 6
+    name: Atmos Pro
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Explain what Atmos Pro adds to CI and configure it.
+        docs: [/pro, /cli/configuration/settings/pro]
+      - id: "6.2"
+        text: Use atmos pro commit, lock and unlock.
+        docs: [/cli/commands/pro/usage, /cli/commands/pro/commit, /cli/commands/pro/lock, /cli/commands/pro/unlock]
+      - id: "6.3"
+        text: Report deployments and drift to Atmos Pro and use deployment approvals.
+        docs: [/pro, /cli/commands/list/list-instances, /integrations/github-actions/deployment-approvals]

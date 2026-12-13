@@ -1,0 +1,16 @@
+vars:
+  stage: staging
+dependencies:
+  tools:
+    jq: "1.7.1"
+terraform:
+  dependencies:
+    tools:
+      terraform: "1.9.8"
+      tflint: "0.50.0"
+components:
+  terraform:
+    billing:
+      dependencies:
+        tools:
+          terraform: "1.5.7"

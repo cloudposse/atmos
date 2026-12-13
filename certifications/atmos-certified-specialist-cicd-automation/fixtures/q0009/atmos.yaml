@@ -1,0 +1,12 @@
+# Fixture for question 9 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+# The profiles under profiles/ each load one stack with a single unsupported hook event (the wrong options).
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

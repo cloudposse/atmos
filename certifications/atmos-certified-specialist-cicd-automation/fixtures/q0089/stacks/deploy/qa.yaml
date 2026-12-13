@@ -1,0 +1,15 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.40.0.0/16
+    queue:
+      dependencies:
+        components:
+          - name: network
+    api:
+      dependencies:
+        components:
+          - name: queue

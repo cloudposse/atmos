@@ -1,0 +1,4 @@
+git:
+  hooks:
+    pre-commit:
+      command: atmos workflow lint -f quality

@@ -1,0 +1,9 @@
+name: example-invalid
+on:
+  push:
+    branch: main
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo sweep

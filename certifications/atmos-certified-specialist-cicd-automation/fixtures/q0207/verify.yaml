@@ -1,0 +1,9 @@
+question: 207
+checks:
+  - args: [describe, config, --format, json, --query, .git.hooks]
+    query: pre-commit.steps[0].name
+    equals: fmt-check
+  - args: [describe, config, --format, json, --query, .git.hooks.pre-commit]
+    output_contains: ['"steps"']
+  - args: [validate, stacks]
+    exit_code: 0

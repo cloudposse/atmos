@@ -1,0 +1,12 @@
+workflows:
+  plan-storage:
+    description: Plan the bucket
+    steps:
+      - command: terraform plan s3 -s dev
+  apply-storage:
+    description: Apply the bucket, retrying API throttling
+    steps:
+      - command: terraform apply s3 -s dev -auto-approve
+        retry:
+          max_attempts: 4
+          delay: 10s

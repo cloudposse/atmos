@@ -1,0 +1,16 @@
+question: 9
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, rds, -s, qa, --format, json]
+    query: hooks.audit.events[2]
+    equals: after-terraform-apply
+  - args: [validate, stacks, --profile, after-helm-destroy]
+    exit_code: 1
+    output_contains: ["unsupported hook event", "after.helm.destroy"]
+  - args: [validate, stacks, --profile, after-terraform-workspace]
+    exit_code: 1
+    output_contains: ["unsupported hook event", "after.terraform.workspace"]
+  - args: [validate, stacks, --profile, before-helm-plan-aggregate]
+    exit_code: 1
+    output_contains: ["unsupported hook event", "before.helm.plan.aggregate"]

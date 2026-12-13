@@ -1,0 +1,14 @@
+question: 118
+checks:
+  - args: [describe, dependents, network, -s, qa, --format, json]
+    query: "[0].component"
+    equals: cluster
+  - args: [describe, dependents, network, -s, qa, --format, json]
+    query: "[1].component"
+    equals: dns-zone
+  - args: [describe, dependents, network, -s, qa, --format, json, --query, '{"count": length}']
+    query: count
+    equals: 2
+  - args: [describe, dependents, cluster, -s, qa, --format, json]
+    query: "[0].component"
+    equals: web

@@ -1,0 +1,14 @@
+question: 163
+checks:
+  - args: [describe, config, --format, json]
+    query: git.repositories.charts-sync.commit.signing
+    equals: always
+  - args: [describe, config, --format, json]
+    query: git.repositories.charts-sync.commit.author.name
+    equals: release-bot
+  - args: [describe, config, --format, json]
+    query: git.repositories.charts-sync.branch
+    equals: main
+  - args: [describe, config, --format, json]
+    query: git.repositories.charts-sync.uri
+    equals: https://github.com/example-org/helm-charts.git

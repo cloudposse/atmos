@@ -1,0 +1,9 @@
+question: 16
+checks:
+  - args: [platform, rotate-keys, --help]
+    output_contains: ["-i, --identity string"]
+  - args: [platform, --help]
+    output_contains: ["rotate-keys"]
+  - args: [describe, config, --format, json]
+    query: commands[0].commands[0].identity
+    equals: key-admin

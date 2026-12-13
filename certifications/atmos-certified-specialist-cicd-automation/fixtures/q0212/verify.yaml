@@ -1,0 +1,16 @@
+question: 212
+checks:
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: dependencies.files[0]
+    equals: config/providers.json
+  - args: [describe, component, vpc, -s, staging, --format, json]
+    query: dependencies.folders[0]
+    equals: config/global
+  - args: [describe, component, eks, -s, staging, --format, json]
+    query: dependencies.files[0]
+    equals: config/providers.json
+  - args: [describe, component, eks, -s, staging, --format, json]
+    query: dependencies.folders[0]
+    equals: charts/eks
+  - args: [validate, stacks]
+    exit_code: 0

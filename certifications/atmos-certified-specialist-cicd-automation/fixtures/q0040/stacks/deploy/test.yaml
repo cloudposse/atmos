@@ -1,0 +1,9 @@
+vars:
+  stage: test
+  region: us-west-2
+components:
+  emulator:
+    sandbox:
+      driver: floci/aws
+      region: "{{ .vars.region }}"
+      services: [s3, sqs]

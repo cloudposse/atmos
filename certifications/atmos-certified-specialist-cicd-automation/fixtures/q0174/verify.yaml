@@ -1,0 +1,12 @@
+question: 174
+checks:
+  - args: [svc, restart, --help]
+    exit_code: 1
+    output_contains:
+      - "invalid default value for custom command flag"
+      - "Skipping invalid custom command"
+  - args: [svc, status, --help]
+    exit_code: 0
+    output_contains: [Region to query]
+  - args: [validate, stacks]
+    exit_code: 0

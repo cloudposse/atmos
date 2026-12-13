@@ -1,0 +1,6 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    vpc:
+      vars: {}

@@ -1,0 +1,11 @@
+vars:
+  stage: local
+components:
+  terraform:
+    bucket:
+      vars:
+        name: artifacts
+  emulator:
+    cloud-sim:
+      driver: floci/aws
+      region: us-east-2

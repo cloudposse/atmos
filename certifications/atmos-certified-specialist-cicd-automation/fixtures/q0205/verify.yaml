@@ -1,0 +1,13 @@
+question: 205
+checks:
+  - args: [describe, component, api-blue, -s, live, --format, json, --query, '.settings.pro.pull_request.synchronize.workflows["plan.yaml"].inputs']
+    query: cost_center
+    equals: payments
+  - args: [describe, component, api-blue, -s, live, --format, json, --query, '.settings.pro.pull_request.synchronize.workflows["plan.yaml"].inputs']
+    query: underscore_form
+    equals: <no value>
+  - args: [describe, component, api-blue, -s, live, --format, json, --query, '.settings.pro.pull_request.synchronize.workflows["plan.yaml"].inputs']
+    query: camel_form
+    equals: <no value>
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,0 +1,13 @@
+question: 190
+checks:
+  - args: [--profile, qa, ./ship.star, --help]
+    exit_code: 2
+    output_contains:
+      - "before a script path is ambiguous"
+      - "Write --profile=qa."
+  - args: [./ship.star, --help]
+    exit_code: 0
+    output_contains: ["ship <service> [flags]"]
+  - args: [--logs-level=Warning, ./ship.star, --help]
+    exit_code: 0
+    output_contains: ["Service to ship"]

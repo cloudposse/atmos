@@ -1,0 +1,28 @@
+# Fixture for question 16 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: platform
+    description: Platform team helpers.
+    commands:
+      - name: rotate-keys
+        description: Rotate the KMS keys of a stage.
+        identity: key-admin
+        arguments:
+          - name: stage
+            description: Stage whose keys rotate
+        steps:
+          - type: shell
+            name: rotate
+            command: echo "rotating keys in {{ .Arguments.stage }}"
+          - type: shell
+            name: report
+            command: echo "rotation done"

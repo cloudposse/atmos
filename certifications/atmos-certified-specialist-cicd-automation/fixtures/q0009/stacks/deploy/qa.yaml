@@ -1,0 +1,16 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    rds:
+      vars:
+        engine: postgres
+      hooks:
+        audit:
+          kind: command
+          command: echo
+          args: ["hook fired"]
+          events:
+            - after.terraform.output
+            - before.terraform.test
+            - after-terraform-apply

@@ -1,0 +1,9 @@
+question: 21
+checks:
+  - args: [describe, workflows, --format, json]
+    query: "[0].workflow"
+    equals: fmt
+    output_contains: ["Skipping invalid workflow file", "unknown retry field", "storage.yaml"]
+  - args: [describe, workflows, --format, json]
+    query: "[0].file"
+    equals: checks.yaml

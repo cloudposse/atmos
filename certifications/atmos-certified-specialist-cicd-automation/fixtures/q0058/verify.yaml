@@ -1,0 +1,11 @@
+question: 58
+checks:
+  - args: [validate, ci]
+    exit_code: 1
+    output_contains: ['unexpected key "branch" for "push" section', "[syntax-check]"]
+  - args: [validate, ci, --exclude, ".github/workflows/example-*"]
+    exit_code: 0
+    output_contains: ["Validated 2 GitHub Actions workflow file(s)"]
+  - args: [validate, ci, --skip, ".github/workflows/example-*"]
+    exit_code: 1
+    output_contains: ["unknown flag --skip"]

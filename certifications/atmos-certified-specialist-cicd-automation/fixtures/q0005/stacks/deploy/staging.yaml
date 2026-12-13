@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    eks:
+      vars:
+        cluster_version: "1.31"

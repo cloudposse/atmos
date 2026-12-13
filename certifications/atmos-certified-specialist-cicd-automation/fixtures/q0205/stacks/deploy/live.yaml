@@ -1,0 +1,11 @@
+import:
+  - mixins/pro
+vars:
+  stage: live
+components:
+  terraform:
+    api-blue:
+      metadata:
+        component: api
+        labels:
+          cost-center: payments

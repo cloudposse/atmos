@@ -1,0 +1,9 @@
+name: release
+on:
+  pull_request:
+    branch: [main]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo release

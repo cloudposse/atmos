@@ -1,0 +1,12 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    database:
+      hooks:
+        announce:
+          events:
+            - before.terraform.paln
+          kind: command
+          command: ./scripts/announce.sh
+          when: never

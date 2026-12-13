@@ -1,0 +1,14 @@
+settings:
+  pro:
+    enabled: true
+    pull_request:
+      synchronize:
+        workflows:
+          plan.yaml:
+            inputs:
+              component: "{{ .atmos_component }}"
+              # Option c: index looks the hyphenated label key up as a string.
+              cost_center: '{{ index .metadata.labels "cost-center" }}'
+              # Options b and d: Atmos does not rename label keys, so these find no label.
+              underscore_form: '{{ .metadata.labels.cost_center }}'
+              camel_form: '{{ .metadata.labels.costCenter }}'

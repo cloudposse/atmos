@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    dns:
+      vars:
+        zone_name: example.internal

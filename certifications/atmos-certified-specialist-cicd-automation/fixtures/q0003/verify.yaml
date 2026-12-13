@@ -1,0 +1,4 @@
+question: 3
+checks:
+  - args: [describe, workflows, --output, all, --format, yaml]
+    output_contains: ["name: lint", "name: step2", "name: step3"]

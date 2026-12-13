@@ -1,0 +1,8 @@
+question: 133
+checks:
+  - args: [describe, component, web, -s, staging, --format, json]
+    query: env.HTTP_PORT
+    equals: "8443"
+  - args: [describe, component, web, -s, staging, --format, json]
+    query: env.APP_MODE
+    equals: staging

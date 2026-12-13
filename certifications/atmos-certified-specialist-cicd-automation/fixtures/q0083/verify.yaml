@@ -1,0 +1,13 @@
+question: 83
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, rds, -s, staging, --format, json, --query, '.hooks."tag-guard"']
+    query: kind
+    equals: step
+  - args: [describe, component, rds, -s, staging, --format, json, --query, '.hooks."tag-guard"']
+    query: with.interpreter
+    equals: starlark
+  - args: [validate, stacks, --config, atmos-rejected.yaml]
+    exit_code: 1
+    output_contains: ["hooks.tag-guard.kind: value must be one of"]

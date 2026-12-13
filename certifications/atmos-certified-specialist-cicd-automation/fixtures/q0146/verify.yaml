@@ -1,0 +1,11 @@
+question: 146
+checks:
+  - args: [list, dependencies, -s, "p*", --format, json]
+    query: "[0].stack"
+    equals: prod
+  - args: [list, dependencies, -s, "p*", --format, json]
+    query: "[0].component"
+    equals: vpc
+  - args: [list, dependencies, -s, "d*", --format, json]
+    query: "[0].stack"
+    equals: dev

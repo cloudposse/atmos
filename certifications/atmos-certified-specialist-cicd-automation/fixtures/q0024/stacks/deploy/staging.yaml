@@ -1,0 +1,14 @@
+import:
+  - mixins/pro-plan
+vars:
+  stage: staging
+components:
+  terraform:
+    eks-blue:
+      metadata:
+        component: eks
+        labels:
+          runner: gpu-builder
+    eks-green:
+      metadata:
+        component: eks

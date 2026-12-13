@@ -1,0 +1,5 @@
+question: 141
+checks:
+  - args: [./release.star, --help]
+    exit_code: 0
+    output_contains: ["Release API key (required) [env: RELEASE_API_KEY]", "[env: RELEASE_REGION] (default \"us-east-1\")"]

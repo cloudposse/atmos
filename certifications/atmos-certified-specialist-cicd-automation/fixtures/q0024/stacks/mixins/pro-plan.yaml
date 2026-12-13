@@ -1,0 +1,11 @@
+settings:
+  pro:
+    enabled: true
+    pull_request:
+      synchronize:
+        workflows:
+          atmos-terraform-plan.yaml:
+            inputs:
+              component: "{{ .atmos_component }}"
+              stack: "{{ .atmos_stack }}"
+              runner: !labels runner ubuntu-latest

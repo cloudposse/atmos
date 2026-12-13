@@ -1,0 +1,13 @@
+question: 40
+checks:
+  - args: [describe, component, sandbox, -s, test, --format, json]
+    query: region
+    equals: us-west-2
+  - args: [describe, component, sandbox, -s, test, --format, json, --query, .driver]
+    output_contains: ['"floci/aws"']
+  - args: [describe, component, sandbox, -s, test, --format, json, --query, .component_type]
+    output_contains: ['"emulator"']
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [list, components, --format, json]
+    output_contains: ['"Type": "emulator"']

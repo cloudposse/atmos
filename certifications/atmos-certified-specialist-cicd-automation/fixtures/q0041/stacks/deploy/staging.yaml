@@ -1,0 +1,16 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.30.0.0/16
+    cluster:
+      dependencies:
+        components:
+          - name: network
+    web:
+      dependencies:
+        components:
+          - name: cluster
+          - name: billing-db

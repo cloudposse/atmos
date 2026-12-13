@@ -1,0 +1,8 @@
+question: 200
+checks:
+  - args: [validate, ci]
+    exit_code: 0
+    output_contains: [Validated 1 GitHub Actions workflow file(s) in .github/workflows]
+  - args: [validate, ci, --workflow-path, .gitea/workflows]
+    exit_code: 1
+    output_contains: [.gitea/workflows/apply.yml, unexpected key "branch"]

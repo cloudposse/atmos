@@ -1,0 +1,9 @@
+name: drift
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - run: atmos terraform plan dns -s prod

@@ -1,0 +1,22 @@
+# Fixture for question 90 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+aliases:
+  tfa: terraform apply
+commands:
+  - name: svc
+    description: Service helpers.
+    commands:
+      - name: restart
+        aliases: [rs]
+        description: Restart a service.
+        steps:
+          - echo restart

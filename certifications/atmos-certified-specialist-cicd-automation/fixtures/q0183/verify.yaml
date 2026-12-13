@@ -1,0 +1,10 @@
+question: 183
+checks:
+  - args: [list, dependencies, --tags, customer-facing, -s, qa, --direction, forward]
+    output_contains: [portal, queue, network]
+  - args: [list, dependencies, --tags, customer-facing, -s, qa, --direction, forward, --format, json]
+    query: "[0].component"
+    equals: portal
+  - args: [list, dependencies, --tags, customer-facing, -s, qa, --direction, forward, --format, json]
+    query: "[0].depends_on[0].component"
+    equals: queue

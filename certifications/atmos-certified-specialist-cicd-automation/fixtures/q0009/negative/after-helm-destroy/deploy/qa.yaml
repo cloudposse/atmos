@@ -1,0 +1,12 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    rds:
+      hooks:
+        audit:
+          kind: command
+          command: echo
+          args: ["hook fired"]
+          events:
+            - after.helm.destroy

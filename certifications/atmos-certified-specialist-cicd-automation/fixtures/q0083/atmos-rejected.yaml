@@ -1,0 +1,11 @@
+# Alternate configuration for question 83: loads only the rejected hook form from rejected/.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "rejected"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

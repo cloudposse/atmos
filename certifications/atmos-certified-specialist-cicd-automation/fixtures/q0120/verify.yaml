@@ -1,0 +1,5 @@
+question: 120
+checks:
+  - args: [workers, resize, --help]
+    exit_code: 0
+    output_contains: ["-r, --replicas int", "(default 4)"]

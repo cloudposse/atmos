@@ -1,0 +1,7 @@
+vars:
+  stage: sandbox
+components:
+  terraform:
+    kms:
+      vars:
+        rotation_days: 90

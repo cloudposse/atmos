@@ -1,0 +1,17 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    rds:
+      vars:
+        instance_class: db.t3.medium
+      hooks:
+        tag-guard:
+          events: [before.terraform.plan]
+          kind: step
+          type: script
+          on_failure: fail
+          with:
+            interpreter: starlark
+            script: |
+              ui.success("tags present")

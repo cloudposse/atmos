@@ -1,0 +1,21 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    network:
+      vars:
+        cidr_block: 10.30.0.0/16
+    queue:
+      dependencies:
+        components:
+          - name: network
+    portal:
+      metadata:
+        tags: [customer-facing]
+      dependencies:
+        components:
+          - name: queue
+    reports:
+      dependencies:
+        components:
+          - name: network

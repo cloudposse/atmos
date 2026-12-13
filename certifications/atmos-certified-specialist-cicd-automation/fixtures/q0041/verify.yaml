@@ -1,0 +1,16 @@
+question: 41
+checks:
+  - args: [list, dependencies, cluster, -s, staging, --direction, forward]
+    exit_code: 0
+    output_contains: ["network"]
+  - args: [list, dependencies]
+    exit_code: 1
+    output_contains: ["dependency target not found"]
+  - args: [list, dependencies, network, -s, staging]
+    exit_code: 1
+    output_contains: ["dependency target not found"]
+  - args: [list, dependencies, cluster, -s, staging]
+    exit_code: 1
+    output_contains: ["dependency target not found"]
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,0 +1,12 @@
+components:
+  container:
+    web-base:
+      metadata:
+        type: abstract
+      run:
+        ports:
+          - host: 8080
+            container: 3000
+        healthcheck:
+          test: ["CMD", "wget", "-qO-", "http://localhost:3000/ready"]
+          retries: 5

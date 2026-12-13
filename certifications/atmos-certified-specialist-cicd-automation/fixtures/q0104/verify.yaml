@@ -1,0 +1,8 @@
+question: 104
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["invalid toolchain.install (expected never, declared, auto, or always)"]
+  - args: [describe, config, --format, json]
+    exit_code: 1
+    output_contains: ["invalid toolchain.install"]

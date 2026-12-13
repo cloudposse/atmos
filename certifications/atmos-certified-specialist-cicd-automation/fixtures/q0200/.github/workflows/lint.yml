@@ -1,0 +1,8 @@
+name: lint
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: atmos validate stacks

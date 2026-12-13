@@ -1,0 +1,6 @@
+workflows:
+  fmt:
+    description: Check formatting
+    steps:
+      - type: shell
+        command: terraform fmt -check -recursive

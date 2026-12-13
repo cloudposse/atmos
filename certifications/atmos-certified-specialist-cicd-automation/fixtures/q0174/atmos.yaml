@@ -1,0 +1,31 @@
+# Fixture for question 174 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+commands:
+  - name: svc
+    description: Service helpers.
+    commands:
+      - name: restart
+        description: Restart a service.
+        flags:
+          - name: wait
+            description: Seconds to wait between batches
+            default: 15
+        steps:
+          - "echo restarting after {{ .Flags.wait }}s"
+      - name: status
+        description: Show service status.
+        flags:
+          - name: region
+            description: Region to query
+            default: us-east-2
+        steps:
+          - "echo status in {{ .Flags.region }}"

@@ -1,0 +1,17 @@
+import:
+  - catalog/hooks
+vars:
+  stage: prod
+terraform:
+  hooks:
+    scan:
+      on_failure: fail
+components:
+  terraform:
+    queue:
+      hooks:
+        budget:
+          events: [after.terraform.apply]
+    cache:
+      vars:
+        size: small

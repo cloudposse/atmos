@@ -1,0 +1,14 @@
+components:
+  terraform:
+    api:
+      metadata:
+        labels:
+          rollout: auto
+      vars:
+        port: 8080
+    worker:
+      metadata:
+        labels:
+          rollout: manual
+      vars:
+        concurrency: 4

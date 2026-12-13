@@ -1,0 +1,12 @@
+question: 89
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, dependents, network, -s, qa]
+    query: "[0].component"
+    equals: queue
+  - args: [describe, dependents, queue, -s, qa]
+    query: "[0].component"
+    equals: api
+  - args: [list, dependencies, api, -s, qa, --direction, forward]
+    output_contains: ["queue", "network"]

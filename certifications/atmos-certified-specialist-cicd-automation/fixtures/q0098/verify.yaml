@@ -1,0 +1,8 @@
+question: 98
+checks:
+  - args: [./scripts/purge.star, --help]
+    exit_code: 1
+    output_contains: ["boolean flags use defaults and cannot be required"]
+  - args: [./scripts/scale.star, --help]
+    exit_code: 0
+    output_contains: ["--dry-run", "Replica count (default 2)"]

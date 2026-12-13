@@ -1,0 +1,7 @@
+hooks:
+  budget:
+    kind: infracost
+    events: [after.terraform.plan]
+  scan:
+    kind: checkov
+    events: [before.terraform.apply]

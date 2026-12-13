@@ -1,0 +1,9 @@
+name: apply
+on:
+  push:
+    branch: main
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: atmos terraform apply network -s prod

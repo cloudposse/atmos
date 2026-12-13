@@ -1,0 +1,11 @@
+question: 126
+checks:
+  - args: [describe, component, bucket, -s, prod, --format, json, --query, '{"count": (.hooks | length)}']
+    query: count
+    equals: 1
+  - args: [describe, component, bucket, -s, prod, --format, json]
+    query: hooks.lint.kind
+    equals: tflint
+  - args: [describe, component, cdn, -s, prod, --format, json]
+    query: hooks.pricing.kind
+    equals: infracost

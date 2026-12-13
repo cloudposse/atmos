@@ -1,0 +1,20 @@
+# Fixture for supplementary question 7 of ACS-CICD-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+import:
+  - config/git-hooks.yaml
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+git:
+  hooks:
+    pre-commit:
+      steps:
+        - name: fmt-check
+          type: shell
+          command: terraform fmt -check -recursive

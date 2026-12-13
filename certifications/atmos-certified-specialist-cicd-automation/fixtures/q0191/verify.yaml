@@ -1,0 +1,15 @@
+question: 191
+checks:
+  - args: [auth, validate]
+    exit_code: 0
+  - args: [auth, validate, --profile=chained]
+    exit_code: 1
+    output_contains: [must not define via]
+  - args: [auth, validate, --profile=inverted]
+    exit_code: 1
+    output_contains: [unsupported identity]
+  - args: [auth, validate, --profile=region]
+    exit_code: 1
+    output_contains: [must set emulator]
+  - args: [validate, stacks]
+    exit_code: 0

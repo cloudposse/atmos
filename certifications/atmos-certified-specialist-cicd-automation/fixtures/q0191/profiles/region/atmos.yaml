@@ -1,0 +1,6 @@
+auth:
+  identities:
+    sandbox-aws-west:
+      kind: aws/emulator
+      principal:
+        region: us-west-2

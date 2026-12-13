@@ -1,0 +1,11 @@
+components:
+  terraform:
+    worker/defaults:
+      metadata:
+        type: abstract
+        component: worker
+      dependencies:
+        files:
+          - config/worker-settings.json
+      vars:
+        replicas: 2
