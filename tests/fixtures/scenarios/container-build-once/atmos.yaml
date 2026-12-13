@@ -1,0 +1,22 @@
+# Scenario for "build once, deploy anywhere": a `before.terraform.apply` hook builds and
+# pushes a container image to the local registry emulator, declares it under
+# `artifacts.images`, and is skipped by every later environment that shares the image.
+base_path: "./"
+
+components:
+  terraform:
+    base_path: "components/terraform"
+    command: tofu
+    apply_auto_approve: true
+    deploy_run_init: true
+    auto_generate_backend_file: false
+
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{.vars.stage}}"
+
+logs:
+  file: "/dev/stderr"
+  level: Info

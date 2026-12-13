@@ -68,6 +68,7 @@ var (
 	ErrTemplateEvaluation                    = errors.New("template evaluation failed")
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
+	ErrInvalidDependencyPath                 = schemaPkg.ErrInvalidDependencyPath
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent
 	ErrInvalidCastPlayback                   = errors.New("invalid cast playback group")
 	ErrCastStepRequiresSteps                 = errors.New("cast step requires nested steps")

@@ -1,0 +1,64 @@
+.header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: -0.25rem;
+  color: var(--ifm-color-emphasis-700);
+}
+
+.filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker {
+  position: relative;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.picker select,
+.copy {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.picker select {
+  appearance: none;
+  padding: 0.25rem 1.5rem 0.25rem 0.4rem;
+  font: inherit;
+}
+
+.picker select option {
+  color: var(--ifm-font-color-base);
+  background: var(--ifm-background-color);
+}
+
+.picker svg {
+  position: absolute;
+  inset-inline-end: 0.4rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.copy {
+  display: inline-flex;
+  padding: 0.35rem;
+}
+
+.picker select:hover,
+.copy:hover {
+  color: var(--ifm-font-color-base);
+  background: var(--ifm-hover-overlay);
+}
+
+.picker select:focus-visible,
+.copy:focus-visible {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: 1px;
+}

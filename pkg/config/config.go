@@ -81,6 +81,8 @@ func InitCliConfigWithContext(ctx context.Context, configAndStacksInfo schema.Co
 	}
 
 	setAuthRealm(&atmosConfig)
+	// The auth manager receives only the auth config, so it carries the edition pin with it.
+	atmosConfig.Auth.Edition = atmosConfig.Edition
 
 	// Set log config BEFORE processing stacks so pre-hooks (including auth) see the correct log level.
 	setLogConfig(&atmosConfig)

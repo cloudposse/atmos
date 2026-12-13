@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "discovery": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "included_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Project-relative patterns that scope automatic discovery. Defaults to every unit below the project root (`**`) when discovery is enabled."
+        },
+        "excluded_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "provider": {
+      "enum": [
+        "tfdeploy",
+        "tfcomponent"
+      ]
+    },
+    "mode": {
+      "const": "native"
+    },
+    "managed_stacks": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "backend_type",
+                "backend"
+              ],
+              "properties": {
+                "backend_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "backend": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}
