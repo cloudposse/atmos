@@ -143,7 +143,7 @@ var (
 	}
 	// subschemaMapKeywords map arbitrary names (such as property names) to nested JSON Schemas.
 	subschemaMapKeywords = []string{
-		"properties", "patternProperties", "dependentSchemas", "$defs", "definitions",
+		"properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions",
 	}
 	// subschemaListKeywords hold a list of nested JSON Schemas.
 	subschemaListKeywords = []string{

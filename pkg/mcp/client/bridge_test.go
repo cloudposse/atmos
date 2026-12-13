@@ -381,17 +381,27 @@ func TestBridgedTool_Parameters_ArrayItems(t *testing.T) {
 		"type":       "object",
 		"properties": map[string]any{"id": map[string]any{"$ref": "#/$defs/id"}},
 	}
+	depSchemaRef := map[string]any{
+		"type":         "object",
+		"dependencies": map[string]any{"id": map[string]any{"$ref": "#/definitions/record"}},
+	}
+	depPropList := map[string]any{
+		"type":         "object",
+		"dependencies": map[string]any{"id": []any{"$ref"}},
+	}
 	cases := map[string]struct {
 		items any
 		want  map[string]any
 	}{
-		"declared":           {object, object},
-		"nested":             {nested, nested},
-		"missing":            {nil, map[string]any{}},
-		"untyped":            {map[string]any{}, map[string]any{}},
-		"ref":                {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
-		"nested ref":         {nestedRef, map[string]any{}},
-		"property named ref": {propNamedRef, propNamedRef},
+		"declared":                   {object, object},
+		"nested":                     {nested, nested},
+		"missing":                    {nil, map[string]any{}},
+		"untyped":                    {map[string]any{}, map[string]any{}},
+		"ref":                        {map[string]any{"$ref": "#/$defs/id"}, map[string]any{}},
+		"nested ref":                 {nestedRef, map[string]any{}},
+		"property named ref":         {propNamedRef, propNamedRef},
+		"dependencies schema ref":    {depSchemaRef, map[string]any{}},
+		"dependencies property list": {depPropList, depPropList},
 	}
 
 	for name, tc := range cases {
