@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/tests"
 	"github.com/cloudposse/atmos/tests/testhelpers"
 )
 
@@ -66,11 +67,11 @@ func TestMain(m *testing.M) {
 	}
 	// Root-package integration tests run in a different process from tests/,
 	// so they need their own bootstrap. Keep this after the helper-process gates
-	// and provision only Terraform, using the shared repository version pins.
+	// and provision the CLI selected for this run.
 	logger := log.New()
 	logger.SetLevel(log.WarnLevel)
 	for _, tool := range testhelpers.DefaultTools() {
-		if tool.Binary == "terraform" {
+		if tool.Binary == tests.TerraformTestCommand() {
 			testhelpers.ProvisionToolchain(logger, []testhelpers.Tool{tool})
 			break
 		}

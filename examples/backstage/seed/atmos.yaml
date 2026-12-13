@@ -1,6 +1,7 @@
 base_path: .
 components:
   terraform:
+    command: tofu
     base_path: components/terraform
     auto_generate_backend_file: false
     deploy_run_init: true

@@ -10,10 +10,8 @@ FROM gitea/act_runner:0.2.11 AS act-runner
 # The upstream Atmos release image already provides atmos, git, curl, and python3.
 FROM ${ATMOS_IMAGE} AS runner-base
 USER root
-ARG TARGETARCH
-RUN curl -fsSL "https://releases.hashicorp.com/terraform/1.13.5/terraform_1.13.5_linux_${TARGETARCH}.zip" -o /tmp/terraform.zip \
-    && python3 -c "import zipfile; zipfile.ZipFile('/tmp/terraform.zip').extract('terraform', '/usr/local/bin')" \
-    && chmod +x /usr/local/bin/terraform && rm /tmp/terraform.zip
+# The Atmos base image includes OpenTofu.
+RUN tofu version
 COPY --from=act-runner /usr/local/bin/act_runner /usr/local/bin/act_runner
 COPY runner /opt/runner
 ENV ATMOS_TELEMETRY_ENABLED=false

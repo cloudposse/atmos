@@ -474,11 +474,38 @@ func LogPreconditionOverride(t *testing.T) {
 	}
 }
 
-// RequireTerraform checks if terraform is installed and available in PATH.
-// This is a convenience function that uses RequireExecutable specifically for terraform.
+// TerraformTestCommand selects the executable for engine-independent integration tests.
+func TerraformTestCommand() string {
+	if os.Getenv("ATMOS_TEST_TERRAFORM_COMPATIBILITY") == "true" {
+		return "terraform"
+	}
+	return "tofu"
+}
+
+// UseTerraformTestCLI selects the same executable for Atmos and direct subprocesses.
+func UseTerraformTestCLI(t *testing.T) string {
+	t.Helper()
+	command := TerraformTestCommand()
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", command)
+	if path, err := exec.LookPath(command); err == nil {
+		return path
+	}
+	return requireExecutablePath(t, command, "Terraform CLI integration test")
+}
+
+// requireTerraformCompatibility opts in to executing or installing the HashiCorp CLI.
+func requireTerraformCompatibility(t *testing.T) {
+	t.Helper()
+	if TerraformTestCommand() != "terraform" {
+		t.Skip("set ATMOS_TEST_TERRAFORM_COMPATIBILITY=true to run HashiCorp Terraform compatibility tests")
+	}
+}
+
+// RequireTerraform requires an opted-in compatibility run and the Terraform executable.
 func RequireTerraform(t *testing.T) {
 	t.Helper()
-	RequireExecutable(t, "terraform", "terraform operations")
+	requireTerraformCompatibility(t)
+	RequireTerraformOrTofu(t)
 }
 
 // RequireTerraformPath is like RequireTerraform but also returns the resolved
@@ -487,12 +514,11 @@ func RequireTerraform(t *testing.T) {
 // comment for why two independent lookups are unsafe.
 func RequireTerraformPath(t *testing.T) string {
 	t.Helper()
-	return requireExecutablePath(t, "terraform", "terraform operations")
+	requireTerraformCompatibility(t)
+	return UseTerraformTestCLI(t)
 }
 
 // RequireTofu checks if tofu (OpenTofu) is installed and available in PATH.
-// The CLI test suite standardizes on OpenTofu (see ATMOS_COMPONENTS_TERRAFORM_COMMAND
-// in cli_test.go), so terraform-invoking tests gate on this rather than terraform.
 func RequireTofu(t *testing.T) {
 	t.Helper()
 	RequireExecutable(t, "tofu", "OpenTofu operations")
@@ -507,20 +533,13 @@ func RequireTofuPath(t *testing.T) string {
 	return requireExecutablePath(t, "tofu", "OpenTofu operations")
 }
 
-// RequireTerraformOrTofu checks if terraform or tofu is installed and available in PATH.
-// Use this for tests whose fixture atmos.yaml sets command: tofu, or that work with either binary.
+// RequireTerraformOrTofu checks the engine selected for shared acceptance cases.
 func RequireTerraformOrTofu(t *testing.T) {
 	t.Helper()
-
 	if !ShouldCheckPreconditions() {
 		return
 	}
-
-	_, terraformErr := exec.LookPath("terraform")
-	_, tofuErr := exec.LookPath("tofu")
-	if terraformErr != nil && tofuErr != nil {
-		t.Skipf("Neither 'terraform' nor 'tofu' found in PATH: required for terraform operations. Install one or set ATMOS_TEST_SKIP_PRECONDITION_CHECKS=true")
-	}
+	UseTerraformTestCLI(t)
 }
 
 // RequirePacker checks if packer is installed and available in PATH.

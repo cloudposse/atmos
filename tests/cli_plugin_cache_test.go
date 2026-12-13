@@ -25,7 +25,7 @@ const (
 	terraformCacheTrustTimeout = 1 * time.Minute
 	terraformCleanTimeout      = 1 * time.Minute
 	// TerraformInitRetryBudget bounds retries of a failed terraform init: it resolves provider
-	// versions against registry.terraform.io, which occasionally has a transient DNS/TLS blip on
+	// versions against the provider registry, which occasionally has a transient DNS/TLS blip on
 	// CI runners (see docs/fixes/2026-09-08-terraform-plugin-cache-windows-registry-flake.md).
 	// Real failures (bad config, missing provider) fail identically on every attempt and still
 	// fail the test once the budget is spent; this only absorbs one-off network hiccups.
@@ -38,6 +38,7 @@ const (
 // It runs terraform init on two components that use the same provider and verifies
 // that the provider is cached in the XDG cache directory.
 func TestTerraformPluginCache(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -75,8 +76,8 @@ func TestTerraformPluginCache(t *testing.T) {
 	require.DirExists(t, pluginCacheDir, "Plugin cache directory should be created")
 
 	// Verify the null provider is in the cache.
-	// The structure is: registry.terraform.io/hashicorp/null/<version>/<os>_<arch>/
-	nullProviderDir := filepath.Join(pluginCacheDir, "registry.terraform.io", "hashicorp", "null")
+	// The cache is keyed by the provider source address.
+	nullProviderDir := filepath.Join(pluginCacheDir, pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, nullProviderDir, "Null provider should be cached")
 
 	// Count provider files in cache before second init.
@@ -107,6 +108,7 @@ func TestTerraformRegistryCache(t *testing.T) {
 		t.Skip("set ATMOS_TEST_TERRAFORM_REGISTRY_CACHE=1 to run the registry cache trust test on macOS/Windows")
 	}
 
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	if skipReason != "" {
@@ -156,13 +158,16 @@ func TestTerraformRegistryCache(t *testing.T) {
 	t.Log("Running terraform init with registry cache enabled...")
 	runTerraformInitWithEnv(t, "component-a", envVars)
 
-	providerDir := filepath.Join(registryCacheDir, "providers", "registry.terraform.io", "hashicorp", "null")
+	providerDir := filepath.Join(registryCacheDir, "providers", pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, providerDir, "registry cache should contain null provider artifacts")
-	assert.Greater(t, countFilesInDir(t, providerDir), 0, "registry cache provider directory should contain files")
+	archives, err := filepath.Glob(filepath.Join(providerDir, "terraform-provider-null_*.zip"))
+	require.NoError(t, err)
+	require.NotEmpty(t, archives, "registry cache should contain the downloaded provider archive")
 }
 
 // TestTerraformPluginCacheClean verifies that `terraform clean --cache` works correctly.
 func TestTerraformPluginCacheClean(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -225,6 +230,7 @@ func TestTerraformPluginCacheClean(t *testing.T) {
 
 // TestTerraformPluginCacheDisabled verifies that plugin cache can be disabled.
 func TestTerraformPluginCacheDisabled(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -270,6 +276,7 @@ func TestTerraformPluginCacheDisabled(t *testing.T) {
 
 // TestTerraformPluginCacheUserOverride verifies that user's TF_PLUGIN_CACHE_DIR takes precedence.
 func TestTerraformPluginCacheUserOverride(t *testing.T) {
+	UseTerraformTestCLI(t)
 	ensureAtmosRunner(t)
 
 	// Skip if there's a skip reason.
@@ -311,7 +318,7 @@ func TestTerraformPluginCacheUserOverride(t *testing.T) {
 		"Atmos cache directory should NOT be used when user sets TF_PLUGIN_CACHE_DIR")
 
 	// Verify the user's cache directory was used.
-	nullProviderDir := filepath.Join(userCacheDir, "registry.terraform.io", "hashicorp", "null")
+	nullProviderDir := filepath.Join(userCacheDir, pluginCacheRegistry(), "hashicorp", "null")
 	require.DirExists(t, nullProviderDir, "User's cache directory should be used")
 
 	// Clean up terraform directories.
@@ -320,7 +327,7 @@ func TestTerraformPluginCacheUserOverride(t *testing.T) {
 
 // runTerraformInitWithEnv runs terraform init for a component with custom env vars.
 // Uses the "test" stack from the plugin-cache fixture. Retries within terraformInitRetryBudget to
-// absorb a transient registry.terraform.io connectivity blip rather than failing the whole
+// absorb a transient provider registry connectivity blip rather than failing the whole
 // acceptance suite on a one-off network hiccup.
 func runTerraformInitWithEnv(t *testing.T, component string, envVars map[string]string) {
 	t.Helper()
@@ -349,7 +356,7 @@ func runTerraformInitCommandWithEnv(t *testing.T, component string, envVars map[
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := atmosRunner.CommandContext(ctx, "terraform", "init", component, "-s", "test")
+	cmd := atmosRunner.CommandContext(ctx, "terraform", "init", component, "-s", "test", "--", "-lockfile=readonly")
 
 	// Add custom env vars to the command.
 	for k, v := range envVars {
@@ -447,15 +454,27 @@ func countFilesInDir(t *testing.T, dir string) int {
 	return count
 }
 
-// cleanupTerraformDirs removes .terraform directories, lock files, and tfvars files
-// from the test fixture components. This ensures Terraform downloads providers fresh.
+func pluginCacheRegistry() string {
+	if TerraformTestCommand() == "terraform" {
+		return "registry.terraform.io"
+	}
+	return "registry.opentofu.org"
+}
+
+// Reset downloaded providers while retaining the reviewed version and hashes.
 func cleanupTerraformDirs(t *testing.T) {
 	t.Helper()
+	lockfile := "providers.lock.hcl"
+	if TerraformTestCommand() == "terraform" {
+		lockfile = "providers-terraform.lock.hcl"
+	}
+	lock, err := os.ReadFile(lockfile)
+	require.NoError(t, err)
 	componentsDir := "components/terraform"
 	for _, comp := range []string{"component-a", "component-b"} {
 		compDir := filepath.Join(componentsDir, comp)
 		_ = os.RemoveAll(filepath.Join(compDir, ".terraform"))
-		_ = os.RemoveAll(filepath.Join(compDir, ".terraform.lock.hcl"))
+		require.NoError(t, os.WriteFile(filepath.Join(compDir, ".terraform.lock.hcl"), lock, 0o644))
 		_ = os.RemoveAll(filepath.Join(compDir, "test-"+comp+".terraform.tfvars.json"))
 	}
 }

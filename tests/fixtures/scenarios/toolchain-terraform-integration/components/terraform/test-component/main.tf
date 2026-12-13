@@ -17,8 +17,3 @@ output "test_var" {
   value       = var.test_var
   description = "The test variable value"
 }
-
-output "terraform_version" {
-  value       = "Terraform ${terraform.version}"
-  description = "Terraform version being used"
-}

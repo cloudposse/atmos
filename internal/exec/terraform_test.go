@@ -25,8 +25,7 @@ import (
 // Env var `ATMOS_BASE_PATH` and `ATMOS_CLI_CONFIG_PATH` should be exported and used in the terraform apply command.
 // Check that `ATMOS_BASE_PATH` and `ATMOS_CLI_CONFIG_PATH` point to a directory.
 func TestExecuteTerraform_ExportEnvVar(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	// Clean up any leftover terraform files from previous test runs to avoid conflicts
 	startingDir, err := os.Getwd()
 	if err != nil {
@@ -153,8 +152,7 @@ func TestExecuteTerraform_ExportEnvVar(t *testing.T) {
 }
 
 func TestExecuteTerraform_TerraformPlanWithProcessingTemplates(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	// Define the working directory
 	workDir := "../../tests/fixtures/scenarios/stack-templates-2"
@@ -220,8 +218,7 @@ func TestExecuteTerraform_TerraformPlanWithProcessingTemplates(t *testing.T) {
 }
 
 func TestExecuteTerraform_TerraformPlanWithoutProcessingTemplates(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	// Define the working directory
 	workDir := "../../tests/fixtures/scenarios/stack-templates-2"
@@ -293,8 +290,7 @@ func TestExecuteTerraform_TerraformPlanWithoutProcessingTemplates(t *testing.T) 
 }
 
 func TestExecuteTerraform_TerraformWorkspace(t *testing.T) {
-	// Skip if terraform is not installed.
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Debug")
 
 	// Define the working directory
@@ -346,8 +342,7 @@ func TestExecuteTerraform_TerraformWorkspace(t *testing.T) {
 }
 
 func TestExecuteTerraform_TerraformPlanWithInvalidTemplates(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	// Define the working directory
 	workDir := "../../tests/fixtures/scenarios/invalid-stacks"
@@ -394,8 +389,7 @@ func TestExecuteTerraform_TerraformPlanWithInvalidTemplates(t *testing.T) {
 }
 
 func TestExecuteTerraform_TerraformInitWithVarfile(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	// Define the working directory
 	workDir := "../../tests/fixtures/scenarios/terraform-init"
@@ -464,8 +458,7 @@ func TestExecuteTerraform_OpaValidation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Skipping test on Windows: OPA validation uses Unix-specific commands")
 	}
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	// Define the working directory
 	workDir := "../../tests/fixtures/scenarios/atmos-stacks-validation"
@@ -534,8 +527,7 @@ func TestExecuteTerraform_Version(t *testing.T) {
 }
 
 func TestExecuteTerraform_TerraformPlanWithSkipPlanfile(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	workDir := "../../tests/fixtures/scenarios/terraform-cloud"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", workDir)
 	t.Setenv("ATMOS_LOGS_LEVEL", "Debug")
@@ -599,7 +591,7 @@ func TestExecuteTerraform_TerraformPlanWithSkipPlanfile(t *testing.T) {
 }
 
 func TestExecuteTerraform_DeploymentStatus(t *testing.T) {
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	workDir := "../../tests/fixtures/scenarios/atmos-pro"
 	// Terraform must not write into the shared mock fixture: the vendor tests
 	// read it concurrently in another process on Windows.

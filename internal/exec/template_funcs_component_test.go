@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -18,13 +17,11 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/tests"
 )
 
 func TestComponentFunc(t *testing.T) {
-	// Skip if terraform is not installed
-	if _, err := exec.LookPath("terraform"); err != nil {
-		t.Skip("Terraform not found in PATH, skipping test")
-	}
+	tests.UseTerraformTestCLI(t)
 
 	log.SetLevel(log.DebugLevel)
 	log.SetOutput(os.Stdout)

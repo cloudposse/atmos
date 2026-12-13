@@ -18,7 +18,7 @@ import (
 func TestTerraformGenerateBackendCmd(t *testing.T) {
 	_ = NewTestKit(t)
 
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 
 	stacksPath := "../tests/fixtures/scenarios/stack-templates"
 

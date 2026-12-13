@@ -60,7 +60,7 @@ RUN curl -1sLf 'https://dl.cloudsmith.io/public/cloudposse/packages/gpg.7333C6FD
 # install step above) ran before this source list existed, and its package
 # lists were cleared by rm -rf /var/lib/apt/lists/* right after.
 RUN apt-get update && \
-    apt-get -y install atmos terraform kubectl helmfile helm k9s stern && \
+    apt-get -y install atmos kubectl helmfile helm k9s stern && \
     su - vscode -c "helm plugin install --verify=false https://github.com/databus23/helm-diff"
 
 # Install the rootfs/ configurations

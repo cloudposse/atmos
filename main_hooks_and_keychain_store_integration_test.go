@@ -3,7 +3,6 @@ package main
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/store/providers"
+	"github.com/cloudposse/atmos/tests"
 )
 
 // TestMainHooksAndKeychainStoreIntegration proves end-to-end, with no cloud credentials and no
@@ -26,11 +26,7 @@ import (
 // Isolation is purely env-driven: XDG_DATA_HOME points the keyring file at a temp dir, and
 // ATMOS_KEYRING_PASSWORD drives the file backend non-interactively (see pkg/keyring/file.go).
 func TestMainHooksAndKeychainStoreIntegration(t *testing.T) {
-	// Skip gracefully if no terraform binary. Atmos invokes `terraform` by default (the fixture
-	// does not override `components.terraform.command`), so that is the binary that must exist.
-	if _, err := exec.LookPath("terraform"); err != nil {
-		t.Skip("terraform not available: required for hook+store integration test")
-	}
+	tests.UseTerraformTestCLI(t)
 
 	// Credential-free, server-free encrypted secrets store.
 	xdgDataHome := t.TempDir()

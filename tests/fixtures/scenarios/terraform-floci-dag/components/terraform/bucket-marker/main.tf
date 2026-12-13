@@ -1,8 +1,8 @@
 terraform {
   required_providers {
     aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
+      source  = "registry.opentofu.org/hashicorp/aws"
+      version = "5.100.0"
     }
   }
 }

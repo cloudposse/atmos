@@ -49,7 +49,7 @@ tests:
         # value is intentionally left out of the match below.
         - '"component": "alpine"'
         - '"message": "Hello from Atmos'
-        - '"packer": "1.14.2"'
+        - '"packer": "1.16.0"'
       exit_code: 0
 
   # Test 3: Validate the stack manifest.

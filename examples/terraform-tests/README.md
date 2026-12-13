@@ -66,8 +66,9 @@ without undeclared-variable warnings.
 
 ## Usage
 
-A container runtime — Docker or Podman — is the only prerequisite. Then a single command runs the tests
-(the hooks bring the emulator and fixture VPC up and down around them):
+Run this example with Terraform and a container runtime (Docker or Podman). The test files use
+Terraform’s test-scope variable declarations. CI exercises them in the opt-in Terraform 1.15.8
+compatibility job. The hooks start the emulator, provision the fixture VPC, and tear them down after the tests:
 
 ```shell
 atmos terraform test app -s fixtures

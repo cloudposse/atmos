@@ -17,7 +17,7 @@ import (
 // exits with code 0 and produces CI check run output on stderr.
 func TestTerraformPlanCI(t *testing.T) {
 	// Skip if terraform is not installed.
-	RequireTerraform(t)
+	UseTerraformTestCLI(t)
 
 	// Reuse the shared atmos binary; a per-test runner cleanup would delete it for other tests.
 	runner := sharedAtmosRunner(t)
@@ -60,7 +60,7 @@ func TestTerraformPlanCIUploadAndPlanfileList(t *testing.T) {
 	t.Setenv("ACTIONS_RESULTS_URL", "")
 
 	// Skip if terraform is not installed.
-	RequireTerraform(t)
+	UseTerraformTestCLI(t)
 
 	// Reuse the shared atmos binary; a per-test runner cleanup would delete it for other tests.
 	runner := sharedAtmosRunner(t)

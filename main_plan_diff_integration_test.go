@@ -7,10 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/tests"
 )
 
 func TestMainTerraformPlanDiffIntegration(t *testing.T) {
+	tests.UseTerraformTestCLI(t)
+
 	// We need to intercept calls to os.Exit so the test doesn't fail
 	oldOsExit := errUtils.OsExit
 	defer func() { errUtils.OsExit = oldOsExit }()
@@ -61,8 +66,9 @@ func TestMainTerraformPlanDiffIntegration(t *testing.T) {
 		}
 	}
 
-	// Change to the tests/fixtures/scenarios/plan-diff directory
-	t.Chdir("tests/fixtures/scenarios/plan-diff")
+	fixtureDir := t.TempDir()
+	require.NoError(t, os.CopyFS(fixtureDir, os.DirFS(filepath.Join("tests", "fixtures", "scenarios", "plan-diff"))))
+	t.Chdir(fixtureDir)
 
 	// This integration test calls main() directly (via runMainWithExitCode) which reads os.Args internally.
 	// Using os.Args is necessary for testing the complete main() execution path.

@@ -43,8 +43,7 @@ func setupPlanfileFixture(t *testing.T) string {
 }
 
 func TestExecuteTerraformGeneratePlanfileOld(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	componentPath := setupPlanfileFixture(t)
 	component := "component-1"
 	stack := "nonprod"
@@ -82,8 +81,7 @@ func TestExecuteTerraformGeneratePlanfileOld(t *testing.T) {
 }
 
 func TestExecuteTerraformGeneratePlanfile(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	componentPath := setupPlanfileFixture(t)
 	component := "component-1"
 	stack := "nonprod"
@@ -158,8 +156,7 @@ func TestExecuteTerraformGeneratePlanfile(t *testing.T) {
 }
 
 func TestExecuteTerraformGeneratePlanfileErrors(t *testing.T) {
-	// Skip if terraform is not installed
-	tests.RequireTerraform(t)
+	tests.UseTerraformTestCLI(t)
 	setupPlanfileFixture(t)
 	component := "component-1"
 	stack := "nonprod"

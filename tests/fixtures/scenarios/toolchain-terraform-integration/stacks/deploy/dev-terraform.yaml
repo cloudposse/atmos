@@ -1,0 +1,14 @@
+vars:
+  stage: "dev-terraform"
+
+components:
+  terraform:
+    # Component WITH toolchain dependencies
+    test-component:
+      dependencies:
+        tools:
+          # Use a specific terraform version from toolchain
+          terraform: "1.15.8"
+      vars:
+        environment: "dev"
+        test_var: "test-value"

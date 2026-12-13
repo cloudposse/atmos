@@ -5,7 +5,7 @@ components:
         component: bucket
       dependencies:
         tools:
-          terraform: "1.9.7"
+          opentofu: "1.12.6"
           checkov: "3.2.529"
           tflint: "0.59.1"
           trivy: "0.70.0"

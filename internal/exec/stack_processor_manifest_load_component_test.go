@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/template/render"
+	"github.com/cloudposse/atmos/tests"
 )
 
 // manifestLoadTestTimeout bounds every describe in this file so a regression of the unbounded
@@ -56,6 +57,7 @@ templates:
 	t.Chdir(dir)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
 	t.Setenv("ATMOS_BASE_PATH", "")
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", tests.TerraformTestCommand())
 
 	ClearFindStacksMapCache()
 	ClearLocalsExtractionCache()

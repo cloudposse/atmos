@@ -566,10 +566,7 @@ func sanitizeOutput(output string, opts ...sanitizeOption) (string, error) {
 	result = credentialStoreRegex.ReplaceAllString(result, "credential_store=keyring-placeholder")
 
 	// 15. Drop the test-harness-injected terraform-command env var from debug logs.
-	// The suite forces OpenTofu via ATMOS_COMPONENTS_TERRAFORM_COMMAND=tofu (see runCLICommandTest),
-	// which Atmos echoes at debug level as "Found ENV variable ATMOS_COMPONENTS_TERRAFORM_COMMAND=tofu".
-	// That line is a test-setup artifact, not product behavior under test, so remove it entirely to keep
-	// debug-level snapshots stable and independent of how the suite selects the terraform binary.
+	// Keep debug snapshots independent of which CLI the harness selected.
 	terraformCommandEnvLogRegex := regexp.MustCompile(`(?m)^.*Found ENV variable ATMOS_COMPONENTS_TERRAFORM_COMMAND=[^\n]*\n?`)
 	result = terraformCommandEnvLogRegex.ReplaceAllString(result, "")
 
@@ -868,7 +865,7 @@ func TestMain(m *testing.M) {
 	// Define the base directory for snapshots relative to startingDir
 	snapshotBaseDir = filepath.Join(startingDir, "snapshots")
 
-	// Provision the external tool binaries (terraform/tofu/packer/helmfile/helm)
+	// Provision the external tool binaries (tofu/packer/helmfile/helm)
 	// via the Atmos toolchain so the suite is self-contained and deterministic,
 	// instead of depending on host-installed binaries. Only missing tools are
 	// installed; best-effort, so failures leave per-test preconditions to skip
@@ -1494,16 +1491,13 @@ func runCLICommandTest(t *testing.T, testCase *TestCase) {
 		tc.Env["ATMOS_STARTUP_NOTICES_SHOWN"] = ""
 	}
 
-	// Standardize the terraform binary on OpenTofu for the whole suite so the
-	// runtime is deterministic and host-independent (a dev box may have
-	// terraform, tofu, both, or neither). The product default stays "terraform"
-	// (pkg/config/const.go); this only affects tests. ATMOS_COMPONENTS_TERRAFORM_COMMAND
-	// is read in pkg/config/utils.go and overrides each fixture's
-	// components.terraform.command. Tests that specifically need terraform (e.g.
-	// the atmos-terraform-version parity test) opt out by setting this var to
-	// "terraform" in their own test-case env block.
+	// Cases with an engine-specific precondition or explicit command keep that contract.
 	if _, exists := tc.Env["ATMOS_COMPONENTS_TERRAFORM_COMMAND"]; !exists {
-		tc.Env["ATMOS_COMPONENTS_TERRAFORM_COMMAND"] = "tofu"
+		command := TerraformTestCommand()
+		if hasPrecondition(tc.Preconditions, "tofu") {
+			command = "tofu"
+		}
+		tc.Env["ATMOS_COMPONENTS_TERRAFORM_COMMAND"] = command
 	}
 
 	// Set any environment variables defined in the test case using t.Setenv for proper isolation.

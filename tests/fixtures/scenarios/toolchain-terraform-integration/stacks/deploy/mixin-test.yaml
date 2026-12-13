@@ -6,7 +6,7 @@ vars:
 terraform:
   dependencies:
     tools:
-      terraform: "1.6.0"
+      opentofu: "1.6.0"
 
 components:
   terraform:

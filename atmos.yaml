@@ -28,7 +28,7 @@ components:
     # command: tofu
     # command: /usr/local/bin/tofu-1.7.1
     # Can also be set using 'ATMOS_COMPONENTS_TERRAFORM_COMMAND' ENV var, or '--terraform-command' command-line argument
-    command: terraform
+    command: tofu
     # Can also be set using 'ATMOS_COMPONENTS_TERRAFORM_BASE_PATH' ENV var, or '--terraform-dir' command-line argument
     # Supports both absolute and relative paths
     base_path: "components/terraform"
@@ -304,22 +304,19 @@ docs:
 #
 # The cache is purely an accelerator: the workflow always installs exact pinned
 # versions, so it stays correct no matter what the cache already holds. The
-# tool and plugin declaration hashes roll the key when their pins change
+# tool, archive lock, and plugin declaration hashes roll the key when their pins change
 # (GitHub Actions cache entries are immutable, so without it a bump kept
 # serving the stale blob until someone hand-bumped the version token). The
 # version token remains as a manual cache-bust for anything the hash misses.
-# restore_keys let a rolled key still seed from the previous blob.
+# Restore only the exact key so changed archive pins start a fresh cache.
 ci:
   # Enable native CI summaries and failure annotations for repository validation.
   enabled: true
   cache:
     enabled: true
-    key: 'atmos-toolchain-{{.OS}}-{{.Arch}}-v3-{{ hashFiles ".tool-versions" "tests/fixtures/scenarios/helm-plugin-install/stacks/*.yaml" }}'
-    restore_keys:
-      - 'atmos-toolchain-{{.OS}}-{{.Arch}}-v3-'
-      - 'atmos-toolchain-{{.OS}}-{{.Arch}}-v2-'
-      - 'atmos-toolchain-{{.OS}}-{{.Arch}}-'
+    key: 'atmos-toolchain-{{.OS}}-{{.Arch}}-tofu-v1-{{ hashFiles ".tool-versions" "toolchain.lock.yaml" "tests/fixtures/scenarios/helm-plugin-install/stacks/*.yaml" }}'
 toolchain:
+  lock_file: toolchain.lock.yaml
   registries:
     # Default Aqua registry
     - name: aqua
