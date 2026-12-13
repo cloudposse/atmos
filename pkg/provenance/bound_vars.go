@@ -1,6 +1,7 @@
 package provenance
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,17 +93,32 @@ func (src *boundVarSource) appendedIndex(ctx *m.MergeContext, suffix string) (*m
 			if segment.path == "" {
 				return src.fallback, true
 			}
-			return authoredEntry(ctx, indexedPath(segment.path, segment.offset+index, tail)), true
+			return segment.entry(ctx, index, tail), true
 		}
 		index -= segment.length
 	}
-	// The last two lookup paths are the stack scopes already consumed above.
-	for _, path := range src.paths[:len(src.paths)-2] {
-		if entry := authoredEntry(ctx, indexedPath(path, index, tail)); entry != nil {
-			return entry, true
+	return src.componentListEntry(ctx, index, tail), true
+}
+
+// Paths are stored in lookup precedence order. Appending consumes the same
+// layers in the opposite order, with index zero local to each layer.
+func (src *boundVarSource) componentListEntry(ctx *m.MergeContext, index int, tail string) *m.ProvenanceEntry {
+	componentPaths := src.paths[:len(src.paths)-2]
+	for _, path := range slices.Backward(componentPaths) {
+		parent := authoredEntry(ctx, path)
+		if parent == nil {
+			// A sparse context can have an element position without a list position.
+			if entry := authoredEntry(ctx, indexedPath(path, index, tail)); entry != nil {
+				return entry
+			}
+			continue
 		}
+		if index < parent.ListLength {
+			return authoredEntry(ctx, indexedPath(path, index, tail))
+		}
+		index -= parent.ListLength
 	}
-	return nil, true
+	return nil
 }
 
 func listIndex(suffix string) (int, string, bool) {
@@ -120,9 +136,22 @@ func indexedPath(path string, index int, tail string) string {
 }
 
 type listSegment struct {
-	path   string
-	length int
-	offset int
+	mapOverlay string
+	overlap    int
+	path       string
+	length     int
+	offset     int
+}
+
+// Only overlapping maps merge their children. The enclosing element and
+// non-map elements retain the destination's origin.
+func (s *listSegment) entry(ctx *m.MergeContext, index int, tail string) *m.ProvenanceEntry {
+	if index < s.overlap && strings.HasPrefix(tail, ".") {
+		if entry := authoredEntry(ctx, indexedPath(s.mapOverlay, index, tail)); entry != nil {
+			return entry
+		}
+	}
+	return authoredEntry(ctx, indexedPath(s.path, s.offset+index, tail))
 }
 
 // An explicit stack list, even an empty one, displaces the binding default.
@@ -138,12 +167,14 @@ func (src *boundVarSource) stackListSegments(ctx *m.MergeContext) []listSegment 
 		return []listSegment{{path: globalPath, length: global.ListLength}}
 	case global != nil && src.stackStrategy == m.ListMergeStrategyAppend:
 		return []listSegment{{path: globalPath, length: global.ListLength}, {path: terraformPath, length: terraform.ListLength}}
-	case global != nil && src.stackStrategy == m.ListMergeStrategyMerge && global.ListLength > terraform.ListLength:
-		// Positional merging retains the global tail at its original indices.
-		return []listSegment{
-			{path: terraformPath, length: terraform.ListLength},
-			{path: globalPath, offset: terraform.ListLength, length: global.ListLength - terraform.ListLength},
+	case global != nil && src.stackStrategy == m.ListMergeStrategyMerge:
+		// The native positional merge keeps overlapping scalars from the
+		// destination and extends the list with any extra source elements.
+		segments := []listSegment{{path: globalPath, length: global.ListLength, mapOverlay: terraformPath, overlap: min(global.ListLength, terraform.ListLength)}}
+		if terraform.ListLength > global.ListLength {
+			segments = append(segments, listSegment{path: terraformPath, offset: global.ListLength, length: terraform.ListLength - global.ListLength})
 		}
+		return segments
 	default:
 		return []listSegment{{path: terraformPath, length: terraform.ListLength}}
 	}

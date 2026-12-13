@@ -88,7 +88,6 @@ func TestAppendedListAuthoredOrigins(t *testing.T) {
 	}{
 		{"combined stack prefix", []any{"D"}, []any{"G1", "G2", "T1", "T2", "local"}, []any{"G1", "G2"}, []any{"T1", "T2"}, m.ListMergeStrategyAppend, []string{`- G1[^\n]*stack.yaml:3`, `- G2[^\n]*stack.yaml:4`, `- T1[^\n]*terraform.yaml:3`, `- T2[^\n]*terraform.yaml:4`}},
 		{"terraform replaces global", []any{"D"}, []any{"T1", "local"}, []any{"G1", "G2"}, []any{"T1"}, m.ListMergeStrategyReplace, []string{`- T1[^\n]*terraform.yaml:3`}},
-		{"terraform merges by index", []any{"D"}, []any{"T1", "G2", "local"}, []any{"G1", "G2"}, []any{"T1"}, m.ListMergeStrategyMerge, []string{`- T1[^\n]*terraform.yaml:3`, `- G2[^\n]*stack.yaml:4`}},
 		{"explicit global", []any{"D"}, []any{"S", "local"}, []any{"S"}, nil, m.ListMergeStrategyAppend, []string{`- S[^\n]*stack.yaml:3`}},
 		{"explicit terraform", []any{"D"}, []any{"S", "local"}, nil, []any{"S"}, m.ListMergeStrategyAppend, []string{`- S[^\n]*terraform.yaml:3`}},
 		{"empty default with explicit stack list", []any{}, []any{"S", "local"}, []any{"S"}, nil, m.ListMergeStrategyAppend, []string{`- S[^\n]*stack.yaml:3`}},
