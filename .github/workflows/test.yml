@@ -1155,15 +1155,11 @@ jobs:
   # since needs.test.result aggregates every OS/shard. Template compatibility
   # is also required: any unapproved difference blocks all three aliases.
   test-required:
+    cache-mode: none
     name: "${{ matrix.check }}${{ vars.CI_SPLIT_WORKFLOWS == 'true' && ' (inactive)' || '' }}"
     needs: [test, terraform-registry-cache, template-compatibility]
     runs-on: ubuntu-24.04
     if: ${{ vars.CI_SPLIT_WORKFLOWS != 'true' && (always()) }}
-    # `gh api .../actions/runs/.../jobs` (below) hits the REST API for this
-    # run's job list and needs actions:read - unlike needs.<job>.result, which
-    # is ambient but only exposes the whole matrix job's aggregated verdict.
-    # actions: read for the jobs listing; contents: read for the checkout
-    # that `go tool mage` needs.
     permissions:
       actions: read
       contents: read
@@ -1171,6 +1167,13 @@ jobs:
       fail-fast: false
       matrix:
         check: ["Acceptance Tests (linux)", "Acceptance Tests (macos)", "Acceptance Tests (windows)"]
+        include:
+          - check: Acceptance Tests (linux)
+            target: linux
+          - check: Acceptance Tests (macos)
+            target: macos
+          - check: Acceptance Tests (windows)
+            target: windows
     steps:
       - name: Require template compatibility
         if: ${{ !cancelled() }}
@@ -1185,62 +1188,24 @@ jobs:
       - name: Harden Runner
         uses: $/.github/actions/harden-runner # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
-          # A whole-run cancellation (e.g. superseded by a newer push to the same
-          # PR) skips the `test` matrix before it ever dispatches shard jobs, so
-          # the API query below would legitimately find 0 shards - not a real
-          # anomaly to fail loudly on. cancelled() reflects the run itself, unlike
-          # needs.test.result, which reports "skipped" for both this case and a
-          # genuine upstream (e.g. build) failure - so it can't replace this
-          # check. cancelled() is only valid in an `if:`, not inside a script, so
-          # the verification steps below are skipped via `if: ${{ !cancelled() }}`
-          # rather than early-exiting from within their run: blocks.
-          policies: >-
-            github
-            github-archives
-            github-releases
-            github-content
-            go-checksums
-            go-proxy
-            go-toolchain
-            go-vanity
+          policies: github github-releases
       - name: Skip verification (workflow run was cancelled)
         if: ${{ cancelled() }}
         run: echo "workflow run was cancelled (e.g. superseded by a newer push); nothing to verify"
 
-      - name: Check out code into the Go module directory
-        if: ${{ !cancelled() }}
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      # This job compiles only the Mage helper; skip the full build/test
-      # cache archive for this lightweight result check.
-      - name: Set up Go
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/setup-go-cache
-        timeout-minutes: 15
-        with:
-          go-version-file: "go.mod"
-          cache: 'false'
-
-      # The check itself lives in internal/ci/acceptance (CheckShardResults):
-      # it lists this attempt's jobs, waits for every "Acceptance Tests
-      # (<os>, shard N/M)" job to have a conclusion - the jobs API is
-      # eventually consistent and has returned an empty conclusion for a
-      # shard that finished minutes earlier - and fails unless all succeeded.
-      # The matrix stays a literal `check: [...]` list of the legacy check
-      # names because internal/ci/acceptance/verify.go's
-      # workflowRequiredCheckPattern requires it; the target OS is derived
-      # from the name in Go.
+      # The API-only gate needs neither a checkout nor a Go/Mage compile.
       - name: Check per-OS test matrix result
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHECK: ${{ matrix.check }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: go tool mage ci:checkShardResults "$REPO" "$RUN_ID" "$RUN_ATTEMPT" "$CHECK"
+        # The self repository reference resolves at the running workflow commit.
+        # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        uses: $/.github/actions/ci-pipeline
+        with:
+          mode: check-shards
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          attempt: ${{ github.run_attempt }}
+          target: ${{ matrix.target }}
+          shard-count: ${{ env.TEST_SHARD_COUNT }}
 
       - name: Check terraform-registry-cache result
         # terraform-registry-cache only runs a linux/windows matrix (no macos
