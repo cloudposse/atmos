@@ -486,7 +486,7 @@ func installOrSkipToolWithProgress(ctx context.Context, installer *Installer, to
 		reused, err = installer.ReuseInstalledTool(ctx, tool.owner, tool.repo, tool.version)
 	}
 	if err != nil {
-		return resultFailed, err
+		return resultFailed, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrToolInstall, err)
 	}
 	if reused {
 		if err := recordBatchToolVersion(tool, opts); err != nil {

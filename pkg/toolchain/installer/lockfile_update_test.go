@@ -249,7 +249,7 @@ func TestVerifiedInstallRequiresDurableBinding(t *testing.T) {
 	require.NoError(t, os.WriteFile(bindings, nil, 0o600))
 	require.Error(t, install())
 	require.NoError(t, bound.PreserveInstalledIdentities(map[string][]string{"project/demo": {"1"}}))
-	require.Error(t, bound.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
+	require.NoError(t, bound.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
 	require.FileExists(t, bound.lockFilePath)
 	marker := bound.pendingLockMarker(owner, repo, "1")
 	require.FileExists(t, marker)
@@ -335,4 +335,77 @@ func TestInterruptedGzipReinstallKeepsPendingMarker(t *testing.T) {
 	body, err := os.ReadFile(binary)
 	require.NoError(t, err)
 	require.Equal(t, "verified binary", string(body))
+}
+
+func TestInterruptedInstallationVisibility(t *testing.T) {
+	for _, action := range []string{"cross-project", "lock-disabled", "frozen-retry", "uninstall", "previous-open-file"} {
+		t.Run(action, func(t *testing.T) {
+			root := t.TempDir()
+			inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "project.lock.yaml")}
+			recipe := &registry.Tool{Type: "http", RepoOwner: "org", RepoName: "tool", Format: "gz"}
+			download := downloadFallbackResult{assetPath: filepath.Join(root, "tool.gz"), effectiveURL: "https://fixture.invalid/tool.gz"}
+			result := &verification.Result{Checksum: "fixture", ChecksumAlgorithm: "sha256"}
+			var archive bytes.Buffer
+			w := gzip.NewWriter(&archive)
+			payload := []byte("previous complete executable")
+			_, err := w.Write(payload)
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			install := func(data []byte) error {
+				t.Helper()
+				require.NoError(t, os.WriteFile(download.assetPath, data, 0o600))
+				_, err := inst.installVerifiedAsset(t.Context(), recipe, "1", download, result)
+				return err
+			}
+			require.NoError(t, install(archive.Bytes()))
+			path, err := inst.FindBinaryPath("org", "tool", "1")
+			require.NoError(t, err)
+			locked, err := os.ReadFile(inst.lockFilePath)
+			require.NoError(t, err)
+			inst.frozenLockFile = action == "frozen-retry"
+			var broken bytes.Buffer
+			w = gzip.NewWriter(&broken)
+			_, err = w.Write(bytes.Repeat([]byte("incomplete replacement"), 4096))
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			require.Error(t, install(broken.Bytes()[:broken.Len()-4]))
+			switch action {
+			case "previous-open-file":
+				body, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, payload, body)
+			case "uninstall":
+				require.NoError(t, inst.Uninstall("org", "tool", "1"))
+				require.NoDirExists(t, filepath.Dir(path))
+				require.NoFileExists(t, inst.pendingLockMarker("org", "tool", "1"))
+				require.NoError(t, install(archive.Bytes()))
+			case "frozen-retry":
+				_, err = inst.FindBinaryPath("org", "tool", "1")
+				require.ErrorIs(t, err, ErrToolNotFound)
+				require.NoError(t, install(archive.Bytes()))
+				after, err := os.ReadFile(inst.lockFilePath)
+				require.NoError(t, err)
+				require.Equal(t, locked, after)
+			default:
+				reader := &Installer{binDir: inst.binDir, useLockFile: action == "cross-project", lockFilePath: filepath.Join(root, "other.lock.yaml")}
+				_, err = reader.FindBinaryPath("org", "tool", "1")
+				require.ErrorIs(t, err, ErrToolNotFound)
+				require.NoError(t, install(archive.Bytes()))
+				_, err = reader.FindBinaryPath("org", "tool", "1")
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestPendingMarkerErrorCauses(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(p, nil, 0o600))
+	inst := &Installer{binDir: p, useLockFile: true, lockFilePath: "project.lock.yaml"}
+	_, createErr := inst.beginLockRecord(&registry.Tool{RepoOwner: "org", RepoName: "tool"}, "1", &verification.Result{Checksum: "verified"})
+	for _, err := range []error{createErr, finishLockRecord(filepath.Join(p, "marker")), inst.checkPendingLock("org", "tool", "1")} {
+		require.ErrorIs(t, err, ErrFileOperation)
+		var fsErr *os.PathError
+		require.ErrorAs(t, err, &fsErr)
+	}
 }

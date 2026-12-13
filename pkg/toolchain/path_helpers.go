@@ -313,8 +313,13 @@ func forwardingBinaryDir(binary string) (string, error) {
 	}
 	target := filepath.Join(dir, filepath.Base(binary))
 	script := "#!/bin/sh\nexec " + shellescape.Quote(binary) + " \"$@\"\n"
-	if content, err := os.ReadFile(target); err == nil && string(content) == script {
-		return dir, nil
+	if content, err := os.ReadFile(target); err != nil || string(content) != script {
+		if err := filesystem.NewOSFileSystem().WriteFileAtomic(target, []byte(script), privateSystemDirMode); err != nil {
+			return "", err
+		}
 	}
-	return dir, filesystem.NewOSFileSystem().WriteFileAtomic(target, []byte(script), privateSystemDirMode)
+	if err := os.Chmod(target, privateSystemDirMode); err != nil {
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFileOperation, err)
+	}
+	return dir, nil
 }

@@ -3,6 +3,7 @@ package toolchain
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -586,4 +587,39 @@ func TestEntrypointDirsForVersion_NotInstalled(t *testing.T) {
 	dirs := EntrypointDirsForVersion(loc, "nodejs", "node", "24.18.0", true)
 
 	assert.Nil(t, dirs)
+}
+
+func TestForwardingWrapperPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell wrappers")
+	}
+	const fixture = "ATMOS_TEST_FORWARDING_EXECUTABLE"
+	if binary := os.Getenv(fixture); binary != "" {
+		dir, err := forwardingBinaryDir(binary)
+		require.NoError(t, err)
+		info, err := os.Stat(filepath.Join(dir, filepath.Base(binary)))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		return
+	}
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	binary := filepath.Join(t.TempDir(), "demo")
+	dir, err := forwardingBinaryDir(binary)
+	require.NoError(t, err)
+	path := filepath.Join(dir, "demo")
+	t.Run("creation", func(t *testing.T) {
+		require.NoError(t, os.Remove(path))
+		command := exec.Command("sh", "-c", `umask 0100; exec "$1" -test.run '^TestForwardingWrapperPermissions$'`, "sh", os.Args[0])
+		command.Env = append(os.Environ(), fixture+"="+binary)
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	})
+	t.Run("cache-hit", func(t *testing.T) {
+		require.NoError(t, os.Chmod(path, 0o600))
+		_, err := forwardingBinaryDir(binary)
+		require.NoError(t, err)
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	})
 }

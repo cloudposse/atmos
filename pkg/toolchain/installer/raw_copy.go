@@ -54,6 +54,28 @@ func (i *Installer) copyFile(src, dst string) error {
 	return nil
 }
 
+// copyFileFallback copies a file when rename fails.
+func copyFileFallback(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = out.Close()
+	}()
+
+	if _, err = io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Sync()
+}
+
 // rawBinarySnapshot captures identity from a handle before comparison starts.
 // Windows Lstat can defer loading a file ID until SameFile, at which point the
 // path may name a replacement. File.Stat records the opened file's ID eagerly.

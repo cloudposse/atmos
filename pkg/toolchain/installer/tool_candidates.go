@@ -269,6 +269,9 @@ func (i *Installer) loadBinding(path string) (installedBinding, bool) {
 		return record, false
 	}
 	owner, repo, _ := strings.Cut(record.ID, "/")
+	if i.checkPendingLock(owner, repo, record.Version) != nil {
+		return record, false
+	}
 	info, err := os.Stat(i.GetBinaryPath(owner, repo, record.Version, ""))
 	return record, err == nil && info.Mode().IsRegular()
 }
@@ -309,6 +312,11 @@ func (i *Installer) PreserveInstalledIdentities(tools map[string][]string) error
 	}
 	for name, versions := range tools {
 		for _, version := range versions {
+			if version != latestSelector {
+				if _, _, ok := i.readInstalledIdentity(name, version); ok {
+					continue
+				}
+			}
 			selected, err := resolver.selectTool(name, version, true)
 			if err != nil || selected.source == nil || selected.source == unscopedAqua {
 				continue
@@ -329,6 +337,12 @@ func (i *Installer) preserveInstalledIdentity(name, version string, selected too
 			return err
 		}
 		version = concrete
+	}
+	if err := i.checkPendingLock(selected.owner, selected.repo, version); err != nil {
+		if errors.Is(err, ErrToolNotFound) {
+			return nil
+		}
+		return err
 	}
 	info, err := os.Stat(i.GetBinaryPath(selected.owner, selected.repo, version, ""))
 	if errors.Is(err, os.ErrNotExist) {
@@ -396,18 +410,20 @@ func (i *Installer) recordSelectorLatest(ctx context.Context, owner, repo, versi
 func (i *Installer) ReuseInstalledTool(ctx context.Context, owner, repo, version string) (bool, error) {
 	defer perf.Track(nil, "installer.Installer.ReuseInstalledTool")()
 	_, actual, err := i.installedBinary(ctx, owner, repo, version)
-	if err != nil {
+	if errors.Is(err, ErrToolNotFound) || errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if i.Frozen() {
-		return true, nil
+	if err != nil {
+		return false, err
 	}
-	if version != latestSelector || i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
-		err := i.RememberInstalledIdentity(version)
-		return err == nil, err
+	if i.Frozen() || i.selectedSpec == "" || i.selectedCatalog == unscopedAqua {
+		return true, nil
 	}
 	if err := i.writeInstalledIdentity(i.selectedSpec, actual.Version, actual.Owner+"/"+actual.Repo); err != nil {
 		return false, err
+	}
+	if version != latestSelector || i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
+		return true, nil
 	}
 	err = i.storeSelectorLatest(ctx, i.selectedSpec, actual, true)
 	return err == nil, err

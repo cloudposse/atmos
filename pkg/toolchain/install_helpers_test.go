@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/toolchain/lockfile"
@@ -585,7 +587,10 @@ func TestMiseLatestCacheHitAndEnvironment(t *testing.T) {
 		require.Error(t, bound.CreateLatestFile(owner, repo, "1"))
 		tool := toolInfo{name: name, version: "latest"}
 		state, err := installOrSkipTool(inst, tool, false, false)
-		require.Error(t, err)
+		require.ErrorIs(t, err, errUtils.ErrToolInstall)
+		var pathErr *os.PathError
+		var linkErr *os.LinkError
+		require.True(t, errors.As(err, &pathErr) || errors.As(err, &linkErr))
 		require.Equal(t, resultFailed, state)
 		require.NoError(t, os.Remove(pointer))
 		state, err = installOrSkipTool(inst, tool, false, false)

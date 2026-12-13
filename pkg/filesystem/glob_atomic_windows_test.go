@@ -3,12 +3,15 @@
 package filesystem
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 // TestWriteFileAtomicWindows_Create verifies that WriteFileAtomicWindows creates a new file.
@@ -26,7 +29,7 @@ func TestWriteFileAtomicWindows_Create(t *testing.T) {
 }
 
 // TestWriteFileAtomicWindows_Overwrite verifies that WriteFileAtomicWindows overwrites an
-// existing file atomically (remove-before-rename path on Windows).
+// existing file atomically.
 func TestWriteFileAtomicWindows_Overwrite(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "existing-file.txt")
@@ -43,17 +46,15 @@ func TestWriteFileAtomicWindows_Overwrite(t *testing.T) {
 	assert.Equal(t, newContent, got, "file must contain new content after overwrite")
 }
 
-// TestWriteFileAtomicWindows_RemoveBeforeRename exercises the remove-before-rename code path
-// by simulating the scenario where the destination file already exists.
-// On Windows, os.Rename fails if the target exists so WriteFileAtomicWindows removes it first.
-func TestWriteFileAtomicWindows_RemoveBeforeRename(t *testing.T) {
+// TestWriteFileAtomicWindows_RepeatedReplacement checks successive writes to the same destination.
+func TestWriteFileAtomicWindows_RepeatedReplacement(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "replace-me.txt")
 
 	// Create a non-empty existing file.
 	require.NoError(t, os.WriteFile(filePath, []byte("old data"), 0o644))
 
-	// Overwrite multiple times to ensure the remove-before-rename path is exercised reliably.
+	// Overwrite multiple times to exercise successive replacements.
 	for i := range 3 {
 		content := []byte("iteration " + string(rune('0'+i)))
 		err := WriteFileAtomicWindows(filePath, content, 0o644)
@@ -109,4 +110,45 @@ func TestWriteFileAtomicWindowsRejectsDirectoryDestination(t *testing.T) {
 			require.Len(t, remaining, 1, "failed writes must remove their staging file")
 		})
 	}
+}
+
+// Keep a read handle open with delete sharing, as a scanner or another selector reader can do.
+func TestWindowsReplacementPreservesLivePointer(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "selector.latest")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
+	path, err := windows.UTF16PtrFromString(target)
+	require.NoError(t, err)
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	defer windows.CloseHandle(handle)
+	done := make(chan error, 1)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			body, err := os.ReadFile(target)
+			if errors.Is(err, os.ErrNotExist) || (err == nil && string(body) != "old" && string(body) != "new") {
+				done <- fmt.Errorf("incomplete selector %q: %w", body, err)
+				return
+			}
+		}
+	}()
+	var committed bool
+	for range 250 {
+		if err := WriteFileAtomicWindows(target, []byte("new"), 0o600); err == nil {
+			committed = true
+		}
+	}
+	close(stop)
+	require.NoError(t, <-done)
+	require.True(t, committed)
+	body, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "new", string(body))
 }

@@ -10,9 +10,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-// WriteFileAtomicWindows provides atomic-like file writing on Windows.
-// Since renameio doesn't work well on Windows due to file locking issues,
-// we use a simple write with a temporary file and rename approach.
+// WriteFileAtomicWindows replaces the destination with a completed sibling file.
 func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) error {
 	// Create a temporary file in the same directory.
 	dir := filepath.Dir(filename)
@@ -48,20 +46,7 @@ func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) erro
 		return fmt.Errorf("%w: failed to chmod temp file %s: %v", errUtils.ErrFileOperation, tmpName, err)
 	}
 
-	// On Windows, we need to remove the target file first if it exists.
-	// This is because Windows doesn't allow renaming over an existing file.
-	if info, err := os.Stat(filename); err == nil {
-		if info.IsDir() {
-			os.Remove(tmpName)
-			return fmt.Errorf("%w: destination is a directory: %s", errUtils.ErrFileOperation, filename)
-		}
-		if err := os.Remove(filename); err != nil {
-			os.Remove(tmpName) // Clean up temp file.
-			return err
-		}
-	}
-
-	// Rename temporary file to target.
+	// os.Rename uses MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows.
 	if err := os.Rename(tmpName, filename); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
 		return err

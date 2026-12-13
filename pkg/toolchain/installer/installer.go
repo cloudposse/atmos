@@ -579,6 +579,11 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 	if err != nil {
 		return "", err
 	}
+	owner, repo := tool.PackageCoordinates()
+	artifact := i.artifactMarker(owner, repo, version)
+	if err := createPendingMarker(artifact); err != nil {
+		return "", err
+	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
 	if err != nil {
 		// A failed extraction may have overwritten an existing binary. Keep the marker until repair succeeds.
@@ -597,6 +602,9 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 		return "", err
 	}
 	if err := finishLockRecord(marker); err != nil {
+		return "", err
+	}
+	if err := finishLockRecord(artifact); err != nil {
 		return "", err
 	}
 	return binaryPath, nil
@@ -1327,20 +1335,29 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 		version = actualVersion
 	}
 
+	if !filepath.IsLocal(version) || version == "." || strings.ContainsAny(version, `/\`) || !registry.ValidAquaPackageID(owner+"/"+repo) {
+		return fmt.Errorf("%w: %s/%s@%s", ErrInvalidToolSpec, owner, repo, version)
+	}
 	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 	if err := os.MkdirAll(filepath.Dir(versionDir), defaultMkdirPermissions); err != nil {
 		return fmt.Errorf("%w: failed to create uninstall parent directory: %w", ErrFileOperation, err)
 	}
 	lock := filelock.New(versionDir + ".lock")
 	return lock.WithExclusive(context.Background(), func() error {
-		binaryPath, err := i.FindBinaryPath(owner, repo, version)
+		binaryDir, err := i.removableVersionDir(owner, repo, version)
 		if err != nil {
-			return fmt.Errorf("%w: tool %s/%s@%s is not installed", ErrToolNotFound, owner, repo, version)
+			return err
 		}
-
-		binaryDir := versionDirFromBinaryPath(i.binDir, binaryPath)
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return fmt.Errorf("%w: failed to remove %s: %w", ErrFileOperation, binaryDir, err)
+		}
+		if i.lockFilePath != "" {
+			if err := finishLockRecord(i.pendingLockMarker(owner, repo, version)); err != nil {
+				return err
+			}
+		}
+		if err := finishLockRecord(i.artifactMarker(owner, repo, version)); err != nil {
+			return err
 		}
 
 		for parentDir := filepath.Dir(binaryDir); parentDir != i.binDir && parentDir != "."; parentDir = filepath.Dir(parentDir) {
@@ -1353,6 +1370,21 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 		//nolint:nilerr // Parent-directory cleanup is deliberately best-effort after uninstall succeeds.
 		return nil
 	})
+}
+
+// removableVersionDir also recognizes interrupted versions that execution must reject.
+func (i *Installer) removableVersionDir(owner, repo, version string) (string, error) {
+	if err := i.checkPendingLock(owner, repo, version); err != nil {
+		if errors.Is(err, ErrToolNotFound) {
+			return filepath.Join(i.GetToolDir(owner, repo), version), nil
+		}
+		return "", err
+	}
+	path, err := i.FindBinaryPath(owner, repo, version)
+	if err != nil {
+		return "", err
+	}
+	return versionDirFromBinaryPath(i.binDir, path), nil
 }
 
 // FindBinaryPath searches for a binary with the given owner, repo, and version.

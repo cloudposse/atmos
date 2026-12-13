@@ -36,13 +36,13 @@ func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, ve
 		if err := os.WriteFile(latestFilePath, []byte(version), defaultFileWritePermissions); err != nil {
 			return fmt.Errorf("%w: failed to write latest file: %w", ErrFileOperation, err)
 		}
-		return nil
+		return i.recordSelectorLatest(ctx, owner, repo, version)
 	}); err != nil {
 		return err
 	}
 
 	log.Debug("Created latest file", "path", latestFilePath, "version", version)
-	return i.recordSelectorLatest(ctx, owner, repo, version)
+	return nil
 }
 
 // ReadLatestFile reads the version from a "latest" file.

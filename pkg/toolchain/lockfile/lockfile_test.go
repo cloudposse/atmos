@@ -714,3 +714,22 @@ func TestLockFile_MultipleTools(t *testing.T) {
 	assert.Contains(t, loaded.Tools["kubernetes/kubectl"].Versions, "1.34.1")
 	assert.Contains(t, loaded.Tools["opentofu/opentofu"].Versions, "1.10.6")
 }
+
+func TestLockfileSaveReplacesCompleteSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "toolchain.lock.yaml")
+	prior := New()
+	prior.Tools["org/tool"] = &Tool{Versions: map[string]*VersionEntry{"1": {}}}
+	require.NoError(t, Save(path, prior))
+	original, err := os.ReadFile(path)
+	require.NoError(t, err)
+	link := path + ".snapshot"
+	require.NoError(t, os.Link(path, link))
+	next := New()
+	require.NoError(t, Save(path, next))
+	retained, err := os.ReadFile(link)
+	require.NoError(t, err)
+	require.Equal(t, string(original), string(retained))
+	restored, err := Load(path)
+	require.NoError(t, err)
+	require.Empty(t, restored.Tools)
+}

@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -9,9 +10,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
@@ -201,4 +205,79 @@ func TestPreserveLegacyLatestIdentity(t *testing.T) {
 	owner, repo, ok := inst.readInstalledIdentity(name, "2.0")
 	require.True(t, ok)
 	require.Equal(t, "fixture/tools/dev", owner+"/"+repo)
+}
+
+func TestBindingCacheRecovery(t *testing.T) {
+	const name = "mise:team/dev"
+	for _, scenario := range []string{"healthy-provider", "pending-migration", "preserve-exact", "aqua-latest"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "dev.toml"), []byte(`backends=["aqua:new/tool"]`), 0o600))
+			cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root, UseLockFile: true, Registries: []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}}}
+			inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")))
+			for _, v := range []struct{ o, v string }{{"old", "1"}, {"new", "1"}, {"new", "2"}} {
+				path := inst.GetBinaryPath(v.o, "tool", v.v, EnsureWindowsExeExtension("tool"))
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, nil, 0o700))
+			}
+			switch scenario {
+			case "healthy-provider":
+				require.NoError(t, inst.writeInstalledIdentity(name, "1", "old/tool"))
+				require.NoError(t, inst.writeInstalledIdentity(name, "2", "new/tool"))
+				require.NoError(t, os.WriteFile(inst.pendingLockMarker("old", "tool", "1"), nil, 0o600))
+				o, r, ok := inst.readInstalledIdentity(name, "present")
+				require.True(t, ok)
+				require.Equal(t, "new/tool", o+"/"+r)
+			case "pending-migration":
+				require.NoError(t, os.WriteFile(inst.pendingLockMarker("new", "tool", "1"), nil, 0o600))
+				require.NoError(t, inst.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
+				dir, err := inst.bindingDir(name)
+				require.NoError(t, err)
+				require.NoFileExists(t, filepath.Join(dir, bindingFilename("1")))
+			case "preserve-exact":
+				require.NoError(t, inst.writeInstalledIdentity(name, "1", "old/tool"))
+				require.NoError(t, inst.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
+				o, r, ok := inst.readInstalledIdentity(name, "1")
+				require.True(t, ok)
+				require.Equal(t, "old/tool", o+"/"+r)
+			case "aqua-latest":
+				inst.selectedSpec = "aqua:old/tool"
+				inst.selectedCatalog = &schema.ToolchainRegistry{Name: "private", Type: "aqua"}
+				inst.selectedID = "old/tool"
+				require.NoError(t, inst.CreateLatestFile("old", "tool", "1"))
+				reused, err := inst.ReuseInstalledTool(t.Context(), "old", "tool", "latest")
+				require.NoError(t, err)
+				require.True(t, reused)
+				o, r, ok := inst.readInstalledIdentity(inst.selectedSpec, "1")
+				require.True(t, ok)
+				require.Equal(t, "old/tool", o+"/"+r)
+				require.Nil(t, inst.InstalledLatestVersion(inst.selectedSpec))
+			}
+		})
+	}
+}
+
+func TestSelectorWriteRetainsRepositoryLock(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "dev.toml"), []byte(`backends=["aqua:org/tool"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{Registries: []schema.ToolchainRegistry{{Name: "team", Type: "mise", Source: root}}}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")))
+	const spec = "mise:team/dev"
+	bound, owner, repo, err := inst.BindToolSpec(spec, "latest")
+	require.NoError(t, err)
+	dir, err := bound.bindingDir(spec)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
+	shared := filepath.Join(bound.GetToolDir(owner, repo), "latest")
+	done := make(chan error, 1)
+	require.NoError(t, filelock.New(dir+".latest.lock").WithExclusive(t.Context(), func() error {
+		go func() { done <- bound.CreateLatestFile(owner, repo, "1") }()
+		require.Eventually(t, func() bool { data, err := os.ReadFile(shared); return err == nil && string(data) == "1" }, 3*time.Second, 10*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		err := filelock.New(shared+".lock").WithShared(ctx, func() error { return nil })
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		return nil
+	}))
+	require.NoError(t, <-done)
 }

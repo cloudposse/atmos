@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
 )
@@ -100,49 +101,60 @@ func (i *Installer) pendingLockMarker(owner, repo, version string) string {
 	return filepath.Join(dir, fmt.Sprintf(".pending-lock-%x", sha256.Sum256([]byte(version+"\x00"+i.lockFilePath))))
 }
 
+// artifactMarker is shared by every project that can execute this installation.
+func (i *Installer) artifactMarker(owner, repo, version string) string {
+	return filepath.Join(i.GetToolDir(owner, repo), ".pending-artifact-"+bindingFilename(version))
+}
+
 func (i *Installer) beginLockRecord(tool *registry.Tool, version string, result *verification.Result) (string, error) {
 	if !i.useLockFile || i.lockFilePath == "" || result == nil || result.Checksum == "" {
 		return "", nil
 	}
 	owner, repo := tool.PackageCoordinates()
 	path := i.pendingLockMarker(owner, repo, version)
-	if i.frozenLockFile {
-		return path, nil
-	}
+	return path, createPendingMarker(path)
+}
+
+func createPendingMarker(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), defaultMkdirPermissions); err != nil {
-		return "", err
+		return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
 	}
 	marker, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, defaultFileWritePermissions)
 	if errors.Is(err, os.ErrExist) {
-		return path, nil
+		return nil
 	}
 	if err != nil {
-		return "", err
+		return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
 	}
-	return path, marker.Close()
+	if err := marker.Close(); err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
+	}
+	return nil
 }
 
 func finishLockRecord(path string) error {
-	if path == "" {
-		return nil
+	if path != "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
+		}
 	}
-	err := os.Remove(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return nil
 }
 
 func (i *Installer) checkPendingLock(owner, repo, version string) error {
-	if !i.useLockFile || i.lockFilePath == "" {
-		return nil
+	paths := []string{i.artifactMarker(owner, repo, version)}
+	if i.useLockFile && i.lockFilePath != "" {
+		paths = append(paths, i.pendingLockMarker(owner, repo, version))
 	}
-	_, err := os.Stat(i.pendingLockMarker(owner, repo, version))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	for _, path := range paths {
+		_, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
+		}
+		return fmt.Errorf("%w: %s/%s@%s has an incomplete installation; retry atmos toolchain install", ErrToolNotFound, owner, repo, version)
 	}
-	if err != nil {
-		return err
-	}
-	return fmt.Errorf("%w: %s/%s@%s has an incomplete installation; retry atmos toolchain install", ErrToolNotFound, owner, repo, version)
+	return nil
 }

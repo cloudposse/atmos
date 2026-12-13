@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -620,7 +621,7 @@ func MoveFile(src, dst string) error {
 	}
 
 	if err := os.Rename(src, dst); err != nil {
-		if err := copyFileFallback(src, dst); err != nil {
+		if err := (&Installer{}).copyFile(src, dst); err != nil {
 			return fmt.Errorf("%w: failed to copy during move fallback: %w", ErrFileOperation, err)
 		}
 		if err := os.Remove(src); err != nil {
@@ -634,28 +635,6 @@ func MoveFile(src, dst string) error {
 // copyFile copies a file from src to dst.
 func copyFile(src, dst string) error {
 	return copyFileFallback(src, dst)
-}
-
-// copyFileFallback copies a file when rename fails.
-func copyFileFallback(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = out.Close()
-	}()
-
-	if _, err = io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Sync()
 }
 
 // extractGzip decompresses a single gzip-compressed binary.
@@ -674,16 +653,27 @@ func (i *Installer) extractGzip(gzPath, binaryPath string) error {
 	}
 	defer gzr.Close()
 
-	out, err := os.Create(binaryPath)
+	stage, err := newStagingDir(binaryPath)
 	if err != nil {
-		return fmt.Errorf("%w: failed to create output file: %w", ErrFileOperation, err)
+		return err
 	}
-	defer out.Close()
-
-	//nolint:gosec // G110: Single binary extraction from trusted GitHub releases, size limited by GitHub's release size limits.
-	if _, err := io.Copy(out, gzr); err != nil {
+	defer os.RemoveAll(stage)
+	staged := filepath.Join(stage, "binary")
+	if err := writeGzipBinary(staged, gzr); err != nil {
 		return fmt.Errorf("%w: failed to decompress gzip: %w", ErrFileOperation, err)
 	}
-
+	if err := os.Rename(staged, binaryPath); err != nil {
+		return fmt.Errorf("%w: failed to replace gzip binary: %w", ErrFileOperation, err)
+	}
 	return nil
+}
+
+func writeGzipBinary(path string, reader *gzip.Reader) (err error) {
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, defaultMkdirPermissions)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	_, err = io.Copy(out, reader)
+	return err
 }
