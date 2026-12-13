@@ -1,0 +1,156 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-architect-professional
+name: Atmos Certified Architect - Professional
+code: ACAP-001
+level: professional
+wave: 1
+status: draft
+order: 20
+summary: Designing and running Atmos at scale with Terraform - stack organization, advanced composition, state and dependencies, versioning, platform-wide design and upgrades.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-12"
+exam:
+  questions: 65
+  minutes: 150
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 20
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - Terraform or OpenTofu in production (state, backends, providers, modules)
+  - Git-based delivery and CI concepts
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: Design patterns and stack organization
+    weight: 20
+    objectives:
+      - id: "1.1"
+        text: Build a component catalog with defaults, mixins and reusable archetypes.
+        docs: [/design-patterns/component-catalog, /design-patterns/component-catalog/mixins, /design-patterns/component-catalog/with-mixins]
+      - id: "1.2"
+        text: Choose a stack organization - basic, layered, organizational hierarchy, multi-region or multi-cloud.
+        docs: [/design-patterns/stack-organization, /design-patterns/stack-organization/layered-stack-configuration, /design-patterns/stack-organization/organizational-hierarchy-configuration, /design-patterns/stack-organization/multi-region-configuration]
+      - id: "1.3"
+        text: Apply the defaults pattern and a stack naming scheme across an organizational hierarchy.
+        docs: [/design-patterns/stack-organization/defaults-pattern, /stacks/name]
+      - id: "1.4"
+        text: Decide between inline and catalog component configuration, and use partial component configuration.
+        docs: [/design-patterns/inline-component-configuration, /design-patterns/configuration-composition/partial-component-configuration]
+      - id: "1.5"
+        text: Run several instances of one component in a stack.
+        docs: [/design-patterns/inheritance-patterns/multiple-component-instances]
+      - id: "1.6"
+        text: Recognize anti-patterns in stack and component design and their fixes.
+        docs: [/best-practices/stacks, /best-practices/components, /design-patterns/design-patterns]
+  - id: 2
+    name: Advanced composition
+    weight: 15
+    objectives:
+      - id: "2.1"
+        text: Predict the result of multiple inheritance from the order of metadata.inherits.
+        docs: [/design-patterns/inheritance-patterns/multiple-inheritance, /stacks/components/metadata]
+      - id: "2.2"
+        text: Design abstract base components and multi-level inheritance chains.
+        docs: [/design-patterns/inheritance-patterns/abstract-component, /design-patterns/inheritance-patterns/component-inheritance]
+      - id: "2.3"
+        text: Scope overrides to the components of a team, layer or file.
+        docs: [/stacks/overrides, /design-patterns/configuration-composition/component-overrides]
+      - id: "2.4"
+        text: Use conditional, templated and context-driven imports.
+        docs: [/stacks/imports]
+      - id: "2.5"
+        text: Compute file-scoped values with locals.
+        docs: [/stacks/locals, /design-patterns/configuration-composition/locals]
+      - id: "2.6"
+        text: Generate files for a component with the generate section.
+        docs: [/stacks/generate]
+  - id: 3
+    name: Terraform with Atmos
+    weight: 20
+    objectives:
+      - id: "3.1"
+        text: Configure backends, backend_type and generated backend files across many accounts.
+        docs: [/components/terraform/backends, /stacks/backend]
+      - id: "3.2"
+        text: Provision the state backend with provision.backend.
+        docs: [/stacks/components/provision/backend]
+      - id: "3.3"
+        text: Control Terraform workspaces and state keys with patterns, templates and metadata.
+        docs: [/components/terraform/workspaces]
+      - id: "3.4"
+        text: Configure providers from the stacks.
+        docs: [/stacks/providers, /components/terraform/providers]
+      - id: "3.5"
+        text: Move and rename Terraform state with atmos terraform migrate.
+        docs: [/cli/commands/terraform/migrate, /tutorials/atmos-component-migrations-in-yaml]
+      - id: "3.6"
+        text: Explain how atmos terraform commands use varfiles, planfiles, deploy and clean.
+        docs: [/cli/commands/terraform/usage, /components/terraform/planfiles, /cli/commands/terraform/clean, /cli/commands/terraform/generate/varfile]
+      - id: "3.7"
+        text: Recognize the alternative stack formats that the tested release documents, such as HCL stacks.
+        docs: [/components/terraform/hcl-stacks]
+  - id: 4
+    name: Data sharing and dependencies
+    weight: 15
+    objectives:
+      - id: "4.1"
+        text: Choose between !terraform.state, !terraform.output and the remote-state module.
+        docs: [/functions/yaml/terraform.state, /functions/yaml/terraform.output, /stacks/remote-state]
+      - id: "4.2"
+        text: Share data between components with stores and !store.
+        docs: [/cli/configuration/stores, /functions/yaml/store, /stacks/sharing-state/stores]
+      - id: "4.3"
+        text: Declare dependencies between components.
+        docs: [/stacks/dependencies/components, /stacks/settings/depends_on]
+      - id: "4.4"
+        text: Inspect dependencies with describe dependents and list dependencies.
+        docs: [/cli/commands/describe/dependents, /cli/commands/list/dependencies]
+  - id: 5
+    name: Version management and vendoring at scale
+    weight: 10
+    objectives:
+      - id: "5.1"
+        text: Choose a component versioning strategy.
+        docs: [/design-patterns/version-management, /design-patterns/version-management/folder-based-versioning, /design-patterns/version-management/release-tracks-channels, /design-patterns/version-management/strict-version-pinning]
+      - id: "5.2"
+        text: Organize vendor manifests with sources, targets, tags and imports.
+        docs: [/vendor/vendor-config, /vendor/config/sources, /vendor/config/imports]
+      - id: "5.3"
+        text: Pin, upgrade and verify vendored components.
+        docs: [/cli/commands/vendor/vendor-update, /cli/commands/vendor/vendor-diff, /cli/commands/vendor/vendor-verify]
+  - id: 6
+    name: Platform-wide design
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Design the identity topology with Atmos Auth providers, identities and stack-level defaults.
+        docs: [/cli/configuration/auth, /stacks/auth]
+      - id: "6.2"
+        text: Decide where validation and policies run.
+        docs: [/validation/validate, /policies]
+      - id: "6.3"
+        text: Plan a CI topology around describe affected and dependency order.
+        docs: [/cli/commands/describe/affected, /ci/ci]
+      - id: "6.4"
+        text: Choose between stores and remote state for data that crosses components.
+        docs: [/stacks/sharing-state/stores, /stacks/remote-state]
+  - id: 7
+    name: Operations, upgrades and troubleshooting
+    weight: 10
+    objectives:
+      - id: "7.1"
+        text: Migrate an existing Terraform project to Atmos.
+        docs: [/migration/native-terraform, /migration/terraform-workspaces, /components/terraform/brownfield]
+      - id: "7.2"
+        text: Upgrade Atmos safely with editions and version constraints.
+        docs: [/cli/configuration/edition, /cli/editions, /cli/configuration/version/constraint]
+      - id: "7.3"
+        text: Check and migrate a project with atmos doctor.
+        docs: [/cli/commands/doctor]
+      - id: "7.4"
+        text: Troubleshoot with describe, log levels, diagnostics and the profiler.
+        docs: [/troubleshoot/debugging, /cli/configuration/diagnostics, /troubleshoot/profiling]
