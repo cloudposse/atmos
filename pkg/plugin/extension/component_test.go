@@ -54,24 +54,46 @@ func TestComponentMetadataValidatesModesAndOptions(t *testing.T) {
 		}
 		return metadata
 	}
-	require.NoError(t, ValidateComponent(Binding{Capability: ComponentDiscovery, Directory: directory, Metadata: base(map[string]any{"import_fields": []any{"inputs", "deployment"}})}))
 	option := map[string]any{"name": "level", "type": "string", "description": "Level.", "commands": []any{"plan"}}
 	require.NoError(t, ValidateComponent(Binding{Name: "tool", Directory: directory, Metadata: base(map[string]any{
 		"modes": []any{"native", "executable"}, "options": []any{option},
 	})}))
 	for name, extra := range map[string]map[string]any{
-		"undeclared import field":         {"import_fields": []any{"unknown"}},
-		"import fields outside discovery": {"import_fields": []any{"inputs"}},
-		"unknown mode":                    {"modes": []any{"fast"}},
-		"empty modes":                     {"modes": []any{}},
-		"modes not a list":                {"modes": "native"},
-		"options not a list":              {"options": "level"},
-		"option without help":             {"options": []any{map[string]any{"name": "level", "type": "string", "commands": []any{"plan"}}}},
+		"unknown mode":        {"modes": []any{"fast"}},
+		"empty modes":         {"modes": []any{}},
+		"modes not a list":    {"modes": "native"},
+		"options not a list":  {"options": "level"},
+		"option without help": {"options": []any{map[string]any{"name": "level", "type": "string", "commands": []any{"plan"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			err := ValidateComponent(Binding{Name: "tool", Directory: directory, Metadata: base(extra)})
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestComponentDiscoveryImportFields(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "config.json"), []byte(`{"type":"object"}`), 0o600))
+	validate := func(capability string, fields ...any) error {
+		return ValidateComponent(Binding{Capability: capability, Directory: directory, Metadata: map[string]any{
+			"component_type": "terraform", "schema": "config.json", "import_fields": fields,
+		}})
+	}
+	require.NoError(t, validate(ComponentDiscovery, "inputs", "deployment"))
+	require.ErrorIs(t, validate(ComponentPreparation, "inputs"), errUtils.ErrPluginInvalidConfig)
+	for name, fields := range map[string][]any{
+		"unknown":    {"inputs", "unknown"},
+		"duplicate":  {"deployment", "deployment"},
+		"non-string": {true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, validate(ComponentDiscovery, fields...), errUtils.ErrPluginInvalidConfig)
 		})
 	}
 }
