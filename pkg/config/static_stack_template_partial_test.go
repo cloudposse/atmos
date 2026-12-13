@@ -8,7 +8,20 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
+
+func TestValidateStaticStackNamePartialVarsDelimiters(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	config.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	vars := map[string]any{"stage": "dev"}
+	require.NoError(t, ValidateStaticStackNamePartialVars(config, `{{ .vars.unknown }}-[[ "stage" | index .vars ]]`, "manifest.yaml", vars))
+	require.ErrorIs(t, ValidateStaticStackNamePartialVars(config, `[[ "unknown" | index .vars ]]`, "manifest.yaml", vars), errUtils.ErrTemplateEvaluation)
+	require.ErrorIs(t, ValidateStaticStackNamePartialVars(config, "[[ len .vars ]]", "manifest.yaml", vars), errUtils.ErrTemplateEvaluation)
+	config.Edition = "2026-12-12"
+	require.NoError(t, ValidateStaticStackNamePartialVars(config, "[[ .vars.unknown ]]-{{ .vars.stage }}", "manifest.yaml", vars))
+	require.ErrorIs(t, ValidateStaticStackNamePartialVars(config, "{{ .vars.unknown }}", "manifest.yaml", vars), errUtils.ErrTemplateEvaluation)
+}
 
 func TestValidateStaticStackNamePartialVars(t *testing.T) {
 	vars := map[string]any{
@@ -32,7 +45,7 @@ func TestValidateStaticStackNamePartialVars(t *testing.T) {
 		"{{ define \"name\" }}{{ . }}{{ end }}{{ template \"name\" .vars.stage }}",
 	} {
 		t.Run(source, func(t *testing.T) {
-			require.NoError(t, ValidateStaticStackNamePartialVars(source, "manifest.yaml", vars))
+			require.NoError(t, ValidateStaticStackNamePartialVars(nil, source, "manifest.yaml", vars))
 		})
 	}
 }
@@ -60,7 +73,7 @@ func TestValidateStaticStackNamePartialVarsRejectsUnknownReads(t *testing.T) {
 		"{{ .vars. }}",
 	} {
 		t.Run(source, func(t *testing.T) {
-			err := ValidateStaticStackNamePartialVars(source, "manifest.yaml", vars)
+			err := ValidateStaticStackNamePartialVars(nil, source, "manifest.yaml", vars)
 			require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
 			require.ErrorContains(t, err, "manifest.yaml")
 		})

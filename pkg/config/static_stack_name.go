@@ -15,14 +15,14 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
-// RenderStaticStackName renders merged fields with Go's default delimiters,
-// matching runtime stack naming. Only pure Go built-ins are available.
+// RenderStaticStackName renders merged fields with the same delimiters as
+// runtime stack naming. Only pure Go built-ins are available.
 func RenderStaticStackName(config *schema.AtmosConfiguration, source, file string, section map[string]any) (string, error) {
 	defer perf.Track(config, "config.RenderStaticStackName")()
 
-	tmpl, err := template.New("static-stack-name").Option("missingkey=error").Parse(source)
+	tmpl, err := parseStaticStackName(config, source, file)
 	if err != nil {
-		return "", staticStackNameError(file, err)
+		return "", err
 	}
 	inputs, err := staticStackNameInputs(config)
 	if err != nil {
@@ -45,10 +45,10 @@ func RenderStaticStackName(config *schema.AtmosConfiguration, source, file strin
 // ValidateStaticStackNamePartialVars checks that a name template can read from
 // vars even when additional top-level keys may exist. It checks both arms of
 // template branches and leaves value validation to the caller.
-func ValidateStaticStackNamePartialVars(source, file string, vars map[string]any) error {
-	tmpl, err := template.New("static-stack-name").Parse(source)
+func ValidateStaticStackNamePartialVars(config *schema.AtmosConfiguration, source, file string, vars map[string]any) error {
+	tmpl, err := parseStaticStackName(config, source, file)
 	if err != nil {
-		return staticStackNameError(file, err)
+		return err
 	}
 	inputs := staticNameInputs{
 		partialVars: true,
@@ -58,6 +58,18 @@ func ValidateStaticStackNamePartialVars(source, file string, vars map[string]any
 		return staticStackNameError(file, errUtils.ErrTemplateEvaluation)
 	}
 	return nil
+}
+
+func parseStaticStackName(config *schema.AtmosConfiguration, source, file string) (*template.Template, error) {
+	delims, err := delimiters.ForStackName(config)
+	if err != nil {
+		return nil, err
+	}
+	tmpl, err := delims.Apply(template.New("static-stack-name")).Option("missingkey=error").Parse(source)
+	if err != nil {
+		return nil, staticStackNameError(file, err)
+	}
+	return tmpl, nil
 }
 
 func staticStackNameError(file string, err error) error {
