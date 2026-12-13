@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+kubernetes:
+  render:
+    output:
+      split: true
+components:
+  kubernetes:
+    web:
+      paths:
+        - manifests
+      render:
+        output:
+          path: "out/{{ .vars.stage }}/web"

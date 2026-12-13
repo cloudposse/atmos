@@ -1,0 +1,6 @@
+question: 169
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [helm, values, checkout, -s, dev, -f, hotfix.yaml]
+    output_contains: ["tier: from-tuning-file", "cluster: shared-east", "incident: enabled", "replicas: 2"]

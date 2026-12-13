@@ -1,0 +1,11 @@
+question: 19
+checks:
+  - args: [describe, component, web, -s, dev, --format, json]
+    query: values
+    equals:
+      replicaCount: 2
+  - args: [describe, component, web, -s, dev, --format, json]
+    query: values_files
+    equals: [values/prod.yaml]
+  - args: [helm, values, web, -s, dev]
+    output_contains: ["replicaCount: 2", "resources:", "cpu: 500m"]

@@ -1,0 +1,9 @@
+question: 174
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, worker, -s, prod, --format, json]
+    query: values
+    equals: {"queue": "default", "region": "us-east-2", "resources": {"limits": {"memory": "1Gi"}, "requests": {"cpu": "250m"}}}
+  - args: [helm, values, worker, -s, prod]
+    output_contains: ["queue: default", "region: us-east-2", "memory: 1Gi", "cpu: 250m"]

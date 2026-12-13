@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  helm:
+    observability:
+      chart: grafana/loki
+      version: "6.16.0"
+      namespace: logging

@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+components:
+  helmfiles:
+    cert-manager:
+      vars:
+        installCRDs: true

@@ -1,0 +1,23 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    tenants:
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: tenants
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: tenant-map
+            namespace: tenants
+          data:
+            owner: platform
+    edge:
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: edge

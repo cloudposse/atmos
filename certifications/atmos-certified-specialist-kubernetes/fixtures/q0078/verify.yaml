@@ -1,0 +1,9 @@
+question: 78
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, validate, gitops-patch, -s, stage]
+    output_contains: ["validated 1 Kubernetes object(s)"]
+  - args: [kubernetes, validate, gitops-patch-beta, -s, stage]
+    exit_code: 1
+    output_contains: ["missing metadata.name"]

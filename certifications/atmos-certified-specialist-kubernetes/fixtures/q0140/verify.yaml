@@ -1,0 +1,13 @@
+question: 140
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, grafana, -s, ops, --format, json]
+    query: values.region
+    equals: eu-central-1
+  - args: [describe, component, grafana, -s, ops, --format, json]
+    query: release.timeout
+    equals: 15m
+  - args: [describe, component, grafana, -s, ops, --format, json]
+    query: repositories[0].name
+    equals: grafana-charts

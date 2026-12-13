@@ -1,0 +1,12 @@
+components:
+  helm:
+    worker:
+      chart: oci://ghcr.io/acme/charts/worker
+      version: 1.8.0
+      values:
+        replicaCount: 4
+        tier: batch
+      overrides:
+        values:
+          image:
+            tag: "2.3"

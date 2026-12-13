@@ -1,0 +1,16 @@
+question: 168
+checks:
+  - args: [describe, component, ledger, -s, dev, --format, json]
+    query: kube_version
+    equals: 1.3
+  - args: [describe, component, ledger-pinned, -s, dev, --format, json]
+    query: kube_version
+    equals: "1.30.0"
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.helm.ledger.kube_version: expected string, but got number"]
+  - args: [helm, values, ledger, -s, dev]
+    exit_code: 1
+    output_contains: ["invalid helm kube_version", "expected a quoted string"]
+  - args: [helm, values, ledger-pinned, -s, dev]
+    exit_code: 0

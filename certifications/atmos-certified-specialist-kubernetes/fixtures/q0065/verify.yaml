@@ -1,0 +1,9 @@
+question: 65
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, api, -s, dev]
+    exit_code: 1
+    output_contains: ["manifest path escapes the component directory", "../shared/limits.yaml"]
+  - args: [kubernetes, render, api-local, -s, dev]
+    output_contains: ["name: api-reader", "kind: ServiceAccount"]

@@ -2051,7 +2051,7 @@
       "A"
     ],
     "multiSelect": false,
-    "explanation": "`settings.pro.workspace_id` (or `ATMOS_PRO_WORKSPACE_ID`) is the only required setting, and it is not\na secret. The base URL defaults to `https://app.cloudposse.com`, so it is set only to reach a different Atmos Pro\nAPI. The token exchange needs `id-token: write`, not `contents: write`.",
+    "explanation": "`settings.pro.workspace_id` (or `ATMOS_PRO_WORKSPACE_ID`) is the only required setting, and it is not\na secret. The base URL has a built-in default, so it is set only to reach a different Atmos Pro\nAPI. The token exchange needs `id-token: write`, not `contents: write`.",
     "source": "Practice Exam 03",
     "domain": 6,
     "objective": "6.1"

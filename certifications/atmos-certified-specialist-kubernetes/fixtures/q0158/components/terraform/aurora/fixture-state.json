@@ -1,0 +1,1 @@
+{"version":4,"terraform_version":"1.9.0","serial":3,"lineage":"q0158","outputs":{"reader_endpoint":{"value":"orders.cluster-ro-abc123.eu-west-1.rds.amazonaws.com","type":"string"}},"resources":[]}

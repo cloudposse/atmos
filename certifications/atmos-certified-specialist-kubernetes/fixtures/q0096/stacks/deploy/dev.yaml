@@ -1,0 +1,24 @@
+vars:
+  stage: dev
+kubernetes:
+  provider: kustomize
+  paths:
+    - base
+components:
+  kubernetes:
+    api/defaults:
+      metadata:
+        type: abstract
+      paths:
+        - overlays/shared
+        - overlays/staging
+    api:
+      metadata:
+        inherits: [api/defaults]
+      paths:
+        - overlays/hotfix
+    api-worker:
+      metadata:
+        inherits: [api/defaults]
+    docs-site:
+      provider: kubectl

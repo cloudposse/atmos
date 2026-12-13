@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    blue:
+      metadata:
+        component: web
+      provider: kubectl
+      paths:
+        - manifests

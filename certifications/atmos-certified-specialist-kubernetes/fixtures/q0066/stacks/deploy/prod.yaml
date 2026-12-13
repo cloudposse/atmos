@@ -1,0 +1,8 @@
+vars:
+  stage: prod
+components:
+  kubernetes:
+    vendor-crs:
+      validate: "false"
+      paths:
+        - policy.yaml

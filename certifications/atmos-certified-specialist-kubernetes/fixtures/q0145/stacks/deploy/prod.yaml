@@ -1,0 +1,28 @@
+vars:
+  stage: prod
+hooks:
+  record-change:
+    events: [after.helm.apply, after.kubernetes.apply]
+    kind: command
+    command: echo
+kubernetes:
+  hooks:
+    smoke-test:
+      events: [after.kubernetes.apply]
+      kind: command
+      command: echo
+components:
+  helm:
+    redis:
+      chart: oci://registry.example.com/charts/redis
+      version: "19.0.2"
+  kubernetes:
+    quotas:
+      manifests:
+        - apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: team-quota
+          spec:
+            hard:
+              pods: "50"

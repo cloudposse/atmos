@@ -1,0 +1,16 @@
+import:
+  - catalog/worker
+vars:
+  stage: dev
+helm:
+  values:
+    region: eu-west-1
+    replicaCount: 1
+  overrides:
+    values:
+      tier: critical
+components:
+  helm:
+    worker:
+      values:
+        tier: standard

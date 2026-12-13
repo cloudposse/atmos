@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  helmfile:
+    metrics:
+      chart: prometheus-community/kube-state-metrics
+      values:
+        replicas: 2

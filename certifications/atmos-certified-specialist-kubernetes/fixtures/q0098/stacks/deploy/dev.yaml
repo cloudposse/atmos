@@ -1,0 +1,17 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    shop:
+      provider: kubectl
+      paths:
+        - workloads
+        - namespaces
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: bootstrap-flags
+            namespace: shop
+          data:
+            seeded: "true"

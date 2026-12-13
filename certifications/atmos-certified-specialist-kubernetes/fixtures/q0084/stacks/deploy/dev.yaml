@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  helm:
+    web:
+      chart: oci://ghcr.io/acme/charts/web
+      version: 2.0.1
+      namespace: web

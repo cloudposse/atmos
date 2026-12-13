@@ -1,0 +1,14 @@
+components:
+  kubernetes:
+    app/defaults:
+      metadata:
+        type: abstract
+        component: app
+      vars:
+        cluster: base
+      paths:
+        - manifests
+      render:
+        output:
+          path: "gitops/{{ .vars.cluster }}/app"
+          split: true

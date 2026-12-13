@@ -1,0 +1,12 @@
+question: 35
+checks:
+  - args: [kubernetes, apply, --help=all]
+    output_contains: ["--target string", "Provision target to deliver to"]
+  - args: [kubernetes, deploy, --help=all]
+    output_contains: ["--target string", "Provision target to deliver to"]
+  - args: [kubernetes, render, argocd-apps, -s, dev, --target, deployment-repo]
+    exit_code: 1
+    output_contains: ["unknown flag --target for command atmos kubernetes render"]
+  - args: [describe, component, argocd-apps, -s, dev, --format, json]
+    query: provision.targets.deployment-repo.kind
+    equals: git

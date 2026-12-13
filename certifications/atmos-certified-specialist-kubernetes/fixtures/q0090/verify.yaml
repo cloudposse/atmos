@@ -1,0 +1,8 @@
+question: 90
+checks:
+  - args: [kubernetes, render, billing, -s, dev]
+    output_contains:
+      - "kind: Secret\nmetadata:\n  name: billing-db\n  namespace: billing\nstringData:\n  password: rotate-me-weekly"
+      - "name: billing-settings"
+  - args: [validate, stacks]
+    exit_code: 0

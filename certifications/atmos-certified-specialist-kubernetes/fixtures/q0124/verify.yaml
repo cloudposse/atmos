@@ -1,0 +1,9 @@
+question: 124
+checks:
+  - args: [kubernetes, render, web, -s, staging, --output-dir, rendered]
+    output_contains: ["rendered 2 Kubernetes object(s) to rendered", "manifest.yaml"]
+  - args: [kubernetes, render, web, -s, staging, --split]
+    exit_code: 1
+    output_contains: ["--split requires --output-dir"]
+  - args: [kubernetes, render, web, -s, staging]
+    output_contains: ["name: web-settings", "---", "kind: Service"]

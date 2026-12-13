@@ -1,0 +1,21 @@
+vars:
+  stage: test
+components:
+  helm:
+    web:
+      chart: oci://registry.example.com/charts/web
+      namespace: 2024
+    worker:
+      chart: oci://registry.example.com/charts/worker
+      auth:
+        require_identity: "yes"
+    admin:
+      values_files:
+        - overrides/missing.yaml
+  kubernetes:
+    jobs:
+      paths:
+        - cron/not-there
+  helmfile:
+    ingress:
+      vars: {replicas: 2}

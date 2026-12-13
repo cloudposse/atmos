@@ -1,0 +1,8 @@
+question: 171
+checks:
+  - args: [describe, config, --format, json]
+    query: components.helm.repositories
+    equals: [{"name": "grafana", "url": "https://grafana.github.io/helm-charts"}, {"name": "jetstack", "url": "https://charts.jetstack.io"}]
+  - args: [describe, config, --profile, ci, --format, json]
+    query: components.helm.repositories
+    equals: [{"name": "grafana", "url": "https://charts-proxy.corp.example.com/grafana"}]

@@ -1,0 +1,5 @@
+question: 158
+checks:
+  - args: [describe, component, orders-api, -s, staging, --format, json]
+    query: vars.db_host
+    equals: orders.cluster-ro-abc123.eu-west-1.rds.amazonaws.com

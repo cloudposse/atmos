@@ -1,0 +1,26 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    ns-core:
+      metadata:
+        tags: [platform]
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: storefront
+    app-config:
+      metadata:
+        tags: [app]
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: storefront-settings
+            namespace: storefront
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: storefront-features
+            namespace: storefront

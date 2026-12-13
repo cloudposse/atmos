@@ -1,0 +1,11 @@
+components:
+  helmfile:
+    reloader/defaults:
+      metadata:
+        type: abstract
+      source:
+        uri: github.com/acme-example/helmfiles//releases/reloader
+        version: 2.0.0
+        included_paths:
+          - "*.yaml"
+          - "values/**"

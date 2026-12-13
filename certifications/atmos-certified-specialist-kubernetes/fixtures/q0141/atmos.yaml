@@ -1,0 +1,16 @@
+# Fixture for question 21 of practice exam 04 (q0141) of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+env:
+  TRACE_LEVEL: warn
+  TEAM: sre
+components:
+  helm:
+    base_path: "components/helm"
+  kubernetes:
+    base_path: "components/kubernetes"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

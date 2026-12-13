@@ -1,0 +1,12 @@
+question: 106
+checks:
+  - args: [gcp, gke, --help]
+    output_contains:
+      - "token  Generate a GKE bearer token for kubectl"
+  - args: [gcp, gke, update-kubeconfig, --help]
+    exit_code: 1
+    output_contains:
+      - Unknown command update-kubeconfig for atmos gcp gke
+  - args: [gcp, gke, token, --help=all]
+    output_contains:
+      - "-i, --identity string"

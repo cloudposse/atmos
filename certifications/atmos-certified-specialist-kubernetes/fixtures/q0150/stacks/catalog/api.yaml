@@ -1,0 +1,21 @@
+helm:
+  plugins:
+    - diff@v3.16.0
+components:
+  helm:
+    api/defaults:
+      metadata:
+        type: abstract
+      plugins:
+        - secrets@v4.7.4
+    api:
+      metadata:
+        inherits:
+          - api/defaults
+      chart: oci://registry.example.com/charts/api
+      version: "5.1.0"
+    api-canary:
+      metadata:
+        inherits:
+          - api
+      plugins: []

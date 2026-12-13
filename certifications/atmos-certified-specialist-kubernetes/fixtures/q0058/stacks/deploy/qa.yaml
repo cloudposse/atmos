@@ -1,0 +1,11 @@
+vars:
+  stage: qa
+components:
+  kubernetes:
+    portal:
+      paths:
+        - overlays/qa
+    legacy:
+      provider: kubectl
+      paths:
+        - quota.yaml

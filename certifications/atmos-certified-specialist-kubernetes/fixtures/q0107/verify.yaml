@@ -1,0 +1,12 @@
+question: 107
+checks:
+  # The two valid blocks pass the manifest schema. The invalid ones (install.on_failure: rollback,
+  # delete.wait.jobs, history.max: -1) were checked by hand: each fails `validate stacks`.
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, payments, -s, dev, --format, json, --query, .release]
+    query: upgrade.on_failure
+    equals: rollback
+  - args: [describe, component, payments-crdless, -s, dev, --format, json, --query, .release]
+    query: install.crds
+    equals: skip

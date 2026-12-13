@@ -1,0 +1,20 @@
+vars:
+  stage: dev
+components:
+  helmfile:
+    gateway-public:
+      metadata:
+        component: gateway
+      source:
+        uri: github.com/acme/helmfiles//releases/gateway
+        version: "2.4.0"
+      vars:
+        scheme: internet-facing
+    gateway-internal:
+      metadata:
+        component: gateway
+      source:
+        uri: github.com/acme/helmfiles//releases/gateway
+        version: "2.4.0"
+      vars:
+        scheme: internal

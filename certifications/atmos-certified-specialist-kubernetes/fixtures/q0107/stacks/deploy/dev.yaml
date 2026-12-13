@@ -1,0 +1,18 @@
+vars:
+  stage: dev
+components:
+  helm:
+    payments:
+      chart: oci://ghcr.io/acme/charts/payments
+      version: 3.2.0
+      release:
+        upgrade:
+          on_failure: rollback
+    payments-crdless:
+      metadata:
+        component: payments
+      chart: oci://ghcr.io/acme/charts/payments
+      version: 3.2.0
+      release:
+        install:
+          crds: skip

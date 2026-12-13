@@ -1,0 +1,9 @@
+vars:
+  stage: prod
+components:
+  helm:
+    queue-worker:
+      chart: oci://registry.example.com/charts/queue-worker
+      version: "4.0.2"
+      values:
+        workers: 2

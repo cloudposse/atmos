@@ -1,0 +1,13 @@
+question: 98
+checks:
+  # Inline manifests first, then each path in the listed order, files of a directory sorted by path.
+  - args: [kubernetes, render, shop, -s, dev]
+    output_contains:
+      - "name: bootstrap-flags\n  namespace: shop\n---\napiVersion: v1\ndata:\n  mode: live\nkind: ConfigMap\nmetadata:\n  name: api-config"
+      - "name: api-config\n  namespace: shop\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web"
+      - "  - port: 80\n---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: shop"
+  - args: [kubernetes, validate, shop, -s, dev]
+    output_contains:
+      - validated 4 Kubernetes object(s)
+  - args: [validate, stacks]
+    exit_code: 0

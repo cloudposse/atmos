@@ -1,0 +1,15 @@
+vars:
+  stage: qa
+helm:
+  values:
+    logLevel: info
+components:
+  helm:
+    api:
+      chart: oci://registry.example.com/charts/api
+      version: "2.4.0"
+      namespace: api
+      values_files:
+        - values/common.yaml
+      values:
+        replicaCount: 2

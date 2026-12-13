@@ -1,0 +1,18 @@
+vars:
+  stage: uat
+generate:
+  build-info.json:
+    stage: "{{ .vars.stage }}"
+components:
+  helm:
+    api:
+      chart: oci://registry.example.com/charts/api
+      version: "1.0.0"
+  kubernetes:
+    web:
+      paths:
+        - web.yaml
+  helmfile:
+    ingress:
+      vars:
+        replicas: 2

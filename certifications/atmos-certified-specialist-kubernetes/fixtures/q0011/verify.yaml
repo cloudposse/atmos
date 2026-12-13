@@ -1,0 +1,11 @@
+question: 11
+checks:
+  - args: [kubernetes, render, orders-ns, -s, dev]
+    exit_code: 1
+    output_contains: ['failed to stat Kubernetes path "namespace.yaml"']
+  - args: [describe, config, --format, json]
+    query: components.kubernetes.auto_generate_files
+    equals: false
+  - args: [describe, config, --format, json]
+    query: components.terraform.auto_generate_files
+    equals: true

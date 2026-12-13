@@ -1,0 +1,14 @@
+question: 155
+checks:
+  - args: [describe, component, reloader, -s, dev, --format, json]
+    query: source.version
+    equals: 2.1.0-rc.1
+  - args: [describe, component, reloader, -s, dev, --format, json]
+    query: source.uri
+    equals: github.com/acme-example/helmfiles//releases/reloader
+  - args: [describe, component, reloader, -s, dev, --format, json]
+    query: source.included_paths
+    equals: ["*.yaml", "values/**"]
+  - args: [describe, component, reloader, -s, prod, --format, json]
+    query: source.version
+    equals: 2.0.0

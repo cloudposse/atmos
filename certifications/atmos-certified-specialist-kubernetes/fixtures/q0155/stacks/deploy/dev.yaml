@@ -1,0 +1,12 @@
+import:
+  - catalog/reloader/defaults
+vars:
+  stage: dev
+components:
+  helmfile:
+    reloader:
+      metadata:
+        inherits:
+          - reloader/defaults
+      source:
+        version: 2.1.0-rc.1

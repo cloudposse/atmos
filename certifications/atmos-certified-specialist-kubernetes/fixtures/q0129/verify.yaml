@@ -1,0 +1,8 @@
+question: 129
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, blue, -s, dev]
+    output_contains: ["name: from-platform-web"]
+  - args: [kubernetes, validate, blue, -s, dev]
+    output_contains: ["validated 1 Kubernetes object(s)"]

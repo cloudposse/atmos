@@ -1,0 +1,21 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    gateway:
+      render:
+        output:
+          path: "out/{{ .vars.stage }}/gateway"
+          split: true
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: edge
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: gateway-routes
+            namespace: edge
+          data:
+            mode: strict

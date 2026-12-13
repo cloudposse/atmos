@@ -1,0 +1,9 @@
+components:
+  helm:
+    release-defaults:
+      metadata:
+        type: abstract
+      release:
+        timeout: 15m
+        upgrade:
+          on_failure: rollback

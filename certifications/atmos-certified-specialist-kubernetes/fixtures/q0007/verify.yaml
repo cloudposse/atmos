@@ -1,0 +1,6 @@
+question: 7
+checks:
+  - args: [helmfile, --help=all]
+    output_contains: ["Alias of helmfile apply command", "Synchronize the state of Helm releases"]
+  - args: [helmfile, apply, --help=all]
+    output_contains: ["apply, deploy"]

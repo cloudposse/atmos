@@ -1,0 +1,16 @@
+# Fixture for question 84 of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  helm:
+    base_path: "components/helm"
+    release:
+      timeout: 15m
+      history:
+        max: 5
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+

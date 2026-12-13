@@ -1,0 +1,12 @@
+question: 25
+checks:
+  - args: [describe, component, web, -s, dev, --format, json]
+    query: render
+    equals:
+      output:
+        path: out/dev/web
+        split: true
+  - args: [kubernetes, render, web, -s, dev]
+    output_contains: ["rendered 2 Kubernetes object(s) to out/dev/web"]
+  - args: [validate, stacks]
+    exit_code: 0

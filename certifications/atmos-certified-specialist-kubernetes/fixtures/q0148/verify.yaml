@@ -1,0 +1,7 @@
+question: 148
+checks:
+  - args: [describe, config, --format, json]
+    query: components.helmfile.source.ttl
+    equals: 12h
+  - args: [list, sources, --format, json]
+    output_contains: ["\"Type\": \"helmfile\"", "\"Type\": \"terraform\"", "external-dns"]

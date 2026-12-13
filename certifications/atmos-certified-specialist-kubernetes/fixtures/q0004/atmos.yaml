@@ -1,0 +1,15 @@
+# Fixture for question 4 of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  helmfile:
+    base_path: "components/helmfile"
+    command: /opt/bin/helmfile
+describe:
+  component:
+    filter: full
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

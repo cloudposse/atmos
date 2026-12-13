@@ -1,0 +1,25 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    storefront-quota:
+      manifests:
+        - apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: "shop-quota-{{ .vars.stage }}"
+            namespace: shop-dev
+          spec:
+            hard:
+              pods: "40"
+  helm:
+    storefront:
+      chart: oci://registry.example.com/charts/storefront
+      version: "2.4.0"
+      namespace: shop-dev
+      manifests:
+        - apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: shop-quota
+            namespace: shop-dev

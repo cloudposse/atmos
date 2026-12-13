@@ -1,0 +1,22 @@
+vars:
+  stage: dev
+components:
+  helmfile:
+    gateway/defaults:
+      metadata:
+        type: abstract
+        component: gateway
+      vars:
+        replicas: 2
+    gateway:
+      metadata:
+        inherits: [gateway/defaults]
+    gateway-internal:
+      metadata:
+        component: gateway
+        inherits: [gateway/defaults]
+      vars:
+        internal: true
+    metrics:
+      vars:
+        retention: 7d

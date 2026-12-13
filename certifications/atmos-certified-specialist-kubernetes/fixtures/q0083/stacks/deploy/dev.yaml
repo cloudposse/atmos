@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+components:
+  helm:
+    api:
+      chart: oci://ghcr.io/acme/charts/api
+      version: 1.4.0
+      vars:
+        replicaCount: 3
+      values:
+        image:
+          tag: "2.1.0"
+        environment: "{{ .vars.stage }}"

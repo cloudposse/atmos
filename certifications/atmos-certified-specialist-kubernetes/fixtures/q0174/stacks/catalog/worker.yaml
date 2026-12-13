@@ -1,0 +1,11 @@
+components:
+  helm:
+    worker/defaults:
+      metadata:
+        type: abstract
+        component: worker
+      chart: oci://registry.example.com/charts/worker
+      version: "3.2.1"
+      values:
+        queue: default
+        resources: {limits: {memory: 512Mi}}

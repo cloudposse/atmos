@@ -1,0 +1,22 @@
+vars:
+  stage: qa
+helm:
+  provision:
+    default: gitops-repo
+    targets:
+      gitops-repo:
+        kind: git
+        repository: fleet
+        path: "envs/{{ .vars.stage }}/apps"
+components:
+  helm:
+    catalog:
+      chart: oci://registry.example.com/charts/catalog
+      version: "1.8.0"
+    catalog-direct:
+      metadata:
+        component: catalog
+      chart: oci://registry.example.com/charts/catalog
+      version: "1.8.0"
+      provision:
+        default: cluster

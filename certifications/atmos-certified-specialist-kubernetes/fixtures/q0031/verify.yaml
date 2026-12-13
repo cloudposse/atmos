@@ -1,0 +1,8 @@
+question: 31
+checks:
+  - args: [kubernetes, render, cart, -s, prod]
+    output_contains:
+      - "name: prod-cart-settings\n  namespace: cart-prod"
+      - "kind: PodDisruptionBudget\nmetadata:\n  name: cart-pdb\nspec:"
+  - args: [validate, stacks]
+    exit_code: 0

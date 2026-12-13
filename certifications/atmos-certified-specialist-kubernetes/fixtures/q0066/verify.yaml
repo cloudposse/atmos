@@ -1,0 +1,10 @@
+question: 66
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.kubernetes.vendor-crs.validate: expected boolean, but got string"]
+  - args: [kubernetes, validate, vendor-crs, -s, prod]
+    exit_code: 1
+    output_contains: ["component 'validate' must be a boolean: got string"]
+  - args: [kubernetes, render, vendor-crs, -s, prod]
+    output_contains: ["kind: ScanPolicy", "name: nightly-scan"]

@@ -1,0 +1,17 @@
+question: 145
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, quotas, -s, prod, --format, json]
+    query: hooks.smoke-test.events
+    equals: [after.kubernetes.apply]
+  - args: [describe, component, quotas, -s, prod, --format, json]
+    query: hooks.record-change.command
+    equals: echo
+  - args: [describe, component, redis, -s, prod, --format, json]
+    query: hooks
+    equals:
+      record-change:
+        events: [after.helm.apply, after.kubernetes.apply]
+        kind: command
+        command: echo

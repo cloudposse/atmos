@@ -1,0 +1,14 @@
+question: 89
+checks:
+  - args: [azure, aks, update-kubeconfig, --help=all]
+    output_contains:
+      - "--alias string"
+      - "--subscription-id string"
+      - "--kubeconfig string"
+      - "--resource-group string"
+      - "--integration string"
+  - args: [aws, eks, update-kubeconfig, --help=all]
+    output_contains:
+      - "--dry-run"
+      - "--region string"
+      - "--role-arn string"

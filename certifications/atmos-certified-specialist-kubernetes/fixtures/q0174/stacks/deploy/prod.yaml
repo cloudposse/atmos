@@ -1,0 +1,17 @@
+import:
+  - catalog/worker
+vars:
+  stage: prod
+helm:
+  values:
+    region: us-east-2
+    queue: shared-pool
+    resources: {requests: {cpu: 250m}}
+components:
+  helm:
+    worker:
+      metadata:
+        inherits: [worker/defaults]
+      namespace: jobs
+      values:
+        resources: {limits: {memory: 1Gi}}

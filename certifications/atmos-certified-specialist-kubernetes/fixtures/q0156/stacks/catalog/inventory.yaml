@@ -1,0 +1,11 @@
+components:
+  kubernetes:
+    inventory/defaults:
+      metadata:
+        type: abstract
+      provider: kustomize
+      paths:
+        - "overlays/{{ .vars.cluster }}"
+      vars:
+        team: warehouse
+        cluster: base

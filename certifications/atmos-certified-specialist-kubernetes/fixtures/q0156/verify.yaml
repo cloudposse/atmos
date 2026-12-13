@@ -1,0 +1,15 @@
+question: 156
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, inventory, -s, dev, --format, json]
+    query: paths
+    equals: [overlays/dev]
+  - args: [describe, component, inventory, -s, dev, --format, json]
+    query: vars
+    equals: {cluster: dev, stage: dev, team: warehouse}
+  - args: [describe, component, inventory, -s, dev, --format, json]
+    query: provider
+    equals: kustomize
+  - args: [kubernetes, render, inventory, -s, dev]
+    output_contains: ["name: inventory-settings", "namespace: warehouse-dev"]

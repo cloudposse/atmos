@@ -1,0 +1,8 @@
+question: 134
+checks:
+  - args: [helm, values, queue-worker, -s, prod]
+    output_contains: ["workers: 2"]
+  - args: [helm, values, queue-worker, -s, prod, -f, hotfix.yaml]
+    output_contains: ["workers: 9"]
+  - args: [helm, values, queue-worker, -s, prod, -f, hotfix.yaml, --set, workers=4, --set-json, workers=6]
+    output_contains: ["workers: 4"]

@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+kubernetes:
+  provider: kustomize
+  render:
+    output:
+      split: true
+components:
+  kubernetes:
+    storefront:
+      paths:
+        - overlays/prod

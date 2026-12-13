@@ -1,0 +1,16 @@
+vars:
+  stage: ops
+helm:
+  values:
+    region: eu-central-1
+  release:
+    timeout: 15m
+  repositories:
+    - name: grafana-charts
+      url: https://grafana.github.io/helm-charts
+components:
+  helm:
+    grafana:
+      chart: grafana-charts/grafana
+      version: "8.5.0"
+      namespace: observability

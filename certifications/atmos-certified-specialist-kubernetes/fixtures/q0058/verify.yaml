@@ -1,0 +1,13 @@
+question: 58
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, portal, -s, qa, --format, json, --query, .provider]
+    output_contains: ["null"]
+  - args: [describe, component, legacy, -s, qa, --format, json]
+    query: provider
+    equals: kubectl
+  - args: [kubernetes, render, portal, -s, qa]
+    output_contains: ["name: qa-portal-settings"]
+  - args: [kubernetes, render, legacy, -s, qa]
+    output_contains: ["kind: ResourceQuota", "name: legacy-quota"]

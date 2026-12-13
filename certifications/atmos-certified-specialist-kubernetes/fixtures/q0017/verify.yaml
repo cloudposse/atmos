@@ -1,0 +1,10 @@
+question: 17
+checks:
+  - args: [describe, config, --format, json]
+    query: components.helmfile.use_eks
+    equals: false
+  - args: [describe, config, --format, json]
+    query: components.helmfile.kubeconfig_path
+    equals: ""
+  - args: [validate, stacks]
+    exit_code: 0

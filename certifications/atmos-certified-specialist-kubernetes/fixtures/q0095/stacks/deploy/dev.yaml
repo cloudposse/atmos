@@ -1,0 +1,9 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    legacy: {}
+    legacy-relaxed:
+      metadata:
+        component: legacy
+      validate: false

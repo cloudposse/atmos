@@ -1,0 +1,13 @@
+question: 77
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, catalog, -s, qa, --format, json]
+    query: provision.default
+    equals: gitops-repo
+  - args: [describe, component, catalog, -s, qa, --format, json]
+    query: provision.targets.gitops-repo.path
+    equals: envs/qa/apps
+  - args: [describe, component, catalog-direct, -s, qa, --format, json]
+    query: provision.default
+    equals: cluster

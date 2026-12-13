@@ -1,0 +1,8 @@
+question: 131
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, catalog-sync, -s, dev]
+    output_contains: ["name: flags-yml", "name: standalone-tmpl"]
+  - args: [kubernetes, validate, catalog-sync, -s, dev]
+    output_contains: ["validated 2 Kubernetes object(s)"]

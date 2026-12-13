@@ -1,0 +1,19 @@
+question: 96
+checks:
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: paths
+    equals: [overlays/hotfix]
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: provider
+    equals: kustomize
+  - args: [describe, component, api-worker, -s, dev, --format, json]
+    query: paths
+    equals: [overlays/shared, overlays/staging]
+  - args: [describe, component, docs-site, -s, dev, --format, json]
+    query: paths
+    equals: [base]
+  - args: [describe, component, docs-site, -s, dev, --format, json]
+    query: provider
+    equals: kubectl
+  - args: [validate, stacks]
+    exit_code: 0

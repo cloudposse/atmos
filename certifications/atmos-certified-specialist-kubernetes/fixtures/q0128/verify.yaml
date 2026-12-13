@@ -1,0 +1,12 @@
+question: 128
+checks:
+  - args: [describe, component, cert-manager, -s, qa, --format, json]
+    query: command
+    equals: /usr/local/bin/helmfile-0.169
+  - args: [describe, config, --format, json]
+    query: components.helmfile.command
+    equals: helmfile
+  - args: [helmfile, apply, --help=all]
+    output_contains:
+      - "Executable name or path for this component invocation"
+      - "Compatibility alias for --command"

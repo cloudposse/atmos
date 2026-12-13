@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+components:
+  helm:
+    web:
+      chart: oci://ghcr.io/acme/charts/web
+      version: "3.1.0"
+      values_files:
+        - values/prod.yaml
+      values:
+        replicaCount: 2

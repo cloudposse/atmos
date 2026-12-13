@@ -1,0 +1,6 @@
+namespace: logging
+helmCharts:
+  - name: loki
+    repo: https://grafana.github.io/helm-charts
+    version: 6.16.0
+    releaseName: logging

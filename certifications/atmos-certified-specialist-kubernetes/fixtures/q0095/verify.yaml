@@ -1,0 +1,13 @@
+question: 95
+checks:
+  - args: [kubernetes, validate, legacy, -s, dev]
+    exit_code: 1
+    output_contains:
+      - "kubernetes manifest validation failed"
+      - "ConfigMap/Legacy_Settings"
+  - args: [kubernetes, validate, legacy-relaxed, -s, dev]
+    exit_code: 0
+    output_contains:
+      - "structural validation skipped: 'validate: false' is set for this component"
+  - args: [validate, stacks]
+    exit_code: 0

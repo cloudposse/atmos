@@ -1,0 +1,6 @@
+question: 15
+checks:
+  - args: [helm, delete, --help=all]
+    output_contains: ["delete, destroy", "--no-hooks", "--timeout string", "Helm uninstall timeout", "--wait string"]
+  - args: [helm, apply, --help=all]
+    output_contains: ["--history-max int", "--on-failure string", "--dependency-update"]

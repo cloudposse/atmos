@@ -1,0 +1,4 @@
+namespace: cart-prod
+namePrefix: prod-
+resources:
+  - settings.yaml

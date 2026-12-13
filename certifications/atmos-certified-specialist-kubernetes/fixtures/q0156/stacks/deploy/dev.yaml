@@ -1,0 +1,12 @@
+import:
+  - catalog/inventory
+vars:
+  stage: dev
+components:
+  kubernetes:
+    inventory:
+      metadata:
+        inherits:
+          - inventory/defaults
+      vars:
+        cluster: dev

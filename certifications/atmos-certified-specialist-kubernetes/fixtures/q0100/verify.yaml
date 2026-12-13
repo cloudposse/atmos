@@ -1,0 +1,27 @@
+question: 100
+checks:
+  - args: [kubernetes, --help]
+    output_contains:
+      - "kubernetes, k8s"
+      - Alias of kubernetes delete command
+  - args: [k8s, render, --help]
+    output_contains:
+      - Render Kubernetes manifests
+  - args: [kubernetes, destroy, --help]
+    output_contains:
+      - Delete Kubernetes manifests
+  - args: [kubernetes, template, --help]
+    exit_code: 1
+    output_contains:
+      - Unknown command template for atmos kubernetes
+  - args: [kubernetes, sync, --help]
+    exit_code: 1
+    output_contains:
+      - Unknown command sync for atmos kubernetes
+  - args: [kubernetes, remove, --help]
+    exit_code: 1
+    output_contains:
+      - Unknown command remove for atmos kubernetes
+  - args: [kubernetes, render, quotas, -s, dev]
+    output_contains:
+      - "name: team-quota"

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-flags
+data:
+  beta: "false"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app

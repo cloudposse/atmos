@@ -1,0 +1,12 @@
+vars:
+  stage: staging
+components:
+  helmfile:
+    gateway:
+      vars:
+        replicas: 2
+    metrics-east:
+      metadata:
+        component: metrics
+      vars:
+        region: us-east-1

@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+components:
+  kubernetes:
+    ledger:
+      provider: kubectl
+      paths:
+        - "config/{{ .vars.stage }}"
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "ledger-inline-{{ .vars.stage }}"

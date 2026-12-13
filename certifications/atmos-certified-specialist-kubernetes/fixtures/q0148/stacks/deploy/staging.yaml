@@ -1,0 +1,13 @@
+vars:
+  stage: staging
+components:
+  helmfile:
+    external-dns:
+      source:
+        uri: github.com/acme-example/helmfiles//releases/external-dns
+        version: 2.4.0
+  terraform:
+    dns-zone:
+      source:
+        uri: github.com/acme-example/terraform-modules//dns-zone
+        version: 1.9.0

@@ -1,0 +1,13 @@
+question: 4
+checks:
+  - args: [describe, component, ingress, -s, dev, --format, json]
+    query: command
+    equals: helmfile-0.170
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: command
+    equals: /usr/local/bin/helmfile-1.1
+  - args: [describe, config, --format, json]
+    query: components.helmfile.command
+    equals: /opt/bin/helmfile
+  - args: [validate, stacks]
+    exit_code: 0

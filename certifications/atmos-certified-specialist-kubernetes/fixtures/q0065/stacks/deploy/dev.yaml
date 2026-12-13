@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    api:
+      paths:
+        - manifests
+        - ../shared/limits.yaml
+    api-local:
+      metadata:
+        component: api
+      paths:
+        - manifests

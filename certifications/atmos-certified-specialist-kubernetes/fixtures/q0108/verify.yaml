@@ -1,0 +1,18 @@
+question: 108
+checks:
+  - args: [kubernetes, validate, --all, -s, dev]
+    output_contains:
+      - validated 1 Kubernetes object(s)
+      - validated 2 Kubernetes object(s)
+  # --tags narrows the --all selection to app-config (two objects).
+  - args: [kubernetes, validate, --all, --tags, app, -s, dev]
+    output_contains:
+      - validated 2 Kubernetes object(s)
+  - args: [kubernetes, validate, app-config, --tags, app, -s, dev]
+    exit_code: 1
+    output_contains:
+      - component argument cannot be used with --all, --affected, --tags, or --labels
+  - args: [kubernetes, validate, --all, --affected, -s, dev]
+    exit_code: 1
+    output_contains:
+      - "--all and --affected are mutually exclusive"

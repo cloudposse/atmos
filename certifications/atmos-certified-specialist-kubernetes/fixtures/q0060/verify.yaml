@@ -1,0 +1,10 @@
+question: 60
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, storefront, -s, prod, --format, json]
+    query: provider
+    equals: kustomize
+  - args: [describe, component, storefront, -s, prod, --format, json]
+    query: render.output.split
+    equals: true

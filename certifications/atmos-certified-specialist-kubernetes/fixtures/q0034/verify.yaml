@@ -1,0 +1,11 @@
+question: 34
+checks:
+  - args: [describe, component, app, -s, staging, --format, json]
+    query: render.output
+    equals:
+      path: gitops/east-1/app
+      split: true
+  - args: [kubernetes, render, app, -s, staging]
+    output_contains: ["rendered 2 Kubernetes object(s) to gitops/east-1/app"]
+  - args: [validate, stacks]
+    exit_code: 0

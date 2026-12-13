@@ -1,0 +1,10 @@
+question: 83
+checks:
+  - args: [helm, values, api, -s, dev]
+    output_contains:
+      - "environment: dev\nimage:\n  tag: 2.1.0"
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: vars.replicaCount
+    equals: 3
+  - args: [validate, stacks]
+    exit_code: 0

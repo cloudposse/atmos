@@ -42,10 +42,19 @@ type certCheck struct {
 var certAllowedCommands = map[string]bool{"describe": true, "list": true, "validate": true, "vendor": true}
 
 // certAllowedSubcommands are the subcommands a fixture may run from command groups that also have commands touching
-// credentials or the network: they only read the project configuration.
+// credentials, the network or a cluster. They only read the project configuration (auth validate, profile list and
+// show), or render locally without a Kubernetes client (helm values never loads the chart; kubernetes render and
+// validate build manifests from local files).
 var certAllowedSubcommands = map[string]map[string]bool{
-	"auth":    {"validate": true},
-	"profile": {"list": true, "show": true},
+	"auth":       {"validate": true},
+	"profile":    {"list": true, "show": true},
+	"helm":       {"values": true},
+	"kubernetes": {"render": true, "validate": true},
+}
+
+// certForbiddenFlags are flags that make an allowed subcommand reach a live system.
+var certForbiddenFlags = map[string]map[string]bool{
+	"kubernetes": {"--server": true}, // validate --server runs a server-side dry-run apply against the cluster.
 }
 
 var (
@@ -197,10 +206,23 @@ func validateCertArgs(args []string) error {
 		return nil
 	}
 	if subcommands, ok := certAllowedSubcommands[args[0]]; ok && len(args) > 1 && subcommands[args[1]] {
-		return nil
+		return checkCertForbiddenFlags(args)
 	}
-	return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, auth validate, profile list, profile show, or --help)",
+	return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, auth validate, profile list, profile show, "+
+		"helm values, kubernetes render, kubernetes validate, or --help)",
 		errCertCommandNotAllowed, strings.Join(args[:min(len(args), 2)], " "))
+}
+
+// checkCertForbiddenFlags rejects a flag that would make an allowed subcommand reach a live system.
+func checkCertForbiddenFlags(args []string) error {
+	forbidden := certForbiddenFlags[args[0]]
+	for _, arg := range args[2:] {
+		name, _, _ := strings.Cut(arg, "=")
+		if forbidden[name] {
+			return fmt.Errorf("%w: %q with %s", errCertCommandNotAllowed, strings.Join(args[:2], " "), name)
+		}
+	}
+	return nil
 }
 
 // certFixtureEnv returns an environment isolated from the developer's Atmos settings and home folder.
@@ -317,6 +339,14 @@ func TestValidateCertArgs(t *testing.T) {
 	require.ErrorIs(t, validateCertArgs([]string{"auth"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"auth", "exec", "--", "aws", "s3", "ls"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"profile", "use", "ci"}), errCertCommandNotAllowed)
+	require.NoError(t, validateCertArgs([]string{"helm", "values", "web", "-s", "dev"}))
+	require.NoError(t, validateCertArgs([]string{"kubernetes", "render", "app", "-s", "dev"}))
+	require.NoError(t, validateCertArgs([]string{"kubernetes", "validate", "app", "-s", "dev"}))
+	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "validate", "app", "-s", "dev", "--server"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "validate", "app", "--server=true"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"helm", "apply", "web", "-s", "dev"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"helm", "template", "web", "-s", "dev"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "apply", "app", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs(nil), errCertCommandNotAllowed)
 }
 

@@ -1,0 +1,2 @@
+settings:
+  list_merge_strategy: append

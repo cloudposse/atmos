@@ -1,0 +1,12 @@
+question: 16
+checks:
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: chart
+    equals: oci://ghcr.io/acme/charts/api
+  - args: [helm, values, api, -s, dev]
+    output_contains: ["replicaCount: 3", "tag: 2.3.1"]
+  - args: [helm, values, api-worker, -s, dev]
+    exit_code: 1
+    output_contains: ["helm component is missing a 'chart' reference"]
+  - args: [validate, stacks]
+    exit_code: 0

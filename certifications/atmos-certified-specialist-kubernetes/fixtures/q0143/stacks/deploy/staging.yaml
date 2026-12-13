@@ -1,0 +1,25 @@
+vars:
+  stage: staging
+components:
+  helm:
+    db-migrate:
+      chart: oci://registry.example.com/charts/db-migrate
+      version: "0.9.3"
+      values:
+        batchSize: 500
+      release:
+        timeout: 30m
+        wait:
+          jobs: true
+    db-migrate-watched:
+      metadata:
+        component: db-migrate
+      chart: oci://registry.example.com/charts/db-migrate
+      version: "0.9.3"
+      values:
+        batchSize: 500
+      release:
+        timeout: 30m
+        wait:
+          jobs: true
+          strategy: watcher

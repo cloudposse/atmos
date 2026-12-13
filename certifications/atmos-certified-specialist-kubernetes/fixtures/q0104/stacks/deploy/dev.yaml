@@ -1,0 +1,27 @@
+vars:
+  stage: dev
+components:
+  helm:
+    api/defaults:
+      metadata:
+        type: abstract
+        component: api
+      chart: .
+      values:
+        podLabels:
+          team: payments
+        resources:
+          limits:
+            memory: 512Mi
+    api-null:
+      metadata:
+        component: api
+        inherits: [api/defaults]
+      values:
+        resources: null
+    api-unset:
+      metadata:
+        component: api
+        inherits: [api/defaults]
+      values:
+        resources: !unset

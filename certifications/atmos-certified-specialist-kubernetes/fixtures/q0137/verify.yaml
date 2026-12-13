@@ -1,0 +1,15 @@
+question: 137
+checks:
+  - args: [helm, values, storefront, -s, dev]
+    output_contains: ["replicaCount: 2"]
+  - args: [helm, values, --help=all]
+    output_contains: ["-s, --stack", "-f, --values", "--set-json"]
+  - args: [helm, values, storefront, -s, dev, --all, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --all"]
+  - args: [helm, values, storefront, -s, dev, --tags, review, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --tags"]
+  - args: [helm, values, -s, dev, --affected, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --affected"]

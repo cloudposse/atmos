@@ -1,0 +1,9 @@
+components:
+  helm:
+    api/defaults:
+      metadata:
+        type: abstract
+      chart: oci://ghcr.io/acme/charts/api
+      version: "2.3.0"
+      values:
+        replicaCount: 3

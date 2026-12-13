@@ -1,0 +1,13 @@
+question: 37
+checks:
+  - args: [describe, component, gateway-public, -s, dev, --format, json]
+    query: component
+    equals: gateway
+  - args: [describe, component, gateway-public, -s, dev, --format, json]
+    query: atmos_component
+    equals: gateway-public
+  - args: [describe, component, gateway-internal, -s, dev, --format, json]
+    query: component
+    equals: gateway
+  - args: [validate, stacks]
+    exit_code: 0

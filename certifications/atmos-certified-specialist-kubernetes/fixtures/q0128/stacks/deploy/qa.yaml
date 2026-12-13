@@ -1,0 +1,8 @@
+vars:
+  stage: qa
+components:
+  helmfile:
+    cert-manager:
+      command: /usr/local/bin/helmfile-0.169
+      vars:
+        installed: true

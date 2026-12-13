@@ -1,0 +1,16 @@
+import:
+  - catalog/api
+vars:
+  stage: dev
+components:
+  helm:
+    api:
+      metadata:
+        inherits:
+          - api/defaults
+      values:
+        image:
+          tag: "2.3.1"
+    api-worker:
+      values:
+        replicaCount: 1

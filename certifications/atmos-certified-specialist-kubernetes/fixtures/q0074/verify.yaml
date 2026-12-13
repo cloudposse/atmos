@@ -1,0 +1,12 @@
+question: 74
+checks:
+  - args: [auth, validate]
+    exit_code: 0
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, demo, -s, local, --format, json]
+    query: env.KUBECONFIG
+    equals: /home/dev/.kube/k3s-local.yaml
+  - args: [describe, config, --format, json]
+    query: auth.identities.workstation.kind
+    equals: ambient

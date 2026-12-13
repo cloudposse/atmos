@@ -1,0 +1,9 @@
+question: 175
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [list, components]
+    output_contains: ["No components found"]
+  - args: [describe, component, cert-manager, -s, staging, --format, json]
+    exit_code: 1
+    output_contains: ["Could not find the component cert-manager in the stack staging"]

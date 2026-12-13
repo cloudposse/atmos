@@ -1,0 +1,14 @@
+vars:
+  stage: prod
+components:
+  helmfile:
+    checkout:
+      settings:
+        validation:
+          deny-plaintext-secrets:
+            schema_type: opa
+            schema_path: deny-plaintext-secrets.rego
+      vars:
+        replicas: 4
+      env:
+        API_TOKEN: tok-prod-0001

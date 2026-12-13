@@ -1,0 +1,9 @@
+question: 143
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [helm, values, db-migrate, -s, staging]
+    exit_code: 1
+    output_contains: ["helm wait_for_jobs requires watcher or legacy wait strategy"]
+  - args: [helm, values, db-migrate-watched, -s, staging]
+    output_contains: ["batchSize: 500"]

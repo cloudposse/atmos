@@ -1,0 +1,14 @@
+# Fixture for supplementary question 11 of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  helm:
+    base_path: "components/helm"
+    repositories:
+      - {name: grafana, url: "https://grafana.github.io/helm-charts"}
+      - {name: jetstack, url: "https://charts.jetstack.io"}
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

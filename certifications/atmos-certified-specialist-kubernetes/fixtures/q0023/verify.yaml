@@ -1,0 +1,9 @@
+question: 23
+checks:
+  - args: [helm, values, gateway, -s, ci]
+    output_contains: ["replicaCount: 2"]
+  - args: [helm, values, billing, -s, ci]
+    output_contains: ["tag: 1.8.0"]
+  - args: [describe, config, --format, json]
+    query: components.helm.repositories[0].url
+    equals: https://charts.acme.invalid/stable

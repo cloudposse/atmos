@@ -1,0 +1,15 @@
+question: 115
+checks:
+  - args: [describe, component, worker, -s, dev, --format, json, --query, .values]
+    query: .
+    equals:
+      image:
+        tag: "2.3"
+      region: eu-west-1
+      replicaCount: 4
+      tier: critical
+  - args: [helm, values, worker, -s, dev]
+    output_contains:
+      - "replicaCount: 4\ntier: critical"
+  - args: [validate, stacks]
+    exit_code: 0

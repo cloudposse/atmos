@@ -1,0 +1,8 @@
+# Runtime settings for the api service.
+metadata:
+  name: api-config
+data:
+  retries: "3"
+  mode: 'fast'
+kind: ConfigMap
+apiVersion: v1

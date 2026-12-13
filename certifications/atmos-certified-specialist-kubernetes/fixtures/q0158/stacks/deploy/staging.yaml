@@ -1,0 +1,14 @@
+vars:
+  stage: staging
+terraform:
+  backend_type: local
+  backend:
+    local:
+      path: fixture-state.json
+components:
+  terraform:
+    aurora: {}
+  helmfile:
+    orders-api:
+      vars:
+        db_host: !terraform.state aurora reader_endpoint

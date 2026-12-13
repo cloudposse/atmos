@@ -1,0 +1,8 @@
+question: 170
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, feature-flags, -s, dev]
+    output_contains: ["name: flags-alpha\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: flags-beta", "name: flags-gamma", "kind: Secret", "name: flags-delta"]
+  - args: [kubernetes, validate, feature-flags, -s, dev]
+    output_contains: ["validated 4 Kubernetes object(s)"]

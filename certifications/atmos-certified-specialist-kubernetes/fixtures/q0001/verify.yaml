@@ -1,0 +1,7 @@
+question: 1
+checks:
+  - args: [kubernetes, render, api, -s, dev]
+    output_contains:
+      - "apiVersion: v1\ndata:\n  mode: fast\n  retries: \"3\"\nkind: ConfigMap\nmetadata:\n  name: api-config"
+  - args: [validate, stacks]
+    exit_code: 0

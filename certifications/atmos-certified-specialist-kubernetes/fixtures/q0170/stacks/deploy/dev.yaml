@@ -1,0 +1,19 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    feature-flags:
+      manifests:
+        - |
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: flags-alpha}
+          ---
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: flags-beta}
+        - apiVersion: v1
+          kind: List
+          items:
+            - {apiVersion: v1, kind: ConfigMap, metadata: {name: flags-gamma}}
+            - {apiVersion: v1, kind: Secret, metadata: {name: flags-delta}}

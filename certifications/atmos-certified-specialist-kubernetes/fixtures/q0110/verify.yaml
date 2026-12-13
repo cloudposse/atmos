@@ -1,0 +1,11 @@
+question: 110
+checks:
+  - args: [describe, component, ledger, -s, dev, --format, json, --query, .create_namespace]
+    query: .
+    equals: false
+  # Unset in the stack: the `true` default is applied when the release is installed.
+  - args: [describe, component, ledger-sandbox, -s, dev, --format, json, --query, .create_namespace]
+    query: .
+    equals: null
+  - args: [validate, stacks]
+    exit_code: 0

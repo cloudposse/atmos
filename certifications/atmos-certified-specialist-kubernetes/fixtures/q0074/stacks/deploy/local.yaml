@@ -1,0 +1,9 @@
+vars:
+  stage: local
+components:
+  kubernetes:
+    demo:
+      env:
+        KUBECONFIG: /home/dev/.kube/k3s-local.yaml
+      paths:
+        - demo.yaml

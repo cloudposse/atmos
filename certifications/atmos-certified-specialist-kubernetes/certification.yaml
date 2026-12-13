@@ -1,0 +1,116 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-specialist-kubernetes
+name: Atmos Certified Specialist - Kubernetes
+code: ACS-K8S-001
+level: specialty
+wave: 3
+status: draft
+order: 50
+summary: Delivering Kubernetes workloads with Atmos - the helmfile, helm and kubernetes component types, Helmfile and native Helm, raw manifests and GitOps delivery, cluster access on EKS, AKS and GKE, and troubleshooting.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-13"
+exam:
+  questions: 40
+  minutes: 80
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - Kubernetes basics (namespaces, manifests, kubeconfig, kubectl)
+  - Helm charts and values, or Helmfile
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: Kubernetes components in stacks
+    weight: 20
+    objectives:
+      - id: "1.1"
+        text: Choose between the helmfile, helm and kubernetes component types and explain what each one runs.
+        docs: [/components/helmfile, /components/helm, /components/kubernetes, /components/components-overview]
+      - id: "1.2"
+        text: Configure the helmfile, helm and kubernetes component types in atmos.yaml.
+        docs: [/cli/configuration/components/helmfile, /cli/configuration/components/helm, /cli/configuration/components/kubernetes]
+      - id: "1.3"
+        text: Configure Kubernetes components in stack manifests - their sections, type-level defaults, overrides and inheritance.
+        docs: [/stacks/components/helmfile, /stacks/components/helm, /stacks/components/kubernetes]
+      - id: "1.4"
+        text: Run Kubernetes components in bulk and in CI - --all and --affected runs, native CI summaries and hooks.
+        docs: [/stacks/components/kubernetes, /cli/commands/kubernetes/usage, /cli/commands/helm/usage, /cli/commands/helmfile/usage]
+  - id: 2
+    name: Helmfile with Atmos
+    weight: 20
+    objectives:
+      - id: "2.1"
+        text: Run atmos helmfile commands - component names, path-based resolution, arguments and the executable.
+        docs: [/cli/commands/helmfile/usage]
+      - id: "2.2"
+        text: Work with generated varfiles, values and environment variables.
+        docs: [/cli/commands/helmfile/generate-varfile, /cli/commands/helmfile/template, /stacks/components/helmfile]
+      - id: "2.3"
+        text: Connect Helmfile to EKS - the cluster name precedence, AWS authentication and the legacy settings.
+        docs: [/cli/configuration/components/helmfile]
+      - id: "2.4"
+        text: Provision Helmfile components from remote sources with atmos helmfile source.
+        docs: [/cli/commands/helmfile/source, /cli/commands/helmfile/source/pull, /cli/commands/helmfile/source/list, /cli/commands/helmfile/source/describe, /cli/commands/helmfile/source/delete]
+      - id: "2.5"
+        text: Pass secrets and Terraform outputs to Helmfile components and follow the documented practices.
+        docs: [/stacks/components/helmfile]
+  - id: 3
+    name: Helm with Atmos
+    weight: 20
+    objectives:
+      - id: "3.1"
+        text: Use the native Helm lifecycle - plan, diff, apply, deploy, delete and template.
+        docs: [/cli/commands/helm/usage, /cli/commands/helm/plan, /cli/commands/helm/diff, /cli/commands/helm/apply, /cli/commands/helm/deploy, /cli/commands/helm/delete, /cli/commands/helm/template]
+      - id: "3.2"
+        text: Use chart sources - local charts, chart repositories and OCI registries.
+        docs: [/cli/commands/helm/usage, /cli/configuration/components/helm, /cli/commands/helm/repo-list]
+      - id: "3.3"
+        text: Resolve Helm values - values files, stack values, runtime overrides and atmos helm values.
+        docs: [/cli/commands/helm/usage, /cli/commands/helm/values, /stacks/components/helm]
+      - id: "3.4"
+        text: Configure the release lifecycle, provision targets and Helm CLI plugins.
+        docs: [/stacks/components/helm, /cli/commands/helm/usage, /cli/commands/helm/plugin]
+  - id: 4
+    name: Kubernetes manifests and GitOps delivery
+    weight: 15
+    objectives:
+      - id: "4.1"
+        text: Use atmos kubernetes render, validate, plan, diff, apply, deploy and delete.
+        docs: [/cli/commands/kubernetes/usage, /cli/commands/kubernetes/render, /cli/commands/kubernetes/validate, /cli/commands/kubernetes/plan, /cli/commands/kubernetes/diff, /cli/commands/kubernetes/apply, /cli/commands/kubernetes/deploy, /cli/commands/kubernetes/delete]
+      - id: "4.2"
+        text: Configure manifest paths, providers and render output for kubernetes components.
+        docs: [/stacks/components/kubernetes, /cli/configuration/components/kubernetes]
+      - id: "4.3"
+        text: Deliver manifests through GitOps - delivery targets, pull requests and generated Kustomize components.
+        docs: [/stacks/components/kubernetes]
+  - id: 5
+    name: Cluster access (EKS, AKS, GKE)
+    weight: 15
+    objectives:
+      - id: "5.1"
+        text: Access EKS clusters with atmos aws eks update-kubeconfig and atmos aws eks token.
+        docs: [/cli/commands/aws/eks, /cli/commands/aws/eks/update-kubeconfig, /cli/commands/aws/eks-token, /tutorials/eks-kubeconfig-authentication]
+      - id: "5.2"
+        text: Access AKS clusters with atmos azure aks update-kubeconfig and the AKS token command.
+        docs: [/cli/commands/azure/aks, /cli/commands/azure/aks/update-kubeconfig, /cli/commands/azure/azure-aks-token]
+      - id: "5.3"
+        text: Access GKE clusters with the GKE integration and atmos gcp gke token.
+        docs: [/cli/commands/gcp/gke, /cli/commands/gcp/gke/token]
+      - id: "5.4"
+        text: Connect cluster access to Atmos Auth - integrations, identities and component auth.
+        docs: [/cli/configuration/auth, /stacks/auth, /stacks/components/kubernetes, /tutorials/eks-kubeconfig-authentication]
+  - id: 6
+    name: Troubleshooting
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Inspect rendered values and manifests before they reach a cluster.
+        docs: [/cli/commands/helm/values, /cli/commands/helm/template, /cli/commands/kubernetes/render, /cli/commands/helmfile/generate-varfile, /cli/commands/describe/component]
+      - id: "6.2"
+        text: Diagnose common errors with Kubernetes components and cluster access.
+        docs: [/troubleshoot/errors, /troubleshoot/debugging, /cli/commands/helm/usage, /cli/commands/kubernetes/usage, /cli/configuration/components/helmfile]

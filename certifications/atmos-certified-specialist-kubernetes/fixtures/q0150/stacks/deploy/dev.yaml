@@ -1,0 +1,4 @@
+import:
+  - catalog/api
+vars:
+  stage: dev

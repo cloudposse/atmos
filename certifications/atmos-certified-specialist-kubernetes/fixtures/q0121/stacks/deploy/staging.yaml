@@ -1,0 +1,9 @@
+vars:
+  stage: staging
+components:
+  kubernetes:
+    ingress-routes:
+      command: /usr/local/bin/kubectl-1.31
+      provider: kubectl
+      paths:
+        - routes

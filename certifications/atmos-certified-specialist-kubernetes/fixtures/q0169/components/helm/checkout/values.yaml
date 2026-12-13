@@ -1,0 +1,2 @@
+replicas: 1
+chartDefault: from-chart

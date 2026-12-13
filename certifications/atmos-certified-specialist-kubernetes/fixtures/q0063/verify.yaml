@@ -1,0 +1,17 @@
+question: 63
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, ledger, -s, ops, --format, json]
+    query: metadata.labels.owner
+    equals: billing
+  - args: [describe, component, quota, -s, ops, --format, json]
+    query: metadata.labels.owner
+    equals: billing
+  - args: [describe, component, audit, -s, ops, --format, json]
+    query: metadata.labels.owner
+    equals: security
+  - args: [kubernetes, validate, --all, --labels, owner=billing, -s, ops]
+    output_contains: ["validated 1 Kubernetes object(s)"]
+  - args: [kubernetes, validate, --all, --labels, owner=security, -s, ops]
+    output_contains: ["validated 2 Kubernetes object(s)"]

@@ -1,0 +1,13 @@
+question: 79
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains:
+      - "components.helm.web.namespace: expected string, but got number"
+      - "components.helm.worker.auth.require_identity: expected boolean, but got string"
+  - args: [describe, component, jobs, -s, test, --format, json]
+    query: paths[0]
+    equals: cron/not-there
+  - args: [describe, component, admin, -s, test, --format, json]
+    query: values_files[0]
+    equals: overrides/missing.yaml

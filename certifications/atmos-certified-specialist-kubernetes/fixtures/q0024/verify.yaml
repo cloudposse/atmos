@@ -1,0 +1,7 @@
+question: 24
+checks:
+  - args: [kubernetes, validate, shop, -s, dev]
+    exit_code: 1
+    output_contains: ["ConfigMap/Shop_Config", "Secret/shop.Creds", "not a valid DNS-1123 subdomain"]
+  - args: [kubernetes, validate, shop-app, -s, dev]
+    output_contains: ["validated 1 Kubernetes object(s)"]

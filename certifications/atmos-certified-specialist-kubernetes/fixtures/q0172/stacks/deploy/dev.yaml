@@ -1,0 +1,17 @@
+vars:
+  stage: dev
+helm:
+  repositories:
+    - {name: platform, url: "https://charts.platform.example.com"}
+components:
+  helm:
+    metrics:
+      chart: vendor-mirror/victoria-metrics
+      version: "0.9.0"
+      namespace: monitoring
+      repositories:
+        - {name: vendor-mirror, url: "https://mirror.example.net/charts"}
+    tracing:
+      chart: platform/tempo
+      version: "1.10.0"
+      namespace: monitoring

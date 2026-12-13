@@ -1,0 +1,9 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    catalog-sync:
+      provider: kubectl
+      paths:
+        - manifests
+        - extra/standalone.yaml.tmpl

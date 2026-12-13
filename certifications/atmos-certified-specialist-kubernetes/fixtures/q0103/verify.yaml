@@ -1,0 +1,15 @@
+question: 103
+checks:
+  # Only the two inline objects: legacy.yaml in the component folder is not read.
+  - args: [kubernetes, validate, tenants, -s, dev]
+    output_contains:
+      - validated 2 Kubernetes object(s)
+  - args: [kubernetes, render, tenants, -s, dev]
+    output_contains:
+      - "kind: Namespace\nmetadata:\n  name: tenants\n---\napiVersion: v1\ndata:\n  owner: platform"
+  # A component with only inline manifests needs no folder.
+  - args: [kubernetes, validate, edge, -s, dev]
+    output_contains:
+      - validated 1 Kubernetes object(s)
+  - args: [validate, stacks]
+    exit_code: 0

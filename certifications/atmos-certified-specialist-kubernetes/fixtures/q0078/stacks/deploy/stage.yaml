@@ -1,0 +1,18 @@
+vars:
+  stage: stage
+components:
+  kubernetes:
+    gitops-patch:
+      manifests:
+        - apiVersion: kustomize.config.k8s.io/v1alpha1
+          kind: Component
+          patches:
+            - path: replicas.yaml
+    gitops-patch-beta:
+      metadata:
+        component: gitops-patch
+      manifests:
+        - apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Component
+          patches:
+            - path: replicas.yaml

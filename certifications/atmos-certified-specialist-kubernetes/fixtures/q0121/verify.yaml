@@ -1,0 +1,5 @@
+question: 121
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.kubernetes.ingress-routes: additionalProperties 'command' not allowed"]

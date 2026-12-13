@@ -1,0 +1,12 @@
+question: 163
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.helm.storefront: additionalProperties 'manifests' not allowed"]
+  - args: [describe, component, storefront-quota, -s, dev, --format, json]
+    query: manifests[0].metadata.name
+    equals: "shop-quota-dev"
+  - args: [kubernetes, render, storefront-quota, -s, dev]
+    output_contains: ["kind: ResourceQuota", "name: shop-quota-dev"]
+  - args: [kubernetes, validate, storefront-quota, -s, dev]
+    output_contains: ["validated 1 Kubernetes object(s)"]

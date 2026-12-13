@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+helmfile:
+  command: helmfile-0.170
+components:
+  helmfile:
+    ingress:
+      vars:
+        replicas: 2
+    api:
+      command: /usr/local/bin/helmfile-1.1
+      vars:
+        replicas: 3

@@ -263,7 +263,7 @@ A team connects its GitHub Actions workflows to Atmos Pro. Which statement about
 - d) The job needs `contents: write`, which lets Atmos exchange its token for an Atmos Pro token
 
 > **Explanation:** `settings.pro.workspace_id` (or `ATMOS_PRO_WORKSPACE_ID`) is the only required setting, and it is not
-> a secret. The base URL defaults to `https://app.cloudposse.com`, so it is set only to reach a different Atmos Pro
+> a secret. The base URL has a built-in default, so it is set only to reach a different Atmos Pro
 > API. The token exchange needs `id-token: write`, not `contents: write`.
 
 ---

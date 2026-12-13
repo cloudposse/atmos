@@ -1,0 +1,26 @@
+# Fixture for question 99 of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  helm:
+    base_path: "components/helm"
+    namespace: observability
+    repositories:
+      - name: grafana
+        url: https://grafana.github.io/helm-charts
+  kubernetes:
+    base_path: "components/kubernetes"
+    auto_generate_files: true
+    command: /usr/local/bin/kubectl
+  helmfile:
+    base_path: "components/helmfile"
+    cluster_name_template: "{{ .vars.stage }}-eks"
+    repositories:
+      - name: ingress-nginx
+        url: https://kubernetes.github.io/ingress-nginx
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+

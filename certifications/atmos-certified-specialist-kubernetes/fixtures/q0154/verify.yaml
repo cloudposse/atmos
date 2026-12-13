@@ -1,0 +1,9 @@
+question: 154
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, ledger, -s, prod, --format, json]
+    query: paths
+    equals: [config/prod]
+  - args: [kubernetes, render, ledger, -s, prod]
+    output_contains: ["name: ledger-inline-prod", "environment: '{{ .vars.stage }}'", "name: ledger-file"]

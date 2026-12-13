@@ -1,0 +1,19 @@
+vars:
+  stage: uat
+kubernetes:
+  env:
+    TRACE_LEVEL: verbose
+components:
+  helm:
+    billing:
+      chart: oci://registry.example.com/charts/billing
+      version: "2.0.1"
+  kubernetes:
+    frontend:
+      env:
+        TEAM: web
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: frontend

@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    quotas:
+      manifests:
+        - apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: team-quota
+            namespace: team-a
+          spec:
+            hard:
+              pods: "20"

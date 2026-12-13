@@ -1,0 +1,5 @@
+question: 144
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.kubernetes.logging.provider: value must be one of \"kubectl\", \"kustomize\""]

@@ -1,0 +1,6 @@
+apiVersion: policy.vendor.example.com/v1
+kind: ScanPolicy
+metadata:
+  name: nightly-scan
+spec:
+  schedule: "0 2 * * *"

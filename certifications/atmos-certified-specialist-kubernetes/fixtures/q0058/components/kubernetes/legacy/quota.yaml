@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: legacy-quota
+spec:
+  hard:
+    pods: "10"

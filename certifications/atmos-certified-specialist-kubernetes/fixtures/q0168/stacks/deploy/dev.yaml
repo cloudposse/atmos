@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  helm:
+    ledger:
+      chart: .
+      namespace: finance
+      kube_version: 1.30
+    ledger-pinned:
+      metadata:
+        component: ledger
+      chart: .
+      namespace: finance
+      kube_version: "1.30.0"

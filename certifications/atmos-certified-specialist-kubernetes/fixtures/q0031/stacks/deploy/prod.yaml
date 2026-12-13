@@ -1,0 +1,9 @@
+vars:
+  stage: prod
+components:
+  kubernetes:
+    cart:
+      provider: kustomize
+      paths:
+        - overlays/prod
+        - extra/pdb.yaml

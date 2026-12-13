@@ -1,0 +1,4 @@
+components:
+  helm:
+    repositories:
+      - {name: grafana, url: "https://charts-proxy.corp.example.com/grafana"}

@@ -1,0 +1,3 @@
+logLevel: debug
+replicaCount: 4
+tier: backend

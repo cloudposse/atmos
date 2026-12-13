@@ -1,0 +1,18 @@
+vars:
+  stage: qa
+components:
+  kubernetes:
+    session-cache:
+      provider: kubectl
+      manifests:
+        - apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cache
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: Session_Cache
+            namespace: cache
+          data:
+            ttl: "300"

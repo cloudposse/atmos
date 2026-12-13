@@ -1,0 +1,12 @@
+import:
+  - catalog/app
+vars:
+  stage: staging
+components:
+  kubernetes:
+    app:
+      metadata:
+        inherits:
+          - app/defaults
+      vars:
+        cluster: east-1

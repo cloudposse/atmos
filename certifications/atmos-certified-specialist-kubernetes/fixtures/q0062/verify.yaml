@@ -1,0 +1,10 @@
+question: 62
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, api, -s, uat, --format, json, --query, .generate]
+    output_contains: ["\"build-info.json\"", "\"stage\": \"uat\""]
+  - args: [describe, component, web, -s, uat, --format, json, --query, .generate]
+    output_contains: ["\"build-info.json\"", "\"stage\": \"uat\""]
+  - args: [describe, component, ingress, -s, uat, --format, json, --query, .generate]
+    output_contains: ["null"]

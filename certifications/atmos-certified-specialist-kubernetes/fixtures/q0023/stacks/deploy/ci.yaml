@@ -1,0 +1,15 @@
+vars:
+  stage: ci
+components:
+  helm:
+    gateway:
+      chart: acme/gateway
+      version: "4.2.0"
+      values:
+        replicaCount: 2
+    billing:
+      chart: oci://registry.acme.invalid/charts/billing
+      version: "1.8.0"
+      values:
+        image:
+          tag: "1.8.0"

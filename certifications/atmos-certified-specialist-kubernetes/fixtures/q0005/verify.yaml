@@ -1,0 +1,7 @@
+question: 5
+checks:
+  - args: [kubernetes, render, logging, -s, dev]
+    exit_code: 1
+    output_contains: ["failed to render kustomize path", "must specify --enable-helm"]
+  - args: [validate, stacks]
+    exit_code: 0

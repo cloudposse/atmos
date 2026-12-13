@@ -1,0 +1,12 @@
+question: 104
+checks:
+  # `null` keeps the key with a null value (Helm then drops the chart default).
+  - args: [helm, values, api-null, -s, dev]
+    output_contains:
+      - "podLabels:\n  team: payments\nresources: null"
+  # `!unset` removes the key from the Atmos values, so the chart default applies again.
+  - args: [helm, values, api-unset, -s, dev]
+    output_contains:
+      - "podLabels:\n  team: payments"
+  - args: [validate, stacks]
+    exit_code: 0

@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    eks-addons:
+      vars:
+        enabled: true

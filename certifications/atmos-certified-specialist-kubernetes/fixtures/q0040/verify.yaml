@@ -1,0 +1,10 @@
+question: 40
+checks:
+  - args: [describe, component, orders, -s, dev, --format, json]
+    query: env.DB_PASSWORD
+    equals: Orders-Dev-Pw-1
+  - args: [describe, component, orders, -s, dev, --format, json]
+    query: vars
+    equals:
+      replicas: 2
+      stage: dev

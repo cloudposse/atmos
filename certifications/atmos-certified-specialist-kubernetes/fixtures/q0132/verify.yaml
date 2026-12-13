@@ -1,0 +1,9 @@
+question: 132
+checks:
+  - args: [auth, validate]
+    output_contains: ["Authentication configuration is valid"]
+  - args: [auth, validate, --stack, prod]
+    output_contains: ["Authentication configuration is valid"]
+  - args: [describe, config, --format, json]
+    query: auth.integrations.prod/eks.spec.cluster.kubeconfig.update
+    equals: overwrite

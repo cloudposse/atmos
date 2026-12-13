@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    argocd-apps:
+      paths:
+        - manifests
+      provision:
+        default: deployment-repo
+        targets:
+          deployment-repo:
+            kind: git
+            repository: deployments
+            path: clusters/dev/argocd-apps

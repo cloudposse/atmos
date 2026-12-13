@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: legacy-tenant-map
+  namespace: tenants
+data:
+  owner: old-team

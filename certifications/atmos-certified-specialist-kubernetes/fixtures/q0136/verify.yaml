@@ -1,0 +1,13 @@
+question: 136
+checks:
+  - args: [gcp, gke, token, --help=all]
+    output_contains: ["-i, --identity", "Atmos GCP identity to authenticate with"]
+  - args: [gcp, gke, token, --cluster-name, analytics, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --cluster-name"]
+  - args: [gcp, gke, token, --location, europe-west1, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --location"]
+  - args: [gcp, gke, token, --project, acme-data, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --project"]

@@ -1,0 +1,16 @@
+question: 73
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, checkout, -s, prod, --format, json]
+    query: release.timeout
+    equals: 15m
+  - args: [describe, component, checkout, -s, prod, --format, json]
+    query: release.wait.strategy
+    equals: watcher
+  - args: [describe, component, checkout, -s, prod, --format, json]
+    query: release.upgrade.on_failure
+    equals: rollback
+  - args: [describe, component, checkout, -s, prod, --format, json]
+    query: release.install.on_failure
+    equals: keep

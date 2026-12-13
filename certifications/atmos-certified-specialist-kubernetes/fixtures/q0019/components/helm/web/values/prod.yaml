@@ -1,0 +1,4 @@
+replicaCount: 6
+resources:
+  limits:
+    cpu: 500m

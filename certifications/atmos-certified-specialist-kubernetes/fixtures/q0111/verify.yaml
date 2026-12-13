@@ -1,0 +1,14 @@
+question: 111
+checks:
+  # The same ValidateComponent call runs inside `atmos helmfile <subcommand>` before the varfile is written.
+  - args: [validate, component, checkout, -s, dev]
+    exit_code: 1
+    output_contains:
+      - OPA policy violations detected
+      - vars.api_token looks like a credential; move it to env
+  - args: [validate, component, checkout, -s, prod]
+    output_contains:
+      - Component validated successfully
+  # Stack validation checks the manifests, not the component policies.
+  - args: [validate, stacks]
+    exit_code: 0

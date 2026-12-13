@@ -1,0 +1,10 @@
+question: 44
+checks:
+  - args: [describe, component, ./components/helmfile/metrics, -s, staging, --format, json]
+    query: atmos_component
+    equals: metrics-east
+  - args: [describe, component, ./components/helmfile/metrics, -s, staging, --format, json]
+    query: component
+    equals: metrics
+  - args: [validate, stacks]
+    exit_code: 0

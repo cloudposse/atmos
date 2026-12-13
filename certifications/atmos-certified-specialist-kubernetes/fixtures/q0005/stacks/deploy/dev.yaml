@@ -1,0 +1,6 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    logging:
+      provider: kustomize

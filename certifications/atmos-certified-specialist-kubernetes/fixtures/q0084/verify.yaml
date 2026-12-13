@@ -1,0 +1,9 @@
+question: 84
+checks:
+  - args: [describe, config, --format, json]
+    query: components.helm
+    equals:
+      auto_generate_files: false
+      base_path: components/helm
+  - args: [validate, stacks]
+    exit_code: 0

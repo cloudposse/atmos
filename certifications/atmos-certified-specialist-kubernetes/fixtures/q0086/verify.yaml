@@ -1,0 +1,12 @@
+question: 86
+checks:
+  - args: [describe, component, ./components/helmfile/gateway, -s, dev, --format, json]
+    exit_code: 2
+    output_contains:
+      - ambiguous component path
+      - "Matching components: gateway, gateway-internal, gateway/defaults"
+  - args: [describe, component, gateway, -s, dev, --format, json]
+    query: vars.replicas
+    equals: 2
+  - args: [validate, stacks]
+    exit_code: 0

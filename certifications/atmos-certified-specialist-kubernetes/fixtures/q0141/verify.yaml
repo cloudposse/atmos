@@ -1,0 +1,10 @@
+question: 141
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, billing, -s, uat, --format, json]
+    query: env
+    equals: {TEAM: sre, TRACE_LEVEL: warn}
+  - args: [describe, component, frontend, -s, uat, --format, json]
+    query: env
+    equals: {TEAM: web, TRACE_LEVEL: verbose}

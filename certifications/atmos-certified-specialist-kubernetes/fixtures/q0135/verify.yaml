@@ -1,0 +1,9 @@
+question: 135
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, session-cache, -s, qa]
+    output_contains: ["name: Session_Cache"]
+  - args: [kubernetes, validate, session-cache, -s, qa]
+    exit_code: 1
+    output_contains: ["ConfigMap/Session_Cache", "metadata.name"]

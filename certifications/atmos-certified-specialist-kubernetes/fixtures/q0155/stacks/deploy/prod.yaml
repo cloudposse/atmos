@@ -1,0 +1,10 @@
+import:
+  - catalog/reloader/defaults
+vars:
+  stage: prod
+components:
+  helmfile:
+    reloader:
+      metadata:
+        inherits:
+          - reloader/defaults

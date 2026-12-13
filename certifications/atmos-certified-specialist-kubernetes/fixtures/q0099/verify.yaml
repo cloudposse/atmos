@@ -1,0 +1,31 @@
+question: 99
+checks:
+  # Whole sections: the honored keys are present, `namespace`, `command` and helmfile `repositories` are dropped.
+  - args: [describe, config, --format, json]
+    query: components.helm
+    equals:
+      auto_generate_files: false
+      base_path: components/helm
+      repositories:
+        - name: grafana
+          url: https://grafana.github.io/helm-charts
+  - args: [describe, config, --format, json]
+    query: components.kubernetes
+    equals:
+      auto_generate_files: true
+      base_path: components/kubernetes
+      provider: ""
+  - args: [describe, config, --format, json]
+    query: components.helmfile
+    equals:
+      auto_generate_files: false
+      base_path: components/helmfile
+      cluster_name: ""
+      cluster_name_pattern: ""
+      cluster_name_template: "{{ .vars.stage }}-eks"
+      command: ""
+      helm_aws_profile_pattern: ""
+      kubeconfig_path: ""
+      use_eks: false
+  - args: [validate, stacks]
+    exit_code: 0

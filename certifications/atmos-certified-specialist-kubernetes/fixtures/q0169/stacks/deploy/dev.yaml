@@ -1,0 +1,18 @@
+vars:
+  stage: dev
+helm:
+  values:
+    cluster: shared-east
+components:
+  helm:
+    checkout:
+      chart: .
+      namespace: shop
+      values_files:
+        - tuning.yaml
+      vars:
+        team: payments
+      env:
+        CHECKOUT_MODE: canary
+      values:
+        replicas: 2

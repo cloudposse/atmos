@@ -1,0 +1,11 @@
+# Fixture for question 23 of practice exam 04 (q0143) of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  helm:
+    base_path: "components/helm"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

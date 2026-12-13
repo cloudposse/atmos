@@ -1,0 +1,12 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    shop:
+      paths:
+        - manifests
+    shop-app:
+      metadata:
+        component: shop
+      paths:
+        - manifests/app.yaml

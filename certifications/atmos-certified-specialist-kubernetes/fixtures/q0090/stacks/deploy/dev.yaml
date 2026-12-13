@@ -1,0 +1,21 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    billing:
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: billing-settings
+            namespace: billing
+          data:
+            currency: EUR
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: billing-db
+            namespace: billing
+          stringData:
+            username: billing_app
+            password: rotate-me-weekly

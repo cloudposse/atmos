@@ -1,0 +1,20 @@
+import:
+  - catalog/release-defaults
+vars:
+  stage: prod
+helm:
+  release:
+    timeout: 5m
+    wait:
+      strategy: watcher
+components:
+  helm:
+    checkout:
+      metadata:
+        inherits:
+          - release-defaults
+      chart: oci://registry.example.com/charts/checkout
+      version: "4.2.0"
+      release:
+        install:
+          on_failure: keep

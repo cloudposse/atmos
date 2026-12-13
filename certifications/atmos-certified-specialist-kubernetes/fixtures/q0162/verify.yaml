@@ -1,0 +1,8 @@
+question: 162
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [kubernetes, render, gateway, -s, dev]
+    output_contains: ["rendered 2 Kubernetes object(s) to out/dev/gateway"]
+  - args: [kubernetes, render, gateway, -s, dev, --output, review.yaml]
+    output_contains: ["rendered 2 Kubernetes object(s) to review.yaml"]

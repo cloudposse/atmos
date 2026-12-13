@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  helm:
+    ledger:
+      chart: oci://ghcr.io/acme/charts/ledger
+      version: 0.9.2
+      namespace: payments
+      create_namespace: false
+    ledger-sandbox:
+      metadata:
+        component: ledger
+      chart: oci://ghcr.io/acme/charts/ledger
+      version: 0.9.2

@@ -1,0 +1,13 @@
+question: 172
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, metrics, -s, dev, --format, json]
+    query: repositories
+    equals: [{"name": "vendor-mirror", "url": "https://mirror.example.net/charts"}]
+  - args: [describe, component, tracing, -s, dev, --format, json]
+    query: repositories
+    equals: [{"name": "platform", "url": "https://charts.platform.example.com"}]
+  - args: [describe, config, --format, json]
+    query: components.helm.repositories
+    equals: [{"name": "bitnami", "url": "https://charts.bitnami.com/bitnami"}]

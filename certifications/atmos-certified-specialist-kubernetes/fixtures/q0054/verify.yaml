@@ -1,0 +1,6 @@
+question: 54
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [helm, values, api, -s, qa]
+    output_contains: ["logLevel: info", "replicaCount: 2", "tier: backend"]

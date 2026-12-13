@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  helm:
+    api:
+      chart: oci://ghcr.io/acme/charts/api
+      version: "2.3.0"
+      namespace: api

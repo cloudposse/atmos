@@ -1,0 +1,22 @@
+vars:
+  stage: staging
+components:
+  kubernetes:
+    web:
+      provider: kubectl
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: web-settings
+            namespace: web
+          data:
+            theme: dark
+        - apiVersion: v1
+          kind: Service
+          metadata:
+            name: web
+            namespace: web
+          spec:
+            ports:
+              - port: 80
