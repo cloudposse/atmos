@@ -46,8 +46,15 @@ func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) erro
 		return fmt.Errorf("%w: failed to chmod temp file %s: %v", errUtils.ErrFileOperation, tmpName, err)
 	}
 
-	// os.Rename uses MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows.
-	if err := os.Rename(tmpName, filename); err != nil {
+	// Root.Rename requests POSIX replacement semantics on Windows, allowing
+	// readers of the old file to finish while new opens see the replacement.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	defer root.Close()
+	if err := root.Rename(filepath.Base(tmpName), filepath.Base(filename)); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
 		return err
 	}

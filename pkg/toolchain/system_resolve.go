@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cloudposse/atmos/pkg/hashfile"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
@@ -362,12 +361,13 @@ func systemLockPath(cfg *schema.AtmosConfiguration, manager string) (string, err
 func SystemBinaryDir(binary string) (string, error) {
 	defer perf.Track(nil, "toolchain.SystemBinaryDir")()
 	base := filepath.Base(binary)
-	dir, err := xdg.GetXDGCacheDir(filepath.Join("system-bin", fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))), privateSystemDirMode)
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))
+	if runtime.GOOS == "windows" {
+		return windowsSystemBinaryDir(binary, key)
+	}
+	dir, err := xdg.GetXDGCacheDir(filepath.Join("system-bin", key), privateSystemDirMode)
 	if err != nil {
 		return "", err
-	}
-	if runtime.GOOS == "windows" {
-		return windowsBinaryDir(binary, dir)
 	}
 	link := filepath.Join(dir, base)
 	if err := os.Symlink(binary, link); err != nil {
@@ -380,79 +380,6 @@ func SystemBinaryDir(binary string) (string, error) {
 		}
 	}
 	return dir, nil
-}
-
-// windowsBinaryDir uses a hard link when possible. A content-addressed copy
-// also works across volumes and when an upgrade replaces the original file.
-func windowsBinaryDir(binary, dir string) (string, error) {
-	link := filepath.Join(dir, filepath.Base(binary))
-	if err := os.Link(binary, link); err == nil || sameBinaryFile(binary, link) {
-		return dir, nil
-	}
-	return copyWindowsExposure(binary, dir)
-}
-
-func sameBinaryFile(a, b string) bool {
-	left, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	right, err := os.Stat(b)
-	return err == nil && os.SameFile(left, right)
-}
-
-func copyWindowsExposure(binary, dir string) (string, error) {
-	name := filepath.Base(binary)
-	digest, err := hashfile.HashNamedFiles(map[string]string{name: binary}, nil)
-	if err != nil {
-		return "", err
-	}
-	dst := filepath.Join(dir, digest)
-	if _, err := os.Stat(dst); errors.Is(err, os.ErrNotExist) {
-		if err := publishWindowsExposure(binary, dst, digest); err != nil {
-			return "", err
-		}
-	}
-	return dst, verifyWindowsExposure(filepath.Join(dst, name), digest)
-}
-
-func publishWindowsExposure(binary, dst, digest string) error {
-	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".expose-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	copyPath := filepath.Join(tmp, filepath.Base(binary))
-	if err := copyFile(binary, copyPath); err != nil {
-		return err
-	}
-	if err := verifyWindowsExposure(copyPath, digest); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		// Another process may have already published the same digest.
-		if _, statErr := os.Stat(dst); statErr != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func verifyWindowsExposure(path, digest string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode().IsRegular() {
-		got, err := hashfile.HashNamedFiles(map[string]string{filepath.Base(path): path}, nil)
-		if err != nil {
-			return err
-		}
-		if got == digest {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: unexpected executable content in %s", ErrFileOperation, path)
 }
 
 // EnsureSystemDependency permits automatic provisioning only for native artifacts.

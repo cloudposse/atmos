@@ -312,13 +312,8 @@ func (i *Installer) PreserveInstalledIdentities(tools map[string][]string) error
 	}
 	for name, versions := range tools {
 		for _, version := range versions {
-			if version != latestSelector {
-				if _, _, ok := i.readInstalledIdentity(name, version); ok {
-					continue
-				}
-			}
-			selected, err := resolver.selectTool(name, version, true)
-			if err != nil || selected.source == nil || selected.source == unscopedAqua {
+			selected, ok := i.selectLegacyTool(resolver, name, version)
+			if !ok {
 				continue
 			}
 			if err := i.preserveInstalledIdentity(name, version, selected); err != nil {
@@ -329,22 +324,32 @@ func (i *Installer) PreserveInstalledIdentities(tools map[string][]string) error
 	return nil
 }
 
+func (i *Installer) selectLegacyTool(resolver *DefaultToolResolver, name, version string) (toolSelection, bool) {
+	if version != latestSelector {
+		if _, _, ok := i.readInstalledIdentity(name, version); ok {
+			return toolSelection{}, false
+		}
+	}
+	selected, err := resolver.selectTool(name, version, true)
+	return selected, err == nil && selected.source != nil && selected.source != unscopedAqua
+}
+
 func (i *Installer) preserveInstalledIdentity(name, version string, selected toolSelection) error {
-	latest := version == latestSelector
-	if latest {
+	actual := InstalledToolVersion{selected.owner, selected.repo, version}
+	if version == latestSelector {
 		concrete, err := i.legacyLatestVersion(name, selected)
 		if err != nil || concrete == "" {
 			return err
 		}
-		version = concrete
+		actual.Version = concrete
 	}
-	if err := i.checkPendingLock(selected.owner, selected.repo, version); err != nil {
+	if err := i.checkPendingLock(actual.Owner, actual.Repo, actual.Version); err != nil {
 		if errors.Is(err, ErrToolNotFound) {
 			return nil
 		}
 		return err
 	}
-	info, err := os.Stat(i.GetBinaryPath(selected.owner, selected.repo, version, ""))
+	info, err := os.Stat(i.GetBinaryPath(actual.Owner, actual.Repo, actual.Version, ""))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -354,13 +359,7 @@ func (i *Installer) preserveInstalledIdentity(name, version string, selected too
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	if err := i.writeInstalledIdentity(name, version, selected.owner+"/"+selected.repo); err != nil {
-		return err
-	}
-	if latest && selected.source.Type == miseRegistryType {
-		return i.storeSelectorLatest(context.Background(), name, InstalledToolVersion{selected.owner, selected.repo, version}, true)
-	}
-	return nil
+	return i.recordCachedBinding(context.Background(), name, version, selected.source, actual)
 }
 
 // legacyLatestVersion finds a concrete version only when a selector needs migration.
@@ -419,14 +418,18 @@ func (i *Installer) ReuseInstalledTool(ctx context.Context, owner, repo, version
 	if i.Frozen() || i.selectedSpec == "" || i.selectedCatalog == unscopedAqua {
 		return true, nil
 	}
-	if err := i.writeInstalledIdentity(i.selectedSpec, actual.Version, actual.Owner+"/"+actual.Repo); err != nil {
-		return false, err
-	}
-	if version != latestSelector || i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
-		return true, nil
-	}
-	err = i.storeSelectorLatest(ctx, i.selectedSpec, actual, true)
+	err = i.recordCachedBinding(ctx, i.selectedSpec, version, i.selectedCatalog, actual)
 	return err == nil, err
+}
+
+func (i *Installer) recordCachedBinding(ctx context.Context, name, requested string, source *schema.ToolchainRegistry, actual InstalledToolVersion) error {
+	if err := i.writeInstalledIdentity(name, actual.Version, actual.Owner+"/"+actual.Repo); err != nil {
+		return err
+	}
+	if requested == latestSelector && source != nil && source.Type == miseRegistryType {
+		return i.storeSelectorLatest(ctx, name, actual, true)
+	}
+	return nil
 }
 
 func (i *Installer) storeSelectorLatest(ctx context.Context, name string, actual InstalledToolVersion, preserve bool) error {
