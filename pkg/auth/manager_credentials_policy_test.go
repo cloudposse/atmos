@@ -42,3 +42,21 @@ func TestCredentialPolicyRequiresAbsoluteAWSProfilePaths(t *testing.T) {
 		env[key] = absolute
 	}
 }
+
+func TestTerraformHandoffAWSProfilePrecedence(t *testing.T) {
+	prepared := map[string]string{"AWS_PROFILE": "operator", awsDefaultProfile: "operator"}
+	global := map[string]string{"AWS_PROFILE": "unused", awsDefaultProfile: "different"}
+	ctx := terraformHandoffContext(t.Context(), global, nil)
+	actual := handoffEnvironment(ctx, prepared)
+	assert.Equal(t, "operator", actual["AWS_PROFILE"])
+	assert.Equal(t, "different", actual[awsDefaultProfile])
+	assert.True(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
+
+	for _, override := range []string{"operator", ""} {
+		ctx := terraformHandoffContext(t.Context(), global, map[string]any{awsDefaultProfile: override})
+		actual := handoffEnvironment(ctx, prepared)
+		assert.Equal(t, override, actual[awsDefaultProfile])
+		assert.False(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
+	}
+	assert.Equal(t, "operator", prepared[awsDefaultProfile])
+}

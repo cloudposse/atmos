@@ -30,7 +30,12 @@ func WithUnverifiedCredentialEnvironment(ctx context.Context) context.Context {
 
 type unverifiedCredentialEnvironmentKey struct{}
 
-type credentialEnvironmentDefaultsKey struct{}
+type (
+	credentialEnvironmentDefaultsKey    struct{}
+	credentialDefaultProfileOverrideKey struct{}
+)
+
+const awsDefaultProfile = "AWS_DEFAULT_PROFILE"
 
 func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, delivery string, creds types.ICredentials, env map[string]string) error {
 	enabled, err := guard.Enabled("credentials")
@@ -78,6 +83,9 @@ func handoffEnvironment(ctx context.Context, env map[string]string) map[string]s
 	}
 	actual := maps.Clone(defaults)
 	maps.Copy(actual, env)
+	if profile, exists := ctx.Value(credentialDefaultProfileOverrideKey{}).(string); exists {
+		actual[awsDefaultProfile] = profile
+	}
 	return actual
 }
 
@@ -108,7 +116,7 @@ func permissionSetHandoffTarget(identityName string, creds types.ICredentials, e
 func overridesAWSProfile(env map[string]string, profile string) bool {
 	// AWS clients may recognize the legacy static key names or give
 	// AWS_DEFAULT_PROFILE precedence over AWS_PROFILE.
-	if defaultProfile := env["AWS_DEFAULT_PROFILE"]; defaultProfile != "" && defaultProfile != profile {
+	if defaultProfile := env[awsDefaultProfile]; defaultProfile != "" && defaultProfile != profile {
 		return true
 	}
 	for _, key := range []string{

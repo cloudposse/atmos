@@ -175,12 +175,7 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 	// Prepare shell environment with auth credentials.
 	// This configures file-based credentials (AWS_SHARED_CREDENTIALS_FILE, AWS_PROFILE, etc.)
 	// and removes problematic credential vars (IRSA, direct credentials).
-	// The Terraform launcher reapplies global and component overrides. Keys
-	// stripped by the identity but retained by those layers cannot prove the target.
-	launchDefaults := make(map[string]string)
-	maps.Copy(launchDefaults, atmosConfig.Env)
-	maps.Copy(launchDefaults, envpkg.SliceToMap(componentEnvSectionToList(stackInfo.ComponentEnvSection)))
-	handoffCtx := WithCredentialEnvironmentDefaults(ctx, launchDefaults)
+	handoffCtx := terraformHandoffContext(ctx, atmosConfig.Env, stackInfo.ComponentEnvSection)
 	envList, err := authManager.PrepareShellEnvironment(handoffCtx, identityName, baseEnvList)
 	if err != nil {
 		return fmt.Errorf("failed to prepare environment variables: %w", err)
@@ -218,6 +213,20 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 		return fmt.Errorf("failed to print component env section: %w", err)
 	}
 	return nil
+}
+
+// terraformHandoffContext models the launcher layers relevant to credential
+// evidence. Managed AWS_PROFILE is copied back into the component environment.
+// AWS_DEFAULT_PROFILE is not managed, so an explicit launcher value wins.
+func terraformHandoffContext(ctx context.Context, global map[string]string, component map[string]any) context.Context {
+	defaults := make(map[string]string)
+	maps.Copy(defaults, global)
+	maps.Copy(defaults, envpkg.SliceToMap(componentEnvSectionToList(component)))
+	ctx = WithCredentialEnvironmentDefaults(ctx, defaults)
+	if profile, exists := defaults[awsDefaultProfile]; exists {
+		ctx = context.WithValue(ctx, credentialDefaultProfileOverrideKey{}, profile)
+	}
+	return ctx
 }
 
 // mergeOsEnvironWithSection merges os.Environ() with ComponentEnvSection into a single env list.

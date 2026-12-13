@@ -528,8 +528,8 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	defer restoreContext()
 
 	restoreAdmission, err := internal.BeginNestedCommandAdmission(subcommand, trailingArgs)
-	errUtils.CheckErrorPrintAndExit(err, "", "")
 	if err != nil {
+		exitOrRecordDependencyErr(subcommand, err, "", "")
 		return true
 	}
 	defer restoreAdmission()
@@ -1412,7 +1412,8 @@ func executeCustomCommand(
 		if commandIdentity != "" && authManager != nil {
 			// Carry forward only explicitly exported values. The current
 			// environment has precedence, and auth sanitizes the merged input.
-			env = append(envpkg.ConvertMapToSlice(exportedStepEnv), env...)
+			merged := append(envpkg.ConvertMapToSlice(exportedStepEnv), env...)
+			env = envpkg.ConvertMapToSlice(envpkg.SliceToMap(merged))
 		}
 
 		// Expose the absolute path of the running atmos binary so custom command steps can

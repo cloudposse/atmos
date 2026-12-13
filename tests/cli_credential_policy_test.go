@@ -190,13 +190,17 @@ commands:
         content: Nothing to authenticate
   - name: managed-script
     identity: operator
+    env:
+      - key: SCRIPT_OVERRIDE
+        value: command
     steps:
       - type: env
         vars:
           SCRIPT_GREETING: hello
+          SCRIPT_OVERRIDE: exported
       - type: script
         interpreter: sh
-        script: 'test "$SCRIPT_GREETING" = hello && test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
+        script: 'test "$SCRIPT_GREETING" = hello && test "$SCRIPT_OVERRIDE" = command && test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
   - name: group
     default: nested
     commands:
@@ -320,7 +324,7 @@ spec:
 	assert.NotContains(t, output, "child-launched")
 
 	t.Run("credential variables restored by the launch environment deny the handoff", func(t *testing.T) {
-		extraEnv = []string{"AWS_ACCESS_KEY_ID=other-key", "AWS_SECRET_ACCESS_KEY=other-secret"}
+		extraEnv = []string{"AWS_ACCESS_KEY_ID=other-key", "AWS_SECRET_ACCESS_KEY=other-secret", "SCRIPT_OVERRIDE=host"}
 		t.Cleanup(func() { extraEnv = nil })
 		for _, args := range [][]string{{"group"}, {"group", "relaunch"}, {"workflow", "demo", "-f", "demo"}} {
 			output, err := run(t, args...)
