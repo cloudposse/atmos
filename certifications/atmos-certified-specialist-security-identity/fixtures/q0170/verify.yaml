@@ -1,0 +1,8 @@
+question: 170
+checks:
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: [policy evaluation failed]
+  - args: [list, components]
+    exit_code: 1
+    output_contains: [policy evaluation failed]

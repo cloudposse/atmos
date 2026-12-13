@@ -1,0 +1,11 @@
+question: 63
+checks:
+  - args: [describe, config, --format, json]
+    query: auth.keyring.type
+    equals: system
+  - args: [describe, config, --format, json]
+    query: profiles.default
+    equals: pipeline
+  - args: [describe, config, --format, json, --profile, pipeline]
+    query: auth.keyring.type
+    equals: file

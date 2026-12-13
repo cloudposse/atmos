@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    release:
+      settings:
+        validation:
+          change-ticket:
+            schema_type: opa
+            schema_path: release/ticket.rego
+      vars:
+        channel: stable

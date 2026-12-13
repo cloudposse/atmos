@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    web:
+      vars:
+        replicas: 1

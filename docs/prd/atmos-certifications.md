@@ -1,6 +1,6 @@
 # PRD: Atmos Certifications on atmos.tools
 
-## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review
+## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review; ACAP-001 (phase 3) and ACS-SEC-001 (phase 4) written as drafts (2026-12-12, 2026-12-13)
 
 Branch: `aknysh/atmos-certs`. The 2026-12-11 authoring guide (see References) decided the lineup and the
 authoring process. This PRD reviews that lineup, proposes changes to it, and defines how certifications live in this
@@ -196,7 +196,7 @@ Changes from the guide are in the "Change" column.
 | 3 | State access and cross-account permissions | 10 | none |
 | 4 | Secrets and stores | 15 | none |
 | 5 | Policies and validation | 25 | none |
-| 6 | Security and compliance analysis, SBOM | 10 | -5 (thin docs) |
+| 6 | Security and compliance analysis, supply chain (SBOM, artifact signatures) | 10 | -5 (thin docs); + artifact signing and trust policies |
 
 **Atmos Certified Specialist - CI/CD & Automation (ACS-CICD-001)**
 
@@ -610,7 +610,8 @@ names the certification, the question id and the check. The test:
 
 - uses `filepath.Join` and no shell, so it runs on Linux, macOS and Windows;
 - never runs commands that touch cloud accounts. `verify.yaml` allows only `describe`, `list`, `validate`, `vendor`
-  (with local sources) and `--help`, and the test rejects anything else;
+  (with local sources), `auth validate`, `profile list`, `profile show` and `--help`, and the test rejects anything
+  else (the three subcommands only read the project configuration);
 - sets `ATMOS_TELEMETRY_ENABLED=false` and isolates `HOME` and XDG paths, like the existing CLI tests.
 
 It runs in two places:

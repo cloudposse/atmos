@@ -1,0 +1,11 @@
+# Fixture for question 210 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  identities:
+    vault-broker:
+      kind: aws/credential-process
+      credentials:
+        credential_process: "aws-vault-helper export --role deploy"
+        region: eu-central-1
+      session:
+        duration: 8h

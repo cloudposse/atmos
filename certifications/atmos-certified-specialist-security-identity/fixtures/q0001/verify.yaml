@@ -1,0 +1,8 @@
+question: 1
+checks:
+  - args: [describe, component, billing, -s, staging, --format, json, --query, .secrets.vars]
+    query: QUEUE_PASSWORD.scope
+    equals: instance
+  - args: [describe, component, scheduler, -s, staging, --format, json, --query, .secrets.vars]
+    query: QUEUE_PASSWORD.scope
+    equals: stack

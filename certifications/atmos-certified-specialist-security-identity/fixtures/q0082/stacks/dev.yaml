@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    vpc:
+      settings:
+        validation:
+          tag-policy:
+            schema_type: opa
+            schema_path: vpc/vpc.rego
+            module_paths:
+              - shared
+      vars:
+        tags:
+          owner: network-team

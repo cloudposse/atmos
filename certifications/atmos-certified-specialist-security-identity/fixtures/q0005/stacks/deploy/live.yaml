@@ -1,0 +1,15 @@
+vars:
+  stage: live
+components:
+  terraform:
+    ingress:
+      auth:
+        identities:
+          live-deployer:
+            principal:
+              assume_role: arn:aws:iam::555555555555:role/IngressAdmin
+      vars:
+        name: ingress
+    queue:
+      vars:
+        name: queue

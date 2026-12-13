@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    api:
+      vars:
+        build_id: b41

@@ -8,6 +8,7 @@ Each folder here is one certification. The program, the content model and the we
 |---|---|---|---|
 | [`atmos-certified-associate`](atmos-certified-associate/) | Atmos Certified Associate | `ACA-001` | beta |
 | [`atmos-certified-architect-professional`](atmos-certified-architect-professional/) | Atmos Certified Architect - Professional | `ACAP-001` | draft |
+| [`atmos-certified-specialist-security-identity`](atmos-certified-specialist-security-identity/) | Atmos Certified Specialist - Security & Identity | `ACS-SEC-001` | draft |
 
 ## Layout of a certification
 

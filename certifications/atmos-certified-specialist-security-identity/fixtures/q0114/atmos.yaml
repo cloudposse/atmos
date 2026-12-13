@@ -1,0 +1,15 @@
+# Fixture for question 114 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  providers:
+    entra-pipeline:
+      kind: azure/oidc
+      spec:
+        tenant_id: "aaaaaaaa-0000-4000-8000-000000000001"
+  identities:
+    platform-sub:
+      kind: azure/subscription
+      via:
+        provider: entra-pipeline
+      principal:
+        subscription_id: "bbbbbbbb-0000-4000-8000-000000000002"

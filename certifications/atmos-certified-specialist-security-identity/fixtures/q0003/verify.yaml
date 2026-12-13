@@ -1,0 +1,5 @@
+question: 3
+checks:
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: [configured directory contains no policies]

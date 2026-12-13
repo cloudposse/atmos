@@ -1,0 +1,5 @@
+question: 55
+checks:
+  - args: [describe, component, billing, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: ["secret scope conflicts with declaration position"]

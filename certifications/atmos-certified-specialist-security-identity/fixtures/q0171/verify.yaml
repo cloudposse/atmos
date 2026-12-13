@@ -1,0 +1,11 @@
+question: 171
+checks:
+  - args: [describe, component, billing-api, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: ["invalid !secret arguments", "expected path, raw, or default option"]
+  - args: [describe, component, billing-api, -s, uat, --format, json]
+    exit_code: 1
+    output_contains: ["raw and path options are mutually exclusive"]
+  - args: [describe, component, billing-api, -s, dev, --format, json]
+    query: vars.db_user
+    equals: "<MASKED>"

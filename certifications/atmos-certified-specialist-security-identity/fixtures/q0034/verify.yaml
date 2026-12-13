@@ -1,0 +1,8 @@
+question: 34
+checks:
+  - args: [validate, component, payments, -s, qa, --schema-path, payments/team.json]
+    exit_code: 0
+    output_contains: [validated successfully]
+  - args: [validate, component, payments, -s, qa, --schema-path, payments/team.json, --schema-type, jsonschema]
+    exit_code: 1
+    output_contains: ["missing properties: 'team'"]

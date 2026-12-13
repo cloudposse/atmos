@@ -1,0 +1,11 @@
+question: 15
+checks:
+  - args: [describe, config, --format, json, --query, '{"dev_reader": (.auth.identities | has("dev-reader"))}']
+    query: dev_reader
+    equals: true
+  - args: [describe, config, --profile, ci, --format, json, --query, '{"dev_reader": (.auth.identities | has("dev-reader"))}']
+    query: dev_reader
+    equals: false
+  - args: [describe, config, --profile, ci, --format, json, --query, .settings.terminal]
+    query: max_width
+    equals: 100

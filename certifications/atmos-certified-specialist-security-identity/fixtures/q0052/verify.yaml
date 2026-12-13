@@ -1,0 +1,5 @@
+question: 52
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: ["start_url is required"]

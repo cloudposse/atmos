@@ -1,0 +1,27 @@
+vars:
+  stage: live
+components:
+  terraform:
+    gateway/defaults:
+      metadata:
+        type: abstract
+        component: gateway
+      auth:
+        identities:
+          core-admin:
+            default: true
+    gateway:
+      metadata:
+        inherits: [gateway/defaults]
+      auth:
+        identities:
+          live-deployer:
+            default: true
+      vars:
+        mode: write
+    gateway-ro:
+      metadata:
+        component: gateway
+        inherits: [gateway/defaults]
+      vars:
+        mode: read

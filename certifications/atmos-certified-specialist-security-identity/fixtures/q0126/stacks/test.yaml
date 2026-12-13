@@ -1,0 +1,10 @@
+vars:
+  stage: test
+components:
+  terraform:
+    notifier:
+      vars:
+        partner_key: zt-key-482913
+        old_password: opensesame-99
+        ci_token: ghp_0123456789abcdefghijklmnopqrstuvwxyz
+        channel: alerts

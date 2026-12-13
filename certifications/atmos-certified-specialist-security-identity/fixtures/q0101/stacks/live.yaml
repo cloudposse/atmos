@@ -1,0 +1,7 @@
+vars:
+  stage: live
+components:
+  terraform:
+    api:
+      vars:
+        settings_file: !include ./catalog/limits.yaml

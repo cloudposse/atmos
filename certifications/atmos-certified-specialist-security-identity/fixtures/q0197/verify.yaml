@@ -1,0 +1,14 @@
+question: 197
+checks:
+  - args: [describe, config, --format, json]
+    exit_code: 0
+    output_contains: ["failed to resolve import"]
+  - args: [describe, config, --format, json]
+    query: auth.identities
+    equals: null
+  - args: [auth, validate]
+    exit_code: 0
+    output_contains: ["Authentication configuration is valid"]
+  - args: [describe, config, --config-path, strict, --format, json]
+    exit_code: 1
+    output_contains: ["required config import failed to load"]

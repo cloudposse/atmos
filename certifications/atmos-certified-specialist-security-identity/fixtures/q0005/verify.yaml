@@ -1,0 +1,16 @@
+question: 5
+checks:
+  - args: [describe, component, ingress, -s, live, --format, json, --query, .auth.identities]
+    query: live-deployer.principal.assume_role
+    equals: arn:aws:iam::555555555555:role/IngressAdmin
+  - args: [describe, component, ingress, -s, live, --format, json, --query, .auth.identities]
+    query: live-deployer.kind
+    equals: aws/assume-role
+  - args: [describe, component, ingress, -s, live, --format, json, --query, .auth.identities]
+    query: live-deployer.via.identity
+    equals: core-admin
+  - args: [describe, component, queue, -s, live, --format, json, --query, .auth.identities]
+    query: live-deployer.principal.assume_role
+    equals: arn:aws:iam::210987654321:role/Deployer
+  - args: [auth, validate, --stack, live]
+    exit_code: 0

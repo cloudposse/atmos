@@ -1,0 +1,11 @@
+question: 186
+checks:
+  - args: [validate, component, release, -s, prod]
+    exit_code: 1
+    output_contains: ["prod changes need a CHANGE_TICKET environment variable"]
+  - args: [describe, component, release, -s, prod, --format, json, --query, .process_env]
+    exit_code: 0
+    output_contains: ["null"]
+  - args: [describe, component, release, -s, prod, --format, json]
+    query: vars.channel
+    equals: stable

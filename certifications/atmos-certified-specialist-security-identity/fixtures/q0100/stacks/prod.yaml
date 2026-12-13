@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    checkout:
+      secrets:
+        vars:
+          PAYMENT_TOKEN:
+            store: payments-vault
+      vars:
+        payment_token: !secret PAYMENT_TOKEN
+        region: ap-southeast-2

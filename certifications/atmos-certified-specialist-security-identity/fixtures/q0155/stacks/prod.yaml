@@ -1,0 +1,10 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    billing:
+      metadata:
+        labels:
+          env: prod
+      vars:
+        version: "1.4"

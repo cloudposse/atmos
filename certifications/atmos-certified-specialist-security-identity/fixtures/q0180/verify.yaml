@@ -1,0 +1,10 @@
+question: 180
+checks:
+  - args: [describe, component, frontend, -s, prod, --format, json]
+    query: vars.domain
+    equals: shop.example.com
+  - args: [describe, component, frontend, -s, prod, --format, json]
+    output_contains: ["Skipping store: no backend registered for this kind"]
+  - args: [describe, component, backend, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: ["store not found", "platform/params"]

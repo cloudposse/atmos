@@ -1,0 +1,10 @@
+vars:
+  stage: uat
+components:
+  terraform:
+    billing:
+      metadata:
+        labels:
+          env: "{{ .vars.stage }}"
+      vars:
+        version: "1.4"

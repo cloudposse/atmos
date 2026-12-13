@@ -1,0 +1,8 @@
+question: 153
+checks:
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: [policy evaluation failed, input details withheld]
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: [policy evaluation failed]

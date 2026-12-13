@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: guard
+spec:
+  policies:
+    no-component-listing:
+      on: command
+      engine: jsonschema
+      schema:
+        path: guard.schema.json
+      action: deny
+      reason: component listing is disabled

@@ -1,0 +1,10 @@
+question: 46
+checks:
+  - args: [describe, component, runner, -s, ci, --format, json, --query, .vars]
+    query: deploy_key
+    equals: key xk29
+  - args: [describe, component, runner, -s, ci, --format, json, --query, .vars]
+    query: vault_pin
+    equals: "[HIDDEN]"
+  - args: [describe, component, runner, -s, ci, --format, json, --query, .vars]
+    output_contains: [Skipping invalid mask pattern from atmos.yaml]

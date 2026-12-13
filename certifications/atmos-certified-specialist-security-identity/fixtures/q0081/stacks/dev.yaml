@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    network:
+      settings:
+        validation:
+          nat-policy:
+            schema_type: opa
+            schema_path: network/network.rego
+            module_paths:
+              - common
+      vars:
+        nat_count: 3

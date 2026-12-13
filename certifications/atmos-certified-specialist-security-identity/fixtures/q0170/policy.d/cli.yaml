@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: cli
+spec:
+  policies:
+    no-stack-listing:
+      on: command
+      engine: starlark
+      action: deny
+      reason: Stack listing is disabled
+      rule: |
+        return ctx.input.command_path == ["list", "stacks"]

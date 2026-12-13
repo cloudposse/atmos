@@ -1,0 +1,17 @@
+# Fixture for question 214 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  providers:
+    corp-saml:
+      kind: aws/saml
+      region: eu-west-1
+      url: https://acme-example.okta.com/app/amazon_aws/exk1a2b3c4/sso/saml
+      driver: okta
+  identities:
+    billing-admin:
+      kind: aws/assume-role
+      default: true
+      via:
+        provider: corp-saml
+      principal:
+        assume_role: arn:aws:iam::666666666666:role/BillingAdmin

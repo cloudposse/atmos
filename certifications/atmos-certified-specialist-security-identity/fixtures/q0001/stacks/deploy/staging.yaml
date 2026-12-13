@@ -1,0 +1,18 @@
+vars:
+  stage: staging
+secrets:
+  vars:
+    QUEUE_PASSWORD:
+      store: vault-ssm
+components:
+  terraform:
+    billing:
+      secrets:
+        vars:
+          QUEUE_PASSWORD:
+            store: vault-ssm
+      vars:
+        name: billing
+    scheduler:
+      vars:
+        name: scheduler

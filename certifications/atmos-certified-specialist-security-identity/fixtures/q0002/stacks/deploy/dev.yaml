@@ -1,0 +1,16 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    ledger:
+      metadata:
+        component: service
+        tags: [pci]
+    vault:
+      metadata:
+        component: service
+        tags: [pci, sensitive]
+    site:
+      metadata:
+        component: service
+        tags: [public]

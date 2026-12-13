@@ -1,0 +1,5 @@
+question: 19
+checks:
+  - args: [describe, component, workers, -s, staging, --skip, store, --format, json, --query, .vars]
+    query: subnet_ids
+    equals: "!store params core-staging network subnet_ids"

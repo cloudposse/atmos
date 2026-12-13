@@ -1,0 +1,14 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    edge:
+      settings:
+        team: networking
+        validation:
+          ownership:
+            schema_type: jsonschema
+            schema_path: edge/ownership.json
+      vars:
+        owner: networking
+        domain: example.org

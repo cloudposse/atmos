@@ -1,0 +1,27 @@
+# Fixture for question 181 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    corp-sso:
+      kind: aws/iam-identity-center
+      region: us-east-1
+      start_url: https://corp-example.awsapps.com/start
+  identities:
+    payments-deployer:
+      kind: aws/permission-set
+      default: true
+      via:
+        provider: corp-sso
+      principal:
+        name: PaymentsDeployer
+        account:
+          name: payments-prod

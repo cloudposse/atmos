@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "vars": {
+      "type": "object",
+      "required": ["cost_center"]
+    }
+  }
+}

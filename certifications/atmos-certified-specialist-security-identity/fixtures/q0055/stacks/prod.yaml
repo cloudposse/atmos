@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    billing:
+      secrets:
+        vars:
+          STRIPE_API_KEY:
+            store: team-secrets
+            scope: stack
+      vars:
+        service: billing

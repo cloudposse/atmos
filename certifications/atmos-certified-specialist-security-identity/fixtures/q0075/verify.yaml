@@ -1,0 +1,9 @@
+question: 75
+checks:
+  - args: [profile, show, ci, --format, json]
+    output_contains: ["\"LocationType\": \"project\"", "auth.yaml"]
+  - args: [profile, list, --format, text]
+    exit_code: 2
+  - args: [profile, show, staging]
+    exit_code: 2
+    output_contains: ["profile not found"]

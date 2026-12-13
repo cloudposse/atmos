@@ -1,0 +1,18 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    rds:
+      auth:
+        identities:
+          data-admn:
+            default: true
+      vars:
+        engine: postgres
+    cache:
+      auth:
+        identities:
+          data-admin:
+            default: true
+      vars:
+        engine: redis

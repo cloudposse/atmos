@@ -1,0 +1,16 @@
+question: 76
+checks:
+  - args: [describe, stacks, --format, json]
+    exit_code: 77
+    output_contains: ["shell execution is blocked"]
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, stacks, --stack, dev, --format, json]
+    exit_code: 77
+    output_contains: ["shell execution is blocked"]
+  - args: [describe, stacks, --stack, prod, --format, json]
+    query: prod.components.terraform.api.vars.build_id
+    equals: b41
+  - args: [list, stacks]
+    exit_code: 0
+    output_contains: ["dev", "prod"]

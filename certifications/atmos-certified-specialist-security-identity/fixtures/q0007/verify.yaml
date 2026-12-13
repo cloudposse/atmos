@@ -1,0 +1,13 @@
+question: 7
+checks:
+  - args: [describe, component, edge, -s, live, --format, json, --query, .auth.identities]
+    query: cdn-admin.via.identity
+    equals: core-admin
+  - args: [describe, component, edge, -s, live, --format, json, --query, ".auth.identities | keys"]
+    query: "[0]"
+    equals: cdn-admin
+  - args: [describe, component, cache, -s, live, --format, json, --query, '{"has_cdn": (.auth.identities | has("cdn-admin"))}']
+    query: has_cdn
+    equals: false
+  - args: [auth, validate, --stack, live]
+    exit_code: 0

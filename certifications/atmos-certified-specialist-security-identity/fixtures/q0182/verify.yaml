@@ -1,0 +1,5 @@
+question: 182
+checks:
+  - args: [validate, component, gateway, -s, prod, --schema-path, gateway/private.rego, --schema-type, opa]
+    exit_code: 1
+    output_contains: ["invalid Rego policy"]

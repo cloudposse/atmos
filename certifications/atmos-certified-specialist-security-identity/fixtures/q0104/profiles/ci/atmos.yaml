@@ -1,0 +1,5 @@
+auth:
+  identities:
+    legacy-runner:
+      kind: aws/ambient
+      default: true

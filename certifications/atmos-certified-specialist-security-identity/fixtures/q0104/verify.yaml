@@ -1,0 +1,10 @@
+question: 104
+checks:
+  - args: [describe, config, --format, json, --profile=ci]
+    query: auth.identities
+    equals:
+      pipeline-runner:
+        kind: aws/ambient
+        default: true
+  - args: [profile, list, --format, json]
+    output_contains: [configurable]

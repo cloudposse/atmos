@@ -1,0 +1,7 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    payments:
+      vars:
+        region: eu-west-1

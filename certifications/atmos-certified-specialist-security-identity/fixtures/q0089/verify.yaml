@@ -1,0 +1,5 @@
+question: 89
+checks:
+  - args: [validate, editorconfig]
+    exit_code: 0
+    output_contains: ["EditorConfig validation passed"]

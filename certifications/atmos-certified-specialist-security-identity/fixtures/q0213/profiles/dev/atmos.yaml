@@ -1,0 +1,6 @@
+auth:
+  identities:
+    dev-runner:
+      kind: aws/ambient
+      principal:
+        region: us-west-1

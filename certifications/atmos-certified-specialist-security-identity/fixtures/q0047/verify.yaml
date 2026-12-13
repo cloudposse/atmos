@@ -1,0 +1,5 @@
+question: 47
+checks:
+  - args: [validate]
+    exit_code: 1
+    output_contains: ["schema: passed", "stacks: failed", "editorconfig: passed", "ci: skipped"]

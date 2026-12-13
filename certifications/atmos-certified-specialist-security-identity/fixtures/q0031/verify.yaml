@@ -1,0 +1,5 @@
+question: 31
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: ['atmos/pro identity "pro-uploader" must define via.provider']

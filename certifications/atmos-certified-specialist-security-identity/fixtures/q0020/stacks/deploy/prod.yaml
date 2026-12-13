@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    audit:
+      vars:
+        name: audit

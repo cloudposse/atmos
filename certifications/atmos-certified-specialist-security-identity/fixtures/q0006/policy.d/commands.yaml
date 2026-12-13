@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: commands
+spec:
+  policies:
+    no-list:
+      on: command
+      action: deny
+      reason: Listing is disabled in the platform folder
+      rule: input.command_path[0] == 'list'

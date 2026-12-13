@@ -1,0 +1,24 @@
+# Fixture for question 31 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    pro:
+      kind: atmos/pro
+  identities:
+    pro-api:
+      kind: atmos/pro
+      via:
+        provider: pro
+    pro-uploader:
+      kind: atmos/pro
+      via:
+        identity: pro-api

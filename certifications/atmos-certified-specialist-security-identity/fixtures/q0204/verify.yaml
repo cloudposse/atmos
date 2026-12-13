@@ -1,0 +1,8 @@
+question: 204
+checks:
+  - args: [list, components]
+    exit_code: 1
+    output_contains: ['check quiet_hours', 'time window must end after start; split overnight windows']
+  - args: [describe, component, api, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: [split overnight windows]

@@ -1,0 +1,10 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    frontend:
+      vars:
+        domain: shop.example.com
+    backend:
+      vars:
+        vpc_id: !store platform/params prod network vpc_id

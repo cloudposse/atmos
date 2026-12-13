@@ -1,0 +1,5 @@
+question: 67
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: ["project_number is required"]

@@ -1,0 +1,14 @@
+question: 49
+checks:
+  - args: [describe, component, mail, -s, live, --format, json, --query, .providers]
+    query: aws.assume_role.role_arn
+    equals: arn:aws:iam::100000000003:role/mail-admin
+  - args: [describe, component, mail, -s, live, --format, json, --query, .providers]
+    query: aws.region
+    equals: eu-west-1
+  - args: [describe, component, mail, -s, live, --format, json, --query, .backend]
+    query: assume_role.role_arn
+    equals: arn:aws:iam::100000000001:role/state-rw
+  - args: [describe, component, web, -s, live, --format, json, --query, .providers]
+    query: aws.assume_role.role_arn
+    equals: arn:aws:iam::100000000002:role/deployer

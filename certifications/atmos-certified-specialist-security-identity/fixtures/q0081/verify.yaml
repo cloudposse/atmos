@@ -1,0 +1,9 @@
+question: 81
+checks:
+  - args: [validate, component, network, -s, dev]
+    exit_code: 0
+  - args: [validate, component, network, -s, dev, --schema-path, network/network.rego, --schema-type, opa]
+    exit_code: 1
+    output_contains: ["nat_count 3 is not allowed"]
+  - args: [validate, component, network, -s, dev, --schema-path, network/network.rego, --schema-type, opa, --module-paths, common]
+    exit_code: 0

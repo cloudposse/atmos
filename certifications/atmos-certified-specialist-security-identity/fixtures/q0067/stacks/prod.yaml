@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    bucket:
+      vars:
+        name: acme-artifacts

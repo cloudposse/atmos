@@ -1,0 +1,19 @@
+# Fixture for question 126 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+settings:
+  terminal:
+    mask:
+      replacement: "#hidden#"
+      patterns:
+        - 'zt-key-[0-9]{6}'
+      literals:
+        - "opensesame-99"

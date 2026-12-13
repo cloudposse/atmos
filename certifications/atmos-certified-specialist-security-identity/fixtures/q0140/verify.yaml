@@ -1,0 +1,5 @@
+question: 140
+checks:
+  - args: [validate, component, edge, -s, qa]
+    exit_code: 1
+    output_contains: ['"/settings"', "'owner'"]

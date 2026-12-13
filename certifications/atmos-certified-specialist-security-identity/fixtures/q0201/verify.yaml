@@ -1,0 +1,10 @@
+question: 201
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+    output_contains: [All stacks validated successfully]
+  - args: [auth, validate, --stack, prod]
+    exit_code: 1
+    output_contains: ['Component default identity "data-admn" is not defined in the active global auth configuration']
+  - args: [auth, validate, --stack, prod, -c, cache]
+    exit_code: 0

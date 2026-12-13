@@ -1,0 +1,7 @@
+question: 102
+checks:
+  - args: [auth, validate, --stack, qa]
+    exit_code: 0
+    output_contains: [Authentication configuration is valid]
+  - args: [auth, validate, --stack, qa, --component, ledger]
+    exit_code: 0

@@ -1,0 +1,11 @@
+question: 86
+checks:
+  - args: [describe, config, --profile]
+    exit_code: 2
+    output_contains: ["interactive mode not available"]
+  - args: [describe, config, --format, json]
+    query: logs.level
+    equals: Info
+  - args: [profile, show, __SELECT__]
+    exit_code: 2
+    output_contains: ["reserved"]

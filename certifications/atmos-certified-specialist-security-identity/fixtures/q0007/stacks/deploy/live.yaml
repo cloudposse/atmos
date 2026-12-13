@@ -1,0 +1,18 @@
+vars:
+  stage: live
+components:
+  terraform:
+    edge:
+      auth:
+        identities:
+          cdn-admin:
+            kind: aws/assume-role
+            via:
+              identity: core-admin
+            principal:
+              assume_role: arn:aws:iam::666666666666:role/CdnAdmin
+      vars:
+        name: edge
+    cache:
+      vars:
+        name: cache

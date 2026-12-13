@@ -1,0 +1,10 @@
+question: 101
+checks:
+  - args: [list, stacks]
+    exit_code: 77
+    output_contains: [local includes are limited to the stacks folder]
+  - args: [validate, stacks]
+    exit_code: 77
+  - args: [describe, component, api, -s, live, --format, json]
+    exit_code: 77
+    output_contains: [paths/stay-local]

@@ -1,0 +1,7 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    web:
+      vars:
+        tier: edge

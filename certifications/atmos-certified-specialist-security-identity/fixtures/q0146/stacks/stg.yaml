@@ -1,0 +1,12 @@
+vars:
+  stage: stg
+components:
+  terraform:
+    dns:
+      settings:
+        validation:
+          zone-rules:
+            schema_type: rego
+            schema_path: dns/zone.rego
+      vars:
+        zone_name: stg.example.net

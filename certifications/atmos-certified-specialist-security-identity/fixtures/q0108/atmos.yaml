@@ -1,0 +1,24 @@
+# Fixture for question 108 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  providers:
+    org-sso:
+      kind: aws/iam-identity-center
+      region: us-east-2
+      start_url: https://org-example.awsapps.com/start
+  identities:
+    mgmt-security:
+      kind: aws/permission-set
+      via:
+        provider: org-sso
+      principal:
+        name: SecurityAudit
+        account:
+          id: "100000000001"
+    member-root:
+      kind: aws/assume-root
+      via:
+        identity: mgmt-security
+      principal:
+        target_principal: "200000000002"
+        task_policy_arn: arn:aws:iam::aws:policy/AdministratorAccess

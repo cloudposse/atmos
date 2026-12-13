@@ -1,0 +1,5 @@
+question: 162
+checks:
+  - args: [auth, validate]
+    exit_code: 2
+    output_contains: [staging-ops, Account name or ID is required]

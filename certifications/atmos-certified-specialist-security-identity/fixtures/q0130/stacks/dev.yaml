@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    queue:
+      vars:
+        visibility_timeout: 30

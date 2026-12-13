@@ -1,0 +1,10 @@
+vars:
+  stage: uat
+components:
+  terraform:
+    billing:
+      metadata:
+        labels:
+          tier: uat
+      vars:
+        image_tag: "2.4.0"

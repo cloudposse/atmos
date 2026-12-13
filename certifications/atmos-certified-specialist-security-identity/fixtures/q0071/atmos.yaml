@@ -1,0 +1,23 @@
+# Fixture for question 71 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    entra:
+      kind: azure/interactive
+      spec:
+        tenant_id: "a1b2c3d4-0000-4000-8000-000000000001"
+  identities:
+    platform-sub:
+      kind: azure/subscription
+      default: true
+      via:
+        provider: entra

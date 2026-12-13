@@ -1,0 +1,6 @@
+question: 128
+checks:
+  - args: [sbom, generate, --help]
+    output_contains:
+      - "SBOM format: cyclonedx-json or spdx-json (default cyclonedx-json)"
+      - Write the SBOM to this file instead of stdout

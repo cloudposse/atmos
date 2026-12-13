@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    eks:
+      vars:
+        cluster_size: 2

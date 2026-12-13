@@ -1,0 +1,4 @@
+question: 159
+checks:
+  - args: [aws, security, analyze, --help]
+    output_contains: ["sarif", "ocsf", "(default markdown)", "--file string"]

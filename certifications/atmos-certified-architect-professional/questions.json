@@ -1146,7 +1146,7 @@
   },
   {
     "id": 62,
-    "question": "`app` sets `vpc_id: !terraform.state vpc .vpc_id // \"vpc-placeholder\"`. The CI role cannot read the state bucket, and\nS3 returns access denied. What happens when the stack is processed?",
+    "question": "`app` sets `vpc_id: !terraform.state vpc .vpc_id // \"vpc-placeholder\"`. The CI role cannot read the state bucket, and\nS3 returns access denied. What happens when CI runs `atmos terraform plan app -s prod`?",
     "options": [
       "A. `vpc_id` silently becomes `vpc-placeholder`, as any failed lookup uses the default",
       "B. `vpc_id` becomes null, and Atmos logs a warning about the denied read",
@@ -1157,7 +1157,7 @@
       "C"
     ],
     "multiSelect": false,
-    "explanation": "A `//` default covers only recoverable misses, such as a component that is not provisioned or a\nmissing output. Backend API failures, such as access denied, timeouts or connectivity errors, always propagate even\nwith a default, so infrastructure problems are never hidden behind fallback values.",
+    "explanation": "A `//` default covers only recoverable misses, such as a component that is not provisioned or a\nmissing output. Backend API failures, such as access denied, timeouts or connectivity errors, always propagate even\nwith a default, so infrastructure problems are never hidden behind fallback values. (Only the `describe` and `list`\ncommands have an `--error-mode`; their `warn` mode shows such a value as `(computed)`, but a Terraform run fails.)",
     "source": "Practice Exam 01",
     "domain": 4,
     "objective": "4.1"

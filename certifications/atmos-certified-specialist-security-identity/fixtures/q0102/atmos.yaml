@@ -1,0 +1,33 @@
+# Fixture for question 102 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    acme-sso:
+      kind: aws/iam-identity-center
+      region: eu-west-1
+      start_url: https://acme-example.awsapps.com/start
+  identities:
+    core-admin:
+      kind: aws/permission-set
+      default: true
+      via:
+        provider: acme-sso
+      principal:
+        name: CoreAdmin
+        account:
+          id: "444455556666"
+    billing-writer:
+      kind: aws/assume-role
+      via:
+        identity: core-admin
+      principal:
+        assume_role: arn:aws:iam::777788889999:role/BillingWriter

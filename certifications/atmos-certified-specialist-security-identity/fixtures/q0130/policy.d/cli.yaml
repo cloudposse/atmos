@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: cli
+spec:
+  policies:
+    no-workflow-list:
+      on: command
+      engine: opa
+      opa:
+        query: data.atmos.cli.denials
+        modules: [rego/cli.rego]
+      action: deny

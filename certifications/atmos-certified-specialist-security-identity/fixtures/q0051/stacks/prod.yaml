@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    web:
+      vars:
+        owner: !include ./catalog/owner.yaml

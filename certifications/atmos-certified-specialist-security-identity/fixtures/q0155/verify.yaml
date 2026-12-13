@@ -1,0 +1,11 @@
+question: 155
+checks:
+  - args: [describe, component, billing, -s, uat, --format, json, --query, .vars.version]
+    exit_code: 1
+    output_contains: [policy evaluation failed]
+  - args: [describe, component, billing, -s, prod, --format, json, --query, .vars.version]
+    exit_code: 77
+    output_contains: [prod-lock/no-inspect]
+  - args: [describe, component, billing, -s, dev, --format, json]
+    query: vars.version
+    equals: "1.4"

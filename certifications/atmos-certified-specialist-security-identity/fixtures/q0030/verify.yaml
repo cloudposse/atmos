@@ -1,0 +1,11 @@
+question: 30
+checks:
+  - args: [list, stacks]
+    exit_code: 0
+    output_contains: [dev]
+  - args: [list, components]
+    exit_code: 0
+    output_contains: [portal]
+  - args: [describe, component, portal, -s, dev, --format, json]
+    exit_code: 77
+    output_contains: [Only listing commands are allowed on this host]

@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    workers:
+      vars:
+        subnet_ids: !store params {{ printf "core-%s" .vars.stage }} network subnet_ids

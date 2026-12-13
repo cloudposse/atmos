@@ -1,0 +1,10 @@
+question: 205
+checks:
+  - args: [list, stacks, --help]
+    exit_code: 0
+  - args: [list, stacks]
+    exit_code: 77
+    output_contains: [listing is turned off in this repository]
+  - args: [describe, component, web, -s, qa, --format, json, --query, .vars.tier]
+    exit_code: 0
+    output_contains: ['"edge"']

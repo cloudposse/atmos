@@ -1,0 +1,10 @@
+question: 150
+checks:
+  - args: [describe, component, release, -s, dev, --format, json]
+    query: vars.app_version
+    equals: "1.8.0"
+  - args: [validate, component, release, -s, dev]
+    exit_code: 1
+    output_contains: [app_version must be passed with -var]
+  - args: [describe, component, release, -s, dev, --format, json, --query, .tf_cli_vars]
+    output_contains: ["{}"]

@@ -1,0 +1,13 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    network:
+      settings:
+        validation:
+          cost-tags:
+            schema_type: jsonschema
+            schema_path: network/cost.json
+            disabled: true
+      vars:
+        cidr: "10.20.0.0/16"

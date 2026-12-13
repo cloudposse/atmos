@@ -1,0 +1,5 @@
+auth:
+  identities:
+    pipeline-runner:
+      kind: aws/ambient
+      default: true

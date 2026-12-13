@@ -1,0 +1,8 @@
+question: 132
+checks:
+  - args: [auth, validate, --stack, sbx]
+    exit_code: 1
+    output_contains: [unresolved, subscription_id]
+  - args: [describe, component, aks-core, -s, sbx, --format, json, --query, .auth]
+    query: identities.ops-sub.principal.subscription_id
+    equals: eeeeeeee-0000-4000-8000-000000000005

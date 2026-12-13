@@ -1,0 +1,28 @@
+# Fixture for question 15 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+profiles:
+  default: dev
+auth:
+  providers:
+    sso:
+      kind: aws/iam-identity-center
+      region: eu-west-1
+      start_url: https://acme-corp.awsapps.com/start
+  identities:
+    ci-deployer:
+      kind: aws/permission-set
+      via:
+        provider: sso
+      principal:
+        name: Deployer
+        account:
+          id: "123456789012"

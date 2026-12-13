@@ -1,0 +1,13 @@
+question: 11
+checks:
+  - args: [describe, component, gateway, -s, live, --format, json, --query, ".auth.identities | map_values(.default)"]
+    query: core-admin
+    equals: false
+  - args: [describe, component, gateway, -s, live, --format, json, --query, ".auth.identities | map_values(.default)"]
+    query: live-deployer
+    equals: true
+  - args: [describe, component, gateway-ro, -s, live, --format, json, --query, ".auth.identities | map_values(.default)"]
+    query: core-admin
+    equals: true
+  - args: [auth, validate, --stack, live]
+    exit_code: 0

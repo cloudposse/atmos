@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    api:
+      vars:
+        replicas: 3

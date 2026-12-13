@@ -41,6 +41,13 @@ type certCheck struct {
 // certAllowedCommands are the only commands a fixture may run: they read local files and never touch a cloud account.
 var certAllowedCommands = map[string]bool{"describe": true, "list": true, "validate": true, "vendor": true}
 
+// certAllowedSubcommands are the subcommands a fixture may run from command groups that also have commands touching
+// credentials or the network: they only read the project configuration.
+var certAllowedSubcommands = map[string]map[string]bool{
+	"auth":    {"validate": true},
+	"profile": {"list": true, "show": true},
+}
+
 var (
 	errCertCommandNotAllowed = errors.New("command not allowed in a certification fixture")
 	errCertQueryNotFound     = errors.New("query path not found")
@@ -181,10 +188,14 @@ func validateCertArgs(args []string) error {
 			return nil
 		}
 	}
-	if !certAllowedCommands[args[0]] {
-		return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, or --help)", errCertCommandNotAllowed, args[0])
+	if certAllowedCommands[args[0]] {
+		return nil
 	}
-	return nil
+	if subcommands, ok := certAllowedSubcommands[args[0]]; ok && len(args) > 1 && subcommands[args[1]] {
+		return nil
+	}
+	return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, auth validate, profile list, profile show, or --help)",
+		errCertCommandNotAllowed, strings.Join(args[:min(len(args), 2)], " "))
 }
 
 // certFixtureEnv returns an environment isolated from the developer's Atmos settings and home folder.
@@ -294,6 +305,11 @@ func TestValidateCertArgs(t *testing.T) {
 	require.NoError(t, validateCertArgs([]string{"hello", "--help"}))
 	require.ErrorIs(t, validateCertArgs([]string{"terraform", "apply", "vpc", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"auth", "login"}), errCertCommandNotAllowed)
+	require.NoError(t, validateCertArgs([]string{"auth", "validate"}))
+	require.NoError(t, validateCertArgs([]string{"profile", "show", "ci"}))
+	require.ErrorIs(t, validateCertArgs([]string{"auth"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"auth", "exec", "--", "aws", "s3", "ls"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"profile", "use", "ci"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs(nil), errCertCommandNotAllowed)
 }
 

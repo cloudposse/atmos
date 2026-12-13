@@ -1,0 +1,9 @@
+question: 188
+checks:
+  - args: [validate, schema]
+    exit_code: 1
+    output_contains: ["owner is required", "Validated atmos.yaml"]
+  - args: [validate, schema, config]
+    exit_code: 0
+  - args: [validate, stacks]
+    exit_code: 0

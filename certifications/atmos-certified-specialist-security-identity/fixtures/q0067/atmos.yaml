@@ -1,0 +1,27 @@
+# Fixture for question 67 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    gh-wif:
+      kind: gcp/workload-identity-federation
+      spec:
+        project_id: acme-platform
+        workload_identity_pool_id: ci-pool
+        workload_identity_provider_id: github
+  identities:
+    platform:
+      kind: gcp/project
+      default: true
+      via:
+        provider: gh-wif
+      principal:
+        project_id: acme-platform

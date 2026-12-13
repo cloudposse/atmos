@@ -1,0 +1,8 @@
+question: 6
+checks:
+  - args: [list, stacks, --chdir, sandbox]
+    exit_code: 0
+    output_contains: [lab]
+  - args: [list, stacks, --config-path, sandbox]
+    exit_code: 77
+    output_contains: [Listing is disabled in the platform folder]

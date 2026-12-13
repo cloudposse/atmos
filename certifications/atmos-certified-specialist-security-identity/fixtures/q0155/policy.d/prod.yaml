@@ -1,0 +1,14 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: prod-lock
+spec:
+  policies:
+    no-inspect:
+      on: component.command
+      match:
+        labels:
+          env: prod
+      action: deny
+      reason: Production instances are inspected only from CI
+      rule: input.command_path == ['describe', 'component']

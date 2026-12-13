@@ -1,0 +1,36 @@
+# Fixture for question 53 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+describe:
+  component:
+    filter: full
+auth:
+  providers:
+    acme-sso:
+      kind: aws/iam-identity-center
+      region: us-east-2
+      start_url: https://acme.awsapps.com/start
+  identities:
+    core-admin:
+      kind: aws/permission-set
+      default: true
+      via:
+        provider: acme-sso
+      principal:
+        name: CoreAdmin
+        account:
+          id: "123412341234"
+    prod-ops:
+      kind: aws/assume-role
+      via:
+        identity: core-admin
+      principal:
+        assume_role: arn:aws:iam::567856785678:role/ProdOps

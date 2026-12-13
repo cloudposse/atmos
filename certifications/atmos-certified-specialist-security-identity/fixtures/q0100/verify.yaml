@@ -1,0 +1,7 @@
+question: 100
+checks:
+  - args: [describe, component, checkout, -s, prod, --format, json]
+    query: vars.payment_token
+    equals: "[hidden]"
+  - args: [list, stacks]
+    exit_code: 0

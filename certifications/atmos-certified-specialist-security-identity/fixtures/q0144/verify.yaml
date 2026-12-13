@@ -1,0 +1,5 @@
+question: 144
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: [invalid log level, '"info"']

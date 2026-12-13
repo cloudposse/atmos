@@ -1,0 +1,11 @@
+vars:
+  stage: uat
+components:
+  terraform:
+    billing-api:
+      secrets:
+        vars:
+          POSTGRES:
+            store: team-secrets
+      vars:
+        db_user: !secret POSTGRES | path ".username" | raw

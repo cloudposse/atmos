@@ -1,0 +1,9 @@
+question: 71
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: ["subscription_id is required"]
+  - args: [auth, validate, --stack, dev]
+    exit_code: 0
+  - args: [auth, validate, --stack, prod]
+    exit_code: 0

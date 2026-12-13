@@ -1,0 +1,5 @@
+question: 114
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: [client_id is required, entra-pipeline]

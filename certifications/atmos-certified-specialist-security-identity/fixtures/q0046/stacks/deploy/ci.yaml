@@ -1,0 +1,8 @@
+vars:
+  stage: ci
+components:
+  terraform:
+    runner:
+      vars:
+        deploy_key: "key xk29"
+        vault_pin: "pin 4471"

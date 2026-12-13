@@ -1,0 +1,33 @@
+# Fixture for question 11 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    sso:
+      kind: aws/iam-identity-center
+      region: eu-west-1
+      start_url: https://acme-corp.awsapps.com/start
+  identities:
+    core-admin:
+      kind: aws/permission-set
+      default: false
+      via:
+        provider: sso
+      principal:
+        name: PlatformAdmin
+        account:
+          id: "123456789012"
+    live-deployer:
+      kind: aws/assume-role
+      via:
+        identity: core-admin
+      principal:
+        assume_role: arn:aws:iam::210987654321:role/Deployer

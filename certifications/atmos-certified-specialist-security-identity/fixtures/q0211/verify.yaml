@@ -1,0 +1,8 @@
+question: 211
+checks:
+  - args: [aws, security, analyze, --help]
+    exit_code: 0
+    output_contains: ['0 = unlimited, default 500']
+  - args: [describe, config, --format, json]
+    query: aws.security.max_findings
+    equals: 50

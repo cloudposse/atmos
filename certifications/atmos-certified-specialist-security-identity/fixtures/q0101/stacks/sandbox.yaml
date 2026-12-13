@@ -1,0 +1,7 @@
+vars:
+  stage: sandbox
+components:
+  terraform:
+    api:
+      vars:
+        settings_file: !include ../common/limits.yaml

@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    keyvault:
+      auth:
+        identities:
+          platform-sub:
+            principal:
+              subscription_id: "c1b2c3d4-0000-4000-8000-000000000003"
+      vars:
+        name: kv-prod

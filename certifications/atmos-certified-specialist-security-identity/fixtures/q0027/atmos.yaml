@@ -1,0 +1,23 @@
+# Fixture for question 27 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    gcloud:
+      kind: gcp/adc
+  identities:
+    analytics-deployer:
+      kind: gcp/service-account
+      default: true
+      via:
+        provider: gcloud
+      principal:
+        service_account_email: deployer@analytics.example.org

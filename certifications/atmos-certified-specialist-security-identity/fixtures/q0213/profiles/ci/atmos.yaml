@@ -1,0 +1,6 @@
+auth:
+  identities:
+    ci-runner:
+      kind: aws/ambient
+      principal:
+        region: us-east-2

@@ -1,0 +1,5 @@
+question: 210
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: [must not define session]

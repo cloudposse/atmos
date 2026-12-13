@@ -1,0 +1,8 @@
+question: 51
+checks:
+  - args: [describe, component, web, -s, prod, --format, json]
+    exit_code: 1
+    output_contains: ["allowed root must exist"]
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: ["allowed root must exist"]

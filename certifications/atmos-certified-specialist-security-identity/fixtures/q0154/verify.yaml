@@ -1,0 +1,10 @@
+question: 154
+checks:
+  - args: [auth, validate]
+    exit_code: 0
+  - args: [auth, validate, --stack, prod]
+    exit_code: 1
+    output_contains: [via.provider and via.identity are mutually exclusive]
+  - args: [describe, component, app, -s, prod, --format, json, --query, .auth.identities.data-admin.via]
+    query: provider
+    equals: gha

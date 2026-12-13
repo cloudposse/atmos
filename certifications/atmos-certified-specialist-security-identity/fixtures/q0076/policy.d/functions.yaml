@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: functions
+spec:
+  policies:
+    block-exec:
+      on: function
+      action: deny
+      reason: shell execution is blocked in this repository
+      rule: input.name == 'exec'

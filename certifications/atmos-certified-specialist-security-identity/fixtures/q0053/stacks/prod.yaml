@@ -1,0 +1,14 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    network:
+      vars:
+        cidr: 10.20.0.0/16
+    dns:
+      auth:
+        identities:
+          core-admin:
+            default: false
+      vars:
+        zone: prod.acme.example

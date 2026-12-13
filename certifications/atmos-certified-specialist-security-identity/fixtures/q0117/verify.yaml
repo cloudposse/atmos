@@ -1,0 +1,5 @@
+question: 117
+checks:
+  - args: [describe, component, payments, -s, staging, --format, json]
+    exit_code: 1
+    output_contains: [secret is not declared, STRIPE_WEBHOOK]

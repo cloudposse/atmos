@@ -1,0 +1,33 @@
+# Fixture for question 201 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    acme-idc:
+      kind: aws/iam-identity-center
+      region: us-west-2
+      start_url: https://acme-example.awsapps.com/start
+  identities:
+    platform-admin:
+      kind: aws/permission-set
+      default: true
+      via:
+        provider: acme-idc
+      principal:
+        name: PlatformAdmin
+        account:
+          id: "444444444444"
+    data-admin:
+      kind: aws/assume-role
+      via:
+        identity: platform-admin
+      principal:
+        assume_role: arn:aws:iam::555555555555:role/DataAdmin

@@ -1,0 +1,10 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    db:
+      metadata:
+        labels:
+          tier: data
+      vars:
+        engine: postgres

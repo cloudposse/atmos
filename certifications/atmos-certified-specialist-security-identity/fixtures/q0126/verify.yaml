@@ -1,0 +1,17 @@
+question: 126
+checks:
+  - args: [describe, component, notifier, -s, test, --format, json]
+    query: vars.partner_key
+    equals: "#hidden#"
+  - args: [describe, component, notifier, -s, test, --format, json]
+    query: vars.old_password
+    equals: "#hidden#"
+  - args: [describe, component, notifier, -s, test, --format, json]
+    query: vars.ci_token
+    equals: "#hidden#"
+  - args: [describe, component, notifier, -s, test, --format, json]
+    query: vars.channel
+    equals: alerts
+  - args: [describe, component, notifier, -s, test, --format, json, --mask=false]
+    query: vars.ci_token
+    equals: ghp_0123456789abcdefghijklmnopqrstuvwxyz

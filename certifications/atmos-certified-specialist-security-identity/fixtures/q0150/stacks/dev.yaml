@@ -1,0 +1,12 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    release:
+      settings:
+        validation:
+          version-from-cli:
+            schema_type: opa
+            schema_path: release/version-from-cli.rego
+      vars:
+        app_version: "1.8.0"

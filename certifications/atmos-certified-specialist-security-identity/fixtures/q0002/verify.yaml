@@ -1,0 +1,11 @@
+question: 2
+checks:
+  - args: [describe, component, ledger, -s, dev, --format, json]
+    exit_code: 77
+    output_contains: [Regulated instances are not described here]
+  - args: [describe, component, vault, -s, dev, --format, json]
+    exit_code: 77
+    output_contains: [inspect/no-describe]
+  - args: [describe, component, site, -s, dev, --format, json, --query, .vars]
+    query: stage
+    equals: dev

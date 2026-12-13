@@ -1,0 +1,8 @@
+# Fixture for question 144 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  logs:
+    level: info
+  identities:
+    runner:
+      kind: aws/ambient

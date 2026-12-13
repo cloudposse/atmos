@@ -1,0 +1,38 @@
+# Fixture for question 154 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    northwind-sso:
+      kind: aws/iam-identity-center
+      region: eu-west-1
+      start_url: https://northwind-example.awsapps.com/start
+    gha:
+      kind: github/oidc
+      region: eu-west-1
+      spec:
+        audience: sts.amazonaws.com
+  identities:
+    hub-admin:
+      kind: aws/permission-set
+      via:
+        provider: northwind-sso
+      principal:
+        name: HubAdmin
+        account:
+          id: "123412341234"
+    data-admin:
+      kind: aws/assume-role
+      default: true
+      via:
+        provider: gha
+      principal:
+        assume_role: arn:aws:iam::567856785678:role/DataAdmin

@@ -1,0 +1,10 @@
+vars:
+  stage: live
+components:
+  terraform:
+    billing:
+      metadata:
+        labels:
+          tier: production
+      vars:
+        image_tag: "2.3.1"

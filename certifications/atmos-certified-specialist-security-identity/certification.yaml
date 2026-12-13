@@ -1,0 +1,134 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-specialist-security-identity
+name: Atmos Certified Specialist - Security & Identity
+code: ACS-SEC-001
+level: specialty
+wave: 2
+status: draft
+order: 30
+summary: Securing an Atmos platform - Atmos Auth across AWS, Azure, GCP, GitHub and Atmos Pro, profiles and tool credentials, state access, secrets and stores, policies and validation, and security analysis.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-13"
+exam:
+  questions: 50
+  minutes: 100
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - Cloud identity and access management in AWS, Azure or GCP (roles, federation, OIDC)
+  - Terraform or OpenTofu state and backends
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: "Atmos Auth: providers and identities"
+    weight: 30
+    objectives:
+      - id: "1.1"
+        text: Configure Atmos Auth in atmos.yaml and in stacks - providers, identities, the default identity and per-component identities.
+        docs: [/cli/configuration/auth, /stacks/auth]
+      - id: "1.2"
+        text: Choose AWS provider and identity kinds and chain identities from a hub to target accounts.
+        docs: [/cli/configuration/auth/providers, /cli/configuration/auth/identities]
+      - id: "1.3"
+        text: Configure Azure, GCP, GitHub and Atmos Pro providers and identities, including OIDC from CI.
+        docs: [/cli/configuration/auth/providers, /cli/configuration/auth/identities, /tutorials/azure-authentication, /integrations/github-actions/authentication]
+      - id: "1.4"
+        text: Log in, inspect and validate credentials with atmos auth login, whoami, list, validate and logout.
+        docs: [/cli/commands/auth/usage, /cli/commands/auth/login, /cli/commands/auth/whoami, /cli/commands/auth/list, /cli/commands/auth/validate, /cli/commands/auth/logout]
+      - id: "1.5"
+        text: Run tools with identity credentials using atmos auth env, exec, shell and console.
+        docs: [/cli/commands/auth/env, /cli/commands/auth/exec, /cli/commands/auth/shell, /cli/commands/auth/console]
+      - id: "1.6"
+        text: Manage credential storage and auth behavior - keyring backends, auth logs, required identities and user credentials.
+        docs: [/cli/configuration/auth/keyring, /cli/configuration/auth/logs, /cli/configuration/auth/required, /cli/commands/auth/user/configure]
+      - id: "1.7"
+        text: Centralize auth configuration and migrate from other credential tools.
+        docs: [/tutorials/centralized-auth-config, /tutorials/migrating-from-leapp]
+  - id: 2
+    name: Profiles and tool credentials
+    weight: 10
+    objectives:
+      - id: "2.1"
+        text: Define, activate and inspect profiles with atmos profile list and show.
+        docs: [/cli/configuration/profiles, /cli/commands/profile/usage, /cli/commands/profile/profile-list, /cli/commands/profile/profile-show]
+      - id: "2.2"
+        text: Serve Atmos identities to the AWS CLI and SDKs with the AWS credential process.
+        docs: [/cli/commands/aws/credential-process]
+      - id: "2.3"
+        text: Get Kubernetes and container registry credentials for EKS, ECR, AKS, ACR and GKE.
+        docs: [/cli/commands/aws/eks-token, /cli/commands/aws/eks/update-kubeconfig, /cli/commands/aws/ecr-login, /cli/commands/azure/acr-login, /cli/commands/azure/aks/update-kubeconfig, /cli/commands/gcp/gke, /tutorials/ecr-authentication, /tutorials/eks-kubeconfig-authentication]
+  - id: 3
+    name: State access and cross-account permissions
+    weight: 10
+    objectives:
+      - id: "3.1"
+        text: Configure backend access across accounts, including the role used to provision and reach the state backend.
+        docs: [/components/terraform/backends, /stacks/components/provision/backend, /cli/commands/terraform/terraform-backend, /quick-start/advanced/configure-terraform-backend]
+      - id: "3.2"
+        text: Read another component's state and outputs with the right credentials.
+        docs: [/functions/yaml/terraform.state, /components/terraform/remote-state, /stacks/auth]
+      - id: "3.3"
+        text: Configure provider roles per account and separate read and write access.
+        docs: [/stacks/providers, /cli/configuration/stores]
+  - id: 4
+    name: Secrets and stores
+    weight: 15
+    objectives:
+      - id: "4.1"
+        text: Manage project secrets with atmos secret - init, keygen, set, get, list, delete, import, push, pull and validate.
+        docs: [/cli/configuration/secrets, /cli/commands/secret/usage, /cli/commands/secret/init, /cli/commands/secret/keygen, /cli/commands/secret/set, /cli/commands/secret/import, /cli/commands/secret/push, /cli/commands/secret/validate]
+      - id: "4.2"
+        text: Inject secrets into configuration and processes with !secret, atmos secret exec and atmos secret shell.
+        docs: [/functions/yaml/secret, /cli/commands/secret/exec, /cli/commands/secret/shell]
+      - id: "4.3"
+        text: Configure stores and use the atmos store commands.
+        docs: [/cli/configuration/stores, /cli/commands/store/usage, /cli/commands/store/set, /cli/commands/store/get]
+      - id: "4.4"
+        text: Read store values with !store and !store.get.
+        docs: [/functions/yaml/store, /functions/yaml/store.get]
+      - id: "4.5"
+        text: Keep secret values out of output, logs and files with masking.
+        docs: [/cli/configuration/settings/mask]
+  - id: 5
+    name: Policies and validation
+    weight: 25
+    objectives:
+      - id: "5.1"
+        text: Explain the policy system - configuration, sources, inputs and context.
+        docs: [/policies, /policies/configuration, /policies/sources, /policies/inputs, /policies/context]
+      - id: "5.2"
+        text: Gate changes with admission, approval, affected, CI and hook policies.
+        docs: [/policies/admission, /policies/approvals, /policies/affected, /policies/ci, /policies/hooks]
+      - id: "5.3"
+        text: Check Terraform plans with policies.
+        docs: [/policies/terraform-plan, /tutorials/terraform-policy-checks]
+      - id: "5.4"
+        text: Choose validation engines, write Starlark policies, extend with plugins and use retries.
+        docs: [/policies/validation-engines, /policies/starlark, /policies/plugins, /policies/retries, /cli/commands/policy]
+      - id: "5.5"
+        text: Validate components with JSON Schema and OPA.
+        docs: [/validation/validating, /validation/json-schema, /validation/opa, /cli/commands/validate/component]
+      - id: "5.6"
+        text: Validate Terraform variables, stacks, schemas and EditorConfig rules.
+        docs: [/validation/terraform-variables, /cli/commands/validate/stacks, /cli/commands/validate/schema, /cli/commands/validate/editorconfig, /validation/editorconfig-validation]
+  - id: 6
+    name: Security and compliance analysis, supply chain
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Analyze AWS security findings and map them to components and stacks.
+        docs: [/cli/commands/aws/security/analyze, /cli/configuration/aws/security]
+      - id: "6.2"
+        text: Produce compliance reports against security standards.
+        docs: [/cli/commands/aws/compliance/report]
+      - id: "6.3"
+        text: Generate software bills of materials (SBOM).
+        docs: [/cli/commands/sbom/usage, /functions/automation/atmos.sbom]
+      - id: "6.4"
+        text: Sign artifacts and verify them against a trust policy.
+        docs: [/cli/commands/artifacts/sign, /cli/commands/artifacts/verify, /cli/configuration/artifacts]

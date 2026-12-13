@@ -1,0 +1,11 @@
+question: 151
+checks:
+  - args: [describe, config, --profile=audit, --format, json]
+    query: auth.identities.security-auditor.principal.name
+    equals: SecurityAudit
+  - args: [describe, config, --profile=audit, --format, json]
+    query: auth.identities.platform-admin.principal.name
+    equals: PlatformAdmin
+  - args: [profile, show, audit, --format, json]
+    query: Files
+    equals: [atmos.yaml, identities.yaml]

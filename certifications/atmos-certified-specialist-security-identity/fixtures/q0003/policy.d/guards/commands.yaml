@@ -1,0 +1,10 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: commands
+spec:
+  policies:
+    never-matches:
+      on: command
+      action: deny
+      rule: "false"

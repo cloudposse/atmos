@@ -1,0 +1,14 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: paths
+spec:
+  policies:
+    stay-local:
+      on: source
+      allowed_roots: [../stacks]
+      action: deny
+      reason: local includes are limited to the stacks folder
+      rule: >-
+        input.operation == 'include' &&
+        input.scheme == 'file' && !input.within_allowed_roots

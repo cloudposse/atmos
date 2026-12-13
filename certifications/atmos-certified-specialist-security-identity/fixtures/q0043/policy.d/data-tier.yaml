@@ -1,0 +1,24 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: data-tier
+spec:
+  policies:
+    no-shell:
+      on: component.command
+      match:
+        labels: {tier: data}
+      action: deny
+      rule: input.command == 'shell'
+    no-delete:
+      on: operation
+      match:
+        labels: {tier: data}
+      action: deny
+      rule: "false"
+    no-destroy-plan:
+      on: terraform.plan
+      match:
+        labels: {tier: data}
+      action: deny
+      rule: "false"

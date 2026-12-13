@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    gateway:
+      vars:
+        public_endpoint: false

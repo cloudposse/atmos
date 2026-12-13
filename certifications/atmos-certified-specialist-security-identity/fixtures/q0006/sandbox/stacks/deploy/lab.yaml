@@ -1,0 +1,7 @@
+vars:
+  stage: lab
+components:
+  terraform:
+    bucket:
+      vars:
+        name: lab-bucket

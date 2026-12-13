@@ -1,0 +1,6 @@
+# Fixture for question 211 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+aws:
+  security:
+    enabled: true
+    max_findings: 50

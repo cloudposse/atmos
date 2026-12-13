@@ -1,0 +1,11 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: commands
+spec:
+  policies:
+    no-listing:
+      on: command
+      action: deny
+      reason: listing is turned off in this repository
+      rule: input.command_path[0] == 'list'

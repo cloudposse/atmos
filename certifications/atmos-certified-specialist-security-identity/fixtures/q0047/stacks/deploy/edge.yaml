@@ -1,0 +1,8 @@
+vars:
+  stage: edge
+components:
+  terraform:
+    firewall:
+      vars:
+        - allow_ssh
+        - allow_https

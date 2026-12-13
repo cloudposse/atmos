@@ -1,0 +1,4 @@
+question: 20
+checks:
+  - args: [aws, compliance, report, --help]
+    output_contains: ["--controls string", "--framework string"]

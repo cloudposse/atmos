@@ -1,0 +1,5 @@
+question: 214
+checks:
+  - args: [auth, validate]
+    exit_code: 0
+    output_contains: [Authentication configuration is valid]

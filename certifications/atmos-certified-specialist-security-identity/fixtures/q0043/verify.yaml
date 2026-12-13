@@ -1,0 +1,8 @@
+question: 43
+checks:
+  - args: [list, stacks]
+    exit_code: 0
+    output_contains: [qa]
+  - args: [describe, component, db, -s, qa, --format, json, --query, .vars]
+    query: engine
+    equals: postgres

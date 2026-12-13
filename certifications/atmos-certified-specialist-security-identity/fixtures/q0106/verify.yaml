@@ -1,0 +1,8 @@
+question: 106
+checks:
+  - args: [describe, component, billing, -s, live, --format, json]
+    exit_code: 77
+    output_contains: [Production billing is described only from the pipeline]
+  - args: [describe, component, billing, -s, uat, --format, json]
+    query: vars.image_tag
+    equals: "2.4.0"

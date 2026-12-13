@@ -1,0 +1,28 @@
+vars:
+  stage: live
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: acme-state
+      key: terraform.tfstate
+      region: eu-west-1
+      assume_role:
+        role_arn: arn:aws:iam::100000000001:role/state-rw
+  providers:
+    aws:
+      region: eu-west-1
+      assume_role:
+        role_arn: arn:aws:iam::100000000002:role/deployer
+components:
+  terraform:
+    web:
+      vars:
+        name: web
+    mail:
+      providers:
+        aws:
+          assume_role:
+            role_arn: arn:aws:iam::100000000003:role/mail-admin
+      vars:
+        name: mail

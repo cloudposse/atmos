@@ -1,0 +1,13 @@
+vars:
+  stage: sbx
+  subscription_id: "eeeeeeee-0000-4000-8000-000000000005"
+components:
+  terraform:
+    aks-core:
+      auth:
+        identities:
+          ops-sub:
+            principal:
+              subscription_id: "{{ .vars.subscription_id }}"
+      vars:
+        node_count: 2

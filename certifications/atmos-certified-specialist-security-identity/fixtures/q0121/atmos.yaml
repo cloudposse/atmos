@@ -1,0 +1,14 @@
+# Fixture for question 121 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+auth:
+  providers:
+    gha:
+      kind: github/oidc
+      region: ap-southeast-2
+  identities:
+    deploy-role:
+      kind: aws/assume-role
+      via:
+        provider: gha
+      principal:
+        assume_role: arn:aws:iam::305060708090:role/gha-deploy

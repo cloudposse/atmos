@@ -1,0 +1,10 @@
+auth:
+  identities:
+    dev-reader:
+      kind: aws/permission-set
+      via:
+        provider: sso
+      principal:
+        name: ReadOnly
+        account:
+          id: "210987654321"

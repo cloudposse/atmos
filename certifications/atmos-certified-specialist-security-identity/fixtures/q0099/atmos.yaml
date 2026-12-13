@@ -1,0 +1,27 @@
+# Fixture for question 99 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    northwind-sso:
+      kind: aws/iam-identity-center
+      region: ca-central-1
+      start_url: https://northwind.awsapps.com/start
+  identities:
+    sandbox-admin:
+      kind: aws/permission-set
+      default: true
+      via:
+        provider: northwind_sso
+      principal:
+        name: SandboxAdmin
+        account:
+          id: "445566778899"

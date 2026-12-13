@@ -1,0 +1,11 @@
+vars:
+  stage: qa
+components:
+  terraform:
+    ledger:
+      auth:
+        identities:
+          Billing-Writer:
+            default: true
+      vars:
+        retention_days: 30

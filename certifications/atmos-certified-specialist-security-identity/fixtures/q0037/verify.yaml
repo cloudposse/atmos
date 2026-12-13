@@ -1,0 +1,7 @@
+question: 37
+checks:
+  - args: [validate, component, cdn, -s, prod, --schema-path, cdn/apply.rego, --schema-type, opa]
+    exit_code: 0
+  - args: [validate, component, cdn, -s, prod, --schema-path, debug/args.rego, --schema-type, opa]
+    exit_code: 1
+    output_contains: [cli_args=null]

@@ -1,0 +1,13 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: readonly
+spec:
+  policies:
+    listing-only:
+      on: command
+      engine: jsonschema
+      schema:
+        path: schemas/listing.schema.json
+      action: deny
+      reason: Only listing commands are allowed on this host

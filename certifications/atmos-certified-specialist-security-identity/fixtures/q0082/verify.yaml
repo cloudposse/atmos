@@ -1,0 +1,5 @@
+question: 82
+checks:
+  - args: [validate, component, vpc, -s, dev]
+    exit_code: 0
+    output_contains: ["Component validated successfully"]

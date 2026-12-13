@@ -1,0 +1,17 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: release-window
+spec:
+  policies:
+    night-only:
+      on: component.command
+      checks:
+        quiet_hours:
+          kind: schedule
+          timezone: Europe/Berlin
+          start_time: '23:00'
+          end_time: '05:00'
+      rule: input.command == 'apply' && !checks.quiet_hours
+      action: deny
+      reason: Production applies run only during quiet hours.

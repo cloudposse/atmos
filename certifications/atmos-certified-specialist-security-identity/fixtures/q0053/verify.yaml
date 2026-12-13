@@ -1,0 +1,10 @@
+question: 53
+checks:
+  - args: [describe, component, dns, -s, prod, --format, json]
+    query: auth.identities.core-admin.default
+    equals: false
+  - args: [describe, component, network, -s, prod, --format, json]
+    query: auth.identities.core-admin.default
+    equals: true
+  - args: [auth, validate, --stack, prod]
+    exit_code: 0

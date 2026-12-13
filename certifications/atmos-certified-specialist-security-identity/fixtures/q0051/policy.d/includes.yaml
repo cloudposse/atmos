@@ -1,0 +1,14 @@
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: includes
+spec:
+  policies:
+    stay-in-stacks:
+      on: source
+      allowed_roots: [stacks]
+      action: deny
+      reason: local includes must stay under stacks
+      rule: >-
+        input.operation == 'include' &&
+        input.scheme == 'file' && !input.within_allowed_roots

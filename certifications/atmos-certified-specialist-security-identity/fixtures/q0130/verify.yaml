@@ -1,0 +1,8 @@
+question: 130
+checks:
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: [rego_parse_error]
+  - args: [list, workflows]
+    exit_code: 1
+    output_contains: [rego_parse_error]

@@ -1,0 +1,14 @@
+# Same project, with the central auth import in the object form (required by default).
+edition: "2026-12"
+base_path: "../"
+import:
+  - path: "shared/auth/platform-auth.yaml"
+    skip_if_missing: false
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"

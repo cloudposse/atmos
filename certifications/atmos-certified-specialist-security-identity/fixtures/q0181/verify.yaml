@@ -1,0 +1,8 @@
+question: 181
+checks:
+  - args: [auth, validate, --component, payments]
+    exit_code: 1
+    output_contains: ["--component requires --stack"]
+  - args: [auth, validate, --stack, prod, --component, payments]
+    exit_code: 0
+    output_contains: ["Authentication configuration is valid"]

@@ -1,0 +1,12 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    payments:
+      secrets:
+        vars:
+          STRIPE_KEY:
+            store: vault-ssm
+      vars:
+        stripe_key: !secret STRIPE_KEY
+        webhook_secret: !secret STRIPE_WEBHOOK

@@ -1,0 +1,5 @@
+question: 27
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: [invalid service_account_email format]

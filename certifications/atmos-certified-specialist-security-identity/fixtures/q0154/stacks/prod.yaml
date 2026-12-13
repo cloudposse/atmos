@@ -1,0 +1,12 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    app:
+      auth:
+        identities:
+          data-admin:
+            via:
+              identity: hub-admin
+      vars:
+        retention_days: 7

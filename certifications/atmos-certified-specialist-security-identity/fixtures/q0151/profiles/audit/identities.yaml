@@ -1,0 +1,10 @@
+auth:
+  identities:
+    security-auditor:
+      kind: aws/permission-set
+      via:
+        provider: acme-sso
+      principal:
+        name: SecurityAudit
+        account:
+          id: "210987654321"

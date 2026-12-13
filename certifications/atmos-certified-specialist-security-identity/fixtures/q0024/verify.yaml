@@ -1,0 +1,5 @@
+question: 24
+checks:
+  - args: [auth, validate]
+    exit_code: 1
+    output_contains: [via.provider is required]

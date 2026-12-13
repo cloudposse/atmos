@@ -1,0 +1,38 @@
+# Fixture for question 58 of ACS-SEC-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+auth:
+  providers:
+    corp-sso:
+      kind: aws/iam-identity-center
+      region: us-west-2
+      start_url: https://corp.awsapps.com/start
+  identities:
+    base:
+      kind: aws/permission-set
+      via:
+        provider: corp-sso
+      principal:
+        name: Base
+        account:
+          id: "100000000001"
+    deployer:
+      kind: aws/assume-role
+      via:
+        identity: auditor
+      principal:
+        assume_role: arn:aws:iam::200000000002:role/Deployer
+    auditor:
+      kind: aws/assume-role
+      via:
+        identity: deployer
+      principal:
+        assume_role: arn:aws:iam::300000000003:role/Auditor

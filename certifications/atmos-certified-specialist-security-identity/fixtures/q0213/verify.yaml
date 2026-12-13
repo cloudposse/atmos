@@ -1,0 +1,8 @@
+question: 213
+checks:
+  - args: [describe, config, --format, json]
+    query: auth.identities.ci-runner.principal.region
+    equals: us-east-2
+  - args: [describe, config, --format, json, --profile=dev]
+    query: auth.identities.dev-runner.principal.region
+    equals: us-west-1

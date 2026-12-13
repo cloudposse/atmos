@@ -1,0 +1,8 @@
+question: 68
+checks:
+  - args: [list, stacks]
+    exit_code: 1
+    output_contains: ["guard.schema.json"]
+  - args: [describe, component, app, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["invalid policy"]

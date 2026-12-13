@@ -1,0 +1,7 @@
+question: 139
+checks:
+  - args: [validate, component, network, -s, qa]
+    exit_code: 0
+  - args: [validate, component, network, -s, qa, --schema-path, network/cost.json, --schema-type, jsonschema]
+    exit_code: 1
+    output_contains: ["'cost_center'"]

@@ -1425,7 +1425,7 @@ needed? (Select TWO)
 <!-- objective: 4.1 -->
 
 `app` sets `vpc_id: !terraform.state vpc .vpc_id // "vpc-placeholder"`. The CI role cannot read the state bucket, and
-S3 returns access denied. What happens when the stack is processed?
+S3 returns access denied. What happens when CI runs `atmos terraform plan app -s prod`?
 
 - a) `vpc_id` silently becomes `vpc-placeholder`, as any failed lookup uses the default
 - b) `vpc_id` becomes null, and Atmos logs a warning about the denied read
@@ -1434,7 +1434,8 @@ S3 returns access denied. What happens when the stack is processed?
 
 > **Explanation:** A `//` default covers only recoverable misses, such as a component that is not provisioned or a
 > missing output. Backend API failures, such as access denied, timeouts or connectivity errors, always propagate even
-> with a default, so infrastructure problems are never hidden behind fallback values.
+> with a default, so infrastructure problems are never hidden behind fallback values. (Only the `describe` and `list`
+> commands have an `--error-mode`; their `warn` mode shows such a value as `(computed)`, but a Terraform run fails.)
 
 ---
 
