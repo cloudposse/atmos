@@ -26,6 +26,7 @@ func standaloneRun(pass *analysis.Pass) (interface{}, error) {
 		&OsChdirInTestRule{},
 		&OsArgsInTestRule{},
 		&PerfTrackRule{},
+		&StarlarkStderrRule{},
 	}
 
 	for _, file := range pass.Files {
@@ -47,6 +48,7 @@ type Settings struct {
 	OsChdirInTest     bool `json:"os-chdir-in-test" yaml:"os-chdir-in-test"`
 	OsArgsInTest      bool `json:"os-args-in-test" yaml:"os-args-in-test"`
 	PerfTrack         bool `json:"perf-track" yaml:"perf-track"`
+	StarlarkStderr    bool `json:"starlark-stderr" yaml:"starlark-stderr"`
 }
 
 // LintrollerPlugin implements the register.LinterPlugin interface.
@@ -62,13 +64,14 @@ func New(settings any) (register.LinterPlugin, error) {
 	}
 
 	// Default to enabling all rules if no settings provided.
-	if !s.TSetenvInDefer && !s.OsSetenvInTest && !s.OsMkdirTempInTest && !s.OsChdirInTest && !s.OsArgsInTest && !s.PerfTrack {
+	if s == (Settings{}) {
 		s.TSetenvInDefer = true
 		s.OsSetenvInTest = true
 		s.OsMkdirTempInTest = true
 		s.OsChdirInTest = true
 		s.OsArgsInTest = true
 		s.PerfTrack = true
+		s.StarlarkStderr = true
 	}
 
 	return &LintrollerPlugin{settings: s}, nil
@@ -111,6 +114,9 @@ func (p *LintrollerPlugin) run(pass *analysis.Pass) (interface{}, error) {
 	}
 	if p.settings.PerfTrack {
 		rules = append(rules, &PerfTrackRule{})
+	}
+	if p.settings.StarlarkStderr {
+		rules = append(rules, &StarlarkStderrRule{})
 	}
 
 	// Run all enabled rules.

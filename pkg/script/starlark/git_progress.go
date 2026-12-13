@@ -24,8 +24,9 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 	term := terminal.New()
 	live := s.ownsTerminal(t) && !ci.IsCI() && term.IsTTY(terminal.Stderr) && term.IsTTY(terminal.Stdout)
 	activity := spinner.New("Preparing isolated checkout")
+	output := ui.New(s.writer(t, stderrStream))
 	writeLine := func(message string) {
-		fmt.Fprintln(s.writer(t, stderrStream), message)
+		output.Writef("%s\n", message)
 	}
 	var updateLine func(string)
 	if live {
@@ -36,7 +37,7 @@ func (s *session) openSandbox(ctx context.Context, t *starlark.Thread, opts sand
 		defer func() {
 			activity.Stop()
 			if s.interrupt.interrupted() {
-				fmt.Fprintln(s.writer(t, stderrStream), "Checks canceled.")
+				output.Writef("Checks canceled.\n")
 			}
 		}()
 	}

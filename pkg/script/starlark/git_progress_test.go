@@ -1,13 +1,47 @@
 package starlark
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.starlark.net/starlark"
 
 	"github.com/cloudposse/atmos/pkg/git/sandbox"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/script"
 )
+
+func TestSandboxProgressMasksScopedStderr(t *testing.T) {
+	const sentinel = "sandbox-output-sentinel-95a20"
+	iolib.ApplyMaskingConfig(&iolib.Config{DisableMasking: false})
+	iolib.RegisterSecret(sentinel)
+	root := sandboxRepo(t)
+	require.NoError(t, os.Rename(filepath.Join(root, "file.txt"), filepath.Join(root, sentinel+".txt")))
+	sandboxGit(t, root, "add", "-A")
+
+	for _, prefix := range []string{"", "[checks] "} {
+		t.Run("prefix="+prefix, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			s := &session{spec: script.Spec{Stdout: &stdout, Stderr: &stderr}}
+			thread := &starlark.Thread{}
+			if prefix != "" {
+				thread.SetLocal(outputKey, s.newTaskOutput(prefix))
+			}
+			box, err := s.openSandbox(t.Context(), thread, sandbox.Options{Directory: root, Scope: "staged", Env: os.Environ()})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, box.Close()) })
+
+			require.Empty(t, stdout.String())
+			require.NotContains(t, stderr.String(), sentinel)
+			require.Contains(t, stderr.String(), prefix+"Staged paths selected for checks: 1\n"+prefix+"  \""+iolib.MaskReplacement+".txt\"\n")
+			require.Contains(t, stderr.String(), prefix+"Preparing staged snapshot · tracked paths: 1\n")
+		})
+	}
+}
 
 func TestInteractiveSandboxProgressKeepsSelectionAndCompletion(t *testing.T) {
 	var opts sandbox.Options
