@@ -10,10 +10,24 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/hashfile"
 )
 
 func TestWindowsExposureCacheBoundaries(t *testing.T) {
+	t.Run("cache creation error", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows SystemBinaryDir boundary")
+		}
+		cacheFile := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(cacheFile, nil, 0o600))
+		t.Setenv("ATMOS_XDG_CACHE_HOME", cacheFile)
+		dir, err := SystemBinaryDir(filepath.Join(t.TempDir(), "demo.exe"))
+		require.Empty(t, dir)
+		require.ErrorIs(t, err, errUtils.ErrFileOperation)
+		var cause *os.PathError
+		require.ErrorAs(t, err, &cause)
+	})
 	sourceDir, cacheDir := t.TempDir(), t.TempDir()
 	name := "probe.exe"
 	sourcePath := filepath.Join(sourceDir, name)

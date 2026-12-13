@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
@@ -363,7 +364,11 @@ func SystemBinaryDir(binary string) (string, error) {
 	base := filepath.Base(binary)
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))
 	if runtime.GOOS == "windows" {
-		return windowsSystemBinaryDir(binary, key)
+		dir, err := windowsSystemBinaryDir(binary, key)
+		if err != nil {
+			return "", fmt.Errorf("%w: expose %s: %w", errUtils.ErrFileOperation, binary, err)
+		}
+		return dir, nil
 	}
 	dir, err := xdg.GetXDGCacheDir(filepath.Join("system-bin", key), privateSystemDirMode)
 	if err != nil {

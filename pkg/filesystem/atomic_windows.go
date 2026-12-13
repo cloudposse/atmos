@@ -12,8 +12,14 @@ import (
 
 // WriteFileAtomicWindows replaces the destination with a completed sibling file.
 func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) error {
-	// Create a temporary file in the same directory.
 	dir := filepath.Dir(filename)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("%w: open directory %s: %w", errUtils.ErrFileOperation, dir, err)
+	}
+	defer root.Close()
+
+	// Create a temporary file in the same directory.
 	tmpFile, err := os.CreateTemp(dir, ".tmp-")
 	if err != nil {
 		return err
@@ -43,20 +49,14 @@ func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) erro
 	// Treat chmod failures as fatal to ensure files have correct permissions.
 	if err := os.Chmod(tmpName, perm); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
-		return fmt.Errorf("%w: failed to chmod temp file %s: %v", errUtils.ErrFileOperation, tmpName, err)
+		return fmt.Errorf("%w: failed to chmod temp file %s: %w", errUtils.ErrFileOperation, tmpName, err)
 	}
 
 	// Root.Rename requests POSIX replacement semantics on Windows, allowing
 	// readers of the old file to finish while new opens see the replacement.
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	defer root.Close()
-	if err := root.Rename(filepath.Base(tmpName), filepath.Base(filename)); err != nil {
+	if err := replaceWindowsFile(root, filepath.Base(tmpName), filepath.Base(filename)); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
-		return err
+		return fmt.Errorf("%w: replace %s: %w", errUtils.ErrFileOperation, filename, err)
 	}
 
 	return nil

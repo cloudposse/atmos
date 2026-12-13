@@ -9,6 +9,7 @@ import (
 
 	log "github.com/charmbracelet/log"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -66,7 +67,7 @@ func (i *Installer) readLatestFile(ctx context.Context, owner, repo string) (str
 		}
 		version = strings.TrimSpace(string(data))
 		if version == "" {
-			return fmt.Errorf("%w: latest file is empty", ErrFileOperation)
+			return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, errUtils.ErrLatestFileEmpty)
 		}
 		return nil
 	})

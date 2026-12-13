@@ -380,13 +380,8 @@ func TestRunInstall_WithLatestKeyword(t *testing.T) {
 	}
 }
 
-func testRunInstallWithLatestKeyword(t *testing.T, binaryName string) {
+func mockLatestTerraformRelease(t *testing.T, binaryName string) string {
 	t.Helper()
-	setupTestIO(t)
-	tempDir := t.TempDir()
-	t.Setenv("HOME", tempDir)
-	t.Chdir(tempDir)
-
 	mock := httpmock.NewGitHubMockServer(t)
 	mock.Setenv(t)
 	for _, entry := range httpmock.IsolatedCacheEnv(t) {
@@ -404,6 +399,17 @@ func testRunInstallWithLatestKeyword(t *testing.T, binaryName string) {
 	// Raw release downloads append .exe on Windows, so serve that exact asset name.
 	assetName := installer.EnsureWindowsExeExtension(binaryName)
 	mock.RegisterReleaseAsset("hashicorp", "terraform", "v1.11.4", assetName, []byte("test terraform binary"))
+	return assetName
+}
+
+func testRunInstallWithLatestKeyword(t *testing.T, binaryName string) {
+	t.Helper()
+	setupTestIO(t)
+	tempDir := t.TempDir()
+	t.Setenv("HOME", tempDir)
+	t.Chdir(tempDir)
+
+	assetName := mockLatestTerraformRelease(t, binaryName)
 
 	// Create a .tool-versions file
 	toolVersionsPath := filepath.Join(tempDir, DefaultToolVersionsFilePath)
@@ -438,6 +444,42 @@ func testRunInstallWithLatestKeyword(t *testing.T, binaryName string) {
 	content, err := os.ReadFile(binaryPath)
 	require.NoError(t, err)
 	assert.Equal(t, "test terraform binary", string(content))
+}
+
+func TestBatchInstallRepairsEmptyLatestPointer(t *testing.T) {
+	setupTestIO(t)
+	root := t.TempDir()
+	t.Chdir(root)
+	assetName := mockLatestTerraformRelease(t, "terraform")
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{InstallPath: root}}
+	inst := NewInstallerForConfig(cfg)
+	pointer := filepath.Join(inst.GetToolDir("hashicorp", "terraform"), "latest")
+	require.NoError(t, os.MkdirAll(filepath.Dir(pointer), 0o700))
+	require.NoError(t, os.WriteFile(pointer, []byte(" \n"), 0o600))
+
+	const name = "hashicorp/terraform"
+	require.NoError(t, RunAutomaticInstallBatchForConfig(cfg, []string{name + "@latest"}, false))
+	latest, err := inst.ReadLatestFile("hashicorp", "terraform")
+	require.NoError(t, err)
+	require.Equal(t, "1.11.4", latest)
+	binary, err := os.ReadFile(inst.GetBinaryPath("hashicorp", "terraform", latest, assetName))
+	require.NoError(t, err)
+	require.Equal(t, "test terraform binary", string(binary))
+
+	tool := toolInfo{name: name, version: "latest"}
+	state, err := installOrSkipTool(inst, tool, false, false)
+	require.NoError(t, err)
+	require.Equal(t, resultSkipped, state)
+
+	// A real read failure still stops the batch before it tries to install.
+	require.NoError(t, os.Remove(pointer))
+	require.NoError(t, os.Mkdir(pointer, 0o700))
+	state, err = installOrSkipTool(inst, tool, false, false)
+	require.Equal(t, resultFailed, state)
+	require.ErrorIs(t, err, installer.ErrFileOperation)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	require.Equal(t, pointer, pathErr.Path)
 }
 
 // TestRunInstall_Reinstall tests RunInstall with reinstallFlag=true.

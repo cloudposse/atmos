@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -409,7 +410,7 @@ func (i *Installer) recordSelectorLatest(ctx context.Context, owner, repo, versi
 func (i *Installer) ReuseInstalledTool(ctx context.Context, owner, repo, version string) (bool, error) {
 	defer perf.Track(nil, "installer.Installer.ReuseInstalledTool")()
 	_, actual, err := i.installedBinary(ctx, owner, repo, version)
-	if errors.Is(err, ErrToolNotFound) || errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, ErrToolNotFound) || errors.Is(err, os.ErrNotExist) || errors.Is(err, errUtils.ErrLatestFileEmpty) {
 		return false, nil
 	}
 	if err != nil {

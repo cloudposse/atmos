@@ -18,6 +18,7 @@ var (
 	ErrChecksumMismatch                   = errors.New("checksum mismatch")
 	ErrNoVersionsInstalled                = errors.New("no versions installed")
 	ErrLatestFileNotFound                 = errors.New("latest version file not found")
+	ErrLatestFileEmpty                    = errors.New("latest file is empty")
 	ErrRegistryNotReachable               = errors.New("registry not reachable")
 	ErrToolNotInRegistry                  = errors.New("tool not in registry")
 	ErrToolRegistryIndexUnavailable       = errors.New("tool registry index unavailable")
