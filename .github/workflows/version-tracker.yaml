@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  ATMOS_BOOTSTRAP_VERSION: "1.223.0"
+  ATMOS_BOOTSTRAP_VERSION: "1.223.0" # atmos:version atmos
 
 jobs:
   demo:

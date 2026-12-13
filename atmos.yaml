@@ -331,10 +331,8 @@ version:
     timeout: 1000 # ms
     frequency: 1h
   lock_file: versions.lock.yaml
-  # Tracks Atmos's own latest GitHub release and stamps it into the Claude
-  # Code plugin manifests via the json file manager (sjson/gjson field
-  # writes, in place -- no template/rendered-output pair to keep in sync).
-  # See #2895.
+  # Tracks Atmos's latest release for the plugin manifests and current CI pins.
+  # Compatibility fixtures and historical examples are intentionally excluded.
   dependencies:
     atmos:
       ecosystem: github
@@ -342,6 +340,16 @@ version:
       package: cloudposse/atmos
       desired: latest
   files:
+    - manager: marker
+      paths:
+        - .github/workflows/planfile-verify-e2e.yml
+        - .github/workflows/planfile-artifacts-e2e.yml
+        - .github/workflows/version-tracker.yaml
+        - .github/workflows/test.yml
+        - .github/workflows/setup-go-cache-warmup.yml
+        - .github/workflows/native-ci.yml
+        - .github/workflows/local-action-tests.yml
+        - .oss-scanner/Dockerfile
     - manager: json
       paths:
         - agent-skills/.claude-plugin/plugin.json
