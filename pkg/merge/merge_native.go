@@ -4,8 +4,26 @@ import (
 	"fmt"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/safenum"
 )
+
+// This process-local key cannot collide with an authored variable name. Static
+// loading uses it until the last inheritance merge has seen the include.
+var deferredMapDefault = (yamlsource.Source{Tag: "!include"}).Encode()
+
+// DeferMapDefault records the value of an inherited key that this mapping
+// might replace. Its explicit entries still take precedence.
+func DeferMapDefault(values map[string]any, source string) {
+	values[deferredMapDefault] = source
+}
+
+// TakeMapDefault removes the internal default before returning inspected vars.
+func TakeMapDefault(values map[string]any) (string, bool) {
+	source, ok := values[deferredMapDefault].(string)
+	delete(values, deferredMapDefault)
+	return source, ok
+}
 
 // maxCapHint bounds the make() capacity hint safeCap returns, to prevent OOM
 // panics from oversize allocations. The hint is only used for make()
@@ -37,6 +55,13 @@ func safeCap(a, b int) int {
 func deepMergeNative(dst, src map[string]any, appendSlice, sliceDeepCopy bool) error { //nolint:gocognit,revive,cyclop,funlen // Core merge function with unavoidable branching.
 	if dst == nil {
 		return errUtils.ErrMergeNilDst
+	}
+	if source, ok := src[deferredMapDefault]; ok {
+		// An unseen include could replace even a nested inherited mapping.
+		// The ordinary merge below then applies the known later assignments.
+		for key := range dst {
+			dst[key] = source
+		}
 	}
 	for k, srcVal := range src {
 		dstVal, exists := dst[k]

@@ -1,8 +1,11 @@
 package exec
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,6 +29,45 @@ func TestNormalizeVariableLayers(t *testing.T) {
 		component["vars"] = []any{map[string]any{}, "invalid"}
 		_, err = normalizeVariableLayers(manifest, "dev.yaml", nil)
 		require.ErrorContains(t, err, "dev.yaml: components."+kind+".app.vars[1]")
+	}
+}
+
+func TestInheritedVariableIncludeIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, manifestName, layers, pattern, template, staticName, runtimeName string
+	}{
+		{"pattern", "", "[!include ./inputs.yaml]", "{stage}", "", "", "prod"},
+		{"template", "", "[!include ./inputs.yaml]", "", "{{ .vars.stage }}", "", "prod"},
+		{"explicit name", "name: explicit\n", "[!include ./inputs.yaml]", "{stage}", "", "explicit", "explicit"},
+		{"later assignment", "", "[!include ./inputs.yaml, {stage: canary}]", "{stage}", "", "canary", "canary"},
+		{"unrelated assignment", "", "[!include ./inputs.yaml, {region: us}]", "{stage}", "", "", "prod"},
+		{"constant template", "", "[!include ./inputs.yaml]", "", "constant", "constant", "constant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "physical.yaml")
+			manifest := fmt.Sprintf("%svars: {stage: dev}\ncomponents:\n  terraform:\n    app:\n      vars: %s\n", tc.manifestName, tc.layers)
+			require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+			config := &schema.AtmosConfiguration{BasePath: dir, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path}}
+			config.Stacks.NamePattern, config.Stacks.NameTemplate = tc.pattern, tc.template
+			describe := func(static bool) (map[string]any, error) {
+				return ExecuteDescribeStacksWithOptions(config, "", nil, []string{"terraform"}, nil,
+					false, false, false, false, nil, nil, true, DescribeStacksErrorOptions{StaticOnly: static})
+			}
+			// Static inspection has no input file from which it could learn stage.
+			stacks, err := describe(true)
+			if tc.staticName == "" {
+				require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation, "uncertain identity, got stacks %v", slices.Sorted(maps.Keys(stacks)))
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, stacks, tc.staticName)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte("stage: prod\n"), 0o600))
+			stacks, err = describe(false)
+			require.NoError(t, err)
+			require.Contains(t, stacks, tc.runtimeName)
+			require.NotContains(t, stacks, "dev")
+		})
 	}
 }
 

@@ -754,6 +754,7 @@ func processYAMLConfigFilesWithOptions(
 			}
 
 			if loadOptions != nil && loadOptions.StaticOnly {
+				finishStaticVariableLayers(atmosConfig, finalConfig)
 				// Retain merged globals so an empty stack can still resolve its logical name.
 				for _, section := range []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName} {
 					finalConfig[section] = processingResult.DeepMergedConfig[section]
@@ -929,6 +930,10 @@ func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath
 		nil,
 		options,
 	)
+	if err == nil && options.StaticOnly && atmosConfig.DeferStackIncludes {
+		finishStaticVariableLayers(atmosConfig, result.DeepMergedConfig)
+		finishStaticVariableLayers(atmosConfig, result.YAMLConfig)
+	}
 	return result, err
 }
 

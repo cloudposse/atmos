@@ -53,12 +53,13 @@ func mergeVariableLayers(layers []any, file, kind, name string, config *schema.A
 			maps.Copy(vars, mapping)
 			continue
 		}
-		if isDeferredVariableInclude(layer, config) {
+		if text, ok := layer.(string); ok && isDeferredVariableInclude(text, config) {
 			// Any earlier assignment could be replaced by this include. Keep it
 			// visibly unresolved until a later mapping supplies a known value.
 			for key := range vars {
 				vars[key] = layer
 			}
+			m.DeferMapDefault(vars, text)
 			deferred = true
 			continue
 		}
@@ -67,9 +68,39 @@ func mergeVariableLayers(layers []any, file, kind, name string, config *schema.A
 	return vars, deferred, nil
 }
 
-func isDeferredVariableInclude(layer any, config *schema.AtmosConfiguration) bool {
-	text, ok := layer.(string)
-	if !ok || config == nil || !config.DeferStackIncludes {
+// finishStaticVariableLayers removes the merge-only include default after
+// globals, imports, base components and overrides have contributed their vars.
+func finishStaticVariableLayers(config *schema.AtmosConfiguration, stack map[string]any) {
+	components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
+	for _, kind := range []string{cfg.TerraformComponentType, cfg.PackerComponentType} {
+		entries, _ := components[kind].(map[string]any)
+		for _, entry := range entries {
+			component, _ := entry.(map[string]any)
+			vars, _ := component[cfg.VarsSectionName].(map[string]any)
+			source, deferred := m.TakeMapDefault(vars)
+			if deferred && getStackManifestName(stack) == "" && config.Stacks.NameTemplate == "" {
+				maskMissingPatternVars(vars, config.Stacks.NamePattern, source)
+			}
+		}
+	}
+}
+
+// A missing pattern input can also be supplied by the include. Leaving it
+// absent would let native naming fall back to the physical filename.
+func maskMissingPatternVars(vars map[string]any, pattern, source string) {
+	for _, token := range strings.Split(pattern, "-") {
+		switch token {
+		case "{namespace}", "{environment}", "{stage}", "{tenant}":
+			key := strings.Trim(token, "{}")
+			if _, exists := vars[key]; !exists {
+				vars[key] = source
+			}
+		}
+	}
+}
+
+func isDeferredVariableInclude(text string, config *schema.AtmosConfiguration) bool {
+	if config == nil || !config.DeferStackIncludes {
 		return false
 	}
 	if source, tagged := yamlsource.Decode(text); tagged {
