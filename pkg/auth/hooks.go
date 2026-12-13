@@ -177,7 +177,7 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 	// and removes problematic credential vars (IRSA, direct credentials).
 	// The Terraform launcher reapplies global and component overrides. Keys
 	// stripped by the identity but retained by those layers cannot prove the target.
-	launchDefaults := make(map[string]string, len(atmosConfig.Env)+len(stackInfo.ComponentEnvSection))
+	launchDefaults := make(map[string]string)
 	maps.Copy(launchDefaults, atmosConfig.Env)
 	maps.Copy(launchDefaults, envpkg.SliceToMap(componentEnvSectionToList(stackInfo.ComponentEnvSection)))
 	handoffCtx := WithCredentialEnvironmentDefaults(ctx, launchDefaults)
