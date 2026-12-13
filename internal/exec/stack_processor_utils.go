@@ -22,6 +22,7 @@ import (
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/starlarksource"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -430,7 +431,8 @@ func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any
 		return result
 	}
 	str, isStr := resolved.(string)
-	if !isStr || !delims.Contains(str) {
+	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
+	if !isStr || !delims.Contains(str) || starlarksource.IsEncoded(str) {
 		return resolved
 	}
 	rendered, err := processTmpl(atmosConfig, &tmplInput{

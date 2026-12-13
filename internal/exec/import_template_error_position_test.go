@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/starlarksource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -239,4 +240,26 @@ func TestImportContextValueWithIndexTemplateIsDeferred(t *testing.T) {
 	importContext := "      payload: '{{ index . \"vars\" \"root_domain\" }}'\n"
 	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
 	assert.Equal(t, `{{ index . "vars" "root_domain" }}`, stackVars(t, res)["domain"])
+}
+
+// TestImportContextStarlarkSourceIsNotRendered verifies that a !starlark body inside a container context
+// value is left to the YAML-aware manifest pass, which does not execute template syntax in it.
+func TestImportContextStarlarkSourceIsNotRendered(t *testing.T) {
+	template := `vars: '{{ .payload }}'
+`
+	importContext := "      name: blue\n      payload:\n        script: !starlark 'return \"{{ .name }}\"'\n" +
+		"        items:\n          - !starlark 'return \"{{ .name }}\"'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+
+	script, ok := vars["script"].(string)
+	require.True(t, ok)
+	assert.Equal(t, `return "{{ .name }}"`, starlarksource.Decode(script).Code)
+
+	items, ok := vars["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	item, ok := items[0].(string)
+	require.True(t, ok)
+	assert.Equal(t, `return "{{ .name }}"`, starlarksource.Decode(item).Code)
 }
