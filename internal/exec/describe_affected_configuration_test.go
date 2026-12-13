@@ -564,3 +564,45 @@ func TestAffectedSpaceliftAdminStackScansUnrelatedAttributes(t *testing.T) {
 		})
 	}
 }
+
+func TestAffectedSpaceliftAdminStackWithOutputBoundContext(t *testing.T) {
+	t.Parallel()
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .stage", ComponentOutput: true}.Encode()
+	ordinary := yamlsource.Source{Tag: "!env", Argument: "STAGE"}.Encode()
+	for _, tc := range []struct {
+		name, component, tenant, stage string
+		wantAdmin                      bool
+	}{
+		{"symbolic stage", "admin", "acme", output, true},
+		{"concrete match", "admin", "acme", "dev", true},
+		{"concrete mismatch", "admin", "acme", "prod", false},
+		{"unrelated component", "other", "acme", output, false},
+		{"known tenant mismatch", "admin", "other", output, false},
+		{"non-output source", "admin", "acme", ordinary, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			config := &schema.AtmosConfiguration{Stacks: schema.Stacks{NamePattern: "{tenant}-{stage}"}}
+			settings := map[string]any{"spacelift": map[string]any{
+				"admin_stack_selector": map[string]any{"component": "admin", "tenant": "acme", "stage": "dev"},
+			}}
+			admin := map[string]any{
+				"vars":     map[string]any{"tenant": tc.tenant, "stage": tc.stage},
+				"settings": map[string]any{"spacelift": map[string]any{"workspace_enabled": true}},
+			}
+			stacks := map[string]any{"deployment": map[string]any{
+				"components": map[string]any{"terraform": map[string]any{tc.component: admin}},
+			}}
+			var affected []schema.Affected
+			_, err := addAffectedSpaceliftAdminStack(config, &affected, &settings, &stacks, "dev", "workload", &schema.ConfigAndStacksInfo{}, false)
+			require.NoError(t, err)
+			if !tc.wantAdmin {
+				require.Empty(t, affected)
+				return
+			}
+			require.Len(t, affected, 1)
+			require.Equal(t, "admin", affected[0].Component)
+			require.Equal(t, "deployment", affected[0].Stack)
+		})
+	}
+}

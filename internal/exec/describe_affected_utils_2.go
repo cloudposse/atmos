@@ -559,7 +559,8 @@ func addAffectedSpaceliftAdminStack(
 								return nil, err
 							}
 
-							if adminStackContextPrefix == contextPrefix {
+							if adminStackContextPrefix == contextPrefix || (atmosConfig.Stacks.NameTemplate == "" &&
+								cfg.ContextPatternMayMatchOutput(GetStackNamePattern(atmosConfig), &adminStackContext, &context)) {
 								if componentSettingsSection, ok = componentSection[cfg.SettingsSectionName].(map[string]any); !ok {
 									return affectedList, nil
 								}
