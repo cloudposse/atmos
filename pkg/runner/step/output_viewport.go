@@ -2,6 +2,7 @@ package step
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/signals"
 	"github.com/cloudposse/atmos/pkg/terminal"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -29,8 +31,9 @@ const (
 // viewportTail shares only the recent display text with the renderer. Full stdout
 // and stderr are captured separately for step outputs and failure reporting.
 type viewportTail struct {
-	mu   sync.Mutex
-	text string
+	mu          sync.Mutex
+	text        string
+	installRows []string
 }
 
 // Write appends output under a lock and bounds the text retained for the live viewport.
@@ -39,9 +42,11 @@ func (b *viewportTail) Write(p []byte) (int, error) {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.text += string(p)
-	if len(b.text) > viewportTailBytes {
-		b.text = b.text[len(b.text)-viewportTailBytes:]
+	if len(p) >= viewportTailBytes {
+		b.text = string(p[len(p)-viewportTailBytes:])
+	} else {
+		keep := min(len(b.text), viewportTailBytes-len(p))
+		b.text = b.text[len(b.text)-keep:] + string(p)
 	}
 	return len(p), nil
 }
@@ -51,6 +56,20 @@ func (b *viewportTail) snapshot() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.text
+}
+
+// SetInstallRows updates the concurrent native workers shown above manager output.
+func (b *viewportTail) SetInstallRows(rows []string) {
+	defer perf.Track(nil, "step.viewportTail.SetInstallRows")()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.installRows = rows
+}
+
+func (b *viewportTail) activeRows() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.installRows
 }
 
 type (
@@ -68,6 +87,7 @@ type outputViewportModel struct {
 	startedAt           time.Time
 	elapsed             time.Duration
 	color               bool
+	statusFirst         bool
 	done                bool
 }
 
@@ -136,11 +156,27 @@ func (m *outputViewportModel) View() string {
 		lines = lines[len(lines)-rows:]
 	}
 	var view strings.Builder
-	for _, line := range lines {
-		view.WriteString(terminal.EscResetLine + inset + ansi.Truncate(line, contentWidth, "…") + inset)
-		view.WriteByte('\n')
+	active := m.tail.activeRows()
+	for _, row := range active[:min(len(active), max(0, m.height-height))] {
+		view.WriteString(terminal.EscResetLine + inset + ansi.Truncate(ansi.Strip(row), contentWidth, "…") + inset + "\n")
 	}
-	view.WriteString(terminal.EscResetLine + inset + m.statusLine(contentWidth) + inset)
+	status := terminal.EscResetLine + inset + m.statusLine(contentWidth) + inset
+	if m.statusFirst {
+		view.WriteString(status)
+	}
+	for _, line := range lines {
+		if m.statusFirst {
+			view.WriteByte('\n')
+		}
+		view.WriteString(terminal.EscResetLine + inset + ansi.Truncate(line, contentWidth, "…") + inset)
+		if !m.statusFirst {
+			view.WriteByte('\n')
+		}
+	}
+	if !m.statusFirst {
+		view.WriteString(status)
+	}
+
 	return view.String()
 }
 
@@ -168,6 +204,38 @@ func (w *OutputModeWriter) executeViewportWithIO(runner func(stdout, stderr io.W
 		return w.executeRawWithIO(runner)
 	}
 	var stdout, stderr bytes.Buffer
+	tail, finish := w.startViewport(term, false)
+	// Streaming maskers carry a possible secret prefix across reads, so a secret split between two
+	// pipe reads never reaches the captured buffers or the live tail unmasked.
+	opts := iolib.MaskOptionsForStdin(w.stdin)
+	stdoutMask := iolib.NewStreamingMaskWriter(io.MultiWriter(&stdout, tail), opts...)
+	stderrMask := iolib.NewStreamingMaskWriter(io.MultiWriter(&stderr, tail), opts...)
+	runErr := runner(stdoutMask, stderrMask)
+	flushDisplay(stdoutMask, stderrMask)
+	renderErr := finish()
+	if runErr != nil || renderErr != nil {
+		// The live window is cleared first; publish each full stream once.
+		return w.fallbackToLog(stdout.String(), stderr.String(), runErr)
+	}
+	_, _ = io.WriteString(iolib.GetContext().UI(), w.formatStepFooter(nil)+"\n")
+	return stdout.String(), stderr.String(), nil
+}
+
+// RunInstallViewport streams already masked output in a bounded, temporary
+// window. Off-terminal callers retain the normal quiet installer presentation.
+func RunInstallViewport(title string, run func(io.Writer) error) error {
+	defer perf.Track(nil, "step.RunInstallViewport")()
+	term := terminal.New()
+	if !term.IsTTY(terminal.Stderr) {
+		return run(nil)
+	}
+	w := NewOutputModeWriter(OutputModeViewport, title, &schema.ViewportConfig{Height: 6})
+	tail, finish := w.startViewport(term, true)
+	err := run(tail)
+	return errors.Join(err, finish())
+}
+
+func (w *OutputModeWriter) startViewport(term terminal.Terminal, statusFirst bool) (*viewportTail, func() error) {
 	tail := &viewportTail{}
 	width, height := term.Width(terminal.Stderr), term.Height(terminal.Stderr)
 	if width <= 0 {
@@ -181,7 +249,7 @@ func (w *OutputModeWriter) executeViewportWithIO(runner func(stdout, stderr io.W
 		title = "Command"
 	}
 	model := &outputViewportModel{
-		tail: tail, title: title, width: width, height: height,
+		tail: tail, title: title, width: width, height: height, statusFirst: statusFirst,
 		startedAt: time.Now(),
 		spinner:   ui.NewSpinner(), color: term.ColorProfileFor(terminal.Stderr) != terminal.ColorNone,
 	}
@@ -200,20 +268,11 @@ func (w *OutputModeWriter) executeViewportWithIO(runner func(stdout, stderr io.W
 		program.Kill()
 		<-done
 	})
-	defer unregister()
-	// Streaming maskers carry a possible secret prefix across reads, so a secret split between two
-	// pipe reads never reaches the captured buffers or the live tail unmasked.
-	opts := iolib.MaskOptionsForStdin(w.stdin)
-	stdoutMask := iolib.NewStreamingMaskWriter(io.MultiWriter(&stdout, tail), opts...)
-	stderrMask := iolib.NewStreamingMaskWriter(io.MultiWriter(&stderr, tail), opts...)
-	runErr := runner(stdoutMask, stderrMask)
-	flushDisplay(stdoutMask, stderrMask)
-	program.Send(viewportFinishedMsg{})
-	<-done
-	if runErr != nil || renderErr != nil {
-		// The live window is cleared first; publish each full stream once.
-		return w.fallbackToLog(stdout.String(), stderr.String(), runErr)
+
+	return tail, func() error {
+		program.Send(viewportFinishedMsg{})
+		<-done
+		unregister()
+		return renderErr
 	}
-	_, _ = io.WriteString(iolib.GetContext().UI(), w.formatStepFooter(nil)+"\n")
-	return stdout.String(), stderr.String(), nil
 }

@@ -15,6 +15,10 @@ Add new toolchain dependencies that your Atmos components, commands, and workflo
 
 <CastPlayer title="atmos toolchain add --help" src="/casts/screengrabs/atmos-toolchain-add--help.cast" static chrome />
 
+A system requirement accepts one pin. Run `atmos toolchain add system:jq@1.7.1`
+to record an exact version, or omit the version to require `present`. To replace
+a conflicting pin, run `atmos toolchain add --default system:jq@1.8.0`.
+
 ## Usage
 
 Execute the `atmos toolchain add` command like this:

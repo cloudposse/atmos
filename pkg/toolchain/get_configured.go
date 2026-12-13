@@ -27,7 +27,7 @@ func listConfiguredToolVersions(showAll bool, limit int, format string) error {
 	installer := NewInstaller()
 	lists := make([]ToolVersionList, 0, len(names))
 	for _, name := range names {
-		list, err := configuredToolVersionList(installer, name, filePath, showAll, limit)
+		list, err := configuredToolVersionList(installer, configured.Tools[name][0], &versionOptions{ToolName: name, ResolvedKey: name, FilePath: filePath, ShowAll: showAll, Limit: limit})
 		if err != nil {
 			return err
 		}
@@ -36,13 +36,21 @@ func listConfiguredToolVersions(showAll bool, limit int, format string) error {
 	return printConfiguredToolVersions(lists, showAll, format)
 }
 
-func configuredToolVersionList(installer *Installer, name, filePath string, showAll bool, limit int) (ToolVersionList, error) {
-	owner, repo, err := installer.ParseToolSpec(name)
+func configuredToolVersionList(installer *Installer, pin string, opts *versionOptions) (ToolVersionList, error) {
+	name := opts.ToolName
+	if s, err := inspectSystem(name, pin); err != nil || s != nil {
+		if err != nil {
+			return ToolVersionList{}, err
+		}
+		return s.versionList(opts.ShowAll, opts.Limit)
+	}
+	installer, owner, repo, err := installer.BindToolSpec(name, pin)
 	if err != nil {
 		return ToolVersionList{}, fmt.Errorf("invalid tool name %q: %w", name, err)
 	}
 	// Each configured entry owns its versions, even when another entry resolves to the same tool.
-	versions, defaultVersion, err := getVersions(&versionOptions{showAll, limit, owner, repo, name, name, filePath})
+	opts.Owner, opts.Repo = owner, repo
+	versions, defaultVersion, err := getVersions(installer, opts)
 	if err != nil {
 		return ToolVersionList{}, err
 	}
@@ -52,7 +60,8 @@ func configuredToolVersionList(installer *Installer, name, filePath string, show
 	for _, version := range versions {
 		entries = append(entries, ToolVersionListEntry{Version: version, Installed: installed[version], Default: version == defaultVersion})
 	}
-	return ToolVersionList{Tool: name, DefaultVersion: defaultVersion, Versions: entries}, nil
+	source, backend := installer.BoundSource()
+	return ToolVersionList{Source: source, Backend: backend, Tool: name, DefaultVersion: defaultVersion, Versions: entries}, nil
 }
 
 func printConfiguredToolVersions(lists []ToolVersionList, showAll bool, format string) error {
@@ -71,6 +80,9 @@ func printConfiguredToolVersions(lists []ToolVersionList, showAll bool, format s
 			continue
 		}
 		ui.Writef("%s:\n", list.Tool)
+		if list.Source != "" || list.Backend != "" || list.Enumeration != "" {
+			ui.Writef("Source %s %s %s\n", list.Source, list.Backend, list.Enumeration)
+		}
 		versions := make([]string, 0, len(list.Versions))
 		installed := make(map[string]bool, len(list.Versions))
 		for _, entry := range list.Versions {
@@ -89,7 +101,7 @@ func printConfiguredToolVersions(lists []ToolVersionList, showAll bool, format s
 func configuredDefaultVersions(lists []ToolVersionList) []ToolVersionInfo {
 	defaults := make([]ToolVersionInfo, 0, len(lists))
 	for _, list := range lists {
-		item := ToolVersionInfo{Tool: list.Tool, Version: list.DefaultVersion}
+		item := ToolVersionInfo{Backend: list.Backend, Source: list.Source, Tool: list.Tool, Version: list.DefaultVersion}
 		for _, version := range list.Versions {
 			if version.Default {
 				item.Installed = version.Installed

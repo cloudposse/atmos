@@ -183,18 +183,19 @@ func paginateToolsList(tools []*registry.Tool, config *registry.ListConfig) []*r
 	return tools[start:end]
 }
 
+const indexCacheKey = "aqua-registry-index"
+
 // fetchRegistryIndex fetches the complete registry index from aqua-registry.
 func (ar *AquaRegistry) fetchRegistryIndex(ctx context.Context) ([]*registry.Tool, error) {
 	defer perf.Track(nil, "aqua.AquaRegistry.fetchRegistryIndex")()
 
-	const cacheKey = "aqua-registry-index"
 	const cacheTTL = 24 * time.Hour
 
-	if tools := ar.tryGetCachedIndex(ctx, cacheKey); tools != nil {
+	if tools := ar.tryGetCachedIndex(ctx, indexCacheKey); tools != nil {
 		return tools, nil
 	}
 
-	return ar.fetchAndCacheIndex(ctx, cacheKey, cacheTTL)
+	return ar.fetchAndCacheIndex(ctx, indexCacheKey, cacheTTL)
 }
 
 // tryGetCachedIndex attempts to get the registry index from cache.

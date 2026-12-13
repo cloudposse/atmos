@@ -431,27 +431,40 @@ func authoredAlternatives(s *jsonschema.Schema) []*jsonschema.Schema {
 	}
 	// String-list fields also accept a scalar string: the loader's
 	// StringToSliceHookFunc coerces `import: "path"` into a one-element list.
-	if s.Type == typeArray && arrayItemsAcceptString(s.Items) {
-		alternatives = append(alternatives, &jsonschema.Schema{Type: typeString})
+	if s.Type == typeArray {
+		if scalar := stringListScalar(s.Items); scalar != nil {
+			alternatives = append(alternatives, scalar)
+		}
 	}
 	return alternatives
 }
 
-// arrayItemsAcceptString reports whether an array's items admit plain strings
-// (directly, or via an anyOf branch added by this generator).
-func arrayItemsAcceptString(items *jsonschema.Schema) bool {
+// stringListScalar describes the comma-separated form accepted by StringToSliceHookFunc.
+// For enumerated items each token must match exactly. An empty string decodes to an empty list.
+func stringListScalar(items *jsonschema.Schema) *jsonschema.Schema {
 	if items == nil {
-		return false
+		return nil
 	}
-	if items.Type == typeString {
-		return true
-	}
-	for _, branch := range items.AnyOf {
-		if branch != nil && branch.Type == typeString {
-			return true
+	if items.Type != typeString {
+		for _, branch := range items.AnyOf {
+			if branch != nil && branch.Type == typeString {
+				return stringListScalar(branch)
+			}
 		}
+		return nil
 	}
-	return false
+	scalar := &jsonschema.Schema{Type: typeString}
+	if len(items.Enum) > 0 {
+		var names []string
+		for _, value := range items.Enum {
+			if name, ok := value.(string); ok {
+				names = append(names, regexp.QuoteMeta(name))
+			}
+		}
+		token := "(?:" + strings.Join(names, "|") + ")"
+		scalar.Pattern = "^(?:" + token + "(?:," + token + ")*)?$"
+	}
+	return scalar
 }
 
 // anyOfAcceptsNull reports whether one of the branches already admits null.

@@ -55,7 +55,10 @@ Skips the confirmation prompt and immediately removes all tools.
 atmos toolchain clean --cache-only
 ```
 
-Removes downloaded archives and registry cache without removing installed tools.
+Removes cached downloads and registry data, including remote mise catalog archives.
+When the cache and install directories overlap, Atmos deletes only files it can
+identify as cache entries. Installed binaries, Nix profiles, lockfiles and
+unrecognized files stay in place. Use `--dry-run` to preview the cleanup.
 
 ## Flags
 
@@ -90,7 +93,8 @@ The `clean` command removes:
 |-----------|----------|---------|
 | `.tools/bin/` | Installed tool binaries | Executable files |
 | `~/.cache/atmos/toolchain/downloads/` | Downloaded archives | Cached .tar.gz, .zip files |
-| `~/.cache/atmos/toolchain/registries/` | Registry data | Cached registry YAML files |
+| `~/.cache/atmos/toolchain/registry/` | Aqua registry data | Cached registry recipes |
+| `~/.cache/atmos/mise-registries/` | Remote mise catalogs | Cached source archives |
 | `~/.cache/atmos/toolchain/temp/` | Temporary files | Extraction workspace |
 
 ## Use Cases

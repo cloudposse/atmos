@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -15,6 +16,9 @@ var (
 
 	// ErrNoVersionsFound indicates no versions are available for a tool.
 	ErrNoVersionsFound = errors.New("no versions found")
+
+	// ErrVersionQueryUnsupported identifies catalogs that supply recipes without publishing a version list.
+	ErrVersionQueryUnsupported = fmt.Errorf("%w: registry does not enumerate versions", ErrNoVersionsFound)
 
 	// ErrInvalidToolSpec indicates the tool specification format is invalid.
 	ErrInvalidToolSpec = errors.New("invalid tool specification")
@@ -186,10 +190,14 @@ func WithSort(sort string) ListOption {
 
 // Tool represents a single tool in the registry.
 type Tool struct {
+	Locator                    string `yaml:"locator,omitempty" json:"Locator,omitempty"` // Copyable, registry-qualified shorthand in discovery results.
+	searchAliases              []string
+	Backend                    string                     `yaml:"backend,omitempty" json:"Backend,omitempty"`
 	Name                       string                     `yaml:"name"`
 	Registry                   string                     `yaml:"registry"`
 	Version                    string                     `yaml:"version"`
 	Type                       string                     `yaml:"type"`
+	Managers                   map[string]string          `yaml:"managers,omitempty" json:"Managers,omitempty"` // System recipe package identifiers, keyed by manager.
 	RepoOwner                  string                     `yaml:"repo_owner"`
 	RepoName                   string                     `yaml:"repo_name"`
 	Asset                      string                     `yaml:"asset"`
