@@ -4368,6 +4368,69 @@
             }
           ],
           "description": "Internal excludes the command from `atmos --help` / `atmos \u003cgroup\u003e --help` subcommand\nlistings, shell-completion suggestions, and the AI `atmos_list_commands` tool, while\nleaving it fully runnable: `atmos \u003cname\u003e ...` still executes it directly, and\n`atmos \u003cname\u003e --help` still renders its own help when invoked explicitly. Use for\nhelper commands meant to be called by other commands or run manually for debugging,\nanalogous to Just's `[private]` recipes or Task's `internal: true` tasks (maps to Cobra's\nCommand.Hidden)."
+        },
+        "long_description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LongDescription is the body of `atmos \u003cname\u003e --help`. Description stays the one-line\nsummary shown in command listings; when LongDescription is empty, help shows Description."
+        },
+        "examples": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Examples lists usage examples shown in the EXAMPLES section of `atmos \u003cname\u003e --help`.\nEach entry is a shell snippet and may include `#` comment lines."
+        },
+        "experimental": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Experimental marks the command experimental, the same way built-in experimental commands\nare marked: help shows an [EXPERIMENTAL] badge, and settings.experimental controls whether\nrunning it (or any of its subcommands) is allowed, warned about, or silent."
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated marks the command deprecated. The value is the message shown when the command\nruns (for example, \"use `atmos deploy` instead\"). A deprecated command stays runnable but\nis excluded from help listings and completion (maps to Cobra's Command.Deprecated)."
         }
       },
       "type": "object",
@@ -4702,6 +4765,42 @@
             }
           ],
           "description": "Values restricts this flag to a fixed set of allowed strings, validated the same way\npkg/flags' built-in-command `valid_values:` already is (flags.ValidateValue). When\nRequired and missing in an interactive terminal, the user is prompted to pick one instead\nof erroring, reusing pkg/flags/interactive.go's PromptForMissingRequired machinery."
+        },
+        "internal": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Internal excludes the flag from help output and completion while keeping it fully usable\n(maps to pflag's MarkHidden)."
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated marks the flag deprecated. The value is the message shown when the flag is used\n(for example, \"use --stack instead\"). A deprecated flag still works but is excluded from\nhelp output (maps to pflag's MarkDeprecated)."
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Env names an environment variable that supplies the flag's value when the command line does\nnot set it: the command line wins, then a nonempty Env value, then Default. An Env value\nsatisfies Required and is parsed and validated exactly like a command-line value."
         }
       },
       "type": "object",

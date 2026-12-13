@@ -1300,11 +1300,11 @@ BSD LICENSED DEPENDENCIES
 
   - modernc.org/memory
     License: BSD-3-Clause
-    URL: https://gitlab.com/cznic/memory/blob/v1.11.0/LICENSE-GO
+    URL: https://gitlab.com/cznic/memory/blob/v1.12.1/LICENSE-GO
 
   - modernc.org/sqlite
     License: BSD-3-Clause
-    URL: https://gitlab.com/cznic/sqlite/blob/v1.50.1/LICENSE
+    URL: https://gitlab.com/cznic/sqlite/blob/v1.63.0/LICENSE
 
   - mvdan.cc/sh/v3
     License: BSD-3-Clause
@@ -1766,7 +1766,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/dustin/go-humanize
     License: MIT
-    URL: https://github.com/dustin/go-humanize/blob/v1.0.1/LICENSE
+    URL: https://github.com/dustin/go-humanize/blob/v1.1.0/LICENSE
 
   - github.com/dvsekhvalnov/jose2go
     License: MIT
@@ -2102,7 +2102,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/mattn/go-isatty
     License: MIT
-    URL: https://github.com/mattn/go-isatty/blob/v0.0.23/LICENSE
+    URL: https://github.com/mattn/go-isatty/blob/v0.0.24/LICENSE
 
   - github.com/mattn/go-runewidth
     License: MIT
@@ -2386,7 +2386,7 @@ MIT LICENSED DEPENDENCIES
 
   - modernc.org/libc
     License: MIT
-    URL: https://gitlab.com/cznic/libc/blob/v1.72.5/LICENSE-3RD-PARTY.md
+    URL: https://gitlab.com/cznic/libc/blob/v1.80.1/LICENSE-3RD-PARTY.md
 
 
 ================================================================================
