@@ -87,6 +87,12 @@ jobs:
         with:
           atmos-version: '1.233.0'
 
+      - name: Set up Go for coverage fixtures
+        uses: ./.github/actions/setup-go-cache
+        timeout-minutes: 15
+        with:
+          cache: "false"
+
       - name: Test standalone JavaScript scripts
         run: atmos test local-actions javascript
 
