@@ -32,7 +32,11 @@ func TestDeepMergeNativeDeferredMapDefault(t *testing.T) {
 		"region": "west",
 		"nested": map[string]any{"explicit": true},
 	}, false, false))
-	got, partial := TakeMapDefault(dst)
+	got, partial := MapDefault(dst)
+	require.True(t, partial)
+	require.Equal(t, source, got)
+
+	got, partial = TakeMapDefault(dst)
 	require.True(t, partial)
 	require.Equal(t, source, got)
 	require.Equal(t, map[string]any{

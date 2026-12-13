@@ -18,9 +18,15 @@ func DeferMapDefault(values map[string]any, source string) {
 	values[deferredMapDefault] = source
 }
 
+// MapDefault reports the deferred value without changing the mapping.
+func MapDefault(values map[string]any) (string, bool) {
+	source, ok := values[deferredMapDefault].(string)
+	return source, ok
+}
+
 // TakeMapDefault removes the internal default before returning inspected vars.
 func TakeMapDefault(values map[string]any) (string, bool) {
-	source, ok := values[deferredMapDefault].(string)
+	source, ok := MapDefault(values)
 	delete(values, deferredMapDefault)
 	return source, ok
 }
