@@ -14,14 +14,6 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-type catalogCase struct {
-	Name    string            `json:"name"`
-	Request Request           `json:"request"`
-	Status  DecisionStatus    `json:"status"`
-	Error   string            `json:"error,omitempty"`
-	Hooks   []HookRequirement `json:"hooks,omitempty"`
-}
-
 // TestPolicyCatalog evaluates each distributed policy against its colocated fixtures.
 // A new entry must contain exactly one rule and matching/nonmatching test cases.
 func TestPolicyCatalog(t *testing.T) {
@@ -39,7 +31,7 @@ func TestPolicyCatalog(t *testing.T) {
 			require.Contains(t, rule.ID, entry+"/")
 			data, err := os.ReadFile(filepath.Join(directory, "tests", "cases.json"))
 			require.NoError(t, err)
-			var cases []catalogCase
+			var cases []TestCase
 			decoder := json.NewDecoder(bytes.NewReader(data))
 			decoder.DisallowUnknownFields()
 			require.NoError(t, decoder.Decode(&cases))
@@ -71,8 +63,8 @@ func TestPolicyCatalog(t *testing.T) {
 	}
 }
 
-// checkCatalogCase verifies the fixture's status, error, and hook obligations and returns the full decision for comparison.
-func checkCatalogCase(t *testing.T, engine *Engine, bundle *Bundle, tc *catalogCase) Decision {
+// checkCatalogCase verifies the fixture's decision and effects and returns the full decision for comparison.
+func checkCatalogCase(t *testing.T, engine *Engine, bundle *Bundle, tc *TestCase) Decision {
 	t.Helper()
 	decision, err := engine.Evaluate(context.Background(), &tc.Request, bundle.Rules)
 	if tc.Error == "input_unavailable" {
@@ -83,6 +75,7 @@ func checkCatalogCase(t *testing.T, engine *Engine, bundle *Bundle, tc *catalogC
 		require.NoError(t, err)
 	}
 	require.Equal(t, tc.Status, decision.Status)
+	require.True(t, testOutputsMatch(decision, tc.Outputs), "policy output assignments must match")
 	var hooks []HookRequirement
 	for _, finding := range decision.Findings {
 		hooks = append(hooks, finding.Effects.Hooks...)

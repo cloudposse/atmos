@@ -27,7 +27,7 @@ jobs:
     environment: release
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           # No StepSecurity telemetry found across sampled release runs despite
           # this job succeeding on GitHub — a data gap (rare release-only trigger),
@@ -42,7 +42,7 @@ jobs:
           release-id: ${{ github.event.release.id }}
 
       - name: Generate a token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: github-app
         with:
           app-id: ${{ vars.BOT_GITHUB_APP_ID }}

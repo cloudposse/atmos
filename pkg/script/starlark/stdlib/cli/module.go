@@ -39,14 +39,20 @@ func (m *commandModule) command(t *starlark.Thread, b *starlark.Builtin, args st
 	var spec script.CommandSpec
 	var run starlark.Callable
 	var validate starlark.Value = starlark.None
-	var arguments, flagValues starlark.Value = starlark.Tuple{}, starlark.Tuple{}
+	var arguments, flagValues, examples starlark.Value = starlark.Tuple{}, starlark.Tuple{}, starlark.Tuple{}
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
 		"run", &run, "name?", &spec.Name, "description?", &spec.Description,
-		"args?", &arguments, "flags?", &flagValues, "validate?", &validate); err != nil {
+		"args?", &arguments, "flags?", &flagValues, "validate?", &validate,
+		"long_description?", &spec.LongDescription, "examples?", &examples,
+		"experimental?", &spec.Experimental, "deprecated?", &spec.Deprecated); err != nil {
 		return nil, err
 	}
 	if err := validateCommand(spec.Name, validate); err != nil {
 		return nil, err
+	}
+	var err error
+	if spec.Examples, err = stringSequence(examples); err != nil {
+		return nil, convert.ArgumentCause(err, "cli.command: examples must be a list of strings")
 	}
 	if err := argumentDeclarations(&spec, arguments); err != nil {
 		return nil, err
@@ -155,6 +161,12 @@ func flagDeclarations(spec *script.CommandSpec, flagValues starlark.Value) error
 		}
 		names[key], shorthands[short] = true, true
 		spec.Flags = append(spec.Flags, d.flag)
+		if d.status != (script.FlagStatus{}) {
+			if spec.FlagStatus == nil {
+				spec.FlagStatus = map[string]script.FlagStatus{}
+			}
+			spec.FlagStatus[name] = d.status
+		}
 	}
 	return nil
 }
