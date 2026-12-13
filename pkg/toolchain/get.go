@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/github"
 	"github.com/cloudposse/atmos/pkg/perf"
+	nativeinstaller "github.com/cloudposse/atmos/pkg/toolchain/installer"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
@@ -79,20 +81,23 @@ func ListToolVersions(showAll bool, limit int, toolName, format string) error {
 	filePath := GetToolVersionsFilePath()
 	installer := NewInstaller()
 
-	pin := getDefaultFromFile(filePath, toolName, toolName)
+	key, pin, err := inspectionManifestEntry(installer, toolName, "", filePath)
+	if err != nil {
+		return fmt.Errorf("invalid tool name: %w", err)
+	}
 	installer, owner, repo, err := installer.BindToolSpec(toolName, pin)
 	if err != nil {
 		return fmt.Errorf("invalid tool name: %w", err)
 	}
 	resolvedKey := owner + "/" + repo
 
-	versions, defaultVersion, err := getVersions(installer, &versionOptions{showAll, limit, owner, repo, toolName, resolvedKey, filePath})
+	versions, defaultVersion, err := getVersions(installer, &versionOptions{showAll, limit, owner, repo, key, resolvedKey, filePath})
 	if err != nil {
 		return err
 	}
 
 	versions = dedupeAndSort(versions)
-	installed := markInstalled(installer, owner, repo, versions)
+	installed := markSelectedInstalled(installer, toolName, owner, repo, versions)
 
 	source, backend := installer.BoundSource()
 	switch format {
@@ -129,15 +134,7 @@ func getVersions(installer *Installer, opts *versionOptions) ([]string, string, 
 	}
 	if opts.ShowAll {
 		defaultVersion := getDefaultFromFile(opts.FilePath, primaryKey, alternateKey)
-		source, prefix := "", ""
-		if backend != "" {
-			recipe, err := installer.FindTool(opts.Owner, opts.Repo, defaultVersion)
-			if err != nil {
-				return nil, "", err
-			}
-			source, prefix = recipe.VersionSource, recipe.VersionPrefix
-		}
-		allVersions, err := nativeRecipeVersions(context.Background(), opts.Owner, opts.Repo, versionSource{source, prefix}, opts.Limit)
+		allVersions, err := selectedVersions(installer, opts, defaultVersion)
 		if err != nil {
 			return nil, "", fmt.Errorf("failed to fetch versions from GitHub: %w", err)
 		}
@@ -160,6 +157,96 @@ func getVersions(installer *Installer, opts *versionOptions) ([]string, string, 
 		return nil, "", fmt.Errorf("%w: no versions configured for tool '%s' in %s", ErrNoVersionsFound, opts.ToolName, opts.FilePath)
 	}
 	return fileVersions, fileVersions[0], nil
+}
+
+// inspectionManifestEntry permits copying a catalog locator from discovery even
+// when the project declared an alias of the same catalog entry.
+func inspectionManifestEntry(inst *Installer, name, version, file string) (string, string, error) {
+	manifest, err := LoadToolVersions(file)
+	if errors.Is(err, os.ErrNotExist) || (err != nil && version != "") {
+		return name, "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if versions := manifest.Tools[name]; len(versions) > 0 {
+		return name, versions[0], nil
+	}
+	if len(manifest.Tools) == 0 {
+		return name, "", nil
+	}
+	scoped, _, _, err := inst.BindToolSpec(name, version)
+	if err != nil {
+		return "", "", err
+	}
+	key, err := scoped.MiseManifestKey(manifest.Tools)
+	if err != nil {
+		return "", "", err
+	}
+	if key == "" {
+		return name, "", nil
+	}
+	return key, manifest.Tools[key][0], nil
+}
+
+func selectedVersions(inst *Installer, opts *versionOptions, pin string) ([]string, error) {
+	_, backend := inst.BoundSource()
+	if backend == "" {
+		return nativeRecipeVersions(context.Background(), opts.Owner, opts.Repo, versionSource{}, opts.Limit)
+	}
+	candidates, err := inst.BoundCandidates()
+	if err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, candidate := range candidates {
+		versions, err := candidateVersions(inst, candidate, pin)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range versions {
+			if candidate.AcceptsVersion(v) {
+				all = append(all, v)
+			}
+		}
+	}
+	all = dedupeAndSort(all)
+	if opts.Limit > 0 && len(all) > opts.Limit {
+		all = all[len(all)-opts.Limit:]
+	}
+	return all, nil
+}
+
+func candidateVersions(inst *Installer, candidate nativeinstaller.ToolCandidate, pin string) ([]string, error) {
+	scoped, err := inst.BindCandidate(candidate)
+	if err != nil {
+		return nil, err
+	}
+	if !candidate.AcceptsVersion(pin) {
+		pin = ""
+	}
+	recipe, err := scoped.FindTool(candidate.Owner, candidate.Repo, pin)
+	if err != nil {
+		return nil, err
+	}
+	return nativeRecipeVersions(context.Background(), recipe.RepoOwner, recipe.RepoName, versionSource{recipe.VersionSource, recipe.VersionPrefix}, 0)
+}
+
+func markSelectedInstalled(inst *Installer, name, owner, repo string, versions []string) map[string]bool {
+	_, backend := inst.BoundSource()
+	if backend == "" {
+		return markInstalled(inst, owner, repo, versions)
+	}
+	installed := make(map[string]bool, len(versions))
+	for _, v := range versions {
+		scoped, o, r, err := inst.BindToolSpec(name, v)
+		if err != nil {
+			continue
+		}
+		_, err = scoped.FindBinaryPath(o, r, v)
+		installed[v] = err == nil
+	}
+	return installed
 }
 
 var errUnsupportedVersionSource = errors.New("version enumeration unavailable")

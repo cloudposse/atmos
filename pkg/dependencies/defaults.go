@@ -161,6 +161,8 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 		group := &groups[i]
 		needsSelected := req.use == manifestSelected || group.version == toolchain.VersionSystem
 		if req.use == manifestInstallAll || (needsSelected && ids.groupSelected(group, req.selected)) {
+			// A provisioning run binds its own concrete version and catalog source.
+			delete(ids.localIDs, group.key())
 			plan.install[group.key()] = group.version
 			continue
 		}
@@ -177,7 +179,7 @@ func planToolDefaults(manifest, explicit map[string]string, req planRequest, ids
 func explicitIdentities(explicit map[string]string, ids *toolIdentity, hosts map[string]string) (map[string]bool, error) {
 	identities := make(map[string]bool, len(explicit))
 	for tool := range explicit {
-		raw, _, _ := ids.declarationIdentity(tool)
+		raw, _, _ := ids.declarationIdentity(tool, explicit[tool])
 		if id, ok := hosts[raw]; ok {
 			identities[id] = true
 			identities[raw] = true

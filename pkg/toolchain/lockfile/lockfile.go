@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -248,7 +249,8 @@ func Save(filePath string, lockFile *LockFile) error {
 `
 	content := header + string(data)
 
-	if err := os.WriteFile(filePath, []byte(content), filePermissions); err != nil {
+	// An existing lockfile may be mounted as an individual file in a container.
+	if err := filesystem.WriteFileAtomicOrInPlace(filesystem.NewOSFileSystem(), filesystem.ResolveSymlinkTarget(filePath), []byte(content), filePermissions); err != nil {
 		return fmt.Errorf("failed to write lock file: %w", err)
 	}
 

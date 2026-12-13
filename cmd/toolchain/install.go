@@ -40,7 +40,7 @@ func newInstallParser() *flags.StandardParser {
 	return flags.NewStandardParser(
 		flags.WithBoolFlag("viewport", "", false, "Show recent package manager output on a terminal"),
 		flags.WithBoolFlag("dry-run", "", false, "Preview installation without changing packages"),
-		flags.WithBoolFlag("reinstall", "", false, "Reinstall even if already installed"),
+		flags.WithBoolFlag("reinstall", "", false, "Reinstall Atmos-managed binaries. Matching host packages are skipped."),
 		flags.WithBoolFlag("default", "", false, "Set as default version in .tool-versions"),
 		flags.WithIntFlag(maxConcurrencyFlagName, "", 0, "Maximum number of tools to install concurrently (default 4)"),
 		flags.WithEnvVars("reinstall", "ATMOS_TOOLCHAIN_REINSTALL"),

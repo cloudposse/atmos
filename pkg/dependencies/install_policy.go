@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"al.essio.dev/pkg/shellescape"
+
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -60,11 +62,11 @@ func invalidInstallPolicyError(policy schema.ToolchainInstall) error {
 // for the never policy. Nothing may be installed, so a dependency that is not
 // installed is an error. Version constraints resolve against installed versions.
 func requireInstalled(plan *toolPlan, ids *toolIdentity) error {
-	var missing []string
+	var missing []declaration
 	resolved := make(map[string]string, len(plan.install))
 	for _, tool := range sortedKeys(plan.install) {
 		version := plan.install[tool]
-		_, system, err := ids.declarationIdentity(tool)
+		_, system, err := ids.declarationIdentity(tool, version)
 		if err != nil {
 			return err
 		}
@@ -78,9 +80,7 @@ func requireInstalled(plan *toolPlan, ids *toolIdentity) error {
 		}
 		installed, ok := ids.installedKey(tool, id, version)
 		if !ok {
-			// Use the .tool-versions "tool version" form: "tool@version" renders as an
-			// email link in markdown error output.
-			missing = append(missing, fmt.Sprintf("%s %s", tool, version))
+			missing = append(missing, declaration{name: tool, version: version})
 			continue
 		}
 		resolved[tool] = installed
@@ -97,12 +97,21 @@ func requireInstalled(plan *toolPlan, ids *toolIdentity) error {
 }
 
 // notInstalledError lists unavailable explicit dependencies and explains how to install them.
-func notInstalledError(missing []string) error {
-	return errUtils.Build(errUtils.ErrToolNotInstalled).
-		WithExplanationf("These dependencies are not installed: %s.", strings.Join(missing, ", ")).
-		WithHint("Run `atmos toolchain install` to install them").
+func notInstalledError(missing []declaration) error {
+	b := errUtils.Build(errUtils.ErrToolNotInstalled)
+	labels := make([]string, 0, len(missing))
+	for _, dep := range missing {
+		labels = append(labels, dep.name+" "+dep.version)
+		if isConstraint(dep.version) && validSemverConstraint(dep.version) {
+			b.WithHintf("Choose a version matching `%s` and replace VERSION in `atmos toolchain install %s`", dep.version, shellescape.Quote(dep.name+"@VERSION"))
+		} else {
+			b.WithHintf("Run `atmos toolchain install %s`", shellescape.Quote(dep.name+"@"+dep.version))
+		}
+	}
+	tools := strings.Join(labels, ", ")
+	return b.WithExplanationf("These dependencies are not installed: %s.", tools).
 		WithHint("Set `toolchain.install` to `declared` or `auto` to let Atmos install dependencies automatically").
-		WithContext("tools", strings.Join(missing, ", ")).
+		WithContext("tools", tools).
 		Err()
 }
 

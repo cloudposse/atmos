@@ -224,7 +224,7 @@ func displayToolsTable(params *displayTableParams) error {
 	// Show helpful hints after pager closes (so they're visible).
 	ui.Writeln("")
 	ui.Hintf("Use `atmos toolchain info <tool>` for details")
-	ui.Hintf("Use `atmos toolchain install <tool>@<version>` to install")
+	showInstallHint(tools)
 
 	return nil
 }

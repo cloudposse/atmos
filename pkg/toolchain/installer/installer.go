@@ -175,7 +175,7 @@ func (d *DefaultToolResolver) selectTool(toolName, version string, offline bool)
 		return toolSelection{}, err
 	}
 	if id, qualified := strings.CutPrefix(name, "aqua:"); qualified {
-		if !registry.ValidBackendID(id) {
+		if !registry.ValidAquaPackageID(id) {
 			return toolSelection{}, fmt.Errorf("%w: invalid Aqua reference %q", ErrInvalidToolSpec, id)
 		}
 		return selectionForID(id, unscopedAqua), nil
@@ -281,6 +281,7 @@ type Installer struct {
 	resolver            ToolResolver
 	selectedID          string
 	selectedSpec        string
+	selectedCatalog     *schema.ToolchainRegistry
 	selectedBackend     registry.ToolRegistry
 	selectedRegistry    string
 	configuredReg       registry.ToolRegistry // Registry loaded from atmos.yaml config.
@@ -489,7 +490,7 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 	// The complete check/extract/replace transaction for one installed version
 	// must be exclusive across Atmos processes. The stable sibling lock survives
 	// the atomic replacements performed by the extractor.
-	versionDir := filepath.Join(i.binDir, owner, repo, version)
+	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 	if err := os.MkdirAll(filepath.Dir(versionDir), defaultMkdirPermissions); err != nil {
 		return "", fmt.Errorf("%w: failed to create installation parent directory: %w", ErrFileOperation, err)
 	}
@@ -520,7 +521,8 @@ func (i *Installer) installWithVersionLock(ctx context.Context, owner, repo, ver
 
 // Helper to handle the rest of the install logic.
 func (i *Installer) installFromTool(ctx context.Context, tool *registry.Tool, version string) (string, error) {
-	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
+	owner, repo := tool.PackageCoordinates()
+	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
 		return "", err
 	}
 
@@ -573,8 +575,18 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	marker, err := i.beginLockRecord(tool, version, verificationResult)
+	if err != nil {
+		return "", err
+	}
+	owner, repo := tool.PackageCoordinates()
+	artifact := i.artifactMarker(owner, repo, version)
+	if err := createPendingMarker(artifact); err != nil {
+		return "", err
+	}
 	binaryPath, err := i.extractAndInstall(tool, downloadResult.assetPath, version)
 	if err != nil {
+		// A failed extraction may have overwritten an existing binary. Keep the marker until repair succeeds.
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, err)
 	}
 	if err := os.Chmod(binaryPath, defaultMkdirPermissions); err != nil {
@@ -584,6 +596,15 @@ func (i *Installer) installVerifiedAsset(ctx context.Context, tool *registry.Too
 	now := time.Now()
 	_ = os.Chtimes(binaryPath, now, now)
 	if err := i.updateLockFile(ctx, tool, version, downloadResult.effectiveURL, verificationResult); err != nil {
+		return "", err
+	}
+	if err := i.RememberInstalledIdentity(version); err != nil {
+		return "", err
+	}
+	if err := finishLockRecord(marker); err != nil {
+		return "", err
+	}
+	if err := finishLockRecord(artifact); err != nil {
 		return "", err
 	}
 	return binaryPath, nil
@@ -906,8 +927,10 @@ func (i *Installer) FindTool(owner, repo, version string) (*registry.Tool, error
 			return nil, err
 		}
 		clone := *tool
-		clone.RepoOwner, clone.RepoName = owner, repo
-		clone.Backend = "aqua:" + i.selectedID
+		if !strings.Contains(repo, "/") {
+			clone.RepoOwner, clone.RepoName = owner, repo
+		}
+		clone.BindAquaPackage(i.selectedID)
 		if i.selectedRegistry != "" {
 			clone.Registry = i.selectedRegistry
 		}
@@ -1024,12 +1047,29 @@ func (i *Installer) loadToolFile(filePath string) (*registry.Tool, error) {
 // ResolveInstalledIdentity looks up a declaration without reading remote registries.
 func (i *Installer) ResolveInstalledIdentity(name, version string) (string, string, error) {
 	defer perf.Track(nil, "installer.Installer.ResolveInstalledIdentity")()
+	record, err := i.ResolveInstalledVersion(name, version)
+	return record.Owner, record.Repo, err
+}
+
+// ResolveInstalledVersion keeps a selector's concrete latest pin with its package coordinates.
+func (i *Installer) ResolveInstalledVersion(name, version string) (InstalledToolVersion, error) {
+	defer perf.Track(nil, "installer.Installer.ResolveInstalledVersion")()
 	resolver, ok := i.resolver.(*DefaultToolResolver)
 	if !ok {
-		return "", "", registry.ErrCatalogUnavailableOffline
+		return InstalledToolVersion{}, registry.ErrCatalogUnavailableOffline
+	}
+	if version == latestSelector {
+		if record := i.InstalledLatestVersion(name); record != nil {
+			return *record, nil
+		}
 	}
 	selection, err := resolver.selectTool(name, version, true)
-	return selection.owner, selection.repo, err
+	if errors.Is(err, registry.ErrCatalogUnavailableOffline) {
+		if owner, repo, ok := i.readInstalledIdentity(name, version); ok {
+			return InstalledToolVersion{owner, repo, version}, nil
+		}
+	}
+	return InstalledToolVersion{selection.owner, selection.repo, version}, err
 }
 
 // BindToolSpec retains a selected backend for subsequent inspection or installation.
@@ -1044,7 +1084,7 @@ func (i *Installer) BindToolSpec(name, version string) (*Installer, string, stri
 	}
 	selection, err := resolver.selectTool(name, version, false)
 	owner, repo, source := selection.owner, selection.repo, selection.source
-	if err != nil || source == nil {
+	if err != nil {
 		return i, owner, repo, err
 	}
 	bound, err := i.BindCandidate(ToolCandidate{Owner: owner, Repo: repo, source: source, cfg: resolver.AtmosConfig, spec: name})
@@ -1126,7 +1166,8 @@ func (i *Installer) ParseToolSpecWithVersion(tool, version string) (string, stri
 // extractAndInstall extracts the binary from the asset and installs it.
 func (i *Installer) extractAndInstall(tool *registry.Tool, assetPath, version string) (string, error) {
 	// Create version-specific directory
-	versionDir := filepath.Join(i.binDir, tool.RepoOwner, tool.RepoName, version)
+	owner, repo := tool.PackageCoordinates()
+	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 	// Track whether the version dir pre-existed so a failed install of a fresh
 	// version cleans up after itself (no orphaned partial install that would fool
 	// FindBinaryPath), without clobbering a previously installed good copy.
@@ -1183,6 +1224,14 @@ func (i *Installer) GetBinDir() string {
 	return i.binDir
 }
 
+// GetToolDir returns the install directory for a two- or three-segment recipe ID.
+// Keep subpackages at the same directory depth as existing tools so enumeration
+// cannot mistake a sibling package for an installed version.
+func (i *Installer) GetToolDir(owner, repo string) string {
+	defer perf.Track(nil, "installer.Installer.GetToolDir")()
+	return filepath.Join(i.binDir, owner, strings.ReplaceAll(repo, "/", "%2F"))
+}
+
 // GetBinaryPath returns the path to a specific version of a binary.
 // If binaryName is provided and non-empty, it names the desired entrypoint;
 // otherwise the tool's primary entrypoint is used. Onedir (multi-file) installs
@@ -1192,7 +1241,7 @@ func (i *Installer) GetBinDir() string {
 func (i *Installer) GetBinaryPath(owner, repo, version, binaryName string) string {
 	defer perf.Track(nil, "installer.Installer.GetBinaryPath")()
 
-	versionDir := filepath.Join(i.binDir, owner, repo, version)
+	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 
 	// Onedir installs record each entrypoint's real path in a sidecar manifest
 	// instead of exposing a root symlink (Atmos creates no symlinks of its own;
@@ -1206,6 +1255,13 @@ func (i *Installer) GetBinaryPath(owner, repo, version, binaryName string) strin
 	// If binary name is explicitly provided, use it directly (flat layout).
 	if binaryName != "" {
 		return filepath.Join(versionDir, binaryName)
+	}
+
+	// Flat packages can ship several programs. Prefer the repository's own
+	// executable before considering differently named commands such as tofu.
+	primary := filepath.Join(versionDir, EnsureWindowsExeExtension(filepath.Base(repo)))
+	if found, err := exec.LookPath(primary); err == nil && found == primary {
+		return primary
 	}
 
 	// Try to find the actual binary in the version directory.
@@ -1247,13 +1303,13 @@ func (i *Installer) GetBinaryPath(owner, repo, version, binaryName string) strin
 func (i *Installer) GetBinaryPaths(owner, repo, version string) []string {
 	defer perf.Track(nil, "installer.Installer.GetBinaryPaths")()
 
-	if version == "latest" {
+	if version == latestSelector {
 		if actual, err := i.ReadLatestFile(owner, repo); err == nil {
 			version = actual
 		}
 	}
 
-	versionDir := filepath.Join(i.binDir, owner, repo, version)
+	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 	manifest, ok := readOnedirManifest(versionDir)
 	if !ok || len(manifest.Entrypoints) == 0 {
 		return nil
@@ -1271,7 +1327,7 @@ func (i *Installer) GetBinaryPaths(owner, repo, version string) []string {
 func (i *Installer) Uninstall(owner, repo, version string) error {
 	defer perf.Track(nil, "toolchain.Installer.Uninstall")()
 
-	if version == "latest" {
+	if version == latestSelector {
 		actualVersion, err := i.ReadLatestFile(owner, repo)
 		if err != nil {
 			return fmt.Errorf("%w: tool %s/%s@%s is not installed", ErrToolNotFound, owner, repo, version)
@@ -1279,20 +1335,29 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 		version = actualVersion
 	}
 
-	versionDir := filepath.Join(i.binDir, owner, repo, version)
+	if !filepath.IsLocal(version) || version == "." || strings.ContainsAny(version, `/\`) || !registry.ValidAquaPackageID(owner+"/"+repo) {
+		return fmt.Errorf("%w: %s/%s@%s", ErrInvalidToolSpec, owner, repo, version)
+	}
+	versionDir := filepath.Join(i.GetToolDir(owner, repo), version)
 	if err := os.MkdirAll(filepath.Dir(versionDir), defaultMkdirPermissions); err != nil {
 		return fmt.Errorf("%w: failed to create uninstall parent directory: %w", ErrFileOperation, err)
 	}
 	lock := filelock.New(versionDir + ".lock")
 	return lock.WithExclusive(context.Background(), func() error {
-		binaryPath, err := i.FindBinaryPath(owner, repo, version)
+		binaryDir, err := i.removableVersionDir(owner, repo, version)
 		if err != nil {
-			return fmt.Errorf("%w: tool %s/%s@%s is not installed", ErrToolNotFound, owner, repo, version)
+			return err
 		}
-
-		binaryDir := versionDirFromBinaryPath(i.binDir, binaryPath)
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return fmt.Errorf("%w: failed to remove %s: %w", ErrFileOperation, binaryDir, err)
+		}
+		if i.lockFilePath != "" {
+			if err := finishLockRecord(i.pendingLockMarker(owner, repo, version)); err != nil {
+				return err
+			}
+		}
+		if err := finishLockRecord(i.artifactMarker(owner, repo, version)); err != nil {
+			return err
 		}
 
 		for parentDir := filepath.Dir(binaryDir); parentDir != i.binDir && parentDir != "."; parentDir = filepath.Dir(parentDir) {
@@ -1307,6 +1372,21 @@ func (i *Installer) Uninstall(owner, repo, version string) error {
 	})
 }
 
+// removableVersionDir also recognizes interrupted versions that execution must reject.
+func (i *Installer) removableVersionDir(owner, repo, version string) (string, error) {
+	if err := i.checkPendingLock(owner, repo, version); err != nil {
+		if errors.Is(err, ErrToolNotFound) {
+			return filepath.Join(i.GetToolDir(owner, repo), version), nil
+		}
+		return "", err
+	}
+	path, err := i.FindBinaryPath(owner, repo, version)
+	if err != nil {
+		return "", err
+	}
+	return versionDirFromBinaryPath(i.binDir, path), nil
+}
+
 // FindBinaryPath searches for a binary with the given owner, repo, and version.
 // The binaryName parameter is optional - pass empty string to auto-detect.
 func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...string) (string, error) {
@@ -1318,19 +1398,37 @@ func (i *Installer) FindBinaryPath(owner, repo, version string, binaryName ...st
 // FindBinaryPathContext locates an executable and honors cancellation while reading the latest pointer.
 func (i *Installer) FindBinaryPathContext(ctx context.Context, owner, repo, version string, binaryName ...string) (string, error) {
 	defer perf.Track(nil, "installer.Installer.FindBinaryPathContext")()
+	path, _, err := i.installedBinary(ctx, owner, repo, version, binaryName...)
+	return path, err
+}
+
+func (i *Installer) installedBinary(ctx context.Context, owner, repo, version string, binaryName ...string) (string, InstalledToolVersion, error) {
+	if version == latestSelector {
+		if record := i.InstalledLatestVersion(i.selectedSpec); record != nil {
+			owner, repo, version = record.Owner, record.Repo, record.Version
+		}
+	}
 	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
-		return "", err
+		return "", InstalledToolVersion{}, err
 	}
 
 	// Handle "latest" keyword
-	if version == "latest" {
+	if version == latestSelector {
 		actualVersion, err := i.readLatestFile(ctx, owner, repo)
 		if err != nil {
-			return "", fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
+			return "", InstalledToolVersion{}, fmt.Errorf("%w: failed to read latest version for %s/%s: %w", ErrFileOperation, owner, repo, err)
 		}
 		version = actualVersion
 	}
 
+	if err := i.checkPendingLock(owner, repo, version); err != nil {
+		return "", InstalledToolVersion{}, err
+	}
+	path, err := i.findInstalledBinary(owner, repo, version, binaryName...)
+	return path, InstalledToolVersion{owner, repo, version}, err
+}
+
+func (i *Installer) findInstalledBinary(owner, repo, version string, binaryName ...string) (string, error) {
 	// Extract binary name from variadic parameter.
 	name := ""
 	if len(binaryName) > 0 && binaryName[0] != "" {
@@ -1343,6 +1441,10 @@ func (i *Installer) FindBinaryPathContext(ctx context.Context, owner, repo, vers
 		return expectedPath, nil
 	}
 
+	// Aqua subpackages have always used their own package-specific directory.
+	if strings.Contains(repo, "/") {
+		return "", fmt.Errorf("%w: binary not found at %s", ErrToolNotFound, expectedPath)
+	}
 	// Try the alternative path structure (binDir/version/binaryName) that was used in some installations
 	// Determine the binary name (use repo name as default if not provided)
 	fallbackName := repo

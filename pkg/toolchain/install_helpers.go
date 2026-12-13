@@ -107,18 +107,16 @@ func resolveLatestVersionWithSpinner(inst *Installer, tool *toolInfo, isLatest b
 }
 
 // handleInstallSuccess handles post-installation tasks and displays success messages.
-func handleInstallSuccess(ctx context.Context, result installResult, installer *Installer) {
+func handleInstallSuccess(ctx context.Context, result installResult, installer *Installer) error {
 	// Create latest file if this is a "latest" installation.
 	if result.isLatest {
 		if err := installer.CreateLatestFileContext(ctx, result.owner, result.repo, result.version); err != nil {
-			if result.showMessage {
-				ui.Errorf("Failed to create latest file for %s/%s: %v", result.owner, result.repo, err)
-			}
+			return fmt.Errorf("record latest for %s/%s: %w", result.owner, result.repo, err)
 		}
 	}
 
 	if !result.showMessage {
-		return
+		return nil
 	}
 
 	// Calculate directory size for the installed version. Compute the version
@@ -127,7 +125,7 @@ func handleInstallSuccess(ctx context.Context, result installResult, installer *
 	// to the real entrypoint nested inside the preserved .pkg tree, so
 	// filepath.Dir(binaryPath) would only cover its immediate parent, not the
 	// whole installed tree.
-	versionDir := filepath.Join(installer.GetBinDir(), result.owner, result.repo, result.version)
+	versionDir := filepath.Join(installer.GetToolDir(result.owner, result.repo), result.version)
 	sizeStr := ""
 	if dirSize, err := calculateDirectorySize(versionDir); err == nil {
 		sizeStr = fmt.Sprintf(" (%s)", formatBytes(dirSize))
@@ -140,7 +138,7 @@ func handleInstallSuccess(ctx context.Context, result installResult, installer *
 		if result.showHint {
 			ui.Hint(getPlatformPathHint())
 		}
-		return
+		return nil
 	}
 
 	if err := AddToolToVersions(DefaultToolVersionsFilePath, result.repo, result.version); err == nil {
@@ -150,4 +148,5 @@ func handleInstallSuccess(ctx context.Context, result installResult, installer *
 			ui.Hint(getPlatformPathHint())
 		}
 	}
+	return nil
 }

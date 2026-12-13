@@ -102,7 +102,27 @@ func RunClean(toolsDir, cacheDir, tempCacheDir string, opts CleanOptions) error 
 			return nil
 		}
 	}
+	if opts.CacheOnly {
+		if err := preserveInstalledBindings(toolsDir); err != nil {
+			return err
+		}
+	}
 	return removeCleanTargets(targets)
+}
+
+func preserveInstalledBindings(toolsDir string) error {
+	cfg := GetAtmosConfig()
+	if cfg == nil {
+		return nil
+	}
+	manifest, err := LoadToolVersions(GetToolVersionsFilePathForConfig(cfg))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return NewInstallerForConfig(cfg, WithBinDir(filepath.Join(toolsDir, "bin"))).PreserveInstalledIdentities(manifest.Tools)
 }
 
 // CleanToolsAndCaches removes installed tools and downloads without confirmation.
@@ -165,7 +185,7 @@ func cleanTargets(tools, cache, temp string, opts CleanOptions) ([]cleanTarget, 
 		return append([]cleanTarget{{label: installedToolsLabel, path: tools}}, caches...), nil
 	}
 
-	protected := []string{filepath.Join(tools, "bin"), filepath.Join(tools, "profiles"), filepath.Join(tools, "toolchain.lock.yaml"), filepath.Join(tools, "toolchain.lock.yaml.lock")}
+	protected := []string{filepath.Join(tools, "bin"), filepath.Join(tools, "installed-bindings"), filepath.Join(tools, "profiles"), filepath.Join(tools, "toolchain.lock.yaml"), filepath.Join(tools, "toolchain.lock.yaml.lock")}
 	if cfg := GetAtmosConfig(); cfg != nil {
 		if cfg.Toolchain.LockFile != "" {
 			lock := configuredProjectPath(cfg, cfg.Toolchain.LockFile)

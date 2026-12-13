@@ -23,6 +23,7 @@ func (ar *AquaRegistry) GetLatestVersion(owner, repo string) (string, error) {
 	defer perf.Track(nil, "aqua.AquaRegistry.GetLatestVersion")()
 
 	versionPrefix, metadataAvailable, versionSource := ar.versionMetadata(owner, repo)
+	repo, _, _ = strings.Cut(repo, "/")
 	if versionSource == "github_tag" {
 		return ar.getLatestTag(owner, repo, versionPrefix, metadataAvailable)
 	}
@@ -133,6 +134,7 @@ func (ar *AquaRegistry) GetAvailableVersionsContext(ctx context.Context, owner, 
 	defer perf.Track(nil, "aqua.AquaRegistry.GetAvailableVersionsContext")()
 
 	versionPrefix, metadataAvailable, _ := ar.versionMetadata(owner, repo)
+	repo, _, _ = strings.Cut(repo, "/")
 	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=%d", ar.githubBaseURL, owner, repo, githubPerPage)
 
 	var versions []string

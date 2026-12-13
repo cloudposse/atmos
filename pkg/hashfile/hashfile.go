@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 
@@ -85,6 +86,21 @@ func HashNamedFiles(named map[string]string, records []string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// HashNamedFile computes the single-file HashNamedFiles digest from an open file.
+// The caller retains ownership of the file and its current offset is preserved.
+func HashNamedFile(name string, file *os.File) (string, error) {
+	defer perf.Track(nil, "hashfile.HashNamedFile")()
+
+	h := sha256.New()
+	if err := writeRecord(h, []byte(name)); err != nil {
+		return "", err
+	}
+	if err := hashOpenFileContent(h, file, io.NewSectionReader(file, 0, math.MaxInt64)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // writeSortedRecords writes each of records into h as a length-prefixed record (see
 // writeRecord), after sorting them so the result never depends on the order records were
 // supplied in.
@@ -112,7 +128,11 @@ func hashFileContent(h io.Writer, p string) error {
 		return fmt.Errorf(errWrapFormat, errUtils.ErrOpenFile, p, err)
 	}
 	defer f.Close()
+	return hashOpenFileContent(h, f, f)
+}
 
+func hashOpenFileContent(h io.Writer, f *os.File, contents io.Reader) error {
+	p := f.Name()
 	info, err := f.Stat()
 	if err != nil {
 		return fmt.Errorf(errWrapFormat, errUtils.ErrStatFile, p, err)
@@ -123,7 +143,7 @@ func hashFileContent(h io.Writer, p string) error {
 	if _, err := h.Write(size[:]); err != nil {
 		return fmt.Errorf(errWrapFormat, errUtils.ErrCopyFile, p, err)
 	}
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, contents); err != nil {
 		return fmt.Errorf(errWrapFormat, errUtils.ErrCopyFile, p, err)
 	}
 	return nil

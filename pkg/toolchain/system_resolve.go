@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/internal/systempackages"
@@ -129,7 +130,12 @@ func (resolver *systemResolver) resolve(ctx context.Context, name, version strin
 	if recipe == nil || err != nil {
 		return nil, err
 	}
-	version, err = systemRequestVersion(cfg, systemRecipeID(recipe), version)
+	return resolver.resolveRecipe(ctx, name, version, recipe)
+}
+
+func (resolver *systemResolver) resolveRecipe(ctx context.Context, name, version string, recipe *registry.Tool) (*SystemSelection, error) {
+	cfg := resolver.cfg
+	version, err := systemRequestVersion(cfg, systemRecipeID(recipe), version)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +171,11 @@ func (resolver *systemResolver) selectProvider(ctx context.Context, order []stri
 			return s, nil
 		}
 	}
-	return s, fmt.Errorf("%w: cannot satisfy %s@%s (%s); run atmos toolchain packages install", errSystemUnavailable, s.Name, s.Request, strings.Join(s.Reasons, "; "))
+	hint := "run atmos toolchain packages install"
+	if resolver.explicit || (s.CandidateManager != "" && s.CandidateInstalled != "" && s.Request != packagePresent) {
+		hint = "check available versions with atmos toolchain get " + s.Name + " --all, then adjust the pin or configure a fallback"
+	}
+	return s, fmt.Errorf("%w: cannot satisfy %s@%s (%s); %s", errSystemUnavailable, s.Name, s.Request, strings.Join(s.Reasons, "; "), hint)
 }
 
 func systemRequestVersion(cfg *schema.AtmosConfiguration, id, version string) (string, error) {
@@ -352,7 +362,15 @@ func systemLockPath(cfg *schema.AtmosConfiguration, manager string) (string, err
 func SystemBinaryDir(binary string) (string, error) {
 	defer perf.Track(nil, "toolchain.SystemBinaryDir")()
 	base := filepath.Base(binary)
-	dir, err := xdg.GetXDGCacheDir(filepath.Join("system-bin", fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))), privateSystemDirMode)
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(binary)))
+	if runtime.GOOS == "windows" {
+		dir, err := windowsSystemBinaryDir(binary, key)
+		if err != nil {
+			return "", fmt.Errorf("%w: expose %s: %w", errUtils.ErrFileOperation, binary, err)
+		}
+		return dir, nil
+	}
+	dir, err := xdg.GetXDGCacheDir(filepath.Join("system-bin", key), privateSystemDirMode)
 	if err != nil {
 		return "", err
 	}

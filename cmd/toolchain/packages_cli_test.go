@@ -12,6 +12,7 @@ import (
 )
 
 func TestPackageCommandsReadInstallPolicyAndPins(t *testing.T) {
+	require.Contains(t, installCmd.Flags().Lookup("reinstall").Usage, "Matching host packages are skipped")
 	setAliasOutput(t, io.Discard)
 	cleanup, dir := setupTestEnvironment(t)
 	defer cleanup()

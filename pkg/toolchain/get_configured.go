@@ -55,7 +55,7 @@ func configuredToolVersionList(installer *Installer, pin string, opts *versionOp
 		return ToolVersionList{}, err
 	}
 	versions = dedupeAndSort(versions)
-	installed := markInstalled(installer, owner, repo, versions)
+	installed := markSelectedInstalled(installer, name, owner, repo, versions)
 	entries := make([]ToolVersionListEntry, 0, len(versions))
 	for _, version := range versions {
 		entries = append(entries, ToolVersionListEntry{Version: version, Installed: installed[version], Default: version == defaultVersion})

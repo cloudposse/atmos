@@ -120,6 +120,12 @@ esac`), 0o700))
 		"project/absent": map[string]any{"type": "system", "managers": map[string]any{"brew": "absent"}},
 		"project/ready":  map[string]any{"type": "system", "managers": map[string]any{"brew": "ready"}},
 	}}}}}
+	// A higher priority catalog defines both IDs with their package mappings
+	// reversed. Filtering the named "project" result must inspect its own recipe.
+	cfg.Toolchain.Registries = append(cfg.Toolchain.Registries, schema.ToolchainRegistry{Name: "other", Type: "atmos", Priority: 200, Tools: map[string]any{
+		"project/absent": map[string]any{"type": "system", "managers": map[string]any{"brew": "ready"}},
+		"project/ready":  map[string]any{"type": "system", "managers": map[string]any{"brew": "absent"}},
+	}})
 	prev := toolchain.GetAtmosConfig()
 	toolchain.SetAtmosConfig(cfg)
 	t.Cleanup(func() { toolchain.SetAtmosConfig(prev) })
@@ -141,4 +147,14 @@ esac`), 0o700))
 	cfg.Toolchain.Prefer = []string{"unknown"}
 	_, err = performSearch(t.Context(), reg, "project", searchFlags{installedOnly: true})
 	require.ErrorContains(t, err, "unknown")
+}
+
+func TestSearchShowsUnsupportedBackend(t *testing.T) {
+	unsupported := &toolchainregistry.Tool{Type: "mise", Name: "node", Locator: "mise:team/node", Unavailable: "no supported mise backend (core:node)"}
+	supported := &toolchainregistry.Tool{Type: "mise", Name: "jq", Locator: "mise:team/jq", Backend: "aqua:jqlang/jq"}
+	table := buildSearchTable([]*toolchainregistry.Tool{unsupported, supported})
+	require.Contains(t, table, "unsupported backend")
+	require.Contains(t, table, "aqua:jqlang/jq")
+	showInstallHint([]*toolchainregistry.Tool{unsupported})
+	showInstallHint([]*toolchainregistry.Tool{unsupported, supported})
 }

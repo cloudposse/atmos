@@ -46,7 +46,18 @@ var ErrCatalogUnavailableOffline = errors.New("registry catalog unavailable offl
 
 var errNoMiseBackend = errors.New("no supported mise backend")
 
-var miseID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+const aquaIDPart = `[A-Za-z0-9_][A-Za-z0-9._-]*`
+
+var (
+	miseID        = regexp.MustCompile("^" + aquaIDPart + "/" + aquaIDPart + "$")
+	aquaPackageID = regexp.MustCompile("^" + aquaIDPart + "/" + aquaIDPart + "(/" + aquaIDPart + ")?$")
+)
+
+// ValidAquaPackageID checks Aqua's owner/repo and owner/repo/package identities.
+func ValidAquaPackageID(id string) bool {
+	defer perf.Track(nil, "registry.ValidAquaPackageID")()
+	return aquaPackageID.MatchString(id)
+}
 
 // ValidBackendID checks the owner/repo identifier used by native recipes.
 func ValidBackendID(id string) bool {
@@ -83,7 +94,7 @@ func (c *miseCatalog) add(name string, data []byte) error {
 	}
 	for _, backend := range entry.Backends {
 		full, _ := backendInfo(backend)
-		if target, ok := strings.CutPrefix(full, aquaPrefix); ok && miseID.MatchString(target) {
+		if target, ok := strings.CutPrefix(full, aquaPrefix); ok && aquaPackageID.MatchString(target) {
 			c.byTarget[target] = append(c.byTarget[target], name)
 		}
 	}
@@ -128,7 +139,7 @@ func backendTarget(e *miseEntry, version string) (string, error) {
 		full, opts := backendInfo(raw)
 		candidates = append(candidates, full)
 		target, aqua := strings.CutPrefix(full, aquaPrefix)
-		if !aqua || !miseID.MatchString(target) {
+		if !aqua || !aquaPackageID.MatchString(target) {
 			continue
 		}
 		if !backendPlatformEligible(opts, platform) {
@@ -277,7 +288,7 @@ func (r *miseRegistry) GetToolWithVersion(owner, repo, v string) (*Tool, error) 
 	}
 	clone := *t
 	clone.Registry = r.config.Name
-	clone.Backend = aquaPrefix + id
+	clone.BindAquaPackage(id)
 	return &clone, nil
 }
 
@@ -328,7 +339,7 @@ func (r *miseRegistry) rows(ctx context.Context, q string, offset, limit int) ([
 		if !e.matches(name, q) && !strings.EqualFold(locator, q) {
 			continue
 		}
-		id, _ := backendTarget(&e, "")
+		id, unavailable := backendTarget(&e, "")
 		owner, repo, _ := strings.Cut(id, "/")
 		if repo == "" {
 			owner, repo = miseType, name
@@ -336,6 +347,8 @@ func (r *miseRegistry) rows(ctx context.Context, q string, offset, limit int) ([
 		t := &Tool{Name: name, Locator: locator, searchAliases: e.Aliases, RepoOwner: owner, RepoName: repo, Type: miseType, Registry: r.config.Name}
 		if id != "" {
 			t.Backend = aquaPrefix + id
+		} else if unavailable != nil {
+			t.Unavailable = unavailable.Error()
 		}
 		rows = append(rows, t)
 	}

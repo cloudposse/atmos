@@ -6,4 +6,4 @@
        hashicorp/terraform           http                atmos-inline
       example/terraform-helper      github_release      atmos-inline
 
-💡 Use atmos toolchain info <tool> for details 💡 Use atmos toolchain install <tool>@<version> to install
+💡 Use atmos toolchain info <tool> for details 💡 Use atmos toolchain install <tool>@<version> to install a supported tool

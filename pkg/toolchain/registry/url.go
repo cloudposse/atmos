@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 
@@ -206,6 +207,9 @@ func (ur *URLRegistry) GetTool(owner, repo string) (*Tool, error) {
 		fmt.Sprintf("%s/%s/registry.yaml", baseURL, repo),
 	}
 
+	if strings.Contains(repo, "/") {
+		possibleURLs = possibleURLs[:1]
+	}
 	for _, url := range possibleURLs {
 		tool, err := ur.fetchFromURL(url)
 		if err == nil {
@@ -372,8 +376,13 @@ func (ur *URLRegistry) loadIndex() error {
 // cachePackages caches all packages from the index file.
 func (ur *URLRegistry) cachePackages(packages []Tool) {
 	for i := range packages {
-		tool := normalizeURLTool(&packages[i])
-		ur.indexCache[tool.RepoOwner+"/"+tool.RepoName] = tool
+		tool := &packages[i]
+		id := tool.RepoOwner + "/" + tool.RepoName
+		if strings.Count(tool.Name, "/") == 2 && ValidAquaPackageID(tool.Name) {
+			id = tool.Name
+			tool.Name = path.Base(id)
+		}
+		ur.indexCache[id] = normalizeURLTool(tool)
 	}
 }
 

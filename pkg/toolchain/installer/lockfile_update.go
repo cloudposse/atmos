@@ -70,7 +70,8 @@ func resolveDefaultInstallPath(installPath string) string {
 // tree by the time the error is returned -- exactly the supply-chain guarantee use_lock_file
 // exists to provide. See docs/fixes for the incident this closes.
 func (i *Installer) checkLockFileChecksumMismatch(tool *registry.Tool, version string, result *verification.Result) error {
-	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
+	owner, repo := tool.PackageCoordinates()
+	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
 		return err
 	}
 	if i.frozenLockFile && (result == nil || result.Checksum == "") {
@@ -86,7 +87,7 @@ func (i *Installer) checkLockFileChecksumMismatch(tool *registry.Tool, version s
 		}
 		return fmt.Errorf("load installer lockfile: %w", err)
 	}
-	toolName := tool.RepoOwner + "/" + tool.RepoName
+	toolName := packageLockID(tool)
 	platform := runtime.GOOS + "_" + runtime.GOARCH
 	existingChecksum := lookupLockedChecksum(lf, toolName, version, platform)
 	if existingChecksum == "" || existingChecksum == result.Checksum {
@@ -149,7 +150,7 @@ func (i *Installer) writeVerifiedLockEntry(tool *registry.Tool, version, assetUR
 		}
 		lf = newInstallerLockFile()
 	}
-	toolName := tool.RepoOwner + "/" + tool.RepoName
+	toolName := packageLockID(tool)
 	if i.verifyAgainstLock {
 		existing := lookupLockedChecksum(lf, toolName, version, runtime.GOOS+"_"+runtime.GOARCH)
 		if existing != "" {

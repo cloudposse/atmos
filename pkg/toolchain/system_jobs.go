@@ -79,6 +79,12 @@ func (p *packagePlan) runJobs(ctx context.Context) error {
 	} else {
 		err = work(func(batch.Event) {})
 	}
+	p.completedNative = make(map[string]string, len(jobs.results))
+	for i, outcome := range jobs.results {
+		if outcome.result == resultInstalled || outcome.result == resultSkipped {
+			p.completedNative[native[i]] = items[i].version
+		}
+	}
 	printPackageResults(append(jobs.results, jobs.hostResults...), p.skipped, err)
 	return err
 }
@@ -95,6 +101,17 @@ type packageWorkers struct {
 	results, hostResults []packageOutcome
 }
 
+func nativeInstallVersion(name, spec, version string) (string, error) {
+	if version == "" {
+		lookup, err := resolveVersionFromToolVersions(name, spec)
+		if err != nil {
+			return "", err
+		}
+		version = lookup.version
+	}
+	return version, ValidateVersionSpec(version)
+}
+
 func prepareNativeJobs(inst *Installer, native []string) ([]toolInfo, error) {
 	items := make([]toolInfo, len(native))
 	for i, spec := range native {
@@ -102,14 +119,8 @@ func prepareNativeJobs(inst *Installer, native []string) ([]toolInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		if v == "" {
-			lookup, err := resolveVersionFromToolVersions(name, spec)
-			if err != nil {
-				return nil, err
-			}
-			v = lookup.version
-		}
-		if err := ValidateVersionSpec(v); err != nil {
+		v, err = nativeInstallVersion(name, spec, v)
+		if err != nil {
 			return nil, err
 		}
 		scoped, owner, repo, err := inst.BindToolSpec(name, v)

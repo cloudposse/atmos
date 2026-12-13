@@ -130,6 +130,6 @@ func (t *toolIdentity) providesExecutable(name, version, executable string) bool
 	if recipe != nil {
 		return recipe.BinaryName == executable || recipe.Name == executable
 	}
-	id, err := t.identity(name, version, t.localOnly)
+	id, err := t.discoverIdentity(name, version, !t.localOnly)
 	return err == nil && filepath.Base(id) == executable
 }

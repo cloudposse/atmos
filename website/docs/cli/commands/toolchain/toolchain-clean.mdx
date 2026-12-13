@@ -56,6 +56,9 @@ atmos toolchain clean --cache-only
 ```
 
 Removes cached downloads and registry data, including remote mise catalog archives.
+Atmos keeps the provider identity for each installed Aqua or mise shorthand with
+the installation. With the same registry configuration, installed versions remain
+available to offline commands such as `atmos toolchain env`.
 When the cache and install directories overlap, Atmos deletes only files it can
 identify as cache entries. Installed binaries, Nix profiles, lockfiles and
 unrecognized files stay in place. Use `--dry-run` to preview the cleanup.
