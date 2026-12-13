@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -176,6 +177,7 @@ func (m *manager) IntegrationFailures() error {
 
 // findIntegrationsForIdentity returns integration names that reference the given identity.
 // If autoProvisionOnly is true, only returns integrations with auto_provision enabled (defaults to true).
+// The names are sorted, so the order is the same on every invocation.
 func (m *manager) findIntegrationsForIdentity(identityName string, autoProvisionOnly bool) []string {
 	if m.config == nil || m.config.Integrations == nil {
 		return nil
@@ -215,6 +217,10 @@ func (m *manager) findIntegrationsForIdentity(identityName string, autoProvision
 
 		result = append(result, name)
 	}
+	// Map iteration order is random. Sort by name so the integrations run, and contribute
+	// their environment, in the same order on every invocation: with several kubeconfig
+	// files, the first one supplies the current context.
+	sort.Strings(result)
 	return result
 }
 

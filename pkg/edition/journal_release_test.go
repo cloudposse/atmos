@@ -29,7 +29,7 @@ const releaseBoundaryHeader = `# The latest published Atmos release and the edit
 # Update this file whenever a release is published (see "Release boundary" in
 # docs/prd/editions.md). From the commit the release was built from, run:
 #
-#   ATMOS_REGENERATE_EDITION_RELEASE=v1.235.0@2026-11-25 go test ./pkg/edition -run TestJournalReleaseBoundary
+#   ATMOS_REGENERATE_EDITION_RELEASE=v1.235.1@2026-12-06 go test ./pkg/edition -run TestJournalReleaseBoundary
 `
 
 type releaseBoundary struct {
@@ -100,12 +100,14 @@ func releaseBoundaryViolations(entries []Entry, boundary *releaseBoundary) []str
 		}
 		violations = append(violations, fmt.Sprintf(
 			"unreleased journal entry %s is dated on or before %s (%s); date it after the latest published release",
-			id, boundary.Version, boundary.Date))
+			id, boundary.Version, boundary.Date,
+		))
 	}
 	for _, entry := range boundary.Entries {
 		if !present[entry] {
 			violations = append(violations, fmt.Sprintf(
-				"journal entry %s shipped in %s and must keep its date", entry, boundary.Version))
+				"journal entry %s shipped in %s and must keep its date", entry, boundary.Version,
+			))
 		}
 	}
 	return violations

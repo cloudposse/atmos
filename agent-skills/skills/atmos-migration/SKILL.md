@@ -58,8 +58,9 @@ For full tutorials for end users, see:
   [from-terragrunt.md](references/from-terragrunt.md) for agent recipes
 - [Migrating from Fogg](https://atmos.tools/migration/fogg) -- see
   [from-fogg.md](references/from-fogg.md) for adoption and behavioral parity
-- Migrating from Terramate -- see [from-terramate.md](references/from-terramate.md)
-  (no atmos.tools tutorial yet)
+- [Migrating from Terramate](https://atmos.tools/migration/terramate) — start with
+  [native inventory](references/from-terramate.md#inventory-existing-stacks) when the team wants
+  discovery or affected reporting. Use the conversion recipes when it wants Atmos to own execution.
 - [Migrating from Makefiles](https://atmos.tools/migration/makefile)
 - [Migrating from Justfiles](https://atmos.tools/migration/justfile)
 - [Migrating from Taskfile.yml](https://atmos.tools/migration/taskfile)

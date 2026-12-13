@@ -216,12 +216,28 @@ func isValidContainerCleanup(value string) bool {
 	return value == "" || value == container.CleanupAlways || value == container.CleanupOnSuccess || value == container.CleanupNever
 }
 
-func invalidContainerField(step *schema.WorkflowStep, field, value, explanation string) error {
+// invalidContainerField reports a field whose value is not acceptable. The explanation names the
+// step, the field and (when there is one) the offending value; hint says how to fix it.
+func invalidContainerField(step *schema.WorkflowStep, field, value, hint string) error {
+	builder := errUtils.Build(errUtils.ErrStepFieldInvalid).
+		WithContext("step", step.Name).
+		WithContext("field", field)
+	if value == "" {
+		builder = builder.WithExplanationf("Step `%s` has an invalid `%s`.", step.Name, field)
+	} else {
+		builder = builder.WithContext("value", value).
+			WithExplanationf("Step `%s` has an invalid `%s` (got `%s`).", step.Name, field, value)
+	}
+	return builder.WithHint(hint).Err()
+}
+
+// missingContainerField reports a required field that is not set.
+func missingContainerField(step *schema.WorkflowStep, field, hint string) error {
 	return errUtils.Build(errUtils.ErrStepFieldRequired).
 		WithContext("step", step.Name).
 		WithContext("field", field).
-		WithContext("value", value).
-		WithExplanationf("%s (got `%s`)", explanation, value).
+		WithExplanationf("Step `%s` is missing required field `%s`.", step.Name, field).
+		WithHint(hint).
 		Err()
 }
 

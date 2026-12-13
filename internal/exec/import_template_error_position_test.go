@@ -199,3 +199,20 @@ vars:
 	assert.Equal(t, "dev", settings["label"])
 	assert.Equal(t, "DEV", stackVars(t, res)["label"])
 }
+
+// TestImportContextValueWithCustomDelimiters verifies that resolving and deferring context values
+// follow the configured template delimiters.
+func TestImportContextValueWithCustomDelimiters(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	template := `vars:
+  label: '[[ .payload ]]'
+  later: '[[ .deferred ]]'
+`
+	context := "      payload: \"[[ .name ]]\"\n      name: blue\n      deferred: \"it's [[ .vars.root_domain ]]\"\n"
+	res := loadImportedStack(t, atmosConfig, context, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, "blue", vars["label"])
+	assert.Equal(t, "it's [[ .vars.root_domain ]]", vars["later"])
+}

@@ -1,3 +1,4 @@
+import StackExample from '@site/src/components/StackExample';
 import React from 'react';
 import YamlFunctionAvailability from '@site/src/components/YamlFunctionAvailability';
 // Import the original mapper
@@ -14,5 +15,6 @@ export default {
   // Re-use the default mapping
   ...MDXComponents,
   YamlFunctionAvailability,
+  StackExample,
   FAIcon: FontAwesomeIcon, // Make the FontAwesomeIcon component available in MDX as <icon />.
 };

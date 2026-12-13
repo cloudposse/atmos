@@ -93,6 +93,10 @@ FLAGS
 
   -h, --help                     help for repo-config
 
+      --label stringArray        Alias for --labels, for example --label=atlantis:true
+
+      --labels stringArray       Select components matching every metadata label (repeatable, key=value or key:value)
+
       --output-path string       Output path to write atlantis.yaml file
 
       --project-template string  Atlantis project template name
@@ -112,6 +116,10 @@ FLAGS
                                  encrypted PEM block
 
       --stacks string            Generate Atlantis projects for the specified stacks only (comma-separated values).
+
+      --tag strings              Alias for --tags
+
+      --tags strings             Select components matching any metadata tag (repeatable or comma-separated)
 
       --verbose                  Print more detailed output when cloning and checking out the Git repository
 

@@ -54,16 +54,19 @@ func TestComponentMetadataValidatesModesAndOptions(t *testing.T) {
 		}
 		return metadata
 	}
+	require.NoError(t, ValidateComponent(Binding{Capability: ComponentDiscovery, Directory: directory, Metadata: base(map[string]any{"import_fields": []any{"inputs", "deployment"}})}))
 	option := map[string]any{"name": "level", "type": "string", "description": "Level.", "commands": []any{"plan"}}
 	require.NoError(t, ValidateComponent(Binding{Name: "tool", Directory: directory, Metadata: base(map[string]any{
 		"modes": []any{"native", "executable"}, "options": []any{option},
 	})}))
 	for name, extra := range map[string]map[string]any{
-		"unknown mode":        {"modes": []any{"fast"}},
-		"empty modes":         {"modes": []any{}},
-		"modes not a list":    {"modes": "native"},
-		"options not a list":  {"options": "level"},
-		"option without help": {"options": []any{map[string]any{"name": "level", "type": "string", "commands": []any{"plan"}}}},
+		"undeclared import field":         {"import_fields": []any{"unknown"}},
+		"import fields outside discovery": {"import_fields": []any{"inputs"}},
+		"unknown mode":                    {"modes": []any{"fast"}},
+		"empty modes":                     {"modes": []any{}},
+		"modes not a list":                {"modes": "native"},
+		"options not a list":              {"options": "level"},
+		"option without help":             {"options": []any{map[string]any{"name": "level", "type": "string", "commands": []any{"plan"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

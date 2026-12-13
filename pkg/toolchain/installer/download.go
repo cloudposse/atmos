@@ -23,6 +23,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/toolchain/internal/downloadidle"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 )
 
@@ -32,8 +33,10 @@ const (
 	downloadRetryMaxDelay     = 10 * time.Second
 )
 
+var errDownloadStalled = errors.New("tool download timed out")
+
 // downloadAsset downloads an asset to the cache directory.
-func (i *Installer) downloadAsset(url string) (string, error) {
+func (i *Installer) downloadAsset(ctx context.Context, url string) (string, error) {
 	defer perf.Track(nil, "Installer.downloadAsset")()
 
 	// Create cache directory if it doesn't exist.
@@ -52,7 +55,7 @@ func (i *Installer) downloadAsset(url string) (string, error) {
 	// URL's metadata.
 	lock := filelock.New(cachePath + ".lock")
 	var assetPath string
-	err := lock.WithExclusive(context.Background(), func() error {
+	err := lock.WithExclusive(ctx, func() error {
 		if _, statErr := os.Stat(cachePath); statErr == nil {
 			if cachedAssetMatchesURL(cachePath, url) {
 				log.Debug("Using cached asset", filenameKey, filename)
@@ -65,7 +68,7 @@ func (i *Installer) downloadAsset(url string) (string, error) {
 
 		log.Debug("Downloading asset", filenameKey, filename)
 		var downloadErr error
-		assetPath, downloadErr = downloadToCacheWithProgress(url, cachePath, i.downloadProgress)
+		assetPath, downloadErr = downloadToCacheWithProgress(ctx, url, cachePath, i.downloadIdleTimeout, i.downloadProgress)
 		if downloadErr != nil {
 			return downloadErr
 		}
@@ -112,11 +115,15 @@ func cacheSourceURLPath(cachePath string) string {
 
 // downloadToCache downloads a URL to the specified cache path.
 func downloadToCache(url, cachePath string) (string, error) {
-	return downloadToCacheWithProgress(url, cachePath, nil)
+	return downloadToCacheWithProgress(context.Background(), url, cachePath, schema.DefaultToolchainDownloadIdleTimeout, nil)
 }
 
-func downloadToCacheWithProgress(url, cachePath string, progress func(downloaded, total int64)) (string, error) {
+func downloadToCacheWithProgress(ctx context.Context, url, cachePath string, idleTimeout time.Duration, progress func(downloaded, total int64)) (string, error) {
 	defer perf.Track(nil, "downloadToCache")()
+
+	if idleTimeout <= 0 {
+		idleTimeout = schema.DefaultToolchainDownloadIdleTimeout
+	}
 
 	maxAttempts := downloadRetryMaxAttempts
 	initialDelay := downloadRetryInitialDelay
@@ -132,12 +139,12 @@ func downloadToCacheWithProgress(url, cachePath string, progress func(downloaded
 	var lastErr error
 	attempts := 0
 	err := retry.WithPredicate(
-		context.Background(),
+		ctx,
 		retryConfig,
 		func() error {
 			attempts++
 			var downloadErr error
-			result, downloadErr = downloadToCacheOnceWithProgress(url, cachePath, progress)
+			result, downloadErr = downloadToCacheOnceWithProgress(ctx, url, cachePath, idleTimeout, progress)
 			if downloadErr != nil {
 				lastErr = downloadErr
 			}
@@ -146,6 +153,9 @@ func downloadToCacheWithProgress(url, cachePath string, progress func(downloaded
 		isRetryableDownloadError,
 	)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
 		if lastErr != nil && isRetryableDownloadError(lastErr) {
 			// Tag the final error as retryable (even though retries are now exhausted) so
 			// downloadAssetWithVersionFallback can still treat it as fallback-eligible: a
@@ -159,7 +169,7 @@ func downloadToCacheWithProgress(url, cachePath string, progress func(downloaded
 	return result, nil
 }
 
-func downloadToCacheOnceWithProgress(url, cachePath string, progress func(downloaded, total int64)) (string, error) {
+func downloadToCacheOnceWithProgress(ctx context.Context, url, cachePath string, idleTimeout time.Duration, progress func(downloaded, total int64)) (string, error) {
 	// The default GitHub host allowlist (pkg/http's isGitHubHost) does not include bare
 	// github.com, only api.github.com/raw.githubusercontent.com/uploads.github.com, so
 	// release-download URLs built by BuildAssetURL (github.com/<owner>/<repo>/releases/
@@ -171,19 +181,26 @@ func downloadToCacheOnceWithProgress(url, cachePath string, progress func(downlo
 	// so the token is never leaked to the storage host.
 	toolchainHost := github.ToolchainEndpoints().Host
 	client := httpClient.NewDefaultClient(
-		httpClient.WithGitHubToken(github.GetGitHubToken()),
+		// The watchdog bounds inactivity throughout the request, including redirects.
+		httpClient.WithTimeout(0),
+		httpClient.WithGitHubToken(github.GetGitHubTokenContext(ctx)),
 		httpClient.WithGitHubHostMatcher(func(host string) bool {
 			return host == "api.github.com" || host == "raw.githubusercontent.com" || host == "uploads.github.com" || host == toolchainHost
 		}),
 	)
 
-	req, err := http.NewRequest("GET", url, nil)
+	requestCtx, watchdog := downloadidle.New(ctx, idleTimeout, errDownloadStalled)
+	defer watchdog.Stop()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("%w: failed to create request: %w", ErrHTTPRequest, err)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if cause := context.Cause(requestCtx); cause != nil {
+			err = cause
+		}
 		requestErr := &downloadRequestError{url: url, err: err}
 		return "", errors.Join(errUtils.ErrDownloadRetryable, errUtils.Build(errUtils.ErrDownloadFailed).
 			WithCause(requestErr).
@@ -202,7 +219,13 @@ func downloadToCacheOnceWithProgress(url, cachePath string, progress func(downlo
 		return "", buildDownloadError(url, resp.StatusCode)
 	}
 
-	return writeResponseToCacheWithProgress(resp.Body, cachePath, resp.ContentLength, progress)
+	path, err := writeResponseToCacheWithProgress(watchdog.Reader(resp.Body), cachePath, resp.ContentLength, progress)
+	if err != nil {
+		if cause := context.Cause(requestCtx); errors.Is(cause, errDownloadStalled) {
+			return "", errors.Join(err, cause)
+		}
+	}
+	return path, err
 }
 
 func isRetryableDownloadError(err error) bool {
@@ -415,18 +438,18 @@ type downloadFallbackResult struct {
 
 // downloadAssetWithVersionFallback tries the asset URL as-is, then with 'v' prefix or without, if the
 // primary URL is not found or exhausts its retries.
-func (i *Installer) downloadAssetWithVersionFallback(tool *registry.Tool, version, assetURL string) (downloadFallbackResult, error) {
+func (i *Installer) downloadAssetWithVersionFallback(ctx context.Context, tool *registry.Tool, version, assetURL string) (downloadFallbackResult, error) {
 	defer perf.Track(nil, "Installer.downloadAssetWithVersionFallback")()
 
-	assetPath, err := i.downloadAsset(assetURL)
+	assetPath, err := i.downloadAsset(ctx, assetURL)
 	if err == nil {
 		return downloadFallbackResult{assetPath: assetPath, effectiveURL: assetURL, effectiveVersion: version}, nil
 	}
-	if !isVersionFallbackEligible(err) {
+	if ctx.Err() != nil || !isVersionFallbackEligible(err) {
 		return downloadFallbackResult{}, err
 	}
 
-	return i.tryFallbackVersion(tool, version, assetURL, err)
+	return i.tryFallbackVersion(ctx, tool, version, assetURL, err)
 }
 
 // isVersionFallbackEligible reports whether a primary-URL download failure is worth retrying with an
@@ -441,7 +464,7 @@ func isVersionFallbackEligible(err error) bool {
 // Uses the tool's VersionPrefix if set, otherwise falls back to the standard "v" prefix.
 // On success it returns the fallback version so callers can render archive paths
 // (files[].src) with the same prefix that produced the working download.
-func (i *Installer) tryFallbackVersion(tool *registry.Tool, version, assetURL string, originalErr error) (downloadFallbackResult, error) {
+func (i *Installer) tryFallbackVersion(ctx context.Context, tool *registry.Tool, version, assetURL string, originalErr error) (downloadFallbackResult, error) {
 	defer perf.Track(nil, "Installer.tryFallbackVersion")()
 
 	// Use tool-specific prefix (e.g., "jq-") if available, otherwise use standard "v".
@@ -467,7 +490,7 @@ func (i *Installer) tryFallbackVersion(tool *registry.Tool, version, assetURL st
 	}
 
 	log.Debug("Primary asset URL failed, trying fallback version", "original", assetURL, "fallback", fallbackURL)
-	assetPath, err := i.downloadAsset(fallbackURL)
+	assetPath, err := i.downloadAsset(ctx, fallbackURL)
 	if err == nil {
 		return downloadFallbackResult{assetPath: assetPath, effectiveURL: fallbackURL, effectiveVersion: fallbackVersion}, nil
 	}
