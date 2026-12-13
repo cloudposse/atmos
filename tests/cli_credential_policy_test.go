@@ -198,9 +198,14 @@ commands:
         vars:
           SCRIPT_GREETING: hello
           SCRIPT_OVERRIDE: exported
+          SCRIPT_SPLIT: exported
+      - type: env
+        export: false
+        vars:
+          SCRIPT_SPLIT: template
       - type: script
         interpreter: sh
-        script: 'test "$SCRIPT_GREETING" = hello && test "$SCRIPT_OVERRIDE" = command && test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
+        script: 'test "$SCRIPT_GREETING" = hello && test "$SCRIPT_OVERRIDE" = command && test "$SCRIPT_SPLIT" = exported && test "{{ .Env.SCRIPT_SPLIT }}" = template && test -z "$AWS_ACCESS_KEY_ID" && echo child-launched'
   - name: group
     default: nested
     commands:
