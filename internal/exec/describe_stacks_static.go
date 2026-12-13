@@ -5,6 +5,7 @@ import (
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
+	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -42,6 +43,7 @@ func (p *describeStacksProcessor) resolveStackName(file, manifest string, info s
 	if !p.staticOnly {
 		return ResolveStackName(p.atmosConfig, file, manifest, info, vars)
 	}
+	_, partial := merge.TakeMapDefault(vars)
 	if manifest != "" {
 		name, err := cfg.StaticStackManifestName(p.atmosConfig, file, manifest)
 		return name, schema.Context{}, err
@@ -52,7 +54,13 @@ func (p *describeStacksProcessor) resolveStackName(file, manifest string, info s
 		}
 		return ResolveStackName(p.atmosConfig, file, "", info, literalsource.RestoreMap(vars))
 	}
-	name, err := cfg.RenderStaticStackName(p.atmosConfig, p.atmosConfig.Stacks.NameTemplate, file, info.ComponentSection)
+	source := p.atmosConfig.Stacks.NameTemplate
+	if partial {
+		if err := cfg.ValidateStaticStackNamePartialVars(source, file, vars); err != nil {
+			return "", schema.Context{}, err
+		}
+	}
+	name, err := cfg.RenderStaticStackName(p.atmosConfig, source, file, info.ComponentSection)
 	return name, schema.Context{}, err
 }
 

@@ -42,6 +42,24 @@ func RenderStaticStackName(config *schema.AtmosConfiguration, source, file strin
 	return output.String(), nil
 }
 
+// ValidateStaticStackNamePartialVars checks that a name template can read from
+// vars even when additional top-level keys may exist. It checks both arms of
+// template branches and leaves value validation to the caller.
+func ValidateStaticStackNamePartialVars(source, file string, vars map[string]any) error {
+	tmpl, err := template.New("static-stack-name").Parse(source)
+	if err != nil {
+		return staticStackNameError(file, err)
+	}
+	inputs := staticNameInputs{
+		partialVars: true,
+		section:     map[string]any{"vars": vars},
+	}
+	if inputs.unresolvedNode(tmpl.Root) {
+		return staticStackNameError(file, errUtils.ErrTemplateEvaluation)
+	}
+	return nil
+}
+
 func staticStackNameError(file string, err error) error {
 	return fmt.Errorf("%w: cannot determine stack name for %q without evaluating dynamic expressions: %w", errUtils.ErrTemplateEvaluation, file, err)
 }
