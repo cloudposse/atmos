@@ -214,15 +214,15 @@ more depth. If a name is not listed here, check that page before concluding it d
 - `fs.remove(path, recursive=False)`: delete a file, symlink, or empty directory; `recursive=True` deletes a tree
   and succeeds when the path is missing (`rm -rf`). Empty paths and filesystem roots are rejected.
 - `fs.digest(path, algorithm="sha256")`: streams the file through `md5`, `sha1`, `sha256`, or `sha512` and returns
-  lowercase hex, never loading the file into memory. Paths resolve like `fs.read_file`. Prefer it over
+  lowercase hex. Paths resolve like `fs.read_file`. Prefer it over
   `digest.sha256(fs.read_file(path))` for large files.
 - `fs.lock(paths, function, args=None, kwargs=None, wait=False, timeout="")`: holds an exclusive advisory lock on
   one lock file or a list of them (created `0o600` when missing; parent must exist) while `function` runs, and
   returns its value. Locks are acquired in sorted canonical order, so scripts locking the same set never
   deadlock, and a partial acquisition is released on failure. `wait=False` fails at once when another holder has
   a lock; `wait=True` blocks, bounded by `timeout` (which requires `wait=True`). `function` has its own `defer`
-  stack, which runs while the locks are still held. Locks coordinate processes on one host (not a distributed
-  lock) and are advisory: other programs must lock the same file too.
+  stack, which runs while the locks are still held. Locks coordinate processes on one host and are
+  advisory: other programs must lock the same file too.
 - `yaml.decode(content)`: one YAML data document as dictionaries, lists, and scalars;
   empty input returns `None`. Mapping keys must be strings. Duplicate keys, multiple
   documents, non-finite numbers, and recursive aliases fail. Tags do not execute
