@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -249,7 +250,43 @@ func (b *Bundle) RulesFor(kind InputKind) []Rule {
 	return rules
 }
 
+var outputName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// Native Terraform CI can publish these keys for single-component or aggregate plans.
+var nativePlanOutputs = []string{
+	"has_changes", "has_errors", "exit_code",
+	"resources_to_create", "resources_to_change", "resources_to_replace", "resources_to_destroy",
+	"stack", "component", "command", "summary",
+	"components_total", "components_succeeded", "components_failed", "components_changed", "components_no_changes", "components_skipped",
+}
+
+// policyOutputs keeps YAML scalar coercion from turning booleans or null into routes.
+type policyOutputs map[string]string
+
+func (o *policyOutputs) UnmarshalYAML(node *yaml.Node) error {
+	defer perf.Track(nil, "policy.policyOutputs.UnmarshalYAML")()
+
+	var values map[string]any
+	if err := node.Decode(&values); err != nil {
+		return err
+	}
+	outputs := make(policyOutputs, len(values))
+	for key, value := range values {
+		literal, ok := value.(string)
+		if !ok || !outputName.MatchString(key) {
+			return fmt.Errorf("%w: output %q requires a lowercase identifier and a string value", errUtils.ErrPolicyInvalid, key)
+		}
+		if slices.Contains(nativePlanOutputs, key) {
+			return fmt.Errorf("%w: output %q is reserved for native Terraform plan reporting", errUtils.ErrPolicyInvalid, key)
+		}
+		outputs[key] = literal
+	}
+	*o = outputs
+	return nil
+}
+
 type planPolicyItem struct {
+	Outputs      policyOutputs           `yaml:"outputs"`
 	Checks       map[string]ContextCheck `yaml:"checks"`
 	OPA          *opaPolicyConfig        `yaml:"opa"`
 	Schema       *schemaPolicyConfig     `yaml:"schema"`
@@ -484,6 +521,13 @@ func (p *planPolicyItem) validateEffects(name string) error {
 	if (p.Action == "require_approval") != (len(p.Approvals) > 0) {
 		return fmt.Errorf("%w: approvals require action: require_approval and at least one requirement", errUtils.ErrPolicyInvalid)
 	}
+	if p.Action == "set_outputs" {
+		if p.On != TerraformPlan || len(p.Outputs) == 0 {
+			return fmt.Errorf("%w: set_outputs requires terraform.plan and a nonempty outputs map", errUtils.ErrPolicyInvalid)
+		}
+	} else if p.Outputs != nil {
+		return fmt.Errorf("%w: outputs requires action: set_outputs", errUtils.ErrPolicyInvalid)
+	}
 	if err := validateFileSelector(p.On, p.Files); err != nil {
 		return err
 	}
@@ -492,7 +536,7 @@ func (p *planPolicyItem) validateEffects(name string) error {
 
 func (p *planPolicyItem) supportsInputAndAction() bool {
 	supportedInput := slices.Contains([]InputKind{TerraformPlan, Operation, AtmosAffected, Function, Command, ComponentCommand, Source, Plugin, File, Auth}, p.On) || IsErrorEvent(p.On)
-	return supportedInput && slices.Contains([]string{"deny", "hooks", "require_approval", "retry"}, p.Action)
+	return supportedInput && slices.Contains([]string{"deny", "hooks", "require_approval", "retry", "set_outputs"}, p.Action)
 }
 
 func (p *planPolicyItem) validateHookEffects() error {
@@ -551,7 +595,7 @@ func (p *planPolicyItem) resolveExpression(document, name string) (Rule, error) 
 	return Rule{
 		Description: p.Description, Events: p.Events,
 		Checks: p.Checks, ID: document + "/" + name, On: p.On, Engine: p.Engine, Expression: p.Rule, Match: p.Match,
-		Files: p.Files, Parameters: parameters, RequiredCI: p.RequiredCI, Effects: Effects{Retry: retryConfig, Deny: p.Action == "deny", Reason: p.Reason, Hooks: p.Hooks, Approvals: approvals},
+		Files: p.Files, Parameters: parameters, RequiredCI: p.RequiredCI, Effects: Effects{Outputs: p.Outputs, Retry: retryConfig, Deny: p.Action == "deny", Reason: p.Reason, Hooks: p.Hooks, Approvals: approvals},
 	}, nil
 }
 
