@@ -22,6 +22,7 @@ import (
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -638,6 +639,10 @@ func processYAMLConfigFilesWithOptions(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	inputs, err = addScriptStackInputs(inputs, stacksBasePath, atmosConfig, loadOptions)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	if loadOptions != nil && loadOptions.selectedStack != "" {
 		inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
 			if input.document == nil || input.document.Name == "" {
@@ -796,6 +801,14 @@ func processYAMLConfigFilesWithOptions(
 			return nil, nil, nil, nil, result.err
 		}
 
+		if atmosConfig != nil && len(atmosConfig.ScriptStacks) > 0 && !inputs[result.index].computed {
+			name, _ := result.finalConfig[cfg.NameSectionName].(string)
+			name, _ = literalsource.Decode(name)
+			if _, shadowed := atmosConfig.ScriptStacks[name]; shadowed {
+				continue
+			}
+		}
+
 		// Store merge context for this stack file if provenance tracking is enabled.
 		if atmosConfig != nil && atmosConfig.TrackProvenance && result.mergeContext != nil && result.mergeContext.IsProvenanceEnabled() {
 			SetMergeContextForStack(result.stackFileName, result.mergeContext)
@@ -813,6 +826,9 @@ func processYAMLConfigFilesWithOptions(
 		deferredContextsResult[result.stackFileName] = result.deferredContexts
 	}
 
+	if atmosConfig != nil && len(atmosConfig.ScriptStacks) != 0 {
+		listResult = slices.DeleteFunc(listResult, func(doc StackDocument) bool { return doc.YAML == "" })
+	}
 	return listResult, mapResult, rawStackConfigs, deferredContextsResult, nil
 }
 
@@ -1288,13 +1304,6 @@ func processYAMLConfigFileWithContextInternal(
 
 	// Use uncached file reads when provenance tracking is enabled to ensure YAML position tracking works correctly.
 	stackYamlConfig, hclPositions, err := manifestSource(filePath, atmosConfig.TrackProvenance, loadOptions)
-	// A selected document belongs only to this root load. Imports, including an
-	// indirect import of this same path, must resolve the whole physical file.
-	if loadOptions != nil && loadOptions.input.document != nil {
-		childOptions := *loadOptions
-		childOptions.input = stackManifestInput{}
-		loadOptions = &childOptions
-	}
 	// If the file does not exist (`err != nil`), and `ignoreMissingFiles = true`, don't return the error.
 	//
 	// `ignoreMissingFiles = true` is used when executing `atmos describe affected` command.
@@ -1419,6 +1428,18 @@ func processYAMLConfigFileWithContextInternal(
 		}
 	}
 
+	// Evaluated callers consume the declared name after manifest rendering.
+	// Static callers retain its literal marker until static name resolution.
+	if loadOptions != nil && !loadOptions.StaticOnly && loadOptions.input.computed && loadOptions.input.path == filePath {
+		stackConfigMap[cfg.NameSectionName], _ = literalsource.Decode(loadOptions.input.document.Name)
+	}
+	// A selected document belongs only to this root load. Imports, including an
+	// indirect import of this same path, must resolve the whole physical file.
+	if loadOptions != nil && loadOptions.input.document != nil {
+		childOptions := *loadOptions
+		childOptions.input = stackManifestInput{}
+		loadOptions = &childOptions
+	}
 	if hclPositions != nil {
 		positions = hclPositions
 	}

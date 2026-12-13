@@ -100,6 +100,33 @@ more depth. If a name is not listed here, check that page before concluding it d
   `exec.run`; required CLI flags such as `--stdin` must be supplied separately. Parent
   CLI-only flags are not replayed automatically.
 
+## Computed stacks
+
+`stack.new(name, config={}, vars={})` captures an Atmos manifest by value in a
+standalone script. Give each declaration a unique, single-segment name. Use
+`config` for manifest fields such as `import` and `components`. Supply `name`
+through the constructor and top-level variables through either `vars` or
+`config["vars"]`. A computed declaration takes precedence over a project stack
+of the same name for this invocation. Other project stacks can supply imports
+and dependencies.
+
+- The handle exposes `.name`, `.plan(flags={})`, `.test(flags={})`,
+  `.deploy(flags={})`, and `.destroy(flags={})`. Call lifecycle methods from the
+  standalone `cli.command` run callback, including tasks it runs with `steps.parallel`.
+- A bound call selects the handle's stack. Omit `stack` and `s` from its flags.
+  Narrow selection with `component`, `tags`, or `labels`. Use `{"dry-run": True}`
+  to preview the selected child commands.
+- `prod.plan(flags={"component": "api"})`,
+  `atmos.stack("plan", flags={"stack": "prod", "component": "api"})`, and
+  `atmos.run(["--no-color", "stack", "plan", "--stack=prod", "--component=api"])`
+  plan the same instance. In raw argv, use `--component=api` because a bare
+  `--component` requests the interactive picker.
+- Callback reads through `describe component`, `describe stacks`, `list instances`,
+  and `stack get` see the same inventory as lifecycle commands. For example,
+  `atmos.stack("get", "vars.replicas", flags={"stack": prod.name, "component": "api"}).data`
+  reads the resolved replica count. Ordinary CLI invocations discover project manifests.
+  Git-based affected comparison requires revision-backed declarations.
+
 ## Stack configuration
 
 - `components.get(name, stack, type)`: resolved component handle in standalone scripts (with an

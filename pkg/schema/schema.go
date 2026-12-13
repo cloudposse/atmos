@@ -119,7 +119,9 @@ type CLIConfigSources struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
-	CLIConfigSources CLIConfigSources `yaml:"-" json:"-" mapstructure:"-"`
+	// ScriptStacks contains invocation-scoped standalone declarations.
+	ScriptStacks     map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
+	CLIConfigSources CLIConfigSources          `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentConfigurations belongs to this invocation and is never serialized.
 	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.

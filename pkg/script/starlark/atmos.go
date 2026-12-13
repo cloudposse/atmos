@@ -37,6 +37,13 @@ func (s *session) runAtmos(thread *starlark.Thread, argv []string, opts atmosmod
 	if err != nil {
 		return nil, err
 	}
+	env, cleanup, err := s.stackEnvironment(thread, argv, env)
+	if err != nil {
+		return nil, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
 	dir := opts.Dir
 	base := s.spec.AtmosWorkingDirectory
 	if _, ok := threadContext(thread).Value(sandboxScopeKey{}).(*sandboxScope); ok {
