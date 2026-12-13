@@ -409,11 +409,26 @@ func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value
 }
 
 // structuredContextValue substitutes a resolved import-context value.
+// Maps and slices are copied and their items handled like scalar values.
 // A string that is still a template is rendered when this context can resolve it, so a
 // settings value such as "{{ .locals.stage }}" stays available to a later vars template.
 // When it cannot be resolved, the template text is kept for the later full-context pass,
 // with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
 func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any, context map[string]any, delims delimiters.Delimiters) any {
+	switch typed := resolved.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			result[key] = structuredContextValue(atmosConfig, item, context, delims)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for i, item := range typed {
+			result[i] = structuredContextValue(atmosConfig, item, context, delims)
+		}
+		return result
+	}
 	str, isStr := resolved.(string)
 	if !isStr || !delims.Contains(str) {
 		return resolved
@@ -447,7 +462,8 @@ func contextTemplateUnresolved(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "map has no entry for key") ||
 		strings.Contains(msg, "nil pointer evaluating") ||
-		strings.Contains(msg, "can't evaluate field")
+		strings.Contains(msg, "can't evaluate field") ||
+		strings.Contains(msg, "index of nil pointer")
 }
 
 func restoreDeferredTemplateString(value string, delims delimiters.Delimiters) string {

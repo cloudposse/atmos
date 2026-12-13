@@ -216,3 +216,27 @@ func TestImportContextValueWithCustomDelimiters(t *testing.T) {
 	assert.Equal(t, "blue", vars["label"])
 	assert.Equal(t, "it's [[ .vars.root_domain ]]", vars["later"])
 }
+
+// TestImportContextContainerWithTemplateIsDeferred verifies that template strings nested in a map or
+// slice context value are deferred or rendered like scalar values.
+func TestImportContextContainerWithTemplateIsDeferred(t *testing.T) {
+	template := `vars: '{{ .payload }}'
+`
+	importContext := "      name: blue\n      payload:\n        domain: '{{ .vars.root_domain }}'\n" +
+		"        names:\n          - '{{ .name }}'\n        count: 2\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"])
+	assert.Equal(t, []any{"blue"}, vars["names"])
+	assert.Equal(t, 2, vars["count"])
+}
+
+// TestImportContextValueWithIndexTemplateIsDeferred verifies that the index builtin defers like field access.
+func TestImportContextValueWithIndexTemplateIsDeferred(t *testing.T) {
+	template := `vars:
+  domain: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ index . \"vars\" \"root_domain\" }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, `{{ index . "vars" "root_domain" }}`, stackVars(t, res)["domain"])
+}
