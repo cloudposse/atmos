@@ -154,6 +154,29 @@ func TestLoadConfigEditionExperimentalDefault(t *testing.T) {
 	}
 }
 
+func TestLoadConfigEditionVersionCheckDefault(t *testing.T) {
+	for _, tt := range []struct {
+		name, config, env string
+		want              bool
+	}{
+		{"current default", "", "", true},
+		{"previous edition", "edition: '2026-12-10'\n", "", false},
+		{"change date", "edition: '2026-12-11'\n", "", true},
+		{"explicit enable on previous edition", "edition: '2026-12-10'\nversion:\n  check:\n    enabled: true\n", "", true},
+		{"explicit disable", "version:\n  check:\n    enabled: false\n", "", false},
+		{"environment overrides previous edition", "edition: '2026-12-10'\n", "true", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeEditionTestConfig(t, "base_path: ./\n"+tt.config)
+			t.Setenv("ATMOS_VERSION_CHECK_ENABLED", tt.env)
+			config, err := LoadConfig(&schema.ConfigAndStacksInfo{})
+			require.NoError(t, err)
+			require.NoError(t, processEnvVars(&config))
+			assert.Equal(t, tt.want, config.Version.Check.Enabled)
+		})
+	}
+}
+
 // TestLoadConfigEditionRollsBackJulyDefaults covers the July 2026 default flips
 // (graceful error modes, help filter, provenance, component filter) and the
 // December 2025 metadata-inheritance flip with one pre-July pin.

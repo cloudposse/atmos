@@ -115,8 +115,16 @@ func (h *Handle) callContext(ctx context.Context, interactive bool) (context.Con
 	cancelTimeout := func() {}
 	if limit > 0 {
 		var timeoutCancel context.CancelFunc
-		deadline := time.Now().Add(limit)
-		callCtx, timeoutCancel = context.WithDeadline(callCtx, deadline)
+		now := h.deadlineNow
+		if now == nil {
+			now = time.Now
+		}
+		deadline := now().Add(limit)
+		withDeadline := h.deadlineContext
+		if withDeadline == nil {
+			withDeadline = context.WithDeadline
+		}
+		callCtx, timeoutCancel = withDeadline(callCtx, deadline)
 		cancelTimeout = timeoutCancel
 		if work != nil {
 			work.deadline = deadline

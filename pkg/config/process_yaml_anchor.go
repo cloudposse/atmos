@@ -188,35 +188,30 @@ func (d *configYamlDecoder) expandMergeKeys(node *yaml.Node, result map[string]i
 }
 
 // copyMergeSource copies the entries of one merge source that result does not hold yet and reports
-// the held-back origins of each copied key. The origins are grouped by key once, so the work is
-// linear in the size of the source: replaying a key by scanning every record would be quadratic for
-// an anchored mapping that holds thousands of entries.
+// the held-back origins of each copied key. Both entries and origins are scanned once, so the work
+// is linear without allocating a separate slice for every key in a large anchored mapping.
 func (d *configYamlDecoder) copyMergeSource(source mergeSource, result map[string]interface{}) {
-	var originsByKey map[string][]originRecord
+	var copied map[string]struct{}
 	if d.origin != nil {
-		originsByKey = groupOriginsByKey(source.origins)
+		copied = make(map[string]struct{}, len(source.value))
 	}
 	for key, value := range source.value {
 		if _, exists := result[key]; exists {
 			continue
 		}
 		result[key] = value
-		d.replayOrigins(originsByKey[key])
+		if copied != nil {
+			copied[key] = struct{}{}
+		}
 	}
-}
-
-// groupOriginsByKey groups origin records by the first component of their relative path, which is
-// the key of the mapping entry that produced them. The records of one key keep their order, so the
-// precedence of the replay is the one of the original scan.
-func groupOriginsByKey(records []originRecord) map[string][]originRecord {
-	grouped := make(map[string][]originRecord)
-	for _, record := range records {
+	for _, record := range source.origins {
 		if len(record.rel) == 0 {
 			continue
 		}
-		grouped[record.rel[0]] = append(grouped[record.rel[0]], record)
+		if _, ok := copied[record.rel[0]]; ok {
+			d.replayOrigins([]originRecord{record})
+		}
 	}
-	return grouped
 }
 
 // mergeSources decodes the value of a merge key: a mapping, an alias of one, or a sequence of them.

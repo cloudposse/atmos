@@ -1,6 +1,7 @@
 package startup
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
@@ -13,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/data"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/viperguard"
 )
 
 const testSecret = "startup-test-secret-value"
@@ -79,6 +81,27 @@ func TestSyncGlobalFlagsToViper(t *testing.T) {
 			tt.check(t)
 		})
 	}
+}
+
+func TestSyncGlobalFlagsConcurrentViperRead(t *testing.T) {
+	resetGlobals(t)
+	cmd := globalFlagsCommand(t, "--profile=dev", "--identity=admin", "--edition=2025-09")
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 1000 {
+			SyncGlobalFlagsToViper(cmd)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 1000 {
+			_ = viperguard.GetString("github.token")
+		}
+	}()
+	wg.Wait()
+	assert.Equal(t, "admin", viperguard.GetString(identityFlagName))
 }
 
 func TestConfigureEarlyColorProfile(t *testing.T) {

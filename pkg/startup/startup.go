@@ -13,7 +13,6 @@ import (
 
 	"github.com/muesli/termenv"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/data"
@@ -22,6 +21,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
+	"github.com/cloudposse/atmos/pkg/viperguard"
 )
 
 const (
@@ -141,19 +141,17 @@ func InitializeIOOrExit(cmd *cobra.Command, config *schema.AtmosConfiguration) {
 func SyncGlobalFlagsToViper(cmd *cobra.Command) {
 	defer perf.Track(nil, "startup.SyncGlobalFlagsToViper")()
 
-	v := viper.GetViper()
-
 	// Sync profile flag if explicitly set.
 	if cmd.Flags().Changed(profileFlagName) {
 		if profiles, err := cmd.Flags().GetStringSlice(profileFlagName); err == nil {
-			v.Set(profileFlagName, profiles)
+			viperguard.Set(profileFlagName, profiles)
 		}
 	}
 
 	// Sync identity flag if explicitly set.
 	if cmd.Flags().Changed(identityFlagName) {
 		if identity, err := cmd.Flags().GetString(identityFlagName); err == nil {
-			v.Set(identityFlagName, identity)
+			viperguard.Set(identityFlagName, identity)
 		}
 	}
 
@@ -161,7 +159,7 @@ func SyncGlobalFlagsToViper(cmd *cobra.Command) {
 	// before it applies edition default overrides.
 	if cmd.Flags().Changed(editionFlagName) {
 		if editionPin, err := cmd.Flags().GetString(editionFlagName); err == nil {
-			v.Set(editionFlagName, editionPin)
+			viperguard.Set(editionFlagName, editionPin)
 		}
 	}
 }

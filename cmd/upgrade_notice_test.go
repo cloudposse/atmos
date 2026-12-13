@@ -9,6 +9,7 @@ import (
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/version"
 	"github.com/cloudposse/atmos/tests/testhelpers/httpmock"
 )
@@ -40,6 +41,8 @@ func releaseCheckConfig(t *testing.T, latestTag string) (schema.AtmosConfigurati
 
 func TestCheckForAtmosUpdateNoticeAndDailyCache(t *testing.T) {
 	_ = NewTestKit(t)
+	preserved := telemetry.PreserveCIEnvVars()
+	t.Cleanup(func() { telemetry.RestoreCIEnvVars(preserved) })
 	setAtmosVersion(t, "1.0.0")
 	config, mock := releaseCheckConfig(t, "v9999.0.0")
 	started := time.Now().Unix()
@@ -70,6 +73,8 @@ func TestCheckForAtmosUpdateNeverSuggestsOlderRelease(t *testing.T) {
 	for _, current := range []string{"1.235.0-candidate", "1.234.1", "test"} {
 		t.Run(current, func(t *testing.T) {
 			_ = NewTestKit(t)
+			preserved := telemetry.PreserveCIEnvVars()
+			t.Cleanup(func() { telemetry.RestoreCIEnvVars(preserved) })
 			setAtmosVersion(t, current)
 			config, mock := releaseCheckConfig(t, "v1.234.1")
 			stdout, stderr := captureStdoutStderr(t, func() {

@@ -62,6 +62,7 @@ var (
 
 	// Cache-related errors.
 	ErrCacheLocked    = errors.New("cache file is locked")
+	ErrCacheCanceled  = errors.New("cache operation canceled")
 	ErrCacheRead      = errors.New("cache read failed")
 	ErrCacheWrite     = errors.New("cache write failed")
 	ErrCacheFetch     = errors.New("failed to fetch content for cache")

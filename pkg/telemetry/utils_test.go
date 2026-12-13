@@ -65,7 +65,7 @@ func TestGetTelemetryFromConfig(t *testing.T) {
 func TestCaptureCmdString(t *testing.T) {
 	isolateTelemetryCache(t)
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 
@@ -113,7 +113,7 @@ func TestCaptureCmdString(t *testing.T) {
 func TestCaptureCmdErrorString(t *testing.T) {
 	isolateTelemetryCache(t)
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 
@@ -154,7 +154,7 @@ func TestCaptureCmdErrorString(t *testing.T) {
 // TestCaptureCmdStringDisabledWithEnvvar tests that telemetry is disabled when ATMOS_TELEMETRY_ENABLED=false.
 func TestCaptureCmdStringDisabledWithEnvvar(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 
@@ -176,7 +176,7 @@ func TestCaptureCmdStringDisabledWithEnvvar(t *testing.T) {
 // TestCaptureCmdFailureStringDisabledWithEnvvar tests that error telemetry is also disabled when ATMOS_TELEMETRY_ENABLED=false.
 func TestCaptureCmdFailureStringDisabledWithEnvvar(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 
@@ -199,7 +199,7 @@ func TestCaptureCmdFailureStringDisabledWithEnvvar(t *testing.T) {
 func TestGetTelemetryFromConfigTokenWithEnvvar(t *testing.T) {
 	isolateTelemetryCache(t)
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	enabled := false
 	token := uuid.New().String()
@@ -243,7 +243,7 @@ func TestGetTelemetryFromConfigTokenWithEnvvar(t *testing.T) {
 func TestGetTelemetryFromConfigIntergration(t *testing.T) {
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	enabled := true
 
@@ -266,7 +266,7 @@ func TestCaptureCmd(t *testing.T) {
 
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Set up gomock controller for mocking.
 	ctrl := gomock.NewController(t)
@@ -324,7 +324,7 @@ func TestCaptureCmdError(t *testing.T) {
 
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Set up gomock controller for mocking.
 	ctrl := gomock.NewController(t)
@@ -384,7 +384,7 @@ func TestCaptureCmdError(t *testing.T) {
 func TestCaptureCmdDisabledWithEnvvar(t *testing.T) {
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Set up gomock controller for mocking.
 	ctrl := gomock.NewController(t)
@@ -413,7 +413,7 @@ func TestCaptureCmdDisabledWithEnvvar(t *testing.T) {
 func TestCaptureCmdFailureDisabledWithEnvvar(t *testing.T) {
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Set up gomock controller for mocking.
 	ctrl := gomock.NewController(t)
@@ -444,7 +444,7 @@ func TestTelemetryDisclosureMessage(t *testing.T) {
 	isolateTelemetryCache(t)
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Load cache configuration and ensure telemetry disclosure is set to not shown.
 	cacheCfg, err := cfg.LoadCache()
@@ -470,7 +470,7 @@ func TestTelemetryDisclosureMessageShown(t *testing.T) {
 	isolateTelemetryCache(t)
 	// Preserve and restore CI environment variables to avoid interference
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Load cache configuration and set telemetry war	ning as already shown.
 	cacheCfg, err := cfg.LoadCache()
@@ -491,7 +491,7 @@ func TestTelemetryDisclosureMessageHideForCI(t *testing.T) {
 	isolateTelemetryCache(t)
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Load cache configuration and ensure telemetry disclosure is set to not shown.
 	cacheCfg, err := cfg.LoadCache()
@@ -514,7 +514,7 @@ func TestTelemetryDisclosureMessageHideIfTelemetryDisabled(t *testing.T) {
 	isolateTelemetryCache(t)
 	// Preserve and restore CI environment variables to avoid interference.
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Load cache configuration and ensure telemetry disclosure is set to not shown.
 	cacheCfg, err := cfg.LoadCache()
@@ -534,7 +534,7 @@ func TestTelemetryDisclosureMessageHideIfTelemetryDisabled(t *testing.T) {
 // TestGetTelemetryFromConfigWithLoggingEnabled tests that logging can be enabled via environment variable.
 func TestGetTelemetryFromConfigWithLoggingEnabled(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 	mockClientProvider := mock_telemetry.NewMockTelemetryClientProviderMock(ctrl)
@@ -559,7 +559,7 @@ func TestGetTelemetryFromConfigWithLoggingEnabled(t *testing.T) {
 // TestGetTelemetryFromConfigWithLoggingDisabled tests that logging can be disabled via environment variable.
 func TestGetTelemetryFromConfigWithLoggingDisabled(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 	mockClientProvider := mock_telemetry.NewMockTelemetryClientProviderMock(ctrl)
@@ -584,7 +584,7 @@ func TestGetTelemetryFromConfigWithLoggingDisabled(t *testing.T) {
 // TestGetTelemetryFromConfigWithLoggingDefault tests the default logging configuration.
 func TestGetTelemetryFromConfigWithLoggingDefault(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 	mockClientProvider := mock_telemetry.NewMockTelemetryClientProviderMock(ctrl)
@@ -608,7 +608,7 @@ func TestGetTelemetryFromConfigWithLoggingDefault(t *testing.T) {
 // TestCaptureCmdWithLoggingEnabled tests that telemetry capture works with logging enabled.
 func TestCaptureCmdWithLoggingEnabled(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 	mockClientProvider := mock_telemetry.NewMockTelemetryClientProviderMock(ctrl)
@@ -629,7 +629,7 @@ func TestCaptureCmdWithLoggingEnabled(t *testing.T) {
 // TestCaptureCmdWithLoggingDisabled tests that telemetry capture works with logging disabled.
 func TestCaptureCmdWithLoggingDisabled(t *testing.T) {
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	ctrl := gomock.NewController(t)
 	mockClientProvider := mock_telemetry.NewMockTelemetryClientProviderMock(ctrl)
@@ -679,7 +679,7 @@ func TestPrintTelemetryDisclosure(t *testing.T) {
 
 	// Save original CI env vars
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Call PrintTelemetryDisclosure
 	PrintTelemetryDisclosure()
@@ -708,7 +708,7 @@ func TestPrintTelemetryDisclosureOnlyOnce(t *testing.T) {
 
 	// Save original CI env vars
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// First call should show the message
 	oldStderr := os.Stderr
@@ -747,7 +747,7 @@ func TestPrintTelemetryDisclosureOnlyOnce(t *testing.T) {
 func TestPrintTelemetryDisclosureDisabledInCI(t *testing.T) {
 	// Save original CI env vars
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Set CI environment variable
 	t.Setenv("CI", "true")
@@ -777,7 +777,7 @@ func TestPrintTelemetryDisclosureDisabledInCI(t *testing.T) {
 func TestPrintTelemetryDisclosureDisabledByConfig(t *testing.T) {
 	// Save original CI env vars
 	currentEnvVars := PreserveCIEnvVars()
-	defer RestoreCIEnvVars(currentEnvVars)
+	t.Cleanup(func() { RestoreCIEnvVars(currentEnvVars) })
 
 	// Disable telemetry
 	t.Setenv("ATMOS_TELEMETRY_ENABLED", "false")

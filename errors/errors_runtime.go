@@ -257,6 +257,7 @@ var (
 	ErrPolicyDenied           = errors.New("policy denied execution")
 	ErrPolicyRequirements     = errors.New("policy requirements are not satisfied")
 	ErrPolicyPlan             = errors.New("saved plan policy enforcement failed")
+	ErrNoPoliciesConfigured   = errors.New("no policies configured")
 )
 
 // ExitCodeError is a typed error that preserves subcommand exit codes.

@@ -93,9 +93,13 @@ type Handle struct {
 	// command is the plugin process, kept to stop its process group.
 	command *exec.Cmd
 	// interrupt ends on SIGINT or SIGTERM so in-flight calls stop together with the process.
-	interrupt        *interrupt
-	forget           func()
-	callTimeout      time.Duration
+	interrupt   *interrupt
+	forget      func()
+	callTimeout time.Duration
+	// deadlineContext overrides the configured call deadline constructor for a handle.
+	// A nil value uses context.WithDeadline.
+	deadlineContext  func(context.Context, time.Time) (context.Context, context.CancelFunc)
+	deadlineNow      func() time.Time
 	interactionLimit time.Duration
 	// packageAlias is the package's key under plugins.packages; empty when the caller did not name it.
 	packageAlias string
