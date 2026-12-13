@@ -135,17 +135,17 @@ func arrayItemSchema(prop map[string]any) map[string]any {
 }
 
 var (
-	// subschemaKeywords hold a single nested JSON Schema.
+	// Keywords that hold a single nested JSON Schema.
 	subschemaKeywords = []string{
 		"items", "additionalItems", "additionalProperties", "contains",
 		"not", "if", "then", "else", "propertyNames",
 		"unevaluatedItems", "unevaluatedProperties", "contentSchema",
 	}
-	// subschemaMapKeywords map arbitrary names (such as property names) to nested JSON Schemas.
+	// Keywords that map arbitrary names (such as property names) to nested JSON Schemas.
 	subschemaMapKeywords = []string{
 		"properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions",
 	}
-	// subschemaListKeywords hold a list of nested JSON Schemas.
+	// Keywords that hold a list of nested JSON Schemas.
 	subschemaListKeywords = []string{
 		"allOf", "anyOf", "oneOf", "prefixItems", "items",
 	}
@@ -156,16 +156,28 @@ func hasSchemaRef(schema map[string]any) bool {
 	if _, ok := schema["$ref"]; ok {
 		return true
 	}
+	return hasSubschemaRef(schema) || hasSubschemaMapRef(schema) || hasSubschemaListRef(schema)
+}
+
+func hasSubschemaRef(schema map[string]any) bool {
 	for _, key := range subschemaKeywords {
 		if sub, ok := schema[key].(map[string]any); ok && hasSchemaRef(sub) {
 			return true
 		}
 	}
+	return false
+}
+
+func hasSubschemaMapRef(schema map[string]any) bool {
 	for _, key := range subschemaMapKeywords {
 		if entries, ok := schema[key].(map[string]any); ok && mapHasSchemaRef(entries) {
 			return true
 		}
 	}
+	return false
+}
+
+func hasSubschemaListRef(schema map[string]any) bool {
 	for _, key := range subschemaListKeywords {
 		if list, ok := schema[key].([]any); ok && listHasSchemaRef(list) {
 			return true
