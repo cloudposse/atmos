@@ -45,7 +45,7 @@ func TestVendorPullBasicExecution(t *testing.T) {
 	cmd := newTestCommandWithGlobalFlags("pull")
 	cmd.Short = "Pull the latest vendor configurations or dependencies"
 	cmd.Long = "Pull and update vendor-specific configurations or dependencies to ensure the project has the latest required resources."
-	cmd.FParseErrWhitelist = struct{ UnknownFlags bool }{UnknownFlags: false}
+	cmd.FParseErrWhitelist = cobra.FParseErrWhitelist{UnknownFlags: false}
 	cmd.Args = cobra.NoArgs
 	cmd.RunE = ExecuteVendorPullCmd
 

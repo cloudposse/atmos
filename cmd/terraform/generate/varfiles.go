@@ -24,7 +24,7 @@ var varfilesCmd = &cobra.Command{
 	Short:              "Generate varfiles for all Terraform components in all stacks",
 	Long:               "This command generates varfiles for all Atmos Terraform components across all stacks.",
 	Args:               cobra.NoArgs,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Use Viper to respect precedence (flag > env > config > default)
 		v := viper.GetViper()

@@ -14,7 +14,7 @@ var AuthUserCmd = &cobra.Command{
 	Long: `Store and manage user credentials in the local system keychain.
 These credentials are used by Atmos to authenticate with cloud providers
 (e.g. AWS IAM). Currently, only AWS IAM user credentials are supported.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 }
 
 func init() {

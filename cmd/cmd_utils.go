@@ -288,7 +288,7 @@ func processCommandAliases(
 				Use:                alias,
 				Short:              aliasFor,
 				Long:               aliasFor,
-				FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+				FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 				Annotations: map[string]string{
 					"configAlias": aliasCmd, // marks as CLI config alias, stores target command
 				},

@@ -19,7 +19,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - cel.dev/expr
     License: Apache-2.0
-    URL: https://github.com/cel-expr/cel-spec/blob/v0.25.2/LICENSE
+    URL: https://github.com/cel-expr/cel-spec/blob/v0.25.3/LICENSE
 
   - cloud.google.com/go
     License: Apache-2.0
@@ -71,7 +71,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp
     License: Apache-2.0
-    URL: https://github.com/GoogleCloudPlatform/opentelemetry-operations-go/blob/detectors/gcp/v1.34.0/detectors/gcp/LICENSE
+    URL: https://github.com/GoogleCloudPlatform/opentelemetry-operations-go/blob/detectors/gcp/v1.35.0/detectors/gcp/LICENSE
 
   - github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric
     License: Apache-2.0
@@ -257,14 +257,6 @@ APACHE 2.0 LICENSED DEPENDENCIES
     License: Apache-2.0
     URL: https://github.com/cockroachdb/redact/blob/v1.1.8/LICENSE
 
-  - github.com/containerd/containerd/v2
-    License: Apache-2.0
-    URL: https://github.com/containerd/containerd/blob/v2.3.6/LICENSE
-
-  - github.com/containerd/errdefs
-    License: Apache-2.0
-    URL: https://github.com/containerd/errdefs/blob/v1.0.0/LICENSE
-
   - github.com/containerd/log
     License: Apache-2.0
     URL: https://github.com/containerd/log/blob/v0.1.0/LICENSE
@@ -272,14 +264,6 @@ APACHE 2.0 LICENSED DEPENDENCIES
   - github.com/containerd/platforms
     License: Apache-2.0
     URL: https://github.com/containerd/platforms/blob/v1.0.0-rc.5/LICENSE
-
-  - github.com/containerd/ttrpc
-    License: Apache-2.0
-    URL: https://github.com/containerd/ttrpc/blob/v1.2.8/LICENSE
-
-  - github.com/containerd/typeurl/v2
-    License: Apache-2.0
-    URL: https://github.com/containerd/typeurl/blob/v2.2.3/LICENSE
 
   - github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer
     License: Apache-2.0
@@ -303,7 +287,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/envoyproxy/go-control-plane/envoy
     License: Apache-2.0
-    URL: https://github.com/envoyproxy/go-control-plane/blob/envoy/v1.37.0/envoy/LICENSE
+    URL: https://github.com/envoyproxy/go-control-plane/blob/e6e3fd93e4be/envoy/LICENSE
 
   - github.com/envoyproxy/protoc-gen-validate/validate
     License: Apache-2.0
@@ -343,95 +327,91 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/go-openapi/analysis
     License: Apache-2.0
-    URL: https://github.com/go-openapi/analysis/blob/v0.26.0/LICENSE
+    URL: https://github.com/go-openapi/analysis/blob/v1.0.0/LICENSE
 
   - github.com/go-openapi/errors
     License: Apache-2.0
-    URL: https://github.com/go-openapi/errors/blob/v0.22.8/LICENSE
+    URL: https://github.com/go-openapi/errors/blob/v0.22.9/LICENSE
 
   - github.com/go-openapi/jsonpointer
     License: Apache-2.0
-    URL: https://github.com/go-openapi/jsonpointer/blob/v1.0.0/LICENSE
+    URL: https://github.com/go-openapi/jsonpointer/blob/v1.0.1/LICENSE
 
   - github.com/go-openapi/jsonreference
     License: Apache-2.0
-    URL: https://github.com/go-openapi/jsonreference/blob/v1.0.0/LICENSE
+    URL: https://github.com/go-openapi/jsonreference/blob/v1.0.1/LICENSE
 
   - github.com/go-openapi/loads
     License: Apache-2.0
-    URL: https://github.com/go-openapi/loads/blob/v0.25.1/LICENSE
+    URL: https://github.com/go-openapi/loads/blob/v0.25.2/LICENSE
 
   - github.com/go-openapi/runtime
     License: Apache-2.0
-    URL: https://github.com/go-openapi/runtime/blob/v0.33.0/LICENSE
+    URL: https://github.com/go-openapi/runtime/blob/v0.33.2/LICENSE
 
   - github.com/go-openapi/runtime/server-middleware
     License: Apache-2.0
-    URL: https://github.com/go-openapi/runtime/blob/server-middleware/v0.30.0/server-middleware/LICENSE
+    URL: https://github.com/go-openapi/runtime/blob/server-middleware/v0.33.2/server-middleware/LICENSE
 
   - github.com/go-openapi/spec
     License: Apache-2.0
-    URL: https://github.com/go-openapi/spec/blob/v0.22.9/LICENSE
+    URL: https://github.com/go-openapi/spec/blob/v1.0.0/LICENSE
 
   - github.com/go-openapi/strfmt
     License: Apache-2.0
-    URL: https://github.com/go-openapi/strfmt/blob/v0.27.0/LICENSE
+    URL: https://github.com/go-openapi/strfmt/blob/v0.27.2/LICENSE
 
   - github.com/go-openapi/swag
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/v0.26.1/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/v0.29.2/LICENSE
 
   - github.com/go-openapi/swag/cmdutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/cmdutils/v0.27.0/cmdutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/cmdutils/v0.29.2/cmdutils/LICENSE
 
   - github.com/go-openapi/swag/conv
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/conv/v0.28.0/conv/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/conv/v0.29.2/conv/LICENSE
 
   - github.com/go-openapi/swag/fileutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/fileutils/v0.28.0/fileutils/LICENSE
-
-  - github.com/go-openapi/swag/jsonname
-    License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/jsonname/v0.26.1/jsonname/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/fileutils/v0.29.2/fileutils/LICENSE
 
   - github.com/go-openapi/swag/jsonutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/jsonutils/v0.28.0/jsonutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/jsonutils/v0.29.2/jsonutils/LICENSE
 
   - github.com/go-openapi/swag/loading
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/loading/v0.28.0/loading/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/loading/v0.29.2/loading/LICENSE
 
   - github.com/go-openapi/swag/mangling
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/mangling/v0.28.0/mangling/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/mangling/v0.29.2/mangling/LICENSE
 
   - github.com/go-openapi/swag/netutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/netutils/v0.27.0/netutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/netutils/v0.29.2/netutils/LICENSE
 
   - github.com/go-openapi/swag/pools
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/pools/v0.28.0/pools/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/pools/v0.29.2/pools/LICENSE
 
   - github.com/go-openapi/swag/stringutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/stringutils/v0.28.0/stringutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/stringutils/v0.29.2/stringutils/LICENSE
 
   - github.com/go-openapi/swag/typeutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/typeutils/v0.28.0/typeutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/typeutils/v0.29.2/typeutils/LICENSE
 
   - github.com/go-openapi/swag/yamlutils
     License: Apache-2.0
-    URL: https://github.com/go-openapi/swag/blob/yamlutils/v0.28.0/yamlutils/LICENSE
+    URL: https://github.com/go-openapi/swag/blob/yamlutils/v0.29.2/yamlutils/LICENSE
 
   - github.com/go-openapi/validate
     License: Apache-2.0
-    URL: https://github.com/go-openapi/validate/blob/v0.26.3/LICENSE
+    URL: https://github.com/go-openapi/validate/blob/v1.0.0/LICENSE
 
   - github.com/golang/groupcache/lru
     License: Apache-2.0
@@ -511,7 +491,11 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/klauspost/compress
     License: Apache-2.0
-    URL: https://github.com/klauspost/compress/blob/v1.20.2/LICENSE
+    URL: https://github.com/klauspost/compress/blob/v1.20.5/LICENSE
+
+  - github.com/klauspost/compress/gzhttp
+    License: Apache-2.0
+    URL: https://github.com/klauspost/compress/blob/v1.20.5/gzhttp/LICENSE
 
   - github.com/kubescape/go-git-url
     License: Apache-2.0
@@ -524,10 +508,6 @@ APACHE 2.0 LICENSED DEPENDENCIES
   - github.com/minio/sha256-simd
     License: Apache-2.0
     URL: https://github.com/minio/sha256-simd/blob/v1.0.1/LICENSE
-
-  - github.com/moby/locker
-    License: Apache-2.0
-    URL: https://github.com/moby/locker/blob/v1.0.1/LICENSE
 
   - github.com/moby/term
     License: Apache-2.0
@@ -551,19 +531,19 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/oklog/ulid/v2
     License: Apache-2.0
-    URL: https://github.com/oklog/ulid/blob/v2.1.1/LICENSE
+    URL: https://github.com/oklog/ulid/blob/v2.1.2/LICENSE
 
   - github.com/open-policy-agent/opa
     License: Apache-2.0
-    URL: https://github.com/open-policy-agent/opa/blob/v1.16.2/LICENSE
+    URL: https://github.com/open-policy-agent/opa/blob/v1.23.2/LICENSE
 
   - github.com/open-policy-agent/opa/internal/gojsonschema
     License: Apache-2.0
-    URL: https://github.com/open-policy-agent/opa/blob/v1.16.2/internal/gojsonschema/LICENSE-APACHE-2.0.txt
+    URL: https://github.com/open-policy-agent/opa/blob/v1.23.2/internal/gojsonschema/LICENSE-APACHE-2.0.txt
 
   - github.com/open-policy-agent/opa/internal/semver
     License: Apache-2.0
-    URL: https://github.com/open-policy-agent/opa/blob/v1.16.2/internal/semver/LICENSE
+    URL: https://github.com/open-policy-agent/opa/blob/v1.23.2/internal/semver/LICENSE
 
   - github.com/openai/openai-go
     License: Apache-2.0
@@ -595,19 +575,19 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/prometheus/client_golang/prometheus
     License: Apache-2.0
-    URL: https://github.com/prometheus/client_golang/blob/v1.24.1/LICENSE
+    URL: https://github.com/prometheus/client_golang/blob/v1.25.0/LICENSE
 
   - github.com/prometheus/client_model/go
     License: Apache-2.0
-    URL: https://github.com/prometheus/client_model/blob/v0.6.2/LICENSE
+    URL: https://github.com/prometheus/client_model/blob/v0.6.3/LICENSE
 
   - github.com/prometheus/common
     License: Apache-2.0
-    URL: https://github.com/prometheus/common/blob/v0.70.1/LICENSE
+    URL: https://github.com/prometheus/common/blob/v0.72.0/LICENSE
 
   - github.com/prometheus/procfs
     License: Apache-2.0
-    URL: https://github.com/prometheus/procfs/blob/v0.21.1/LICENSE
+    URL: https://github.com/prometheus/procfs/blob/v0.22.0/LICENSE
 
   - github.com/protocolbuffers/txtpbfmt
     License: Apache-2.0
@@ -619,7 +599,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/santhosh-tekuri/jsonschema/v6
     License: Apache-2.0
-    URL: https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.2/LICENSE
+    URL: https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.3/LICENSE
 
   - github.com/sasha-s/go-deadlock
     License: Apache-2.0
@@ -747,15 +727,15 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - go.opentelemetry.io/contrib/detectors/gcp
     License: Apache-2.0
-    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/detectors/gcp/v1.44.0/detectors/gcp/LICENSE
+    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/detectors/gcp/v1.45.0/detectors/gcp/LICENSE
 
   - go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc
     License: Apache-2.0
-    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/google.golang.org/grpc/otelgrpc/v0.69.0/instrumentation/google.golang.org/grpc/otelgrpc/LICENSE
+    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/google.golang.org/grpc/otelgrpc/v0.71.0/instrumentation/google.golang.org/grpc/otelgrpc/LICENSE
 
   - go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
     License: Apache-2.0
-    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.69.0/instrumentation/net/http/otelhttp/LICENSE
+    URL: https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE
 
   - go.opentelemetry.io/otel
     License: Apache-2.0
@@ -783,7 +763,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - go.opentelemetry.io/proto/otlp
     License: Apache-2.0
-    URL: https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.10.0/otlp/LICENSE
+    URL: https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.11.1/otlp/LICENSE
 
   - go.uber.org/mock/gomock
     License: Apache-2.0
@@ -811,19 +791,19 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - google.golang.org/genproto/googleapis/api
     License: Apache-2.0
-    URL: https://github.com/googleapis/go-genproto/blob/6c54dddc4772/googleapis/api/LICENSE
+    URL: https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis/api/LICENSE
 
   - google.golang.org/genproto/googleapis/rpc
     License: Apache-2.0
-    URL: https://github.com/googleapis/go-genproto/blob/e059f2f05d78/googleapis/rpc/LICENSE
+    URL: https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis/rpc/LICENSE
 
   - google.golang.org/grpc
     License: Apache-2.0
-    URL: https://github.com/grpc/grpc-go/blob/v1.83.2/LICENSE
+    URL: https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE
 
   - gopkg.in/ini.v1
     License: Apache-2.0
-    URL: https://github.com/go-ini/ini/blob/v1.67.3/LICENSE
+    URL: https://github.com/go-ini/ini/blob/v1.68.0/LICENSE
 
   - gopkg.in/yaml.v2
     License: Apache-2.0
@@ -883,7 +863,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - oras.land/oras-go/v2
     License: Apache-2.0
-    URL: https://github.com/oras-project/oras-go/blob/v2.6.2/LICENSE
+    URL: https://github.com/oras-project/oras-go/blob/v2.7.0/LICENSE
 
   - sigs.k8s.io/controller-runtime/pkg
     License: Apache-2.0
@@ -1080,7 +1060,7 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/grpc-ecosystem/grpc-gateway/v2
     License: BSD-3-Clause
-    URL: https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.29.0/LICENSE
+    URL: https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.31.0/LICENSE
 
   - github.com/hashicorp/golang-lru/v2/simplelru
     License: BSD-3-Clause
@@ -1100,7 +1080,7 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/klauspost/compress/internal/snapref
     License: BSD-3-Clause
-    URL: https://github.com/klauspost/compress/blob/v1.20.2/internal/snapref/LICENSE
+    URL: https://github.com/klauspost/compress/blob/v1.20.5/internal/snapref/LICENSE
 
   - github.com/liggitt/tabwriter
     License: BSD-3-Clause
@@ -1124,7 +1104,11 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/open-policy-agent/opa/internal/edittree/bitvector
     License: BSD-3-Clause
-    URL: https://github.com/open-policy-agent/opa/blob/v1.16.2/internal/edittree/bitvector/license.txt
+    URL: https://github.com/open-policy-agent/opa/blob/v1.23.2/internal/edittree/bitvector/license.txt
+
+  - github.com/open-policy-agent/opa/internal/methodlesstemplate
+    License: BSD-3-Clause
+    URL: https://github.com/open-policy-agent/opa/blob/v1.23.2/internal/methodlesstemplate/LICENSE
 
   - github.com/openwall/yescrypt-go
     License: BSD-3-Clause
@@ -1145,10 +1129,6 @@ BSD LICENSED DEPENDENCIES
   - github.com/pmezard/go-difflib/difflib
     License: BSD-3-Clause
     URL: https://github.com/pmezard/go-difflib/blob/5d4384ee4fb2/LICENSE
-
-  - github.com/rcrowley/go-metrics
-    License: BSD-2-Clause-FreeBSD
-    URL: https://github.com/rcrowley/go-metrics/blob/65e299d6c5c9/LICENSE
 
   - github.com/redis/go-redis/v9
     License: BSD-2-Clause
@@ -1172,7 +1152,7 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/spf13/pflag
     License: BSD-3-Clause
-    URL: https://github.com/spf13/pflag/blob/v1.0.10/LICENSE
+    URL: https://github.com/spf13/pflag/blob/v1.1.0/LICENSE
 
   - github.com/stretchr/testify/internal/difflib
     License: BSD-3-Clause
@@ -1212,7 +1192,7 @@ BSD LICENSED DEPENDENCIES
 
   - golang.org/x/exp
     License: BSD-3-Clause
-    URL: https://cs.opensource.google/go/x/exp/+/74f9aab9:LICENSE
+    URL: https://cs.opensource.google/go/x/exp/+/85c1c220:LICENSE
 
   - golang.org/x/image
     License: BSD-3-Clause
@@ -1228,7 +1208,7 @@ BSD LICENSED DEPENDENCIES
 
   - golang.org/x/oauth2
     License: BSD-3-Clause
-    URL: https://cs.opensource.google/go/x/oauth2/+/v0.36.0:LICENSE
+    URL: https://cs.opensource.google/go/x/oauth2/+/v0.37.0:LICENSE
 
   - golang.org/x/sync
     License: BSD-3-Clause
@@ -1248,7 +1228,7 @@ BSD LICENSED DEPENDENCIES
 
   - golang.org/x/time/rate
     License: BSD-3-Clause
-    URL: https://cs.opensource.google/go/x/time/+/v0.15.0:LICENSE
+    URL: https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE
 
   - golang.org/x/xerrors
     License: BSD-3-Clause
@@ -1846,7 +1826,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/go-openapi/runtime/middleware/denco
     License: MIT
-    URL: https://github.com/go-openapi/runtime/blob/v0.33.0/middleware/denco/LICENSE
+    URL: https://github.com/go-openapi/runtime/blob/v0.33.2/middleware/denco/LICENSE
 
   - github.com/go-stack/stack
     License: MIT
@@ -1858,11 +1838,11 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/gobwas/glob
     License: MIT
-    URL: https://github.com/gobwas/glob/blob/v0.2.3/LICENSE
+    URL: https://github.com/gobwas/glob/blob/v1.1.0/LICENSE
 
   - github.com/goccy/go-json
     License: MIT
-    URL: https://github.com/goccy/go-json/blob/v0.10.6/LICENSE
+    URL: https://github.com/goccy/go-json/blob/v0.11.2/LICENSE
 
   - github.com/goccy/go-yaml
     License: MIT
@@ -1958,7 +1938,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/huandu/go-sqlbuilder
     License: MIT
-    URL: https://github.com/huandu/go-sqlbuilder/blob/v1.41.0/LICENSE
+    URL: https://github.com/huandu/go-sqlbuilder/blob/v1.44.1/LICENSE
 
   - github.com/huandu/xstrings
     License: MIT
@@ -2026,7 +2006,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/klauspost/compress/zstd/internal/xxhash
     License: MIT
-    URL: https://github.com/klauspost/compress/blob/v1.20.2/zstd/internal/xxhash/LICENSE.txt
+    URL: https://github.com/klauspost/compress/blob/v1.20.5/zstd/internal/xxhash/LICENSE.txt
 
   - github.com/klauspost/cpuid/v2
     License: MIT
@@ -2058,7 +2038,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/lestrrat-go/dsig
     License: MIT
-    URL: https://github.com/lestrrat-go/dsig/blob/v1.3.0/LICENSE
+    URL: https://github.com/lestrrat-go/dsig/blob/v1.4.0/LICENSE
 
   - github.com/lestrrat-go/httpcc
     License: MIT
@@ -2066,11 +2046,11 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/lestrrat-go/httprc/v3
     License: MIT
-    URL: https://github.com/lestrrat-go/httprc/blob/v3.0.5/LICENSE
+    URL: https://github.com/lestrrat-go/httprc/blob/v3.0.6/LICENSE
 
   - github.com/lestrrat-go/jwx/v3
     License: MIT
-    URL: https://github.com/lestrrat-go/jwx/blob/v3.1.1/LICENSE
+    URL: https://github.com/lestrrat-go/jwx/blob/v3.4.0/LICENSE
 
   - github.com/lestrrat-go/option/v2
     License: MIT
@@ -2246,7 +2226,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/sergi/go-diff/diffmatchpatch
     License: MIT
-    URL: https://github.com/sergi/go-diff/blob/v1.4.0/LICENSE
+    URL: https://github.com/sergi/go-diff/blob/v1.4.5/LICENSE
 
   - github.com/shopspring/decimal
     License: MIT
@@ -2254,7 +2234,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/sirupsen/logrus
     License: MIT
-    URL: https://github.com/sirupsen/logrus/blob/v1.9.4/LICENSE
+    URL: https://github.com/sirupsen/logrus/blob/v1.10.2/LICENSE
 
   - github.com/sourcegraph/jsonrpc2
     License: MIT
@@ -2279,10 +2259,6 @@ MIT LICENSED DEPENDENCIES
   - github.com/subosito/gotenv
     License: MIT
     URL: https://github.com/subosito/gotenv/blob/v1.6.0/LICENSE
-
-  - github.com/tchap/go-patricia/v2/patricia
-    License: MIT
-    URL: https://github.com/tchap/go-patricia/blob/v2.3.3/LICENSE
 
   - github.com/terraform-docs/terraform-docs
     License: MIT
@@ -2326,7 +2302,7 @@ MIT LICENSED DEPENDENCIES
 
   - github.com/vektah/gqlparser/v2
     License: MIT
-    URL: https://github.com/vektah/gqlparser/blob/v2.5.33/LICENSE
+    URL: https://github.com/vektah/gqlparser/blob/v2.5.64/LICENSE
 
   - github.com/wlynxg/chardet
     License: MIT
@@ -2374,7 +2350,7 @@ MIT LICENSED DEPENDENCIES
 
   - go.yaml.in/yaml/v3
     License: MIT
-    URL: https://github.com/yaml/go-yaml/blob/v3.0.5/LICENSE
+    URL: https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE
 
   - gopkg.in/yaml.v3
     License: MIT

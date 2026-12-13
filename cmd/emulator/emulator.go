@@ -63,7 +63,7 @@ func init() {
 
 	// Only `exec` accepts arbitrary flags after "--" to pass through to the
 	// container; whitelisting unknown flags elsewhere would mask typos.
-	execCmd.FParseErrWhitelist = struct{ UnknownFlags bool }{UnknownFlags: true}
+	execCmd.FParseErrWhitelist = cobra.FParseErrWhitelist{UnknownFlags: true}
 
 	upParser = flags.NewStandardParser(
 		flags.WithBoolFlag(flagEphemeral, "", false, "Run without persisting state; data is discarded on `down` (persistence is enabled by default)"),
