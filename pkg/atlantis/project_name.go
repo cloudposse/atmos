@@ -31,7 +31,8 @@ func ProjectNameFromComponentConfig(
 	if template.Name == "" {
 		return "", nil
 	}
-	context := cfg.GetContextFromVars(configAndStacksInfo.ComponentVarsSection)
+	context := cfg.IntegrationNameContext(configAndStacksInfo.ComponentVarsSection)
 	context.Component = strings.ReplaceAll(configAndStacksInfo.ComponentFromArg, "/", "-")
-	return cfg.ReplaceContextTokens(&context, template.Name), nil
+	name := cfg.ReplaceContextTokens(&context, template.Name)
+	return cfg.ResolvedIntegrationName(name), nil
 }
