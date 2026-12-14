@@ -295,3 +295,66 @@ func TestWithSharedMutationRechecksWhenOnlyProjectLockAppears(t *testing.T) {
 	assert.Equal(t, 2, calls)
 	assert.NoFileExists(t, lockPath)
 }
+
+func TestWithSharedMutationRevalidatesMissingLockAfterSelection(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+
+	// The project lock appears after the receipt-only selection but before acquisition.
+	selections := 0
+	original := afterLockSelection
+	afterLockSelection = func() {
+		selections++
+		if selections == 1 {
+			require.NoError(t, os.WriteFile(projectLock, nil, 0o600))
+		}
+	}
+	t.Cleanup(func() { afterLockSelection = original })
+
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		// Both locks must be held shared: an exclusive attempt on either cannot succeed.
+		for _, path := range []string{projectLock, lockPath} {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			exclusiveErr := filelock.New(path).WithExclusive(ctx, func() error { return nil })
+			cancel()
+			require.ErrorIs(t, exclusiveErr, context.DeadlineExceeded, path)
+		}
+		return nil
+	}))
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 2, selections)
+}
+
+func TestWithSharedMutationReturnsStatErrors(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	statErr := errors.New("stat denied")
+	original := statLock
+	statLock = func(string) (os.FileInfo, error) { return nil, statErr }
+	t.Cleanup(func() { statLock = original })
+
+	err := WithSharedMutation(context.Background(), config, func() error {
+		t.Fatal("fn must not run when a lock file cannot be inspected")
+		return nil
+	})
+	require.ErrorIs(t, err, ErrStatMutationLock)
+	require.ErrorIs(t, err, statErr)
+}
+
+func TestWithSharedMutationReturnsRecheckStatErrors(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	statErr := errors.New("stat denied")
+	original := statLock
+	t.Cleanup(func() { statLock = original })
+
+	err := WithSharedMutation(context.Background(), config, func() error {
+		statLock = func(string) (os.FileInfo, error) { return nil, statErr }
+		return nil
+	})
+	require.ErrorIs(t, err, ErrStatMutationLock)
+	require.ErrorIs(t, err, statErr)
+}
