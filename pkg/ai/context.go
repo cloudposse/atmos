@@ -25,6 +25,9 @@ const (
 	DefaultMaxContextFiles = 10
 	// DefaultMaxContextLines is the default maximum number of lines per stack file in AI context.
 	DefaultMaxContextLines = 500
+
+	// Separator used to split and join the lines of stack files and context text.
+	lineSeparator = "\n"
 )
 
 // findStackFiles searches for stack configuration files in the given path.
@@ -59,9 +62,9 @@ func formatFileContent(file string, maxLines int) string {
 		return fmt.Sprintf("Error reading file: %v\n", err)
 	}
 
-	lines := strings.Split(string(content), "\n")
+	lines := strings.Split(string(content), lineSeparator)
 	if len(lines) > maxLines {
-		truncated := strings.Join(lines[:maxLines], "\n")
+		truncated := strings.Join(lines[:maxLines], lineSeparator)
 		truncatedCount := len(lines) - maxLines
 		return truncated + fmt.Sprintf("\n... (truncated, %d more lines)", truncatedCount)
 	}
@@ -269,12 +272,13 @@ func RedactSecrets(text string) string {
 }
 
 // secretBlockScalarKey matches a YAML key that holds a secret and opens a block scalar (| or >).
-var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)[^\s:#]*(password|secret|token|api_key|access_key|secret_key)[^\s:#]*[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*$`)
+// Group 1 is the key's indentation and group 2 is the key name.
+var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*$`)
 
 // redactBlockScalars replaces the body of a multiline YAML scalar that belongs to a secret
 // field. The body is every following line that is blank or indented deeper than the key.
 func redactBlockScalars(text string) string {
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(text, lineSeparator)
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); i++ {
 		match := secretBlockScalarKey.FindStringSubmatch(lines[i])
@@ -282,15 +286,13 @@ func redactBlockScalars(text string) string {
 			out = append(out, lines[i])
 			continue
 		}
-		indent := match[1]
-		key := strings.TrimSpace(lines[i])
-		key = strings.TrimSpace(key[:strings.Index(key, ":")])
+		indent, key := match[1], match[2]
 		out = append(out, indent+key+`: "***MASKED***"`)
 		for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || strings.HasPrefix(lines[i+1], indent+" ") || strings.HasPrefix(lines[i+1], indent+"\t")) {
 			i++
 		}
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, lineSeparator)
 }
 
 // redactContext removes secrets from context before it is sent to an AI provider. The I/O

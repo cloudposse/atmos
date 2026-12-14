@@ -22,3 +22,6 @@ pkg/auth/cloud/docker/config_inplace_test.go:generic-api-key:40
 # lines carry gitleaks:allow; these commit-scoped fingerprints cover the earlier PR commits.
 8b1a0f157a0c2a9af09a4bb3133aa91aa9ff3f3d:pkg/plugin/adapter/auth/workload_jwt_test.go:generic-api-key:36
 8ba8d52f533b7083496691635476f5534461b4e9:pkg/plugin/credential/workload_jwt_test.go:generic-api-key:84
+# A fake PEM block in the AI context redaction test (commit 41d0f4f26a); the test now builds the
+# PEM armor lines by concatenation, but the earlier commit's diff still contains the literal.
+41d0f4f26a5f3ffa4fabe7be4108fef1db8b43ae:pkg/ai/context_security_test.go:private-key:142

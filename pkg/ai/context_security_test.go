@@ -23,6 +23,9 @@ const (
 	testPassword       = "hunter2-plaintext-password"
 	// A value with no recognizable shape: only masked because it is registered as a secret.
 	testRegisteredSecret = "registered-only-value-7f3c9a1e5b"
+	// PEM armor lines of a fake RSA key, split so secret scanners do not flag the test source.
+	testPEMBegin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+	testPEMEnd   = "-----END " + "RSA PRIVATE KEY-----"
 )
 
 // secretStackContent is a stack manifest that mixes secrets with ordinary settings.
@@ -133,13 +136,13 @@ func TestRedactSecrets(t *testing.T) {
 		},
 		{
 			name:        "private key header",
-			input:       "-----BEGIN RSA PRIVATE KEY-----",
+			input:       testPEMBegin,
 			contains:    []string{"-----BEGIN *** PRIVATE KEY-----"},
 			notContains: []string{"RSA PRIVATE KEY"},
 		},
 		{
 			name:        "complete private key block",
-			input:       "key: |\n  -----BEGIN RSA PRIVATE KEY-----\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  -----END RSA PRIVATE KEY-----\nregion: us-east-2",
+			input:       "key: |\n  " + testPEMBegin + "\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  " + testPEMEnd + "\nregion: us-east-2",
 			contains:    []string{"-----BEGIN *** PRIVATE KEY-----", "-----END *** PRIVATE KEY-----", "region: us-east-2"},
 			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
 		},
@@ -160,6 +163,12 @@ func TestRedactSecrets(t *testing.T) {
 			input:       "db:\n  password: |\n    line-one-secret\n    line-two-secret\n  host: db.example.com\nregion: us-east-2",
 			contains:    []string{`password: "***MASKED***"`, "  host: db.example.com", "region: us-east-2"},
 			notContains: []string{"line-one-secret", "line-two-secret"},
+		},
+		{
+			name:        "folded block scalar with compound key and space before colon",
+			input:       "db:\n  master_password  : >-\n    folded-secret\n  host: db.example.com",
+			contains:    []string{`  master_password: "***MASKED***"`, "  host: db.example.com"},
+			notContains: []string{"folded-secret", "master_password  :"},
 		},
 		{
 			name:        "password field",

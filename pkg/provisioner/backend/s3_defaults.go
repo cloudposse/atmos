@@ -20,7 +20,7 @@ const (
 	tagKeyManagedBy   = "ManagedBy"
 	tagValueManagedBy = "Atmos"
 
-	// maxBucketTags is the number of tags S3 accepts on one bucket.
+	// Maximum number of tags S3 accepts on one bucket.
 	maxBucketTags = 50
 
 	// S3 error codes returned when a bucket has no default encryption or no tags.
