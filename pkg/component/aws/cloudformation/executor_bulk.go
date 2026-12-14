@@ -76,6 +76,10 @@ func executeBulk(
 		Flags:         flags,
 		Selection:     selection,
 	})
+	// Templates rendered before a failure are still written.
+	if flushErr := flushRenderStream(flags); graphErr == nil {
+		graphErr = flushErr
+	}
 	if graphErr == nil {
 		graphErr = collector.flush()
 	}

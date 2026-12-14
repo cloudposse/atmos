@@ -1245,7 +1245,7 @@
           "type": "string",
           "allOf": [
             {
-              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
             },
             {
               "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"

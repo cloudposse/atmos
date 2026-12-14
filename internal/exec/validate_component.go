@@ -179,11 +179,14 @@ var validateComponentTypes = []string{
 // defines the component is not hidden behind a later type's lookup miss.
 // The caller's info is not modified; the lookup works on a copy.
 func processStacksForValidatedComponent(atmosConfig *schema.AtmosConfiguration, in *schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
-	info := *in
+	var info schema.ConfigAndStacksInfo
 	var firstErr, lastErr error
 	for _, componentType := range validateComponentTypes {
-		info.ComponentType = componentType
-		result, err := ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
+		// Each attempt starts from the original input, so a component name rewritten by a
+		// failed attempt (for example a path reduced to its name) never leaks into the next type.
+		attempt := *in
+		attempt.ComponentType = componentType
+		result, err := ProcessStacks(atmosConfig, attempt, true, true, true, nil, nil)
 		if err == nil {
 			return result, nil
 		}

@@ -24,6 +24,10 @@ type TargetAuthOptions struct {
 	// RequestedIdentity. Output references use it: a producer's deployed stack lives
 	// in the account its own target selects, whichever identity the consumer was run as.
 	DeclaredIdentityWins bool
+	// DryRun makes ValidateTargetAuth also reject a declared identity that no auth scope
+	// defines, because a dry run never authenticates. A real run leaves that to
+	// authentication, which can recover by offering the profile that defines the identity.
+	DryRun bool
 	// CreateManager defaults to the stack-aware production authenticator.
 	CreateManager func(string, *schema.AuthConfig, string, *schema.AtmosConfiguration, string) (AuthManager, error)
 }

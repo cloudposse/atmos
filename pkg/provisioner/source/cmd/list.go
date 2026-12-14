@@ -174,9 +174,13 @@ func wrapConfigError(err error, stack string) error {
 // fetchAndFilterListSources fetches stack data and extracts filtered sources.
 func fetchAndFilterListSources(opts *listOptions, atmosConfig *schema.AtmosConfiguration) ([]map[string]any, error) {
 	// Render Go templates so source URIs and versions built from stack variables
-	// show their real values; YAML functions are not evaluated.
+	// show their real values; YAML functions are not evaluated. Only the sections the
+	// source commands read are rendered, so unrelated values (for example in an abstract
+	// blueprint's vars) cannot fail the listing.
+	scoped := *atmosConfig
+	scoped.ListEvaluationPaths = sourceEvaluationPaths()
 	stacksMap, err := executeDescribeStacksFunc(
-		atmosConfig,
+		&scoped,
 		opts.stack,
 		nil,
 		[]string{opts.componentType},

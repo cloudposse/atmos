@@ -37,13 +37,16 @@ documentation that overstated or misdescribed behavior.
   (`pkg/component/aws/cloudformation/stackset_packaging.go`).
 - YAML functions that need authentication or other components (such as
   `!aws.cloudformation.output` and `!terraform.output`) are rejected in `metadata.tags` and
-  `metadata.labels` instead of being evaluated. The check missed function values that carry YAML
+  `metadata.labels` instead of being evaluated, except when `describe.settings.eager_evaluation`
+  is `true`, in which case Atmos skips this validation and evaluates the selectors like other
+  values. The check missed function values that carry YAML
   source-position information (`pkg/tags/selector.go`).
 - `backend delete` checks `--force` before authenticating; the `--force` help states that it is
   required and that there is no prompt. The `backend create` help describes the prompt before
   defaults are reapplied to an existing bucket.
 - Backend dry runs render Go templates in the target configuration, so the printed bucket name is
-  the real name (YAML functions are still not evaluated in a dry run).
+  the real name. YAML functions and template functions that read live data (`atmos.Component`,
+  `atmos.Store`) are not evaluated in a dry run, which makes no network calls.
 - `backend describe` documentation states that a missing bucket is reported with exit code 0.
 - `validate component` finds components of every native type: `terraform`, `helmfile`, `packer`,
   `helm`, `kubernetes`, and `aws/cloudformation` (`internal/exec/validate_component.go`).

@@ -248,10 +248,12 @@ func warnTargetIdentityBypassed(options *TargetAuthOptions) {
 // defines, so a dry run fails the same way the real run does when it cannot
 // find the identity. The check applies only when the target's own declaration
 // is the identity that will be used: an explicit --identity replaces it unless
-// the declared identity wins, and disabled authentication ignores it.
+// the declared identity wins, and disabled authentication ignores it. Only dry runs
+// check, because a real run authenticates and can recover, for example by offering
+// the profile that defines the identity.
 func validateDeclaredTargetIdentity(options *TargetAuthOptions, block map[string]any) error {
 	declared := declaredTargetIdentity(block)
-	if !declaredTargetIdentityApplies(options, declared) {
+	if !options.DryRun || !declaredTargetIdentityApplies(options, declared) {
 		return nil
 	}
 	merged, err := mergeTargetAuthScopes(options)
@@ -295,10 +297,12 @@ func mergeTargetAuthScopes(options *TargetAuthOptions) (*schema.AuthConfig, erro
 }
 
 // hasIdentityNamed reports whether identities contains name, compared
-// case-insensitively.
+// case-insensitively. Names are folded with ToLower, the normalization the
+// identity resolver uses, so a name resolves here exactly when it resolves there.
 func hasIdentityNamed(identities map[string]schema.Identity, name string) bool {
+	lowered := strings.ToLower(name)
 	for key := range identities {
-		if strings.EqualFold(key, name) {
+		if strings.ToLower(key) == lowered {
 			return true
 		}
 	}

@@ -1,8 +1,10 @@
 package cloudformation
 
 import (
+	"encoding/json"
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/cloudposse/atmos/pkg/data"
 )
@@ -16,16 +18,14 @@ const bulkRenderStreamKey = "bulk-render-stream"
 const yamlDocumentSeparator = "---\n"
 
 // renderStream keeps `render --all` (and --affected/--tags/--labels) output
-// parseable: each template starts on its own line, and YAML documents are
-// separated by `---`. Consecutive JSON templates are separated by a newline
-// only, so an all-JSON run stays a JSON value stream that `jq` reads.
+// parseable. It collects the rendered templates and writes them together once the
+// run ends, because the format of the combined output depends on every template:
+// when all templates are JSON the result is a JSON value stream (newline framing)
+// that `jq` reads; otherwise it is a YAML document stream, with `---` between
+// templates (JSON is valid YAML).
 type renderStream struct {
-	// written counts the templates already written.
-	written int
-	// previousJSON reports whether the last template written was JSON.
-	previousJSON bool
-	// endsWithNewline reports whether the last template ended with a newline.
-	endsWithNewline bool
+	mu     sync.Mutex
+	bodies []string
 }
 
 // withBulkRenderStream installs a render stream in a copy of flags for a bulk
@@ -43,37 +43,69 @@ func withBulkRenderStream(operation Operation, flags map[string]any) map[string]
 }
 
 // writeRenderedTemplate writes one rendered template. A single-component render
-// writes the template exactly as rendered; a bulk render separates templates.
+// writes the template exactly as rendered; a bulk render collects it for flushRenderStream.
 func writeRenderedTemplate(flags map[string]any, body string) error {
 	stream, _ := flags[bulkRenderStreamKey].(*renderStream)
 	if stream == nil {
 		return data.Write(body)
 	}
-	return data.Write(stream.next(body))
+	stream.add(body)
+	return nil
 }
 
-// next returns body preceded by the separator it needs in the stream, and records it.
-func (s *renderStream) next(body string) string {
-	isJSON := isJSONTemplate(body)
-	var prefix string
-	if s.written > 0 {
-		if !s.endsWithNewline {
-			prefix = "\n"
-		}
-		// JSON is valid YAML, so a `---` keeps a mixed stream a valid YAML
-		// stream. Only a run of JSON templates omits it.
-		if !s.previousJSON || !isJSON {
-			prefix += yamlDocumentSeparator
+// flushRenderStream writes the templates collected by a bulk render, if any.
+func flushRenderStream(flags map[string]any) error {
+	stream, _ := flags[bulkRenderStreamKey].(*renderStream)
+	if stream == nil {
+		return nil
+	}
+	if out := stream.combined(); out != "" {
+		return data.Write(out)
+	}
+	return nil
+}
+
+func (s *renderStream) add(body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bodies = append(s.bodies, body)
+}
+
+// combined joins the collected templates into one parseable stream.
+func (s *renderStream) combined() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	allJSON := true
+	for _, body := range s.bodies {
+		if !json.Valid([]byte(strings.TrimSpace(body))) {
+			allJSON = false
+			break
 		}
 	}
-	s.written++
-	s.previousJSON = isJSON
-	s.endsWithNewline = strings.HasSuffix(body, "\n")
-	return prefix + body
+
+	var sb strings.Builder
+	for i, body := range s.bodies {
+		if i > 0 {
+			if !strings.HasSuffix(sb.String(), "\n") {
+				sb.WriteString("\n")
+			}
+			// A template that already starts a YAML document supplies its own marker.
+			if !allJSON && !startsYAMLDocument(body) {
+				sb.WriteString(yamlDocumentSeparator)
+			}
+		}
+		sb.WriteString(body)
+	}
+	return sb.String()
 }
 
-// isJSONTemplate reports whether a template body is written in JSON. CloudFormation
-// JSON templates are objects, so the first non-space character is an opening brace.
-func isJSONTemplate(body string) bool {
-	return strings.HasPrefix(strings.TrimSpace(body), "{")
+// startsYAMLDocument reports whether a template begins with a YAML document marker.
+func startsYAMLDocument(body string) bool {
+	trimmed := strings.TrimLeft(body, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "---") {
+		return false
+	}
+	rest := trimmed[len("---"):]
+	return rest == "" || rest[0] == '\n' || rest[0] == '\r' || rest[0] == ' ' || rest[0] == '\t'
 }

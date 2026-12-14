@@ -291,6 +291,7 @@ func TestValidateTargetAuthUndefinedIdentity(t *testing.T) {
 			options.TargetConfig = map[string]any{"auth": tc.block}
 			options.RequestedIdentity = tc.requested
 			options.DeclaredIdentityWins = tc.declaredWins
+			options.DryRun = true
 
 			err := ValidateTargetAuth(options)
 			if !tc.wantErr {
@@ -308,6 +309,29 @@ func TestValidateTargetAuthUndefinedIdentity(t *testing.T) {
 			requireTargetContext(t, err)
 		})
 	}
+}
+
+// A real run leaves an undefined identity to authentication, which can recover by
+// offering the profile that defines it; only a dry run rejects it up front.
+func TestValidateTargetAuthUndefinedIdentity_RealRunDefersToAuthentication(t *testing.T) {
+	options := targetOptions()
+	options.TargetName, options.Info.ComponentFromArg = "artifacts", "vpc"
+	options.TargetConfig = map[string]any{"auth": map[string]any{"identity": "missing"}}
+
+	require.NoError(t, ValidateTargetAuth(options))
+
+	options.DryRun = true
+	require.ErrorIs(t, ValidateTargetAuth(options), errUtils.ErrIdentityNotFound)
+}
+
+// Identity names fold with ToLower, the way the identity resolver does, so a Unicode
+// case variant such as a dotted capital I resolves exactly as it does at run time.
+func TestHasIdentityNamed_UsesResolverFolding(t *testing.T) {
+	identities := map[string]schema.Identity{"idev": {}, "admin": {}}
+	assert.True(t, hasIdentityNamed(identities, "ADMIN"))
+	assert.True(t, hasIdentityNamed(identities, "idev"))
+	assert.True(t, hasIdentityNamed(identities, "\u0130dev"))
+	assert.False(t, hasIdentityNamed(identities, "missing"))
 }
 
 // TestValidateTargetAuthWithoutConfiguration skips the identity lookup when the
