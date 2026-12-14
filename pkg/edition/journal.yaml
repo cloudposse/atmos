@@ -8,7 +8,7 @@
   old: upload the plan or apply status with --upload-status only when settings.pro.enabled is explicitly true
   new: upload the plan or apply status with --upload-status when a settings.pro block is present, unless it sets enabled to false
   description: A component with a settings.pro block uploads its status the same way the instance inventory treats it as Pro-enabled; earlier editions keep requiring an explicit settings.pro.enabled of true.
-  ref: https://atmos.tools/cli/configuration/settings/pro
+  ref: https://github.com/cloudposse/atmos/pull/3890
 - date: "2026-12-13"
   key: stacks.name_template_delimiters
   kind: behavior
