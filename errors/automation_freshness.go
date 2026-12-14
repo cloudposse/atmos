@@ -20,4 +20,7 @@ var (
 	// ErrFreshnessArtifactLock identifies an artifacts.paths lock that could not be taken, so the
 	// step cannot run without risking a record of another run's output.
 	ErrFreshnessArtifactLock = errors.New("failed to lock the artifacts declared by artifacts.paths")
+	// ErrFreshnessArtifactLockOrder identifies a nested run that would wait for an artifacts.paths
+	// lock out of order with the locks its parent runs hold, which could block both runs.
+	ErrFreshnessArtifactLockOrder = errors.New("artifact lock would be taken out of order with the locks the parent run holds")
 )

@@ -681,9 +681,17 @@ func directoryFiles(dir string, seen map[string]struct{}) ([]string, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		// A dangling link or a FIFO, socket, or device is not file content the step produced.
+		// A dangling link or a FIFO, socket, or device is not file content the step produced. Any
+		// other failure to inspect the entry, such as a link into an unreadable directory, fails the
+		// walk, so the digest never leaves out a file it could not read.
 		info, statErr := os.Stat(path)
-		if statErr == nil && info.Mode().IsRegular() {
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode().IsRegular() {
 			if _, ok := seen[path]; !ok {
 				seen[path] = struct{}{}
 				files = append(files, path)

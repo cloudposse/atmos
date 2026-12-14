@@ -479,6 +479,8 @@ func TestComputeStepFacts(t *testing.T) {
 }
 
 func TestStepRecord(t *testing.T) {
+	// A test run inside an Atmos step would otherwise inherit that step's artifact locks.
+	t.Setenv(freshness.ArtifactLocksEnv, "")
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "out-exec"), 0o700))
@@ -545,5 +547,68 @@ func TestStepRecord(t *testing.T) {
 		assert.Empty(t, record.Env())
 		require.NoError(t, record.Finish(true))
 		record.Release()
+		parent := t.Context()
+		assert.Equal(t, parent, record.Context(parent))
+		cause := errors.New("failed")
+		assert.Equal(t, cause, record.Wrap(cause))
+		env := []string{"A=1"}
+		assert.Equal(t, env, record.WithEnv(env))
+	})
+
+	t.Run("the step's timeout bounds the wait for an artifact lock", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-timeout")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		holder, err := BeginStepRecord(t.Context(), &StepRecordParams{Checker: checker, Declared: literal, ID: lockID})
+		require.NoError(t, err)
+		defer holder.Release()
+
+		step := &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Timeout: "50ms"}
+		_, err = BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: schema.TaskTypeShell,
+		})
+		require.ErrorIs(t, err, errUtils.ErrStepTimeout, "the lock wait counts against the step's timeout")
+		require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactLock)
+	})
+
+	t.Run("one deadline covers the lock wait and the step's work", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-deadline")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		step := &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Timeout: "20ms"}
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: schema.TaskTypeShell,
+		})
+		require.NoError(t, err)
+		defer record.Release()
+
+		ctx := record.Context(t.Context())
+		_, hasDeadline := ctx.Deadline()
+		require.True(t, hasDeadline, "the work runs under the deadline that started before the lock")
+		<-ctx.Done()
+		require.ErrorIs(t, record.Wrap(errors.New("killed")), errUtils.ErrStepTimeout)
+
+		base := make([]string, 1, 4)
+		base[0] = "A=1"
+		withLock := record.WithEnv(base)
+		require.Len(t, withLock, 2)
+		assert.Equal(t, "A=1", withLock[0])
+		assert.Equal(t, record.Env(), withLock[1], "a child process inherits the step's artifact locks")
+		assert.Equal(t, []string{"A=1"}, base[:1:1], "the caller's slice is unchanged")
+		assert.Equal(t, "", base[:2][1], "the entry is not written into the caller's spare capacity")
+	})
+
+	t.Run("a step type whose timeout is not a deadline starts none", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-sleep")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		step := &schema.WorkflowStep{Name: "pause", Type: "sleep", Timeout: "20ms"}
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: "sleep",
+		})
+		require.NoError(t, err)
+		defer record.Release()
+		parent := t.Context()
+		assert.Equal(t, parent, record.Context(parent))
 	})
 }

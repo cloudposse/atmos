@@ -108,6 +108,20 @@ func TestValidateExecTasks(t *testing.T) {
 			wantErr: ErrExecStepInvalidField,
 		},
 		{
+			name: "exec with inputs",
+			tasks: Tasks{
+				{Type: TaskTypeExec, Command: "top", Inputs: &Inputs{Sources: []string{"main.go"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
+			name: "exec with artifacts",
+			tasks: Tasks{
+				{Type: TaskTypeExec, Command: "top", Artifacts: &Artifacts{Paths: []string{"out.txt"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
 			name: "exec with output",
 			tasks: Tasks{
 				{Type: TaskTypeExec, Command: "top", Output: "raw"},
@@ -212,6 +226,20 @@ func TestValidateExecWorkflowSteps(t *testing.T) {
 			name: "exec with timeout string",
 			steps: []WorkflowStep{
 				{Type: TaskTypeExec, Command: "psql", Timeout: "30s"},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
+			name: "exec with artifacts",
+			steps: []WorkflowStep{
+				{Type: TaskTypeExec, Command: "psql", Artifacts: &Artifacts{Paths: []string{"out.txt"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
+			name: "exec with inputs",
+			steps: []WorkflowStep{
+				{Type: TaskTypeExec, Command: "psql", Inputs: &Inputs{Sources: []string{"main.go"}}},
 			},
 			wantErr: ErrExecStepInvalidField,
 		},

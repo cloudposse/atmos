@@ -30,6 +30,11 @@ type execStepView struct {
 	hasRetry    bool
 	hasTimeout  bool
 	output      string
+	// hasInputs and hasArtifacts report `inputs:` and `artifacts:`. Their success record is saved,
+	// and their artifact locks released, after the command ends, which never happens once the
+	// process is replaced.
+	hasInputs    bool
+	hasArtifacts bool
 }
 
 // scriptStepView is the type-independent projection of a step used by script validation.
@@ -50,20 +55,22 @@ type scriptStepView struct {
 // ValidateExecTasks validates exec steps in a task list (custom command steps).
 // Any `type: exec` step must be the final step and must not set fields that
 // are meaningless once the process is replaced (tty, interactive, retry,
-// timeout, output).
+// timeout, output, inputs, artifacts).
 func ValidateExecTasks(tasks Tasks) error {
 	views := make([]execStepView, 0, len(tasks))
 	scriptViews := make([]scriptStepView, 0, len(tasks))
 	for i := range tasks {
 		task := &tasks[i]
 		views = append(views, execStepView{
-			name:        task.Name,
-			stepType:    task.Type,
-			tty:         task.Tty,
-			interactive: task.Interactive,
-			hasRetry:    task.Retry != nil,
-			hasTimeout:  strings.TrimSpace(task.Timeout) != "",
-			output:      task.Output,
+			name:         task.Name,
+			stepType:     task.Type,
+			tty:          task.Tty,
+			interactive:  task.Interactive,
+			hasRetry:     task.Retry != nil,
+			hasTimeout:   strings.TrimSpace(task.Timeout) != "",
+			output:       task.Output,
+			hasInputs:    task.Inputs != nil,
+			hasArtifacts: task.Artifacts != nil,
 		})
 		scriptViews = append(scriptViews, scriptStepView{
 			name:         task.Name,
@@ -89,13 +96,15 @@ func ValidateExecWorkflowSteps(steps []WorkflowStep) error {
 	for i := range steps {
 		step := &steps[i]
 		views = append(views, execStepView{
-			name:        step.Name,
-			stepType:    step.Type,
-			tty:         step.Tty,
-			interactive: step.Interactive,
-			hasRetry:    step.Retry != nil,
-			hasTimeout:  step.Timeout != "",
-			output:      step.Output,
+			name:         step.Name,
+			stepType:     step.Type,
+			tty:          step.Tty,
+			interactive:  step.Interactive,
+			hasRetry:     step.Retry != nil,
+			hasTimeout:   step.Timeout != "",
+			output:       step.Output,
+			hasInputs:    step.Inputs != nil,
+			hasArtifacts: step.Artifacts != nil,
 		})
 		scriptViews = append(scriptViews, scriptStepView{
 			name:         step.Name,
@@ -239,6 +248,10 @@ func execStepInvalidField(view *execStepView) string {
 		return "timeout"
 	case view.output != "":
 		return "output"
+	case view.hasInputs:
+		return "inputs"
+	case view.hasArtifacts:
+		return "artifacts"
 	}
 	return ""
 }

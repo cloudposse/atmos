@@ -194,8 +194,11 @@ type ArtifactLock struct {
 // LockArtifacts takes an exclusive lock for each `artifacts.paths` pattern in declared, keyed by
 // the pattern's absolute form under id.BaseDir, waiting while another run holds one. Locks are
 // taken in sorted order, so two runs that lock the same paths never deadlock. A lock listed in
-// ArtifactLocksEnv is held by the run that started this one and is not taken again. The locks
-// are advisory: they order Atmos runs that declare the same artifact pattern, not other writers.
+// ArtifactLocksEnv is held by the run that started this one and is not taken again. A nested run
+// waits only for a lock that sorts after every lock its parent runs hold; waiting for an earlier
+// one could form a cycle with another run, so it fails with ErrFreshnessArtifactLockOrder
+// instead. The locks are advisory: they order Atmos runs that declare the same artifact pattern,
+// not other writers.
 func LockArtifacts(ctx context.Context, declared StepDeclarations, id StepIdentity) (*ArtifactLock, error) {
 	defer perf.Track(nil, "freshness.LockArtifacts")()
 
@@ -203,42 +206,68 @@ func LockArtifacts(ctx context.Context, declared StepDeclarations, id StepIdenti
 	if declared.Artifacts == nil || len(declared.Artifacts.Paths) == 0 || id.StateDir == "" {
 		return lock, nil
 	}
-	paths := artifactLockPaths(id.StateDir, id.BaseDir, declared.Artifacts.Paths)
+	paths, err := artifactLockPaths(id.StateDir, id.BaseDir, declared.Artifacts.Paths)
+	if err != nil {
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFreshnessArtifactLock, err)
+	}
 	if len(paths) == 0 {
 		return lock, nil
 	}
 	if err := os.MkdirAll(filepath.Join(id.StateDir, artifactLockDir), stateDirMode); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFreshnessArtifactLock, err)
 	}
-	for _, path := range paths {
-		if slices.Contains(lock.held, path) {
-			continue
-		}
-		release, err := acquireArtifactLock(ctx, path, id.StepName)
-		if err != nil {
-			lock.Release()
-			return nil, err
-		}
-		lock.releases = append(lock.releases, release)
-		lock.held = append(lock.held, path)
+	if err := lock.acquire(ctx, paths, id.StepName); err != nil {
+		lock.Release()
+		return nil, err
 	}
 	return lock, nil
 }
 
+// acquire takes each sorted lock path that the parent runs do not already hold. A path that sorts
+// before the highest inherited lock is out of order (see acquireArtifactLock).
+func (l *ArtifactLock) acquire(ctx context.Context, paths []string, stepName string) error {
+	// The highest lock the parent runs hold. Every lock this run waits for must sort after it.
+	inheritedMax := ""
+	for _, path := range l.held {
+		inheritedMax = max(inheritedMax, path)
+	}
+	for _, path := range paths {
+		if slices.Contains(l.held, path) {
+			continue
+		}
+		release, err := acquireArtifactLock(ctx, path, stepName, path < inheritedMax)
+		if err != nil {
+			return err
+		}
+		l.releases = append(l.releases, release)
+		l.held = append(l.held, path)
+	}
+	return nil
+}
+
 // acquireArtifactLock takes the lock at path, waiting until ctx ends when another run holds it.
-func acquireArtifactLock(ctx context.Context, path, stepName string) (func(), error) {
+// With outOfOrder set, the parent runs already hold a lock that sorts after path, so a contended
+// lock fails with ErrFreshnessArtifactLockOrder instead of waiting.
+func acquireArtifactLock(ctx context.Context, path, stepName string, outOfOrder bool) (func(), error) {
 	fileLock := filelock.New(path)
 	release, acquired, err := fileLock.TryExclusive()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFreshnessArtifactLock, err)
 	}
 	if acquired {
 		return release, nil
 	}
+	if outOfOrder {
+		return nil, errUtils.Build(errUtils.ErrFreshnessArtifactLockOrder).
+			WithExplanationf("Step '%s' runs inside another Atmos step that holds artifact locks, and another run holds one of the artifact paths this step declares. Waiting could leave both runs blocked on each other.", stepName).
+			WithHint("Run the nested command after the outer step finishes, or declare its artifact paths on the outer step.").
+			WithContext("step", stepName).
+			Err()
+	}
 	log.Info("Waiting for another run that writes the same artifacts", "step", stepName)
 	release, err = fileLock.Exclusive(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFreshnessArtifactLock, err)
 	}
 	return release, nil
 }
@@ -280,7 +309,9 @@ func inheritedArtifactLocks() []string {
 }
 
 // artifactLockPaths returns the sorted, unique lock file paths for patterns resolved under baseDir.
-func artifactLockPaths(stateDir, baseDir string, patterns []string) []string {
+// Each pattern is keyed by its absolute form, so a relative and an absolute base directory that
+// name the same place share one lock.
+func artifactLockPaths(stateDir, baseDir string, patterns []string) ([]string, error) {
 	paths := make([]string, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern = strings.TrimSpace(pattern)
@@ -291,9 +322,13 @@ func artifactLockPaths(stateDir, baseDir string, patterns []string) []string {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(baseDir, target)
 		}
-		sum := sha256.Sum256([]byte(filepath.ToSlash(filepath.Clean(target))))
+		target, err := filepath.Abs(target)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256([]byte(filepath.ToSlash(target)))
 		paths = append(paths, filepath.Join(stateDir, artifactLockDir, hex.EncodeToString(sum[:])+".lock"))
 	}
 	slices.Sort(paths)
-	return slices.Compact(paths)
+	return slices.Compact(paths), nil
 }

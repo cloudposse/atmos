@@ -492,6 +492,12 @@ type StepRecordParams struct {
 	// Declared are the step's freshness declarations as written, before any rendering.
 	Declared freshness.StepDeclarations
 	ID       freshness.StepIdentity
+	// Step, when set, is the step whose `timeout:` bounds the artifact lock wait together with the
+	// step's work (see StepRecord.Context). StepType is the step's effective type, and TimeoutVars
+	// render a templated timeout.
+	Step        *schema.WorkflowStep
+	StepType    string
+	TimeoutVars *stepPkg.Variables
 }
 
 // StepRecord records a step's freshness state for the run that is about to start. The step's
@@ -499,22 +505,34 @@ type StepRecordParams struct {
 // record describes the files this run writes even when a value such as a time-based template
 // renders differently than it did for the freshness check. The artifact paths stay locked (see
 // freshness.LockArtifacts) until Finish, so another Atmos run cannot write them between the step's
-// command and the hash of its output.
+// command and the hash of its output. When the step's `timeout:` bounds its whole run, one deadline
+// starts before the lock wait and also bounds the work run under Context.
 type StepRecord struct {
 	checker  *freshness.Checker
 	declared freshness.StepDeclarations
 	id       freshness.StepIdentity
 	lock     *freshness.ArtifactLock
 	skip     bool
+	deadline *stepPkg.StepDeadline
 }
 
 // BeginStepRecord renders the step's declarations for its record and locks its artifact paths,
 // waiting while another run holds them. A declaration that fails to render here leaves the step
 // without a record, so it runs again next time; a lock that cannot be taken is returned as an error.
+// When p.Step sets a `timeout:` that bounds the whole step, the deadline starts here, so a lock
+// wait counts against it.
 func BeginStepRecord(ctx context.Context, p *StepRecordParams) (*StepRecord, error) {
 	defer perf.Track(nil, "workflow.BeginStepRecord")()
 
 	record := &StepRecord{checker: p.Checker, declared: p.Declared, id: p.ID}
+	if p.Step != nil && stepPkg.StepTimeoutBoundsRetries(p.StepType) {
+		deadline, err := stepPkg.StartStepDeadline(ctx, p.Step, p.TimeoutVars)
+		if err != nil {
+			return nil, err
+		}
+		record.deadline = deadline
+		ctx = deadline.Context()
+	}
 	if p.Vars != nil && len(freshness.TemplatedPatterns(p.Declared, p.Vars.TemplateDelimiters())) > 0 {
 		rendered, err := p.Vars.FreshnessPatternRenderer(p.ID.StepName, p.Env).Apply(p.Declared)
 		if err != nil {
@@ -526,10 +544,47 @@ func BeginStepRecord(ctx context.Context, p *StepRecordParams) (*StepRecord, err
 	}
 	lock, err := freshness.LockArtifacts(ctx, record.declared, p.ID)
 	if err != nil {
+		err = record.deadline.Wrap(err)
+		record.deadline.Stop()
 		return nil, err
 	}
 	record.lock = lock
 	return record, nil
+}
+
+// Context returns the context the step's work runs under: the deadline BeginStepRecord started,
+// or parent when it started none.
+func (r *StepRecord) Context(parent context.Context) context.Context {
+	defer perf.Track(nil, "workflow.StepRecord.Context")()
+
+	if r == nil || r.deadline == nil {
+		return parent
+	}
+	return r.deadline.Context()
+}
+
+// Wrap marks err as a step timeout when the deadline BeginStepRecord started ended the step. Any
+// other error, including nil, is returned unchanged.
+func (r *StepRecord) Wrap(err error) error {
+	defer perf.Track(nil, "workflow.StepRecord.Wrap")()
+
+	if r == nil {
+		return err
+	}
+	return r.deadline.Wrap(err)
+}
+
+// WithEnv returns env with the entry from Env appended, so a process the step starts inherits the
+// step's artifact locks. It returns env itself when the step holds no lock, and never changes the
+// caller's slice.
+func (r *StepRecord) WithEnv(env []string) []string {
+	defer perf.Track(nil, "workflow.StepRecord.WithEnv")()
+
+	entry := r.Env()
+	if entry == "" {
+		return env
+	}
+	return append(slices.Clip(env), entry)
 }
 
 // Env returns the KEY=VALUE entry that tells a nested Atmos run which artifact locks this step
@@ -558,7 +613,8 @@ func (r *StepRecord) Finish(succeeded bool) error {
 	return r.checker.RecordStepSuccess(r.declared, r.id)
 }
 
-// Release releases the artifact locks without saving a record. It is safe to call more than once.
+// Release releases the artifact locks and the step's deadline without saving a record. It is safe
+// to call more than once.
 func (r *StepRecord) Release() {
 	defer perf.Track(nil, "workflow.StepRecord.Release")()
 
@@ -566,4 +622,5 @@ func (r *StepRecord) Release() {
 		return
 	}
 	r.lock.Release()
+	r.deadline.Stop()
 }

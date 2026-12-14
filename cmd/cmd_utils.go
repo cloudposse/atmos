@@ -1828,6 +1828,8 @@ func executeCustomCommand(
 		// runStepBounded applies the step's `retry:` policy. The `timeout:` of shell, script, atmos, and
 		// tflint steps bounds the whole logical step: one deadline wraps the retry loop, so backoff waits
 		// and later attempts end with the timeout instead of each attempt getting a fresh one.
+		// stepRecord is set before runStepBounded runs when the step records its freshness state.
+		var stepRecord *workflowPkg.StepRecord
 		runStepBounded := func() error {
 			restoreArtifactScope := stepVars.BeginArtifactStep()
 			defer restoreArtifactScope()
@@ -1837,35 +1839,36 @@ func executeCustomCommand(
 				}
 				return stepPkg.RetryWithConditions(ctx, step.Retry, func() error { return runStep(ctx) })
 			}
+			// The deadline the freshness record started, if any, also bounds the artifact lock wait.
+			stepParentCtx := stepRecord.Context(executionCtx)
 			if !stepPkg.StepTimeoutBoundsRetries(stepType) {
-				return runRetrying(executionCtx)
+				return runRetrying(stepParentCtx)
 			}
 			deadlineStep := step.ToWorkflowStep()
-			return stepPkg.RunWithStepDeadline(executionCtx, &deadlineStep, stepVars, runRetrying)
+			return stepPkg.RunWithStepDeadline(stepParentCtx, &deadlineStep, stepVars, runRetrying)
 		}
 		// A step that declares inputs or artifacts records its freshness state once it succeeds. The
 		// record renders the declarations with the environment the step runs with and holds the
 		// artifact paths until it is saved, so it hashes the output of this run only.
-		var stepRecord *workflowPkg.StepRecord
 		if step.Inputs != nil || step.Artifacts != nil {
+			deadlineStep := step.ToWorkflowStep()
 			stepRecord, err = workflowPkg.BeginStepRecord(executionCtx, &workflowPkg.StepRecordParams{
 				Checker: freshnessChecker, Vars: renderVars, Declared: writtenDeclared,
-				ID: freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)},
+				ID:   freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)},
+				Step: &deadlineStep, StepType: stepType, TimeoutVars: stepVars,
 			})
 			if err != nil {
 				exitOrRecordDependencyErr(cmd, err, "", "")
 				return
 			}
-			if lockEnv := stepRecord.Env(); lockEnv != "" {
-				env = append(env, lockEnv)
-			}
+			env = stepRecord.WithEnv(env)
 		}
-		err = stepPkg.RunGroupedForType(&atmosConfig, step.Name, commandToRun, stepType, func() error {
+		err = stepRecord.Wrap(stepPkg.RunGroupedForType(&atmosConfig, step.Name, commandToRun, stepType, func() error {
 			if runErr := runStepBounded(); runErr != nil {
 				return runErr
 			}
 			return stepPkg.StoreCommandResult(stepVars, step.Name, step.Outputs, commandResult)
-		})
+		}))
 		// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
 		// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
 		// RecordSuccess doc comment.
