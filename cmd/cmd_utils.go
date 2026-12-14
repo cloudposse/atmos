@@ -1473,6 +1473,11 @@ func executeCustomCommand(
 
 			// If the command to get the value for the ENV var is provided, execute it
 			if valCommand != "" {
+				// The helper inherits the process environment and runs before identity preparation.
+				if err := guard.UnmanagedEnvironment(cmd.Context()); err != nil {
+					exitOrRecordDependencyErr(cmd, err, "", "")
+					return
+				}
 				valCommandName := fmt.Sprintf("env-var-%s-valcommand", key)
 				res, err := u.ExecuteShellAndReturnOutput(valCommand, valCommandName, workDir, env, false)
 				if err != nil {
