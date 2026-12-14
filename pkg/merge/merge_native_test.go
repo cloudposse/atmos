@@ -11,6 +11,40 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+func TestDeepMergeNativeDeferredMapDefault(t *testing.T) {
+	dst := map[string]any{
+		"stage":   "inherited",
+		"region":  "inherited",
+		"nested":  map[string]any{"inherited": true},
+		"account": "inherited",
+	}
+	src := map[string]any{"stage": "dev"}
+	const source = "deferred include"
+	DeferMapDefault(src, source)
+
+	require.NoError(t, deepMergeNative(dst, src, false, false))
+	require.Equal(t, "dev", dst["stage"])
+	require.Equal(t, source, dst["region"])
+	require.Equal(t, source, dst["nested"])
+	require.Equal(t, source, dst["account"])
+
+	require.NoError(t, deepMergeNative(dst, map[string]any{
+		"region": "west",
+		"nested": map[string]any{"explicit": true},
+	}, false, false))
+	got, partial := MapDefault(dst)
+	require.True(t, partial)
+	require.Equal(t, source, got)
+
+	got, partial = TakeMapDefault(dst)
+	require.True(t, partial)
+	require.Equal(t, source, got)
+	require.Equal(t, map[string]any{
+		"stage": "dev", "region": "west",
+		"nested": map[string]any{"explicit": true}, "account": source,
+	}, dst)
+}
+
 // ---------------------------------------------------------------------------
 // Unit tests for safeCap
 // ---------------------------------------------------------------------------
@@ -660,6 +694,7 @@ func BenchmarkMergeNative_FiveInputs(b *testing.B) {
 // If schema.Provider ever renames the Kind field, this sentinel fails to compile,
 // immediately catching a schema-incompatible merge behavior before any test runs.
 var _ = schema.Provider{Kind: "azure"} //nolint:gochecknoglobals // compile-time sentinel only.
+
 func TestDeepMergeNative_TypedMapMergesWithMapDst(t *testing.T) {
 	dst := map[string]any{
 		"providers": map[string]any{

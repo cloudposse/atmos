@@ -27,11 +27,14 @@ func TestTerraformGenerators_ResolvedContext(t *testing.T) {
 	} {
 		t.Run(generator.name, func(t *testing.T) {
 			for _, naming := range []struct {
-				name, template, logicalStack string
+				name, template, logicalStack, edition string
+				delims                                []string
 			}{
-				{"pattern", "", "dev"},
-				{"template", "{{ .vars.stage }}-stack", "dev-stack"},
-				{"transformed template", "{{ upper .vars.stage }}-stack", "DEV-stack"},
+				{name: "pattern", logicalStack: "dev"},
+				{name: "template", template: "{{ .vars.stage }}-stack", logicalStack: "dev-stack"},
+				{name: "transformed template", template: "{{ upper .vars.stage }}-stack", logicalStack: "DEV-stack"},
+				{name: "custom delimiters", template: "[[ upper .vars.stage ]]-stack", logicalStack: "DEV-stack", delims: []string{"[[", "]]"}},
+				{name: "legacy naming delimiters", template: "{{ upper .vars.stage }}-stack", logicalStack: "DEV-stack", edition: "2026-12-12", delims: []string{"[[", "]]"}},
 			} {
 				t.Run(naming.name, func(t *testing.T) {
 					for _, filter := range []struct {
@@ -47,6 +50,8 @@ func TestTerraformGenerators_ResolvedContext(t *testing.T) {
 						t.Run(filter.name, func(t *testing.T) {
 							config, componentDir := terraformGeneratorContextFixture(t)
 							config.Stacks.NameTemplate = naming.template
+							config.Edition = naming.edition
+							config.Templates.Settings.Delimiters = naming.delims
 							fileTemplate := filepath.Join("{component-path}", "{stage}-{component}.json")
 							err := generator.run(config, fileTemplate, "json", filter.stacks, []string{"network/vpc"})
 							require.NoError(t, err)
