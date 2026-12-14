@@ -112,6 +112,8 @@ func Execute(opts ExecuteOptions) error {
 // reported as a warning: a misconfigured provider environment (an invalid API URL), or a
 // planfile that could not be stored (a later apply depends on it).
 func IsFatalHookError(err error) bool {
+	defer perf.Track(nil, "ci.IsFatalHookError")()
+
 	return errors.Is(err, errUtils.ErrInvalidURL) || errors.Is(err, errUtils.ErrPlanfileUploadFailed)
 }
 

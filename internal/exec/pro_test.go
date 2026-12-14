@@ -789,6 +789,8 @@ func TestExecuteProUnlock(t *testing.T) {
 // block: current editions treat a present block as enabled unless `enabled: false`, and editions
 // pinned before the transition keep requiring an explicit `enabled: true`.
 func TestShouldUploadStatusProBlockEdition(t *testing.T) {
+	t.Parallel()
+
 	blockOnly := map[string]interface{}{"pro": map[string]interface{}{"drift_detection": map[string]interface{}{"enabled": true}}}
 	explicitTrue := map[string]interface{}{"pro": map[string]interface{}{"enabled": true}}
 	explicitFalse := map[string]interface{}{"pro": map[string]interface{}{"enabled": false}}
@@ -812,17 +814,23 @@ func TestShouldUploadStatusProBlockEdition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			info := &schema.ConfigAndStacksInfo{SubCommand: "plan", ComponentSettingsSection: tc.settings}
 			assert.Equal(t, tc.expected, shouldUploadStatus(&schema.AtmosConfiguration{Edition: tc.edition}, info))
 		})
 	}
 
 	t.Run("nil configuration uses the current behavior", func(t *testing.T) {
+		t.Parallel()
+
 		info := &schema.ConfigAndStacksInfo{SubCommand: "plan", ComponentSettingsSection: blockOnly}
 		assert.True(t, shouldUploadStatus(nil, info))
 	})
 
 	t.Run("invalid pin uses the current behavior", func(t *testing.T) {
+		t.Parallel()
+
 		info := &schema.ConfigAndStacksInfo{SubCommand: "plan", ComponentSettingsSection: blockOnly}
 		assert.True(t, shouldUploadStatus(&schema.AtmosConfiguration{Edition: "not-a-date"}, info))
 	})

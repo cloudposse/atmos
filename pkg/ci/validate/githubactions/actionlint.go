@@ -98,8 +98,8 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 }
 
 // repositoryConfigFile returns the actionlint configuration file to use: the explicitly requested
-// one, else .github/actionlint.yaml or .github/actionlint.yml under the validated root. actionlint
-// only discovers these files inside a Git checkout, so passing the file explicitly keeps the
+// one, else .github/actionlint.yaml or .github/actionlint.yml under the validated root. The
+// actionlint tool only discovers these files inside a Git checkout, so passing the file explicitly keeps the
 // repository configuration in effect when the root is not a Git checkout.
 func repositoryConfigFile(request civalidate.Request) string {
 	if request.ConfigFile != "" || request.Root == "" {
