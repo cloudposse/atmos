@@ -435,3 +435,44 @@ func TestCreatePlanfileStore_DisabledComponentIdentity(t *testing.T) {
 		assert.Equal(t, "aws-backend", opts.Identity)
 	})
 }
+
+// TestPlanfileCredentialAvailability_GenericAmbientIdentity verifies that a generic `ambient`
+// identity, which passes the runner's environment through, is available for an `aws/s3` store
+// when the default AWS credential chain resolves, and unavailable when it does not.
+func TestPlanfileCredentialAvailability_GenericAmbientIdentity(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	config.Auth.Identities = map[string]schema.Identity{"runner": {Kind: "ambient"}}
+	isolateAWSEnv := func(t *testing.T) {
+		t.Helper()
+		for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"} {
+			t.Setenv(name, "")
+		}
+		t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+		t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	}
+	newChecker := func(resolver artifact.AuthContextResolver) planfileEnvironmentChecker {
+		return planfileEnvironmentChecker{options: artifact.StoreOptions{
+			Type: "aws/s3", Identity: "runner", AtmosConfig: config, Resolver: resolver,
+		}}
+	}
+
+	t.Run("ambient AWS credentials available", func(t *testing.T) {
+		isolateAWSEnv(t)
+		t.Setenv("AWS_ACCESS_KEY_ID", "fixture-access-key")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret-key")
+		assert.True(t, newChecker(&capturingPlanfileResolver{}).IsAvailable(t.Context()))
+	})
+
+	t.Run("no ambient AWS credentials", func(t *testing.T) {
+		isolateAWSEnv(t)
+		assert.False(t, newChecker(&capturingPlanfileResolver{}).IsAvailable(t.Context()))
+	})
+
+	t.Run("no resolver", func(t *testing.T) {
+		isolateAWSEnv(t)
+		t.Setenv("AWS_ACCESS_KEY_ID", "fixture-access-key")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret-key")
+		assert.False(t, newChecker(nil).IsAvailable(t.Context()))
+	})
+}

@@ -2,7 +2,6 @@ package list
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/spf13/cobra"
@@ -149,6 +148,10 @@ func ExecuteListAffectedCmd(opts *AffectedCommandOptions) error {
 
 	log.Trace("ExecuteListAffectedCmd starting")
 
+	if err := validateAffectedOptions(opts); err != nil {
+		return err
+	}
+
 	// Initialize CLI config.
 	atmosConfig, err := cfg.InitCliConfig(*opts.Info, true)
 	if err != nil {
@@ -281,11 +284,24 @@ func getAffectedComponents(atmosConfig *schema.AtmosConfiguration, opts *Affecte
 
 	authDisabled := opts.IdentityName == cfg.IdentityFlagDisabledValue
 	errOptions, collector := e.ErrorOptionsFromMode(opts.ErrorMode)
-	logicResult, err := executeAffectedLogic(atmosConfig, opts, authManager, authDisabled, errOptions)
+
+	// A glob --stack computes every stack and is matched afterwards; a literal stack name is
+	// passed through so the affected computation is scoped to it.
+	scoped := *opts
+	var stackPattern string
+	scoped.Stack, stackPattern = affectedStackScope(opts.Stack)
+
+	logicResult, err := executeAffectedLogic(atmosConfig, &scoped, authManager, authDisabled, errOptions)
 	if err != nil {
 		return nil, err
 	}
-	if err := resolveAffectedDependents(atmosConfig, opts, &logicResult.affected, &dependentsRunContext{AuthManager: authManager, AuthDisabled: authDisabled, ErrOptions: errOptions}); err != nil {
+	if logicResult.affected, err = filterAffectedByStackPattern(logicResult.affected, stackPattern); err != nil {
+		return nil, err
+	}
+	if err := resolveAffectedDependents(atmosConfig, &scoped, &logicResult.affected, &dependentsRunContext{AuthManager: authManager, AuthDisabled: authDisabled, ErrOptions: errOptions}); err != nil {
+		return nil, err
+	}
+	if err := pruneAffectedDependentsByStackPattern(logicResult.affected, stackPattern); err != nil {
 		return nil, err
 	}
 
@@ -451,35 +467,14 @@ func selectRemoteRef(sha, ref string) string {
 }
 
 // parseAffectedColumnsFlag parses column specifications from CLI flag.
-// Each flag value should be in the format: "Name=TemplateExpression".
+// It accepts the same forms as the other list commands (see column.ParseSpec): a simple field
+// name such as "component", or "Name=template" where a value without template syntax is
+// treated as a field name ("Name=stack" -> "{{ .stack }}"). Returns the default table
+// columns when no specification yields a column.
 func parseAffectedColumnsFlag(columnsFlag []string) ([]column.Config, error) {
 	defer perf.Track(nil, "list.parseAffectedColumnsFlag")()
 
-	if len(columnsFlag) == 0 {
-		return tableAffectedColumns, nil
-	}
-
-	columns := make([]column.Config, 0, len(columnsFlag))
-	for _, spec := range columnsFlag {
-		// Split on first '=' to separate name from template.
-		parts := strings.SplitN(spec, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		name := parts[0]
-		value := parts[1]
-
-		if name == "" || value == "" {
-			continue
-		}
-
-		columns = append(columns, column.Config{
-			Name:  name,
-			Value: value,
-		})
-	}
-
+	columns := column.ParseSpecs(columnsFlag)
 	if len(columns) == 0 {
 		return tableAffectedColumns, nil
 	}

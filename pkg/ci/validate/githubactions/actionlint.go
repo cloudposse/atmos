@@ -45,7 +45,7 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 		Shellcheck: "",
 		Pyflakes:   "",
 		WorkingDir: request.Root,
-		ConfigFile: request.ConfigFile,
+		ConfigFile: repositoryConfigFile(request),
 	})
 	if err != nil {
 		return validation.Report{}, err
@@ -95,6 +95,23 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 	}
 	report.RenderedDiagnostics = strings.TrimSpace(renderedDiagnostics.String())
 	return report, nil
+}
+
+// repositoryConfigFile returns the actionlint configuration file to use: the explicitly requested
+// one, else .github/actionlint.yaml or .github/actionlint.yml under the validated root. actionlint
+// only discovers these files inside a Git checkout, so passing the file explicitly keeps the
+// repository configuration in effect when the root is not a Git checkout.
+func repositoryConfigFile(request civalidate.Request) string {
+	if request.ConfigFile != "" || request.Root == "" {
+		return request.ConfigFile
+	}
+	for _, name := range []string{"actionlint.yaml", "actionlint.yml"} {
+		path := filepath.Join(request.Root, ".github", name)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+	return ""
 }
 
 // repositoryPath converts an OS-native path into the slash-separated form used

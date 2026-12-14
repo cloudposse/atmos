@@ -105,6 +105,62 @@ func TestValidatorRespectsRepositoryConfig(t *testing.T) {
 	assert.Empty(t, report.Diagnostics)
 }
 
+// TestValidatorRespectsRepositoryConfigOutsideGitCheckout verifies that .github/actionlint.yaml
+// or .github/actionlint.yml under the validated root is honored even when the root is not a Git
+// checkout (actionlint's own project discovery needs a .git directory).
+func TestValidatorRespectsRepositoryConfigOutsideGitCheckout(t *testing.T) {
+	for _, configName := range []string{"actionlint.yaml", "actionlint.yml"} {
+		t.Run(configName, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755))
+			writeWorkflow(t, root, "ignored.yml", invalidWorkflow)
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".github", configName), []byte(`paths:
+  .github/workflows/ignored.yml:
+    ignore:
+      - 'unexpected key "branch"'
+`), 0o600))
+
+			report, err := (Validator{}).Validate(context.Background(), civalidate.Request{Root: root})
+			require.NoError(t, err)
+			assert.Empty(t, report.Diagnostics)
+		})
+	}
+}
+
+// TestValidatorWithoutConfigOutsideGitCheckout is the negative path: without a configuration file
+// outside a Git checkout, diagnostics are still reported.
+func TestValidatorWithoutConfigOutsideGitCheckout(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755))
+	writeWorkflow(t, root, "invalid.yml", invalidWorkflow)
+
+	report, err := (Validator{}).Validate(context.Background(), civalidate.Request{Root: root})
+	require.NoError(t, err)
+	require.Len(t, report.Diagnostics, 1)
+}
+
+func TestRepositoryConfigFile(t *testing.T) {
+	t.Run("explicit config file wins", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "actionlint.yaml"), []byte("{}"), 0o600))
+		assert.Equal(t, "custom.yaml", repositoryConfigFile(civalidate.Request{Root: root, ConfigFile: "custom.yaml"}))
+	})
+	t.Run("yaml preferred over yml", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "actionlint.yaml"), []byte("{}"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "actionlint.yml"), []byte("{}"), 0o600))
+		assert.Equal(t, filepath.Join(root, ".github", "actionlint.yaml"), repositoryConfigFile(civalidate.Request{Root: root}))
+	})
+	t.Run("no config file", func(t *testing.T) {
+		assert.Empty(t, repositoryConfigFile(civalidate.Request{Root: t.TempDir()}))
+	})
+	t.Run("no root", func(t *testing.T) {
+		assert.Empty(t, repositoryConfigFile(civalidate.Request{}))
+	})
+}
+
 func TestValidatorRequiresWorkflowDirectory(t *testing.T) {
 	root := t.TempDir()
 

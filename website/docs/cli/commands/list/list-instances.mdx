@@ -278,7 +278,7 @@ The import chain is shown from most specific (top) to most general (bottom), ref
 
 ## Matrix Format for CI/CD
 
-The `matrix` format produces GitHub Actions-compatible JSON for driving parallel CI/CD jobs. It outputs the same `{"include":[...]}` structure as [`atmos describe affected --format=matrix`](/cli/commands/describe/affected), but includes all instances rather than only changed ones.
+The `matrix` format produces GitHub Actions-compatible JSON for driving parallel CI/CD jobs. It outputs the same `{"include":[...]}` structure as [`atmos describe affected --format=matrix`](/cli/commands/describe/affected), but includes all instances rather than only changed ones. Abstract components (`metadata.type: abstract`) and disabled components (`metadata.enabled: false`) are left out, because they are never deployed.
 
 Each entry contains `stack`, `component`, `component_path`, and `component_type`:
 

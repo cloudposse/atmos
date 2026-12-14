@@ -1,0 +1,52 @@
+---
+slug: ci-plan-outputs-and-affected-filters
+title: "Plan outputs your workflow can branch on, and affected lists you can filter by stack pattern"
+authors: [aknysh]
+tags: [enhancement, bugfix]
+---
+
+A CI workflow that runs a Terraform plan usually needs to make a decision next: post a comment only when something changes, require an approval when resources are destroyed, or hand the saved planfile to the apply job. Native CI documented plan outputs for exactly this, but some of them were never written, so a step that read them got empty values. Those outputs are now set on every plan, and `atmos list affected` can be narrowed to a [stack pattern](/cli/commands/list/affected#examples) to match how pipelines are split.
+
+<!--truncate-->
+
+## The Problem
+
+- The [plan output variables](/cli/configuration/ci/output#plan-variables) `has_additions`, `has_destructions`, `plan_summary` and `artifact_key` were listed in the docs but not written, so a GitHub Actions condition on `has_destructions` never fired.
+- A failed planfile upload only logged a warning, and the plan step still passed. The apply job then failed later, because there was no planfile to download.
+- `atmos list affected --stack` accepted only an exact stack name. A pipeline that handles every production stack had to call it once per stack.
+- `atmos describe affected` did not notice changes to a local Terraform module stored outside the components base path.
+
+## The Fix
+
+- Plan runs write `has_additions` and `has_destructions` (a replacement counts toward both), `plan_summary` (Terraform's summary line), and `artifact_key` when planfile storage is configured.
+- A failed planfile upload now fails the plan, for a single component and for each component in a graph run.
+- `atmos list affected --stack` accepts a glob such as `*-prod`. Dependents in stacks that don't match the pattern are left out.
+- `atmos list affected --columns` accepts plain field names (`component`) as well as `Name=field`, the same way `list components` does.
+- Changes to local modules outside the components base path mark the component as affected.
+- `atmos list instances --format=matrix` leaves out abstract and disabled components, the same as the `describe affected` matrix.
+- An unknown [`ci.comments.behavior`](/cli/configuration/ci/comments) value is reported when the configuration loads, instead of only when a comment is posted.
+- New projects: `--upload-status` treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
+
+## How to Use It
+
+Branch on the plan outputs in a GitHub Actions workflow:
+
+```yaml
+- name: Plan
+  id: plan
+  run: atmos terraform plan vpc -s plat-ue2-prod
+
+- name: Require approval for destroys
+  if: steps.plan.outputs.has_destructions == 'true'
+  run: echo "This plan destroys resources"
+```
+
+List the affected components in all production stacks:
+
+```shell
+atmos list affected --stack '*-prod'
+```
+
+## Get Involved
+
+Questions or ideas? Join the conversation in the [Cloud Posse community Slack](https://cloudposse.com/slack) or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues).

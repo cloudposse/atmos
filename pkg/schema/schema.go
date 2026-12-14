@@ -1637,7 +1637,7 @@ type CIChecksStatusesConfig struct {
 // see `ci.CommentsEnabled`.
 type CICommentsConfig struct {
 	Enabled  *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior"` // create, update, upsert
+	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior" jsonschema:"enum=,enum=create,enum=update,enum=upsert"` // create, update, upsert
 }
 
 // CITemplatesConfig configures CI summary templates per component type.

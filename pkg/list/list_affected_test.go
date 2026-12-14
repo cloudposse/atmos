@@ -56,8 +56,26 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 			},
 		},
 		{
-			name:           "invalid spec without equals sign is skipped",
-			columnsFlag:    []string{"InvalidSpec"},
+			name:        "simple field name becomes a field column",
+			columnsFlag: []string{"component"},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Component",
+				Value: "{{ .component }}",
+			},
+		},
+		{
+			name:        "named column with bare field name wraps it in a template",
+			columnsFlag: []string{"Where=stack"},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Where",
+				Value: "{{ .stack }}",
+			},
+		},
+		{
+			name:           "blank spec is skipped",
+			columnsFlag:    []string{"   "},
 			expectedLen:    len(tableAffectedColumns),
 			expectDefaults: true,
 		},
@@ -68,14 +86,17 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 			expectDefaults: true,
 		},
 		{
-			name:           "empty value is skipped",
-			columnsFlag:    []string{"Name="},
-			expectedLen:    len(tableAffectedColumns),
-			expectDefaults: true,
+			name:        "empty value renders the whole row",
+			columnsFlag: []string{"Name="},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Name",
+				Value: "{{ . }}",
+			},
 		},
 		{
 			name:        "mixed valid and invalid specs",
-			columnsFlag: []string{"Valid={{ .val }}", "Invalid", "Also Valid={{ .also }}"},
+			columnsFlag: []string{"Valid={{ .val }}", "={{ .invalid }}", "Also Valid={{ .also }}"},
 			expectedLen: 2,
 			expectedFirst: &column.Config{
 				Name:  "Valid",
@@ -84,11 +105,11 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 		},
 		{
 			name:        "spec with multiple equals signs uses first",
-			columnsFlag: []string{"Name=value=with=equals"},
+			columnsFlag: []string{"Name={{ .value }}=with=equals"},
 			expectedLen: 1,
 			expectedFirst: &column.Config{
 				Name:  "Name",
-				Value: "value=with=equals",
+				Value: "{{ .value }}=with=equals",
 			},
 		},
 	}
@@ -398,9 +419,18 @@ func TestGetAffectedColumns(t *testing.T) {
 		},
 		{
 			name:        "invalid columnsFlag falls back to table defaults from parseAffectedColumnsFlag",
-			columnsFlag: []string{"InvalidNoEquals"},
+			columnsFlag: []string{"={{ .no_name }}"},
 			formatFlag:  string(format.FormatJSON),
 			expected:    tableAffectedColumns, // parseAffectedColumnsFlag returns defaults when parsing fails
+		},
+		{
+			name:        "simple field names are honored",
+			columnsFlag: []string{"component", "stack"},
+			formatFlag:  string(format.FormatJSON),
+			expected: []column.Config{
+				{Name: "Component", Value: "{{ .component }}"},
+				{Name: "Stack", Value: "{{ .stack }}"},
+			},
 		},
 	}
 
@@ -581,7 +611,7 @@ func TestParseAffectedColumnsFlag_EdgeCases(t *testing.T) {
 		},
 		{
 			name:        "all invalid columns return defaults",
-			columnsFlag: []string{"invalid1", "invalid2", "invalid3"},
+			columnsFlag: []string{"=invalid1", "=invalid2", ""},
 			expectedLen: len(tableAffectedColumns),
 		},
 	}

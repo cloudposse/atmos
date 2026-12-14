@@ -138,3 +138,35 @@ func TestStacksMatrixEntries(t *testing.T) {
 		assert.Equal(t, "components/helmfile/nginx", entries[0].ComponentPath)
 	})
 }
+
+func TestStacksMatrixEntries_SkipsAbstractAndDisabled(t *testing.T) {
+	stacksMap := map[string]any{
+		"dev": map[string]any{
+			"components": map[string]any{
+				"terraform": map[string]any{
+					"vpc-defaults": map[string]any{
+						"metadata": map[string]any{"type": "abstract"},
+					},
+					"vpc": map[string]any{
+						"metadata":       map[string]any{"type": "real"},
+						"component_info": map[string]any{"component_path": "components/terraform/vpc"},
+					},
+					"legacy": map[string]any{
+						"metadata": map[string]any{"enabled": false},
+					},
+					"eks": map[string]any{
+						"metadata": map[string]any{"enabled": true},
+					},
+					"app": map[string]any{},
+				},
+			},
+		},
+	}
+
+	entries := StacksMatrixEntries(stacksMap)
+	require.Len(t, entries, 3)
+	assert.Equal(t, "app", entries[0].Component)
+	assert.Equal(t, "eks", entries[1].Component)
+	assert.Equal(t, "vpc", entries[2].Component)
+	assert.Equal(t, "components/terraform/vpc", entries[2].ComponentPath)
+}

@@ -99,13 +99,20 @@ func Execute(opts ExecuteOptions) error {
 
 	hookCtx := buildHookContext(opts, platform)
 	if err := binding.Handler(hookCtx); err != nil {
-		if errors.Is(err, errUtils.ErrInvalidURL) {
+		if IsFatalHookError(err) {
 			return err
 		}
 		log.Warn("CI hook handler failed", "event", opts.Event, "error", err)
 	}
 
 	return nil
+}
+
+// IsFatalHookError reports whether a CI hook error must fail the command rather than be
+// reported as a warning: a misconfigured provider environment (an invalid API URL), or a
+// planfile that could not be stored (a later apply depends on it).
+func IsFatalHookError(err error) bool {
+	return errors.Is(err, errUtils.ErrInvalidURL) || errors.Is(err, errUtils.ErrPlanfileUploadFailed)
 }
 
 // detectPlatform detects the CI platform based on environment.

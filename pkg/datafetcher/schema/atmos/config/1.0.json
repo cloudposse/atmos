@@ -3304,10 +3304,19 @@
         "behavior": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "",
+                "create",
+                "update",
+                "upsert"
+              ]
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "create, update, upsert"
