@@ -1,0 +1,20 @@
+# Fixture for question 12 of ACS-AI-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+mcp:
+  servers:
+    aws-docs:
+      command: uvx
+      args: ["awslabs.aws-documentation-mcp-server@latest"]
+      description: "AWS documentation search"
+    aws-pricing:
+      args: ["awslabs.aws-pricing-mcp-server@latest"]
+      description: "AWS pricing lookups"

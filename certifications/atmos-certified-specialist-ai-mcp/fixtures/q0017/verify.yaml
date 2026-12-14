@@ -1,0 +1,11 @@
+question: 17
+checks:
+  - args: [validate, schema]
+    exit_code: 1
+    output_contains: ["ai.tools.mode must be one of the following", "require_confirmation"]
+  - args: [validate, stacks]
+    exit_code: 0
+    output_contains: ["All stacks validated successfully"]
+  - args: [describe, config, --format, json]
+    query: ai.tools.mode
+    equals: prompt

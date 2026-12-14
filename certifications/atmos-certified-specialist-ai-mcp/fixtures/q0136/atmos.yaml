@@ -1,0 +1,20 @@
+# Fixture for question 136 of ACS-AI-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+settings:
+  pro:
+    workspace_id: ws-platform-42
+mcp:
+  servers:
+    atmos-pro:
+      type: http
+      url: "https://pro-gateway.example.com/mcp"
+      description: "Atmos Pro through the company gateway"

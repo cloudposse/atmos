@@ -1,0 +1,5 @@
+question: 160
+checks:
+  - args: [ai, chat, --help=all]
+    output_contains:
+      - "Resume or create a named session"

@@ -1,0 +1,6 @@
+ai:
+  skills:
+    platform:
+      source: ./platform-skills
+      clients: [claude-code]
+      system_prompt: "You check stack layouts."

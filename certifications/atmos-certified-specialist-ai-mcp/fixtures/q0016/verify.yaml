@@ -1,0 +1,14 @@
+question: 16
+checks:
+  - args: [describe, config, --format, json]
+    query: ai.providers.openai.max_tokens
+    equals: 8192
+  - args: [describe, config, --format, json]
+    query: ai.default_provider
+    equals: openai
+  - args: [describe, config, --format, json, --query, .ai.model]
+    exit_code: 0
+    output_contains: ["null"]
+  - args: [validate, schema]
+    exit_code: 0
+    output_contains: ["All schemas validated successfully"]

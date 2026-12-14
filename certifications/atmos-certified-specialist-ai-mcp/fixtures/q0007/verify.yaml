@@ -1,0 +1,11 @@
+question: 7
+checks:
+  - args: [ai, skill, install, --help=all]
+    exit_code: 0
+    output_contains:
+      - "Install an official skill by name (offline, no network)"
+      - "Install every bundled skill at once (offline, no network)"
+      - "from the GitHub repository instead of the embedded catalog"
+  - args: [ai, skill, list]
+    exit_code: 0
+    output_contains: [atmos-terraform]

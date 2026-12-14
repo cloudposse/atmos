@@ -1,0 +1,13 @@
+question: 12
+checks:
+  - args: [validate, schema]
+    exit_code: 0
+  - args: [list, stacks]
+    exit_code: 0
+    output_contains: [staging]
+  - args: [describe, config, --format, json]
+    query: mcp.servers.aws-pricing.description
+    equals: AWS pricing lookups
+  - args: [mcp, list]
+    exit_code: 1
+    output_contains: ["MCP server command must not be empty"]

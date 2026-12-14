@@ -1,0 +1,23 @@
+# Fixture for question 5 of ACS-AI-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+# The two entries below are what `atmos mcp add` (the self preset) and `atmos mcp add atmos-pro` write.
+mcp:
+  enabled: true
+  servers:
+    atmos:
+      command: atmos
+      args: [mcp, start]
+      description: "Atmos's own AI tools exposed via MCP"
+    atmos-pro:
+      type: http
+      url: https://atmos-pro.com/mcp
+      description: "Atmos Pro deployments, drift and approvals via MCP"

@@ -1,0 +1,13 @@
+question: 6
+checks:
+  - args: [ai, chat, --session, review, --mcp, "aws-docs,aws-pricing", --help]
+    exit_code: 0
+  - args: [ai, chat, --no-tools, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --no-tools for command atmos ai chat"]
+  - args: [ai, chat, --provider, openai, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --provider for command atmos ai chat"]
+  - args: [ai, chat, --format, json, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --format for command atmos ai chat"]

@@ -1,0 +1,17 @@
+# Fixture for question 9 of ACS-AI-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+mcp:
+  servers:
+    route53-docs:
+      command: uvx
+      args: ["awslabs.route53-mcp-server@latest"]
+      description: "Route 53 records and zones"

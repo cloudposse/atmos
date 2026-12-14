@@ -1,0 +1,5 @@
+ai:
+  skills:
+    platform:
+      source: ./platform-skills
+      clients: [claude-code]

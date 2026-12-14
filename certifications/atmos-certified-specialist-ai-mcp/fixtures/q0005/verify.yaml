@@ -1,0 +1,16 @@
+question: 5
+checks:
+  - args: [mcp, add, --help=all]
+    exit_code: 0
+    output_contains:
+      - "built-in preset (self for Atmos's own MCP server, atmos-pro"
+      - "(also the default target with no argument)"
+  - args: [describe, config, --format, json]
+    query: mcp.servers.atmos.args[1]
+    equals: start
+  - args: [describe, config, --format, json]
+    query: mcp.servers.atmos-pro.type
+    equals: http
+  - args: [mcp, list]
+    exit_code: 0
+    output_contains: [atmos-pro]

@@ -1,0 +1,3 @@
+# Profile used only when an AI client starts the Atmos MCP server.
+mcp:
+  enabled: true

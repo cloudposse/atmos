@@ -1,0 +1,12 @@
+question: 128
+checks:
+  - args: [describe, config, --format, json]
+    query: mcp
+    equals:
+      enabled: true
+      routing: {}
+  - args: [describe, config, --format, json]
+    query: ai.enabled
+    equals: true
+  - args: [validate, schema]
+    exit_code: 0

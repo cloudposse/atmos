@@ -1,0 +1,22 @@
+# Fixture for question 154 of ACS-AI-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+mcp:
+  servers:
+    pricing:
+      command: uvx
+      args:
+        - "example.pricing-server@latest"
+      description: "Cloud pricing lookups"
+    runbooks:
+      type: http
+      url: "https://runbooks.example.com/mcp"
+      description: "Team runbooks"

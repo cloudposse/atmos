@@ -1,0 +1,13 @@
+question: 162
+checks:
+  - args: [ai, skill, install, --help=all]
+    output_contains:
+      - "-y, --yes"
+      - "Skip confirmation prompt"
+  - args: [ai, skill, update, --help=all]
+    output_contains:
+      - "-y, --yes"
+  - args: [ai, skill, uninstall, --help=all]
+    output_contains:
+      - "-f, --force"
+      - "Skip confirmation prompt"

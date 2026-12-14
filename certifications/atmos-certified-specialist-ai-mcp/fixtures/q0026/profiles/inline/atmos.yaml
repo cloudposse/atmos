@@ -1,0 +1,6 @@
+ai:
+  skills:
+    auditor:
+      display_name: Auditor
+      description: Audits stack changes
+      system_prompt: "You audit stack changes."

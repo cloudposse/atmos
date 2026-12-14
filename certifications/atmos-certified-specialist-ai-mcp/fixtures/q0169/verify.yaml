@@ -1,0 +1,19 @@
+question: 169
+checks:
+  - args: [describe, config, --profile=ci, --format, json]
+    query: ai.default_provider
+    equals: openai
+  - args: [describe, config, --profile=ci, --format, json]
+    query: ai.providers.openai.model
+    equals: gpt-4o
+  - args: [describe, config, --profile=ci, --format, json]
+    query: ai.providers.openai.max_tokens
+    equals: 6000
+  - args: [describe, config, --profile=ci, --format, json]
+    query: ai.providers.claude-code.max_turns
+    equals: 12
+  - args: [describe, config, --format, json]
+    query: ai.default_provider
+    equals: claude-code
+  - args: [validate, schema]
+    exit_code: 0

@@ -1,0 +1,8 @@
+question: 144
+checks:
+  - args: [describe, config, --format, json]
+    query: ai.tools
+    equals:
+      enabled: true
+  - args: [validate, schema]
+    exit_code: 0

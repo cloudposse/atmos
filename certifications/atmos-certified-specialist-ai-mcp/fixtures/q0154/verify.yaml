@@ -1,0 +1,17 @@
+question: 154
+checks:
+  - args: [mcp, list, --format, json]
+    query: "[0].STATUS"
+    equals: stopped
+  - args: [mcp, list, --format, json]
+    query: "[1].STATUS"
+    equals: stopped
+  - args: [mcp, list, --help=all]
+    output_contains:
+      - "Servers are not started"
+  - args: [mcp, status, --help=all]
+    output_contains:
+      - "Starts each configured server"
+  - args: [mcp, tools, --help=all]
+    output_contains:
+      - "This starts the MCP server"

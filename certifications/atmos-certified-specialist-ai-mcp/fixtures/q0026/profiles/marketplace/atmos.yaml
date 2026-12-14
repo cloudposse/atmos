@@ -1,0 +1,8 @@
+ai:
+  skills:
+    upstream:
+      source: cloudposse/atmos
+      kind: marketplace
+      plugins: [atmos]
+      ref: v1.230.0
+      scope: user

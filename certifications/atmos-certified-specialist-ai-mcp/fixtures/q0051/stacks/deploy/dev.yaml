@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+ai:
+  enabled: true
+  default_provider: openai
+components:
+  terraform:
+    vpc:
+      vars:
+        cidr_block: 10.20.0.0/16

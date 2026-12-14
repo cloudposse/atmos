@@ -1,0 +1,8 @@
+question: 161
+checks:
+  - args: [mcp, add, --help=all]
+    output_contains:
+      - "Environment variable for a"
+      - "HTTP header for a remote"
+      - "-H, --header"
+      - "Server name (auto-inferred"

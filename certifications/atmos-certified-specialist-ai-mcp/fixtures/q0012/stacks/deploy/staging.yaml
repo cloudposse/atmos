@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+components:
+  terraform:
+    rds:
+      vars:
+        name: rds-staging

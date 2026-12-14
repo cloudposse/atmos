@@ -1,0 +1,22 @@
+question: 26
+checks:
+  - args: [describe, config, --profile=mixed, --format, json]
+    exit_code: 1
+    output_contains: ["invalid skill source", "platform mixes source and inline fields"]
+  - args: [validate, stacks, --profile=mixed]
+    exit_code: 1
+    output_contains: ["invalid skill source"]
+  - args: [describe, config, --profile=inline-clients, --format, json]
+    exit_code: 1
+    output_contains: ["invalid skill source", "auditor requires source"]
+  - args: [describe, config, --profile=marketplace, --format, json]
+    query: ai.skills.upstream.kind
+    equals: marketplace
+  - args: [describe, config, --profile=inline, --format, json]
+    query: ai.skills.auditor.display_name
+    equals: Auditor
+  - args: [describe, config, --profile=local-source, --format, json]
+    query: ai.skills.platform.source
+    equals: ./platform-skills
+  - args: [validate, stacks, --profile=local-source]
+    exit_code: 0

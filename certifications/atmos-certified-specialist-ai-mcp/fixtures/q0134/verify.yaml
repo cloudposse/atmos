@@ -1,0 +1,11 @@
+question: 134
+checks:
+  - args: [mcp, list, --format, json]
+    query: "[0].NAME"
+    equals: cloud-docs
+  - args: [mcp, list, --format, json]
+    query: "[0].STATUS"
+    equals: stopped
+  - args: [mcp, list, --format, json]
+    query: "[1].NAME"
+    equals: tickets

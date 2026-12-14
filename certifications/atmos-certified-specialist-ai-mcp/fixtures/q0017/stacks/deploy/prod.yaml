@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  terraform:
+    iam:
+      vars:
+        name: iam-prod

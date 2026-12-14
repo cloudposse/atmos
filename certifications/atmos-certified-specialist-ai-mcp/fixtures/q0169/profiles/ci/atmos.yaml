@@ -1,0 +1,5 @@
+ai:
+  default_provider: openai
+  providers:
+    openai:
+      max_tokens: 6000

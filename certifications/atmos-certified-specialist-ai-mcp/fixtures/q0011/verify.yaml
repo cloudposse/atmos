@@ -1,0 +1,8 @@
+question: 11
+checks:
+  - args: [mcp, start, --help=all]
+    exit_code: 0
+    output_contains:
+      - "Transport type: stdio or http (default stdio)"
+      - "(only for http transport) (default localhost)"
+      - "(only for http transport) (default 8080)"

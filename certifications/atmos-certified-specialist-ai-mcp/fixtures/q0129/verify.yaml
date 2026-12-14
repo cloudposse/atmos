@@ -1,0 +1,6 @@
+question: 129
+checks:
+  - args: [ai, sessions, clean, --help=all]
+    output_contains:
+      - "0d deletes all"
+      - "(default 30d)"

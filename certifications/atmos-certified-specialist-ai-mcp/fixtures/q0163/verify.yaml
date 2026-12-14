@@ -1,0 +1,7 @@
+question: 163
+checks:
+  - args: [mcp, start, --help=all]
+    output_contains:
+      - "(default localhost)"
+      - "(default 8080)"
+      - "Transport type: stdio or"

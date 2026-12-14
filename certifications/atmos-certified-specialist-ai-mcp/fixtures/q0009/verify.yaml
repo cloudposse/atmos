@@ -1,0 +1,8 @@
+question: 9
+checks:
+  - args: [mcp, status, --help=all]
+    exit_code: 0
+    output_contains:
+      - "Starts each configured server, checks connectivity, counts available tools"
+      - "Servers are stopped after the check."
+      - "Server started but ping failed"

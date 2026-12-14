@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    app:
+      vars:
+        name: app-dev

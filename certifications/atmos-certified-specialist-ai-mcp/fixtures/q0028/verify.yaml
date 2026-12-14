@@ -1,0 +1,12 @@
+question: 28
+checks:
+  - args: [mcp, install, --help=all]
+    exit_code: 0
+    output_contains:
+      - "Install scope: project or user (default project)"
+      - "Alias for --scope user"
+  - args: [mcp, uninstall, --help=all]
+    exit_code: 0
+    output_contains:
+      - "(default project)"
+      - "Alias for --scope user"
