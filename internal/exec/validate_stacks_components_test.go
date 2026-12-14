@@ -144,3 +144,80 @@ func TestCheckStackComponentsCustomDelimiters(t *testing.T) {
 		"invalid helm component 'overridden' in the stack manifest 'dev': component is invalid",
 	}, messages)
 }
+
+// TestCheckStackComponentsSkipsMalformedLevels verifies that stacks, component sections, component
+// types, and components that are not maps are ignored instead of failing the whole validation.
+func TestCheckStackComponentsSkipsMalformedLevels(t *testing.T) {
+	stacksMap := map[string]any{
+		"not-a-map":     "scalar",
+		"no-components": map[string]any{"vars": map[string]any{}},
+		"bad-components": map[string]any{
+			cfg.ComponentsSectionName: "scalar",
+		},
+		"bad-type": map[string]any{
+			cfg.ComponentsSectionName: map[string]any{cfg.HelmComponentType: []any{"x"}},
+		},
+		"bad-component": map[string]any{
+			cfg.ComponentsSectionName: map[string]any{
+				cfg.HelmComponentType: map[string]any{"scalar": "x", "real": map[string]any{"chart": "x"}},
+			},
+		},
+	}
+	var visited []string
+	validate := func(componentType string, section map[string]any) error {
+		visited = append(visited, componentType)
+		return errTestComponentInvalid
+	}
+
+	messages := checkStackComponents(stacksMap, validate, nil)
+
+	assert.Equal(t, []string{cfg.HelmComponentType}, visited, "only the one well-formed component is validated")
+	assert.Equal(t, []string{
+		"invalid helm component 'real' in the stack manifest 'bad-component': component is invalid",
+	}, messages)
+}
+
+// TestComponentTemplateDelimiters covers the delimiter precedence and the fallback for invalid pairs.
+func TestComponentTemplateDelimiters(t *testing.T) {
+	stackLevel := func(value any) map[string]any {
+		return map[string]any{cfg.SettingsSectionName: map[string]any{"templates": map[string]any{
+			"settings": map[string]any{"delimiters": value},
+		}}}
+	}
+	tests := []struct {
+		name       string
+		section    map[string]any
+		configured []string
+		want       delimiters.Delimiters
+	}{
+		{name: "default when nothing is set", section: map[string]any{}, want: delimiters.Default()},
+		{name: "configured pair", section: map[string]any{}, configured: []string{"[[", "]]"}, want: delimiters.Delimiters{Left: "[[", Right: "]]"}},
+		{name: "invalid configured pair falls back", section: map[string]any{}, configured: []string{"only-one"}, want: delimiters.Default()},
+		{name: "stack-level pair wins", section: stackLevel([]any{"<%", "%>"}), configured: []string{"[[", "]]"}, want: delimiters.Delimiters{Left: "<%", Right: "%>"}},
+		{name: "invalid stack-level pair falls back", section: stackLevel([]any{"<%"}), configured: []string{"[[", "]]"}, want: delimiters.Default()},
+		{name: "non-string stack-level item is ignored", section: stackLevel([]any{"<%", 1}), configured: []string{"[[", "]]"}, want: delimiters.Delimiters{Left: "[[", Right: "]]"}},
+		{name: "non-list stack-level value is ignored", section: stackLevel("<% %>"), configured: []string{"[[", "]]"}, want: delimiters.Delimiters{Left: "[[", Right: "]]"}},
+		{name: "settings that is not a map is ignored", section: map[string]any{cfg.SettingsSectionName: "x"}, want: delimiters.Default()},
+		{name: "missing nested key is ignored", section: map[string]any{cfg.SettingsSectionName: map[string]any{"templates": map[string]any{}}}, want: delimiters.Default()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, componentTemplateDelimiters(tt.section, tt.configured))
+		})
+	}
+}
+
+// TestValidateStackComponentsWithProvidersUnregistered verifies that components of types without a
+// registered provider produce no findings, and the entry point runs through the whole pipeline.
+func TestValidateStackComponentsWithProvidersUnregistered(t *testing.T) {
+	stacksMap := map[string]any{
+		"dev": map[string]any{
+			cfg.ComponentsSectionName: map[string]any{
+				cfg.HelmComponentType: map[string]any{
+					"templated": map[string]any{"chart": "{{ .vars.chart }}"},
+				},
+			},
+		},
+	}
+	assert.Empty(t, validateStackComponentsWithProviders(stacksMap, nil))
+}

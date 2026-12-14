@@ -67,3 +67,38 @@ func TestExtractComponentInfoFromPath_NestedBasePaths(t *testing.T) {
 		})
 	}
 }
+
+// TestTryExtractComponentType_UnknownType verifies that a component type without a base path
+// is reported as an error with no info and no base path, so it never competes in the
+// deepest-base-path selection.
+func TestTryExtractComponentType_UnknownType(t *testing.T) {
+	tmpDir := t.TempDir()
+	atmosConfig := &schema.AtmosConfiguration{BasePath: tmpDir}
+
+	info, basePath, err := tryExtractComponentType(atmosConfig, filepath.Join(tmpDir, "components", "x"), "no-such-type")
+
+	require.Error(t, err)
+	assert.Nil(t, info)
+	assert.Empty(t, basePath)
+}
+
+// TestTryExtractComponentType_ReturnsMatchingBasePath verifies that the resolved base path is
+// returned with the info, since the caller ranks matches by its length.
+func TestTryExtractComponentType_ReturnsMatchingBasePath(t *testing.T) {
+	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	helmfileBase := filepath.Join(tmpDir, "components", "helmfile")
+	require.NoError(t, os.MkdirAll(filepath.Join(helmfileBase, "app"), 0o755))
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath:                tmpDir,
+		HelmfileDirAbsolutePath: helmfileBase,
+		Components:              schema.Components{Helmfile: schema.Helmfile{BasePath: filepath.Join("components", "helmfile")}},
+	}
+
+	info, basePath, err := tryExtractComponentType(atmosConfig, filepath.Join(helmfileBase, "app"), "helmfile")
+
+	require.NoError(t, err)
+	require.NotNil(t, info)
+	assert.Equal(t, "app", info.FullComponent)
+	assert.Equal(t, helmfileBase, basePath)
+}

@@ -461,6 +461,7 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 			componentPath: componentPath,
 			envVars:       envVars,
 			flagTarget:    flagTarget,
+			command:       tenv.Resolve(info.Command),
 		})
 		if info.NodeHooks != nil {
 			if afterErr := info.NodeHooks.After(context.Background(), &info, rendered, deliverErr); afterErr != nil && deliverErr == nil {
@@ -551,6 +552,9 @@ type helmfileTargetDelivery struct {
 	componentPath string
 	envVars       []string
 	flagTarget    string
+	// command is the helmfile binary as resolved against the toolchain environment.
+	// An empty value falls back to the command from the component info.
+	command string
 }
 
 // deliverHelmfileToTarget renders the helmfile to manifests and delivers them to
@@ -568,11 +572,15 @@ func deliverHelmfileToTarget(
 		envProvider = mgr
 	}
 	provisionSection, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
+	command := d.command
+	if command == "" {
+		command = info.Command
+	}
 
 	return renderAndDeliver(context.Background(), &helmfile.RenderDeliverInput{
 		AtmosConfig:      atmosConfig,
 		Info:             info,
-		Command:          info.Command,
+		Command:          command,
 		Args:             templateArgs,
 		WorkingDir:       d.componentPath,
 		EnvVars:          d.envVars,

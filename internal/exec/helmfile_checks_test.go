@@ -170,3 +170,74 @@ func TestHelmfileComponentIsGenerated(t *testing.T) {
 	assert.False(t, helmfileComponentIsGenerated(enabled, without), "no generate section")
 	assert.False(t, helmfileComponentIsGenerated(disabled, withGenerate), "auto_generate_files is off")
 }
+
+func helmfileRealRunInfo() schema.ConfigAndStacksInfo {
+	info := helmfileDryRunInfo()
+	info.DryRun = false
+	return info
+}
+
+// A real run must stop on a failed validation policy before it writes a varfile or runs helmfile.
+func TestExecuteHelmfile_RealRunRejectsFailedValidationPolicies(t *testing.T) {
+	writeHelmfilePreviewProject(t, "      vars: {name: app}\n"+helmfileValidationSettings, true)
+
+	err := ExecuteHelmfile(helmfileRealRunInfo())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "replicas")
+}
+
+// A real run must report a component directory that does not exist.
+func TestExecuteHelmfile_RealRunRejectsMissingComponentDirectory(t *testing.T) {
+	writeHelmfilePreviewProject(t, "      vars: {replicas: 1}\n", false)
+
+	err := ExecuteHelmfile(helmfileRealRunInfo())
+	require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
+	assert.Contains(t, err.Error(), "does not exist")
+}
+
+// An unknown --target must fail before the varfile is written, so no file is left behind.
+func TestExecuteHelmfile_UnknownTargetFailsBeforeWritingVarfile(t *testing.T) {
+	writeHelmfilePreviewProject(t, "      vars: {replicas: 1}\n", true)
+	componentDir := filepath.Join("components", "helmfile", "app")
+
+	info := helmfileRealRunInfo()
+	info.AdditionalArgsAndFlags = []string{"--target", "missing"}
+	err := ExecuteHelmfile(info)
+
+	require.ErrorIs(t, err, errUtils.ErrProvisionTargetNotFound)
+	entries, readErr := os.ReadDir(componentDir)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries, "no varfile may be written when target selection fails")
+}
+
+// A dry run must resolve the --target like a real run, so an unknown one is reported.
+func TestExecuteHelmfile_DryRunRejectsUnknownTarget(t *testing.T) {
+	writeHelmfilePreviewProject(t, "      vars: {replicas: 1}\n", true)
+
+	info := helmfileDryRunInfo()
+	info.AdditionalArgsAndFlags = []string{"--target", "missing"}
+
+	require.ErrorIs(t, ExecuteHelmfile(info), errUtils.ErrProvisionTargetNotFound)
+}
+
+// A dry run lets a component whose directory comes from a generate section pass the
+// directory check, but a directory-less component without one is still rejected.
+func TestCheckHelmfilePreviewComponent_GeneratedDirectory(t *testing.T) {
+	writeHelmfilePreviewProject(t, "      vars: {replicas: 1}\n      generate:\n        helmfile.yaml: \"releases: []\"\n", false)
+
+	atmosConfig := schema.AtmosConfiguration{}
+	atmosConfig.Components.Helmfile.AutoGenerateFiles = true
+	atmosConfig.Components.Helmfile.BasePath = "components/helmfile"
+	info := schema.ConfigAndStacksInfo{
+		ComponentFromArg: "app", FinalComponent: "app",
+		ComponentSection: map[string]any{"generate": map[string]any{"helmfile.yaml": "releases: []"}},
+	}
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	atmosConfig.BasePath = cwd
+
+	require.NoError(t, checkHelmfilePreviewComponent(&atmosConfig, &info))
+
+	info.ComponentSection = map[string]any{}
+	require.ErrorIs(t, checkHelmfilePreviewComponent(&atmosConfig, &info), errUtils.ErrInvalidComponent)
+}

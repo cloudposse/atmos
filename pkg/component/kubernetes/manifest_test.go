@@ -287,3 +287,33 @@ resources:
 	})
 	assert.NotContains(t, stderr, "provider: kustomize")
 }
+
+// TestWarnKustomizationFiles verifies which walked files trigger the warning: only
+// Kustomize root file names, and never with the kustomize provider.
+func TestWarnKustomizationFiles(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name     string
+		files    []string
+		provider string
+		wantWarn bool
+	}{
+		{name: "kustomization.yaml with kubectl", files: []string{filepath.Join(dir, "kustomization.yaml")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "kustomization.yml with kubectl", files: []string{filepath.Join(dir, "kustomization.yml")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "Kustomization with kubectl", files: []string{filepath.Join(dir, "Kustomization")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "plain manifest with kubectl", files: []string{filepath.Join(dir, "deployment.yaml")}, provider: ProviderKubectl},
+		{name: "kustomization with kustomize provider", files: []string{filepath.Join(dir, "kustomization.yaml")}, provider: ProviderKustomize},
+		{name: "no files", provider: ProviderKubectl},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stderr := captureKubernetesOutput(t, func() { warnKustomizationFiles(tt.files, tt.provider) })
+			if tt.wantWarn {
+				assert.Contains(t, stderr, filepath.Base(tt.files[0]))
+				assert.Contains(t, stderr, "provider: kustomize")
+				return
+			}
+			assert.NotContains(t, stderr, "provider: kustomize")
+		})
+	}
+}
