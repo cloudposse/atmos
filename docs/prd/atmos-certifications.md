@@ -611,10 +611,13 @@ names the certification, the question id and the check. The test:
 - uses `filepath.Join` and no shell, so it runs on Linux, macOS and Windows;
 - never runs commands that touch cloud accounts. `verify.yaml` allows only `describe`, `list`, `validate`, `vendor`
   (with local sources), `auth validate`, `profile list`, `profile show`, `helm values`, `kubernetes render`,
-  `kubernetes validate` (without `--server`), `mcp list`, `ai skill list` and help (`--help`, `-h`, `--help=<value>`,
-  but not after `--`), never with the global `--ai` or `--skill` flags (they call an AI provider), and the test
-  rejects anything else (the subcommands only read the project configuration, the embedded skill catalog, or render
-  from local files);
+  `kubernetes validate` (without `--server`), `mcp list`, `ai skill list`, `aws cloudformation render`,
+  `aws cloudformation fmt`, `aws cloudformation validate|plan|diff|apply|deploy|delete` only with `--dry-run` (and
+  never with `--affected`), and help (`--help`, `-h`, `--help=<value>`, but not after `--`), never with the global
+  `--ai` or `--skill` flags (they call an AI provider), and the test rejects anything else (the subcommands only read
+  the project configuration, the embedded skill catalog, or render from local files; CloudFormation `render` and
+  `fmt` skip authentication and create no AWS client, and `--dry-run` returns before authentication, hooks and the
+  client);
 - sets `ATMOS_TELEMETRY_ENABLED=false`, isolates `HOME` and XDG paths like the existing CLI tests, drops cloud
   credential variables (`AWS_*`, `AZURE_*`, `ARM_*`, `GOOGLE_*`, `CLOUDSDK_*`) and sets `AWS_EC2_METADATA_DISABLED=true`,
   so a fixture that evaluates a cloud YAML function cannot authenticate or reach the instance metadata service.

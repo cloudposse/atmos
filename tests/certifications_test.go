@@ -58,6 +58,21 @@ var certAllowedSubcommands = map[string]map[string]bool{
 // ai skill list reads the catalog embedded in the binary and the local skill registry.
 var certAllowedNestedCommands = map[string]bool{"ai skill list": true}
 
+// certCloudFormationOperations are the `atmos aws cloudformation` operations a fixture may run, each with the flag
+// that keeps it local (empty when none is needed). render and fmt skip authentication and never create a
+// CloudFormation client (fmt writes only to the fixture's temporary copy). --dry-run validates the static
+// configuration and returns before authentication, source provisioning, hooks and the client.
+var certCloudFormationOperations = map[string]string{
+	"render":   "",
+	"fmt":      "",
+	"validate": "--dry-run",
+	"plan":     "--dry-run",
+	"diff":     "--dry-run",
+	"apply":    "--dry-run",
+	"deploy":   "--dry-run",
+	"delete":   "--dry-run",
+}
+
 // certGlobalForbiddenFlags are global flags that make any command call an AI provider.
 var certGlobalForbiddenFlags = map[string]bool{"--ai": true, "--skill": true}
 
@@ -223,8 +238,14 @@ func validateCertArgs(args []string) error {
 	if len(args) > 2 && certAllowedNestedCommands[strings.Join(args[:3], " ")] {
 		return nil
 	}
+	if len(args) > 2 && args[0] == "aws" && args[1] == "cloudformation" {
+		if required, ok := certCloudFormationOperations[args[2]]; ok {
+			return checkCertCloudFormationFlags(args, required)
+		}
+	}
 	return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, auth validate, profile list, profile show, "+
-		"helm values, kubernetes render, kubernetes validate, mcp list, ai skill list, or --help)",
+		"helm values, kubernetes render, kubernetes validate, mcp list, ai skill list, aws cloudformation render, "+
+		"aws cloudformation fmt, aws cloudformation validate|plan|diff|apply|deploy|delete --dry-run, or --help)",
 		errCertCommandNotAllowed, strings.Join(args[:min(len(args), 2)], " "))
 }
 
@@ -238,6 +259,29 @@ func checkCertGlobalForbiddenFlags(args []string) error {
 		if certGlobalForbiddenFlags[name] {
 			return fmt.Errorf("%w: %q with %s", errCertCommandNotAllowed, args[0], name)
 		}
+	}
+	return nil
+}
+
+// checkCertCloudFormationFlags requires the flag that keeps a CloudFormation operation local and rejects
+// --affected, which compares against a Git reference. The last occurrence of the required flag decides, as in
+// flag parsing, so `--dry-run --dry-run=false` is rejected.
+func checkCertCloudFormationFlags(args []string, required string) error {
+	enabled := required == ""
+	for _, arg := range args[3:] {
+		if arg == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		if name == "--affected" {
+			return fmt.Errorf("%w: %q with --affected", errCertCommandNotAllowed, strings.Join(args[:3], " "))
+		}
+		if required != "" && name == required {
+			enabled = !hasValue || value == "true"
+		}
+	}
+	if !enabled {
+		return fmt.Errorf("%w: %q requires %s", errCertCommandNotAllowed, strings.Join(args[:3], " "), required)
 	}
 	return nil
 }
@@ -396,6 +440,20 @@ func TestValidateCertArgs(t *testing.T) {
 	require.ErrorIs(t, validateCertArgs([]string{"helm", "apply", "web", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"helm", "template", "web", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "apply", "app", "-s", "dev"}), errCertCommandNotAllowed)
+	require.NoError(t, validateCertArgs([]string{"aws", "cloudformation", "render", "vpc", "-s", "dev"}))
+	require.NoError(t, validateCertArgs([]string{"aws", "cloudformation", "fmt", "--all", "-s", "dev", "--check"}))
+	require.NoError(t, validateCertArgs([]string{"aws", "cloudformation", "apply", "vpc", "-s", "dev", "--dry-run"}))
+	require.NoError(t, validateCertArgs([]string{"aws", "cloudformation", "delete", "--all", "-s", "dev", "--dry-run=true"}))
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "apply", "vpc", "-s", "dev"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "validate", "vpc", "--dry-run=false"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "diff", "vpc", "--dry-run", "--dry-run=false"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "plan", "--affected", "--dry-run"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "render", "--affected"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "output", "vpc", "--dry-run"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "backend", "describe", "--dry-run"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cloudformation", "changeset", "create", "--dry-run"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "cfn", "render", "vpc"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"aws", "eks", "token"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs(nil), errCertCommandNotAllowed)
 }
 
