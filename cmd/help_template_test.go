@@ -1504,7 +1504,8 @@ func TestIsConfigFreeCommand(t *testing.T) {
 }
 
 // TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp verifies that doctor and policy help
-// render without loading the project configuration, while other commands still load it.
+// render without loading the project configuration, keeping the built-in focused-help default,
+// while other commands still load it.
 func TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1539,7 +1540,12 @@ func TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp(t *testing.T) {
 			sub.HelpFunc()(sub, nil)
 
 			assert.Equal(t, tt.wantLoaded, loaded)
-			assert.Contains(t, ansi.Strip(buf.String()), "Inspect configuration.")
+			out := ansi.Strip(buf.String())
+			assert.Contains(t, out, "Inspect configuration.")
+			if !tt.wantLoaded {
+				// Without a loaded configuration, the built-in focused-help default still applies.
+				assert.Contains(t, out, "--help=all", "focused help shows the help-topic hint")
+			}
 		})
 	}
 }

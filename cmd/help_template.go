@@ -650,13 +650,14 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	} else if isConfigFreeCommand(cmd) {
 		// Doctor and policy inspection never load or evaluate project configuration,
 		// so their help must not either (atmos.yaml may contain executable YAML functions).
-		helpAtmosConfig = &schema.AtmosConfiguration{}
+		config := builtinHelpConfig()
+		helpAtmosConfig = &config
 	} else {
 		// Load minimal config without processing stacks.
 		config, err := loadHelpCLIConfig(schema.ConfigAndStacksInfo{}, false)
 		if err != nil {
-			// If config loading fails, use a minimal zero-value config.
-			config = schema.AtmosConfiguration{}
+			// If config loading fails, use a minimal config with the built-in help defaults.
+			config = builtinHelpConfig()
 		}
 		helpAtmosConfig = &config
 	}
@@ -673,6 +674,14 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		printHelpForTopic(ctx, c, topic)
 	})
+}
+
+// builtinHelpConfig returns a configuration with only the built-in help defaults, for help that
+// renders without a loaded project configuration. Focused help is on by default, as in pkg/config.
+func builtinHelpConfig() schema.AtmosConfiguration {
+	var config schema.AtmosConfiguration
+	config.Settings.Terminal.Help.Filter = true
+	return config
 }
 
 // loadHelpCLIConfig loads the CLI configuration for help rendering; tests replace it to observe loading.

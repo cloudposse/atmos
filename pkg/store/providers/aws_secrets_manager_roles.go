@@ -77,7 +77,7 @@ func (s *SecretsManagerStore) clientForRole(ctx context.Context, roleArn *string
 func assumeRoleError(roleArn string, err error) error {
 	cause := autherrors.Normalize(err)
 	if !errors.Is(cause, errUtils.ErrAuthenticationUnavailable) && autherrors.IsAccessFailure(err) {
-		return fmt.Errorf("%w %s: %w: %w", store.ErrAssumeRole, roleArn, store.ErrPermissionDenied, cause)
+		return errors.Join(fmt.Errorf("%w %s", store.ErrAssumeRole, roleArn), store.ErrPermissionDenied, cause)
 	}
-	return fmt.Errorf("%w %s: %w", store.ErrAssumeRole, roleArn, cause)
+	return errors.Join(fmt.Errorf("%w %s", store.ErrAssumeRole, roleArn), cause)
 }
