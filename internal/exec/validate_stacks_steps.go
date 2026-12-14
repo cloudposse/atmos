@@ -108,7 +108,7 @@ func resolveManifestSchemaPath(atmosConfig *schema.AtmosConfiguration) (string, 
 	case u.IsURL(manifestSchema.Manifest):
 		return downloadSchemaFromURL(atmosConfig)
 	default:
-		//nolint:err113 // we should update this later currently it is used as error to be sent to TUI
+		//nolint:err113,staticcheck // ST1005: user-facing TUI text moved unchanged; we should update this later.
 		return "", fmt.Errorf("Schema file '%s' not found. Configure via:\n"+
 			"1. 'schemas.atmos.manifest' in atmos.yaml\n"+
 			"2. ATMOS_SCHEMAS_ATMOS_MANIFEST env var\n"+
