@@ -133,7 +133,7 @@ spec:
   Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
   :::note
-  When no retry configuration is provided, no retries are performed. All retry fields are optional—unspecified fields use zero values (e.g., `0` for attempts, `0s` for durations).
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`. Fields set in the source's `retry` block override the matching global fields; fields it leaves out keep the global value. When neither provides a retry configuration, no retries are performed. All retry fields are optional - fields set in neither place use zero values (e.g., `0` for attempts, `0s` for durations).
   :::
 
   ```yaml

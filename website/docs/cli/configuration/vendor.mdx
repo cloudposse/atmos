@@ -103,7 +103,7 @@ vendor:
 
   <dt>`retry`</dt>
   <dd>
-    Global retry configuration for vendor operations. These settings apply to all vendor sources unless overridden at the source level.
+    Global retry configuration for vendor operations. These settings apply to every remote source that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source can declare its own `retry` block: each field it sets overrides the matching global field, and the fields it leaves out keep the global value.
 
     Retry is useful for handling transient network errors, rate limiting, and other temporary failures when downloading from remote repositories.
 
@@ -156,6 +156,7 @@ vendor:
     - `silent` — re-fetch the drifted package with no reporting.
     - `strict` — refuse to run (before any fetch/copy/write) when a drifted package is found and
       `--refresh-lock` was not explicitly passed, naming every drifted package and its reason.
+      This also applies to `--dry-run`, so a dry run predicts whether the real run would fail.
 
     **Default:** `warn`
 

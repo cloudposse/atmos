@@ -285,3 +285,47 @@ func TestCollectManifestFiles_CyclicImportsTerminate(t *testing.T) {
 	assert.Equal(t, a, files[0])
 	assert.Equal(t, filepath.Join(dir, "b.yaml"), files[1])
 }
+
+func TestCollectManifestFiles_ResolvesExtensionlessImports(t *testing.T) {
+	tests := []struct {
+		name     string
+		fileName string
+	}{
+		{name: "yaml extension", fileName: "terraform.yaml"},
+		{name: "yml extension", fileName: "terraform.yml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "vendor"), 0o755))
+			main := writeFile(t, dir, "vendor.yaml", `spec:
+  imports:
+    - vendor/terraform
+`)
+			imported := writeFile(t, filepath.Join(dir, "vendor"), tt.fileName, importedManifest)
+
+			files, err := CollectManifestFiles(main)
+			require.NoError(t, err)
+			require.Len(t, files, 2)
+			assert.Equal(t, main, files[0])
+			assert.Equal(t, imported, files[1])
+
+			sources, ok, err := ListDeclaredSources(main)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Len(t, sources, 1)
+			assert.Equal(t, "vpc", sources[0].Component)
+		})
+	}
+}
+
+func TestCollectManifestFiles_ExtensionlessImportWithoutMatchStillFails(t *testing.T) {
+	dir := t.TempDir()
+	main := writeFile(t, dir, "vendor.yaml", `spec:
+  imports:
+    - vendor/missing
+`)
+	_, err := CollectManifestFiles(main)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrReadVendorFile)
+}

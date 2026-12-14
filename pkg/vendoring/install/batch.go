@@ -63,8 +63,9 @@ func (b *batchInstaller) preflight() error {
 		pending, err = filterPending(b.config, b.packages, b.options, func(message string) { b.emit(&batch.Event{Warning: message}) })
 		return err
 	}
-	// Read receipts and target files consistently with other vendoring writers. Dry-run
-	// and refresh do not inspect target state and must not create read-side lock files.
+	// Read receipts and target files consistently with other vendoring writers. Refresh does
+	// not inspect target state; dry-run inspects it only to apply strict lock enforcement.
+	// Neither writes anything, so neither creates read-side lock files.
 	var err error
 	if b.options.DryRun || b.options.RefreshLock || len(b.packages) == 0 {
 		err = check()
