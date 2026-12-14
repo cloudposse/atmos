@@ -8,28 +8,28 @@
   old: apply the root-level overrides section only to Terraform and Helmfile components
   new: apply the root-level overrides section to the components of every type in the manifest and its imports, including native Helm, Kubernetes, Packer, and Ansible components
   description: File-scoped root-level overrides reach every component they cover, with type-level sections such as helm.overrides still taking precedence; earlier editions keep applying root-level overrides only to Terraform and Helmfile components.
-  ref: https://atmos.tools/stacks/overrides
+  ref: https://github.com/cloudposse/atmos/pull/3896
 - date: "2026-12-14"
   key: stacks.overrides_import_scope
   kind: behavior
   old: apply the overrides of an imported manifest, and of everything it imports, to the components defined inline in the importing manifest and to the manifests imported after the importing manifest by its own importer
   new: apply the overrides of an imported manifest to the manifests imported after it by the same importer, but not to the components defined inline in the importing manifest or further up the import chain
   description: Overrides stay inside the manifest that imports them instead of reaching the importing manifest's own components and other teams' manifests; earlier editions keep returning import overrides up the import chain.
-  ref: https://atmos.tools/stacks/overrides
+  ref: https://github.com/cloudposse/atmos/pull/3896
 - date: "2026-12-14"
   key: stacks.locals_scopes
   kind: behavior
   old: render a stack manifest's templates with one flat locals map that merges the root, terraform, helmfile, and packer locals, and give a component's deferred templates only the component's own locals
   new: render each component type section and each component with the locals in its scope (root locals, then the type section's locals, then the component's own locals), and the rest of the manifest with the root locals only
   description: A component's own locals take precedence over section locals of the same name, a template can combine root, section, and component locals, and a component cannot read the locals of another component type's section; earlier editions keep the flat locals map.
-  ref: https://atmos.tools/stacks/locals
+  ref: https://github.com/cloudposse/atmos/pull/3896
 - date: "2026-12-14"
   key: stacks.validate_required_dependencies
   kind: behavior
   old: atmos validate stacks does not check dependencies.components targets; a missing, abstract, or disabled required Terraform target fails only commands that build the dependency graph
   new: atmos validate stacks reports every required Terraform dependency whose target is missing, abstract, or disabled
   description: A broken required dependency is caught by stack validation instead of surfacing first in a graph command; optional dependencies, templated declarations, and legacy settings.depends_on are not reported, and earlier editions keep validation silent about dependency targets.
-  ref: https://atmos.tools/stacks/dependencies/components
+  ref: https://github.com/cloudposse/atmos/pull/3896
 - date: "2026-12-13"
   key: stacks.name_template_delimiters
   kind: behavior
