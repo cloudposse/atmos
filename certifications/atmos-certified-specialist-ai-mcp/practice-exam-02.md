@@ -441,13 +441,16 @@ A setup script without a terminal runs `atmos mcp install --client claude-deskto
 ```yaml
 ai:
   enabled: true
+  default_provider: anthropic
   max_history_messages: 20
+  tools:
+    enabled: true
   instructions:
     enabled: true
     file: ATMOS.md
 ```
 
-A long `atmos ai chat` conversation passes its 40th message. What happens to the content of `ATMOS.md`?
+With a working provider, a long `atmos ai chat` conversation passes its 40th message. What happens to the content of `ATMOS.md`?
 
 - **a) It is still sent with every request, because it is added after the history window is applied** <-
 - b) It is no longer sent, because it fell out of the 20-message history window long ago

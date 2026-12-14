@@ -247,8 +247,8 @@ ai:
 | Purpose | Consistent behavior in every conversation | Deep analysis of specific configurations |
 | Privacy risk | Low: you control the content | Higher: stack files may contain secrets |
 
-**Prompt caching (`anthropic` and `bedrock`).** Atmos places cache markers on the system prompt block and on the
-ATMOS.md block, controlled by `providers.<name>.cache.cache_system_prompt` and `cache.cache_project_instructions`.
+**Prompt caching (`anthropic` and `bedrock`).** On requests that use tools (`ai.tools.enabled: true`), Atmos places
+cache markers on the system prompt block and on the ATMOS.md block, controlled by `providers.<name>.cache.cache_system_prompt` and `cache.cache_project_instructions`.
 Caching is on by default (a missing block or a block without `enabled` keeps it on; only `enabled: false` turns it
 off). A marker caches everything up to and including its block, so with `cache_project_instructions: true` the system
 prompt, which comes before ATMOS.md, is cached too even when `cache_system_prompt` is `false`. Keep ATMOS.md stable
@@ -376,7 +376,7 @@ flags: `--session <name>` (env `ATMOS_AI_SESSION`; no `-s` shorthand on chat) an
 the newest entry restores the text you had typed but not sent, and sending a message resets the navigation. When a
 session is resumed, its earlier user messages are part of this history. Up/Down do not scroll the conversation.
 
-**Skills in chat.** Chat needs no skill: with no installed skill and no inline `ai.skills` entry, it still starts with
+**Skills in chat** (with `ai.tools.enabled: true`; for chat without tools, check the current docs). Chat needs no skill: with no installed skill and no inline `ai.skills` entry, it still starts with
 a built-in general-purpose fallback prompt; installing skills is optional and never happens automatically, and
 `ai.default_skill` is not required. Choosing another skill in the picker (listed alphabetically by name; Esc or q
 cancels) takes effect on the next message without restarting: the selected skill's system prompt **replaces** the one
@@ -1306,9 +1306,7 @@ current docs.
 
 **The `lsp` section of `atmos.yaml`.** `lsp.enabled` defaults to `false`. Each `lsp.servers.<name>` entry recognizes
 `command`, `args`, `filetypes` (file extensions such as `yaml`, `yml`, not globs), `root_patterns` and
-`initialization_options` (a nested YAML map). Other keys, such as `settings` or `init_options`, are dropped when
-`atmos.yaml` is loaded (not in `describe config`), while `validate schema` still passes. For what these settings do at
-run time, check the current docs.
+`initialization_options` (a nested YAML map). For what these settings do at run time, check the current docs.
 
 ```yaml
 lsp:
@@ -1469,4 +1467,4 @@ start](/cli/commands/lsp/start) and [LSP configuration](/cli/configuration/lsp).
 | `lsp start` | `stdio` default; `--address localhost:7777`; no `--stdio` |
 | LSP validation | Open documents; config files vs schema, stacks structural; deprecated = warning |
 | LSP capabilities | Hover, YAML syntax diagnostics; no code actions, rename, references |
-| `lsp` section | `enabled` default false; `filetypes` are extensions; `settings` dropped |
+| `lsp` section | `enabled` default false; `filetypes` are extensions; server keys `command`, `args`, `filetypes`, `root_patterns`, `initialization_options` |

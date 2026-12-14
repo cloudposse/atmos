@@ -1,6 +1,6 @@
 # PRD: Atmos Certifications on atmos.tools
 
-## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review; ACAP-001 (phase 3), ACS-SEC-001 and ACS-CICD-001 (phase 4) written as drafts (2026-12-12, 2026-12-13); ACS-K8S-001 (phase 5) written as a draft (2026-12-13); ACS-AI-001 (phase 5) in progress
+## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review; ACAP-001 (phase 3), ACS-SEC-001 and ACS-CICD-001 (phase 4) written as drafts (2026-12-12, 2026-12-13); ACS-K8S-001 (phase 5) written as a draft (2026-12-13); ACS-AI-001 (phase 5) written as a draft (2026-12-13); ACS-CFN-001 (phase 5) in progress
 
 Branch: `aknysh/atmos-certs`. The 2026-12-11 authoring guide (see References) decided the lineup and the
 authoring process. This PRD reviews that lineup, proposes changes to it, and defines how certifications live in this
@@ -615,7 +615,9 @@ names the certification, the question id and the check. The test:
   but not after `--`), never with the global `--ai` or `--skill` flags (they call an AI provider), and the test
   rejects anything else (the subcommands only read the project configuration, the embedded skill catalog, or render
   from local files);
-- sets `ATMOS_TELEMETRY_ENABLED=false` and isolates `HOME` and XDG paths, like the existing CLI tests.
+- sets `ATMOS_TELEMETRY_ENABLED=false`, isolates `HOME` and XDG paths like the existing CLI tests, drops cloud
+  credential variables (`AWS_*`, `AZURE_*`, `ARM_*`, `GOOGLE_*`, `CLOUDSDK_*`) and sets `AWS_EC2_METADATA_DISABLED=true`,
+  so a fixture that evaluates a cloud YAML function cannot authenticate or reach the instance metadata service.
 
 It runs in two places:
 

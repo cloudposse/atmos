@@ -90,8 +90,9 @@ In a terminal, a developer runs `atmos ai ask "Which stacks deploy the vpc compo
 ### Question 5
 <!-- objective: 2.2 -->
 
-In `atmos ai chat`, a user has been analyzing the stack layout with the `atmos-stacks` skill. To start refactoring,
-they press Ctrl+A and select `atmos-components`. What happens?
+In `atmos ai chat` with the `anthropic` provider and `ai.tools.enabled: true`, a user has been analyzing the stack
+layout with the `atmos-stacks` skill. To start refactoring, they press Ctrl+A and select `atmos-components`. What
+happens?
 
 - a) Chat starts a new session with an empty history, because each skill keeps its own conversation
 - b) The new skill takes effect only after the user quits and starts `atmos ai chat` again
@@ -392,28 +393,28 @@ the cause?
 - **a) The team writes ATMOS.md; Atmos only reads it and never creates or edits it** <-
 - b) `atmos ai chat` creates a template ATMOS.md the first time it runs
 - c) Atmos appends what it learns in each chat to a section of ATMOS.md
-- d) `atmos ai sessions export --context` writes the session context into ATMOS.md
+- d) `atmos mcp install` adds a section describing the Atmos MCP tools to ATMOS.md
 
 > **Explanation:** ATMOS.md is written and maintained by the team: Atmos only checks for the file and reads it, and a
-> missing file is simply skipped. No command creates a template, no chat appends learnings to it, and session export
-> writes only the checkpoint file.
+> missing file is simply skipped. No command creates a template, no chat appends learnings to it, and
+> `atmos mcp install` writes MCP client configuration files, not ATMOS.md.
 
 ---
 
 ### Question 20
 <!-- objective: 1.3 -->
 
-Project instructions are enabled with `file: ATMOS.md`. While `atmos ai chat` is open, a developer adds a new
-naming rule to ATMOS.md. When does the chat use the new rule?
+Project instructions are enabled with `file: ATMOS.md`, tools are enabled and the provider is `anthropic`. While
+`atmos ai chat` is open, a developer adds a new naming rule to ATMOS.md. When does the chat use the new rule?
 
 - a) On the next message, because chat rereads ATMOS.md before each request
 - **b) After a new `atmos ai chat` is started; a running chat keeps what it loaded** <-
 - c) Only after the session database under `.atmos/sessions` is deleted
-- d) Never for this session, because `--session` restores the ATMOS.md saved with it
+- d) After the user switches skills with Ctrl+A, which reloads the project instructions
 
 > **Explanation:** `atmos ai chat` loads ATMOS.md once, when the chat starts, so edits made while it runs are seen
-> only by the next chat. It does not reread the file per message. Sessions store messages, not ATMOS.md, so deleting
-> the session database is unnecessary and resuming a session loads the current file.
+> only by the next chat. It does not reread the file per message, and switching skills changes only the skill
+> prompt. Sessions store messages, not ATMOS.md, so deleting the session database is unnecessary.
 
 ---
 
@@ -582,12 +583,12 @@ A team uses the `claude-code` provider and wants Claude's native `Bash` and `Edi
 - a) Set `ai.tools.enabled: false`, which turns off every tool of the provider
 - b) Pass `--no-tools`, which removes Claude's native tools for that run
 - **c) Restrict them in Claude Code's own permission configuration** <-
-- d) Add `Bash` and `Edit` to `ai.tools.blocked`, which stops them in every case
+- d) Omit `Bash` and `Edit` from the provider's `allowed_tools`, which disables unlisted tools
 
 > **Explanation:** Claude approves some native tools itself and honors its preapprovals before asking Atmos, and those
 > requests never reach Atmos's permission checker, so the docs say to restrict them in Claude Code's permission
-> configuration. `ai.tools.enabled`, `ai.tools.allowed` and `--no-tools` control only Atmos's registered tool set, and
-> `ai.tools.blocked` cannot override native or provider-side approvals.
+> configuration. `ai.tools.enabled` and `--no-tools` control only Atmos's registered tool set. The provider's
+> `allowed_tools` list only pre-approves the tools it names; leaving a tool off it does not disable that tool.
 
 ---
 
@@ -787,17 +788,25 @@ Which TWO practices follow the Atmos documentation's guidance for AI provider AP
 ### Question 40
 <!-- objective: 3.3 -->
 
-`atmos.yaml` enables AI and tools but does not set `send_context`. A user runs
-`atmos ai ask "Why does prod use a /20 CIDR?" --include "stacks/**/*.yaml"`. Which statement is correct?
+`atmos.yaml` enables AI and tools, and turns on web search with only these lines:
 
-- a) Atmos attaches up to 10 stack files, because `send_context` defaults to `true`
-- b) `--include` attaches the matching stack files even though `send_context` is off
-- **c) No stack files are attached; the AI reads project data through tool calls** <-
-- d) Atmos attaches files up to `max_context_files`, which turns sending on by itself
+```yaml
+ai:
+  web_search:
+    enabled: true
+```
 
-> **Explanation:** `ai.send_context` defaults to `false`, so `atmos ai ask` gathers and attaches stack configuration
-> only when it is set to `true`; otherwise the AI reaches project data through its tools. The `--include` patterns only
-> shape context that is being gathered, and `max_context_files` only limits what is sent.
+In `atmos ai chat`, the AI calls the `web_search` tool and the user approves the call. Where does the search query go?
+
+- a) To the AI provider, which runs the search on its own servers and returns the results
+- b) Nowhere outside the machine; Atmos searches a local index of the docs and repository
+- **c) To DuckDuckGo, an external service, since no Google API key and engine ID are set** <-
+- d) To Google Custom Search, which Atmos calls with the AI provider's API key
+
+> **Explanation:** The `web_search` tool runs inside Atmos, not at the AI provider. Atmos uses Google Custom Search
+> only when both `google_api_key` and `google_cse_id` are set; otherwise it sends the query to DuckDuckGo, which needs
+> no key. Either way the query leaves the machine for a third-party search service, so teams should treat what the AI
+> searches for as data that is sent outside.
 
 ---
 

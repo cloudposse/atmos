@@ -200,10 +200,10 @@ What is the effect of the `mcp.tools.allowed` list?
 - c) `atmos validate schema` rejects `mcp.tools` as an unknown key, so the server will not start
 - d) Atmos moves the list to `ai.tools.allowed` at load time and prints a warning about the move
 
-> **Explanation:** The MCP server's tool access is configured in the shared `ai.tools` section, and there is no
-> `mcp.tools` field, so the list is silently dropped: `describe config` shows `mcp` without it and `ai.tools` without
-> an `allowed` list, and `validate schema` passes. Nothing restricts MCP separately from chat, the key is not
-> rejected, and Atmos does not move it. The intended filter belongs in `ai.tools.allowed`.
+> **Explanation:** There is no `mcp.tools` field, so the list is silently dropped: `describe config` shows `mcp`
+> without it and `ai.tools` without an `allowed` list, and `validate schema` passes. The set of tools that
+> `atmos mcp start` registers is narrowed only by the shared `ai.tools.allowed` list, so there is no MCP-only list,
+> the key is not rejected, and Atmos does not move it. The intended filter belongs in `ai.tools.allowed`.
 
 ---
 
@@ -261,11 +261,11 @@ inline `ai.skills` entries and `ai.default_skill` is not set. What happens when 
 
 - a) Chat refuses to start and tells the user to run `atmos ai skill install` before it can begin
 - b) Chat installs the bundled Atmos skills into the project, then starts the session
-- **c) Chat starts with a built-in general-purpose prompt; installing skills stays optional** <-
+- **c) Chat starts with a built-in fallback skill; installing skills stays optional** <-
 - d) Chat fails because `ai.default_skill` must name a skill before a session starts
 
-> **Explanation:** When the skill registry is empty, chat registers a built-in fallback skill with a general-purpose
-> prompt and starts normally. It never installs skills by itself (it only loads installed skills and inline
+> **Explanation:** When the skill registry is empty, chat registers a built-in fallback skill and starts
+> normally. It never installs skills by itself (it only loads installed skills and inline
 > entries), and without `ai.default_skill` it uses the first available skill or the fallback.
 
 ---
@@ -282,9 +282,8 @@ change anything." Which Atmos tool fits this request?
 - d) `atmos_vendor_config_list`, which lists the upstream versions available per source
 
 > **Explanation:** The check-updates tool is read-only and reports whether Git-sourced vendored components have a
-> newer version than the pinned one. The update tool writes the new pins (and needs confirmation by default), the
-> diff tool shows a unified diff between the pinned version and another ref, and the config-list tool lists raw
-> setting paths from the vendor manifest.
+> newer version than the pinned one. The update tool writes the new pins, the diff tool shows a unified diff between
+> the pinned version and another ref, and the config-list tool lists raw setting paths from the vendor manifest.
 
 ---
 
@@ -410,7 +409,8 @@ Which statement about `max_tokens` is correct?
 ### Question 18
 <!-- objective: 2.4 -->
 
-Only the `atmos-terraform` skill is installed and there are no inline `ai.skills` entries. An engineer runs:
+AI is enabled with a working provider. Only the `atmos-terraform` skill is installed and there are no inline
+`ai.skills` entries. An engineer runs:
 
 ```bash
 atmos terraform plan vpc -s dev --ai --skill atmos-terraform,atmos-helm
@@ -505,8 +505,9 @@ the command write?
 ### Question 22
 <!-- objective: 4.3 -->
 
-`mcp.servers` declares two servers. In CI, a repository with no `.claude/`, `.cursor/`, `.vscode/`, `.gemini/`,
-`.codex/` or `.zed/` folder and no client config files runs `atmos mcp install --yes`. What happens?
+`mcp.servers` declares two servers. In CI, a repository that has none of the client config files or client folders
+that install looks for (such as `.claude/`, `.cursor/`, `.vscode/` or `.goose/`) runs `atmos mcp install --yes`.
+What happens?
 
 - **a) No client file is written, and Atmos warns that no AI clients were detected** <-
 - b) Atmos installs into all supported clients, because none was detected in the project
@@ -521,37 +522,31 @@ the command write?
 ---
 
 ### Question 23
-<!-- objective: 6.2 fixture: q0143 -->
+<!-- objective: 6.2 -->
 
-An engineer ports a Neovim language-server entry into `atmos.yaml`:
+In an editor connected to `atmos lsp start`, a developer is typing in the open stack file `stacks/dev.yaml`, and the
+list on the last line is not closed yet:
 
 ```yaml
-lsp:
-  servers:
-    yamlls:
-      command: yaml-language-server
-      args: ["--stdio"]
-      filetypes: [yaml, yml]
-      root_patterns: [atmos.yaml]
-      settings:
-        yaml:
-          validate: false
-      initialization_options:
-        yaml:
-          hover: true
+import: catalog/vpc
+components:
+  terraform:
+    vpc:
+      vars:
+        availability_zones: [us-east-1a, us-east-1b
 ```
 
-What does `atmos describe config` show for `lsp.servers.yamlls`, and what does `atmos validate schema` report?
+Which diagnostics does the language server publish for this file?
 
-- a) Every key as written, including `settings`, and the schema validation passes
-- b) Every key except `initialization_options`, which must be a JSON string; validation fails
-- **c) Every key except `settings`, which is not a server field; the schema validation passes** <-
-- d) Every key except `settings`, and the schema validation fails with an unknown-key error
+- a) A YAML syntax error and an error that `import` should be an array
+- b) Only an error that `import` should be an array, since syntax is left to the editor
+- **c) Only the YAML syntax error; the structure checks run after the file parses** <-
+- d) A warning for the unclosed list, since syntax problems never block a save
 
-> **Explanation:** A server entry recognizes `command`, `args`, `filetypes`, `root_patterns` and
-> `initialization_options`, which is kept as a nested YAML map, so the `settings` block is dropped when the
-> configuration loads while `validate schema` still passes. The `initialization_options` map is valid as written
-> and does not need to be a JSON string.
+> **Explanation:** The server first parses the open document, and when the YAML does not parse it publishes only the
+> syntax error, with error severity. The Atmos structure checks, such as `import` having to be an array, run only on a
+> document that parses, so the string `import` is reported once the list is closed. The server checks syntax itself
+> as the document changes, and syntax problems are errors, not warnings.
 
 ---
 
@@ -579,7 +574,8 @@ What is the state of the block list?
 
 > **Explanation:** The list keys were renamed to `allowed`, `restricted` and `blocked`, and the old `*_tools` names
 > are no longer read. The configuration loads without an error or warning, `describe config` shows `ai.tools`
-> without any block list and `validate schema` passes, so the intended blocks are not applied until the key is renamed.
+> without any block list and `validate schema` passes, so the configuration has no block list until the key is
+> renamed.
 
 ---
 
@@ -615,8 +611,9 @@ with its credentials before installing it into AI clients. Which approach is rig
 ### Question 26
 <!-- objective: 1.2 -->
 
-An Azure OpenAI resource named `contoso-ai` has a deployment named `prod-chat` that runs `gpt-4o`. The API key
-line is left out for brevity. Which provider configuration is correct?
+An Azure OpenAI resource named `contoso-ai` has a deployment named `prod-chat` that runs `gpt-4o`. Other provider
+keys, such as the API key, are left out. Which configuration sets the provider name, `model` and `base_url`
+correctly?
 
 - a)
 ```yaml
@@ -663,9 +660,9 @@ ai:
 ### Question 27
 <!-- objective: 1.3 -->
 
-A project enables project instructions with `ai.instructions.enabled: true` and `file: ATMOS.md`. The file starts
-with a free-form paragraph, followed by `## Runbooks` and `## Naming` sections. In `atmos ai chat`, what does Atmos
-send from this file?
+A project enables AI with the `anthropic` provider, `ai.tools.enabled: true` and project instructions
+(`ai.instructions.enabled: true` and `file: ATMOS.md`). The file starts with a plain paragraph, followed by
+`## Runbooks` and `## Naming` sections. In `atmos ai chat`, what does Atmos send from this file?
 
 - a) Only sections under the documented headings, such as `## Project Context`; others are skipped
 - **b) The whole file as written, under a "Project Instructions (ATMOS.md)" heading** <-
@@ -743,16 +740,16 @@ What happens?
 
 Which TWO statements about the tool list an MCP client receives from `atmos mcp start` are true? (Select TWO)
 
-- **a) A non-empty `ai.tools.allowed` list shrinks it, because tools that match no pattern are not registered** <-
+- **a) By default it includes `atmos_list_commands` and `atmos_command_help`, which read the CLI command tree** <-
 - **b) The stdio and http transports return the same tool list for the same configuration** <-
 - c) `ai.tools.allowed: []` exposes no tools at all, because an empty list matches nothing
 - d) The tools of the external servers under `mcp.servers` are re-exported with the Atmos tools
 - e) Each skill installed with `atmos ai skill install` adds a matching tool to the list
 
-> **Explanation:** A non-empty `allowed` list is a registration filter, so unmatched tools do not exist for the
-> session, and the registry is built once before the transport is chosen, so both transports serve the same set.
-> An empty or unset list registers every tool, external servers are bridged only into `atmos ai` commands, and
-> skills are knowledge files, not MCP tools.
+> **Explanation:** By default the registry includes the command-tree tools `atmos_list_commands` and
+> `atmos_command_help`, and it is built once before the transport is chosen, so stdio and http serve the same set.
+> An empty or unset `ai.tools.allowed` list registers every tool, external servers are bridged only into `atmos ai`
+> commands, and skills are knowledge files, not MCP tools.
 
 ---
 
@@ -781,6 +778,10 @@ A project uses Anthropic with project instructions enabled:
 
 ```yaml
 ai:
+  enabled: true
+  default_provider: anthropic
+  tools:
+    enabled: true
   instructions:
     enabled: true
     file: ATMOS.md
@@ -827,7 +828,7 @@ server process? (Select TWO)
 ### Question 35
 <!-- objective: 3.3 -->
 
-A CI job sets `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and neither value matches a built-in secret pattern. The
+A CI job sets `ANTHROPIC_API_KEY` and `CI_OPENAI_TOKEN`, and neither value matches a built-in secret pattern. The
 configuration reads both:
 
 ```yaml
@@ -836,7 +837,7 @@ ai:
     anthropic:
       api_key: !env ANTHROPIC_API_KEY
     openai:
-      api_key: !env OPENAI_API_KEY
+      api_key: !env CI_OPENAI_TOKEN
 ```
 
 The job runs `atmos describe config`, and its output goes to the build log. Which statement is true?
@@ -848,7 +849,7 @@ The job runs `atmos describe config`, and its output goes to the build log. Whic
 
 > **Explanation:** Atmos registers the values of a fixed set of environment variables with its masker, including
 > `ANTHROPIC_API_KEY`, the AWS credentials and common CI tokens, so that value is masked wherever it appears.
-> `OPENAI_API_KEY` is not in that set, so a value that matches no secret pattern is printed as is; neither the
+> `CI_OPENAI_TOKEN` is not in that set, so a value that matches no secret pattern is printed as is; neither the
 > `ai.providers` section nor the `!env` function masks values on its own.
 
 ---
@@ -873,7 +874,7 @@ useful. How do you capture Atmos's debug logs without breaking the connection?
 ### Question 37
 <!-- objective: 3.3 -->
 
-A team sends web searches through an internal proxy:
+A team sends web searches through an internal proxy, and `SEARCH_KEY` holds a valid API key:
 
 ```yaml
 ai:

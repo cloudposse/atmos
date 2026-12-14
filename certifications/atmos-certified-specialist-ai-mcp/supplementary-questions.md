@@ -43,10 +43,9 @@ A CI job without a terminal must install the bundled skill `atmos-terraform` and
 - c) `atmos ai skill install atmos-terraform --force` and `atmos ai skill uninstall legacy-review --force`
 - **d) `atmos ai skill install atmos-terraform --yes` and `atmos ai skill uninstall legacy-review --force`** <-
 
-> **Explanation:** `install` (like `update`) skips its confirmation with `-y, --yes`; its `--force` only replaces
-> modified owned copies and does not skip confirmation. `uninstall` has no `--yes` flag: its `-f, --force` skips the
-> confirmation prompt (and allows deleting modified owned copies, never unowned destinations or symbolic links).
-> Without a terminal both commands default to project scope.
+> **Explanation:** `install` (like `update`) skips its confirmation with `-y, --yes`; its `--force` reinstalls a
+> skill that is already installed and does not skip confirmation. `uninstall` has no `--yes` flag: its `-f, --force`
+> skips the confirmation prompt. Without a terminal both commands default to project scope.
 
 ---
 
@@ -126,12 +125,13 @@ A team runs `atmos ai ask` with the `claude-code` provider. During a run the AI 
 between options in a selection list before it continues. Which statement about these questions is correct?
 
 - a) With `ai.tools.mode: allow`, Atmos picks the first option of each question on its own
-- b) Listing the question tool in `ai.tools.blocked` stops the AI from asking such questions
+- b) Atmos rejects the question as an unknown tool, and the AI must retry in prose
 - **c) Permission settings do not apply; without a terminal the AI continues on assumptions** <-
 - d) Without a terminal, such as in CI, an unanswered question fails the run with an error
 
-> **Explanation:** A question from the AI is not a tool permission request, so `ai.tools.mode`, `allowed` and
-> `blocked` do not apply to it, and `mode: allow` does not answer it for the user. When no terminal is available,
+> **Explanation:** A question from the AI is not a tool permission request, so permission settings such as
+> `ai.tools.mode` and `allowed` do not apply to it, Atmos does not reject it, and `mode: allow` does not answer it
+> for the user. When no terminal is available,
 > the AI is told that nobody can answer and carries on with reasonable assumptions instead of failing the run.
 
 ---
@@ -263,8 +263,7 @@ or `codex`. Which provider does Atmos use for this developer?
 <!-- objective: 3.1 -->
 
 A developer asks Atmos AI to check the file `config/feature-flags.yaml` against the JSON Schema
-`schemas/feature-flags.schema.json` and to report the line of each error. No LSP server is configured. Which tool
-fits this request?
+`schemas/feature-flags.schema.json` and to report the line of each error. Which tool fits this request?
 
 - a) `atmos_validate_stacks`
 - b) `atmos_validate_schema`
@@ -272,7 +271,7 @@ fits this request?
 - **d) `atmos_validate_file`** <-
 
 > **Explanation:** `atmos_validate_file` validates one YAML file against a JSON Schema given by path or URI and
-> reports each error with its line number, without an LSP server. `atmos_validate_stacks` validates all stack
+> reports each error with its line number. `atmos_validate_stacks` validates all stack
 > configurations, `atmos_validate_schema` validates `atmos.yaml` and the files mapped to schemas in its `schemas`
 > registry, and `atmos_validate_component` validates a component in a stack with JSON Schema or OPA policies.
 
@@ -290,10 +289,10 @@ files are valid YAML. Which statement describes the Atmos-specific checks the la
 - d) Neither gets schema checks; only `atmos validate schema` reports configuration errors
 
 > **Explanation:** The language server validates Atmos CLI configuration documents (`atmos.yaml`, files under
-> `atmos.d/` or `.atmos.d/`, and project profile fragments) against the same generated JSON Schema that
-> `atmos validate schema` uses, so fragments are not skipped. Other YAML files, such as stack manifests, get YAML
-> syntax checks plus Atmos structure checks, for example that `import` is a list and `vars` is a map, not a stack
-> JSON Schema.
+> `atmos.d/` or `.atmos.d/`, and project profile fragments under `.atmos/profiles/`) against the same generated
+> JSON Schema that `atmos validate schema` uses, so fragments are not skipped. Other YAML files, such as stack
+> manifests, get YAML syntax checks plus Atmos structure checks, for example that `import` is a list and `vars` is
+> a map, not a stack JSON Schema.
 
 ---
 

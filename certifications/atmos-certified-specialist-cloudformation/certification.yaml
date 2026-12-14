@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-specialist-cloudformation
+name: Atmos Certified Specialist - CloudFormation
+code: ACS-CFN-001
+level: specialty
+wave: 3
+status: draft
+order: 70
+summary: Delivering AWS CloudFormation with Atmos - CloudFormation components and their stack sections, the deploy lifecycle with change sets, outputs and data sharing, StackSets across accounts and regions, operations, the backend and template sources.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-13"
+exam:
+  questions: 40
+  minutes: 80
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - AWS CloudFormation basics (templates, parameters, stacks, change sets)
+  - AWS accounts, regions and IAM roles
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: CloudFormation components and stack configuration
+    weight: 20
+    objectives:
+      - id: "1.1"
+        text: Define CloudFormation components and configure the component type in atmos.yaml.
+        docs: [/components/cloudformation, /cli/configuration/components/aws-cloudformation, /stacks/components/aws-cloudformation]
+      - id: "1.2"
+        text: Configure the CloudFormation-specific stack sections - template, parameters, tags, capabilities and timeouts.
+        docs: [/stacks/components/aws-cloudformation]
+      - id: "1.3"
+        text: Write templates as files or inline, with Go templates and YAML functions.
+        docs: [/stacks/components/aws-cloudformation, /cli/commands/aws/cloudformation/render, /migration/rain]
+      - id: "1.4"
+        text: Use Atmos Auth, lifecycle hooks and asset packaging with CloudFormation components.
+        docs: [/stacks/components/aws-cloudformation, /stacks/auth, /stacks/hooks, /tutorials/deploy-cdk-with-hooks]
+  - id: 2
+    name: The deploy lifecycle
+    weight: 25
+    objectives:
+      - id: "2.1"
+        text: Render, validate and format templates before deployment.
+        docs: [/cli/commands/aws/cloudformation/render, /cli/commands/aws/cloudformation/validate, /cli/commands/aws/cloudformation/fmt]
+      - id: "2.2"
+        text: Preview changes with plan, diff and change sets.
+        docs: [/cli/commands/aws/cloudformation/plan, /cli/commands/aws/cloudformation/diff, /cli/commands/aws/cloudformation/changeset, /cli/commands/aws/cloudformation/changeset/create, /cli/commands/aws/cloudformation/changeset/execute, /cli/commands/aws/cloudformation/changeset/list, /cli/commands/aws/cloudformation/changeset/delete]
+      - id: "2.3"
+        text: Apply, deploy and delete CloudFormation stacks.
+        docs: [/cli/commands/aws/cloudformation/apply, /cli/commands/aws/cloudformation/deploy, /cli/commands/aws/cloudformation/delete, /cli/commands/aws/cloudformation]
+      - id: "2.4"
+        text: Select components and run the lifecycle across many stacks, in CI and with retries.
+        docs: [/cli/commands/aws/cloudformation, /cli/commands/stack/stack-deploy, /cli/commands/stack/stack-plan, /cli/commands/stack/stack-destroy, /cli/commands/describe/affected, /policies/retries]
+  - id: 3
+    name: Outputs and data sharing
+    weight: 15
+    objectives:
+      - id: "3.1"
+        text: Read stack outputs with atmos aws cloudformation output.
+        docs: [/cli/commands/aws/cloudformation/output]
+      - id: "3.2"
+        text: Share outputs between components with !aws.cloudformation.output and templates.
+        docs: [/functions/yaml/aws.cloudformation.output, /functions/template/atmos.Component]
+      - id: "3.3"
+        text: Inspect deployed stacks with list and tree.
+        docs: [/cli/commands/aws/cloudformation/list, /cli/commands/aws/cloudformation/tree]
+  - id: 4
+    name: StackSets and multi-account
+    weight: 15
+    objectives:
+      - id: "4.1"
+        text: Manage StackSets and their instances with the stackset commands.
+        docs: [/cli/commands/aws/cloudformation/stackset, /cli/commands/aws/cloudformation/stackset/create, /cli/commands/aws/cloudformation/stackset/update, /cli/commands/aws/cloudformation/stackset/delete, /cli/commands/aws/cloudformation/stackset/instances]
+      - id: "4.2"
+        text: Roll out to many accounts and regions with StackSet delivery targets and target authentication.
+        docs: [/stacks/components/aws-cloudformation, /stacks/auth]
+  - id: 5
+    name: Operations
+    weight: 15
+    objectives:
+      - id: "5.1"
+        text: Detect and describe drift.
+        docs: [/cli/commands/aws/cloudformation/drift, /cli/commands/aws/cloudformation/drift/detect, /cli/commands/aws/cloudformation/drift/describe]
+      - id: "5.2"
+        text: Follow stack events with logs and watch.
+        docs: [/cli/commands/aws/cloudformation/logs, /cli/commands/aws/cloudformation/watch]
+      - id: "5.3"
+        text: Read deployed templates and stack policies, and handle timeouts and retries.
+        docs: [/cli/commands/aws/cloudformation/get, /cli/commands/aws/cloudformation/get/policy, /cli/commands/aws/cloudformation/get/template, /policies/retries, /stacks/components/aws-cloudformation]
+  - id: 6
+    name: Backend and sources
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Create and manage the CloudFormation backend.
+        docs: [/cli/commands/aws/cloudformation/backend, /cli/commands/aws/cloudformation/backend/create, /cli/commands/aws/cloudformation/backend/describe, /cli/commands/aws/cloudformation/backend/update, /cli/commands/aws/cloudformation/backend/delete, /cli/commands/aws/cloudformation/backend/list]
+      - id: "6.2"
+        text: Provision templates from sources and deliver them through S3 targets.
+        docs: [/cli/commands/aws/cloudformation/source, /cli/commands/aws/cloudformation/source/pull, /cli/commands/aws/cloudformation/source/list, /cli/commands/aws/cloudformation/source/describe, /cli/commands/aws/cloudformation/source/delete, /stacks/components/aws-cloudformation]

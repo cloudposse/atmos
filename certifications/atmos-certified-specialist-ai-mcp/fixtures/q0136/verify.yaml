@@ -4,6 +4,7 @@ checks:
     output_contains:
       - "Atmos Pro is"
       - "Pro is configured"
+      - "mcp add atmos-pro"
   - args: [mcp, list, --format, json]
     query: "[0].NAME"
     equals: atmos-pro

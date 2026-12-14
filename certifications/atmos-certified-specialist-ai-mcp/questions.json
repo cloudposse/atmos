@@ -19,18 +19,18 @@
   },
   {
     "id": 2,
-    "question": "`atmos ai ask` runs with the `anthropic` provider and tools enabled. The config sets `ai.timeout_seconds: 300` and\n`ai.max_tool_iterations: 50`. The AI calls a tool whose operation would take several minutes to finish. What happens\nto that tool call?",
+    "question": "During `atmos ai chat` with tools enabled, a developer asks: \"Show the `instance_type` of the `eks` component in\nevery stack that uses it, side by side.\" Which Atmos AI tool answers this in a single call?",
     "options": [
-      "A. It is cancelled after 30 seconds, the fixed timeout of every tool call",
-      "B. It runs for up to 300 seconds, because `ai.timeout_seconds` also limits each tool call",
-      "C. It runs until it finishes, because tool calls inside the loop have no time limit",
-      "D. It is retried up to 50 times, because `max_tool_iterations` is the retry count"
+      "A. `atmos_list_values` with `component: eks` and the query `.vars.instance_type`",
+      "B. `atmos_describe_component` with only `component: eks`, which covers every stack",
+      "C. `atmos_stack_config_get` with `component: eks` and `path: vars.instance_type`",
+      "D. `atmos_list_components` with `type: terraform`, which shows each component's vars"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "Every AI tool call runs with a fixed 30-second timeout, and a longer operation is cancelled\nautomatically; the docs advise running such operations manually. `ai.timeout_seconds` is the timeout of the AI\nrequest, not of each tool call, and tool calls are never unbounded. `max_tool_iterations` caps the number of\ntool rounds per request (default 25); it is not a retry count.",
+    "explanation": "`atmos_list_values` lists a component's values, or a subset selected by a YQ query such as\n`.vars`, across every stack where the component is used, which is the cross-stack comparison asked for.\n`atmos_describe_component` and `atmos_stack_config_get` both require a stack and answer for one stack per call, and\n`atmos_list_components` returns unique component names without their values.",
     "source": "Practice Exam 01",
     "domain": 3,
     "objective": "3.1"
@@ -134,21 +134,22 @@
   },
   {
     "id": 8,
-    "question": "A shared `mcp.servers` configuration is used by several repositories. One server sets `identity: log-reader`, and\nonly some repositories define that identity in their auth profiles. The team adds `optional: true` to the server.\nWhat does this change when an Atmos AI command starts the external servers?",
+    "question": "A developer reads that `atmos mcp add` has built-in presets and runs `atmos mcp add aws-docs`, hoping to get the AWS\ndocumentation server. What does the command write to `mcp.servers`?",
     "options": [
-      "A. The server is skipped with a warning on any start failure, including a wrong command path",
-      "B. The server starts only in runs that name it explicitly with the `--mcp` flag",
-      "C. Nothing, because `optional` already defaults to `true` for servers with an `identity`",
-      "D. When `log-reader` cannot be resolved, the server is skipped with a warning, not reported as a failure"
+      "A. An entry `aws-docs` that runs the AWS documentation server through `uvx`",
+      "B. Nothing: it fails with an unknown-preset error that lists `self` and `atmos-pro`",
+      "C. An `http` entry `aws-docs` that points at an AWS-hosted documentation endpoint",
+      "D. An entry `aws-docs` with `command: aws-docs`, since only `self` and `atmos-pro` are presets"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`optional: true` (default `false`) changes one case only: a server whose `identity` cannot be\nresolved in the active auth context is skipped with a warning instead of being reported as a start error. Any\nother start failure, such as a bad command, is treated the same with or without it. Server selection comes from\nrouting or `--mcp` and has nothing to do with `optional`.",
+    "explanation": "The only built-in presets are `self` and `atmos-pro`. Any other target that is not an\n`http(s)://` URL is taken as a stdio command, and the server name is inferred from it, so the entry runs a program\ncalled `aws-docs`. Atmos has no catalog of third-party servers, so it neither fills in a `uvx` package nor an\nendpoint URL, and an unknown name is not rejected as a preset.",
     "source": "Practice Exam 01",
     "domain": 5,
-    "objective": "5.1"
+    "objective": "5.1",
+    "fixture": "q0008"
   },
   {
     "id": 9,
@@ -245,7 +246,7 @@
   },
   {
     "id": 14,
-    "question": "`atmos.yaml` sets `ai.default_provider: anthropic`, defines four servers in `mcp.servers` and leaves `mcp.routing`\nat its default. A developer runs `atmos ai ask \"What did EC2 cost last month?\"` without `--mcp`. How does Atmos\ndecide which servers to start?",
+    "question": "`atmos.yaml` sets `ai.default_provider: anthropic` and `ai.tools.enabled: true`, defines four servers in\n`mcp.servers` and leaves `mcp.routing` at its default. A developer runs `atmos ai ask \"What did EC2 cost last month?\"` without `--mcp`. How does Atmos\ndecide which servers to start?",
     "options": [
       "A. It sends the question and each server's name and description to the default provider",
       "B. It asks a smaller model set under `mcp.routing.model` to choose from the tool lists",
@@ -337,18 +338,18 @@
   },
   {
     "id": 19,
-    "question": "A project configures two stdio servers:\n\n```yaml\nmcp:\n  servers:\n    aws-security:\n      command: uvx\n      args: [\"awslabs.well-architected-security-mcp-server@latest\"]\n      identity: security-audit\n    aws-docs:\n      command: uvx\n      args: [\"awslabs.aws-documentation-mcp-server@latest\"]\n```\n\nWhich statement about the entries that `atmos mcp export` writes to `.mcp.json` is true?",
+    "question": "A developer sets `ai.default_provider: opencode` in a project whose `mcp.servers` declares two stdio servers. The\nrepository also holds a hand-tuned `opencode.json`. How does `atmos ai ask` hand the two servers to opencode?",
     "options": [
-      "A. `aws-security` gets `command: uvx` and an `env` block with AWS keys resolved during export",
-      "B. `aws-security` gets `command: atmos` with `args` that start `auth, exec, -i, security-audit, --`",
-      "C. `aws-security` is left out, because servers that set an `identity` cannot be exported",
-      "D. Both servers get `command: atmos`, so `aws-docs` also runs through `atmos auth exec`"
+      "A. It adds them to the project `opencode.json` and restores the file from a backup after the run",
+      "B. It writes a temporary config named by `OPENCODE_CONFIG` and removes it after the run",
+      "C. It writes them into the user's global opencode config, replacing the MCP entries found there",
+      "D. It passes each server to opencode as a separate `--mcp` argument on the command line"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Export rewrites each stdio server that has an `identity` as `atmos auth exec -i <identity> --`\nfollowed by the original command and arguments, so credentials are resolved when the client launches it. No\ncredentials are written into the file, and such servers are wrapped, not skipped. A server without an `identity`,\nlike `aws-docs`, keeps its own command.",
+    "explanation": "With a CLI provider, Atmos passes the configured servers to the CLI tool instead of starting them\nitself. For opencode it writes a temporary config file, points the opencode process at it through\n`OPENCODE_CONFIG` (opencode deep-merges it with its own config) and deletes it after each run, so `opencode.json`\nis never modified. Atmos does not edit the project or global opencode config and does not pass servers as\ncommand-line flags.",
     "source": "Practice Exam 01",
     "domain": 5,
     "objective": "5.3"
@@ -413,7 +414,7 @@
   },
   {
     "id": 23,
-    "question": "A team enables the Atmos MCP server and AI in a new repository whose `stacks/` folder is still empty, and one\nplanned import path is wrong. What happens when a client launches `atmos mcp start`?",
+    "question": "A team enables the Atmos MCP server and AI in a new repository. Its only stack manifest imports a catalog file that\ndoes not exist yet. What happens when a client launches `atmos mcp start`?",
     "options": [
       "A. It exits with \"no stacks found\", because the server loads every stack at startup",
       "B. It refuses to start until the `--stack` flag names a stack that exists",
@@ -460,7 +461,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "The server turns a failed tool call into a normal tool result with `isError: true` whose text\ncarries the output and the error, so the client can show it and keep using the server. A failure is not reported\nas success, and the server neither drops the connection nor returns a protocol error. Even malformed arguments\ncome back as an `isError` result.",
+    "explanation": "The server turns a failed tool call into a normal tool result with `isError: true` whose text\ncarries the output and the error, so the client can show it and keep using the server. A failure is not reported\nas success, and the server neither drops the connection nor returns a protocol error.",
     "source": "Practice Exam 01",
     "domain": 4,
     "objective": "4.2"
@@ -556,7 +557,7 @@
       "B"
     ],
     "multiSelect": true,
-    "explanation": "`allow` never prompts while still honoring blocked tools, and `yolo` skips every permission check.\nAn unset mode resolves to `require_confirmation`, which prompts, and a restricted tool always prompts in that mode.\n`ai.providers.claude-code.allowed_tools` is passed only to the Claude Code CLI; the tool loop that Atmos runs for\nAPI providers never reads it.",
+    "explanation": "`allow` runs tools that need confirmation without a prompt, and `yolo` skips every permission check.\nAn unset mode resolves to `require_confirmation`, which prompts, and a restricted tool always prompts in that mode.\n`ai.providers.claude-code.allowed_tools` is passed only to the Claude Code CLI; the tool loop that Atmos runs for\nAPI providers never reads it.",
     "source": "Practice Exam 01",
     "domain": 3,
     "objective": "3.2"
@@ -568,7 +569,7 @@
       "A. An entry identical to the one Atmos would write is reported as already configured and left alone",
       "B. With `--force`, an entry that differs is overwritten without a prompt and reported as updated",
       "C. With `--dry-run`, no file is written, and the output reads \"Would add\" or \"Would update\"",
-      "D. With `--yes`, an entry that differs is overwritten without asking first and reported as updated",
+      "D. With `--scope user`, each entry is written to the user-level config and to the project config as well",
       "E. An entry that differs is merged field by field with the existing one, so extra keys are kept in place",
       "F. With `--gitignore --scope user`, the user-level client config file is added to the project `.gitignore`"
     ],
@@ -578,7 +579,7 @@
       "C"
     ],
     "multiSelect": true,
-    "explanation": "An unchanged entry is reported as already configured and nothing is written for it, `--force`\noverwrites a different entry without prompting, and `--dry-run` only reports what would be added or updated.\n`--yes` skips prompts by declining the overwrite, so a different entry is skipped; use `--force` to replace it.\nEntries are replaced or skipped as a whole, never merged, and `.gitignore` is updated only for project scope.",
+    "explanation": "An unchanged entry is reported as already configured and nothing is written for it, `--force`\noverwrites a different entry without prompting, and `--dry-run` only reports what would be added or updated.\nThe user scope writes only the client's user-level config, entries are replaced or skipped as a whole, never\nmerged, and `.gitignore` is updated only for project scope.",
     "source": "Practice Exam 01",
     "domain": 4,
     "objective": "4.3"
@@ -668,7 +669,7 @@
       "A"
     ],
     "multiSelect": false,
-    "explanation": "When the command fails, Atmos prints the error first, then the AI analysis with an explanation\nand fix steps, and exits with the command's own exit code; `--ai` never changes the exit status. Failed commands\nare analyzed too. If the analysis itself fails after a successful command, the failure is only logged and the\ncommand still exits 0.",
+    "explanation": "When the command fails, Atmos prints the error first, then the AI analysis with an explanation\nand fix steps, and exits with the command's own exit code; `--ai` never changes the exit status. Failed commands\nare analyzed too. If the analysis itself fails after a successful command, Atmos reports the analysis failure and\nthe command still exits 0.",
     "source": "Practice Exam 01",
     "domain": 2,
     "objective": "2.4"
@@ -796,7 +797,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "Up and Down walk through the messages the user sent, like shell history: Up starts with the most\nrecent one, and moving Down past the newest entry puts back the text that was typed but not sent. The second Down\npress goes past the newest entry and restores the draft, and the third press changes nothing. The keys do not scroll AI answers, do not\nclear the input and do not stop on the last sent message.",
+    "explanation": "Up and Down walk through the messages the user sent, like shell history: Up starts with the most\nrecent one, and moving Down past the newest entry puts back the text that was typed but not sent. Here the second\nDown press goes past the newest entry and restores the draft, and the third press changes nothing. The keys do not\nscroll AI answers, do not clear the input and do not stop on the last sent message.",
     "source": "Practice Exam 02",
     "domain": 2,
     "objective": "2.2"
@@ -840,9 +841,9 @@
   },
   {
     "id": 46,
-    "question": "`atmos.yaml` sets `ai.send_context: true`. A CI job runs `atmos ai exec \"Summarize the prod stack\" --no-tools`, and\nthe answer shows that the model never saw any stack configuration. What makes exec include stack context in the\nprompt?",
+    "question": "A CI job runs `atmos ai exec \"Summarize the prod stack\" --no-tools`, and the answer shows that the model never saw\nany stack configuration. Which change makes exec put stack context in front of the prompt?",
     "options": [
-      "A. Setting `ai.send_context: true` again in a profile that the CI job activates",
+      "A. Adding `--session prod`, which loads the stack files saved with that session",
       "B. Adding `--context` to the command, or setting `ATMOS_AI_CONTEXT=true`",
       "C. Removing `--no-tools`, because exec adds stack context whenever tools are on",
       "D. Switching to `atmos ai ask --context`, the flag that adds stack files to ask"
@@ -851,7 +852,7 @@
       "B"
     ],
     "multiSelect": false,
-    "explanation": "`atmos ai exec` prepends stack context only when `--context` (or `ATMOS_AI_CONTEXT`) is set, and\nit ignores `ai.send_context`, which only `atmos ai ask` reads. Setting the same key in a profile changes nothing for\nexec, and enabling tools lets the model call tools but does not prepend context. `atmos ai ask` has no `--context`\nflag.",
+    "explanation": "`atmos ai exec` prepends stack context only when its `--context` flag (or `ATMOS_AI_CONTEXT`) is\nset. A session stores conversation messages, not stack files, and enabling tools lets the model call tools but\ndoes not prepend context. `atmos ai ask` has no `--context` flag.",
     "source": "Practice Exam 02",
     "domain": 2,
     "objective": "2.3",
@@ -1023,7 +1024,7 @@
   },
   {
     "id": 56,
-    "question": "`atmos.yaml` sets `ai.default_provider: claude-code` and also configures `ai.providers.anthropic` with an `api_key`.\nThe CI runner does not have the `claude` binary. What happens when the job runs `atmos ai exec \"Check the vpc\"`?",
+    "question": "`atmos.yaml` sets `ai.enabled: true` and `ai.default_provider: claude-code`, and it also configures\n`ai.providers.anthropic` with an `api_key`. The CI runner does not have the `claude` binary. What happens when the job runs `atmos ai exec \"Check the vpc\"`?",
     "options": [
       "A. It fails with a \"CLI provider binary not found\" error and an install hint",
       "B. Atmos falls back to `anthropic`, because that provider has an API key configured",
@@ -1066,13 +1067,13 @@
       "A. The servers in `mcp.servers` still pre-approve every Claude tool, so the cause is a missing provider API key",
       "B. Atmos no longer starts Claude with `--dangerously-skip-permissions`; set `ai.tools.mode: allow` or `allowed_tools`",
       "C. Only `atmos ai chat` sends tool approvals through Atmos, so the job should run the prompt with chat",
-      "D. MCP tool calls bypass Atmos permissions, so only `Bash` and `Edit` need to be added to `allowed_tools`"
+      "D. The upgrade made `ai.tools.enabled: true` required, and setting it restores the old auto-approval"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Atmos used to pass `--dangerously-skip-permissions` to Claude Code when MCP servers were configured.\n`atmos ai chat`, `ask` and `exec` now attach the Atmos approver, so MCP tool calls and the built-in calls Claude asks\nabout go through the Atmos permission system and prompt unless allowed. Unattended jobs need an explicit policy,\nsuch as `ai.tools.mode: allow` or tools listed in `ai.providers.claude-code.allowed_tools`; the change covers exec\nand ask as well as chat, and MCP tool calls are not exempt.",
+    "explanation": "Atmos used to pass `--dangerously-skip-permissions` to Claude Code when MCP servers were configured.\n`atmos ai chat`, `ask` and `exec` now attach the Atmos approver, so MCP tool calls and the built-in calls Claude asks\nabout go through the Atmos permission system and prompt unless allowed. Unattended jobs need an explicit policy,\nsuch as `ai.tools.mode: allow` or tools listed in `ai.providers.claude-code.allowed_tools`. The change covers exec\nand ask as well as chat, no API key is involved, and `ai.tools.enabled` controls only Atmos's own tools, not\nClaude's approvals.",
     "source": "Practice Exam 02",
     "domain": 3,
     "objective": "3.2"
@@ -1134,18 +1135,18 @@
   },
   {
     "id": 62,
-    "question": "From the project root, a developer runs `atmos mcp install --client claude-desktop`. What happens?",
+    "question": "A setup script without a terminal runs `atmos mcp install --client claude-desktop` from the project root, with no\n`--scope` or `--global` flag. What happens?",
     "options": [
       "A. Atmos writes `claude_desktop_config.json` into the repository root for the app to pick up",
       "B. It fails, because Claude Desktop supports only user scope; rerun with `--global`",
-      "C. It fails, because Atmos cannot configure Claude Desktop; only `atmos mcp export` can",
+      "C. It switches to the user scope by itself and writes the user-level Claude Desktop config",
       "D. Atmos writes `.mcp.json` at the project root, the file that Claude Desktop reads"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Claude Desktop, like Windsurf, Cline, Antigravity and Copilot CLI, supports only user-scope\ninstalls, so the default project scope is rejected with a hint to use `--scope user`; `--global` is the alias that\nwrites the app's own user-level config file. Claude Desktop is a supported client, nothing is written into the\nrepository, and `.mcp.json` at the project root is read by Claude Code.",
+    "explanation": "Without a terminal, the scope falls back to `project`, and Claude Desktop, like Windsurf, Cline,\nAntigravity and Copilot CLI, supports only user-scope installs, so the project scope is rejected with a hint to use\n`--scope user`; `--global` is the alias that writes the app's own user-level config file. Atmos does not switch\nscopes on its own, nothing is written into the repository, and `.mcp.json` at the project root is read by Claude\nCode.",
     "source": "Practice Exam 02",
     "domain": 4,
     "objective": "4.3",
@@ -1153,7 +1154,7 @@
   },
   {
     "id": 63,
-    "question": "`atmos.yaml` contains:\n\n```yaml\nai:\n  enabled: true\n  max_history_messages: 20\n  instructions:\n    enabled: true\n    file: ATMOS.md\n```\n\nA long `atmos ai chat` conversation passes its 40th message. What happens to the content of `ATMOS.md`?",
+    "question": "`atmos.yaml` contains:\n\n```yaml\nai:\n  enabled: true\n  default_provider: anthropic\n  max_history_messages: 20\n  tools:\n    enabled: true\n  instructions:\n    enabled: true\n    file: ATMOS.md\n```\n\nWith a working provider, a long `atmos ai chat` conversation passes its 40th message. What happens to the content of `ATMOS.md`?",
     "options": [
       "A. It is still sent with every request, because it is added after the history window is applied",
       "B. It is no longer sent, because it fell out of the 20-message history window long ago",
@@ -1171,18 +1172,18 @@
   },
   {
     "id": 64,
-    "question": "`atmos.yaml` sets `ai.enabled: true` and has no `sessions` block. A developer runs\n`atmos ai ask --session release \"What changed in prod?\"` twice, expecting the second run to remember the first.\nWhat happens?",
+    "question": "`atmos.yaml` sets `ai.enabled: true` and has no `sessions` block. A developer runs\n`atmos ai ask --session release \"What changed in prod?\"` twice, expecting the second run to remember the first.\nWhy does the second run not see the first conversation?",
     "options": [
-      "A. The `--session` flag turns persistence on for that session, so the second run remembers",
-      "B. Both runs fail with an error that sessions are not enabled in the configuration",
-      "C. Each run warns that `--session` was ignored and answers without saving anything",
-      "D. The conversation stays in memory until the shell exits, so the second run remembers"
+      "A. The first run saved the session, but `ask` reads stored history only together with `--context`",
+      "B. The session is stored in memory only and was lost when the first process exited",
+      "C. Sessions are opt-in, so nothing is persisted until `ai.sessions.enabled: true` is set",
+      "D. A session name must be created first with `atmos ai sessions create release`"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "Sessions are opt-in: `ai.sessions.enabled` defaults to false. With it off, `atmos ai ask` prints a\nwarning that `--session` was ignored and answers without persisting the turn, so the second run starts fresh. The\nflag does not enable persistence, `ask` does not fail (the `atmos ai sessions` subcommands do), and nothing is kept\nbetween processes.",
+    "explanation": "Session persistence is off unless `ai.sessions.enabled` is true, so the `--session` flag alone\nnever stores a conversation and the second run cannot resume it. Setting `ai.sessions.enabled: true` makes `ask`\nsave and reload the named session. `--context` adds stack context and has nothing to do with history, Atmos has no\nin-memory session store shared between processes, and there is no `sessions create` subcommand: a named session is\ncreated on first use.",
     "source": "Practice Exam 02",
     "domain": 1,
     "objective": "1.4"
@@ -1209,18 +1210,18 @@
   },
   {
     "id": 66,
-    "question": "The `ai` section sets only `enabled`, `default_provider: anthropic`, the provider entry and `tools.enabled: true`.\nA user runs\n`atmos ai ask --no-auto-context \"What is the VPC CIDR in prod?\"`. What does the first request to the provider\ncontain?",
+    "question": "The `ai` section sets only `enabled`, `default_provider: anthropic`, the provider entry and `tools.enabled: true`.\nA user runs `atmos ai ask \"What is the VPC CIDR in prod?\"`. Before the AI calls any tool, what does the request to\nthe provider carry besides the instructions Atmos adds?",
     "options": [
-      "A. The question plus the content of every manifest under the stacks base path",
-      "B. The question only, since tools run at the provider and read the repository directly",
-      "C. The question and the tool definitions; stack data is sent only as tool output",
-      "D. The question plus a short-lived token that gives the provider read access to the repo"
+      "A. The question plus the names of every stack and component, so the AI can pick tool arguments",
+      "B. The question only; the tool definitions follow once the AI asks which tools are available",
+      "C. The question and the tool definitions, with their names, parameters and descriptions",
+      "D. The question plus a short-lived token that gives the provider read access to the repository"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "At first only metadata goes to the provider: the question and the tool definitions with their\nnames, parameters and descriptions. No infrastructure data leaves the machine until the AI calls a tool; the tool\nruns locally and only its output is sent back. Atmos does not upload stack files here, tools do not run at the\nprovider, and the provider never gets access to the repository.",
+    "explanation": "At first only metadata goes to the provider: the question and the tool definitions with their\nnames, parameters and descriptions. No infrastructure data, not even a list of stack or component names, leaves\nthe machine until the AI calls a tool; the tool runs locally and only its output is sent back. The tool\ndefinitions travel with the first request rather than on demand, and the provider never gets access to the\nrepository.",
     "source": "Practice Exam 02",
     "domain": 3,
     "objective": "3.3"
@@ -1306,25 +1307,26 @@
   },
   {
     "id": 71,
-    "question": "A project configures eight external MCP servers. Which statement about how the `atmos mcp` inspection commands select\nand check servers is correct?",
+    "question": "A new project's `atmos.yaml` has no `mcp` section at all. A developer runs `atmos mcp list` to see what is\navailable. What does the command print?",
     "options": [
-      "A. `atmos mcp tools` with no server name lists the tools of every configured server",
-      "B. `atmos mcp status` checks the servers in parallel, each with its own 120-second timeout",
-      "C. `atmos mcp test` accepts a comma-separated list of names, such as `aws-docs,github`",
-      "D. `atmos mcp status` checks every server in turn under one overall 120-second timeout"
+      "A. An empty table with the NAME, STATUS and DESCRIPTION headers, and exit code 0",
+      "B. An error that `mcp.servers` must declare at least one server, and exit code 1",
+      "C. A row for `atmos`, Atmos's own server, which is always listed with STATUS `stopped`",
+      "D. A note that no servers are configured, plus hints to enable MCP and add `self`"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`atmos mcp status` checks all configured servers one after another under a single 120-second\ntimeout, so to check one server you use `atmos mcp test <name>` or `atmos mcp tools <name>`. Both of those take\nexactly one name, the key under `mcp.servers`, so neither runs with no name or with a comma-separated list.",
+    "explanation": "With no `mcp.servers`, `atmos mcp list` prints an informational note that no MCP servers are\nconfigured and exits successfully. Because `mcp.enabled` is off, the hint is to run\n`atmos config set mcp.enabled true` and then `atmos mcp add self`. Atmos's own server is never listed until it is\nadded under `mcp.servers`, and an empty configuration is not an error.",
     "source": "Practice Exam 02",
     "domain": 5,
-    "objective": "5.2"
+    "objective": "5.2",
+    "fixture": "q0071"
   },
   {
     "id": 72,
-    "question": "A team uses Cursor and Windsurf and wants the Atmos agent skills in their infrastructure repository, kept in step\nwith their Atmos version. What do the docs recommend?",
+    "question": "A team uses Cursor and Windsurf and wants the Atmos agent skills inside their infrastructure repository, refreshed by\none command when the skills change. What do the docs recommend?",
     "options": [
       "A. Install them from the Cursor marketplace with `/plugin install atmos@cloudposse`",
       "B. Vendor the `agent-skills` folder of the Atmos repository with `atmos vendor pull`",
@@ -1342,7 +1344,7 @@
   },
   {
     "id": 73,
-    "question": "`mcp.servers` defines `aws-docs`, `aws-iam` and `github`, and routing is enabled. A user runs\n`atmos ai ask --mcp aws-iam,aws-billing \"List the admin roles\"`. Which servers start?",
+    "question": "The project uses the `anthropic` provider with `ai.tools.enabled: true`. `mcp.servers` defines `aws-docs`,\n`aws-iam` and `github`, and routing is enabled. A user runs\n`atmos ai ask --mcp aws-iam,aws-billing \"List the admin roles\"`. Which servers start?",
     "options": [
       "A. Only `aws-iam`; Atmos warns that `aws-billing` is not configured, and routing is skipped",
       "B. `aws-iam` plus the servers that routing selects for the question; `aws-billing` is dropped",
@@ -1398,18 +1400,18 @@
   },
   {
     "id": 76,
-    "question": "A team wants Codex to use the servers from `atmos.yaml` and runs `atmos mcp export -o .codex/config.toml`. The\n`.codex/` folder does not exist yet. What does the command produce?",
+    "question": "A team shares its servers by running `atmos mcp export -o tools/mcp/team-servers.json` in a fresh clone, where the\n`tools/mcp/` folder does not exist yet. What does the command produce?",
     "options": [
-      "A. A TOML file with an `mcp_servers` table, written with owner-only permissions",
-      "B. A JSON file with an `mcpServers` object, because TOML needs `--format toml`",
+      "A. A new `tools/mcp/` folder with a JSON `mcpServers` file only its owner can read",
+      "B. An error, because `atmos mcp export` writes only into folders that already exist",
       "C. `.mcp.json` in the current directory, since `-o` names only the parent folder",
-      "D. An error, because export does not create folders that do not exist yet"
+      "D. The JSON file, made readable by everyone so that teammates and CI jobs can load it"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "An output path ending in `.toml` selects Codex TOML with an `mcp_servers` table, and any other\nextension produces JSON with `mcpServers`. Export creates missing parent directories and writes the file with\nowner-only permissions. It has no `--format` flag, and `-o` names the output file itself; `.mcp.json` is only the\ndefault.",
+    "explanation": "Export creates missing parent directories and writes the output file with owner-only permissions,\nnot world-readable ones. An output path that does not end in `.toml` produces JSON with an `mcpServers` object.\n`-o` names the output file itself, and `.mcp.json` is only its default.",
     "source": "Practice Exam 02",
     "domain": 5,
     "objective": "5.3",
@@ -1575,7 +1577,7 @@
   },
   {
     "id": 85,
-    "question": "In `atmos ai chat`, a user has been analyzing the stack layout with the `atmos-stacks` skill. To start refactoring,\nthey press Ctrl+A and select `atmos-components`. What happens?",
+    "question": "In `atmos ai chat` with the `anthropic` provider and `ai.tools.enabled: true`, a user has been analyzing the stack\nlayout with the `atmos-stacks` skill. To start refactoring, they press Ctrl+A and select `atmos-components`. What\nhappens?",
     "options": [
       "A. Chat starts a new session with an empty history, because each skill keeps its own conversation",
       "B. The new skill takes effect only after the user quits and starts `atmos ai chat` again",
@@ -1842,31 +1844,31 @@
       "A. The team writes ATMOS.md; Atmos only reads it and never creates or edits it",
       "B. `atmos ai chat` creates a template ATMOS.md the first time it runs",
       "C. Atmos appends what it learns in each chat to a section of ATMOS.md",
-      "D. `atmos ai sessions export --context` writes the session context into ATMOS.md"
+      "D. `atmos mcp install` adds a section describing the Atmos MCP tools to ATMOS.md"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "ATMOS.md is written and maintained by the team: Atmos only checks for the file and reads it, and a\nmissing file is simply skipped. No command creates a template, no chat appends learnings to it, and session export\nwrites only the checkpoint file.",
+    "explanation": "ATMOS.md is written and maintained by the team: Atmos only checks for the file and reads it, and a\nmissing file is simply skipped. No command creates a template, no chat appends learnings to it, and\n`atmos mcp install` writes MCP client configuration files, not ATMOS.md.",
     "source": "Practice Exam 03",
     "domain": 1,
     "objective": "1.3"
   },
   {
     "id": 100,
-    "question": "Project instructions are enabled with `file: ATMOS.md`. While `atmos ai chat` is open, a developer adds a new\nnaming rule to ATMOS.md. When does the chat use the new rule?",
+    "question": "Project instructions are enabled with `file: ATMOS.md`, tools are enabled and the provider is `anthropic`. While\n`atmos ai chat` is open, a developer adds a new naming rule to ATMOS.md. When does the chat use the new rule?",
     "options": [
       "A. On the next message, because chat rereads ATMOS.md before each request",
       "B. After a new `atmos ai chat` is started; a running chat keeps what it loaded",
       "C. Only after the session database under `.atmos/sessions` is deleted",
-      "D. Never for this session, because `--session` restores the ATMOS.md saved with it"
+      "D. After the user switches skills with Ctrl+A, which reloads the project instructions"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "`atmos ai chat` loads ATMOS.md once, when the chat starts, so edits made while it runs are seen\nonly by the next chat. It does not reread the file per message. Sessions store messages, not ATMOS.md, so deleting\nthe session database is unnecessary and resuming a session loads the current file.",
+    "explanation": "`atmos ai chat` loads ATMOS.md once, when the chat starts, so edits made while it runs are seen\nonly by the next chat. It does not reread the file per message, and switching skills changes only the skill\nprompt. Sessions store messages, not ATMOS.md, so deleting the session database is unnecessary.",
     "source": "Practice Exam 03",
     "domain": 1,
     "objective": "1.3"
@@ -2026,13 +2028,13 @@
       "A. Set `ai.tools.enabled: false`, which turns off every tool of the provider",
       "B. Pass `--no-tools`, which removes Claude's native tools for that run",
       "C. Restrict them in Claude Code's own permission configuration",
-      "D. Add `Bash` and `Edit` to `ai.tools.blocked`, which stops them in every case"
+      "D. Omit `Bash` and `Edit` from the provider's `allowed_tools`, which disables unlisted tools"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "Claude approves some native tools itself and honors its preapprovals before asking Atmos, and those\nrequests never reach Atmos's permission checker, so the docs say to restrict them in Claude Code's permission\nconfiguration. `ai.tools.enabled`, `ai.tools.allowed` and `--no-tools` control only Atmos's registered tool set, and\n`ai.tools.blocked` cannot override native or provider-side approvals.",
+    "explanation": "Claude approves some native tools itself and honors its preapprovals before asking Atmos, and those\nrequests never reach Atmos's permission checker, so the docs say to restrict them in Claude Code's permission\nconfiguration. `ai.tools.enabled` and `--no-tools` control only Atmos's registered tool set. The provider's\n`allowed_tools` list only pre-approves the tools it names; leaving a tool off it does not disable that tool.",
     "source": "Practice Exam 03",
     "domain": 3,
     "objective": "3.2"
@@ -2223,18 +2225,18 @@
   },
   {
     "id": 120,
-    "question": "`atmos.yaml` enables AI and tools but does not set `send_context`. A user runs\n`atmos ai ask \"Why does prod use a /20 CIDR?\" --include \"stacks/**/*.yaml\"`. Which statement is correct?",
+    "question": "`atmos.yaml` enables AI and tools, and turns on web search with only these lines:\n\n```yaml\nai:\n  web_search:\n    enabled: true\n```\n\nIn `atmos ai chat`, the AI calls the `web_search` tool and the user approves the call. Where does the search query go?",
     "options": [
-      "A. Atmos attaches up to 10 stack files, because `send_context` defaults to `true`",
-      "B. `--include` attaches the matching stack files even though `send_context` is off",
-      "C. No stack files are attached; the AI reads project data through tool calls",
-      "D. Atmos attaches files up to `max_context_files`, which turns sending on by itself"
+      "A. To the AI provider, which runs the search on its own servers and returns the results",
+      "B. Nowhere outside the machine; Atmos searches a local index of the docs and repository",
+      "C. To DuckDuckGo, an external service, since no Google API key and engine ID are set",
+      "D. To Google Custom Search, which Atmos calls with the AI provider's API key"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "`ai.send_context` defaults to `false`, so `atmos ai ask` gathers and attaches stack configuration\nonly when it is set to `true`; otherwise the AI reaches project data through its tools. The `--include` patterns only\nshape context that is being gathered, and `max_context_files` only limits what is sent.",
+    "explanation": "The `web_search` tool runs inside Atmos, not at the AI provider. Atmos uses Google Custom Search\nonly when both `google_api_key` and `google_cse_id` are set; otherwise it sends the query to DuckDuckGo, which needs\nno key. Either way the query leaves the machine for a third-party search service, so teams should treat what the AI\nsearches for as data that is sent outside.",
     "source": "Practice Exam 03",
     "domain": 3,
     "objective": "3.3"
@@ -2384,7 +2386,7 @@
       "A"
     ],
     "multiSelect": false,
-    "explanation": "The MCP server's tool access is configured in the shared `ai.tools` section, and there is no\n`mcp.tools` field, so the list is silently dropped: `describe config` shows `mcp` without it and `ai.tools` without\nan `allowed` list, and `validate schema` passes. Nothing restricts MCP separately from chat, the key is not\nrejected, and Atmos does not move it. The intended filter belongs in `ai.tools.allowed`.",
+    "explanation": "There is no `mcp.tools` field, so the list is silently dropped: `describe config` shows `mcp`\nwithout it and `ai.tools` without an `allowed` list, and `validate schema` passes. The set of tools that\n`atmos mcp start` registers is narrowed only by the shared `ai.tools.allowed` list, so there is no MCP-only list,\nthe key is not rejected, and Atmos does not move it. The intended filter belongs in `ai.tools.allowed`.",
     "source": "Practice Exam 04",
     "domain": 4,
     "objective": "4.2",
@@ -2437,14 +2439,14 @@
     "options": [
       "A. Chat refuses to start and tells the user to run `atmos ai skill install` before it can begin",
       "B. Chat installs the bundled Atmos skills into the project, then starts the session",
-      "C. Chat starts with a built-in general-purpose prompt; installing skills stays optional",
+      "C. Chat starts with a built-in fallback skill; installing skills stays optional",
       "D. Chat fails because `ai.default_skill` must name a skill before a session starts"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "When the skill registry is empty, chat registers a built-in fallback skill with a general-purpose\nprompt and starts normally. It never installs skills by itself (it only loads installed skills and inline\nentries), and without `ai.default_skill` it uses the first available skill or the fallback.",
+    "explanation": "When the skill registry is empty, chat registers a built-in fallback skill and starts\nnormally. It never installs skills by itself (it only loads installed skills and inline\nentries), and without `ai.default_skill` it uses the first available skill or the fallback.",
     "source": "Practice Exam 04",
     "domain": 2,
     "objective": "2.2"
@@ -2462,7 +2464,7 @@
       "C"
     ],
     "multiSelect": false,
-    "explanation": "The check-updates tool is read-only and reports whether Git-sourced vendored components have a\nnewer version than the pinned one. The update tool writes the new pins (and needs confirmation by default), the\ndiff tool shows a unified diff between the pinned version and another ref, and the config-list tool lists raw\nsetting paths from the vendor manifest.",
+    "explanation": "The check-updates tool is read-only and reports whether Git-sourced vendored components have a\nnewer version than the pinned one. The update tool writes the new pins, the diff tool shows a unified diff between\nthe pinned version and another ref, and the config-list tool lists raw setting paths from the vendor manifest.",
     "source": "Practice Exam 04",
     "domain": 3,
     "objective": "3.1"
@@ -2561,7 +2563,7 @@
   },
   {
     "id": 138,
-    "question": "Only the `atmos-terraform` skill is installed and there are no inline `ai.skills` entries. An engineer runs:\n\n```bash\natmos terraform plan vpc -s dev --ai --skill atmos-terraform,atmos-helm\n```\n\nWhat happens?",
+    "question": "AI is enabled with a working provider. Only the `atmos-terraform` skill is installed and there are no inline\n`ai.skills` entries. An engineer runs:\n\n```bash\natmos terraform plan vpc -s dev --ai --skill atmos-terraform,atmos-helm\n```\n\nWhat happens?",
     "options": [
       "A. The command fails before the plan runs and reports `atmos-helm` as a skill that is not found",
       "B. The plan runs and the analysis uses `atmos-terraform`, skipping the missing `atmos-helm`",
@@ -2633,7 +2635,7 @@
   },
   {
     "id": 142,
-    "question": "`mcp.servers` declares two servers. In CI, a repository with no `.claude/`, `.cursor/`, `.vscode/`, `.gemini/`,\n`.codex/` or `.zed/` folder and no client config files runs `atmos mcp install --yes`. What happens?",
+    "question": "`mcp.servers` declares two servers. In CI, a repository that has none of the client config files or client folders\nthat install looks for (such as `.claude/`, `.cursor/`, `.vscode/` or `.goose/`) runs `atmos mcp install --yes`.\nWhat happens?",
     "options": [
       "A. No client file is written, and Atmos warns that no AI clients were detected",
       "B. Atmos installs into all supported clients, because none was detected in the project",
@@ -2651,22 +2653,21 @@
   },
   {
     "id": 143,
-    "question": "An engineer ports a Neovim language-server entry into `atmos.yaml`:\n\n```yaml\nlsp:\n  servers:\n    yamlls:\n      command: yaml-language-server\n      args: [\"--stdio\"]\n      filetypes: [yaml, yml]\n      root_patterns: [atmos.yaml]\n      settings:\n        yaml:\n          validate: false\n      initialization_options:\n        yaml:\n          hover: true\n```\n\nWhat does `atmos describe config` show for `lsp.servers.yamlls`, and what does `atmos validate schema` report?",
+    "question": "In an editor connected to `atmos lsp start`, a developer is typing in the open stack file `stacks/dev.yaml`, and the\nlist on the last line is not closed yet:\n\n```yaml\nimport: catalog/vpc\ncomponents:\n  terraform:\n    vpc:\n      vars:\n        availability_zones: [us-east-1a, us-east-1b\n```\n\nWhich diagnostics does the language server publish for this file?",
     "options": [
-      "A. Every key as written, including `settings`, and the schema validation passes",
-      "B. Every key except `initialization_options`, which must be a JSON string; validation fails",
-      "C. Every key except `settings`, which is not a server field; the schema validation passes",
-      "D. Every key except `settings`, and the schema validation fails with an unknown-key error"
+      "A. A YAML syntax error and an error that `import` should be an array",
+      "B. Only an error that `import` should be an array, since syntax is left to the editor",
+      "C. Only the YAML syntax error; the structure checks run after the file parses",
+      "D. A warning for the unclosed list, since syntax problems never block a save"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "A server entry recognizes `command`, `args`, `filetypes`, `root_patterns` and\n`initialization_options`, which is kept as a nested YAML map, so the `settings` block is dropped when the\nconfiguration loads while `validate schema` still passes. The `initialization_options` map is valid as written\nand does not need to be a JSON string.",
+    "explanation": "The server first parses the open document, and when the YAML does not parse it publishes only the\nsyntax error, with error severity. The Atmos structure checks, such as `import` having to be an array, run only on a\ndocument that parses, so the string `import` is reported once the list is closed. The server checks syntax itself\nas the document changes, and syntax problems are errors, not warnings.",
     "source": "Practice Exam 04",
     "domain": 6,
-    "objective": "6.2",
-    "fixture": "q0143"
+    "objective": "6.2"
   },
   {
     "id": 144,
@@ -2681,7 +2682,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "The list keys were renamed to `allowed`, `restricted` and `blocked`, and the old `*_tools` names\nare no longer read. The configuration loads without an error or warning, `describe config` shows `ai.tools`\nwithout any block list and `validate schema` passes, so the intended blocks are not applied until the key is renamed.",
+    "explanation": "The list keys were renamed to `allowed`, `restricted` and `blocked`, and the old `*_tools` names\nare no longer read. The configuration loads without an error or warning, `describe config` shows `ai.tools`\nwithout any block list and `validate schema` passes, so the configuration has no block list until the key is\nrenamed.",
     "source": "Practice Exam 04",
     "domain": 3,
     "objective": "3.2",
@@ -2707,7 +2708,7 @@
   },
   {
     "id": 146,
-    "question": "An Azure OpenAI resource named `contoso-ai` has a deployment named `prod-chat` that runs `gpt-4o`. The API key\nline is left out for brevity. Which provider configuration is correct?",
+    "question": "An Azure OpenAI resource named `contoso-ai` has a deployment named `prod-chat` that runs `gpt-4o`. Other provider\nkeys, such as the API key, are left out. Which configuration sets the provider name, `model` and `base_url`\ncorrectly?",
     "options": [
       "A. ```yaml\nai:\n  default_provider: azure\n  providers:\n    azure:\n      model: prod-chat\n      base_url: https://contoso-ai.openai.azure.com\n```",
       "B. ```yaml\nai:\n  default_provider: azureopenai\n  providers:\n    azureopenai:\n      model: prod-chat\n      base_url: https://contoso-ai.openai.azure.com\n```",
@@ -2725,7 +2726,7 @@
   },
   {
     "id": 147,
-    "question": "A project enables project instructions with `ai.instructions.enabled: true` and `file: ATMOS.md`. The file starts\nwith a free-form paragraph, followed by `## Runbooks` and `## Naming` sections. In `atmos ai chat`, what does Atmos\nsend from this file?",
+    "question": "A project enables AI with the `anthropic` provider, `ai.tools.enabled: true` and project instructions\n(`ai.instructions.enabled: true` and `file: ATMOS.md`). The file starts with a plain paragraph, followed by\n`## Runbooks` and `## Naming` sections. In `atmos ai chat`, what does Atmos send from this file?",
     "options": [
       "A. Only sections under the documented headings, such as `## Project Context`; others are skipped",
       "B. The whole file as written, under a \"Project Instructions (ATMOS.md)\" heading",
@@ -2799,7 +2800,7 @@
     "id": 151,
     "question": "Which TWO statements about the tool list an MCP client receives from `atmos mcp start` are true?",
     "options": [
-      "A. A non-empty `ai.tools.allowed` list shrinks it, because tools that match no pattern are not registered",
+      "A. By default it includes `atmos_list_commands` and `atmos_command_help`, which read the CLI command tree",
       "B. The stdio and http transports return the same tool list for the same configuration",
       "C. `ai.tools.allowed: []` exposes no tools at all, because an empty list matches nothing",
       "D. The tools of the external servers under `mcp.servers` are re-exported with the Atmos tools",
@@ -2810,7 +2811,7 @@
       "B"
     ],
     "multiSelect": true,
-    "explanation": "A non-empty `allowed` list is a registration filter, so unmatched tools do not exist for the\nsession, and the registry is built once before the transport is chosen, so both transports serve the same set.\nAn empty or unset list registers every tool, external servers are bridged only into `atmos ai` commands, and\nskills are knowledge files, not MCP tools.",
+    "explanation": "By default the registry includes the command-tree tools `atmos_list_commands` and\n`atmos_command_help`, and it is built once before the transport is chosen, so stdio and http serve the same set.\nAn empty or unset `ai.tools.allowed` list registers every tool, external servers are bridged only into `atmos ai`\ncommands, and skills are knowledge files, not MCP tools.",
     "source": "Practice Exam 04",
     "domain": 4,
     "objective": "4.2"
@@ -2838,7 +2839,7 @@
   },
   {
     "id": 153,
-    "question": "A project uses Anthropic with project instructions enabled:\n\n```yaml\nai:\n  instructions:\n    enabled: true\n    file: ATMOS.md\n  providers:\n    anthropic:\n      model: claude-sonnet-4-6\n      cache:\n        cache_system_prompt: false\n        cache_project_instructions: true\n```\n\nIn `atmos ai chat`, which content is cached?",
+    "question": "A project uses Anthropic with project instructions enabled:\n\n```yaml\nai:\n  enabled: true\n  default_provider: anthropic\n  tools:\n    enabled: true\n  instructions:\n    enabled: true\n    file: ATMOS.md\n  providers:\n    anthropic:\n      model: claude-sonnet-4-6\n      cache:\n        cache_system_prompt: false\n        cache_project_instructions: true\n```\n\nIn `atmos ai chat`, which content is cached?",
     "options": [
       "A. Nothing, because a `cache` block without `enabled: true` turns prompt caching off",
       "B. Only ATMOS.md; the system prompt is never cached, since `cache_system_prompt` is `false`",
@@ -2877,7 +2878,7 @@
   },
   {
     "id": 155,
-    "question": "A CI job sets `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, and neither value matches a built-in secret pattern. The\nconfiguration reads both:\n\n```yaml\nai:\n  providers:\n    anthropic:\n      api_key: !env ANTHROPIC_API_KEY\n    openai:\n      api_key: !env OPENAI_API_KEY\n```\n\nThe job runs `atmos describe config`, and its output goes to the build log. Which statement is true?",
+    "question": "A CI job sets `ANTHROPIC_API_KEY` and `CI_OPENAI_TOKEN`, and neither value matches a built-in secret pattern. The\nconfiguration reads both:\n\n```yaml\nai:\n  providers:\n    anthropic:\n      api_key: !env ANTHROPIC_API_KEY\n    openai:\n      api_key: !env CI_OPENAI_TOKEN\n```\n\nThe job runs `atmos describe config`, and its output goes to the build log. Which statement is true?",
     "options": [
       "A. Both keys are masked, because every value under `ai.providers` is masked in the output",
       "B. Only the Anthropic key is masked, because Atmos registers that variable's value itself",
@@ -2888,7 +2889,7 @@
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Atmos registers the values of a fixed set of environment variables with its masker, including\n`ANTHROPIC_API_KEY`, the AWS credentials and common CI tokens, so that value is masked wherever it appears.\n`OPENAI_API_KEY` is not in that set, so a value that matches no secret pattern is printed as is; neither the\n`ai.providers` section nor the `!env` function masks values on its own.",
+    "explanation": "Atmos registers the values of a fixed set of environment variables with its masker, including\n`ANTHROPIC_API_KEY`, the AWS credentials and common CI tokens, so that value is masked wherever it appears.\n`CI_OPENAI_TOKEN` is not in that set, so a value that matches no secret pattern is printed as is; neither the\n`ai.providers` section nor the `!env` function masks values on its own.",
     "source": "Practice Exam 04",
     "domain": 3,
     "objective": "3.3"
@@ -2913,7 +2914,7 @@
   },
   {
     "id": 157,
-    "question": "A team sends web searches through an internal proxy:\n\n```yaml\nai:\n  web_search:\n    enabled: true\n    google_api_key: !env SEARCH_KEY\n    google_cse_id: \"a1b2c3d4\"\n    google_base_url: http://search-proxy.internal:8080/customsearch/v1\n```\n\nThe AI calls the `web_search` tool and the user approves it. What happens?",
+    "question": "A team sends web searches through an internal proxy, and `SEARCH_KEY` holds a valid API key:\n\n```yaml\nai:\n  web_search:\n    enabled: true\n    google_api_key: !env SEARCH_KEY\n    google_cse_id: \"a1b2c3d4\"\n    google_base_url: http://search-proxy.internal:8080/customsearch/v1\n```\n\nThe AI calls the `web_search` tool and the user approves it. What happens?",
     "options": [
       "A. Atmos sends the query to Google through the proxy, with the API key in a request header",
       "B. Atmos rejects the proxy URL and falls back to DuckDuckGo for this search",
@@ -3016,7 +3017,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`install` (like `update`) skips its confirmation with `-y, --yes`; its `--force` only replaces\nmodified owned copies and does not skip confirmation. `uninstall` has no `--yes` flag: its `-f, --force` skips the\nconfirmation prompt (and allows deleting modified owned copies, never unowned destinations or symbolic links).\nWithout a terminal both commands default to project scope.",
+    "explanation": "`install` (like `update`) skips its confirmation with `-y, --yes`; its `--force` reinstalls a\nskill that is already installed and does not skip confirmation. `uninstall` has no `--yes` flag: its `-f, --force`\nskips the confirmation prompt. Without a terminal both commands default to project scope.",
     "source": "Supplementary Questions",
     "domain": 6,
     "objective": "6.1",
@@ -3082,7 +3083,7 @@
     "question": "A team runs `atmos ai ask` with the `claude-code` provider. During a run the AI stops and asks the user to choose\nbetween options in a selection list before it continues. Which statement about these questions is correct?",
     "options": [
       "A. With `ai.tools.mode: allow`, Atmos picks the first option of each question on its own",
-      "B. Listing the question tool in `ai.tools.blocked` stops the AI from asking such questions",
+      "B. Atmos rejects the question as an unknown tool, and the AI must retry in prose",
       "C. Permission settings do not apply; without a terminal the AI continues on assumptions",
       "D. Without a terminal, such as in CI, an unanswered question fails the run with an error"
     ],
@@ -3090,7 +3091,7 @@
       "C"
     ],
     "multiSelect": false,
-    "explanation": "A question from the AI is not a tool permission request, so `ai.tools.mode`, `allowed` and\n`blocked` do not apply to it, and `mode: allow` does not answer it for the user. When no terminal is available,\nthe AI is told that nobody can answer and carries on with reasonable assumptions instead of failing the run.",
+    "explanation": "A question from the AI is not a tool permission request, so permission settings such as\n`ai.tools.mode` and `allowed` do not apply to it, Atmos does not reject it, and `mode: allow` does not answer it\nfor the user. When no terminal is available,\nthe AI is told that nobody can answer and carries on with reasonable assumptions instead of failing the run.",
     "source": "Supplementary Questions",
     "domain": 2,
     "objective": "2.1"
@@ -3194,7 +3195,7 @@
   },
   {
     "id": 172,
-    "question": "A developer asks Atmos AI to check the file `config/feature-flags.yaml` against the JSON Schema\n`schemas/feature-flags.schema.json` and to report the line of each error. No LSP server is configured. Which tool\nfits this request?",
+    "question": "A developer asks Atmos AI to check the file `config/feature-flags.yaml` against the JSON Schema\n`schemas/feature-flags.schema.json` and to report the line of each error. Which tool fits this request?",
     "options": [
       "A. `atmos_validate_stacks`",
       "B. `atmos_validate_schema`",
@@ -3205,7 +3206,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`atmos_validate_file` validates one YAML file against a JSON Schema given by path or URI and\nreports each error with its line number, without an LSP server. `atmos_validate_stacks` validates all stack\nconfigurations, `atmos_validate_schema` validates `atmos.yaml` and the files mapped to schemas in its `schemas`\nregistry, and `atmos_validate_component` validates a component in a stack with JSON Schema or OPA policies.",
+    "explanation": "`atmos_validate_file` validates one YAML file against a JSON Schema given by path or URI and\nreports each error with its line number. `atmos_validate_stacks` validates all stack\nconfigurations, `atmos_validate_schema` validates `atmos.yaml` and the files mapped to schemas in its `schemas`\nregistry, and `atmos_validate_component` validates a component in a stack with JSON Schema or OPA policies.",
     "source": "Supplementary Questions",
     "domain": 3,
     "objective": "3.1"
@@ -3223,7 +3224,7 @@
       "B"
     ],
     "multiSelect": false,
-    "explanation": "The language server validates Atmos CLI configuration documents (`atmos.yaml`, files under\n`atmos.d/` or `.atmos.d/`, and project profile fragments) against the same generated JSON Schema that\n`atmos validate schema` uses, so fragments are not skipped. Other YAML files, such as stack manifests, get YAML\nsyntax checks plus Atmos structure checks, for example that `import` is a list and `vars` is a map, not a stack\nJSON Schema.",
+    "explanation": "The language server validates Atmos CLI configuration documents (`atmos.yaml`, files under\n`atmos.d/` or `.atmos.d/`, and project profile fragments under `.atmos/profiles/`) against the same generated\nJSON Schema that `atmos validate schema` uses, so fragments are not skipped. Other YAML files, such as stack\nmanifests, get YAML syntax checks plus Atmos structure checks, for example that `import` is a list and `vars` is\na map, not a stack JSON Schema.",
     "source": "Supplementary Questions",
     "domain": 6,
     "objective": "6.2"

@@ -12,6 +12,7 @@ Each folder here is one certification. The program, the content model and the we
 | [`atmos-certified-specialist-cicd-automation`](atmos-certified-specialist-cicd-automation/) | Atmos Certified Specialist - CI/CD & Automation | `ACS-CICD-001` | draft |
 | [`atmos-certified-specialist-kubernetes`](atmos-certified-specialist-kubernetes/) | Atmos Certified Specialist - Kubernetes | `ACS-K8S-001` | draft |
 | [`atmos-certified-specialist-ai-mcp`](atmos-certified-specialist-ai-mcp/) | Atmos Certified Specialist - AI & MCP | `ACS-AI-001` | draft |
+| [`atmos-certified-specialist-cloudformation`](atmos-certified-specialist-cloudformation/) | Atmos Certified Specialist - CloudFormation | `ACS-CFN-001` | draft |
 
 ## Layout of a certification
 

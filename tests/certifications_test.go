@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -257,16 +258,26 @@ func checkCertForbiddenFlags(args []string) error {
 func certFixtureEnv(t *testing.T) []string {
 	t.Helper()
 
-	home := t.TempDir()
-	var env []string
-	for _, kv := range atmosRunner.Command().Env {
-		if strings.HasPrefix(kv, "ATMOS_") {
+	return certIsolatedEnv(atmosRunner.Command().Env, t.TempDir())
+}
+
+// certCloudEnvPrefixes are environment variable prefixes that carry cloud credentials or select a cloud profile.
+// A fixture that evaluates a cloud YAML function (for example !aws.cloudformation.output) must never find them.
+var certCloudEnvPrefixes = []string{"ATMOS_", "AWS_", "AZURE_", "ARM_", "GOOGLE_", "CLOUDSDK_", "GCLOUD_"}
+
+// certIsolatedEnv drops Atmos settings and cloud credentials from env, points the home and XDG folders at home, and
+// turns off the AWS instance metadata lookup, so no fixture command can authenticate to a cloud or reach IMDS.
+func certIsolatedEnv(env []string, home string) []string {
+	var out []string
+	for _, kv := range env {
+		if slices.ContainsFunc(certCloudEnvPrefixes, func(prefix string) bool { return strings.HasPrefix(kv, prefix) }) {
 			continue
 		}
-		env = append(env, kv)
+		out = append(out, kv)
 	}
-	return append(env,
+	return append(out,
 		"ATMOS_TELEMETRY_ENABLED=false",
+		"AWS_EC2_METADATA_DISABLED=true",
 		"HOME="+home,
 		"USERPROFILE="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
@@ -426,4 +437,23 @@ equals: false
 	failures = evalCertCheck(dir, env, &disallowed)
 	require.Len(t, failures, 1)
 	assert.Contains(t, failures[0], "command not allowed")
+}
+
+func TestCertIsolatedEnv(t *testing.T) {
+	home := filepath.Join("tmp", "home")
+	env := certIsolatedEnv([]string{
+		"PATH=/usr/bin", "AWS_PROFILE=prod", "AWS_ACCESS_KEY_ID=key", "ATMOS_PROFILE=ci",
+		"AZURE_CLIENT_SECRET=s", "ARM_CLIENT_ID=c", "GOOGLE_APPLICATION_CREDENTIALS=f", "CLOUDSDK_CONFIG=d", "LANG=C",
+	}, home)
+
+	assert.Contains(t, env, "PATH=/usr/bin")
+	assert.Contains(t, env, "LANG=C")
+	assert.Contains(t, env, "AWS_EC2_METADATA_DISABLED=true")
+	assert.Contains(t, env, "ATMOS_TELEMETRY_ENABLED=false")
+	assert.Contains(t, env, "HOME="+home)
+	for _, kv := range env {
+		for _, dropped := range []string{"AWS_PROFILE=", "AWS_ACCESS_KEY_ID=", "ATMOS_PROFILE=", "AZURE_", "ARM_", "GOOGLE_", "CLOUDSDK_"} {
+			assert.False(t, strings.HasPrefix(kv, dropped), "%s must be removed from the fixture environment", kv)
+		}
+	}
 }
