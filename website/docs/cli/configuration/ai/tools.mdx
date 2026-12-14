@@ -464,7 +464,7 @@ Tools bridged from [external MCP servers](/cli/configuration/mcp) are named
 `<server>__<tool>` (the server name from `mcp.servers`, two underscores, then the tool name the
 server reports). Characters outside `a-z`, `A-Z`, `0-9`, `_`, and `-` are replaced with `_`, and
 the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, in `allowed`,
-`restricted`, and `blocked`.
+`restricted`, and `blocked`. With the `claude-code` provider, Claude names MCP tools `mcp__<server>__<tool>` (for example, `mcp__aws-eks__list_clusters`), and Atmos matches that name unchanged, so a `aws-eks__*` pattern does not match them. Use `mcp__aws-eks__*` for Claude Code.
 
 ## Persistent Permission Cache
 
@@ -472,7 +472,7 @@ the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, 
 
 Cached decisions apply to every command that uses the permission system, including `atmos ai ask` with the `claude-code` provider.
 
-**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists. A tool that reports itself as neither requiring permission nor restricted, such as the read-only `atmos_list_stacks`, skips the permission check entirely, so listing it under `restricted` does not make it prompt.
+**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists. A tool that reports itself as neither requiring permission nor restricted, such as the read-only `atmos_list_stacks` or `read_component_file`, skips the permission check entirely, including the `blocked` list. Listing such a tool under `blocked` or `restricted` does not affect it. To exclude it, leave it out of a non-empty `allowed` list.
 
 ## Skill-Specific Tool Access
 

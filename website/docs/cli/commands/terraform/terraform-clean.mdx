@@ -35,7 +35,7 @@ in the component's `generate` section (when `components.terraform.auto_generate_
 removed from the stack's folders under `terraform.tfstate.d`.
 
 :::warning
-The stack folders under `terraform.tfstate.d` are selected by name **prefix**, not by exact match. Cleaning stack `dev` also collects state in folders such as `terraform.tfstate.d/dev2`. With `--force`, Atmos deletes all of the collected state files without prompting, which can destroy the state of other stacks. Run the command without `--force` first and review the list of files before you confirm.
+The stack folders under `terraform.tfstate.d` are selected by name **prefix**, not by exact match. Cleaning stack `dev` also collects state in folders such as `terraform.tfstate.d/dev2`. With `--force`, Atmos deletes all of the collected state files without prompting, which can destroy the state of other stacks. Run `atmos terraform clean <component> -s <stack> --dry-run` first: it lists every file that would be deleted and returns before any deletion. Do not use a run without `--force` as a preview, because it shows only a count and `ATMOS_TERRAFORM_CLEAN_FORCE` can skip the prompt.
 :::
 
 :::tip
