@@ -15,6 +15,9 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
+// Permission mode for the embedded schema file written to a temp directory.
+const embeddedSchemaFilePerms = 0o600
+
 // downloadSchemaFromURL downloads the Atmos JSON Schema file from the provided URL.
 func downloadSchemaFromURL(atmosConfig *schema.AtmosConfiguration) (string, error) {
 	defer perf.Track(atmosConfig, "exec.downloadSchemaFromURL")()
@@ -62,7 +65,7 @@ func getEmbeddedSchemaPath(atmosConfig *schema.AtmosConfiguration) (string, erro
 		return "", err
 	}
 
-	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, 0o600)
+	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, embeddedSchemaFilePerms)
 	if err != nil {
 		return "", err
 	}
