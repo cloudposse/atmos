@@ -18,3 +18,14 @@ func setWorkspaceComponentContext(info *schema.ConfigAndStacksInfo, componentNam
 	info.Context.Component = componentName
 	info.Context.BaseComponent = comp.ProcessMetadata(componentName, identity).BaseComponent
 }
+
+// hasWorkspaceOverride reports whether the component authors its own Terraform workspace name through
+// metadata, in which case the default stack-based name is not used.
+func hasWorkspaceOverride(metadata map[string]any) bool {
+	for _, key := range []string{"terraform_workspace_template", "terraform_workspace_pattern", "terraform_workspace"} {
+		if _, ok := metadata[key].(string); ok {
+			return true
+		}
+	}
+	return false
+}

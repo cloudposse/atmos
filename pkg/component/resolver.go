@@ -332,14 +332,18 @@ func findComponentMatches(
 	// 2. An alias match means a different Atmos component references the same Terraform folder
 	// Both cases should be collected to detect ambiguous paths.
 	for stackKey, componentConfig := range typeComponentsMap {
-		// Check for direct key match first.
+		componentConfigMap, configIsMap := componentConfig.(map[string]any)
+
+		// Check for direct key match first. A key whose configuration points to a different
+		// component folder does not use the requested folder, even though its name equals the path.
 		if stackKey == componentName {
-			matches = append(matches, stackKey)
+			if !configIsMap || targetsFolder(componentConfigMap, componentName) {
+				matches = append(matches, stackKey)
+			}
 			continue
 		}
 
-		componentConfigMap, ok := componentConfig.(map[string]any)
-		if !ok {
+		if !configIsMap {
 			continue
 		}
 
@@ -362,6 +366,20 @@ func findComponentMatches(
 	sort.Strings(matches)
 
 	return matches
+}
+
+// targetsFolder reports whether a component configuration uses the given component folder. A component
+// that declares neither `component` nor `metadata.component` uses the folder named by its own key.
+func targetsFolder(componentConfig map[string]any, folder string) bool {
+	if comp, ok := componentConfig[ComponentKey].(string); ok && comp != "" {
+		return comp == folder
+	}
+	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp != "" {
+			return metaComp == folder
+		}
+	}
+	return true
 }
 
 // handleComponentMatches processes the match results and returns appropriate errors or the resolved component.

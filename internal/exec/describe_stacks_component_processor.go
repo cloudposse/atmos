@@ -577,13 +577,24 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	if opts.buildWorkspace && !p.staticOnly {
 		workspaceInfo := info
 		setWorkspaceComponentContext(&workspaceInfo, componentName, componentSection, secs.metadata)
+		protectWorkspace := false
 		if computed {
-			// Protect the default workspace at its source so an authored override can still render.
-			workspaceInfo.StackManifestName = metadataName
+			if hasWorkspaceOverride(workspaceInfo.ComponentMetadataSection) {
+				// Protect the stack name prefix so an authored override can still render.
+				workspaceInfo.StackManifestName = metadataName
+			} else {
+				// Build the complete default workspace from the literal stack name, then protect all of it,
+				// so a derived component's suffix is not appended outside the literal envelope.
+				workspaceInfo.StackManifestName = stackName
+				protectWorkspace = true
+			}
 		}
 		workspace, wsErr := NamingResolver().BuildTerraformWorkspace(p.atmosConfig, &workspaceInfo)
 		if wsErr != nil {
 			return wsErr
+		}
+		if protectWorkspace {
+			workspace = literalsource.Encode(workspace)
 		}
 		componentSection["workspace"] = workspace
 		info.ComponentSection["workspace"] = workspace

@@ -65,7 +65,12 @@ var varfileCmd = &cobra.Command{
 
 		// Prompt for stack if missing.
 		if stack == "" {
-			prompted, err := shared.PromptForStack(cmd, component)
+			// A path argument such as "." is not a component key, so it must not filter the stack choices.
+			promptComponent := component
+			if comp.IsExplicitComponentPath(component) {
+				promptComponent = ""
+			}
+			prompted, err := shared.PromptForStack(cmd, promptComponent)
 			if err = shared.HandlePromptError(err, "stack"); err != nil {
 				return err
 			}

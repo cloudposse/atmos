@@ -826,3 +826,37 @@ func TestSecretEnvForDeclaredTypesWrapsEncodingFailures(t *testing.T) {
 	require.ErrorAs(t, err, &unsupported, "the JSON encoding error stays in the chain")
 	assert.Contains(t, err.Error(), `"typed_any"`)
 }
+
+// A dry run never downloads source, so an unprovisioned source component is not a missing component.
+func TestEnsureTerraformComponentExists_DryRunDefersUnprovisionedSource(t *testing.T) {
+	tests := []struct {
+		name    string
+		dryRun  bool
+		section map[string]any
+		wantErr bool
+	}{
+		{name: "dry run with source", dryRun: true, section: map[string]any{"source": map[string]any{"uri": "github.com/example/module"}}},
+		{name: "dry run without source", dryRun: true, section: map[string]any{}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{
+				BasePath:   t.TempDir(),
+				Components: schema.Components{Terraform: schema.Terraform{BasePath: filepath.Join("components", "terraform")}},
+			}
+			info := &schema.ConfigAndStacksInfo{
+				ComponentFromArg: "missing",
+				FinalComponent:   "missing",
+				Stack:            "dev",
+				DryRun:           tt.dryRun,
+				ComponentSection: tt.section,
+			}
+			err := EnsureTerraformComponentExists(atmosConfig, info)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

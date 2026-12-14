@@ -51,6 +51,11 @@ func EnsureTerraformComponentExists(atmosConfig *schema.AtmosConfiguration, info
 		return nil
 	}
 
+	// A dry run never downloads JIT source, so an unprovisioned source component has no directory yet.
+	if component.DryRunDefersMissingPath(info) {
+		return nil
+	}
+
 	basePath, err := u.GetComponentBasePath(atmosConfig, cfg.TerraformComponentType)
 	if err != nil {
 		return errors.Join(errUtils.ErrInvalidTerraformComponent, fmt.Errorf("failed to resolve component base path: %w", err))

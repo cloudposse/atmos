@@ -1116,3 +1116,47 @@ func TestResolver_EmptyStacksMap(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrStackNotFound)
 }
+
+// TestFindComponentMatches_KeyPointingToAnotherFolder verifies that a component whose key equals the
+// requested folder is not matched when its configuration uses a different folder.
+func TestFindComponentMatches_KeyPointingToAnotherFolder(t *testing.T) {
+	tests := []struct {
+		name       string
+		components map[string]any
+		want       []string
+	}{
+		{
+			name:       "key with component pointing elsewhere",
+			components: map[string]any{"vpc": map[string]any{"component": "vpc-v2"}},
+			want:       nil,
+		},
+		{
+			name:       "key with metadata.component pointing elsewhere",
+			components: map[string]any{"vpc": map[string]any{"metadata": map[string]any{"component": "vpc-v2"}}},
+			want:       nil,
+		},
+		{
+			name:       "key without component uses its own folder",
+			components: map[string]any{"vpc": map[string]any{}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "key naming the same folder explicitly",
+			components: map[string]any{"vpc": map[string]any{"component": "vpc"}},
+			want:       []string{"vpc"},
+		},
+		{
+			name: "other component derived from the folder is still matched",
+			components: map[string]any{
+				"vpc":     map[string]any{"component": "vpc-v2"},
+				"vpc-old": map[string]any{"metadata": map[string]any{"component": "vpc"}},
+			},
+			want: []string{"vpc-old"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, findComponentMatches(tt.components, "vpc"))
+		})
+	}
+}

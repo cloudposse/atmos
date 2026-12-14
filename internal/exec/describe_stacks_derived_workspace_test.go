@@ -61,3 +61,27 @@ components:
 		})
 	}
 }
+
+// TestDescribeStacksComputedStackDerivedWorkspace verifies that a derived component in a computed stack
+// reports the complete decoded workspace, and that an authored workspace override is kept.
+func TestDescribeStacksComputedStackDerivedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	config := &schema.AtmosConfiguration{
+		StacksBaseAbsolutePath: root,
+		ScriptStacks: map[string]map[string]any{
+			"dev": {"name": "dev", "components": map[string]any{"terraform": map[string]any{
+				"app":        map[string]any{},
+				"app-blue":   map[string]any{"metadata": map[string]any{"component": "app"}},
+				"app-pinned": map[string]any{"metadata": map[string]any{"component": "app", "terraform_workspace": "pinned"}},
+			}}},
+		},
+	}
+
+	got, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, true, false, true, nil, nil, nil, nil, DescribeStacksErrorOptions{}, nil)
+	require.NoError(t, err)
+	components := got["dev"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)
+
+	assert.Equal(t, "dev", components["app"].(map[string]any)["workspace"])
+	assert.Equal(t, "dev-app-blue", components["app-blue"].(map[string]any)["workspace"])
+	assert.Equal(t, "pinned", components["app-pinned"].(map[string]any)["workspace"])
+}
