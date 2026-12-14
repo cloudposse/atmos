@@ -39,6 +39,7 @@ type ComponentsOptions struct {
 	Format           string
 	Columns          []string
 	Sort             string
+	Query            string
 	Abstract         bool
 	ProcessTemplates bool
 	ProcessFunctions bool
@@ -113,6 +114,7 @@ func parseComponentsOptions(cmd *cobra.Command, v *viper.Viper) *ComponentsOptio
 		Format:           v.GetString("format"),
 		Columns:          v.GetStringSlice("columns"),
 		Sort:             v.GetString("sort"),
+		Query:            v.GetString("query"),
 		Abstract:         v.GetBool("abstract"),
 		ProcessTemplates: v.GetBool("process-templates"),
 		ProcessFunctions: v.GetBool("process-functions"),
@@ -158,6 +160,7 @@ func init() {
 		WithFormatFlag,
 		WithComponentsColumnsFlag,
 		WithSortFlag,
+		WithQueryFlag,
 		WithStackFlag,
 		WithTypeFlag,
 		WithEnabledFlag,
@@ -174,6 +177,11 @@ func init() {
 
 	// Register flags.
 	componentsParser.RegisterFlags(componentsCmd)
+
+	// Customize query flag usage for the components command: the query selects rows.
+	if queryFlag := componentsCmd.Flags().Lookup("query"); queryFlag != nil {
+		queryFlag.Usage = "Filter components using a YQ select expression (e.g., 'select(.locked == true)')"
+	}
 
 	// Register dynamic tab completion for --columns flag.
 	if err := componentsCmd.RegisterFlagCompletionFunc("columns", columnsCompletionForComponents); err != nil {
@@ -380,6 +388,15 @@ func renderComponents(atmosConfig *schema.AtmosConfiguration, opts *ComponentsOp
 		return err
 	}
 
+	// Apply --query last so it selects among the rows the other filters kept.
+	if opts.Query != "" {
+		queryFilter, err := filter.NewYQSelectFilter(opts.Query, atmosConfig)
+		if err != nil {
+			return err
+		}
+		filters = append(filters, queryFilter)
+	}
+
 	// Get column configuration.
 	columns := getComponentColumns(atmosConfig, opts.Columns)
 
@@ -413,12 +430,19 @@ func buildComponentFilters(opts *ComponentsOptions) ([]filter.Filter, error) {
 	// "list components" shows unique component definitions, not per-stack instances.
 	// Use "atmos list instances --stack=xxx" for per-stack filtering.
 
-	// Type filter (authoritative when provided, targets component_type field).
-	if opts.Type != "" && opts.Type != "all" {
-		filters = append(filters, filter.NewColumnFilter("component_type", opts.Type))
-	} else if opts.Type == "" && !opts.Abstract {
-		// Only apply default abstract filter when Type is not set.
-		filters = append(filters, filter.NewColumnFilter("component_type", "real"))
+	// Type filter (targets the component_type field). --abstract is equivalent to
+	// --type all: --type defaults to "real", so without this check the default
+	// would always hide abstract components and --abstract would have no effect.
+	// An explicit --type abstract still narrows the output to abstract components.
+	componentType := opts.Type
+	if componentType == "" {
+		componentType = componentTypeReal
+	}
+	if opts.Abstract && componentType == componentTypeReal {
+		componentType = componentTypeAll
+	}
+	if componentType != componentTypeAll {
+		filters = append(filters, filter.NewColumnFilter("component_type", componentType))
 	}
 
 	// Enabled filter (tri-state: nil = all, true = enabled only, false = disabled only).

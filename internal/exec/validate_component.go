@@ -1,8 +1,11 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -151,23 +154,42 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo.ComponentType = cfg.TerraformComponentType
-	configAndStacksInfo, err := ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
+	configAndStacksInfo, err := processValidateComponentStacks(atmosConfig, configAndStacksInfo, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		return ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
+	})
 	if err != nil {
-		configAndStacksInfo.ComponentType = cfg.HelmfileComponentType
-		configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-		if err != nil {
-			configAndStacksInfo.ComponentType = cfg.PackerComponentType
-			configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-			if err != nil {
-				return false, err
-			}
-		}
+		return false, err
 	}
 
 	componentSection := configAndStacksInfo.ComponentSection
 
 	return ValidateComponent(atmosConfig, componentName, componentSection, schemaPath, schemaType, modulePaths, timeoutSeconds)
+}
+
+// validateComponentTypes is the order in which `validate component` looks a component up.
+var validateComponentTypes = []string{cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType}
+
+// processValidateComponentStacks processes the component under each type in
+// validateComponentTypes until one defines it. Only "component not found for this type"
+// (ErrInvalidComponent) moves on to the next type; any other error, such as a policy denial or
+// an invalid stack manifest, is returned at once so it is not hidden behind a misleading
+// "component not found" error from a later type.
+func processValidateComponentStacks(
+	atmosConfig *schema.AtmosConfiguration,
+	info schema.ConfigAndStacksInfo,
+	process func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error),
+) (schema.ConfigAndStacksInfo, error) {
+	defer perf.Track(atmosConfig, "exec.processValidateComponentStacks")()
+
+	var err error
+	for _, componentType := range validateComponentTypes {
+		info.ComponentType = componentType
+		info, err = process(info)
+		if err == nil || !errors.Is(err, errUtils.ErrInvalidComponent) {
+			return info, err
+		}
+	}
+	return info, err
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.
@@ -198,7 +220,10 @@ func ValidateComponent(
 			return false, err
 		}
 
-		for _, v := range validations {
+		// Run the validations in name order so the result, and the first reported
+		// failure, are the same on every run (map iteration order is random).
+		for _, name := range slices.Sorted(maps.Keys(validations)) {
+			v := validations[name]
 			if v.Disabled {
 				continue
 			}

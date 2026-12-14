@@ -158,6 +158,8 @@ const (
 	HelmForceConflictsSectionName     = "force_conflicts"
 	HelmDependencyUpdateSectionName   = "dependency_update"
 	HelmCreateNamespaceSectionName    = "create_namespace"
+	HelmNamespaceSectionName          = "namespace"
+	HelmRepositorySectionName         = "repository"
 	HelmKubeVersionSectionName        = "kube_version"
 	HelmAPIVersionsSectionName        = "api_versions"
 	HelmDefaultMaxHistory             = 10

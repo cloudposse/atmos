@@ -1097,6 +1097,9 @@ type manifestSchemaErrorItem struct {
 	position u.Position
 	message  string
 	types    *manifestSchemaTypeAlternatives
+	// includeRef marks a failed `^!include` pattern branch: the value is not a file reference.
+	// It is merged into a type mismatch at the same path (see renderManifestSchemaErrorItems).
+	includeRef bool
 }
 
 // collectManifestSchemaErrorItems walks a jsonschema.ValidationError's
@@ -1138,7 +1141,10 @@ func collectManifestSchemaErrorItems(e *jsonschema.ValidationError, positions u.
 			}
 			continue
 		}
-		items = append(items, manifestSchemaErrorItem{path: path, position: pos, message: manifestSchemaErrorMessage(basicErr.Error)})
+		items = append(items, manifestSchemaErrorItem{
+			path: path, position: pos, message: manifestSchemaErrorMessage(basicErr.Error),
+			includeRef: isManifestSchemaIncludePattern(basicErr.Error),
+		})
 	}
 	return items
 }
@@ -1168,7 +1174,7 @@ func manifestSchemaItemHasDescendant(items []manifestSchemaErrorItem, current in
 // path's own type-mismatch finding a redundant cascade.
 func manifestSchemaItemHasSpecificFinding(items []manifestSchemaErrorItem, current int, path string) bool {
 	for index, candidate := range items {
-		if index != current && candidate.types == nil && candidate.path == path {
+		if index != current && candidate.types == nil && !candidate.includeRef && candidate.path == path {
 			return true
 		}
 	}
@@ -1197,8 +1203,16 @@ func renderManifestSchemaErrorItems(relativeFilePath string, items []manifestSch
 				continue
 			}
 			message := fmt.Sprintf("expected %s, but got %s", strings.Join(item.types.expected, " or "), item.types.got)
+			// The value also failed the file-reference (`!include`) branch: name the expected
+			// type first, since a misspelled value is far more common than a missing tag.
+			if note := manifestSchemaIncludeNote(items, item.types.path); note != "" {
+				message += "; " + note
+			}
 			line = fmt.Sprintf("- %s:%d:%d: error: %s: %s", relativeFilePath, item.types.position.Line, item.types.position.Column, item.types.path, message)
 		} else {
+			if item.includeRef && manifestSchemaTypeRenderedAt(items, item.path) {
+				continue
+			}
 			line = fmt.Sprintf("- %s:%d:%d: error: %s: %s", relativeFilePath, item.position.Line, item.position.Column, item.path, item.message)
 		}
 		if _, ok := seen[line]; ok {

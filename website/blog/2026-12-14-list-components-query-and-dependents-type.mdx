@@ -1,0 +1,50 @@
+---
+slug: list-components-query-and-dependents-type
+title: "Filter component lists with a query, and get dependents for the right component type"
+authors: [aknysh]
+tags: [enhancement, bugfix]
+---
+
+In a large repository, a component listing is only useful when you can narrow it to the rows you care about, and a dependency answer is only useful when it is about the component you meant. [`atmos list components`](/cli/commands/list/components#flags) now filters rows with a query and lists abstract components on request. [`atmos describe dependents`](/cli/commands/describe/dependents#flags) can be told which component type to use when a name is shared.
+
+<!--truncate-->
+
+## The Problem
+
+- The `--query` flag was documented for `atmos list components` but rejected as unknown, and `--abstract` was accepted without changing the output.
+- When the same component name existed under two component types, for example a Terraform `vpc` and a Helmfile `vpc`, `atmos describe dependents vpc` picked one silently.
+- Several validation and describe commands reported less than they should:
+  - `validate stacks` ignored unparseable `dependencies.components` entries and `!store` functions that name a store that is not configured;
+  - `validate config` succeeded when a required import failed;
+  - `describe component --provenance` silently dropped provenance in JSON output;
+  - `describe component` hid some native Helm release fields.
+
+## The Fix
+
+- `atmos list components --query` keeps the rows a yq `select(...)` expression matches. A query that does not filter rows fails with a hint instead of returning surprising output.
+- `atmos list components --abstract` includes abstract components.
+- `atmos describe dependents --type` selects the component type. Without it, an ambiguous name fails with a hint instead of guessing.
+- `validate stacks` reports broken component dependencies and references to unconfigured stores.
+- `validate config` fails on a required import that cannot be loaded.
+- `validate component` reports real errors instead of trying other component types, and runs validations in a stable order.
+- `describe component --provenance` with `--format json` fails clearly, since provenance is shown only in YAML output.
+- `describe --query` returns a list when the expression yields more than one result.
+- `describe locals` works for components whose stack has no stack-level locals.
+
+## How to Use It
+
+List only Terraform components that are used in more than one stack:
+
+```shell
+atmos list components --query 'select(.type == "terraform" and .stack_count > 1)'
+```
+
+Find what depends on the Helmfile `vpc` component in a stack:
+
+```shell
+atmos describe dependents vpc -s plat-ue2-prod --type helmfile
+```
+
+## Get Involved
+
+Questions or ideas? Join the conversation in the [Cloud Posse community Slack](https://cloudposse.com/slack) or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues).

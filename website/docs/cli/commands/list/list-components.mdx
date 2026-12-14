@@ -131,30 +131,34 @@ Query with YQ expressions:
 atmos list components --query 'select(.locked == true)'
 
 # Filter to only terraform components
-atmos list components --query 'select(.kind == "terraform")'
+atmos list components --query 'select(.type == "terraform")'
 
-# Get components in prod stacks
-atmos list components --query 'select(.stack | test("prod"))'
+# Get components deployed to more than one stack
+atmos list components --query 'select(.stack_count > 1)'
 
 # Get components by name
 atmos list components --query 'select(.component == "vpc")'
 
 # Output query results as JSON
-atmos list components --query 'select(.kind == "terraform")' --format json
+atmos list components --query 'select(.type == "terraform")' --format json
 
 # You can also use the verbose syntax if preferred
 atmos list components --query '[.[] | select(.locked == true)]'
 ```
 
 :::tip Simplified Query Syntax
-Atmos automatically normalizes YQ queries for convenience:
+The query is evaluated against each component and keeps the components it selects. The list form
+of a query is normalized for convenience:
 
-- `select(.locked == true)` → automatically becomes `[.[] | select(.locked == true)]`
-- `.[] | select(...)` → automatically wrapped in `[...]` to prevent YAML parsing issues
+- `[.[] | select(.locked == true)]` selects the same components as `select(.locked == true)`
+- `.[] | select(...)` selects the same components as `select(...)`
 
-This means you can write simple `select()` expressions without worrying about the verbose syntax.
+Each component exposes fields such as `component`, `type`, `component_type`, `stack_count`, `enabled`,
+`locked`, `tags`, `labels`, and `metadata`.
 
-**Note:** Scalar extraction queries like `.[].component` are not supported. Use `atmos describe component --query` for field extraction, or use `select(...)` to filter components.
+**Note:** Scalar extraction queries like `.component` or `.[].component` are not supported and
+return an error. Use `--columns` to choose the fields that are shown, `atmos describe component --query`
+for field extraction, or use `select(...)` to filter components.
 :::
 
 ## Flags
@@ -185,7 +189,7 @@ This means you can write simple `select()` expressions without worrying about th
   <dd>Sort by column:order (e.g., `component:asc,stack:desc`). Multiple sort columns separated by comma.<br/>Environment variable: `ATMOS_LIST_SORT`</dd>
 
   <dt>`--query` / `-q`</dt>
-  <dd>Filter results using YQ expressions. Supports simplified syntax like `select(.locked == true)` which is automatically normalized. See the [YQ documentation](https://mikefarah.gitbook.io/yq) for expression syntax.<br/>Environment variable: `ATMOS_LIST_QUERY`</dd>
+  <dd>Filter components using a YQ expression evaluated against each component, such as `select(.locked == true)`. The list form `[.[] | select(...)]` is also accepted. See the [YQ documentation](https://mikefarah.gitbook.io/yq) for expression syntax.<br/>Environment variable: `ATMOS_LIST_QUERY`</dd>
 
   <dt>`--tags`</dt>
   <dd>Filter by tags (comma-separated, matches any): `--tags=production,tier-1`. Components are tagged via an optional `metadata.tags: [...]` list in stack manifests.<br/>Environment variable: `ATMOS_COMPONENT_TAGS`</dd>
