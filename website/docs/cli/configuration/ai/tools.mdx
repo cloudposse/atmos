@@ -464,7 +464,7 @@ Tools bridged from [external MCP servers](/cli/configuration/mcp) are named
 `<server>__<tool>` (the server name from `mcp.servers`, two underscores, then the tool name the
 server reports). Characters outside `a-z`, `A-Z`, `0-9`, `_`, and `-` are replaced with `_`, and
 the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, in `allowed`,
-`restricted`, and `blocked`. With the `claude-code` provider, Claude names MCP tools `mcp__<server>__<tool>` (for example, `mcp__aws-eks__list_clusters`), and Atmos matches that name unchanged, so a `aws-eks__*` pattern does not match them. Use `mcp__aws-eks__*` for Claude Code.
+`restricted`, and `blocked`. With the `claude-code` provider, Claude names MCP tools `mcp__<server>__<tool>` (for example, `mcp__aws-eks__list_clusters`), and Atmos matches that name unchanged, so an `aws-eks__*` pattern does not match them. Use `mcp__aws-eks__*` for Claude Code.
 
 ## Persistent Permission Cache
 
