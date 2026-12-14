@@ -155,6 +155,8 @@ func TestVarfileCmd_MissingStackFailsWithoutPrompting(t *testing.T) {
 	projectDir, componentDir := writeDerivedVarfileFixture(t)
 	t.Chdir(componentDir)
 	_ = projectDir
+	// An exported ATMOS_STACK would supply a stack through the environment fallback.
+	t.Setenv("ATMOS_STACK", "")
 
 	for _, arg := range []string{".", "vpc-dev"} {
 		t.Run(arg, func(t *testing.T) {
