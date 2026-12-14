@@ -21,12 +21,17 @@ type EnvEvaluator func(expression string) (string, error)
 func ResolveEnvChain(expression string, evaluate EnvEvaluator) (string, error) {
 	defer perf.Track(nil, "function.ResolveEnvChain")()
 
+	// Evaluate first so a malformed expression fails with the evaluator's own error, as it did before
+	// chains were followed; the name is only needed once the value turns out to be another !env.
+	value, err := evaluate(expression)
+	if err != nil {
+		return "", err
+	}
 	name, err := envExpressionName(expression)
 	if err != nil {
 		return "", err
 	}
 	chain := []string{name}
-	value, err := evaluate(expression)
 	for err == nil {
 		next, nested := nestedEnvExpression(value)
 		if !nested {

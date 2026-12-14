@@ -78,3 +78,19 @@ func TestResolveEnvChain(t *testing.T) {
 		})
 	}
 }
+
+// TestResolveEnvChainKeepsEvaluatorErrorForMalformedExpression proves a malformed expression such as a
+// bare "!env" fails with the evaluator's own error, not with an argument-parsing error from the chain.
+func TestResolveEnvChainKeepsEvaluatorErrorForMalformedExpression(t *testing.T) {
+	errMalformed := errors.New("malformed !env")
+	calls := 0
+	evaluate := func(string) (string, error) {
+		calls++
+		return "", errMalformed
+	}
+
+	_, err := ResolveEnvChain("!env", evaluate)
+
+	require.ErrorIs(t, err, errMalformed)
+	assert.Equal(t, 1, calls)
+}
