@@ -490,22 +490,20 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) string 
 	if err == nil && !r.delims.Contains(rendered) {
 		return rendered
 	}
-	if err == nil || contextTemplateUnresolved(err) {
-		deferred := str
-		if err == nil {
-			deferred = rendered
-		} else {
-			deferred = r.resolvePartialContextString(str)
-		}
-		if !r.delims.Contains(deferred) {
-			return deferred
-		}
-		if r.placeholder == "" {
-			r.placeholder = newDeferredTemplatePlaceholder()
-		}
-		return r.delims.Protect(deferred, r.placeholder)
+	if err != nil && !contextTemplateUnresolved(err) {
+		return str
 	}
-	return str
+	deferred := rendered
+	if err != nil {
+		deferred = r.resolvePartialContextString(str)
+	}
+	if !r.delims.Contains(deferred) {
+		return deferred
+	}
+	if r.placeholder == "" {
+		r.placeholder = newDeferredTemplatePlaceholder()
+	}
+	return r.delims.Protect(deferred, r.placeholder)
 }
 
 func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) string {
@@ -548,26 +546,29 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 	return out.String()
 }
 
-func findTemplateActionEnd(str string, start int, right string) int {
-	var quote byte
+func skipQuotedLiteral(str string, start int) int {
+	quote := str[start]
 	escaped := false
-	for i := start; i < len(str); i++ {
-		if quote != 0 {
-			if quote == '"' && escaped {
-				escaped = false
-				continue
-			}
-			if quote == '"' && str[i] == '\\' {
-				escaped = true
-				continue
-			}
-			if str[i] == quote {
-				quote = 0
-			}
+	for i := start + 1; i < len(str); i++ {
+		if quote == '"' && escaped {
+			escaped = false
 			continue
 		}
+		if quote == '"' && str[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if str[i] == quote {
+			return i
+		}
+	}
+	return len(str) - 1
+}
+
+func findTemplateActionEnd(str string, start int, right string) int {
+	for i := start; i < len(str); i++ {
 		if str[i] == '"' || str[i] == '`' {
-			quote = str[i]
+			i = skipQuotedLiteral(str, i)
 			continue
 		}
 		if strings.HasPrefix(str[i:], right) {
