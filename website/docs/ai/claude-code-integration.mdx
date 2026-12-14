@@ -85,12 +85,12 @@ Claude Code reads MCP servers from the project's `.mcp.json` file (project scope
 
 The MCP server must be enabled in `atmos.yaml` (`mcp.enabled: true`). The quickest setup, run from your
 Atmos project root, adds the server (offering to set `mcp.enabled` when it is off) and writes `.mcp.json`
-for you:
+for you (`--scope project` keeps the write in the project file even when `ATMOS_MCP_SCOPE=user` is set):
 
 <Terminal title="terminal">
 ```bash
 atmos mcp add self
-atmos mcp install atmos --client claude-code
+atmos mcp install atmos --client claude-code --scope project
 ```
 </Terminal>
 

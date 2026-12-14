@@ -496,7 +496,10 @@ Realm is resolved in this order (highest to lowest priority):
    that path (the directory that contains the loaded `atmos.yaml`; when several `--config` directories are used,
    they are joined first), converts it to forward slashes, and lowercases it before hashing. Each distinct
    normalized configuration path gets its own realm, so separate project checkouts and Git worktrees are isolated,
-   while checkouts that load the same configuration path share a realm
+   while checkouts that load the same configuration path share a realm. A relative path such as
+   `--config ./atmos.yaml` resolves to `.` in every checkout, so those checkouts share one realm and matching
+   provider and identity names share credential storage. Use absolute configuration paths, or distinct explicit
+   realms, when isolation is required
 4. `default` when no `atmos.yaml` was loaded
 
 An explicit realm (1 or 2) is only needed when you want a stable name, for example to share credentials between
