@@ -620,6 +620,20 @@ func ProcessStackConfig(
 		return nil, nil, err
 	}
 
+	// Helmfile hooks section: root-level `hooks:` merged with `helmfile.hooks:`.
+	helmfileHooks := map[string]any{}
+	if i, ok := globalHelmfileSection[cfg.HooksSectionName]; ok {
+		helmfileHooks, ok = i.(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidHooksSection, stackName)
+		}
+	}
+
+	globalAndHelmfileHooks, err := m.Merge(atmosConfig, []map[string]any{globalHooksSection, helmfileHooks})
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Packer section.
 	if i, ok := globalPackerSection[cfg.CommandSectionName]; ok {
 		packerCommand, ok = i.(string)
@@ -1190,6 +1204,7 @@ func ProcessStackConfig(
 					GlobalAuth:               globalAndHelmfileAuth,
 					GlobalSecrets:            globalSecretsSection,
 					GlobalDependencies:       globalAndHelmfileDependencies,
+					GlobalAndTerraformHooks:  globalAndHelmfileHooks,
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            helmfileCommand,

@@ -192,14 +192,7 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 		return err
 	}
 	if !componentPathExists {
-		basePath, _ := u.GetComponentBasePath(&atmosConfig, componentTypeHelmfile)
-		return fmt.Errorf(
-			"%w: '%s' points to the Helmfile component '%s', but it does not exist in '%s'",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-			info.FinalComponent,
-			basePath,
-		)
+		return missingHelmfileComponentError(&atmosConfig, &info)
 	}
 
 	if err := checkHelmfileRestrictions(&info); err != nil {
@@ -230,24 +223,8 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
 
 	// Check if the component 'settings.validation' section is specified and validate the component.
-	valid, err := ValidateComponent(
-		&atmosConfig,
-		info.ComponentFromArg,
-		info.ComponentSection,
-		"",
-		"",
-		nil,
-		0,
-	)
-	if err != nil {
+	if err := checkHelmfileComponentPolicies(&atmosConfig, &info); err != nil {
 		return err
-	}
-	if !valid {
-		return fmt.Errorf(
-			"%w: the component '%s' did not pass the validation policies",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-		)
 	}
 
 	// Write variables to a file.
@@ -272,13 +249,9 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 	// forwarded to the helmfile binary, and resolve the selected target.
 	flagTarget, strippedArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
 	info.AdditionalArgsAndFlags = strippedArgs
-	var selectedTarget *target.SelectedTarget
-	if flagTarget != "" {
-		provisionSection, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
-		selectedTarget, err = target.SelectTarget(provisionSection, flagTarget)
-		if err != nil {
-			return err
-		}
+	selectedTarget, err := selectHelmfileTarget(&atmosConfig, &info, flagTarget)
+	if err != nil {
+		return err
 	}
 
 	stackContext := cfg.GetContextFromVars(info.ComponentVarsSection)

@@ -133,3 +133,19 @@ func constructPackerComponentWorkingDir(atmosConfig *schema.AtmosConfiguration, 
 		info.FinalComponent,
 	)
 }
+
+// constructNativeComponentWorkingDir constructs the component directory for a native
+// Kubernetes or Helm component in a stack. A workdir path set by a provisioner takes
+// precedence over the configured component base path.
+func constructNativeComponentWorkingDir(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, componentType string) string {
+	if workdirPath, ok := info.ComponentSection[provWorkdir.WorkdirPathKey].(string); ok && workdirPath != "" {
+		return filepath.FromSlash(workdirPath)
+	}
+
+	path, err := u.GetComponentPath(atmosConfig, componentType, info.ComponentFolderPrefix, info.FinalComponent)
+	if err != nil {
+		log.Debug("Failed to resolve component path", "component_type", componentType, "error", err)
+		return ""
+	}
+	return path
+}

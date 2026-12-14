@@ -93,6 +93,9 @@ var (
 				Provider:          "kubectl",
 				AutoGenerateFiles: false,
 			},
+			Helm: schema.Helm{
+				BasePath: "components/helm",
+			},
 			Container: schema.ContainerComponentsConfig{
 				BasePath: "components/container",
 			},

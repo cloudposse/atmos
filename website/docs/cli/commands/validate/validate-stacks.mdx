@@ -47,6 +47,13 @@ This command validates Atmos stack manifests and checks the following:
 
 - Schema: if all sections in all YAML manifest files are correctly configured and have valid data types
 
+- Native Helm and Kubernetes components: the checks every Helm or Kubernetes command runs on a component before it
+  starts. For Helm components this includes a configured `chart` and a valid `release` lifecycle policy (for example,
+  `release.wait.jobs: true` requires `release.wait.strategy` to be `watcher` or `legacy`). For Kubernetes components
+  it includes a supported `provider` (`kubectl` or `kustomize`). Abstract components are skipped, and so is a
+  component whose checked fields still contain Go templates or YAML functions, because those are only evaluated
+  when a command runs.
+
 - Misconfiguration and duplication of components in stacks. If the same Atmos component in the same Atmos stack is
   defined in more than one stack manifest file, and the component configurations are different, an error message will
   be displayed similar to the following:

@@ -105,6 +105,10 @@ components:
         cluster: dev
 ```
 
+An abstract component such as `argocd/defaults` exists only to be inherited. Atmos refuses to apply it
+(`atmos kubernetes apply argocd/defaults` fails with an error), while read-only commands such as `render`
+and `diff` still work on it.
+
 ## Component Directory Structure
 
 Kubernetes components are located under `components.kubernetes.base_path` from `atmos.yaml`.
@@ -148,7 +152,10 @@ Provider names describe behavior. Atmos does not require the `kubectl` or `kusto
 `paths` is a list of files or directories relative to the component directory.
 Directories are walked recursively for `.yaml`, `.yml`, and `.json` files. With
 `provider: kustomize`, a directory containing a Kustomize file is rendered as a
-Kustomize root.
+Kustomize root. With `provider: kubectl`, a `kustomization.yaml` or `kustomization.yml`
+file in a walked directory is loaded like any other manifest and emitted as a
+`Kustomization` object, which a cluster cannot apply. Atmos warns when this happens;
+set `provider: kustomize` to render the directory as a Kustomize root instead.
 
 ```yaml
 components:

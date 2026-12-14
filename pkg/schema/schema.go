@@ -1683,13 +1683,6 @@ type Helmfile struct {
 	AutoGenerateFiles bool `yaml:"auto_generate_files" json:"auto_generate_files" mapstructure:"auto_generate_files"`
 	// Source holds global source configuration defaults for JIT-vendored components.
 	Source *SourceSettings `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
-	// Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) required by
-	// helmfile components. Each entry is a compact spec: a short alias
-	// (e.g. "diff@3.9.x"), an "owner/repo@version", or a full plugin URL.
-	// Atmos installs them into a managed HELM_PLUGINS directory before invoking
-	// the helmfile binary. Type-level defaults declared here inherit down to
-	// component instances via normal stack deep-merge.
-	Plugins []string `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 }
 
 type Packer struct {
@@ -1717,7 +1710,7 @@ type Ansible struct {
 type Kubernetes struct {
 	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
 	// Provider selects the SDK-backed renderer/loader. Supported values are kubectl and kustomize.
-	Provider string `yaml:"provider" json:"provider" mapstructure:"provider"`
+	Provider string `yaml:"provider" json:"provider" mapstructure:"provider" jsonschema:"enum=,enum=kubectl,enum=kustomize"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
 	// during Kubernetes operations when set to true.
 	// Generated files are defined in the component's generate section.
@@ -1750,13 +1743,6 @@ type Helm struct {
 	AutoGenerateFiles bool `yaml:"auto_generate_files" json:"auto_generate_files" mapstructure:"auto_generate_files"`
 	// Source holds global source configuration defaults for JIT-vendored components.
 	Source *SourceSettings `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
-	// Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) to install
-	// into the managed HELM_PLUGINS directory. Each entry is a compact spec: a
-	// short alias (e.g. "diff@3.9.x"), an "owner/repo@version", or a full plugin
-	// URL. Native Helm SDK operations do not use plugins; these apply only to
-	// helm-binary passthrough. Type-level defaults inherit down to instances via
-	// normal stack deep-merge.
-	Plugins []string `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 	// Repositories lists reusable Helm chart repositories available to native
 	// Helm components. Component-level repositories override entries by name.
 	Repositories []HelmRepository `yaml:"repositories,omitempty" json:"repositories,omitempty" mapstructure:"repositories"`

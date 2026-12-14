@@ -83,7 +83,11 @@ components:
                 location: us-central1
 ```
 
-With the guard enabled, Atmos resolves the component default even when `--identity` is omitted, refuses the mutation if no GKE endpoint was provisioned, and verifies that the effective Kubernetes REST endpoint matches the endpoint returned by GKE. The flag is off by default and does not change existing EKS or AKS behavior.
+With the guard enabled, Atmos resolves the component default even when `--identity` is omitted, refuses the mutation if no GKE endpoint was provisioned, and verifies that the effective Kubernetes REST endpoint matches the endpoint returned by GKE. The flag is off by default.
+
+:::warning Supported for GKE only
+`require_identity` is supported only with a `gcp/gke` integration. Only the GKE integration publishes the expected Kubernetes API endpoint that the guard checks, so enabling `require_identity` on a component whose identity uses an EKS (`aws/eks`) or AKS (`azure/aks`) integration makes every guarded Helm mutation fail with "the selected identity did not provision a GKE endpoint". Leave `require_identity` unset for EKS and AKS components.
+:::
 
 If you use a custom blocking Helm hook instead, set `on_failure: fail`; command hooks otherwise warn and allow execution to continue. Hooks run from the component directory, so resolve repository scripts to an absolute path rather than assuming the repository root is the working directory.
 

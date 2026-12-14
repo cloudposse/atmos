@@ -1,0 +1,47 @@
+---
+slug: helm-kubernetes-helmfile-defaults-and-validation
+title: "Helm, Kubernetes, and Helmfile components: sensible defaults and earlier validation"
+authors: [aknysh]
+tags: [enhancement, bugfix]
+---
+
+A Helm or Kubernetes component that is misconfigured should fail when you validate the stack, not halfway through a deploy. Setting up a new project also should not take extra settings that every project writes the same way. This release changes how [native Helm](/cli/configuration/components/helm#configuration-reference), [Kubernetes](/cli/configuration/components/kubernetes#configuration-reference), and Helmfile components are configured, validated, and deleted.
+
+<!--truncate-->
+
+## The Problem
+
+- Without an explicit `base_path`, Helm, Kubernetes, and Helmfile components were looked up at the project root instead of under `components/<type>` like Terraform components.
+- `atmos validate stacks` did not check Helm release policies or Kubernetes component settings, so mistakes such as `release.wait.jobs` without a wait strategy only showed up at deploy time.
+- `atmos kubernetes delete --all` removed components in creation order, so dependents could outlive what they depend on.
+- `atmos helmfile ... --dry-run` skipped validation policies and did not notice a missing component folder.
+- Stack schemas rejected documented keys (for example type-level `kubernetes.command` or `helm.create_namespace`, and `null` Helm `values`) while accepting Terraform-only keys under `helmfile.overrides`.
+
+## The Fix
+
+- New projects: Helm, Kubernetes, and Helmfile `base_path` default to `components/helm`, `components/kubernetes`, and `components/helmfile`. Helmfile `apply`, `sync`, and `deploy` use the component's `provision.default` target when `--target` is not set. Projects pinned to an earlier [edition](/cli/configuration/edition) keep the previous behavior.
+- `atmos validate stacks` runs the Helm and Kubernetes component checks on every merged component.
+- `atmos kubernetes delete --all` and `--affected` delete in reverse dependency order.
+- Helmfile dry runs run validation policies and fail on a missing component folder.
+- Helm and Kubernetes `apply` refuse abstract components. Renders to stdout start with `---`, and `--output` with `--output-dir` is rejected.
+- `describe component` reports `component_path` for Helm and Kubernetes components, and Helmfile components inherit root and type-level `hooks`.
+- `describe affected` detects changes to Helm values files given relative to the current directory.
+- An invalid `components.kubernetes.provider` fails when the configuration loads.
+
+## How to Use It
+
+Validate Helm and Kubernetes components before deploying:
+
+```shell
+atmos validate stacks
+```
+
+Delete every Kubernetes component in a stack, dependents first:
+
+```shell
+atmos kubernetes delete --all -s plat-ue2-dev
+```
+
+## Get Involved
+
+Questions or ideas? Join the conversation in the [Cloud Posse community Slack](https://cloudposse.com/slack) or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues).

@@ -7026,33 +7026,6 @@
           ],
           "description": "Source holds global source configuration defaults for JIT-vendored components."
         },
-        "plugins": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) to install\ninto the managed HELM_PLUGINS directory. Each entry is a compact spec: a\nshort alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin\nURL. Native Helm SDK operations do not use plugins; these apply only to\nhelm-binary passthrough. Type-level defaults inherit down to instances via\nnormal stack deep-merge."
-        },
         "repositories": {
           "anyOf": [
             {
@@ -7305,33 +7278,6 @@
             }
           ],
           "description": "Source holds global source configuration defaults for JIT-vendored components."
-        },
-        "plugins": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) required by\nhelmfile components. Each entry is a compact spec: a short alias\n(e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.\nAtmos installs them into a managed HELM_PLUGINS directory before invoking\nthe helmfile binary. Type-level defaults declared here inherit down to\ncomponent instances via normal stack deep-merge."
         }
       },
       "type": "object"
@@ -8007,10 +7953,18 @@
         "provider": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "",
+                "kubectl",
+                "kustomize"
+              ]
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "Provider selects the SDK-backed renderer/loader. Supported values are kubectl and kustomize."

@@ -1402,6 +1402,8 @@ func processStacks(
 		componentInfo[cfg.ComponentPathSectionName] = constructHelmfileComponentWorkingDir(atmosConfig, &configAndStacksInfo)
 	case cfg.PackerComponentType:
 		componentInfo[cfg.ComponentPathSectionName] = constructPackerComponentWorkingDir(atmosConfig, &configAndStacksInfo)
+	case cfg.KubernetesComponentType, cfg.HelmComponentType:
+		componentInfo[cfg.ComponentPathSectionName] = constructNativeComponentWorkingDir(atmosConfig, &configAndStacksInfo, configAndStacksInfo.ComponentType)
 	}
 
 	configAndStacksInfo.ComponentSection["component_info"] = componentInfo

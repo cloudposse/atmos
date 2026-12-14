@@ -197,7 +197,20 @@ atmos helmfile sync . -s dev --global-options="--no-color"
 
   <dt>`--redirect-stderr` <em>(optional)</em></dt>
   <dd>File descriptor to redirect `stderr` to.<br/>Errors can be redirected to any file or any standard file descriptor<br/>(including `/dev/null`).</dd>
+
+  <dt>`--target` <em>(optional)</em></dt>
+  <dd>
+    Provision target to deliver to (e.g. a Git deployment repository), like `atmos helm apply --target`. Atmos consumes this flag and never forwards it to `helmfile`.
+    With `apply`, `sync`, or `deploy`, a non-cluster target makes Atmos render the releases with `helmfile template` and deliver the manifests to the target instead of applying them to the cluster.
+    When `--target` is omitted, `apply`, `sync`, and `deploy` use the component's `provision.default`, otherwise the cluster. Other subcommands run against the cluster unless `--target` is set.
+    Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` ignore `provision.default` and deliver to a target only when `--target` is set.
+  </dd>
 </dl>
+
+```shell
+# Deliver rendered manifests to the Git deployment repository instead of the cluster
+atmos helmfile apply echo-server -s tenant1-ue2-dev --target deployment-repo
+```
 
 :::note
 
