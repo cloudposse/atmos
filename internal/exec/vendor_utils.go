@@ -609,7 +609,7 @@ func processTargets(params *processTargetsParams) ([]install.VendorPackage, erro
 }
 
 // ProcessVendorImports processes all imports recursively and returns a list of sources: every
-// source declared in the imported manifests (in import order), followed by sources. allImports is
+// source declared in the imported manifests (in import order), followed by sources. The allImports argument is
 // the import chain seen so far (start it with the root manifest path), used to reject cycles.
 // Both `atmos vendor pull` and `atmos list vendor` resolve manifest imports through it.
 func ProcessVendorImports(
