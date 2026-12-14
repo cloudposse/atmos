@@ -90,29 +90,59 @@ func (s *renderStream) combined() string {
 			if !strings.HasSuffix(sb.String(), "\n") {
 				sb.WriteString("\n")
 			}
-			// A template that already starts a YAML document supplies its own marker.
-			if !allJSON && !startsYAMLDocument(body) {
-				sb.WriteString(yamlDocumentSeparator)
-			}
+			sb.WriteString(documentBoundary(body, allJSON))
 		}
 		sb.WriteString(body)
 	}
 	return sb.String()
 }
 
-// startsYAMLDocument reports whether a template already begins a YAML document with an explicit
-// marker. Blank lines, comment lines and `%` directive lines before the first content line are
-// part of the document's preamble and are skipped.
-func startsYAMLDocument(body string) bool {
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimRight(line, "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(line, "%") {
-			continue
-		}
-		return isDocumentMarkerLine(line)
+// yamlDocumentEnd terminates the previous document before a `%` directive, which only
+// applies to the document that follows an explicit document end.
+const yamlDocumentEnd = "...\n"
+
+// documentBoundary returns what separates a template from the stream before it. A template that
+// already starts a YAML document supplies its own marker; one whose preamble holds a directive
+// needs the previous document ended first (YAML 1.2.2, section 9.1.1).
+func documentBoundary(body string, allJSON bool) string {
+	if allJSON {
+		return ""
 	}
-	return false
+	marked, directive := yamlPreamble(body)
+	switch {
+	case directive:
+		return yamlDocumentEnd
+	case marked:
+		return ""
+	}
+	return yamlDocumentSeparator
+}
+
+// startsYAMLDocument reports whether a template already begins a YAML document with an explicit
+// marker, after any preamble.
+func startsYAMLDocument(body string) bool {
+	marked, _ := yamlPreamble(body)
+	return marked
+}
+
+// yamlLineBreaks normalizes CRLF and CR-only line breaks for detection; emitted bodies are untouched.
+var yamlLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// yamlPreamble scans the lines before a template's first content line. Blank lines, comment lines
+// and `%` directive lines are part of the preamble. It reports whether the first content line is a
+// document marker and whether the preamble contains a directive.
+func yamlPreamble(body string) (marked, directive bool) {
+	for _, line := range strings.Split(yamlLineBreaks.Replace(body), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "%"):
+			directive = true
+		case trimmed == "" || strings.HasPrefix(trimmed, "#"):
+		default:
+			return isDocumentMarkerLine(line), directive
+		}
+	}
+	return false, directive
 }
 
 // isDocumentMarkerLine reports whether line is a `---` marker, optionally followed by content

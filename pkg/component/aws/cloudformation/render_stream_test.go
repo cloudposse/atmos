@@ -1,10 +1,14 @@
 package cloudformation
 
 import (
+	"errors"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // A bulk render combines templates into one parseable stream.
@@ -95,6 +99,9 @@ func TestStartsYAMLDocument(t *testing.T) {
 		{name: "comment then content", body: "# c\nA: 1\n---\nB: 2\n", want: false},
 		{name: "marker-like key", body: "---a: 1\n", want: false},
 		{name: "indented marker is content", body: "  ---\nA: 1\n", want: false},
+		{name: "CR-only line breaks", body: "---\rA: 1\r", want: true},
+		{name: "CR-only preamble", body: "# c\r%YAML 1.2\r---\rA: 1\r", want: true},
+		{name: "CR-only without marker", body: "# c\rA: 1\r", want: false},
 		{name: "empty", body: "", want: false},
 		{name: "only comments", body: "# c\n# d\n", want: false},
 	}
@@ -108,16 +115,19 @@ func TestStartsYAMLDocument(t *testing.T) {
 // The preamble is preserved and a separator is added only for unmarked templates.
 func TestRenderStream_MarkerAfterPreamble(t *testing.T) {
 	const plain = "Resources: {}\n"
-	const preambled = "# generated\n%YAML 1.2\n---\nResources:\n  B: {}\n"
+	const preambled = "# generated\n%YAML 1.1\n---\nResources:\n  B: {}\n"
+	const markedComment = "# generated\n---\nResources:\n  C: {}\n"
 	const commented = "# only a comment\nResources: {}\n"
 
 	tests := []struct {
 		name   string
 		bodies []string
 		want   string
+		docs   int
 	}{
-		{name: "marked after preamble is not doubled", bodies: []string{plain, preambled}, want: plain + preambled},
-		{name: "comment-only preamble still gets a separator", bodies: []string{plain, commented}, want: plain + "---\n" + commented},
+		{name: "directive preamble ends the previous document first", bodies: []string{plain, preambled}, want: plain + "...\n" + preambled, docs: 2},
+		{name: "comment preamble before a marker is not doubled", bodies: []string{plain, markedComment}, want: plain + markedComment, docs: 2},
+		{name: "comment-only preamble still gets a separator", bodies: []string{plain, commented}, want: plain + "---\n" + commented, docs: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,6 +139,20 @@ func TestRenderStream_MarkerAfterPreamble(t *testing.T) {
 				require.NoError(t, flushRenderStream(flags))
 			})
 			assert.Equal(t, tt.want, out)
+
+			// The combined stream decodes into exactly the expected documents.
+			dec := yaml.NewDecoder(strings.NewReader(out))
+			count := 0
+			for {
+				var doc map[string]any
+				err := dec.Decode(&doc)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				require.NoError(t, err)
+				count++
+			}
+			assert.Equal(t, tt.docs, count)
 		})
 	}
 }

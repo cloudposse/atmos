@@ -1,13 +1,14 @@
 package policy
 
 import (
-	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"text/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/template/render"
@@ -19,6 +20,8 @@ func TestStaticFuncs(t *testing.T) {
 		"datasource":    func(string) string { return "live" },
 		"include":       func(string) string { return "live" },
 		"aws":           func() any { return nil },
+		"ec2meta":       func(string) string { return "live" },
+		"ec2region":     func() string { return "live" },
 		"upper":         strings.ToUpper,
 		"notInTheInput": nil,
 	}
@@ -26,7 +29,7 @@ func TestStaticFuncs(t *testing.T) {
 
 	got := StaticFuncs(original)
 
-	for _, name := range []string{"ds", "datasource", "include", "aws"} {
+	for _, name := range []string{"ds", "datasource", "include", "aws", "ec2meta", "ec2region"} {
 		fn, ok := got[name].(func(...any) (any, error))
 		require.True(t, ok, name)
 		_, err := fn("alias")
@@ -62,17 +65,15 @@ func TestStaticWrapper(t *testing.T) {
 	})
 
 	t.Run("inner failure is returned", func(t *testing.T) {
-		boom := errors.New("boom")
+		boom := errUtils.ErrInvalidFlag
 		inner := func(template.FuncMap, *render.Data) (template.FuncMap, error) { return nil, boom }
 		_, err := StaticWrapper(inner)(funcs, nil)
 		require.ErrorIs(t, err, boom)
 	})
 }
 
-type fakeNet struct{ nativeNetFuncs }
-
 func TestStaticNetNamespace(t *testing.T) {
-	native := &fakeNet{}
+	native := NewMockNativeNetFuncs(gomock.NewController(t))
 
 	t.Run("plain constructor", func(t *testing.T) {
 		got := staticNetNamespace(func() any { return native }).(func() any)()
@@ -91,6 +92,12 @@ func TestStaticNetNamespace(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
 		_, err = ns.LookupTXT("example.com")
 		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+
+		// Pure helpers are promoted from the wrapped namespace; lookups never reach it.
+		native.EXPECT().ParseAddr("10.0.0.1").Return(netip.MustParseAddr("10.0.0.1"), nil)
+		addr, err := ns.ParseAddr("10.0.0.1")
+		require.NoError(t, err)
+		assert.Equal(t, "10.0.0.1", addr.String())
 	})
 
 	t.Run("policy-wrapped constructor", func(t *testing.T) {
@@ -98,7 +105,7 @@ func TestStaticNetNamespace(t *testing.T) {
 		require.NoError(t, err)
 		assert.IsType(t, &staticNetFuncs{}, got)
 
-		boom := errors.New("boom")
+		boom := errUtils.ErrInvalidFlag
 		_, err = staticNetNamespace(func() (any, error) { return nil, boom }).(func() (any, error))()
 		require.ErrorIs(t, err, boom)
 

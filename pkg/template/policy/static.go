@@ -20,6 +20,12 @@ var liveFunctionNames = []string{
 	"aws",
 	"gcp",
 	"getHostByName",
+	// Top-level aliases of the aws namespace, installed independently of it; they call IMDS.
+	"ec2meta",
+	"ec2dynamic",
+	"ec2tag",
+	"ec2tags",
+	"ec2region",
 }
 
 // StaticFuncs returns a copy of funcs in which every function that reads live data fails
