@@ -45,7 +45,7 @@ Everything is open source and free.
 
 ## Screenshots
 
-<img src="docs/demo.gif" alt="Demo" />*<br/>Example of running atmos to describe infrastructure.*
+<img src="docs/atmos-demo.gif" alt="Demo" />*<br/>Explore stacks, list components, and plan infrastructure changes with Atmos.*
 
 
 
