@@ -647,6 +647,10 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	if atmosConfig.BasePath != "" {
 		// atmosConfig already loaded by root command.
 		helpAtmosConfig = &atmosConfig
+	} else if isConfigFreeCommand(cmd) {
+		// Doctor and policy inspection never load or evaluate project configuration,
+		// so their help must not either (atmos.yaml may contain executable YAML functions).
+		helpAtmosConfig = &schema.AtmosConfiguration{}
 	} else {
 		// Load minimal config without processing stacks.
 		config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
@@ -669,6 +673,20 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		printHelpForTopic(ctx, c, topic)
 	})
+}
+
+// configFreeCommands are the top-level commands that run without loading project configuration.
+var configFreeCommands = map[string]bool{"doctor": true, "policy": true}
+
+// isConfigFreeCommand reports whether cmd is, or is nested under, a top-level command
+// that must not load or evaluate project configuration.
+func isConfigFreeCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		if !c.Parent().HasParent() {
+			return configFreeCommands[c.Name()]
+		}
+	}
+	return false
 }
 
 // printFooter prints the help footer message.

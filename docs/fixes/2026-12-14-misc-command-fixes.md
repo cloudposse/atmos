@@ -59,14 +59,16 @@ deliberate and the documentation overstated it, the documentation was corrected 
   that only mirrors the environment variable is no longer treated as the flag unless `--edition` is
   on the command line.
 - **`settings.experimental: disable`/`error` documentation.** These modes also reject experimental
-  settings (`edition`, `settings.yaml.key_delimiter`), which makes every command fail while such a
-  setting is present. The docs now say so.
+  settings (`edition`, `settings.yaml.key_delimiter`), which makes every command that loads project
+  configuration fail while such a setting is present (offline `atmos policy` inspection is unaffected). The docs now say so.
 - **Stores documentation for `secret: true` on Redis/Artifactory.** The store is skipped with a
   warning (no plaintext write), not a startup failure; the docs now describe that behavior.
 - **AWS Secrets Manager store assumes `read_role_arn` / `write_role_arn`.** The options were
   documented but ignored, so operations used the base credentials. Reads, listing, and existence
   checks now assume `read_role_arn`; writes and deletes assume `write_role_arn`, mirroring the SSM
-  store. (`pkg/store/providers/aws_secrets_manager_roles.go`)
+  store. STS calls use the regional STS endpoint, or the new optional `sts_endpoint`, never the Secrets
+  Manager `endpoint`, and expired-credential failures keep the authentication-unavailable marker.
+  (`pkg/store/providers/aws_secrets_manager_roles.go`)
 - **`!store.get` documentation for `default` with `query`.** A default is returned verbatim and the
   query is applied only to a found value; the syntax summary and example no longer imply otherwise.
 - **`--explain` gate lines omit the empty rule name.** Gate events printed

@@ -66,7 +66,10 @@ func customComponentTypeDefaults(stackConfig map[string]any, componentType, stac
 // mergeCustomComponentTypeDefaults deep-merges the component-type defaults beneath a
 // custom component's resolved configuration, so the component's own values (including
 // anything it inherited through `metadata.inherits`) take precedence over the
-// type-level defaults. The inputs are not mutated.
+// type-level defaults. The inputs are not mutated. The list merge strategy honors
+// `settings.list_merge_strategy` from the type defaults and the component (the
+// component wins), layered over the strategy already carried by atmosConfig, so
+// `append` keeps type-level list items instead of replacing them.
 func mergeCustomComponentTypeDefaults(
 	atmosConfig *schema.AtmosConfiguration,
 	typeDefaults map[string]any,
@@ -77,5 +80,8 @@ func mergeCustomComponentTypeDefaults(
 	if len(typeDefaults) == 0 {
 		return componentMap, nil
 	}
-	return m.Merge(atmosConfig, []map[string]any{typeDefaults, componentMap})
+	typeSettings, _ := typeDefaults[cfg.SettingsSectionName].(map[string]any)
+	componentSettings, _ := componentMap[cfg.SettingsSectionName].(map[string]any)
+	effectiveCfg := effectiveAtmosConfig(atmosConfig, typeSettings, componentSettings)
+	return m.Merge(effectiveCfg, []map[string]any{typeDefaults, componentMap})
 }

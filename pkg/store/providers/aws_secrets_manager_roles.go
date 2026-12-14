@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	"github.com/cloudposse/atmos/pkg/auth/cloud/aws/autherrors"
 	"github.com/cloudposse/atmos/pkg/store"
 )
 
@@ -46,12 +47,17 @@ func (s *SecretsManagerStore) clientForRole(ctx context.Context, roleArn *string
 		baseConfig = s.awsConfig.Copy()
 	}
 
-	result, err := s.newSTSClient(baseConfig).AssumeRole(ctx, &sts.AssumeRoleInput{
+	// The Secrets Manager endpoint override must not redirect STS requests: STS uses its own
+	// endpoint (`sts_endpoint`) or the regional default.
+	stsConfig := baseConfig.Copy()
+	stsConfig.BaseEndpoint = nonEmptyStringPtr(&s.stsEndpoint)
+
+	result, err := s.newSTSClient(stsConfig).AssumeRole(ctx, &sts.AssumeRoleInput{
 		RoleArn:         roleArn,
 		RoleSessionName: aws.String(secretsManagerRoleSessionName),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w %s: %w", store.ErrAssumeRole, *roleArn, err)
+		return nil, fmt.Errorf("%w %s: %w", store.ErrAssumeRole, *roleArn, autherrors.Normalize(err))
 	}
 	if result == nil || result.Credentials == nil {
 		return nil, fmt.Errorf("%w %s: no credentials returned", store.ErrAssumeRole, *roleArn)

@@ -28,6 +28,7 @@ type SecretsManagerStore struct {
 	stackDelimiter *string
 	region         string
 	endpoint       string
+	stsEndpoint    string
 	secret         bool
 
 	// awsConfig is the base AWS configuration the client was built from; role
@@ -52,6 +53,7 @@ type SecretsManagerStoreOptions struct {
 	StackDelimiter *string `mapstructure:"stack_delimiter"`
 	Endpoint       *string `mapstructure:"endpoint"`
 	EndpointURL    *string `mapstructure:"endpoint_url"`
+	STSEndpoint    *string `mapstructure:"sts_endpoint"`
 	ReadRoleArn    *string `mapstructure:"read_role_arn"`
 	WriteRoleArn   *string `mapstructure:"write_role_arn"`
 }
@@ -100,6 +102,7 @@ func NewSecretsManagerStore(options SecretsManagerStoreOptions, identityName str
 	s := &SecretsManagerStore{
 		region:       options.Region,
 		endpoint:     firstNonEmptyStringPtr(options.Endpoint, options.EndpointURL),
+		stsEndpoint:  aws.ToString(options.STSEndpoint),
 		identityName: identityName,
 		readRoleArn:  nonEmptyStringPtr(options.ReadRoleArn),
 		writeRoleArn: nonEmptyStringPtr(options.WriteRoleArn),

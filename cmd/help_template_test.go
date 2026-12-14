@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
 
 	terraformcmd "github.com/cloudposse/atmos/cmd/terraform"
 	"github.com/cloudposse/atmos/pkg/ansi"
@@ -1481,4 +1483,46 @@ func TestRegisterProviderFlagsWithoutEnabledProvidersChangesNothing(t *testing.T
 func plan() *cobra.Command {
 	command, _, _ := RootCmd.Find([]string{"terraform", "plan"})
 	return command
+}
+
+func TestIsConfigFreeCommand(t *testing.T) {
+	root := &cobra.Command{Use: "atmos"}
+	doctor := &cobra.Command{Use: "doctor"}
+	policy := &cobra.Command{Use: "policy"}
+	policyTest := &cobra.Command{Use: "test"}
+	terraform := &cobra.Command{Use: "terraform"}
+	plan := &cobra.Command{Use: "plan"}
+	root.AddCommand(doctor, policy, terraform)
+	policy.AddCommand(policyTest)
+	terraform.AddCommand(plan)
+
+	assert.True(t, isConfigFreeCommand(doctor))
+	assert.True(t, isConfigFreeCommand(policy))
+	assert.True(t, isConfigFreeCommand(policyTest))
+	assert.False(t, isConfigFreeCommand(terraform))
+	assert.False(t, isConfigFreeCommand(plan))
+	assert.False(t, isConfigFreeCommand(root))
+}
+
+// TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp verifies that doctor help renders
+// without a project configuration being loaded (the renderer uses a zero-value config).
+func TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", filepath.Join(dir, "missing"))
+
+	original := atmosConfig
+	atmosConfig = schema.AtmosConfiguration{}
+	t.Cleanup(func() { atmosConfig = original })
+
+	root := &cobra.Command{Use: "atmos"}
+	doctor := &cobra.Command{Use: "doctor", Short: "Inspect configuration.", Run: func(*cobra.Command, []string) {}}
+	root.AddCommand(doctor)
+
+	var buf bytes.Buffer
+	doctor.SetOut(&buf)
+	applyColoredHelpTemplate(doctor)
+	doctor.HelpFunc()(doctor, nil)
+
+	assert.Contains(t, ansi.Strip(buf.String()), "Inspect configuration.")
 }

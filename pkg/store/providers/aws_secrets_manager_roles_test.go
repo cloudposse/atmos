@@ -7,10 +7,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/store"
 )
 
@@ -162,4 +164,62 @@ func TestNewSecretsManagerStore_RoleOptions(t *testing.T) {
 	assert.NotNil(t, s.newClient)
 	assert.NotNil(t, s.newClient(aws.Config{Region: "us-east-1"}))
 	assert.NotNil(t, s.newSTSClient(aws.Config{Region: "us-east-1"}))
+}
+
+func TestSecretsManagerStore_STSDoesNotInheritSecretsManagerEndpoint(t *testing.T) {
+	const smEndpoint = "https://secretsmanager.us-east-1.amazonaws.com"
+	const stsEndpoint = "http://localhost:4566"
+
+	tests := []struct {
+		name        string
+		stsEndpoint string
+		want        *string
+	}{
+		{name: "no sts endpoint uses the regional default", want: nil},
+		{name: "explicit sts endpoint is honored", stsEndpoint: stsEndpoint, want: aws.String(stsEndpoint)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockSTS := NewMockSTSClient(ctrl)
+			mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(assumeRoleOutput("READER"), nil)
+
+			s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
+			s.awsConfig.BaseEndpoint = aws.String(smEndpoint)
+			s.stsEndpoint = tt.stsEndpoint
+			var got aws.Config
+			s.newSTSClient = func(cfg aws.Config) STSClient {
+				got = cfg
+				return mockSTS
+			}
+
+			_, err := s.readClient(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.BaseEndpoint)
+			assert.Equal(t, smEndpoint, aws.ToString(s.awsConfig.BaseEndpoint), "the store's own config keeps its endpoint")
+		})
+	}
+}
+
+func TestSecretsManagerStore_AssumeRoleExpiredTokenIsAuthenticationUnavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockSTS := NewMockSTSClient(ctrl)
+	expired := &smithy.GenericAPIError{Code: "ExpiredToken", Message: "token expired"}
+	mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(nil, expired)
+
+	s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
+
+	_, err := s.Get("prod", "api", "token")
+	require.ErrorIs(t, err, store.ErrAssumeRole)
+	require.ErrorIs(t, err, errUtils.ErrAuthenticationUnavailable)
+	require.ErrorIs(t, err, expired)
+}
+
+func TestNewSecretsManagerStore_STSEndpointOption(t *testing.T) {
+	s, err := NewSecretsManagerStore(SecretsManagerStoreOptions{
+		Region:      "us-east-1",
+		STSEndpoint: aws.String("http://localhost:4566"),
+	}, "")
+	require.NoError(t, err)
+	assert.Equal(t, "http://localhost:4566", s.(*SecretsManagerStore).stsEndpoint)
 }

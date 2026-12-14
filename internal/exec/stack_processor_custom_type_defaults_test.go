@@ -228,3 +228,51 @@ components:
 	assert.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 	assert.Contains(t, err.Error(), "component-type section must be a map")
 }
+
+// TestMergeCustomComponentTypeDefaults_ListMergeStrategy verifies that the resolved list merge
+// strategy (global, type, component) decides whether type-level list items survive the merge.
+func TestMergeCustomComponentTypeDefaults_ListMergeStrategy(t *testing.T) {
+	t.Parallel()
+
+	appendSettings := map[string]any{"list_merge_strategy": "append"}
+	tests := []struct {
+		name     string
+		global   string
+		typeSet  map[string]any
+		compSet  map[string]any
+		expected []any
+	}{
+		{name: "default replaces", expected: []any{"timeout"}},
+		{name: "component append keeps type items", compSet: appendSettings, expected: []any{"connection reset", "timeout"}},
+		{name: "type append keeps type items", typeSet: appendSettings, expected: []any{"connection reset", "timeout"}},
+		{name: "global append keeps type items", global: "append", expected: []any{"connection reset", "timeout"}},
+		{
+			name: "component replace overrides global append", global: "append",
+			compSet:  map[string]any{"list_merge_strategy": "replace"},
+			expected: []any{"timeout"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			typeDefaults := map[string]any{"retry": map[string]any{"conditions": []any{"connection reset"}}}
+			if tt.typeSet != nil {
+				typeDefaults["settings"] = tt.typeSet
+			}
+			component := map[string]any{"retry": map[string]any{"conditions": []any{"timeout"}}}
+			if tt.compSet != nil {
+				component["settings"] = tt.compSet
+			}
+			base := &schema.AtmosConfiguration{}
+			base.Settings.ListMergeStrategy = tt.global
+
+			merged, err := mergeCustomComponentTypeDefaults(base, typeDefaults, component)
+			require.NoError(t, err)
+			retry, ok := merged["retry"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tt.expected, retry["conditions"])
+			assert.Equal(t, tt.global, base.Settings.ListMergeStrategy, "the caller's config is not mutated")
+		})
+	}
+}
