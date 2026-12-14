@@ -11,6 +11,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/starlarksource"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // loadStackWithImportedTemplate writes a stack manifest that imports catalog/tmpl.yaml.tmpl with the given import
@@ -262,4 +263,54 @@ func TestImportContextStarlarkSourceIsNotRendered(t *testing.T) {
 	item, ok := items[0].(string)
 	require.True(t, ok)
 	assert.Equal(t, `return "{{ .name }}"`, starlarksource.Decode(item).Code)
+}
+
+// TestContextTemplateUnresolvedIgnoresActionText verifies that error classification inspects
+// the template diagnostic rather than the displayed action text.
+func TestContextTemplateUnresolvedIgnoresActionText(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+
+	_, outOfRangeErr := processTmpl(atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         `{{ index (list "map has no entry for key") 5 }}`,
+		data:          map[string]any{},
+		ignoreMissing: false,
+	})
+	require.Error(t, outOfRangeErr)
+	assert.False(t, contextTemplateUnresolved(outOfRangeErr))
+
+	_, missingKeyErr := processTmpl(atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         `{{ .vars.root_domain }}`,
+		data:          map[string]any{},
+		ignoreMissing: false,
+	})
+	require.Error(t, missingKeyErr)
+	assert.True(t, contextTemplateUnresolved(missingKeyErr))
+}
+
+// TestDeferredTemplatePlaceholderPreservesLiterals verifies that literal strings are preserved
+// on both restoration paths and placeholders are scoped to the operation that created them.
+func TestDeferredTemplatePlaceholderPreservesLiterals(t *testing.T) {
+	literal := "*ATMOSDEFERTMPL7F3A9C"
+	template := `vars:
+  literal: "` + literal + `"
+  domain: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ .vars.root_domain }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, literal, vars["literal"])
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"])
+
+	// When nothing is deferred, both restoration paths return literal strings unchanged.
+	delims, err := delimiters.Parse(nil)
+	require.NoError(t, err)
+	section := map[string]any{"literal": literal}
+	processed, placeholder := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
+	assert.Empty(t, placeholder)
+	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, placeholder))
+	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, placeholder))
 }

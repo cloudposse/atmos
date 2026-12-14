@@ -1,6 +1,8 @@
 package exec
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	stderrors "errors"
 	"fmt"
 	"hash/fnv"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"text/template"
 
 	cockroachErrors "github.com/cockroachdb/errors"
 	"github.com/pkg/errors"
@@ -343,10 +346,11 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, err
 	}
-	section = processStructuredTemplateRefs(atmosConfig, section, context, delims).(map[string]any)
+	processedSection, deferredPlaceholder := processStructuredTemplateRefs(atmosConfig, section, context, delims, filePath)
+	sectionMap := processedSection.(map[string]any)
 
 	// Convert section to YAML for template processing.
-	yamlStr, err := u.ConvertToYAML(section)
+	yamlStr, err := u.ConvertToYAML(sectionMap)
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to convert section to YAML: %w", err))
 	}
@@ -355,18 +359,18 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Deferred context values keep their '{{' behind a placeholder, so restore it
 	// when this section has nothing left for the template pass to execute.
 	if !delims.Contains(yamlStr) {
-		return restoreDeferredTemplateValue(section, delims).(map[string]any), nil
+		return restoreDeferredTemplateValue(sectionMap, delims, deferredPlaceholder).(map[string]any), nil
 	}
 
 	// Process templates in the YAML string.
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, yamlSource: true})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, sourceFile: filePath, yamlSource: true})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
-	processed = restoreDeferredTemplateString(processed, delims)
+	processed = restoreDeferredTemplateString(processed, delims, deferredPlaceholder)
 
 	// Parse the processed YAML back to a map.
 	var result map[string]any
@@ -377,23 +381,34 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	return result, nil
 }
 
-// deferredTemplateOpen stands in for the left template delimiter while a context value that is still a template
-// goes through YAML serialization and the manifest template pass. It starts with '*' so the
-// encoder quotes the scalar; restoring the delimiter afterwards stays inside that quoting.
-const deferredTemplateOpen = "*ATMOSDEFERTMPL7F3A9C"
+// newDeferredTemplatePlaceholder returns a per-call placeholder that stands in for the left
+// template delimiter while a context value that is still a template goes through YAML serialization
+// and the manifest template pass. It starts with '*' so the encoder quotes the scalar; restoring
+// the delimiter afterwards stays inside that quoting.
+func newDeferredTemplatePlaceholder() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	return "*ATMOSDEFERTMPL" + hex.EncodeToString(buf[:])
+}
 
-func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters) any {
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string) {
+	var placeholder string
+	result := processStructuredTemplateRefsWithPlaceholder(atmosConfig, value, context, delims, filePath, &placeholder)
+	return result, placeholder
+}
+
+func processStructuredTemplateRefsWithPlaceholder(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string, placeholder *string) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefs(atmosConfig, v, context, delims)
+			result[k] = processStructuredTemplateRefsWithPlaceholder(atmosConfig, v, context, delims, filePath, placeholder)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = processStructuredTemplateRefs(atmosConfig, v, context, delims)
+			result[i] = processStructuredTemplateRefsWithPlaceholder(atmosConfig, v, context, delims, filePath, placeholder)
 		}
 		return result
 	case string:
@@ -402,7 +417,7 @@ func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value
 			return typed
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
-			return structuredContextValue(atmosConfig, resolved, context, delims)
+			return structuredContextValue(atmosConfig, resolved, context, delims, filePath, placeholder)
 		}
 		return typed
 	default:
@@ -416,18 +431,18 @@ func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value
 // settings value such as "{{ .locals.stage }}" stays available to a later vars template.
 // When it cannot be resolved, the template text is kept for the later full-context pass,
 // with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
-func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any, context map[string]any, delims delimiters.Delimiters) any {
+func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any, context map[string]any, delims delimiters.Delimiters, filePath string, placeholder *string) any {
 	switch typed := resolved.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = structuredContextValue(atmosConfig, item, context, delims)
+			result[key] = structuredContextValue(atmosConfig, item, context, delims, filePath, placeholder)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			result[i] = structuredContextValue(atmosConfig, item, context, delims)
+			result[i] = structuredContextValue(atmosConfig, item, context, delims, filePath, placeholder)
 		}
 		return result
 	}
@@ -436,6 +451,10 @@ func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any
 	if !isStr || !delims.Contains(str) || starlarksource.IsEncoded(str) {
 		return resolved
 	}
+	manifestLoadFile := filePath
+	if manifestLoadFile == "" {
+		manifestLoadFile = "import-context-value"
+	}
 	rendered, err := processTmpl(atmosConfig, &tmplInput{
 		name:          "import-context-value",
 		value:         str,
@@ -443,7 +462,8 @@ func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any
 		delims:        delims,
 		ignoreMissing: false,
 		// Context values are rendered during stack loading, so atmos.Component stays guarded.
-		manifestLoadFile: "import-context-value",
+		manifestLoadFile: manifestLoadFile,
+		sourceFile:       filePath,
 	})
 	if err == nil && !delims.Contains(rendered) {
 		return rendered
@@ -453,42 +473,63 @@ func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any
 		if err == nil {
 			deferred = rendered
 		}
-		return delims.Protect(deferred, deferredTemplateOpen)
+		if *placeholder == "" {
+			*placeholder = newDeferredTemplatePlaceholder()
+		}
+		return delims.Protect(deferred, *placeholder)
 	}
 	return str
+}
+
+func templateExecDiagnostic(err error) string {
+	var execErr template.ExecError
+	msg := err.Error()
+	if stderrors.As(err, &execErr) && execErr.Err != nil {
+		msg = execErr.Err.Error()
+	}
+	if idx := strings.LastIndex(msg, ">: "); idx >= 0 {
+		return msg[idx+len(">: "):]
+	}
+	return msg
 }
 
 func contextTemplateUnresolved(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "map has no entry for key") ||
-		strings.Contains(msg, "nil pointer evaluating") ||
-		strings.Contains(msg, "can't evaluate field") ||
-		strings.Contains(msg, "index of nil pointer")
+	diag := templateExecDiagnostic(err)
+	return strings.Contains(diag, "map has no entry for key") ||
+		strings.Contains(diag, "nil pointer evaluating") ||
+		strings.Contains(diag, "can't evaluate field") ||
+		strings.Contains(diag, "index of nil pointer")
 }
 
-func restoreDeferredTemplateString(value string, delims delimiters.Delimiters) string {
-	return delims.Unprotect(value, deferredTemplateOpen)
+func restoreDeferredTemplateString(value string, delims delimiters.Delimiters, placeholder string) string {
+	if placeholder == "" {
+		return value
+	}
+	return delims.Unprotect(value, placeholder)
 }
 
 // restoreDeferredTemplateValue returns a restored copy. Maps and slices can come from an import
 // context that sibling imports share across goroutines, so they are never written in place.
-func restoreDeferredTemplateValue(value any, delims delimiters.Delimiters) any {
+func restoreDeferredTemplateValue(value any, delims delimiters.Delimiters, placeholder string) any {
+	if placeholder == "" {
+		return value
+	}
 	switch typed := value.(type) {
 	case string:
-		return restoreDeferredTemplateString(typed, delims)
+		return restoreDeferredTemplateString(typed, delims, placeholder)
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = restoreDeferredTemplateValue(item, delims)
+			result[key] = restoreDeferredTemplateValue(item, delims, placeholder)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			result[i] = restoreDeferredTemplateValue(item, delims)
+			result[i] = restoreDeferredTemplateValue(item, delims, placeholder)
 		}
 		return result
 	default:
@@ -1461,6 +1502,7 @@ func processYAMLConfigFileWithContextInternal(
 	var delims delimiters.Delimiters
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
+		var deferredPlaceholder string
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
@@ -1471,9 +1513,11 @@ func processYAMLConfigFileWithContextInternal(
 			}
 			delims = parsedDelims
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims).(map[string]any); ok {
+				processedRaw, placeholder := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
+				if processedStructured, ok := processedRaw.(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
+						deferredPlaceholder = placeholder
 					}
 				}
 			}
@@ -1506,7 +1550,7 @@ func processYAMLConfigFileWithContextInternal(
 			}
 		}
 		// Put '{{' back inside the quoting ConvertToYAML already applied to deferred values.
-		stackManifestTemplatesProcessed = restoreDeferredTemplateString(stackManifestTemplatesProcessed, delims)
+		stackManifestTemplatesProcessed = restoreDeferredTemplateString(stackManifestTemplatesProcessed, delims, deferredPlaceholder)
 	}
 
 	stackConfigMap, positions, err := u.UnmarshalYAMLFromFileWithPositions[schema.AtmosSectionMapType](atmosConfig, stackManifestTemplatesProcessed, filePath)
