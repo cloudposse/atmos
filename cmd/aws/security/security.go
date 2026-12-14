@@ -310,7 +310,7 @@ func init() {
 	securityParser = flags.NewStandardParser(
 		flags.WithStringFlag("stack", "s", "", "Target stack to analyze"),
 		flags.WithStringFlag("component", "c", "", "Target component within the stack"),
-		flags.WithStringFlag("severity", "", "critical,high", "Comma-separated severity filter"),
+		flags.WithStringFlag("severity", "", "", "Comma-separated severity filter (default: aws.security.default_severity, or critical,high)"),
 		flags.WithStringFlag("source", "", "all", "Finding source: security-hub, config, inspector, guardduty, macie, access-analyzer, all"),
 		flags.WithStringFlag("framework", "", "", "Compliance framework filter"),
 		flags.WithStringFlag("format", "f", "markdown", "Output format: markdown, json, yaml, csv, sarif, ocsf"),
