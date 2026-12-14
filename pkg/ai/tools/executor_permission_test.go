@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +20,8 @@ type trackingTool struct {
 	requiresPerm bool
 	restricted   bool
 	output       string
+	data         map[string]interface{}
+	execErr      error
 	ran          bool
 }
 
@@ -26,7 +30,10 @@ func (m *trackingTool) Description() string     { return "tracking mock" }
 func (m *trackingTool) Parameters() []Parameter { return nil }
 func (m *trackingTool) Execute(_ context.Context, _ map[string]interface{}) (*Result, error) {
 	m.ran = true
-	return &Result{Success: true, Output: m.output}, nil
+	if m.execErr != nil {
+		return nil, m.execErr
+	}
+	return &Result{Success: true, Output: m.output, Data: m.data}, nil
 }
 func (m *trackingTool) RequiresPermission() bool { return m.requiresPerm }
 func (m *trackingTool) IsRestricted() bool       { return m.restricted }
@@ -274,4 +281,46 @@ func TestFilterTools(t *testing.T) {
 	require.Len(t, filtered, 2)
 	assert.Equal(t, "read_file", filtered[0].Name())
 	assert.Equal(t, "search_files", filtered[1].Name())
+}
+
+func TestExecute_MasksStructuredData(t *testing.T) {
+	const secret = "executor-data-secret-2b8d41"
+	iolib.RegisterSecret(secret)
+
+	original := map[string]interface{}{
+		"content": "token " + secret,
+		"nested":  map[string]interface{}{"list": []interface{}{"a", "b " + secret}},
+		"lines":   []string{"first", secret},
+		"count":   3,
+	}
+	tool := &trackingTool{name: "read_file", output: "ok", data: original}
+	exec := newTrackingExecutor(t, tool, &permission.Config{Mode: permission.ModePrompt}, nil)
+
+	result, err := exec.Execute(context.Background(), "read_file", nil)
+
+	require.NoError(t, err)
+	serialized, marshalErr := json.Marshal(result.Data)
+	require.NoError(t, marshalErr)
+	assert.NotContains(t, string(serialized), secret, "registered secrets must not reach the client through data")
+	assert.Equal(t, 3, result.Data["count"], "non-string values are kept")
+	assert.Equal(t, "a", result.Data["nested"].(map[string]interface{})["list"].([]interface{})[0])
+	assert.Contains(t, original["content"], secret, "the tool's own data is not modified")
+}
+
+func TestExecute_MasksErrorText(t *testing.T) {
+	const secret = "executor-error-secret-9c1e07"
+	iolib.RegisterSecret(secret)
+
+	cause := fmt.Errorf("%w: open /base/%s/child", errUtils.ErrProcessWaitFailed, secret)
+	tool := &trackingTool{name: "read_file", execErr: cause}
+	exec := newTrackingExecutor(t, tool, &permission.Config{Mode: permission.ModePrompt}, nil)
+
+	result, err := exec.Execute(context.Background(), "read_file", nil)
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), secret)
+	assert.ErrorIs(t, err, errUtils.ErrProcessWaitFailed, "masking keeps the error chain")
+	require.NotNil(t, result)
+	assert.NotContains(t, result.Error.Error(), secret)
+	assert.ErrorIs(t, result.Error, errUtils.ErrAIToolExecutionFailed)
 }

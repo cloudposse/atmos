@@ -24,11 +24,25 @@ type askTurn struct {
 	timeout      time.Duration
 	toolsEnabled bool
 	stackContext string
+	// reconsent re-resolves the stack context before each follow-up. It is set only when the
+	// user must confirm each send (ai.prompt_on_send), so a declined follow-up omits the context.
+	reconsent func() (string, error)
+	turns     int
 }
 
 // run sends one question, shows progress while the AI works, prints the answer, and returns its text.
 // Prompt is what the AI receives; question is the plain text recorded in a persisted session.
 func (t *askTurn) run(prompt, question string, history []types.Message) (string, error) {
+	// Ask again before each follow-up when consent is required every time.
+	if t.turns > 0 && t.reconsent != nil {
+		stackContext, err := t.reconsent()
+		if err != nil {
+			return "", err
+		}
+		t.stackContext = stackContext
+	}
+	t.turns++
+
 	// Reuse the gathered project context on every turn while persisting plain questions.
 	if t.stackContext != "" {
 		prompt = t.stackContext + "\n\n" + prompt

@@ -1,13 +1,14 @@
 package analyze
 
 import (
-	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -20,7 +21,7 @@ const (
 )
 
 // errMaskTestCommandFailed is the base error the failing command returns in these tests.
-var errMaskTestCommandFailed = errors.New("command failed")
+var errMaskTestCommandFailed = errUtils.ErrProcessWaitFailed
 
 // assertPromptMasked fails when any test secret reaches the prompt sent to the provider.
 func assertPromptMasked(t *testing.T, prompt string) {
@@ -86,4 +87,19 @@ func TestRunAnalysis_MasksCommandErrorSentToProvider(t *testing.T) {
 	require.True(t, mock.called)
 	assertPromptMasked(t, mock.prompt)
 	assert.Contains(t, mock.prompt, "access denied")
+}
+
+func TestBuildAnalysisPrompt_MasksSecretCrossingTruncationBoundary(t *testing.T) {
+	iolib.RegisterSecret(maskTestRegisteredSecret)
+
+	// Place the secret so the truncation cut falls inside it.
+	const suffixLen = len("\n... (output truncated)")
+	cutAt := maxOutputLength - suffixLen
+	filler := strings.Repeat("x", cutAt-len(maskTestRegisteredSecret)/2)
+	stdout := filler + maskTestRegisteredSecret + strings.Repeat("y", 1000)
+
+	prompt := buildAnalysisPrompt(&AnalysisInput{CommandName: "atmos terraform plan", Stdout: stdout})
+
+	require.NotEmpty(t, prompt)
+	assert.NotContains(t, prompt, maskTestRegisteredSecret[:len(maskTestRegisteredSecret)/2], "no prefix of the secret reaches the provider")
 }

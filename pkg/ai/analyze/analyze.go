@@ -234,8 +234,10 @@ func buildAnalysisPrompt(input *AnalysisInput) string {
 	if strings.TrimSpace(input.Stdout) != "" && strings.TrimSpace(input.Stderr) != "" {
 		perStreamBudget = outputBudget / 2 //nolint:mnd // Half budget per stream when both present.
 	}
-	stdout := truncateOutput(input.Stdout, perStreamBudget)
-	stderr := truncateOutput(input.Stderr, perStreamBudget)
+	// Mask each stream before truncating it so a secret that crosses the cut is masked whole
+	// instead of leaving a prefix the masker no longer recognizes.
+	stdout := truncateOutput(iolib.MaskString(input.Stdout), perStreamBudget)
+	stderr := truncateOutput(iolib.MaskString(input.Stderr), perStreamBudget)
 
 	// Skip if there's nothing meaningful to analyze.
 	if strings.TrimSpace(stdout) == "" && strings.TrimSpace(stderr) == "" && input.CmdErr == nil {

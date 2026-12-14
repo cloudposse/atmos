@@ -8,7 +8,6 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
-	iolib "github.com/cloudposse/atmos/pkg/io"
 )
 
 const (
@@ -38,8 +37,8 @@ func NewExecutor(registry *Registry, permChecker *permission.Checker, timeout ti
 
 // Execute runs a tool with the given parameters. Every call goes through the permission
 // checker, read-only tools included, so ai.tools.blocked and ai.tools.restricted apply to
-// all tools. The tool output is masked before it is returned, so registered secrets and
-// known secret patterns never reach the model or an MCP client.
+// all tools. The tool output, error text and structured data are masked before they are
+// returned, so registered secrets and known secret patterns never reach the model or an MCP client.
 func (e *Executor) Execute(ctx context.Context, toolName string, params map[string]interface{}, opts ...ExecuteOption) (*Result, error) {
 	// Get tool from registry.
 	tool, err := e.registry.Get(toolName)
@@ -75,15 +74,14 @@ func (e *Executor) Execute(ctx context.Context, toolName string, params map[stri
 	// Execute tool.
 	result, err := tool.Execute(execCtx, params)
 	if err != nil {
+		maskedErr := maskError(err)
 		return &Result{
 			Success: false,
-			Error:   fmt.Errorf("%w: %w", errUtils.ErrAIToolExecutionFailed, err),
-		}, err
+			Error:   fmt.Errorf("%w: %w", errUtils.ErrAIToolExecutionFailed, maskedErr),
+		}, maskedErr
 	}
 
-	if result != nil {
-		result.Output = iolib.MaskString(result.Output)
-	}
+	maskResult(result)
 
 	return result, nil
 }

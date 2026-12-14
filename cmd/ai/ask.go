@@ -154,6 +154,9 @@ var askCmd = &cobra.Command{
 			toolsEnabled: !noTools && toolExecutor != nil,
 			stackContext: stackContext,
 		}
+		if atmosConfig.AI.SendContext && atmosConfig.AI.PromptOnSend {
+			turn.reconsent = func() (string, error) { return resolveStackContext(&atmosConfig) }
+		}
 
 		history := append([]types.Message(nil), sess.History()...)
 		answer, err := turn.run(question, question, history)

@@ -42,6 +42,14 @@ func isToolAllowed(atmosConfig *schema.AtmosConfiguration, toolName string) bool
 	return false
 }
 
+// networkToolNames lists tools that need no approval but still reach the network, for example
+// by cloning or querying remote sources. The network-free registry leaves them out.
+var networkToolNames = map[string]bool{
+	"atmos_vendor_check_updates": true,
+	"atmos_vendor_diff":          true,
+	"atmos_version_track_status": true,
+}
+
 // RegisterReadOnlyTools registers only the Atmos tools that never need approval: tools
 // that read, describe, list, or validate. Tools that write files, change configuration,
 // run commands, or reach the network are left out, so a caller that cannot ask a person
@@ -53,7 +61,7 @@ func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosCo
 	candidates := append(coreToolList(atmosConfig), writeAndExecutionToolList(atmosConfig)...)
 	readOnly := make([]tools.Tool, 0, len(candidates))
 	for _, t := range candidates {
-		if !t.RequiresPermission() && !t.IsRestricted() {
+		if !t.RequiresPermission() && !t.IsRestricted() && !networkToolNames[t.Name()] {
 			readOnly = append(readOnly, t)
 		}
 	}

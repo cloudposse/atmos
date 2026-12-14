@@ -11,6 +11,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
 )
 
 const (
@@ -18,6 +19,9 @@ const (
 	tagKeyName        = "Name"
 	tagKeyManagedBy   = "ManagedBy"
 	tagValueManagedBy = "Atmos"
+
+	// maxBucketTags is the number of tags S3 accepts on one bucket.
+	maxBucketTags = 50
 
 	// S3 error codes returned when a bucket has no default encryption or no tags.
 	s3ErrCodeNoEncryptionConfig = "ServerSideEncryptionConfigurationNotFoundError"
@@ -141,7 +145,16 @@ func ensureStandardTags(ctx context.Context, client S3ClientAPI, bucket string, 
 		existing = tags
 	}
 
-	if err := applyTags(ctx, client, bucket, mergeStandardTags(existing, bucket)); err != nil {
+	merged := mergeStandardTags(existing, bucket)
+	if len(merged) < len(existing)+missingStandardTagCount(existing) {
+		log.Warn("Bucket has no room for all standard tags; custom tags were kept", "bucket", bucket, "limit", maxBucketTags)
+	}
+	if len(existing) > 0 && !tagsDiffer(existing, merged) {
+		// Nothing to add or update.
+		return nil
+	}
+
+	if err := applyTags(ctx, client, bucket, merged); err != nil {
 		return fmt.Errorf(errFormat, errUtils.ErrApplyTags, err)
 	}
 	return nil
@@ -162,9 +175,41 @@ func bucketTags(ctx context.Context, client S3ClientAPI, bucket string) ([]types
 	return out.TagSet, nil
 }
 
+// missingStandardTagCount returns how many standard tag keys the existing tags do not have.
+func missingStandardTagCount(existing []types.Tag) int {
+	missing := 0
+	for _, key := range []string{tagKeyName, tagKeyManagedBy} {
+		found := false
+		for _, tag := range existing {
+			if aws.ToString(tag.Key) == key {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing++
+		}
+	}
+	return missing
+}
+
+// tagsDiffer reports whether two tag sets of the same length differ in any key or value.
+func tagsDiffer(a, b []types.Tag) bool {
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if aws.ToString(a[i].Key) != aws.ToString(b[i].Key) || aws.ToString(a[i].Value) != aws.ToString(b[i].Value) {
+			return true
+		}
+	}
+	return false
+}
+
 // mergeStandardTags returns a new tag set holding the existing tags with Name and ManagedBy added
-// or updated. Existing tags keep their order; missing standard tags are appended. The input slice
-// is not modified.
+// or updated. Existing tags keep their order; missing standard tags are appended while the bucket
+// stays within the S3 limit of 50 tags. Custom tags are never dropped to make room, so a standard
+// tag that does not fit is skipped. The input slice is not modified.
 func mergeStandardTags(existing []types.Tag, bucket string) []types.Tag {
 	standard := []types.Tag{
 		{Key: aws.String(tagKeyName), Value: aws.String(bucket)},
@@ -181,7 +226,7 @@ func mergeStandardTags(existing []types.Tag, bucket string) []types.Tag {
 				replaced = true
 			}
 		}
-		if !replaced {
+		if !replaced && len(merged) < maxBucketTags {
 			merged = append(merged, tag)
 		}
 	}

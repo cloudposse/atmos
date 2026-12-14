@@ -124,7 +124,7 @@ func TestRegisterReadOnlyTools_OnlyToolsWithoutApproval(t *testing.T) {
 		_, err := registry.Get(name)
 		assert.NoError(t, err, "read-only tool %q should be registered", name)
 	}
-	for _, name := range []string{"execute_bash_command", "execute_atmos_command", "write_component_file", "write_stack_file", "edit_file", "web_search", "atmos_config_set", "atmos_toolchain_add"} {
+	for _, name := range []string{"execute_bash_command", "execute_atmos_command", "write_component_file", "write_stack_file", "edit_file", "web_search", "atmos_config_set", "atmos_toolchain_add", "atmos_vendor_diff", "atmos_vendor_check_updates", "atmos_version_track_status"} {
 		_, err := registry.Get(name)
 		assert.Error(t, err, "tool %q writes, executes, or reaches the network and must not be registered", name)
 	}

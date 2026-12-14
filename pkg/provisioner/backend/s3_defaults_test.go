@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -270,6 +271,66 @@ func TestMergeStandardTags(t *testing.T) {
 			}
 		})
 	}
+}
+
+// customTags builds n custom tags that use neither standard key.
+func customTags(n int) []types.Tag {
+	tags := make([]types.Tag, n)
+	for i := range tags {
+		tags[i] = tag(fmt.Sprintf("custom-%d", i), "v")
+	}
+	return tags
+}
+
+// S3 accepts at most 50 tags: custom tags are always kept and standard tags that do not fit are skipped.
+func TestMergeStandardTags_TagLimit(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing []types.Tag
+		wantLen  int
+		wantKeys []string
+	}{
+		{name: "48 custom tags leave room for both", existing: customTags(48), wantLen: 50, wantKeys: []string{"Name", "ManagedBy"}},
+		{name: "49 custom tags leave room for Name only", existing: customTags(49), wantLen: 50, wantKeys: []string{"Name"}},
+		{name: "50 custom tags leave no room", existing: customTags(50), wantLen: 50},
+		{
+			name:     "50 tags with both standard keys are refreshed in place",
+			existing: append(customTags(48), tag("Name", "old"), tag("ManagedBy", "Terraform")),
+			wantLen:  50,
+			wantKeys: []string{"Name", "ManagedBy"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mergeStandardTags(tt.existing, "b")
+			require.Len(t, got, tt.wantLen)
+			for i, existing := range tt.existing {
+				if aws.ToString(existing.Key) == "Name" || aws.ToString(existing.Key) == "ManagedBy" {
+					continue
+				}
+				assert.Equal(t, aws.ToString(existing.Key), aws.ToString(got[i].Key), "custom tag %d kept", i)
+			}
+			keys := map[string]string{}
+			for _, g := range got {
+				keys[aws.ToString(g.Key)] = aws.ToString(g.Value)
+			}
+			for _, want := range tt.wantKeys {
+				assert.Contains(t, keys, want)
+			}
+			if len(tt.wantKeys) == 0 {
+				assert.NotContains(t, keys, "Name")
+				assert.NotContains(t, keys, "ManagedBy")
+			}
+		})
+	}
+}
+
+// With no room for any standard tag, the existing tags are left untouched and nothing is written.
+func TestEnsureStandardTags_FullTagSetIsNotRewritten(t *testing.T) {
+	r := &defaultsRecorder{encryption: kmsEncryption(), tags: customTags(50)}
+	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
+	require.NoError(t, err)
+	assert.Nil(t, r.putTagging)
 }
 
 // The merged tag set does not share its backing array with the input.

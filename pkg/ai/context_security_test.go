@@ -138,6 +138,30 @@ func TestRedactSecrets(t *testing.T) {
 			notContains: []string{"RSA PRIVATE KEY"},
 		},
 		{
+			name:        "complete private key block",
+			input:       "key: |\n  -----BEGIN RSA PRIVATE KEY-----\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  -----END RSA PRIVATE KEY-----\nregion: us-east-2",
+			contains:    []string{"-----BEGIN *** PRIVATE KEY-----", "-----END *** PRIVATE KEY-----", "region: us-east-2"},
+			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
+		},
+		{
+			name:        "quoted password with spaces",
+			input:       `password: "correct horse battery staple"` + "\nregion: us-east-2",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"horse", "staple"},
+		},
+		{
+			name:        "single-quoted password with spaces",
+			input:       "password: 'two words'",
+			contains:    []string{`password: "***MASKED***"`},
+			notContains: []string{"words"},
+		},
+		{
+			name:        "block scalar password",
+			input:       "db:\n  password: |\n    line-one-secret\n    line-two-secret\n  host: db.example.com\nregion: us-east-2",
+			contains:    []string{`password: "***MASKED***"`, "  host: db.example.com", "region: us-east-2"},
+			notContains: []string{"line-one-secret", "line-two-secret"},
+		},
+		{
 			name:        "password field",
 			input:       "password: " + testPassword,
 			contains:    []string{`password: "***MASKED***"`},

@@ -238,12 +238,18 @@ func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.
 	}
 
 	// No tool use - check if AI expressed intent to take action but did not use tools.
-	if detectActionIntent(response.Content) {
+	// Without any offered tools there is nothing to retry with.
+	if len(availableTools) > 0 && detectActionIntent(response.Content) {
 		return m.handleActionIntentRetry(reqCtx, response)
 	}
 
 	// No action intent detected, return the text response.
 	return aiResponseMsg{content: response.Content, usage: response.Usage}
+}
+
+// hasRegisteredTools reports whether the executor has any registered tool, before any skill filter.
+func (m *ChatModel) hasRegisteredTools() bool {
+	return m.executor != nil && len(m.executor.ListTools()) > 0
 }
 
 func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Context) tea.Cmd {
@@ -271,8 +277,10 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 		// Check if tools are available (narrowed to the active skill's allowed tools).
 		availableTools := m.availableTools()
 
-		// Use tool calling if tools are available.
-		if len(availableTools) > 0 {
+		// Use the system-prompt path when tools are available, or when a registry exists but the
+		// active skill filtered every tool out. The skill's instructions must still be sent, without
+		// restoring the tools it does not allow.
+		if len(availableTools) > 0 || m.hasRegisteredTools() {
 			return m.handleToolsResponse(ctx, messages, availableTools)
 		}
 

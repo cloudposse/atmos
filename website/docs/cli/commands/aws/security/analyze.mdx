@@ -217,7 +217,8 @@ With `ai.tools.enabled: true`, API providers can also call Atmos tools during th
 component and stack configuration. Finding text comes from AWS, so the analysis offers only
 read-only tools (describe, list, read, validate); tools that write files, change configuration, or
 run commands are never offered. Nobody is asked during the analysis: `ai.tools.blocked` is enforced,
-and a tool in `ai.tools.restricted` is refused unless it is also in `ai.tools.allowed`. See
+and a tool in `ai.tools.restricted` is refused unless it is also in `ai.tools.allowed`. With
+`ai.tools.mode: yolo` neither check applies, so avoid that mode for analysis. See
 [AI Tools Configuration](/cli/configuration/ai/tools).
 
 ## Related Commands

@@ -6,9 +6,9 @@
 
 Several AI, MCP and provisioning paths did less than their documentation promised:
 
-- Read-only AI tools skipped the permission checker, so `ai.tools.blocked_tools` and
-  `ai.tools.restricted_tools` had no effect on them.
-- `atmos mcp start` ran every tool without any permission check, ignoring `blocked_tools`.
+- Read-only AI tools skipped the permission checker, so `ai.tools.blocked` and
+  `ai.tools.restricted` had no effect on them.
+- `atmos mcp start` ran every tool without any permission check, ignoring `ai.tools.blocked`.
 - Tool output and the stack context sent to AI providers were not masked.
 - `ai.send_context` / `ai.prompt_on_send` were partly ignored: context was sent based on a keyword
   heuristic, and `ATMOS_AI_SEND_CONTEXT` was not bound.

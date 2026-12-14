@@ -243,11 +243,16 @@ var secretRedactions = []secretRedaction{
 	{regexp.MustCompile(`\b(AKIA|ASIA)[A-Z0-9]{16}\b`), "${1}****************"},
 	// GitHub Personal Access Token (classic and fine-grained).
 	{regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr|github_pat)_[a-zA-Z0-9_]{36,}\b`), "${1}_****************"},
-	// Private Key Header.
+	// Complete private key block, from the BEGIN line through the END line.
+	{
+		regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+ PRIVATE KEY-----.*?-----END [A-Z ]+ PRIVATE KEY-----`),
+		"-----BEGIN *** PRIVATE KEY-----\n***MASKED***\n-----END *** PRIVATE KEY-----",
+	},
+	// Private Key Header, for a block whose END line is missing.
 	{regexp.MustCompile(`-----BEGIN [A-Z ]+ PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
 	// Generic "password", "secret", "token" in YAML/JSON (key: value).
 	{
-		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*["']?([^"'\s]+)["']?`),
+		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s]+)`),
 		`${1}: "***MASKED***"`,
 	},
 }
@@ -256,11 +261,36 @@ var secretRedactions = []secretRedaction{
 func RedactSecrets(text string) string {
 	defer perf.Track(nil, "ai.RedactSecrets")()
 
-	redacted := text
+	redacted := redactBlockScalars(text)
 	for _, r := range secretRedactions {
 		redacted = r.pattern.ReplaceAllString(redacted, r.replacement)
 	}
 	return redacted
+}
+
+// secretBlockScalarKey matches a YAML key that holds a secret and opens a block scalar (| or >).
+var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)[^\s:#]*(password|secret|token|api_key|access_key|secret_key)[^\s:#]*[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*$`)
+
+// redactBlockScalars replaces the body of a multiline YAML scalar that belongs to a secret
+// field. The body is every following line that is blank or indented deeper than the key.
+func redactBlockScalars(text string) string {
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		match := secretBlockScalarKey.FindStringSubmatch(lines[i])
+		if match == nil {
+			out = append(out, lines[i])
+			continue
+		}
+		indent := match[1]
+		key := strings.TrimSpace(lines[i])
+		key = strings.TrimSpace(key[:strings.Index(key, ":")])
+		out = append(out, indent+key+`: "***MASKED***"`)
+		for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || strings.HasPrefix(lines[i+1], indent+" ") || strings.HasPrefix(lines[i+1], indent+"\t")) {
+			i++
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // redactContext removes secrets from context before it is sent to an AI provider. The I/O

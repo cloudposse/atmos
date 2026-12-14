@@ -109,3 +109,37 @@ func TestChatModel_ExecuteToolCalls_SkillRestrictedTools(t *testing.T) {
 	assert.True(t, results[0].Success)
 	assert.True(t, ran["read_file"])
 }
+
+// promptRecordingClient records the system prompt and tools of each request.
+type promptRecordingClient struct {
+	*mockAIClient
+	systemPrompts []string
+	toolCounts    []int
+	historyCalls  int
+}
+
+func (c *promptRecordingClient) SendMessageWithSystemPromptAndTools(_ context.Context, systemPrompt, _ string, _ []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+	c.systemPrompts = append(c.systemPrompts, systemPrompt)
+	c.toolCounts = append(c.toolCounts, len(availableTools))
+	return &types.Response{Content: "done", StopReason: types.StopReasonEndTurn}, nil
+}
+
+func (c *promptRecordingClient) SendMessageWithHistory(context.Context, []types.Message) (string, error) {
+	c.historyCalls++
+	return "done", nil
+}
+
+func TestChatModel_SkillPromptSentWhenSkillFiltersEveryTool(t *testing.T) {
+	model, _ := newSkillScopeModel(t, &skills.Skill{Name: "searcher", SystemPrompt: "SKILL-INSTRUCTIONS", AllowedTools: []string{"web_search"}})
+	client := &promptRecordingClient{mockAIClient: &mockAIClient{model: "test-model", maxTokens: 4096}}
+	model.client = client
+	require.Empty(t, model.availableTools(), "the skill allows only a tool that is not registered")
+
+	msg := model.getAIResponseWithContext("hello", context.Background())()
+
+	assert.IsType(t, aiResponseMsg{}, msg)
+	require.Len(t, client.systemPrompts, 1, "the system-prompt path is used")
+	assert.Contains(t, client.systemPrompts[0], "SKILL-INSTRUCTIONS")
+	assert.Equal(t, []int{0}, client.toolCounts, "disallowed tools are not restored")
+	assert.Zero(t, client.historyCalls)
+}

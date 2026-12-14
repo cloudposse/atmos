@@ -144,9 +144,15 @@ The S3 backend provisioner creates buckets with hardcoded security best practice
 - **Locking**: Native S3 locking (Terraform 1.10+, no DynamoDB required)
 - **Tags**: Automatic resource tags (`Name`, `ManagedBy=Atmos`)
 
-When the bucket already exists, Atmos never weakens it. Versioning is enabled and public access is blocked,
+Automatic provisioning only creates a bucket that does not exist: when the bucket already exists it is skipped
+and none of these settings are changed. To apply them to an existing bucket, run `atmos terraform backend create`
+or `atmos terraform backend update`.
+
+When the bucket already exists and one of those commands runs, Atmos never weakens it. Versioning is enabled and public access is blocked,
 but an existing default encryption (for example SSE-KMS) is kept, and AES-256 is applied only when the bucket
-has no default encryption. Existing tags are kept; `Name` and `ManagedBy=Atmos` are added or updated.
+has no default encryption. Existing tags are kept; `Name` and `ManagedBy=Atmos` are added or updated. S3 allows
+at most 50 tags per bucket, so when custom tags leave no room for a standard tag, that tag is skipped and a
+warning is logged; custom tags are never removed.
 
 **Required Configuration:**
 
