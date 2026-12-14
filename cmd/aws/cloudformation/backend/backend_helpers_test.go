@@ -194,12 +194,20 @@ func (f *fakeS3Client) PutBucketVersioning(_ context.Context, _ *s3.PutBucketVer
 	return &s3.PutBucketVersioningOutput{}, nil
 }
 
+func (f *fakeS3Client) GetBucketEncryption(_ context.Context, _ *s3.GetBucketEncryptionInput, _ ...func(*s3.Options)) (*s3.GetBucketEncryptionOutput, error) {
+	return &s3.GetBucketEncryptionOutput{}, nil
+}
+
 func (f *fakeS3Client) PutBucketEncryption(_ context.Context, _ *s3.PutBucketEncryptionInput, _ ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error) {
 	return &s3.PutBucketEncryptionOutput{}, nil
 }
 
 func (f *fakeS3Client) PutPublicAccessBlock(_ context.Context, _ *s3.PutPublicAccessBlockInput, _ ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error) {
 	return &s3.PutPublicAccessBlockOutput{}, nil
+}
+
+func (f *fakeS3Client) GetBucketTagging(_ context.Context, _ *s3.GetBucketTaggingInput, _ ...func(*s3.Options)) (*s3.GetBucketTaggingOutput, error) {
+	return &s3.GetBucketTaggingOutput{}, nil
 }
 
 func (f *fakeS3Client) PutBucketTagging(_ context.Context, _ *s3.PutBucketTaggingInput, _ ...func(*s3.Options)) (*s3.PutBucketTaggingOutput, error) {

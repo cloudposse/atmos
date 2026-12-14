@@ -746,7 +746,7 @@ backends, the toolchain installer, and the aqua-registry client).
 
   <dt>`ATMOS_AI_SEND_CONTEXT`</dt>
   <dd>
-    Control whether stack configurations are sent to the AI provider for context-aware answers. Default: `false`.
+    Control whether stack configurations are sent to the AI provider for context-aware answers (`true` or `false`). Overrides `ai.send_context`. When `ai.prompt_on_send` is `true`, Atmos still asks before sending. Default: `false`.
   </dd>
 
   <dt>`ATMOS_AI_MCP`</dt>

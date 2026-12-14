@@ -795,7 +795,10 @@ provision:
 
 Only `apply` and `deploy` create missing buckets automatically. This check does
 not change an existing bucket. Explicit `backend create` and `backend update`
-reapply versioning, encryption, public-access blocking, and tags.
+reapply versioning and public-access blocking, apply AES-256 encryption only
+when the bucket has no default encryption (an existing SSE-KMS configuration is
+kept), and add or update the `Name` and `ManagedBy` tags without removing other
+tags.
 
 The `validate`, `diff`/`plan`, and `changeset create` commands can upload oversized
 templates, but do not create buckets. Create the bucket before running them.

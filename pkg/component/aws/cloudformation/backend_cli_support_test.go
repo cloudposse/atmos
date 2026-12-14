@@ -114,7 +114,7 @@ func TestS3BackendStatusUsesSnakeCaseKeys(t *testing.T) {
 	assert.Equal(t, want, fromYAML)
 }
 
-// ProvisionS3BackendTarget must report the "settings will be replaced" warning before the
+// ProvisionS3BackendTarget must report the existing-bucket defaults warning before the
 // final success line, so the last line describes the completed result.
 func TestProvisionS3BackendTarget_WarnsBeforeSuccess(t *testing.T) {
 	tests := []struct {
@@ -145,7 +145,7 @@ func TestProvisionS3BackendTarget_WarnsBeforeSuccess(t *testing.T) {
 			text := normalizeUIOutput(out)
 			success := strings.Index(text, "Provisioned S3 backend")
 			require.GreaterOrEqual(t, success, 0, text)
-			warning := strings.Index(text, "Tags will be replaced")
+			warning := strings.Index(text, "Applying Atmos defaults to existing bucket")
 			if tt.wantWarnings {
 				require.GreaterOrEqual(t, warning, 0, text)
 				assert.Less(t, warning, success, "warnings must print before the success line")

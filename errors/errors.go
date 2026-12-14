@@ -316,6 +316,11 @@ var (
 	ErrGCSBucketRequired         = errors.New("bucket is required for gcs backend")
 	ErrInvalidBackendConfig      = errors.New("invalid backend configuration")
 
+	// S3 backend provisioning (existing bucket settings) and AWS SAML role selection errors.
+	ErrReadBucketEncryption   = errors.New("failed to read bucket default encryption")
+	ErrReadBucketTags         = errors.New("failed to read bucket tags")
+	ErrSAMLRoleNotInAssertion = errors.New("the role to assume is not in the SAML assertion")
+
 	// Azure Blob Storage specific errors.
 	ErrGetBlobFromAzure       = errors.New("failed to get blob from Azure Blob Storage")
 	ErrReadAzureBlobBody      = errors.New("failed to read Azure blob body")
@@ -476,4 +481,7 @@ var (
 	ErrInvalidHelmPluginSpec = errors.New("invalid helm plugin specification")
 	ErrHelmPluginInstall     = errors.New("helm plugin installation failed")
 	ErrHelmBinaryNotFound    = errors.New("helm binary not found")
+
+	// AI tool scope errors.
+	ErrAIToolNotInSkill = errors.New("tool is not in the active skill's allowed tools")
 )

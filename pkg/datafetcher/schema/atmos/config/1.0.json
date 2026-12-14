@@ -621,7 +621,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Send stack configurations with each `atmos ai ask` question (ATMOS_AI_SEND_CONTEXT overrides it). Secrets are masked before sending"
         },
         "prompt_on_send": {
           "anyOf": [
@@ -634,7 +635,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Ask for confirmation before stack configurations are sent. Without an interactive terminal nothing is sent"
         },
         "timeout_seconds": {
           "anyOf": [

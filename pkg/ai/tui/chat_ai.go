@@ -268,11 +268,8 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 		// Apply instructions context if available by prepending a system message.
 		messages = m.prependMemoryContext(messages)
 
-		// Check if tools are available.
-		var availableTools []tools.Tool
-		if m.executor != nil {
-			availableTools = m.executor.ListTools()
-		}
+		// Check if tools are available (narrowed to the active skill's allowed tools).
+		availableTools := m.availableTools()
 
 		// Use tool calling if tools are available.
 		if len(availableTools) > 0 {
@@ -318,6 +315,24 @@ func (m *ChatModel) sendAIRequestNoTools(ctx context.Context, messages []aiTypes
 	return resp, err
 }
 
+// toolScope returns the active skill as a tool scope, or nil when no skill is active. The
+// skill's allowed tools limit what is offered and run, and its restricted tools prompt.
+func (m *ChatModel) toolScope() tools.Scope {
+	if m.currentSkill == nil {
+		return nil
+	}
+	return m.currentSkill
+}
+
+// availableTools returns the tools offered to the model: every registered tool, narrowed
+// to the active skill's allowed tools when the skill lists any.
+func (m *ChatModel) availableTools() []tools.Tool {
+	if m.executor == nil {
+		return nil
+	}
+	return tools.FilterTools(m.executor.ListTools(), m.toolScope())
+}
+
 // executeToolCalls executes tool calls and returns the results.
 func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.ToolCall) []*tools.Result {
 	results := make([]*tools.Result, len(toolCalls))
@@ -327,7 +342,7 @@ func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.To
 		m.sendTurnStepStarted(turnStepKindTool, formatToolStepLabel(toolCall))
 
 		// Execute the tool.
-		result, err := m.executor.Execute(ctx, toolCall.Name, toolCall.Input)
+		result, err := m.executor.Execute(ctx, toolCall.Name, toolCall.Input, tools.WithScope(m.toolScope()))
 		if err != nil {
 			results[i] = &tools.Result{
 				Success: false,

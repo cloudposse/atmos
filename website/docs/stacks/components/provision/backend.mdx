@@ -144,6 +144,10 @@ The S3 backend provisioner creates buckets with hardcoded security best practice
 - **Locking**: Native S3 locking (Terraform 1.10+, no DynamoDB required)
 - **Tags**: Automatic resource tags (`Name`, `ManagedBy=Atmos`)
 
+When the bucket already exists, Atmos never weakens it. Versioning is enabled and public access is blocked,
+but an existing default encryption (for example SSE-KMS) is kept, and AES-256 is applied only when the bucket
+has no default encryption. Existing tags are kept; `Name` and `ManagedBy=Atmos` are added or updated.
+
 **Required Configuration:**
 
 <File title="stacks/catalog/vpc.yaml">
@@ -303,8 +307,10 @@ For S3 backend provisioning, the identity needs these permissions:
         "s3:CreateBucket",
         "s3:HeadBucket",
         "s3:PutBucketVersioning",
+        "s3:GetEncryptionConfiguration",
         "s3:PutBucketEncryption",
         "s3:PutBucketPublicAccessBlock",
+        "s3:GetBucketTagging",
         "s3:PutBucketTagging"
       ],
       "Resource": "arn:aws:s3:::my-terraform-state*"

@@ -17,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
 	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/agent/openai"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -219,7 +220,7 @@ func successMessage(skillNames []string) string {
 	return "AI analysis complete"
 }
 
-// buildAnalysisPrompt constructs the prompt for AI analysis.
+// buildAnalysisPrompt constructs the prompt for AI analysis, with secrets masked.
 func buildAnalysisPrompt(input *AnalysisInput) string {
 	defer perf.Track(nil, "analyze.buildAnalysisPrompt")()
 
@@ -273,7 +274,9 @@ func buildAnalysisPrompt(input *AnalysisInput) string {
 		b.WriteString("Please provide a concise summary and analysis of the command output above.\n")
 	}
 
-	return b.String()
+	// Mask the whole prompt once before it leaves the process. Captured output, the command
+	// line, and the error text can all carry secrets, and the terminal copy was masked separately.
+	return iolib.MaskString(b.String())
 }
 
 // writeStream writes a labeled code block to the builder if the stream has non-whitespace content.

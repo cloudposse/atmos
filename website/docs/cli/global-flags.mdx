@@ -380,6 +380,7 @@ These flags are available for every Atmos command:
         Enable AI-powered analysis of command output.
         - Default: `false`
         - When enabled, command output is automatically sent to the configured AI provider for analysis
+        - Secrets in the command line, captured output, and error message are masked before they are sent, with the same [secret masking](/cli/configuration/settings/mask) as terminal output (turned off by `--mask=false`)
         - Requires AI configuration in `atmos.yaml` (provider, model, API key)
         - Can also use `ATMOS_AI` environment variable
         - Works with any command that produces output (e.g., `terraform plan`, `describe stacks`)
@@ -866,6 +867,8 @@ All global flags can be set using environment variables. The precedence order is
         - When `true`, stack YAML files are read and included in AI prompts
         - **Privacy Note**: Enables sending repository configuration to external AI services
         - Takes precedence over `send_context` setting in `atmos.yaml`
+        - When `prompt_on_send` is `true`, Atmos still asks before sending, and sends nothing when no interactive terminal is available
+        - Secrets are masked before the files are sent
     </dd>
 </dl>
 

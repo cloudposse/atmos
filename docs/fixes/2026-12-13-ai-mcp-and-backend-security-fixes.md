@@ -1,0 +1,81 @@
+# Fix: AI tool permissions, MCP server policy, context consent, SAML role selection and backend defaults
+
+**Date:** 2026-12-13
+
+## Summary
+
+Several AI, MCP and provisioning paths did less than their documentation promised:
+
+- Read-only AI tools skipped the permission checker, so `ai.tools.blocked_tools` and
+  `ai.tools.restricted_tools` had no effect on them.
+- `atmos mcp start` ran every tool without any permission check, ignoring `blocked_tools`.
+- Tool output and the stack context sent to AI providers were not masked.
+- `ai.send_context` / `ai.prompt_on_send` were partly ignored: context was sent based on a keyword
+  heuristic, and `ATMOS_AI_SEND_CONTEXT` was not bound.
+- Skill `allowed_tools` / `restricted_tools` were not enforced in chat.
+- The Codex CLI provider passed the sandbox-bypass flag whenever MCP servers were configured, even without
+  `full_auto`.
+- A SAML `assume_role` that did not match any role in the assertion silently fell back to the first role.
+- `backend create` / `backend update` overwrote the encryption of an existing S3 bucket and replaced its tags.
+
+All of these now behave as documented.
+
+## Context
+
+- AI tools are executed through `pkg/ai/tools/executor.go`; the checker in `pkg/ai/tools/permission/` was
+  only consulted for tools that declared `RequiresPermission() == true`, so blocked read-only tools ran.
+- The MCP server built its own executor without a checker and had no non-interactive prompter, so there was
+  no way to deny a restricted tool over stdio/HTTP.
+- `GatherStackContext` and `--ai` analysis prompts embedded raw stack config and command output.
+- SAML role selection matched by substring and returned the first role when nothing matched.
+- The S3 backend provisioner always applied its default encryption and tags, also to buckets it did not create.
+
+## Changes
+
+- Tool permissions (`pkg/ai/tools/permission/`, `pkg/ai/tools/executor.go`, `pkg/ai/tools/scope.go`):
+  - The checker runs for every tool. Order: `yolo` mode, blocked tools, mode, allowed tools, restricted tools,
+    then the tool's own `RequiresPermission()`.
+  - New non-interactive prompter denies tools that need confirmation, with a hint naming the setting to change.
+  - Tool output is masked before it is returned to the model or the MCP client.
+  - Skill `allowed_tools` / `restricted_tools` scope the tools offered in chat (`pkg/ai/tui/chat_ai.go`).
+- MCP server (`cmd/mcp/server/start.go`, `pkg/mcp/adapter.go`):
+  - Uses the shared checker in non-interactive mode. An unset `ai.tools.mode` means allow, but blocked tools
+    are always refused and restricted tools are denied with a hint. `mode: yolo` restores the previous
+    unrestricted behavior. An invalid mode makes `atmos mcp start` fail.
+  - Denials are returned as MCP error results with hint lines.
+- `atmos aws security analyze --ai` registers only read-only tools (`cmd/aws/security/ai_tools.go`,
+  `pkg/ai/tools/atmos/setup.go`).
+- Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
+  - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
+    Fixed a redaction replacement that dropped the key name.
+  - Context is sent only when `ai.send_context` is true; with `ai.prompt_on_send` the user is asked first, and
+    without a TTY nothing is sent and a warning is shown. The keyword heuristic is removed.
+  - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).
+- Codex CLI provider (`pkg/ai/agent/codexcli/client.go`): the sandbox bypass is used only with `full_auto`;
+  otherwise MCP tools run with Codex's own approval policy and an info hint explains how to opt in.
+- SAML (`pkg/auth/providers/aws/saml.go`): `assume_role` must match a role ARN in the assertion exactly
+  (case- and whitespace-insensitive). A mismatch returns `ErrSAMLRoleNotInAssertion` with the available roles.
+  The first role is used only when no `assume_role` is set.
+- S3 backend provisioning (`pkg/provisioner/backend/s3.go`, new `s3_defaults.go`): an existing bucket keeps
+  its encryption configuration and its tags are merged with the Atmos defaults. This needs
+  `s3:GetEncryptionConfiguration` and `s3:GetBucketTagging`. New errors `ErrReadBucketEncryption`,
+  `ErrReadBucketTags`.
+- Schema descriptions (`pkg/schema/ai.go`, `pkg/datafetcher/schema/atmos/config/1.0.json`) and docs for AI
+  configuration, tools, skills, MCP server, providers, environment variables, global flags, auth providers,
+  backend provisioning and the CloudFormation backend commands.
+
+## Validation
+
+- `go build ./...`, `go vet` on the changed packages and `gofumpt -l` on the changed files: clean.
+- `go test` on `./pkg/ai/... ./pkg/mcp/... ./cmd/mcp/... ./cmd/ai/... ./cmd/aws/... ./pkg/aws/security/...
+  ./pkg/auth/... ./pkg/provisioner/backend/... ./pkg/config/... ./pkg/component/aws/cloudformation/...
+  ./errors/... ./pkg/datafetcher/... ./pkg/schema/...`: all passed.
+- New and updated tests cover the checker order, blocked read-only tools, the non-interactive prompter, output
+  masking, skill scoping, MCP mode handling and error results, context masking and consent (TTY, no TTY,
+  env var), the Codex bypass, exact SAML role matching, and encryption/tag preservation for existing buckets.
+- `golangci-lint` could not be run locally; CI runs it.
+- Website build: `cd website && npm run build`.
+
+## Follow-ups
+
+None.

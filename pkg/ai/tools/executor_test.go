@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
 )
 
@@ -249,13 +250,29 @@ func TestExecute_NoPermissionRequired(t *testing.T) {
 	}
 	require.NoError(t, registry.Register(tool))
 
-	// Even deny mode allows tools that don't require permission.
-	permChecker := permission.NewChecker(&permission.Config{Mode: permission.ModeDeny}, nil)
+	// Prompt mode runs a tool that needs no approval without a prompter.
+	permChecker := permission.NewChecker(&permission.Config{Mode: permission.ModePrompt}, nil)
 	exec := NewExecutor(registry, permChecker, DefaultTimeout)
 
 	result, err := exec.Execute(context.Background(), "open_tool", nil)
 	require.NoError(t, err)
 	assert.True(t, result.Success)
+}
+
+func TestExecute_DenyModeRefusesReadOnlyTool(t *testing.T) {
+	registry := NewRegistry()
+	tool := &executableTool{
+		name:   "open_tool",
+		result: &Result{Success: true, Output: "ok"},
+	}
+	require.NoError(t, registry.Register(tool))
+
+	// Deny mode disables every tool, read-only tools included.
+	permChecker := permission.NewChecker(&permission.Config{Mode: permission.ModeDeny}, nil)
+	exec := NewExecutor(registry, permChecker, DefaultTimeout)
+
+	_, err := exec.Execute(context.Background(), "open_tool", nil)
+	require.ErrorIs(t, err, errUtils.ErrAIToolsDisabled)
 }
 
 func TestExecuteBatch_Success(t *testing.T) {

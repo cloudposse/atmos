@@ -1,0 +1,247 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+)
+
+const (
+	// Standard tags that Atmos sets on every bucket it provisions.
+	tagKeyName        = "Name"
+	tagKeyManagedBy   = "ManagedBy"
+	tagValueManagedBy = "Atmos"
+
+	// S3 error codes returned when a bucket has no default encryption or no tags.
+	s3ErrCodeNoEncryptionConfig = "ServerSideEncryptionConfigurationNotFoundError"
+	s3ErrCodeNoTagSet           = "NoSuchTagSet"
+)
+
+// applyS3BucketDefaults applies hardcoded defaults to an S3 bucket.
+//
+// On a new bucket (alreadyExisted=false) it sets:
+// - Versioning: ENABLED
+// - Encryption: AES-256 (SSE-S3)
+// - Public Access: BLOCKED (all 4 settings)
+// - Tags: Name=<bucket> and ManagedBy=Atmos
+//
+// On a bucket that already existed (alreadyExisted=true) it only strengthens the bucket and never
+// weakens or removes existing settings:
+//   - Versioning: ENABLED
+//   - Encryption: an existing default encryption (for example SSE-KMS) is kept; AES-256 is applied
+//     only when the bucket has no default encryption
+//   - Public Access: BLOCKED (all 4 settings)
+//   - Tags: existing tags are kept; Name and ManagedBy are added or updated
+//
+// If the bucket already existed, a warning is returned to inform the user which settings are
+// applied. Warnings are returned instead of printed directly to avoid concurrent output issues
+// when called inside a spinner.
+func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
+	var warnings []string
+
+	// Collect warning if modifying pre-existing bucket settings.
+	if alreadyExisted {
+		warnings = append(warnings, existingBucketWarning(bucket))
+	}
+
+	// 1. Enable versioning (ALWAYS).
+	if err := enableVersioning(ctx, client, bucket); err != nil {
+		return nil, fmt.Errorf(errFormat, errUtils.ErrEnableVersioning, err)
+	}
+
+	// Skip operations not supported by gofakes3 during testing.
+	// These are tested separately with mocks in s3_test.go and s3_defaults_test.go.
+	if getS3SkipUnsupportedTestOps() {
+		return warnings, nil
+	}
+
+	// 2. Ensure default encryption, keeping any existing configuration of an existing bucket.
+	if err := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted); err != nil {
+		return nil, err
+	}
+
+	// 3. Block public access (ALWAYS).
+	if err := blockPublicAccess(ctx, client, bucket); err != nil {
+		return nil, fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
+	}
+
+	// 4. Apply standard tags, merged into the existing tags of an existing bucket.
+	if err := ensureStandardTags(ctx, client, bucket, alreadyExisted); err != nil {
+		return nil, err
+	}
+
+	return warnings, nil
+}
+
+// existingBucketWarning describes the settings applied to a bucket that already existed.
+func existingBucketWarning(bucket string) string {
+	return fmt.Sprintf("Applying Atmos defaults to existing bucket `%s`\n\n"+
+		"- Versioning will be ENABLED\n"+
+		"- Public access will be BLOCKED (all 4 settings)\n"+
+		"- Existing default encryption is kept; AES-256 is applied only if the bucket has none\n"+
+		"- Tags Name and ManagedBy=Atmos will be added or updated; other tags are kept", bucket)
+}
+
+// ensureDefaultEncryption applies AES-256 default encryption to a new bucket, or to an existing
+// bucket that has no default encryption. An existing bucket's default encryption (for example
+// SSE-KMS) is never replaced.
+func ensureDefaultEncryption(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) error {
+	if alreadyExisted {
+		configured, err := hasDefaultEncryption(ctx, client, bucket)
+		if err != nil {
+			return fmt.Errorf(errFormat, errUtils.ErrReadBucketEncryption, err)
+		}
+		if configured {
+			return nil
+		}
+	}
+
+	if err := enableEncryption(ctx, client, bucket); err != nil {
+		return fmt.Errorf(errFormat, errUtils.ErrEnableEncryption, err)
+	}
+	return nil
+}
+
+// hasDefaultEncryption reports whether the bucket has a default encryption rule.
+func hasDefaultEncryption(ctx context.Context, client S3ClientAPI, bucket string) (bool, error) {
+	out, err := client.GetBucketEncryption(ctx, &s3.GetBucketEncryptionInput{Bucket: aws.String(bucket)})
+	if err != nil {
+		if hasS3ErrorCode(err, s3ErrCodeNoEncryptionConfig) {
+			return false, nil
+		}
+		return false, err
+	}
+	if out == nil || out.ServerSideEncryptionConfiguration == nil {
+		return false, nil
+	}
+	for _, rule := range out.ServerSideEncryptionConfiguration.Rules {
+		if rule.ApplyServerSideEncryptionByDefault != nil && rule.ApplyServerSideEncryptionByDefault.SSEAlgorithm != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ensureStandardTags sets the Name and ManagedBy tags. On an existing bucket the existing tags are
+// read first and kept, so user tags are never removed.
+func ensureStandardTags(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) error {
+	var existing []types.Tag
+	if alreadyExisted {
+		tags, err := bucketTags(ctx, client, bucket)
+		if err != nil {
+			return fmt.Errorf(errFormat, errUtils.ErrReadBucketTags, err)
+		}
+		existing = tags
+	}
+
+	if err := applyTags(ctx, client, bucket, mergeStandardTags(existing, bucket)); err != nil {
+		return fmt.Errorf(errFormat, errUtils.ErrApplyTags, err)
+	}
+	return nil
+}
+
+// bucketTags returns the bucket's tags, or none when the bucket has no tag set.
+func bucketTags(ctx context.Context, client S3ClientAPI, bucket string) ([]types.Tag, error) {
+	out, err := client.GetBucketTagging(ctx, &s3.GetBucketTaggingInput{Bucket: aws.String(bucket)})
+	if err != nil {
+		if hasS3ErrorCode(err, s3ErrCodeNoTagSet) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if out == nil {
+		return nil, nil
+	}
+	return out.TagSet, nil
+}
+
+// mergeStandardTags returns a new tag set holding the existing tags with Name and ManagedBy added
+// or updated. Existing tags keep their order; missing standard tags are appended. The input slice
+// is not modified.
+func mergeStandardTags(existing []types.Tag, bucket string) []types.Tag {
+	standard := []types.Tag{
+		{Key: aws.String(tagKeyName), Value: aws.String(bucket)},
+		{Key: aws.String(tagKeyManagedBy), Value: aws.String(tagValueManagedBy)},
+	}
+
+	merged := make([]types.Tag, 0, len(existing)+len(standard))
+	merged = append(merged, existing...)
+	for _, tag := range standard {
+		replaced := false
+		for i := range merged {
+			if aws.ToString(merged[i].Key) == aws.ToString(tag.Key) {
+				merged[i] = tag
+				replaced = true
+			}
+		}
+		if !replaced {
+			merged = append(merged, tag)
+		}
+	}
+	return merged
+}
+
+// hasS3ErrorCode reports whether err is an S3 API error with the given code.
+func hasS3ErrorCode(err error, code string) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == code
+}
+
+// enableVersioning enables versioning on an S3 bucket.
+func enableVersioning(ctx context.Context, client S3ClientAPI, bucket string) error {
+	_, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
+		Bucket: aws.String(bucket),
+		VersioningConfiguration: &types.VersioningConfiguration{
+			Status: types.BucketVersioningStatusEnabled,
+		},
+	})
+	return err
+}
+
+// enableEncryption enables AES-256 encryption on an S3 bucket.
+func enableEncryption(ctx context.Context, client S3ClientAPI, bucket string) error {
+	_, err := client.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
+		Bucket: aws.String(bucket),
+		ServerSideEncryptionConfiguration: &types.ServerSideEncryptionConfiguration{
+			Rules: []types.ServerSideEncryptionRule{
+				{
+					ApplyServerSideEncryptionByDefault: &types.ServerSideEncryptionByDefault{
+						SSEAlgorithm: types.ServerSideEncryptionAes256,
+					},
+					// Note: BucketKeyEnabled only applies to SSE-KMS, not AES-256.
+				},
+			},
+		},
+	})
+	return err
+}
+
+// blockPublicAccess blocks all public access to an S3 bucket.
+func blockPublicAccess(ctx context.Context, client S3ClientAPI, bucket string) error {
+	_, err := client.PutPublicAccessBlock(ctx, &s3.PutPublicAccessBlockInput{
+		Bucket: aws.String(bucket),
+		PublicAccessBlockConfiguration: &types.PublicAccessBlockConfiguration{
+			BlockPublicAcls:       aws.Bool(true),
+			BlockPublicPolicy:     aws.Bool(true),
+			IgnorePublicAcls:      aws.Bool(true),
+			RestrictPublicBuckets: aws.Bool(true),
+		},
+	})
+	return err
+}
+
+// applyTags replaces the bucket's tag set with the given tags.
+func applyTags(ctx context.Context, client S3ClientAPI, bucket string, tags []types.Tag) error {
+	_, err := client.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
+		Bucket:  aws.String(bucket),
+		Tagging: &types.Tagging{TagSet: tags},
+	})
+	return err
+}

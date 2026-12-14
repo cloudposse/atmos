@@ -213,6 +213,13 @@ ai:
       base_url: us-east-1
 ```
 
+With `ai.tools.enabled: true`, API providers can also call Atmos tools during the analysis to read
+component and stack configuration. Finding text comes from AWS, so the analysis offers only
+read-only tools (describe, list, read, validate); tools that write files, change configuration, or
+run commands are never offered. Nobody is asked during the analysis: `ai.tools.blocked` is enforced,
+and a tool in `ai.tools.restricted` is refused unless it is also in `ai.tools.allowed`. See
+[AI Tools Configuration](/cli/configuration/ai/tools).
+
 ## Related Commands
 
 <DocCardList items={[

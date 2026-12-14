@@ -1,0 +1,241 @@
+package ai
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// Compile-time sentinels for the schema fields these tests read.
+var _ = schema.AISettings{SendContext: true, PromptOnSend: true}
+
+const (
+	// Secret-looking values written into test stack files. None of them is a real credential.
+	testAWSAccessKeyID = "AKIAIOSFODNN7EXAMPLE"
+	testGitHubToken    = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	testPassword       = "hunter2-plaintext-password"
+	// A value with no recognizable shape: only masked because it is registered as a secret.
+	testRegisteredSecret = "registered-only-value-7f3c9a1e5b"
+)
+
+// secretStackContent is a stack manifest that mixes secrets with ordinary settings.
+const secretStackContent = `vars:
+  region: us-east-2
+  name: vpc
+  aws_access_key_id: ` + testAWSAccessKeyID + `
+  github_token_value: ` + testGitHubToken + `
+  password: ` + testPassword + `
+  endpoint_suffix: ` + testRegisteredSecret + `
+`
+
+// assertNoRawSecrets fails when any test secret reaches the gathered context.
+func assertNoRawSecrets(t *testing.T, gathered string) {
+	t.Helper()
+
+	for _, secret := range []string{testAWSAccessKeyID, testGitHubToken, testPassword, testRegisteredSecret} {
+		assert.NotContains(t, gathered, secret)
+	}
+	// Ordinary settings are still sent, so the context stays useful.
+	assert.Contains(t, gathered, "region: us-east-2")
+	assert.Contains(t, gathered, "name: vpc")
+}
+
+func TestGatherStackContext_RedactsSecrets(t *testing.T) {
+	iolib.RegisterSecret(testRegisteredSecret)
+
+	t.Run("legacy stack file path", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		stacksDir := filepath.Join(tmpDir, "stacks")
+		require.NoError(t, os.MkdirAll(stacksDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "prod.yaml"), []byte(secretStackContent), 0o600))
+
+		atmosConfig := &schema.AtmosConfiguration{
+			BasePath: tmpDir,
+			Stacks:   schema.Stacks{BasePath: "stacks"},
+		}
+
+		gathered, err := GatherStackContext(atmosConfig)
+
+		require.NoError(t, err)
+		require.Contains(t, gathered, "=== Atmos Stack Configurations ===")
+		assertNoRawSecrets(t, gathered)
+	})
+
+	t.Run("automatic discovery path", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "prod.yaml"), []byte(secretStackContent), 0o600))
+
+		atmosConfig := &schema.AtmosConfiguration{
+			BasePath: tmpDir,
+			Stacks:   schema.Stacks{BasePath: "stacks"},
+			AI: schema.AISettings{
+				Context: schema.AIContextSettings{
+					Enabled:     true,
+					AutoInclude: []string{"*.yaml"},
+					MaxFiles:    10,
+					MaxSizeMB:   1,
+				},
+			},
+		}
+
+		gathered, err := GatherStackContext(atmosConfig)
+
+		require.NoError(t, err)
+		require.Contains(t, gathered, "Project Files Context")
+		assertNoRawSecrets(t, gathered)
+	})
+}
+
+func TestGatherStackContext_KeepsContentWithoutSecrets(t *testing.T) {
+	tmpDir := t.TempDir()
+	stacksDir := filepath.Join(tmpDir, "stacks")
+	require.NoError(t, os.MkdirAll(stacksDir, 0o755))
+	content := "vars:\n  region: us-east-2\n  name: vpc\n  cidr_block: 10.0.0.0/16\n"
+	require.NoError(t, os.WriteFile(filepath.Join(stacksDir, "dev.yaml"), []byte(content), 0o600))
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: tmpDir,
+		Stacks:   schema.Stacks{BasePath: "stacks"},
+	}
+
+	gathered, err := GatherStackContext(atmosConfig)
+
+	require.NoError(t, err)
+	assert.Contains(t, gathered, content)
+	assert.NotContains(t, gathered, "MASKED")
+}
+
+func TestRedactSecrets(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		contains    []string
+		notContains []string
+	}{
+		{
+			name:        "AWS access key ID",
+			input:       "key: " + testAWSAccessKeyID,
+			contains:    []string{"AKIA****************"},
+			notContains: []string{testAWSAccessKeyID},
+		},
+		{
+			name:        "GitHub token",
+			input:       "value: " + testGitHubToken,
+			contains:    []string{"ghp_****************"},
+			notContains: []string{testGitHubToken},
+		},
+		{
+			name:        "private key header",
+			input:       "-----BEGIN RSA PRIVATE KEY-----",
+			contains:    []string{"-----BEGIN *** PRIVATE KEY-----"},
+			notContains: []string{"RSA PRIVATE KEY"},
+		},
+		{
+			name:        "password field",
+			input:       "password: " + testPassword,
+			contains:    []string{`password: "***MASKED***"`},
+			notContains: []string{testPassword},
+		},
+		{
+			name:     "ordinary text is unchanged",
+			input:    "region: us-east-2\nname: vpc",
+			contains: []string{"region: us-east-2\nname: vpc"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := RedactSecrets(tt.input)
+
+			for _, expected := range tt.contains {
+				assert.Contains(t, result, expected)
+			}
+			for _, unexpected := range tt.notContains {
+				assert.NotContains(t, result, unexpected)
+			}
+		})
+	}
+}
+
+// stubConsent replaces the consent prompt for one test and records whether it was shown.
+func stubConsent(t *testing.T, consent bool, err error) *bool {
+	t.Helper()
+
+	asked := false
+	original := consentPrompt
+	consentPrompt = func() (bool, error) {
+		asked = true
+		return consent, err
+	}
+	t.Cleanup(func() { consentPrompt = original })
+	return &asked
+}
+
+func TestShouldSendContext(t *testing.T) {
+	tests := []struct {
+		name         string
+		sendContext  bool
+		promptOnSend bool
+		consent      bool
+		consentErr   error
+		wantSend     bool
+		wantErr      error
+		wantAsked    bool
+	}{
+		{name: "send_context off sends nothing and never asks"},
+		{name: "prompt_on_send alone does not turn sending on", promptOnSend: true},
+		{name: "send_context on without prompt_on_send sends", sendContext: true, wantSend: true},
+		{
+			name: "prompt_on_send asks and sends on consent", sendContext: true, promptOnSend: true,
+			consent: true, wantSend: true, wantAsked: true,
+		},
+		{
+			name: "prompt_on_send asks and sends nothing when declined", sendContext: true, promptOnSend: true,
+			wantAsked: true,
+		},
+		{
+			name: "prompt_on_send without a terminal sends nothing", sendContext: true, promptOnSend: true,
+			consentErr: errUtils.ErrInteractiveNotAvailable, wantErr: errUtils.ErrInteractiveNotAvailable, wantAsked: true,
+		},
+		{
+			name: "aborted prompt is reported", sendContext: true, promptOnSend: true,
+			consentErr: errUtils.ErrUserAborted, wantErr: errUtils.ErrUserAborted, wantAsked: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			asked := stubConsent(t, tt.consent, tt.consentErr)
+			atmosConfig := &schema.AtmosConfiguration{
+				AI: schema.AISettings{SendContext: tt.sendContext, PromptOnSend: tt.promptOnSend},
+			}
+
+			send, err := ShouldSendContext(atmosConfig)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantSend, send)
+			assert.Equal(t, tt.wantAsked, *asked)
+		})
+	}
+}
+
+func TestShouldSendContext_NilConfig(t *testing.T) {
+	asked := stubConsent(t, true, nil)
+
+	send, err := ShouldSendContext(nil)
+
+	require.NoError(t, err)
+	assert.False(t, send)
+	assert.False(t, *asked)
+}

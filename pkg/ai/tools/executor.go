@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 )
 
 const (
@@ -35,27 +36,36 @@ func NewExecutor(registry *Registry, permChecker *permission.Checker, timeout ti
 	}
 }
 
-// Execute runs a tool with the given parameters.
-func (e *Executor) Execute(ctx context.Context, toolName string, params map[string]interface{}) (*Result, error) {
+// Execute runs a tool with the given parameters. Every call goes through the permission
+// checker, read-only tools included, so ai.tools.blocked and ai.tools.restricted apply to
+// all tools. The tool output is masked before it is returned, so registered secrets and
+// known secret patterns never reach the model or an MCP client.
+func (e *Executor) Execute(ctx context.Context, toolName string, params map[string]interface{}, opts ...ExecuteOption) (*Result, error) {
 	// Get tool from registry.
 	tool, err := e.registry.Get(toolName)
 	if err != nil {
 		return nil, err
 	}
 
-	// Check permissions.
-	if tool.RequiresPermission() || tool.IsRestricted() {
-		allowed, err := e.permChecker.CheckPermission(ctx, tool, params)
-		if err != nil {
-			return nil, fmt.Errorf("permission check failed: %w", err)
-		}
+	options := newExecuteOptions(opts)
 
-		if !allowed {
-			return &Result{
-				Success: false,
-				Error:   errUtils.ErrAIToolExecutionDenied,
-			}, errUtils.ErrAIToolExecutionDenied
-		}
+	// An active scope (for example a skill's allowed tools) can rule the tool out entirely.
+	if !options.permits(toolName) {
+		notInScope := fmt.Errorf("%w: %s", errUtils.ErrAIToolNotInSkill, toolName)
+		return &Result{Success: false, Error: notInScope}, notInScope
+	}
+
+	// Check permissions.
+	allowed, err := e.permChecker.CheckPermission(ctx, options.permissionView(tool), params)
+	if err != nil {
+		return nil, fmt.Errorf("permission check failed: %w", err)
+	}
+
+	if !allowed {
+		return &Result{
+			Success: false,
+			Error:   errUtils.ErrAIToolExecutionDenied,
+		}, errUtils.ErrAIToolExecutionDenied
 	}
 
 	// Create timeout context.
@@ -69,6 +79,10 @@ func (e *Executor) Execute(ctx context.Context, toolName string, params map[stri
 			Success: false,
 			Error:   fmt.Errorf("%w: %w", errUtils.ErrAIToolExecutionFailed, err),
 		}, err
+	}
+
+	if result != nil {
+		result.Output = iolib.MaskString(result.Output)
 	}
 
 	return result, nil
@@ -123,11 +137,11 @@ func cleanToolName(name string) string {
 }
 
 // ExecuteBatch runs multiple tools in sequence.
-func (e *Executor) ExecuteBatch(ctx context.Context, calls []ToolCall) ([]*Result, error) {
+func (e *Executor) ExecuteBatch(ctx context.Context, calls []ToolCall, opts ...ExecuteOption) ([]*Result, error) {
 	results := make([]*Result, len(calls))
 
 	for i, call := range calls {
-		result, err := e.Execute(ctx, call.Tool, call.Params)
+		result, err := e.Execute(ctx, call.Tool, call.Params, opts...)
 		if err != nil {
 			// Continue with other tools even if one fails.
 			results[i] = &Result{

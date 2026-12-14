@@ -106,6 +106,10 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 		} else {
 			client.hasMCPServers = true
 			ui.Info(fmt.Sprintf("MCP servers configured: %d (in ~/.codex/config.toml)", len(client.mcpServers)))
+			if !client.fullAuto {
+				ui.Info("Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. " +
+					"Set `ai.providers.codex-cli.full_auto: true` to auto-approve them (this also turns off the Codex sandbox).")
+			}
 		}
 	}
 
@@ -118,14 +122,16 @@ func (c *Client) buildArgs() []string {
 	if c.model != "" && c.model != ProviderName {
 		args = append(args, "-m", c.model)
 	}
-	// When MCP servers are configured, use --dangerously-bypass-approvals-and-sandbox
-	// because --full-auto only auto-approves file writes, not MCP tool calls.
-	if c.hasMCPServers {
-		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-	} else if c.fullAuto {
-		args = append(args, "--full-auto")
+	// Approvals and the sandbox stay on unless the user opts in with full_auto.
+	if !c.fullAuto {
+		return args
 	}
-	return args
+	// With MCP servers, use --dangerously-bypass-approvals-and-sandbox because
+	// --full-auto only auto-approves file writes, not MCP tool calls.
+	if c.hasMCPServers {
+		return append(args, "--dangerously-bypass-approvals-and-sandbox")
+	}
+	return append(args, "--full-auto")
 }
 
 // SendMessage sends a prompt to Codex CLI and returns the response.

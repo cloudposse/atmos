@@ -90,10 +90,10 @@ ai:
   <dd>When non-empty, restricts which Atmos tools are registered — only tools matching one of these name patterns are registered; other Atmos tools are unavailable this session. Listed tools also skip the confirmation prompt. Supports wildcard patterns like `atmos_describe_*`. Empty/unset (default: `[]`) means every tool is registered, subject to normal confirmation rules.</dd>
 
   <dt>`tools.restricted`</dt>
-  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Use this to protect write and execute operations.</dd>
+  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). This includes read-only tools, which otherwise run without a prompt. Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security`), a restricted tool is refused unless it is also in `allowed`. Use this to protect write and execute operations, or read-only tools whose output you want to review first.</dd>
 
   <dt>`tools.blocked`</dt>
-  <dd>List of tools denied by Atmos’s permission checker (default: `[]`), except when `mode: yolo` bypasses the check. CLI-provider requests that are approved natively or preapproved by the provider do not reach this checker.</dd>
+  <dd>List of tools denied by Atmos’s permission checker (default: `[]`), read-only tools included, except when `mode: yolo` bypasses the check. CLI-provider requests that are approved natively or preapproved by the provider do not reach this checker.</dd>
 
   <dt>`tools.yolo_mode` (deprecated)</dt>
   <dd>Deprecated alias for `mode: yolo` when set to `true`. Ignored when `mode` is set.</dd>
@@ -109,9 +109,15 @@ Existing `yolo_mode` and `require_confirmation` settings keep working. Replace t
 ### MCP Server Note
 
 `atmos mcp start` always registers tools (subject to `tools.allowed`/`restricted`/`blocked`)
-regardless of `tools.enabled` — `mcp.enabled: true` is that command's own, sufficient opt-in.
+regardless of `tools.enabled` - `mcp.enabled: true` is that command's own, sufficient opt-in.
 `tools.enabled` only gates `atmos ai chat`/`ask`/`exec`'s own tool-use loop. See
 [MCP Configuration](/cli/configuration/mcp).
+
+The MCP server never prompts, because stdio carries the protocol and the MCP client confirms each
+call. With `mode` unset it behaves as `allow`; `blocked` is always enforced; restricted tools are
+refused unless they are also in `allowed`; an explicit `mode: require_confirmation` refuses tools
+that need approval; and `mode: yolo` runs everything. A refused call returns an error result with a
+hint. See [MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
 
 ## Available Tools
 
@@ -343,7 +349,7 @@ See [Web Search](/cli/configuration/ai#web-search) in the AI configuration refer
 
 <dl>
   <dt>**Prompt** (default)</dt>
-  <dd>Set `mode: require_confirmation`. Ask before each tool execution that needs approval. The most secure mode.</dd>
+  <dd>Set `mode: require_confirmation`. Ask before each tool execution that needs approval (tools that write, execute commands, or reach the network) and before every restricted tool. Read-only tools that are not restricted run without a prompt. The most secure mode.</dd>
 
   <dt>**Allow**</dt>
   <dd>Set `mode: allow`. Run tools without prompting. Tools in `blocked` are still denied.</dd>
@@ -359,13 +365,20 @@ matching tools are registered in the first place. Everything below only applies 
 made it that far:
 
 ```
-1. mode: yolo?     → Yes → Execute immediately
-2. Blocked?        → Yes → Deny
-3. mode: allow?    → Yes → Execute without prompt
-4. Allowed list?   → Yes → Execute without prompt
-5. Restricted?     → Yes → Always prompt
-6. Default         → Prompt
+1. mode: yolo?        → Yes → Execute immediately
+2. Blocked?           → Yes → Deny
+3. mode: allow?       → Yes → Execute without prompt
+4. Allowed list?      → Yes → Execute without prompt
+5. Restricted?        → Yes → Always prompt
+6. Needs approval?    → Yes → Prompt (tools that write, execute, or reach the network)
+7. Otherwise          → Execute without prompt (read-only tools)
 ```
+
+Every tool call goes through this flow, read-only tools included, so `blocked` and `restricted`
+apply to them too. When a prompt is needed and no terminal is available, the call fails: the
+AI gets a failed tool result and can explain what it could not do. Tool output is masked before
+it is sent back to the AI, so registered secrets and known secret patterns (such as AWS access
+keys and GitHub tokens) are not shared with the provider.
 
 The same flow applies to Atmos's own tool loop (API providers) and to approval requests
 delegated by the `claude-code` provider. Claude-native and provider-preapproved requests follow
@@ -453,26 +466,23 @@ Cached decisions apply to every command that uses the permission system, includi
 
 ## Skill-Specific Tool Access
 
-Each [AI skill](/cli/configuration/ai/skills) defines which tools it can use, creating a safety layer where specialized skills only perform actions relevant to their purpose.
+An [AI skill](/cli/configuration/ai/skills) can narrow tool access further while it is active in
+`atmos ai chat`:
 
 <dl>
-  <dt>**General**</dt>
-  <dd>Can read all, write all, execute all. Full access (respects global config).</dd>
+  <dt>`allowed_tools` (`allowed-tools` in `SKILL.md`)</dt>
+  <dd>When the list is non-empty, only these tools are offered to the AI, and a call to any other tool is refused. An empty list keeps every tool that `ai.tools` allows. Entries support the same wildcard patterns as `ai.tools`.</dd>
 
-  <dt>**atmos-stacks**</dt>
-  <dd>Can read stacks, components, files. No write or execute. Analysis only.</dd>
-
-  <dt>**atmos-components**</dt>
-  <dd>Can read components, files. Can write and execute (with confirmation). Code-focused.</dd>
-
-  <dt>**atmos-terraform**</dt>
-  <dd>Can read stacks, components, files. No write. Can execute (with confirmation). Plan/review only.</dd>
-
-  <dt>**atmos-validation**</dt>
-  <dd>Can read stacks, files, LSP. No write or execute. Validation only.</dd>
+  <dt>`restricted_tools` (`restricted-tools` in `SKILL.md`)</dt>
+  <dd>These tools prompt before they run, like entries in `ai.tools.restricted`.</dd>
 </dl>
 
-**Workflow tip:** Use different skills for different phases — analyze with `atmos-stacks`, refactor with `atmos-components`, validate with `atmos-validation`. Switch skills with **Ctrl+A** in the chat TUI.
+A skill can only narrow access: `ai.tools.blocked` and the rest of the permission flow still
+apply. The skills bundled with Atmos do not set either list, so they keep the full tool set
+that `ai.tools` allows.
+
+**Workflow tip:** Define read-only skills for analysis and give write-capable skills `restricted_tools`
+for their write and execute tools. Switch skills with **Ctrl+A** in the chat TUI.
 
 ## Security Best Practices
 

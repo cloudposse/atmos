@@ -66,11 +66,24 @@ The MCP server is **disabled by default**. Enabling AI features (`ai.enabled: tr
 
 ### Tool Settings
 
-The MCP server exposes tools configured in `ai.tools` — filtered/permissioned by `ai.tools.allowed`,
-`restricted`, and `blocked`, same as `atmos ai chat`. `ai.tools.enabled` does **not** gate the MCP
+The MCP server exposes tools configured in `ai.tools` - filtered/permissioned by `ai.tools.allowed`,
+`restricted`, and `blocked`, like `atmos ai chat`. `ai.tools.enabled` does **not** gate the MCP
 server, though: `mcp.enabled: true` is this command's own, sufficient opt-in, so tools are always
 registered for MCP regardless of `ai.tools.enabled`. See [AI Tools Configuration](/cli/configuration/ai/tools)
 for the full reference.
+
+The MCP server never prompts (stdio carries the protocol, and the MCP client confirms each call), so it
+applies the permission settings without asking anyone:
+
+- With `ai.tools.mode` unset, tools run as with `mode: allow`.
+- `ai.tools.blocked` is always enforced.
+- Restricted tools are refused unless they are also in `ai.tools.allowed`.
+- With `mode: require_confirmation`, tools that need approval are refused unless they are in `ai.tools.allowed`.
+- `mode: yolo` runs everything, including blocked tools.
+- An invalid `ai.tools.mode` stops `atmos mcp start`.
+
+A refused call comes back to the client as an error result with a hint. See
+[MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
 
 ---
 

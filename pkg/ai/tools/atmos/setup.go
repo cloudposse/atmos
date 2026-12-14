@@ -4,6 +4,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
 	"github.com/cloudposse/atmos/pkg/lsp/client"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -41,9 +42,32 @@ func isToolAllowed(atmosConfig *schema.AtmosConfiguration, toolName string) bool
 	return false
 }
 
+// RegisterReadOnlyTools registers only the Atmos tools that never need approval: tools
+// that read, describe, list, or validate. Tools that write files, change configuration,
+// run commands, or reach the network are left out, so a caller that cannot ask a person
+// (for example unattended AI analysis) never offers them to the model. As with
+// RegisterTools, a non-empty ai.tools.allowed list further limits the set.
+func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
+	defer perf.Track(atmosConfig, "atmos.RegisterReadOnlyTools")()
+
+	candidates := append(coreToolList(atmosConfig), writeAndExecutionToolList(atmosConfig)...)
+	readOnly := make([]tools.Tool, 0, len(candidates))
+	for _, t := range candidates {
+		if !t.RequiresPermission() && !t.IsRestricted() {
+			readOnly = append(readOnly, t)
+		}
+	}
+	return registerAll(registry, atmosConfig, readOnly)
+}
+
 // registerCoreTools registers read-only, introspection, and search tools.
 func registerCoreTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
-	coreTools := []tools.Tool{
+	return registerAll(registry, atmosConfig, coreToolList(atmosConfig))
+}
+
+// coreToolList builds the read-only, introspection, and search tools.
+func coreToolList(atmosConfig *schema.AtmosConfiguration) []tools.Tool {
+	return []tools.Tool{
 		NewReadComponentFileTool(atmosConfig),
 		NewReadStackFileTool(atmosConfig),
 		NewDescribeComponentTool(atmosConfig),
@@ -83,12 +107,16 @@ func registerCoreTools(registry *tools.Registry, atmosConfig *schema.AtmosConfig
 		NewValidateComponentTool(atmosConfig),
 		NewValidateFileTool(atmosConfig),
 	}
-	return registerAll(registry, atmosConfig, coreTools)
 }
 
 // registerWriteAndExecutionTools registers write, execution, and web search tools.
 func registerWriteAndExecutionTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
-	writeTools := []tools.Tool{
+	return registerAll(registry, atmosConfig, writeAndExecutionToolList(atmosConfig))
+}
+
+// writeAndExecutionToolList builds the write, execution, and web search tools.
+func writeAndExecutionToolList(atmosConfig *schema.AtmosConfiguration) []tools.Tool {
+	return []tools.Tool{
 		NewWriteComponentFileTool(atmosConfig),
 		NewTerraformComponentHCLEditTool(atmosConfig),
 		NewWriteStackFileTool(atmosConfig),
@@ -114,7 +142,6 @@ func registerWriteAndExecutionTools(registry *tools.Registry, atmosConfig *schem
 		NewToolchainRemoveTool(atmosConfig),
 		NewToolchainSetTool(atmosConfig),
 	}
-	return registerAll(registry, atmosConfig, writeTools)
 }
 
 // registerAll registers every tool in toolList that passes isToolAllowed to the registry.

@@ -307,45 +307,59 @@ func TestSendMessageWithToolsAndHistory_NotSupported(t *testing.T) {
 
 // resolveToolchainPATH tests are in pkg/ai/agent/base/config_test.go (ResolveToolchainPATH).
 
-func TestBuildArgs_Basic(t *testing.T) {
-	client := &Client{}
-	args := client.buildArgs()
-	assert.Equal(t, "exec", args[0])
-	assert.Contains(t, args, "--json")
-	assert.NotContains(t, args, "--full-auto")
-	assert.NotContains(t, args, "--dangerously-bypass-approvals-and-sandbox")
-}
+func TestBuildArgs(t *testing.T) {
+	const (
+		fullAutoFlag = "--full-auto"
+		bypassFlag   = "--dangerously-bypass-approvals-and-sandbox"
+	)
 
-func TestBuildArgs_WithModel(t *testing.T) {
-	client := &Client{model: "gpt-5.4-mini"}
-	args := client.buildArgs()
-	assert.Contains(t, args, "-m")
-	assert.Contains(t, args, "gpt-5.4-mini")
-}
+	tests := []struct {
+		name   string
+		client Client
+		want   []string
+	}{
+		{
+			name:   "defaults keep Codex approvals and sandbox",
+			client: Client{},
+			want:   []string{"exec", "--json"},
+		},
+		{
+			name:   "model is passed through",
+			client: Client{model: "gpt-5.4-mini"},
+			want:   []string{"exec", "--json", "-m", "gpt-5.4-mini"},
+		},
+		{
+			name:   "provider name as model is not passed",
+			client: Client{model: ProviderName},
+			want:   []string{"exec", "--json"},
+		},
+		{
+			name:   "full_auto without MCP servers uses full-auto",
+			client: Client{fullAuto: true},
+			want:   []string{"exec", "--json", fullAutoFlag},
+		},
+		{
+			name:   "MCP servers alone do not bypass approvals or the sandbox",
+			client: Client{hasMCPServers: true},
+			want:   []string{"exec", "--json"},
+		},
+		{
+			name:   "full_auto with MCP servers bypasses approvals so MCP tool calls run",
+			client: Client{fullAuto: true, hasMCPServers: true},
+			want:   []string{"exec", "--json", bypassFlag},
+		},
+		{
+			name:   "full_auto with MCP servers and a model",
+			client: Client{model: "gpt-5.4-mini", fullAuto: true, hasMCPServers: true},
+			want:   []string{"exec", "--json", "-m", "gpt-5.4-mini", bypassFlag},
+		},
+	}
 
-func TestBuildArgs_ModelSameAsProvider(t *testing.T) {
-	client := &Client{model: ProviderName}
-	args := client.buildArgs()
-	assert.NotContains(t, args, "-m")
-}
-
-func TestBuildArgs_FullAuto(t *testing.T) {
-	client := &Client{fullAuto: true}
-	args := client.buildArgs()
-	assert.Contains(t, args, "--full-auto")
-}
-
-func TestBuildArgs_MCPOverridesFullAuto(t *testing.T) {
-	client := &Client{fullAuto: true, hasMCPServers: true}
-	args := client.buildArgs()
-	assert.Contains(t, args, "--dangerously-bypass-approvals-and-sandbox")
-	assert.NotContains(t, args, "--full-auto")
-}
-
-func TestBuildArgs_MCPWithoutFullAuto(t *testing.T) {
-	client := &Client{hasMCPServers: true}
-	args := client.buildArgs()
-	assert.Contains(t, args, "--dangerously-bypass-approvals-and-sandbox")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.client.buildArgs())
+		})
+	}
 }
 
 func TestCollectAtmosEnvVars(t *testing.T) {

@@ -67,6 +67,10 @@ This creates an S3 bucket (if it doesn't exist) with:
 - Public access blocked
 - Resource tags applied
 
+If the bucket already exists, Atmos only strengthens it: versioning is enabled and public access is blocked,
+but an existing default encryption (for example SSE-KMS) is kept and existing tags are preserved. See
+[Hardcoded Defaults](#s3-aws) below.
+
 ### List Backends
 
 Inspect the merged backend configurations of concrete Terraform components in a stack:
@@ -345,6 +349,14 @@ components:
 - Locking: Native S3 locking (Terraform 1.10+)
 - Tags: `Name`, `ManagedBy=Atmos`
 
+**Existing Buckets:**
+
+When the bucket already exists, `backend create` and `backend update` never weaken it:
+- Versioning is enabled and public access is blocked, as for a new bucket.
+- An existing default encryption configuration (for example SSE-KMS with a customer-managed key) is kept.
+  AES-256 is applied only when the bucket has no default encryption.
+- Existing tags are kept. The `Name` and `ManagedBy=Atmos` tags are added, or updated if they already exist.
+
 **Required Configuration:**
 ```yaml
 backend_type: s3  # Must be at component level
@@ -403,8 +415,10 @@ Required IAM permissions:
   - s3:CreateBucket
   - s3:HeadBucket
   - s3:PutBucketVersioning
+  - s3:GetEncryptionConfiguration
   - s3:PutBucketEncryption
   - s3:PutBucketPublicAccessBlock
+  - s3:GetBucketTagging
   - s3:PutBucketTagging
 ```
 
@@ -432,8 +446,10 @@ Try a different bucket name:
         "s3:CreateBucket",
         "s3:HeadBucket",
         "s3:PutBucketVersioning",
+        "s3:GetEncryptionConfiguration",
         "s3:PutBucketEncryption",
         "s3:PutBucketPublicAccessBlock",
+        "s3:GetBucketTagging",
         "s3:PutBucketTagging"
       ],
       "Resource": "arn:aws:s3:::my-terraform-state*"
