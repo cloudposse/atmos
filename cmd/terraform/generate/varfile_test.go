@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // writeDerivedVarfileFixture creates a project whose only stack component, `vpc-dev`, is derived
@@ -144,5 +146,34 @@ func TestVarfileCmd_DryRunDoesNotWriteVarfile(t *testing.T) {
 	err := runVarfileTestCommand(t, []string{"vpc-dev"}, map[string]string{"stack": "dev", "file": outFile}, true)
 	require.NoError(t, err)
 
+	assert.NoFileExists(t, outFile)
+}
+
+// TestVarfileCmd_MissingStackFailsWithoutPrompting verifies that, with no --stack and no interactive
+// terminal, both a path argument and a component name end in a missing-stack error and write nothing.
+func TestVarfileCmd_MissingStackFailsWithoutPrompting(t *testing.T) {
+	projectDir, componentDir := writeDerivedVarfileFixture(t)
+	t.Chdir(componentDir)
+	_ = projectDir
+
+	for _, arg := range []string{".", "vpc-dev"} {
+		t.Run(arg, func(t *testing.T) {
+			outFile := filepath.Join(t.TempDir(), "out.tfvars.json")
+			err := runVarfileTestCommand(t, []string{arg}, map[string]string{"file": outFile}, false)
+			require.ErrorIs(t, err, errUtils.ErrMissingStack)
+			assert.NoFileExists(t, outFile)
+		})
+	}
+}
+
+// TestVarfileCmd_InvalidConfigFails verifies that a configuration that cannot be loaded is returned
+// as an error instead of generating a varfile.
+func TestVarfileCmd_InvalidConfigFails(t *testing.T) {
+	projectDir, _ := writeDerivedVarfileFixture(t)
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "atmos.yaml"), []byte("base_path: [unterminated\n"), 0o600))
+	outFile := filepath.Join(t.TempDir(), "out.tfvars.json")
+
+	err := runVarfileTestCommand(t, []string{"vpc-dev"}, map[string]string{"stack": "dev", "file": outFile}, false)
+	require.Error(t, err)
 	assert.NoFileExists(t, outFile)
 }
