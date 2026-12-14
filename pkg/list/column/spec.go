@@ -8,7 +8,8 @@ import (
 )
 
 // fieldPathRe matches a field name or dotted field path, such as "stack" or "settings.depends_on".
-var fieldPathRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+// Segments follow the Go template identifier rules: a Unicode letter or underscore, then letters, digits or underscores.
+var fieldPathRe = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*$`)
 
 // ParseSpec parses a single `--columns` specification into a column config.
 // Two forms are supported:
@@ -23,6 +24,13 @@ var fieldPathRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z
 func ParseSpec(spec string) Config {
 	defer perf.Track(nil, "column.ParseSpec")()
 
+	return parseSpec(spec, nil)
+}
+
+// parseSpec implements ParseSpec. When knownFields is non-nil, a bare value in a named spec is
+// wrapped as a field reference only if its first path segment is in knownFields; otherwise it
+// stays literal text.
+func parseSpec(spec string, knownFields map[string]struct{}) Config {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return Config{}
@@ -37,7 +45,7 @@ func ParseSpec(spec string) Config {
 		}
 
 		// If the value is a bare field path (or empty), wrap it. Other text is kept as written.
-		if value == "" || (!strings.Contains(value, "{{") && fieldPathRe.MatchString(value)) {
+		if value == "" || (!strings.Contains(value, "{{") && isFieldReference(value, knownFields)) {
 			value = "{{ ." + value + " }}"
 		}
 
@@ -53,6 +61,43 @@ func ParseSpec(spec string) Config {
 		Name:  strings.Title(spec), //nolint:staticcheck // strings.Title is deprecated but works for simple ASCII column names.
 		Value: "{{ ." + spec + " }}",
 	}
+}
+
+// isFieldReference reports whether value is a field path that should be rendered as a field.
+// With a nil knownFields every field path qualifies; otherwise its first segment must be known.
+func isFieldReference(value string, knownFields map[string]struct{}) bool {
+	if !fieldPathRe.MatchString(value) {
+		return false
+	}
+	if knownFields == nil {
+		return true
+	}
+	first, _, _ := strings.Cut(value, ".")
+	_, ok := knownFields[first]
+
+	return ok
+}
+
+// ParseSpecsForFields parses `--columns` specifications like ParseSpecs, but for a row type with a
+// fixed set of fields. In a named spec, a bare word that is not one of the fields (or the first
+// segment of a dotted path) stays literal text, so "Reason=manual" renders "manual" while
+// "Where=stack" still renders the stack field. Simple field names and templates are unaffected.
+func ParseSpecsForFields(specs, fields []string) []Config {
+	defer perf.Track(nil, "column.ParseSpecsForFields")()
+
+	known := make(map[string]struct{}, len(fields))
+	for _, f := range fields {
+		known[f] = struct{}{}
+	}
+
+	var configs []Config
+	for _, spec := range specs {
+		if cfg := parseSpec(spec, known); cfg.Name != "" {
+			configs = append(configs, cfg)
+		}
+	}
+
+	return configs
 }
 
 // ParseSpecs parses `--columns` specifications with ParseSpec, dropping empty or invalid ones.

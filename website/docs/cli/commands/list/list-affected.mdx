@@ -144,7 +144,7 @@ atmos list affected --repo-path /tmp/target-repo
   <dd>Output format: `table`, `json`, `yaml`, `csv`, `tsv` (default: `table`).<br/>Environment variable: `ATMOS_LIST_FORMAT`</dd>
 
   <dt>`--columns`</dt>
-  <dd>Columns to display. Supports simple field names (e.g., `component,stack`), named columns with templates (e.g., `"Name={{ .component }}"`), or field references (e.g., `"MyStack=stack"`).<br/>Environment variable: `ATMOS_LIST_COLUMNS`</dd>
+  <dd>Columns to display. Supports simple field names (e.g., `component,stack`), named columns with templates (e.g., `"Name={{ .component }}"`), or field references (e.g., `"MyStack=stack"`). A bare word after `=` is a field reference only when it names an affected field (see below); otherwise it is literal text (e.g., `"Reason=manual"` renders `manual`).<br/>Environment variable: `ATMOS_LIST_COLUMNS`</dd>
 
   <dt>`--sort`</dt>
   <dd>Sort by column:order (e.g., `stack:asc,component:desc`). Multiple sort columns separated by comma.<br/>Environment variable: `ATMOS_LIST_SORT`</dd>

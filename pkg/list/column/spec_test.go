@@ -24,6 +24,7 @@ func TestParseSpec(t *testing.T) {
 		{name: "empty name with spaces", spec: "  = stack", expected: Config{}},
 		{name: "literal text is not wrapped", spec: "Reason=manual-review", expected: Config{Name: "Reason", Value: "manual-review"}},
 		{name: "dotted field path is wrapped", spec: "Dep=settings.depends_on", expected: Config{Name: "Dep", Value: "{{ .settings.depends_on }}"}},
+		{name: "unicode field path is wrapped", spec: "Team=vars.équipe", expected: Config{Name: "Team", Value: "{{ .vars.équipe }}"}},
 		{name: "empty value renders whole row", spec: "Name=", expected: Config{Name: "Name", Value: "{{ . }}"}},
 	}
 
@@ -51,4 +52,29 @@ func TestParseSpecs(t *testing.T) {
 			{Name: "Type", Value: "{{ .component_type }}"},
 		}, result)
 	})
+}
+
+func TestParseSpecsForFields(t *testing.T) {
+	fields := []string{"component", "stack", "settings"}
+
+	result := ParseSpecsForFields([]string{
+		"component",
+		"Where=stack",
+		"Dep=settings.depends_on",
+		"Reason=manual",
+		"Dotted=unknown.path",
+		"Tpl={{ .manual }}",
+		"=x",
+	}, fields)
+
+	assert.Equal(t, []Config{
+		{Name: "Component", Value: "{{ .component }}"},
+		{Name: "Where", Value: "{{ .stack }}"},
+		{Name: "Dep", Value: "{{ .settings.depends_on }}"},
+		{Name: "Reason", Value: "manual"},
+		{Name: "Dotted", Value: "unknown.path"},
+		{Name: "Tpl", Value: "{{ .manual }}"},
+	}, result)
+
+	assert.Nil(t, ParseSpecsForFields([]string{"=x"}, fields))
 }

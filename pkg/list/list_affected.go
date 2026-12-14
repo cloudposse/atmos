@@ -484,15 +484,25 @@ func selectRemoteRef(sha, ref string) string {
 	}
 }
 
+// affectedRowFields lists the fields of an affected row (see extract.Affected). In a named
+// --columns spec, a bare word naming one of them is a field reference; any other bare word is literal text.
+var affectedRowFields = []string{
+	"component", "component_type", "component_path", "stack", "stack_slug", "namespace", "tenant",
+	"environment", "stage", "affected", "affected_all", "file", "folder", "spacelift_stack",
+	"atlantis_project", "is_dependent", "depth", "dependents_count", "settings", "enabled", "locked",
+	"status", "status_text", "deleted", "deletion_type",
+}
+
 // parseAffectedColumnsFlag parses column specifications from CLI flag.
 // It accepts the same forms as the other list commands (see column.ParseSpec): a simple field
 // name such as "component", or "Name=template" where a value without template syntax is
-// treated as a field name ("Name=stack" -> "{{ .stack }}"). Returns the default table
+// treated as a field name when it names an affected field ("Name=stack" -> "{{ .stack }}") and as
+// literal text otherwise ("Reason=manual" renders "manual"). Returns the default table
 // columns when no specification yields a column.
 func parseAffectedColumnsFlag(columnsFlag []string) ([]column.Config, error) {
 	defer perf.Track(nil, "list.parseAffectedColumnsFlag")()
 
-	columns := column.ParseSpecs(columnsFlag)
+	columns := column.ParseSpecsForFields(columnsFlag, affectedRowFields)
 	if len(columns) == 0 {
 		return tableAffectedColumns, nil
 	}

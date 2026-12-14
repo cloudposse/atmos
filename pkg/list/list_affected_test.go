@@ -1165,3 +1165,13 @@ func TestScopeAffectedToStackPattern(t *testing.T) {
 		assert.Equal(t, "worker", got[1].Component)
 	})
 }
+
+func TestParseAffectedColumnsFlag_LiteralVersusField(t *testing.T) {
+	result, err := parseAffectedColumnsFlag([]string{"Reason=manual", "Where=stack", "Dep=settings.depends_on"})
+	require.NoError(t, err)
+	assert.Equal(t, []column.Config{
+		{Name: "Reason", Value: "manual"},
+		{Name: "Where", Value: "{{ .stack }}"},
+		{Name: "Dep", Value: "{{ .settings.depends_on }}"},
+	}, result)
+}

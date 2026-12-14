@@ -41,7 +41,9 @@ honored or validated as documented.
   mark the component affected.
 - `pkg/list/column/spec.go` (new): shared `ParseSpec`/`ParseSpecs` for `--columns` (simple field names
   and `Name=template`, with bare field values wrapped in a template; an empty name is rejected).
-  `cmd/list` and `list affected` both use it.
+  `cmd/list` and `list affected` both use it. Field segments accept Unicode letters. `list affected` keeps
+  a bare word that is not an affected field as literal text (`Reason=manual` renders `manual`) through
+  `ParseSpecsForFields`.
 - `cmd/list/affected_flags.go` (new): `list affected` has its own `--format` flag with `table`, `json`,
   `yaml`, `csv`, and `tsv` in its help and shell completion.
 - `pkg/list/list_affected_scope.go` (new): `list affected --stack` accepts a glob; a glob computes all
