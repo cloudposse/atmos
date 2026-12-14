@@ -356,3 +356,23 @@ func TestExecuteBulk_FmtStateIsAttachedAndFinished(t *testing.T) {
 		})
 	}
 }
+
+// A graph failure and a render flush failure are both reported.
+func TestJoinGraphAndFlushErrors(t *testing.T) {
+	graphErr := errors.New("graph failed")
+	flushErr := errors.New("flush failed")
+
+	both := joinGraphAndFlushErrors(graphErr, flushErr)
+	require.ErrorIs(t, both, graphErr)
+	require.ErrorIs(t, both, flushErr)
+
+	onlyGraph := joinGraphAndFlushErrors(graphErr, nil)
+	require.ErrorIs(t, onlyGraph, graphErr)
+	assert.NotErrorIs(t, onlyGraph, flushErr)
+
+	onlyFlush := joinGraphAndFlushErrors(nil, flushErr)
+	require.ErrorIs(t, onlyFlush, flushErr)
+	assert.NotErrorIs(t, onlyFlush, graphErr)
+
+	assert.NoError(t, joinGraphAndFlushErrors(nil, nil))
+}

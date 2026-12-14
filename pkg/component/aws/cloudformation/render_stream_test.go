@@ -75,3 +75,60 @@ func TestWithBulkRenderStream(t *testing.T) {
 	fromNil := withBulkRenderStream(OperationRender, nil)
 	assert.IsType(t, &renderStream{}, fromNil[bulkRenderStreamKey])
 }
+
+// A template that carries a document marker after its preamble is not given a second one.
+func TestStartsYAMLDocument(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "marker first", body: "---\nA: 1\n", want: true},
+		{name: "marker with trailing content", body: "--- !tag\nA: 1\n", want: true},
+		{name: "marker alone", body: "---", want: true},
+		{name: "leading blank lines", body: "\n\n---\nA: 1\n", want: true},
+		{name: "leading comment", body: "# generated\n---\nA: 1\n", want: true},
+		{name: "indented comment and blank line", body: "  # note\n\n---\nA: 1\n", want: true},
+		{name: "directive then marker", body: "%YAML 1.2\n---\nA: 1\n", want: true},
+		{name: "comment, directive and CRLF", body: "# c\r\n%TAG ! tag:example.com,2000:\r\n---\r\nA: 1\r\n", want: true},
+		{name: "no marker", body: "A: 1\n", want: false},
+		{name: "comment then content", body: "# c\nA: 1\n---\nB: 2\n", want: false},
+		{name: "marker-like key", body: "---a: 1\n", want: false},
+		{name: "indented marker is content", body: "  ---\nA: 1\n", want: false},
+		{name: "empty", body: "", want: false},
+		{name: "only comments", body: "# c\n# d\n", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, startsYAMLDocument(tt.body))
+		})
+	}
+}
+
+// The preamble is preserved and a separator is added only for unmarked templates.
+func TestRenderStream_MarkerAfterPreamble(t *testing.T) {
+	const plain = "Resources: {}\n"
+	const preambled = "# generated\n%YAML 1.2\n---\nResources:\n  B: {}\n"
+	const commented = "# only a comment\nResources: {}\n"
+
+	tests := []struct {
+		name   string
+		bodies []string
+		want   string
+	}{
+		{name: "marked after preamble is not doubled", bodies: []string{plain, preambled}, want: plain + preambled},
+		{name: "comment-only preamble still gets a separator", bodies: []string{plain, commented}, want: plain + "---\n" + commented},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags := withBulkRenderStream(OperationRender, map[string]any{})
+			out := captureStdout(t, func() {
+				for _, body := range tt.bodies {
+					require.NoError(t, writeRenderedTemplate(flags, body))
+				}
+				require.NoError(t, flushRenderStream(flags))
+			})
+			assert.Equal(t, tt.want, out)
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package cloudformation
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
@@ -77,13 +78,17 @@ func executeBulk(
 		Selection:     selection,
 	})
 	// Templates rendered before a failure are still written.
-	if flushErr := flushRenderStream(flags); graphErr == nil {
-		graphErr = flushErr
-	}
+	graphErr = joinGraphAndFlushErrors(graphErr, flushRenderStream(flags))
 	if graphErr == nil {
 		graphErr = collector.flush()
 	}
 	return finishFmtBulk(flags, graphErr)
+}
+
+// joinGraphAndFlushErrors keeps both failures: a graph error must not hide a failure to
+// write the templates rendered before it, and the reverse.
+func joinGraphAndFlushErrors(graphErr, flushErr error) error {
+	return errors.Join(graphErr, flushErr)
 }
 
 // reverseOrderOperations remove infrastructure, so a bulk run processes consumers

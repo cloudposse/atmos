@@ -672,13 +672,23 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		Sources:    scope.sources,
 		// A pass renders component configuration merged from several manifests, so it has no
 		// single source file: its calls have unknown provenance. pass.name is only a label.
-		WrapFuncs: templatepolicy.FuncsWrapper(""),
+		WrapFuncs: passFuncsWrapper(pass.configAndStacksInfo),
 	})
 	if err != nil {
 		return "", err
 	}
 
 	return restoreDelimiterSettings(restoreLiterals(rendered)), nil
+}
+
+// passFuncsWrapper returns the policy wrapper for a pass, restricted to functions that read no
+// live data when the render is static.
+func passFuncsWrapper(info *schema.ConfigAndStacksInfo) render.FuncsWrapper {
+	wrapper := templatepolicy.FuncsWrapper("")
+	if info != nil && info.StaticTemplatesOnly {
+		return templatepolicy.StaticWrapper(wrapper)
+	}
+	return wrapper
 }
 
 // passScope is the render context and the stack's datasources for one evaluation pass.

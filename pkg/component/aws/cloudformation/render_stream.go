@@ -100,12 +100,27 @@ func (s *renderStream) combined() string {
 	return sb.String()
 }
 
-// startsYAMLDocument reports whether a template begins with a YAML document marker.
+// startsYAMLDocument reports whether a template already begins a YAML document with an explicit
+// marker. Blank lines, comment lines and `%` directive lines before the first content line are
+// part of the document's preamble and are skipped.
 func startsYAMLDocument(body string) bool {
-	trimmed := strings.TrimLeft(body, " \t\r\n")
-	if !strings.HasPrefix(trimmed, "---") {
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimRight(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(line, "%") {
+			continue
+		}
+		return isDocumentMarkerLine(line)
+	}
+	return false
+}
+
+// isDocumentMarkerLine reports whether line is a `---` marker, optionally followed by content
+// after whitespace.
+func isDocumentMarkerLine(line string) bool {
+	if !strings.HasPrefix(line, "---") {
 		return false
 	}
-	rest := trimmed[len("---"):]
-	return rest == "" || rest[0] == '\n' || rest[0] == '\r' || rest[0] == ' ' || rest[0] == '\t'
+	rest := line[len("---"):]
+	return rest == "" || rest[0] == ' ' || rest[0] == '\t'
 }

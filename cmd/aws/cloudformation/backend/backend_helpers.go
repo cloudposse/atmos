@@ -87,7 +87,8 @@ func (d *defaultConfigInitializer) DescribeComponent(atmosConfig *schema.AtmosCo
 
 // DescribeComponentStatic reads the manifest without authentication for dry runs. Go templates
 // are rendered from the stack configuration so the report names the real bucket; YAML functions
-// and template functions that read live data (atmos.Component, atmos.Store) are not evaluated.
+// and template functions that read live data (atmos.Component, atmos.Store, Gomplate datasources
+// and provider namespaces) are not evaluated.
 func (d *defaultConfigInitializer) DescribeComponentStatic(component, stack string) (map[string]any, error) {
 	info := schema.ConfigAndStacksInfo{ComponentFromArg: component, Stack: stack}
 	atmosConfig, err := cfg.InitCliConfig(info, true)

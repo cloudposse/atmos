@@ -1,0 +1,55 @@
+package exec
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// A static render keeps local interpolation but rejects Gomplate functions that read live data.
+func TestRenderTemplatePass_StaticTemplatesOnly(t *testing.T) {
+	newPass := func(text string, static bool) *templatePass {
+		cfg := &schema.AtmosConfiguration{}
+		cfg.Templates.Settings.Gomplate.Enabled = true
+		cfg.Templates.Settings.Sprig.Enabled = true
+		return &templatePass{
+			atmosConfig:         cfg,
+			configAndStacksInfo: &schema.ConfigAndStacksInfo{StaticTemplatesOnly: static},
+			templateSettings:    &cfg.Templates.Settings,
+			name:                "static-test",
+			text:                text,
+			data:                map[string]any{"vars": map[string]any{"name": "demo"}},
+		}
+	}
+
+	t.Run("local interpolation is rendered", func(t *testing.T) {
+		out, err := renderTemplatePass(newPass(`{{ .vars.name | upper }}`, true))
+		require.NoError(t, err)
+		assert.Equal(t, "DEMO", out)
+	})
+
+	live := map[string]string{
+		"ds":                  `{{ ds "https://example.invalid/data.json" }}`,
+		"datasource":          `{{ datasource "https://example.invalid/data.json" }}`,
+		"include":             `{{ include "https://example.invalid/data.txt" }}`,
+		"datasourceReachable": `{{ datasourceReachable "https://example.invalid/data.json" }}`,
+		"defineDatasource":    `{{ defineDatasource "x" "https://example.invalid/data.json" }}`,
+		"aws":                 `{{ aws.EC2Region }}`,
+	}
+	for name, text := range live {
+		t.Run("static render rejects "+name, func(t *testing.T) {
+			_, err := renderTemplatePass(newPass(text, true))
+			require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		})
+	}
+
+	t.Run("a non-static render is not restricted by the static policy", func(t *testing.T) {
+		_, err := renderTemplatePass(newPass(`{{ ds "undefined-alias" }}`, false))
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+	})
+}
