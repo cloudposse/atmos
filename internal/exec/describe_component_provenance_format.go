@@ -12,7 +12,7 @@ const describeFormatJSON = "json"
 // cannot carry, so honoring both flags would print YAML where JSON was requested. The
 // `describe.provenance` config default never applies to JSON output, so only an explicit
 // --provenance can reach this combination.
-func checkDescribeComponentProvenanceFormat(params DescribeComponentParams) error {
+func checkDescribeComponentProvenanceFormat(params *DescribeComponentParams) error {
 	if !params.ProvenanceExplicit || !params.Provenance || params.Format != describeFormatJSON {
 		return nil
 	}

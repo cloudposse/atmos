@@ -95,7 +95,7 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	provenance := describeComponentParams.Provenance
 	errOptions, collector := ErrorOptionsFromMode(describeComponentParams.ErrorMode)
 
-	if err := checkDescribeComponentProvenanceFormat(describeComponentParams); err != nil {
+	if err := checkDescribeComponentProvenanceFormat(&describeComponentParams); err != nil {
 		return err
 	}
 

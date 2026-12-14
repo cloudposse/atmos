@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
+
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // sequenceTag is the YAML tag of a sequence node.
@@ -19,6 +21,8 @@ type resultCollector struct {
 }
 
 func (c *resultCollector) PrintResults(matchingNodes *list.List) error {
+	defer perf.Track(nil, "yq.resultCollector.PrintResults")()
+
 	for el := matchingNodes.Front(); el != nil; el = el.Next() {
 		if node, ok := el.Value.(*yqlib.CandidateNode); ok {
 			c.nodes = append(c.nodes, node)
@@ -27,11 +31,19 @@ func (c *resultCollector) PrintResults(matchingNodes *list.List) error {
 	return nil
 }
 
-func (c *resultCollector) PrintedAnything() bool { return len(c.nodes) > 0 }
+func (c *resultCollector) PrintedAnything() bool {
+	defer perf.Track(nil, "yq.resultCollector.PrintedAnything")()
 
-func (c *resultCollector) SetAppendix(io.Reader) {}
+	return len(c.nodes) > 0
+}
 
-func (c *resultCollector) SetNulSepOutput(bool) {}
+func (c *resultCollector) SetAppendix(io.Reader) {
+	defer perf.Track(nil, "yq.resultCollector.SetAppendix")()
+}
+
+func (c *resultCollector) SetNulSepOutput(bool) {
+	defer perf.Track(nil, "yq.resultCollector.SetNulSepOutput")()
+}
 
 // evaluateResults runs the parsed expression over every document of yamlText and prints the
 // results with encoder. A single result is printed as is. Several results (for example from

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -28,7 +29,25 @@ func validateComponentReferences(atmosConfig *schema.AtmosConfiguration, stacksM
 	defer perf.Track(atmosConfig, "exec.validateComponentReferences")()
 
 	leftDelim, _ := tags.TemplateDelims(atmosConfig.Templates.Settings.Delimiters)
+	// Plain `!store ...` strings are YAML functions only in editions that dispatch functions
+	// automatically; with explicit tags (the current edition) they are literal data.
+	explicitTags, err := u.ExplicitYAMLTags(atmosConfig)
+	checker := &referenceChecker{atmosConfig: atmosConfig, leftDelim: leftDelim, plainStrings: err == nil && !explicitTags}
+
 	var messages []string
+	forEachComponentSection(stacksMap, func(ref *componentReference, componentMap map[string]any) {
+		if message := checker.checkDependencies(ref, componentMap); message != "" {
+			messages = append(messages, message)
+		}
+		messages = append(messages, checker.checkStoreReferences(ref, componentMap)...)
+	})
+	sort.Strings(messages)
+	return messages
+}
+
+// forEachComponentSection calls visit for every non-abstract component section found in the
+// stack manifests of stacksMap.
+func forEachComponentSection(stacksMap map[string]any, visit func(ref *componentReference, componentMap map[string]any)) {
 	for stackManifest, stackSection := range stacksMap {
 		stackMap, ok := stackSection.(map[string]any)
 		if !ok {
@@ -48,16 +67,19 @@ func validateComponentReferences(atmosConfig *schema.AtmosConfiguration, stacksM
 				if !ok || isAbstractComponentSection(componentMap) {
 					continue
 				}
-				ref := componentReference{stackManifest: stackManifest, componentType: componentType, component: componentName}
-				if message := checkComponentDependencies(&ref, componentMap, leftDelim); message != "" {
-					messages = append(messages, message)
-				}
-				messages = append(messages, checkComponentStoreReferences(atmosConfig, &ref, componentMap)...)
+				visit(&componentReference{stackManifest: stackManifest, componentType: componentType, component: componentName}, componentMap)
 			}
 		}
 	}
-	sort.Strings(messages)
-	return messages
+}
+
+// referenceChecker holds the settings shared by the per-component reference checks.
+type referenceChecker struct {
+	atmosConfig *schema.AtmosConfiguration
+	// leftDelim is the effective left template delimiter; values containing it are rendered later.
+	leftDelim string
+	// plainStrings reports whether plain `!store ...` strings count as YAML functions.
+	plainStrings bool
 }
 
 // componentReference identifies one component instance in a stack manifest for messages.
@@ -68,6 +90,8 @@ type componentReference struct {
 }
 
 func (r *componentReference) String() string {
+	defer perf.Track(nil, "exec.componentReference.String")()
+
 	return fmt.Sprintf("component '%s' (%s) in the stack manifest '%s'", r.component, r.componentType, r.stackManifest)
 }
 
@@ -76,9 +100,9 @@ func isAbstractComponentSection(componentMap map[string]any) bool {
 	return ok && IsComponentAbstract(metadata)
 }
 
-// checkComponentDependencies parses the component's `dependencies.components` entries the
+// checkDependencies parses the component's `dependencies.components` entries the
 // same way the dependency graph does and reports the first parse failure.
-func checkComponentDependencies(ref *componentReference, componentMap map[string]any, leftDelim string) string {
+func (c *referenceChecker) checkDependencies(ref *componentReference, componentMap map[string]any) string {
 	depsSection, ok := componentMap[cfg.DependenciesSectionName].(map[string]any)
 	if !ok {
 		return ""
@@ -86,25 +110,26 @@ func checkComponentDependencies(ref *componentReference, componentMap map[string
 	if _, hasComponents := depsSection["components"]; !hasComponents {
 		return ""
 	}
-	depsSection = schema.DeferUnresolvedRequired(depsSection, leftDelim)
+	depsSection = schema.DeferUnresolvedRequired(depsSection, c.leftDelim)
+	depsSection = c.deferUnresolvedNames(depsSection)
 	if _, err := schema.ParseComponentDependencies(depsSection, ref.componentType, ref.stackManifest); err != nil {
 		return fmt.Sprintf("The %s has invalid 'dependencies.components': %v", ref, err)
 	}
 	return ""
 }
 
-// checkComponentStoreReferences reports `!store`/`!store.get` functions in the component
+// checkStoreReferences reports `!store`/`!store.get` functions in the component
 // section that name a store missing from the `stores` section of atmos.yaml. Store names
 // containing a template expression are resolved at describe time and are not checked.
-func checkComponentStoreReferences(atmosConfig *schema.AtmosConfiguration, ref *componentReference, componentMap map[string]any) []string {
+func (c *referenceChecker) checkStoreReferences(ref *componentReference, componentMap map[string]any) []string {
 	var messages []string
 	seen := map[string]struct{}{}
 	walkStringValues(componentMap, func(value string) {
-		function, storeName := storeNameFromFunction(value)
-		if storeName == "" || strings.Contains(storeName, "{{") {
+		function, storeName := storeNameFromFunction(value, c.plainStrings)
+		if storeName == "" || strings.Contains(storeName, c.leftDelim) {
 			return
 		}
-		if _, defined := atmosConfig.StoresConfig[storeName]; defined {
+		if _, defined := c.atmosConfig.StoresConfig[storeName]; defined {
 			return
 		}
 		key := function + "\x00" + storeName
@@ -123,10 +148,10 @@ func checkComponentStoreReferences(atmosConfig *schema.AtmosConfiguration, ref *
 // storeNameFromFunction returns the YAML function tag and the store it names when value is
 // a `!store` or `!store.get` function call, or empty strings otherwise (including when the
 // arguments cannot be parsed, which describe reports with its own error). The stack loader
-// carries explicit YAML function tags as encoded sources; a plain `!store ...` string (for
-// example one produced by a template) is recognized as well.
-func storeNameFromFunction(value string) (string, string) {
-	tag, args := splitYamlFunction(value)
+// carries explicit YAML function tags as encoded sources; a plain `!store ...` string is
+// recognized only when plainStrings is set (editions that dispatch functions automatically).
+func storeNameFromFunction(value string, plainStrings bool) (string, string) {
+	tag, args := splitYamlFunction(value, plainStrings)
 	switch tag {
 	case u.AtmosYamlFuncStoreGet:
 		parsed, err := fnparser.ParseStoreGet(args)
@@ -146,10 +171,13 @@ func storeNameFromFunction(value string) (string, string) {
 }
 
 // splitYamlFunction returns the YAML function tag and its arguments for an encoded source or
-// a plain function string, or empty strings when value is not a function call.
-func splitYamlFunction(value string) (string, string) {
+// (when plainStrings is set) a plain function string, or empty strings when value is not a function call.
+func splitYamlFunction(value string, plainStrings bool) (string, string) {
 	if source, ok := yamlsource.Decode(value); ok {
 		return source.Tag, strings.TrimSpace(source.Argument)
+	}
+	if !plainStrings {
+		return "", ""
 	}
 	trimmed := strings.TrimSpace(value)
 	for _, tag := range []string{u.AtmosYamlFuncStoreGet, u.AtmosYamlFuncStore} {
@@ -174,4 +202,39 @@ func walkStringValues(value any, visit func(string)) {
 			walkStringValues(nested, visit)
 		}
 	}
+}
+
+// deferUnresolvedNames drops a dependency entry's `name` when it still holds a template
+// expression and the entry also names a `component`, so the name and component aliases are
+// compared only once both are rendered. Literal names that differ from `component` remain
+// conflicts. The input section is not modified.
+func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[string]any {
+	entries, ok := depsSection["components"].([]any)
+	if !ok {
+		return depsSection
+	}
+	cloned := make([]any, len(entries))
+	changed := false
+	for i, entry := range entries {
+		cloned[i] = entry
+		entryMap, isMap := entry.(map[string]any)
+		if !isMap {
+			continue
+		}
+		name, isString := entryMap["name"].(string)
+		component, _ := entryMap["component"].(string)
+		if !isString || component == "" || !strings.Contains(name, c.leftDelim) {
+			continue
+		}
+		withoutName := maps.Clone(entryMap)
+		delete(withoutName, "name")
+		cloned[i] = withoutName
+		changed = true
+	}
+	if !changed {
+		return depsSection
+	}
+	result := maps.Clone(depsSection)
+	result["components"] = cloned
+	return result
 }

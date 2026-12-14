@@ -52,6 +52,16 @@ func TestValidateStacks_DependencyEntries(t *testing.T) {
 		require.NoError(t, validateStacksProject(t, "", manifest))
 	})
 
+	t.Run("templated name with a component is deferred", func(t *testing.T) {
+		manifest := header + "      dependencies:\n        components:\n          - name: '{{ .vars.name }}'\n            component: vpc\n"
+		require.NoError(t, validateStacksProject(t, "", manifest))
+	})
+
+	t.Run("literal name differing from a templated component is still rejected", func(t *testing.T) {
+		manifest := header + "      dependencies:\n        components:\n          - name: other\n            component: vpc\n"
+		require.Error(t, validateStacksProject(t, "", manifest))
+	})
+
 	t.Run("abstract components are not checked", func(t *testing.T) {
 		manifest := "vars:\n  stage: dev\ncomponents:\n  terraform:\n    base:\n      metadata:\n        type: abstract\n" +
 			"      dependencies:\n        components:\n          - name: vpc\n            component: network\n"
@@ -92,6 +102,41 @@ func TestValidateStacks_StoreReferences(t *testing.T) {
 	})
 }
 
+func TestValidateStacks_StoreReferencesDelimitersAndEditions(t *testing.T) {
+	manifest := func(value string) string {
+		return "vars:\n  stage: dev\ncomponents:\n  terraform:\n    app:\n      vars:\n        value: " + value + "\n"
+	}
+
+	t.Run("custom delimiters defer a templated store name", func(t *testing.T) {
+		extra := "templates:\n  settings:\n    delimiters: [\"[[\", \"]]\"]\n"
+		require.NoError(t, validateStacksProject(t, extra, manifest(`!store "[[ .vars.stage ]]/ssm dev vpc vpc_id"`)))
+	})
+
+	t.Run("custom delimiters still reject a literal undefined store", func(t *testing.T) {
+		extra := "templates:\n  settings:\n    delimiters: [\"[[\", \"]]\"]\n"
+		require.Error(t, validateStacksProject(t, extra, manifest("!store missing/ssm dev vpc vpc_id")))
+	})
+
+	t.Run("quoted string is literal data with explicit tags", func(t *testing.T) {
+		require.NoError(t, validateStacksProject(t, "", manifest("'!store missing/ssm dev vpc vpc_id'")))
+	})
+
+	t.Run("quoted string is a function in a legacy edition", func(t *testing.T) {
+		err := validateStacksProject(t, "edition: \"2026-10-19\"\n", manifest("'!store missing/ssm dev vpc vpc_id'"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "the store 'missing/ssm'")
+	})
+}
+
+func TestStoreNameFromFunction_PlainStringsDisabled(t *testing.T) {
+	function, store := storeNameFromFunction("!store prod/ssm dev vpc vpc_id", false)
+	assert.Empty(t, function)
+	assert.Empty(t, store)
+	function, store = storeNameFromFunction(yamlsource.Source{Tag: "!store", Argument: "prod/ssm dev vpc vpc_id"}.Encode(), false)
+	assert.Equal(t, "!store", function)
+	assert.Equal(t, "prod/ssm", store)
+}
+
 func TestStoreNameFromFunction(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -111,7 +156,7 @@ func TestStoreNameFromFunction(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			function, store := storeNameFromFunction(tt.value)
+			function, store := storeNameFromFunction(tt.value, true)
 			assert.Equal(t, tt.wantFunction, function)
 			assert.Equal(t, tt.wantStore, store)
 		})

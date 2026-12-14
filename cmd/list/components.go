@@ -2,6 +2,7 @@ package list
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -108,7 +109,7 @@ func parseComponentsOptions(cmd *cobra.Command, v *viper.Viper) *ComponentsOptio
 	return &ComponentsOptions{
 		Flags:            flags.ParseGlobalFlags(cmd, v),
 		Stack:            v.GetString("stack"),
-		Type:             v.GetString("type"),
+		Type:             explicitComponentType(cmd, v),
 		Enabled:          enabledPtr,
 		Locked:           lockedPtr,
 		Format:           v.GetString("format"),
@@ -201,6 +202,14 @@ func init() {
 func listComponentsWithOptions(cmd *cobra.Command, args []string, opts *ComponentsOptions) error {
 	defer perf.Track(nil, "list.components.listComponentsWithOptions")()
 
+	// Reject a malformed --query before any work, so it fails the same way whether or not
+	// components are found.
+	if opts.Query != "" {
+		if err := filter.ValidateSelectQuery(opts.Query); err != nil {
+			return err
+		}
+	}
+
 	// Initialize configuration and extract components.
 	result, err := initAndExtractComponents(cmd, args, opts)
 	if err != nil {
@@ -215,6 +224,18 @@ func listComponentsWithOptions(cmd *cobra.Command, args []string, opts *Componen
 
 	// Build and execute render pipeline.
 	return renderComponents(result.atmosConfig, opts, result.components)
+}
+
+// explicitComponentType returns the --type value only when the user supplied it, through the
+// flag or the ATMOS_COMPONENT_TYPE environment variable, and "" for the implicit default.
+func explicitComponentType(cmd *cobra.Command, v *viper.Viper) string {
+	if cmd.Flags().Changed("type") {
+		return v.GetString("type")
+	}
+	if _, set := os.LookupEnv("ATMOS_COMPONENT_TYPE"); set {
+		return v.GetString("type")
+	}
+	return ""
 }
 
 // componentsExtractResult bundles initAndExtractComponents' outputs so the function stays
@@ -434,12 +455,14 @@ func buildComponentFilters(opts *ComponentsOptions) ([]filter.Filter, error) {
 	// --type all: --type defaults to "real", so without this check the default
 	// would always hide abstract components and --abstract would have no effect.
 	// An explicit --type abstract still narrows the output to abstract components.
+	// An empty Type means --type was not supplied (see explicitComponentType), so only
+	// the implicit default is widened; an explicit --type real stays real.
 	componentType := opts.Type
 	if componentType == "" {
 		componentType = componentTypeReal
-	}
-	if opts.Abstract && componentType == componentTypeReal {
-		componentType = componentTypeAll
+		if opts.Abstract {
+			componentType = componentTypeAll
+		}
 	}
 	if componentType != componentTypeAll {
 		filters = append(filters, filter.NewColumnFilter("component_type", componentType))

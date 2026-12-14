@@ -48,7 +48,7 @@ func TestProcessValidateComponentStacks(t *testing.T) {
 
 	t.Run("falls through to the type that defines the component", func(t *testing.T) {
 		var tried []string
-		info, err := processValidateComponentStacks(nil, schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		info, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
 			tried = append(tried, info.ComponentType)
 			if info.ComponentType == cfg.HelmfileComponentType {
 				return info, nil
@@ -62,7 +62,7 @@ func TestProcessValidateComponentStacks(t *testing.T) {
 
 	t.Run("a non not-found error stops the lookup", func(t *testing.T) {
 		var tried []string
-		_, err := processValidateComponentStacks(nil, schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		_, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
 			tried = append(tried, info.ComponentType)
 			return info, errDenied
 		})
@@ -72,12 +72,45 @@ func TestProcessValidateComponentStacks(t *testing.T) {
 
 	t.Run("not found under every type returns the last not-found error", func(t *testing.T) {
 		var tried []string
-		_, err := processValidateComponentStacks(nil, schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		_, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
 			tried = append(tried, info.ComponentType)
 			return info, notFound(info.ComponentType)
 		})
 		require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
 		assert.Contains(t, err.Error(), cfg.PackerComponentType)
 		assert.Equal(t, []string{cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType}, tried)
+	})
+}
+
+// TestProcessComponentConfig_PhysicalStackMissesAreInvalidComponent verifies that a physical
+// stack manifest lacking the component type section or the component entry reports
+// ErrInvalidComponent, so `validate component` can fall back to the next component type.
+func TestProcessComponentConfig_PhysicalStackMissesAreInvalidComponent(t *testing.T) {
+	stacksMap := map[string]any{
+		"deploy/dev": map[string]any{
+			"components": map[string]any{
+				"helmfile": map[string]any{"echo-server": map[string]any{}},
+			},
+		},
+	}
+	atmosConfig := &schema.AtmosConfiguration{}
+
+	t.Run("missing component type section", func(t *testing.T) {
+		info := &schema.ConfigAndStacksInfo{}
+		err := processComponentConfig(atmosConfig, info, "deploy/dev", stacksMap, nil, cfg.TerraformComponentType, "echo-server", nil)
+		require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
+	})
+
+	t.Run("missing component entry", func(t *testing.T) {
+		info := &schema.ConfigAndStacksInfo{}
+		err := processComponentConfig(atmosConfig, info, "deploy/dev", stacksMap, nil, cfg.HelmfileComponentType, "missing", nil)
+		require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
+	})
+
+	t.Run("a missing stack is not an invalid component", func(t *testing.T) {
+		info := &schema.ConfigAndStacksInfo{}
+		err := processComponentConfig(atmosConfig, info, "deploy/prod", stacksMap, nil, cfg.TerraformComponentType, "echo-server", nil)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errUtils.ErrInvalidComponent)
 	})
 }

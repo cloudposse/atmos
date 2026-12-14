@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	atmosyq "github.com/cloudposse/atmos/internal/yq"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/utils"
@@ -32,11 +33,26 @@ type YQSelectFilter struct {
 func NewYQSelectFilter(expr string, atmosConfig *schema.AtmosConfiguration) (*YQSelectFilter, error) {
 	defer perf.Track(atmosConfig, "filter.NewYQSelectFilter")()
 
+	if err := ValidateSelectQuery(expr); err != nil {
+		return nil, err
+	}
+	normalized := NormalizeSelectQuery(expr)
+	return &YQSelectFilter{Expr: normalized, AtmosConfig: atmosConfig}, nil
+}
+
+// ValidateSelectQuery checks that expr is a non-empty, syntactically valid query, without
+// evaluating it against any row. A valid query that matches nothing is not an error here.
+func ValidateSelectQuery(expr string) error {
+	defer perf.Track(nil, "filter.ValidateSelectQuery")()
+
 	normalized := NormalizeSelectQuery(expr)
 	if normalized == "" {
-		return nil, fmt.Errorf("%w: yq query expression cannot be empty", errUtils.ErrInvalidConfig)
+		return fmt.Errorf("%w: yq query expression cannot be empty", errUtils.ErrInvalidConfig)
 	}
-	return &YQSelectFilter{Expr: normalized, AtmosConfig: atmosConfig}, nil
+	if err := atmosyq.ValidateExpression(normalized); err != nil {
+		return fmt.Errorf("%w: query expression %q is invalid: %w", errUtils.ErrInvalidConfig, normalized, err)
+	}
+	return nil
 }
 
 // NormalizeSelectQuery rewrites the list form of a row-selecting query to the

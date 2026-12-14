@@ -14,22 +14,22 @@ In a large repository, a component listing is only useful when you can narrow it
 - The `--query` flag was documented for `atmos list components` but rejected as unknown, and `--abstract` was accepted without changing the output.
 - When the same component name existed under two component types, for example a Terraform `vpc` and a Helmfile `vpc`, `atmos describe dependents vpc` picked one silently.
 - Several validation and describe commands reported less than they should:
-  - `validate stacks` ignored unparseable `dependencies.components` entries and `!store` functions that name a store that is not configured;
-  - `validate config` succeeded when a required import failed;
-  - `describe component --provenance` silently dropped provenance in JSON output;
-  - `describe component` hid some native Helm release fields.
+  - [`validate stacks`](/cli/commands/validate/stacks) ignored unparseable `dependencies.components` entries and `!store` functions that name a store that is not configured;
+  - [`validate config`](/cli/commands/validate/usage) succeeded when a required import failed;
+  - [`describe component --provenance`](/cli/commands/describe/component#flags) silently dropped provenance in JSON output;
+  - [`describe component`](/cli/commands/describe/component) hid some native Helm release fields.
 
 ## The Fix
 
 - `atmos list components --query` keeps the rows a yq `select(...)` expression matches. A query that does not filter rows fails with a hint instead of returning surprising output.
 - `atmos list components --abstract` includes abstract components.
 - `atmos describe dependents --type` selects the component type. Without it, an ambiguous name fails with a hint instead of guessing.
-- `validate stacks` reports broken component dependencies and references to unconfigured stores.
-- `validate config` fails on a required import that cannot be loaded.
-- `validate component` reports real errors instead of trying other component types, and runs validations in a stable order.
-- `describe component --provenance` with `--format json` fails clearly, since provenance is shown only in YAML output.
-- `describe --query` returns a list when the expression yields more than one result.
-- `describe locals` works for components whose stack has no stack-level locals.
+- [`validate stacks`](/cli/commands/validate/stacks) reports broken component dependencies and references to unconfigured stores.
+- [`validate config`](/cli/commands/validate/usage) fails on a required import that cannot be loaded.
+- [`validate component`](/cli/commands/validate/component) reports real errors instead of trying other component types, and runs validations in a stable order.
+- [`describe component --provenance`](/cli/commands/describe/component#flags) with `--format json` fails clearly, since provenance is shown only in YAML output.
+- [`describe --query`](/cli/commands/describe/usage) returns a list when the expression yields more than one result.
+- [`describe locals`](/cli/commands/describe/locals) works for components whose stack has no stack-level locals.
 
 ## How to Use It
 

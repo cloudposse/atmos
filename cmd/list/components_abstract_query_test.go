@@ -55,7 +55,7 @@ func TestBuildComponentFilters_AbstractFlag(t *testing.T) {
 		want     []string
 	}{
 		{name: "default type hides abstract components", typ: componentTypeReal, want: []string{"vpc"}},
-		{name: "--abstract with the default type includes abstract components", typ: componentTypeReal, abstract: true, want: []string{"vpc", "vpc-defaults"}},
+		{name: "explicit --type real with --abstract stays real only", typ: componentTypeReal, abstract: true, want: []string{"vpc"}},
 		{name: "--abstract with an unset type includes abstract components", typ: "", abstract: true, want: []string{"vpc", "vpc-defaults"}},
 		{name: "unset type without --abstract hides abstract components", typ: "", want: []string{"vpc"}},
 		{name: "--type abstract shows only abstract components", typ: componentTypeAbstract, want: []string{"vpc-defaults"}},
@@ -81,7 +81,7 @@ func TestParseComponentsOptions_AbstractAndQuery(t *testing.T) {
 	opts := parseComponentsOptions(cmd, v)
 
 	assert.True(t, opts.Abstract)
-	assert.Equal(t, componentTypeReal, opts.Type, "--type keeps its default; --abstract widens it when filters are built")
+	assert.Empty(t, opts.Type, "an unsupplied --type stays unset so --abstract can widen it when filters are built")
 	assert.Equal(t, "select(.locked == true)", opts.Query)
 }
 

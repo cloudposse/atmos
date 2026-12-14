@@ -154,7 +154,7 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo, err := processValidateComponentStacks(atmosConfig, configAndStacksInfo, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+	configAndStacksInfo, err := processValidateComponentStacks(atmosConfig, &configAndStacksInfo, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
 		return ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
 	})
 	if err != nil {
@@ -176,20 +176,21 @@ var validateComponentTypes = []string{cfg.TerraformComponentType, cfg.HelmfileCo
 // "component not found" error from a later type.
 func processValidateComponentStacks(
 	atmosConfig *schema.AtmosConfiguration,
-	info schema.ConfigAndStacksInfo,
+	info *schema.ConfigAndStacksInfo,
 	process func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error),
 ) (schema.ConfigAndStacksInfo, error) {
 	defer perf.Track(atmosConfig, "exec.processValidateComponentStacks")()
 
 	var err error
+	current := *info
 	for _, componentType := range validateComponentTypes {
-		info.ComponentType = componentType
-		info, err = process(info)
+		current.ComponentType = componentType
+		current, err = process(current)
 		if err == nil || !errors.Is(err, errUtils.ErrInvalidComponent) {
-			return info, err
+			return current, err
 		}
 	}
-	return info, err
+	return current, err
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.

@@ -97,9 +97,23 @@ func TestYQSelectFilter_Errors(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 	})
 	t.Run("invalid expression", func(t *testing.T) {
-		f, err := NewYQSelectFilter("select(", &schema.AtmosConfiguration{})
+		_, err := NewYQSelectFilter("select(", &schema.AtmosConfiguration{})
+		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+	})
+	t.Run("expression failing at evaluation", func(t *testing.T) {
+		f, err := NewYQSelectFilter("error(\"boom\")", &schema.AtmosConfiguration{})
 		require.NoError(t, err)
 		_, err = f.Apply(selectTestRows())
 		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 	})
+}
+
+func TestValidateSelectQuery(t *testing.T) {
+	require.NoError(t, ValidateSelectQuery("select(.locked == true)"))
+	require.NoError(t, ValidateSelectQuery("[.[] | select(.enabled)]"))
+	require.ErrorIs(t, ValidateSelectQuery(""), errUtils.ErrInvalidConfig)
+	require.ErrorIs(t, ValidateSelectQuery("select("), errUtils.ErrInvalidConfig)
+
+	_, err := NewYQSelectFilter("select(", nil)
+	require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 }
