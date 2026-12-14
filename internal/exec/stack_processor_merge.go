@@ -193,9 +193,9 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		return nil, nil, err
 	}
 
-	// Write back unresolved function strings for callers that skip Stage 3. See vars above. For
-	// Terraform components, processAuthConfig below runs a second, later auth-merge pass whose
-	// context supersedes this one in deferredContexts (see the reassignment near its call).
+	// Write back unresolved function strings for callers that skip Stage 3. See vars above.
+	// processAuthConfig below runs a second, later auth-merge pass whose context supersedes this
+	// one in deferredContexts (see the reassignment near its call).
 	if err := m.ApplyDeferredMerges(authCtx, finalComponentAuth, mergeConfig, nil); err != nil {
 		return nil, nil, err
 	}
@@ -607,6 +607,17 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		comp[cfg.SecretsSectionName] = finalComponentSecrets
 	}
 
+	// Merge the global `auth` section from atmos.yaml into the component's auth for every component
+	// type, so describe output shows the same identities and providers that authentication uses at
+	// runtime. This second-pass context supersedes the first-pass one stored above: mergedAuth (not
+	// finalComponentAuth) is what's written to comp[cfg.AuthSectionName].
+	mergedAuth, authMergeCtx, err := processAuthConfig(mergeConfig, opts.AtmosGlobalAuthMap, finalComponentAuth)
+	if err != nil {
+		return nil, nil, err
+	}
+	deferredContexts[cfg.AuthSectionName] = authMergeCtx
+	comp[cfg.AuthSectionName] = mergedAuth
+
 	// Terraform-specific: process backends and add Terraform-specific fields.
 	if opts.ComponentType == cfg.TerraformComponentType {
 		// Validate component-owned options while backend types are still nested and
@@ -653,15 +664,6 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 			return nil, nil, err
 		}
 
-		// Process auth configuration.
-		mergedAuth, authMergeCtx, err := processAuthConfig(mergeConfig, opts.AtmosGlobalAuthMap, finalComponentAuth)
-		if err != nil {
-			return nil, nil, err
-		}
-		// This second-pass context supersedes the first-pass one stored above: mergedAuth (not
-		// finalComponentAuth) is what's written to comp[cfg.AuthSectionName] below.
-		deferredContexts[cfg.AuthSectionName] = authMergeCtx
-
 		// Handle abstract components: remove spacelift workspace_enabled setting.
 		componentIsAbstract := false
 		if componentType, componentTypeAttributeExists := result.ComponentMetadata["type"].(string); componentTypeAttributeExists {
@@ -694,7 +696,6 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		comp[cfg.BackendSectionName] = finalComponentBackend
 		comp[cfg.RemoteStateBackendTypeSectionName] = finalComponentRemoteStateBackendType
 		comp[cfg.RemoteStateBackendSectionName] = finalComponentRemoteStateBackend
-		comp[cfg.AuthSectionName] = mergedAuth
 		if len(finalComponentFlags) > 0 {
 			comp[cfg.FlagsSectionName] = finalComponentFlags
 		}
@@ -840,8 +841,8 @@ func mergeComponentAnySection(atmosConfig *schema.AtmosConfiguration, key string
 
 // processAuthConfig merges global and component-level auth configurations.
 //
-// Returns the merge's *merge.DeferredMergeContext alongside the merged map: for Terraform
-// components this is a second, later auth-merge pass, and its context supersedes the first-pass
+// Returns the merge's *merge.DeferredMergeContext alongside the merged map: for every
+// component type this is a second, later auth-merge pass, and its context supersedes the first-pass
 // one collected earlier in mergeComponentConfigurations (this is the context that must be used to
 // resolve deferred YAML functions embedded in `auth:` blocks, since this pass's merged map — not
 // the first pass's — is what ends up in the final component's auth section).

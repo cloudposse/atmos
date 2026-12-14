@@ -17,7 +17,7 @@ The `overrides` section provides **file-scoped overrides**. Unlike global or com
 
 When multiple manifest files are imported into the same top-level stack (e.g., one per team), regular `vars` at the global or component-type level leak across all manifests after deep merge. Team A's global `vars` would affect Team B's components.
 
-The `overrides` section solves this by staying scoped to the file boundary. Values defined in `overrides` are applied only to components within the current manifest and its imports — they never leak into components defined in other manifests.
+The `overrides` section solves this by staying scoped to the file boundary. Values defined in `overrides` are applied to the components within the current manifest and its imports. They never reach the components defined in the manifest that imports it, or manifests further up the import chain. The one exception is import order within a single importing manifest: an imported manifest's own overrides also apply to the manifests imported after it (see [Importing the Overrides](#importing-the-overrides)).
 
 Overrides also have the **highest merge priority**, making them useful when you need a value to win regardless of where else it's defined.
 
@@ -43,6 +43,8 @@ For Terraform components, `terraform.overrides` also supports:
 - [`generate`](/stacks/generate) - Override generated file definitions for Terraform components
 
 The `overrides` section can be used in the global scope or in the Terraform and Helmfile scopes.
+
+The global (root-level) `overrides` section applies to the components of every type, including native Helm, Kubernetes, Packer, and Ansible components. The `terraform.overrides` and `helmfile.overrides` sections apply only to the components of that type, and for native Helm components the `helm.overrides` section takes precedence over the root-level `overrides`.
 
 The [Component Overrides](/design-patterns/configuration-composition/component-overrides) Design Pattern goes into further details on how to use this effectively.
 
@@ -316,10 +318,15 @@ terraform:
 </File>
 
 :::important Import order matters
-- **Imported overrides** apply to components imported _after_ them. In the example above, `teams/testing-overrides` applies to `test-component` and `test-component-override`, but **not** to `test-component-2` (listed before it).
+- **Imported overrides** apply to components imported _after_ them in the same manifest. In the example above, `teams/testing-overrides` applies to `test-component` and `test-component-override`, but **not** to `test-component-2` (listed before it).
+- **Imported overrides stay in the importing manifest.** They do not apply to components defined inline in `stacks/teams/testing.yaml`, and they do not reach the manifests that `stacks/orgs/cp/tenant1/dev/us-west-2.yaml` imports after `teams/testing`. The inline overrides of `teams/testing` itself do apply to those later imports, following the first rule.
 - **Inline overrides** apply to _all_ components in the file and its imports, regardless of order.
 - **Inline wins** over imported overrides when they conflict at the same scope level.
 - **Scope level still beats import order.** For example, imported `terraform.overrides` can override inline global `overrides` for Terraform components.
+:::
+
+:::note Editions
+Projects that pin an [edition](/cli/configuration/edition) dated before 2026-12-14 keep the earlier behavior: imported overrides are also applied to the components defined inline in the importing manifest and are passed further up the import chain, and the root-level `overrides` section applies only to Terraform and Helmfile components.
 :::
 
 :::tip

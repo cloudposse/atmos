@@ -1,0 +1,110 @@
+# Fix: Stack processing fixes for overrides, locals, imports, dependencies, auth, and config imports
+
+**Date:** 2026-12-13
+
+## Summary
+
+Fixes a set of stack processing bugs: import overrides that leaked up the import chain, root-level
+`overrides` that skipped every component type except Terraform and Helmfile, locals that were not scoped
+per section and component, circular imports that recursed without end, `!aws.cloudformation.output`
+missing from type-aware merging, abstract components offered as path candidates, required dependencies
+that only graph commands reported, global `auth` missing from non-Terraform component descriptions, and
+`--config` files that ignored a failed required import. Documentation now matches the behavior.
+
+## Context
+
+Each issue was reproduced on `main` before the fix. Changes that alter what existing configuration
+does for a project are gated by edition (behavior entries in `pkg/edition/journal.yaml`, all dated
+2026-12-14): projects pinned to an earlier edition keep the old behavior.
+
+## Changes
+
+- **Import overrides stay in the importing manifest** (edition key `stacks.overrides_import_scope`).
+  An imported manifest's overrides, and the overrides it received from its own imports, were returned
+  to the importer: they were applied to the components defined inline in the importing manifest and
+  passed on to the manifests imported after the importer by its own importer. Now a manifest hands back
+  only its own overrides, which keep applying to the manifests imported after it by the same importer
+  (the documented import-order rule), and a manifest's inline components receive only the overrides
+  from its importers. `internal/exec/stack_processor_overrides_scope.go`, `stack_processor_utils.go`.
+- **Root-level `overrides` reach every component type** (edition key
+  `stacks.global_overrides_all_component_types`). The root-level section was merged only into the
+  Terraform and Helmfile override chains, so native Helm, Kubernetes, Packer, Ansible and other
+  components never received it. A third chain carries the root-level overrides through imports and
+  merges them over the component's own `overrides`; `helm.overrides` still takes precedence for Helm.
+  `internal/exec/stack_processor_global_overrides.go`, `pkg/schema/stack_manifest_processing_result.go`.
+- **Locals are scoped per section and component** (edition key `stacks.locals_scopes`). The whole
+  manifest was rendered with one flat map of every section's locals, so a component's own local lost
+  to a `terraform.locals` key of the same name, a Helmfile component could read `terraform.locals`,
+  and a template that combined a component local with a root-level local was deferred and then
+  rendered without the root-level locals. Type sections and components are now rendered with their
+  own scope (root, then type section, then component locals), the rest of the manifest with the root
+  locals only, and a component's declared `locals` are stored resolved so a deferred render still sees
+  its whole scope. `internal/exec/stack_processor_locals_scopes.go`, `stack_processor_utils.go`.
+- **Circular stack imports fail with a clear error.** An import that led back to a manifest still being
+  processed (directly, through a chain, or through a glob matching the importer) recursed until memory
+  ran out. The merge context now tracks the absolute paths on the import chain and Atmos fails with
+  `ErrStackImportCycle`, listing the chain. Repeated (diamond) imports still work.
+  `pkg/merge/merge_context.go`, `internal/exec/stack_processor_import_cycle.go`.
+- **`!aws.cloudformation.output` takes part in type-aware merging.** It was missing from the list of
+  YAML functions deferred until after merging, so unlike `!terraform.output` it was merged as a plain
+  string. The reference page now lists every deferred function, adding `!aws.cloudformation.output`,
+  `!ci.labels`, `!labels`, `!labels.keys`, `!labels.values` and `!tags`.
+  `pkg/merge/merge_yaml_functions.go`, `website/docs/reference/yaml-function-merging.mdx`.
+- **Nested `!env` documentation.** The `!env` page said that an `!env` reading another `env` entry
+  that is itself a YAML function stays literal. Atmos evaluates such an entry when it is read, at any
+  depth and regardless of key order; the page now says so and notes that editions before 2026-10-20
+  keep the literal behavior. `website/docs/functions/yaml/env.mdx`.
+- **Path-based component resolution ignores abstract components.** `atmos describe component .` counted
+  abstract components (`metadata.type: abstract`) as candidates, so an abstract base next to one
+  deployable component made the path ambiguous. Abstract matches are dropped unless every match is
+  abstract. `pkg/component/resolver.go`, `pkg/component/resolver_abstract.go`.
+- **`atmos validate stacks` reports broken required dependencies** (edition key
+  `stacks.validate_required_dependencies`). A required Terraform dependency (`dependencies.components`)
+  whose target is missing, abstract, or disabled failed only graph-building commands. Validation now
+  reports each one; optional and templated declarations, legacy `settings.depends_on`, `--exclude` runs
+  and `atmos describe affected` are unaffected. `internal/exec/validate_stacks_dependencies.go`,
+  `website/docs/stacks/dependencies/components.mdx`.
+- **Global `auth` shows for every component type.** Runtime authentication already merged the global
+  `auth` section from `atmos.yaml` for every component type, but the stack processor's merge, which
+  `atmos describe component` and `atmos describe stacks` show, did it only for Terraform. It now runs
+  for every type, with a component-level default identity still overriding the global default.
+  `internal/exec/stack_processor_merge.go`.
+- **`--config` files fail closed on a failed required import.** A config file selected with `--config`
+  logged a failed required import (`skip_if_missing: false`), a malformed import entry, or a policy
+  denial at debug level and carried on, so commands exited 0 without the required configuration.
+  These errors now fail the command, as they already did for `--config-path`; optional imports keep
+  warning. `pkg/config/load_config_args.go`.
+
+## Validation
+
+- New tests: `TestOverridesImportScope`, `TestOverridesImportScope_InvalidEditionPin`,
+  `TestGlobalOverridesReachEveryComponentType`, `TestApplyGlobalOverridesToOtherTypes_Errors`,
+  `TestScopedLocals_DescribeComponent`, `TestScopeComponentLocals_CircularLocalsFail`,
+  `TestLocalsScopesEnabled_InvalidEditionPin`, `TestRenderLocalsString`, `TestCloneLocalsContext`,
+  `TestRenderLocalsReferences_NestedValues`, `TestScopeManifestLocals_SkipsMalformedSections`,
+  `TestProcessYAMLConfigFile_ImportCycle`, `TestProcessYAMLConfigFile_RepeatedImportIsNotACycle`,
+  `TestMergeContext_SourceFiles`, `TestFindComponentMatches_AbstractComponents`,
+  `TestHandleComponentMatches_AbstractBaseIsNotAmbiguous`,
+  `TestValidateStacksReportsRequiredDependencyTargets`, `TestValidateStacksAcceptsSatisfiedDependencies`,
+  `TestValidateStacksDependencyValidationIsOptIn`, `TestWithoutTemplatedRequiredFlags`,
+  `TestMergeComponentConfigurations_GlobalAuthForEveryComponentType`,
+  `TestMergeComponentConfigurations_NoGlobalAuth`, `TestMergeConfigFromCLIArgs_ConfigFileImports`,
+  `TestIsFatalConfigImportError`, and new cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`.
+  Each bug test was run and failed before its fix (the import cycle test timed out).
+- The scoped locals and pinned-edition behavior were also checked with a built binary on a scratch
+  project using `atmos describe component`.
+- `go build ./...`, `go vet` and `gofumpt -l` on the changed packages, and `go test` for
+  `./internal/exec`, `./pkg/merge/...`, `./pkg/edition/...`, `./pkg/stack/...`, `./pkg/schema/...`,
+  `./pkg/component/...`, `./pkg/config`, `./pkg/ai/tools/atmos/...`, `./cmd/stack/...`, and the
+  `./tests` locals, overrides, validate and describe cases.
+- golangci-lint was not run (not available in this environment); CI lint is the first lint pass.
+- The website build was not run here.
+
+## Follow-ups
+
+- A cycle in nested `!env` references (`A: !env B`, `B: !env A`) still overflows the stack; the `!env`
+  page now states that references must not form a cycle.
+- `mergeFiles` calls `mergeDefaultImports` with a `--config` file path instead of its directory, so the
+  `atmos.d` and `.atmos.d` folders next to a `--config` file are not loaded by that call.
+- When a whole manifest's render is deferred, a component that declares no `locals` of its own still
+  renders `.locals` without the root-level and type section locals at the component stage.

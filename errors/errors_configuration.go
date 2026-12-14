@@ -135,6 +135,7 @@ var (
 	ErrInvalidStackManifest                       = errors.New("invalid stack manifest")
 	ErrStackManifestSchemaValidation              = errors.New("stack manifest schema validation failed")
 	ErrStackImportSelf                            = errors.New("stack manifest imports itself")
+	ErrStackImportCycle                           = errors.New("circular stack manifest import")
 	ErrStackImportNotFound                        = errors.New("stack import not found")
 	ErrImportPathTemplate                         = errors.New("failed to render Go template in import path")
 	ErrStackCircularInheritance                   = errors.New("circular component inheritance detected")

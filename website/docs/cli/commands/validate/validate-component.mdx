@@ -60,6 +60,7 @@ This automatically resolves the path to the component name configured in your st
 - Must specify `--stack` flag
 - Component must exist in the specified stack configuration
 - **The component path must resolve to a unique component name** - If multiple components in the stack reference the same component path, you must use the unique component name instead of the path
+- Abstract components (`metadata.type: abstract`) are not counted: when a path is referenced by an abstract base component and one deployable component, the path resolves to the deployable component
 
 :::warning Path Resolution Limitation
 Path-based resolution only works when the component path resolves to a **single unique component** in the stack.

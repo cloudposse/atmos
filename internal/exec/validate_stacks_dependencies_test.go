@@ -1,0 +1,200 @@
+package exec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+// validateDependencyProject writes an isolated project with one stack manifest and returns its configuration.
+func validateDependencyProject(t *testing.T, manifest, edition string) *schema.AtmosConfiguration {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "stacks", "deploy"), 0o755))
+	atmosYAML := "base_path: \".\"\n" +
+		"stacks:\n  base_path: \"stacks\"\n  included_paths: [\"deploy/**/*\"]\n  name_pattern: \"{stage}\"\n" +
+		"logs:\n  level: \"Warning\"\n"
+	if edition != "" {
+		atmosYAML = "edition: \"" + edition + "\"\n" + atmosYAML
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(atmosYAML), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stacks", "deploy", "stack.yaml"), []byte(manifest), 0o644))
+
+	t.Chdir(dir)
+	ClearBaseComponentConfigCache()
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	return &atmosConfig
+}
+
+const dependencyManifestHeader = "vars:\n  stage: dev\ncomponents:\n  terraform:\n"
+
+// TestValidateStacksReportsRequiredDependencyTargets verifies that validate stacks reports a required
+// component dependency whose target is missing, abstract, or disabled, as graph commands do at runtime.
+func TestValidateStacksReportsRequiredDependencyTargets(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest string
+		contains []string
+	}{
+		{
+			name: "missing target",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n",
+			contains: []string{"component 'app' in the stack 'dev' requires the component 'network' in the stack 'dev'", "missing or abstract"},
+		},
+		{
+			name: "abstract target",
+			manifest: dependencyManifestHeader +
+				"    network:\n      metadata:\n        type: abstract\n" +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n",
+			contains: []string{"requires the component 'network'", "missing or abstract"},
+		},
+		{
+			name: "disabled target",
+			manifest: dependencyManifestHeader +
+				"    network:\n      metadata:\n        enabled: false\n" +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n",
+			contains: []string{"requires the component 'network'", "disabled"},
+		},
+		{
+			name: "missing target in another stack",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n            stack: prod\n",
+			contains: []string{"requires the component 'network' in the stack 'prod'"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := validateDependencyProject(t, tt.manifest, "")
+			err := ValidateStacksWithOptions(atmosConfig, WithDependencyValidation())
+			require.Error(t, err)
+			for _, want := range tt.contains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+}
+
+// TestValidateStacksAcceptsSatisfiedDependencies verifies that dependencies the runtime accepts
+// are not reported.
+func TestValidateStacksAcceptsSatisfiedDependencies(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest string
+	}{
+		{
+			name: "enabled target",
+			manifest: dependencyManifestHeader +
+				"    network: {}\n" +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n",
+		},
+		{
+			name: "optional missing target",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n            required: false\n",
+		},
+		{
+			name: "templated required flag is not evaluated",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n            required: \"{{ .vars.network_required }}\"\n",
+		},
+		{
+			name: "templated target stack is not evaluated",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n            stack: \"{{ .vars.stage }}-shared\"\n",
+		},
+		{
+			name: "disabled source component",
+			manifest: dependencyManifestHeader +
+				"    app:\n      metadata:\n        enabled: false\n      dependencies:\n        components:\n          - name: network\n",
+		},
+		{
+			name: "legacy settings.depends_on only warns",
+			manifest: dependencyManifestHeader +
+				"    app:\n      settings:\n        depends_on:\n          1:\n            component: network\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := validateDependencyProject(t, tt.manifest, "")
+			require.NoError(t, ValidateStacksWithOptions(atmosConfig, WithDependencyValidation()))
+		})
+	}
+}
+
+// TestValidateStacksDependencyValidationIsOptIn verifies that dependency targets are checked only when the
+// caller asks for it (the validate stacks command does; describe affected does not) and only for editions
+// that include the check.
+func TestValidateStacksDependencyValidationIsOptIn(t *testing.T) {
+	manifest := dependencyManifestHeader +
+		"    app:\n      dependencies:\n        components:\n          - name: network\n"
+
+	t.Run("without the option", func(t *testing.T) {
+		atmosConfig := validateDependencyProject(t, manifest, "")
+		require.NoError(t, ValidateStacks(atmosConfig))
+	})
+
+	t.Run("edition pinned before the check", func(t *testing.T) {
+		atmosConfig := validateDependencyProject(t, manifest, "2026-12-01")
+		require.NoError(t, ValidateStacksWithOptions(atmosConfig, WithDependencyValidation()))
+	})
+
+	t.Run("edition pinned after the check", func(t *testing.T) {
+		atmosConfig := validateDependencyProject(t, manifest, "2026-12-31")
+		require.Error(t, ValidateStacksWithOptions(atmosConfig, WithDependencyValidation()))
+	})
+
+	t.Run("invalid edition pin", func(t *testing.T) {
+		atmosConfig := validateDependencyProject(t, manifest, "")
+		atmosConfig.Edition = "not-a-date"
+		require.Error(t, ValidateStacksWithOptions(atmosConfig, WithDependencyValidation()))
+	})
+}
+
+// TestWithoutTemplatedRequiredFlags verifies that only entries with a templated `required` value are dropped,
+// that other shapes pass through unchanged, and that the input is not modified.
+func TestWithoutTemplatedRequiredFlags(t *testing.T) {
+	templated := map[string]any{"name": "network", "required": "{{ .vars.network_required }}"}
+	literal := map[string]any{"name": "dns", "required": false}
+	app := map[string]any{
+		cfg.DependenciesSectionName: map[string]any{"components": []any{templated, literal, "legacy"}},
+	}
+	stacks := map[string]any{
+		"dev": map[string]any{cfg.ComponentsSectionName: map[string]any{cfg.TerraformComponentType: map[string]any{
+			"app":          app,
+			"plain":        map[string]any{"vars": map[string]any{}},
+			"bad-deps":     map[string]any{cfg.DependenciesSectionName: map[string]any{"components": "not-a-list"}},
+			"not-a-map":    "value",
+			"deps-not-map": map[string]any{cfg.DependenciesSectionName: "value"},
+		}}},
+		"no-terraform": map[string]any{cfg.ComponentsSectionName: map[string]any{"helmfile": map[string]any{}}},
+		"not-a-map":    "value",
+	}
+
+	filtered := withoutTemplatedRequiredFlags(stacks, "{{")
+
+	components, ok := nestedMap(filtered["dev"], cfg.ComponentsSectionName, cfg.TerraformComponentType)
+	require.True(t, ok)
+	entries := components["app"].(map[string]any)[cfg.DependenciesSectionName].(map[string]any)["components"].([]any)
+	require.Len(t, entries, 2)
+	assert.Equal(t, literal, entries[0])
+	assert.Equal(t, "legacy", entries[1])
+	assert.Equal(t, "value", components["not-a-map"])
+	assert.Equal(t, stacks["no-terraform"], filtered["no-terraform"])
+	assert.Equal(t, "value", filtered["not-a-map"])
+
+	// The input keeps every entry.
+	original := app[cfg.DependenciesSectionName].(map[string]any)["components"].([]any)
+	require.Len(t, original, 3)
+	assert.Equal(t, templated, original[0])
+	assert.Equal(t, "legacy", original[2])
+}

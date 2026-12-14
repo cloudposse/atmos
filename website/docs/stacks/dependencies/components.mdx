@@ -69,7 +69,9 @@ The legacy `namespace`, `tenant`, `environment`, and `stage` fields are **not su
 
 ### Optional Component Dependencies
 
-Component dependencies are required by default. A required target that is missing, disabled, or abstract returns an error when Atmos processes the declaring component.
+Component dependencies are required by default. A required target that is missing, disabled, or abstract is not checked when Atmos loads the stack. It returns an error in the commands that build the dependency graph, such as `atmos list dependencies` and commands that run components in dependency order (for example with `--all`, `--include-dependencies`, or `--include-dependents`).
+
+[`atmos validate stacks`](/cli/commands/validate/stacks) reports every required Terraform dependency whose target is missing, disabled, or abstract, so you can catch it before a graph command fails. Validation does not render templates, so a dependency whose `name`, `stack`, or `required` value is a template is checked only by the graph commands. Projects whose [edition](/cli/configuration/edition) is pinned before 2026-12-14 keep the earlier behavior, where `atmos validate stacks` does not check dependency targets.
 
 Set `required: false` when an integration is available in only some environments:
 

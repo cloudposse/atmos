@@ -203,12 +203,25 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 		importBasePathDir, importErr := mergeImports(v, importConfigDir, "", v.GetString(runtimeBasePathOverrideKey))
 		if importErr != nil {
 			log.Debug("error process imports", "file", configPath, "error", importErr)
+			if isFatalConfigImportError(importErr) {
+				return configSourceDirs{}, fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, importErr)
+			}
 		}
 		if importBasePathDir != "" {
 			dirs.basePath = importBasePathDir
 		}
 	}
 	return dirs, nil
+}
+
+// isFatalConfigImportError reports whether an import failure in a --config file must abort the
+// load, as it does for a --config-path directory: a required import that cannot be loaded, a
+// malformed import entry, or a policy denial. An optional import that cannot be resolved is
+// already skipped with a warning by the import resolver and never reaches this check.
+func isFatalConfigImportError(err error) bool {
+	return errors.Is(err, errUtils.ErrRequiredImportFailed) ||
+		errors.Is(err, errUtils.ErrInvalidConfigImport) ||
+		isPolicyError(err)
 }
 
 // mergeConfigFromDirectories merges config files from the provided directories, continuing the

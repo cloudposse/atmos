@@ -65,6 +65,10 @@ Imports starting with `.` or `..` are relative to the current file's directory:
 
 This is useful when you want to import files that are co-located with the current configuration.
 
+### Circular Imports
+
+A manifest can be imported by several other manifests, but an import must never lead back to a manifest that is still being processed further up the same import chain, either directly (`a` imports `b`, which imports `a`) or through a glob that matches the importing manifest. Atmos stops with a `circular stack manifest import` error that lists the import chain, for example `deploy/dev.yaml -> catalog/a.yaml -> catalog/b.yaml -> catalog/a.yaml`. Move the shared configuration into a manifest that none of them imports back.
+
 ## Remote Imports
 
 Atmos supports importing stack configurations from remote sources using [go-getter](https://github.com/hashicorp/go-getter) URL schemes. This enables sharing configurations across repositories, teams, or organizations.

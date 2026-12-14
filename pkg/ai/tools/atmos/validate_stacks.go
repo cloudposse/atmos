@@ -63,7 +63,7 @@ func (t *ValidateStacksTool) Execute(ctx context.Context, params map[string]inte
 
 	// Execute validation using ValidateStacks.
 	// Note: ValidateStacks uses the schema configured in atmos.yaml
-	err = exec.ValidateStacks(atmosConfig)
+	err = exec.ValidateStacksWithOptions(atmosConfig, exec.WithDependencyValidation())
 	if err != nil {
 		return &tools.Result{
 			Success: false,

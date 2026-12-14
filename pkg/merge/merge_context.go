@@ -2,6 +2,7 @@ package merge
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -20,6 +21,12 @@ type MergeContext struct {
 	// ImportChain tracks the chain of imports leading to the current file.
 	// The first element is the root file, the last is the current file.
 	ImportChain []string
+
+	// SourceFiles holds the absolute paths of the files in ImportChain that were entered with
+	// WithSourceFile, from the root file to the current file. Display paths in ImportChain are
+	// relative to a base path that can differ between local and remote imports, so cycle
+	// detection compares these paths instead.
+	SourceFiles []string
 
 	// ParentContext is the parent merge context for nested operations.
 	ParentContext *MergeContext
@@ -62,12 +69,30 @@ func (mc *MergeContext) WithFile(filePath string) *MergeContext {
 	newContext := &MergeContext{
 		CurrentFile:   filePath,
 		ImportChain:   append(append([]string{}, mc.ImportChain...), filePath),
+		SourceFiles:   append([]string{}, mc.SourceFiles...),
 		ParentContext: mc,
 		Provenance:    mc.Provenance, // Share provenance storage across contexts.
 		Positions:     nil,           // Positions are file-specific, reset for new file.
 	}
 
 	return newContext
+}
+
+// WithSourceFile is WithFile for a file that also has an absolute source path. The display path is
+// added to ImportChain and the source path to SourceFiles, without sharing backing memory with mc.
+func (mc *MergeContext) WithSourceFile(displayPath, sourcePath string) *MergeContext {
+	newContext := mc.WithFile(displayPath)
+	newContext.SourceFiles = append(newContext.SourceFiles, sourcePath)
+	return newContext
+}
+
+// HasSourceFile reports whether sourcePath was entered with WithSourceFile by this context or one of
+// the files that led to it, which means that processing sourcePath again would form an import cycle.
+func (mc *MergeContext) HasSourceFile(sourcePath string) bool {
+	if mc == nil {
+		return false
+	}
+	return slices.Contains(mc.SourceFiles, sourcePath)
 }
 
 // Clone creates a copy of the merge context.
@@ -79,6 +104,7 @@ func (mc *MergeContext) Clone() *MergeContext {
 	cloned := &MergeContext{
 		CurrentFile:   mc.CurrentFile,
 		ImportChain:   append([]string{}, mc.ImportChain...),
+		SourceFiles:   append([]string{}, mc.SourceFiles...),
 		ParentContext: mc.ParentContext,
 		Positions:     mc.Positions, // Shallow copy is fine - positions are read-only.
 	}

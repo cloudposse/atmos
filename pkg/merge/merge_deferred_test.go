@@ -71,6 +71,43 @@ func TestMergeWithDeferred(t *testing.T) {
 		assert.Equal(t, 2, values[2].Precedence)
 	})
 
+	t.Run("defers !aws.cloudformation.output over a concrete map", func(t *testing.T) {
+		cfg := &schema.AtmosConfiguration{
+			Edition: "2026-10-19",
+			Settings: schema.AtmosSettings{
+				ListMergeStrategy: ListMergeStrategyReplace,
+			},
+		}
+
+		// A base layer sets a map and an override layer replaces it with a function call.
+		// The call is deferred like the other post-merge functions, so each layer keeps
+		// its own value until the deferred merge resolves the winner.
+		inputs := []map[string]any{
+			{"subnets": map[string]any{"a": "subnet-1"}},
+			{"subnets": "!aws.cloudformation.output network SubnetIds"},
+		}
+
+		result, dctx, err := MergeWithDeferred(cfg, inputs)
+
+		require.NoError(t, err)
+		assert.Nil(t, result["subnets"])
+		values := dctx.GetDeferredValues()["subnets"]
+		require.Len(t, values, 2)
+		byPrecedence := map[int]*DeferredValue{}
+		for _, dv := range values {
+			byPrecedence[dv.Precedence] = dv
+		}
+		require.Contains(t, byPrecedence, 0)
+		require.Contains(t, byPrecedence, 1)
+		assert.Equal(t, map[string]any{"a": "subnet-1"}, byPrecedence[0].Value)
+		assert.False(t, byPrecedence[0].IsFunction)
+		assert.Equal(t, "!aws.cloudformation.output network SubnetIds", byPrecedence[1].Value)
+		assert.True(t, byPrecedence[1].IsFunction)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+		assert.Equal(t, "!aws.cloudformation.output network SubnetIds", result["subnets"])
+	})
+
 	t.Run("handles inputs without YAML functions", func(t *testing.T) {
 		cfg := &schema.AtmosConfiguration{
 			Edition: "2026-10-19",

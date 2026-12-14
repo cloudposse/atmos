@@ -1,0 +1,52 @@
+---
+slug: stack-overrides-locals-and-imports
+title: "Stack overrides, locals, and imports: scoped the way the docs describe"
+authors: [aknysh]
+tags: [enhancement, bugfix]
+---
+
+Large stack hierarchies depend on a simple promise: a setting you write in one manifest affects only the components it is meant to reach. In practice, a team's [overrides](/stacks/overrides) could leak into another team's components, root-level overrides silently skipped most component types, and [locals](/stacks/locals) from one section were visible everywhere. This release scopes overrides and locals the way the documentation describes, and catches several configuration mistakes earlier.
+
+<!--truncate-->
+
+## The Problem
+
+- Overrides from an imported manifest, and from everything it imported, were applied to the components defined inline in the importing manifest and traveled further up the import chain.
+- Root-level `overrides` applied only to Terraform and Helmfile components. Native Helm, Kubernetes, Packer, Ansible, and custom component types ignored them.
+- All locals in a manifest were merged into one flat map. A component's own locals did not win over section locals of the same name, and a Terraform component could read the Helmfile section's locals.
+- A circular stack import recursed until Atmos ran out of memory.
+- `atmos validate stacks` did not check the targets of required component dependencies. A missing, abstract, or disabled target only failed a command that built the dependency graph.
+- A `--config` file whose required import failed was loaded anyway.
+- `describe component` did not show the global `auth` section for non-Terraform components, and `describe component .` reported an abstract base component as an ambiguous match.
+
+## The Fix
+
+- An imported manifest's overrides reach the manifests imported after it by the same importer, as documented, but no longer reach the importer's own inline components or travel up the import chain.
+- Root-level `overrides` apply to components of every type in the manifest and its imports. Type-level sections such as `helm.overrides` still take precedence.
+- Locals are scoped: root locals, then the type section's locals, then the component's own locals. The rest of the manifest sees root locals only.
+- `atmos validate stacks` reports every required dependency whose target is missing, abstract, or disabled.
+- Circular imports fail with an error that lists the import chain. Importing the same file from two places is still allowed.
+- A `--config` file fails on a failed required import, a malformed import entry, or a policy denial.
+- `!aws.cloudformation.output` values merge like the other post-merge YAML functions.
+
+The overrides, locals, and dependency validation changes change what existing configuration does, so they apply to projects on the current [edition](/cli/configuration/edition). Projects pinned to an earlier edition keep the previous behavior.
+
+## How to Use It
+
+Check the stack configuration, including required dependency targets:
+
+```shell
+atmos validate stacks
+```
+
+Inspect the overrides and locals a component ends up with:
+
+```shell
+atmos describe component vpc -s plat-ue2-dev
+```
+
+See [Circular Imports](/stacks/imports#circular-imports) and [component dependencies](/stacks/dependencies/components) for details.
+
+## Get Involved
+
+Questions or ideas? Join the conversation in the [Cloud Posse community Slack](https://cloudposse.com/slack) or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues).

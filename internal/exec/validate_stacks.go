@@ -62,7 +62,7 @@ func ExecuteValidateStacksCmd(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	err = ValidateStacks(&atmosConfig)
+	err = ValidateStacksWithOptions(&atmosConfig, WithDependencyValidation())
 	if err != nil {
 		s.Error("Stack validation failed")
 		return err
@@ -74,7 +74,17 @@ func ExecuteValidateStacksCmd(cmd *cobra.Command, args []string) error {
 
 // ValidateStacks validates Atmos stack configuration.
 func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
-	defer perf.Track(atmosConfig, "exec.ValidateStacks")()
+	return ValidateStacksWithOptions(atmosConfig)
+}
+
+// ValidateStacksWithOptions validates Atmos stack configuration with the selected optional checks.
+func ValidateStacksWithOptions(atmosConfig *schema.AtmosConfiguration, opts ...ValidateStacksOption) error {
+	defer perf.Track(atmosConfig, "exec.ValidateStacksWithOptions")()
+
+	var options validateStacksOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	// A project can use Atmos strictly for CLI configuration, components, or
 	// workflows and legitimately have no stacks directory. Validation is a
 	// no-op in that case; a missing imported manifest is still reported later
@@ -121,6 +131,16 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 		return err
 	}
 	validationErrorMessages = append(validationErrorMessages, errorList...)
+
+	// Required component dependencies whose target is missing, abstract, or disabled fail every command
+	// that runs components in dependency order, so report them here as well.
+	if options.dependencies {
+		errorList, err = requiredDependencyMessages(atmosConfig, stacksMap)
+		if err != nil {
+			return err
+		}
+		validationErrorMessages = append(validationErrorMessages, errorList...)
+	}
 
 	// Additional manifests may contain imports absent from the selected stacks. Give
 	// those reads a validation view so they cannot alter the discovered inventory.

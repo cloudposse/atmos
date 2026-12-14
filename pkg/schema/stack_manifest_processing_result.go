@@ -30,6 +30,11 @@ type StackManifestProcessingResult struct {
 	TerraformOverridesImports map[string]any
 	HelmfileOverridesInline   map[string]any
 	HelmfileOverridesImports  map[string]any
+	// GlobalOverridesInline and GlobalOverridesImports carry the root-level
+	// `overrides` alone, for the component types that have no type-level
+	// overrides section (every type other than Terraform and Helmfile).
+	GlobalOverridesInline  map[string]any
+	GlobalOverridesImports map[string]any
 }
 
 // StackImportLabels holds literal stack labels used before template/function evaluation.

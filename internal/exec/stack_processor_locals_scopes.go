@@ -1,0 +1,271 @@
+package exec
+
+import (
+	stderrors "errors"
+	"maps"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/edition"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/schema"
+	atmostmpl "github.com/cloudposse/atmos/pkg/template"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
+)
+
+// Locals are scoped within a manifest: root-level `locals` are visible everywhere in the file, the
+// `locals` of a component type section (`terraform`, `helmfile`, `packer`) only in that section and
+// in the components of that type, and a component's own `locals` only in that component.
+//
+// Earlier editions rendered the whole manifest with one flat map that merged the locals of every
+// section, so a Helmfile component could read `terraform.locals`, a section local shadowed a
+// component's own local of the same name, and a template that also referenced a component local
+// lost the root-level locals. Projects pinned before localsScopesBehavior keep that flat map.
+
+// localsScopesBehavior is the edition behavior key for scoped locals.
+const localsScopesBehavior = "stacks.locals_scopes"
+
+// localsScopeSections are the component type sections that can declare their own locals.
+var localsScopeSections = []string{cfg.TerraformSectionName, cfg.HelmfileSectionName, cfg.PackerSectionName}
+
+// localsScopesEnabled reports whether the active edition scopes locals per section and component.
+// A malformed pin is returned as an error rather than silently selecting either path.
+func localsScopesEnabled(atmosConfig *schema.AtmosConfiguration) (bool, error) {
+	pin := ""
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	return edition.BehaviorChanged(pin, localsScopesBehavior)
+}
+
+// fileWideLocals returns the locals visible everywhere in a manifest: its root-level locals.
+// The result is never nil, so a manifest with an empty `locals:` still enables template context.
+func fileWideLocals(scopes *LocalsContext) map[string]any {
+	if scopes == nil || scopes.Global == nil {
+		return map[string]any{}
+	}
+	return maps.Clone(scopes.Global)
+}
+
+// cloneLocalsContext deep-copies a LocalsContext so a cached value is never shared.
+func cloneLocalsContext(src *LocalsContext) *LocalsContext {
+	if src == nil {
+		return nil
+	}
+	dst := *src
+	dst.Global = deepCopyLocals(src.Global)
+	dst.Terraform = deepCopyLocals(src.Terraform)
+	dst.Helmfile = deepCopyLocals(src.Helmfile)
+	dst.Packer = deepCopyLocals(src.Packer)
+	return &dst
+}
+
+// deepCopyLocals deep-copies a locals map, keeping nil as nil.
+func deepCopyLocals(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	return deepCopyLocalsValue(src).(map[string]any)
+}
+
+// deepCopyLocalsValue deep-copies the maps and slices of a decoded YAML value.
+func deepCopyLocalsValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for k, v := range typed {
+			result[k] = deepCopyLocalsValue(v)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for i, v := range typed {
+			result[i] = deepCopyLocalsValue(v)
+		}
+		return result
+	default:
+		return value
+	}
+}
+
+// manifestLocalsInput is a parsed manifest whose templates are about to be rendered at load time.
+type manifestLocalsInput struct {
+	yamlContent      string
+	filePath         string
+	relativeFilePath string
+	// manifest is the parsed manifest. Its type sections and components are rendered in place.
+	manifest map[string]any
+	// context is the file-wide template context, whose `locals` are the root-level locals.
+	context map[string]any
+	delims  delimiters.Delimiters
+}
+
+// scopeManifestLocals renders the references to locals in each component type section and each
+// component of a manifest with the locals visible there, before the whole manifest is rendered with
+// only the root-level locals. Each component's `locals` section is replaced by its resolved locals,
+// including the root-level and type section locals, so a template that can only be rendered later
+// with the component's full context still sees every local in its scope.
+func scopeManifestLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput) error {
+	enabled, err := localsScopesEnabled(atmosConfig)
+	if err != nil || !enabled {
+		return err
+	}
+	if _, hasLocals := in.context[cfg.LocalsSectionName]; !hasLocals {
+		return nil
+	}
+	extracted, err := extractLocalsFromRawYAML(atmosConfig, in.yamlContent, in.filePath)
+	if err != nil || extracted.scopes == nil {
+		// The locals were already extracted for the file-wide context; a template file whose raw
+		// content is not YAML has no scoped locals to apply.
+		return nil
+	}
+
+	for _, sectionName := range localsScopeSections {
+		if section, ok := in.manifest[sectionName].(map[string]any); ok {
+			renderScopedLocals(atmosConfig, in, section, extracted.scopes.MergeForComponentType(sectionName))
+		}
+	}
+
+	components, ok := in.manifest[cfg.ComponentsSectionName].(map[string]any)
+	if !ok {
+		return nil
+	}
+	for componentType, typeComponents := range components {
+		typeMap, ok := typeComponents.(map[string]any)
+		if !ok {
+			continue
+		}
+		typeLocals := extracted.scopes.MergeForComponentType(componentType)
+		for name, value := range typeMap {
+			component, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			if err := scopeComponentLocals(atmosConfig, in, component, typeLocals); err != nil {
+				return errUtils.Build(err).
+					WithContext("file", in.relativeFilePath).
+					WithContext("component", name).
+					WithHintf("Fix the `locals` of component `%s` in `%s`", name, in.relativeFilePath).
+					Err()
+			}
+		}
+	}
+	return nil
+}
+
+// scopeComponentLocals resolves a component's own locals over the locals of its type section and
+// renders the component's other sections with them. A component whose locals cannot be resolved
+// yet (for example, one that references the component's full context) is left as written.
+func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, component, typeLocals map[string]any) error {
+	templateContext := make(map[string]any, len(in.context))
+	for k, v := range in.context {
+		if k != cfg.LocalsSectionName {
+			templateContext[k] = v
+		}
+	}
+	// Component locals are resolved without YAML functions: like the rest of the component, a
+	// function in a component local is evaluated with the component, not while manifests load.
+	resolved, err := ExtractAndResolveLocals(nil, component, typeLocals, in.relativeFilePath, templateContext, "")
+	if err != nil {
+		if stderrors.Is(err, errUtils.ErrLocalsCircularDep) {
+			return err
+		}
+		log.Debug("Deferring component locals", "file", in.relativeFilePath, "error", err)
+		return nil
+	}
+	// A component that declares locals keeps them for its later render, now including the root-level
+	// and type section locals. A component without locals gets no `locals` section added.
+	if _, declared := component[cfg.LocalsSectionName]; declared && resolved != nil {
+		component[cfg.LocalsSectionName] = resolved
+	}
+	renderScopedLocals(atmosConfig, in, component, resolved)
+	return nil
+}
+
+// renderScopedLocals renders, in every key of section except `locals`, the templates that only
+// reference locals, using scopedLocals as `.locals`.
+func renderScopedLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, section, scopedLocals map[string]any) {
+	scopedContext := make(map[string]any, len(in.context))
+	maps.Copy(scopedContext, in.context)
+	scopedContext[cfg.LocalsSectionName] = scopedLocals
+	for key, value := range section {
+		if key == cfg.LocalsSectionName {
+			continue
+		}
+		section[key] = renderLocalsReferences(atmosConfig, in, value, scopedContext)
+	}
+}
+
+// renderLocalsReferences renders the strings in value whose templates only reference `.locals`.
+// Any other template is left for the file-wide render, which keeps its existing behavior.
+func renderLocalsReferences(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, value any, context map[string]any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		for k, v := range typed {
+			typed[k] = renderLocalsReferences(atmosConfig, in, v, context)
+		}
+		return typed
+	case []any:
+		for i, v := range typed {
+			typed[i] = renderLocalsReferences(atmosConfig, in, v, context)
+		}
+		return typed
+	case string:
+		return renderLocalsString(atmosConfig, in, typed, context)
+	default:
+		return value
+	}
+}
+
+// renderLocalsString renders one string whose template only references `.locals`. A plain reference
+// keeps the referenced value's type. A string that fails to render is returned unchanged.
+func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, value string, context map[string]any) any {
+	if !in.delims.Contains(value) {
+		return value
+	}
+	if _, tagged := yamlsource.Decode(value); tagged {
+		return value
+	}
+	if ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(value, in.delims); err == nil && ok {
+		if !isLocalsRef(ref.Path) {
+			return value
+		}
+		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
+			return resolved
+		}
+		return value
+	}
+	// Field references can only be inspected with the standard delimiters.
+	if !in.delims.IsDefault() || !onlyReferencesLocals(value) {
+		return value
+	}
+	rendered, err := processTmpl(atmosConfig, &tmplInput{
+		name: in.relativeFilePath, value: value, data: context, delims: in.delims,
+		manifestLoadFile: in.relativeFilePath, sourceFile: in.filePath,
+	})
+	if err != nil {
+		return value
+	}
+	return rendered
+}
+
+// onlyReferencesLocals reports whether a template references at least one field and every field it
+// references is under `.locals`.
+func onlyReferencesLocals(value string) bool {
+	refs, err := atmostmpl.ExtractFieldRefs(value)
+	if err != nil || len(refs) == 0 {
+		return false
+	}
+	for _, ref := range refs {
+		if !isLocalsRef(ref.Path) {
+			return false
+		}
+	}
+	return true
+}
+
+// isLocalsRef reports whether a field path starts at `.locals`.
+func isLocalsRef(path []string) bool {
+	return len(path) > 1 && path[0] == cfg.LocalsSectionName
+}
