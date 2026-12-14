@@ -66,8 +66,11 @@ func mutationLockPaths(config *schema.AtmosConfiguration) (projectLock, lockPath
 
 // WithSharedMutation runs fn while holding shared locks on the same files WithMutation locks
 // exclusively, so a read never observes a receipt and its targets mid-transaction. It never
-// creates lock files or directories: when the lock files do not exist yet no writer has run, and
-// fn runs without locking. If a writer creates them while fn runs, fn runs again under shared locks.
+// creates lock files or directories: each lock is taken only when its file already exists, so a
+// reader still coordinates with a writer holding just one of them (for example configurations that
+// share a project but use different lockfile paths). When neither exists no writer has run, and fn
+// runs without locking. If a writer creates one while fn runs, fn runs again under shared locks.
+// Locks are taken in the same order as WithMutation (project lock, then lockfile lock).
 func WithSharedMutation(ctx context.Context, config *schema.AtmosConfiguration, fn func() error) error {
 	defer perf.Track(config, "lockfile.WithSharedMutation")()
 	if err := ctx.Err(); err != nil {
@@ -77,27 +80,38 @@ func WithSharedMutation(ctx context.Context, config *schema.AtmosConfiguration, 
 	if err != nil {
 		return err
 	}
-	if !lockFilesExist(projectLock, lockPath) {
+	locks := existingLocks(projectLock, lockPath)
+	if len(locks) == 0 {
 		err := fn()
-		// A first writer may have created the lock files while fn ran unlocked; fn is read-only, so
+		// A first writer may have created lock files while fn ran unlocked; fn is read-only, so
 		// inspect again under shared locks to see one consistent transaction state.
-		if !lockFilesExist(projectLock, lockPath) {
+		locks = existingLocks(projectLock, lockPath)
+		if len(locks) == 0 {
 			return err
 		}
 	}
-	return filelock.New(projectLock).WithShared(ctx, func() error {
-		return filelock.New(lockPath).WithShared(ctx, fn)
+	return withSharedLocks(ctx, locks, fn)
+}
+
+// withSharedLocks acquires shared locks on paths in order, then runs fn.
+func withSharedLocks(ctx context.Context, paths []string, fn func() error) error {
+	if len(paths) == 0 {
+		return fn()
+	}
+	return filelock.New(paths[0]).WithShared(ctx, func() error {
+		return withSharedLocks(ctx, paths[1:], fn)
 	})
 }
 
-// lockFilesExist reports whether every given lock file already exists.
-func lockFilesExist(paths ...string) bool {
+// existingLocks returns the given lock file paths that already exist, preserving order.
+func existingLocks(paths ...string) []string {
+	var existing []string
 	for _, path := range paths {
-		if _, err := os.Stat(path); err != nil {
-			return false
+		if _, err := os.Stat(path); err == nil {
+			existing = append(existing, path)
 		}
 	}
-	return true
+	return existing
 }
 
 // WithMutation serializes project writes and lockfile read-modify-write transactions,

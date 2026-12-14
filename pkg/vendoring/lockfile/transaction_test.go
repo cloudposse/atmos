@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -247,4 +248,50 @@ func TestWithSharedMutationRechecksWhenWriterAppears(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, 2, calls)
+}
+
+func TestWithSharedMutationCoordinatesWithProjectLockOnly(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	// Another configuration sharing the project holds the project lock; this receipt lock is absent.
+	require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+	require.NoError(t, os.WriteFile(projectLock, nil, 0o600))
+	require.NoFileExists(t, lockPath)
+
+	err = filelock.New(projectLock).WithExclusive(context.Background(), func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		readErr := WithSharedMutation(ctx, config, func() error {
+			t.Error("shared reader ran while a writer held the project lock")
+			return nil
+		})
+		require.ErrorIs(t, readErr, context.DeadlineExceeded)
+		return nil
+	})
+	require.NoError(t, err)
+
+	// Once the writer releases, the reader runs, and the absent receipt lock is still not created.
+	called := false
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
+	assert.True(t, called)
+	assert.NoFileExists(t, lockPath)
+}
+
+func TestWithSharedMutationRechecksWhenOnlyProjectLockAppears(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		if calls == 1 {
+			// A writer for a different lockfile creates only the shared project lock.
+			require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+			return os.WriteFile(projectLock, nil, 0o600)
+		}
+		return nil
+	}))
+	assert.Equal(t, 2, calls)
+	assert.NoFileExists(t, lockPath)
 }
