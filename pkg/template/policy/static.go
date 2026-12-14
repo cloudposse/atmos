@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"net"
 	"text/template"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -36,18 +37,71 @@ func StaticFuncs(funcs template.FuncMap) template.FuncMap {
 		}
 		result[name] = staticDenied(name)
 	}
+	if fn, ok := result["net"]; ok {
+		result["net"] = staticNetNamespace(fn)
+	}
 	return result
+}
+
+// staticNetFuncs keeps the pure IP helpers of the net namespace and fails its DNS lookups.
+// The embedded namespace promotes every method that is not shadowed here.
+type staticNetFuncs struct {
+	nativeNetFuncs
+}
+
+func staticNetDenied(function string) error {
+	return liveDenied("net." + function)
+}
+
+func (staticNetFuncs) LookupIP(any) (string, error) { return "", staticNetDenied("LookupIP") }
+
+func (staticNetFuncs) LookupIPs(any) ([]string, error) { return nil, staticNetDenied("LookupIPs") }
+
+func (staticNetFuncs) LookupCNAME(any) (string, error) { return "", staticNetDenied("LookupCNAME") }
+
+func (staticNetFuncs) LookupSRV(any) (*net.SRV, error) { return nil, staticNetDenied("LookupSRV") }
+
+func (staticNetFuncs) LookupSRVs(any) ([]*net.SRV, error) { return nil, staticNetDenied("LookupSRVs") }
+
+func (staticNetFuncs) LookupTXT(any) ([]string, error) { return nil, staticNetDenied("LookupTXT") }
+
+// staticNetNamespace wraps the net namespace constructor, whether or not policy admission
+// already wrapped it. A constructor of an unknown shape is denied outright.
+func staticNetNamespace(fn any) any {
+	switch constructor := fn.(type) {
+	case func() any:
+		if native, ok := constructor().(nativeNetFuncs); ok {
+			return func() any { return &staticNetFuncs{nativeNetFuncs: native} }
+		}
+	case func() (any, error):
+		return func() (any, error) {
+			value, err := constructor()
+			if err != nil {
+				return nil, err
+			}
+			native, ok := value.(nativeNetFuncs)
+			if !ok {
+				return nil, liveDenied("net")
+			}
+			return &staticNetFuncs{nativeNetFuncs: native}, nil
+		}
+	}
+	return staticDenied("net")
 }
 
 // staticDenied returns a variadic function usable both as a function and as a namespace
 // constructor that fails when called.
 func staticDenied(name string) func(...any) (any, error) {
 	return func(...any) (any, error) {
-		return nil, errUtils.Build(errUtils.ErrLiveTemplateFunctionStatic).
-			WithContext("function", name).
-			WithHint("Use only values from the stack configuration, such as .vars, in this template, or run without --dry-run.").
-			Err()
+		return nil, liveDenied(name)
 	}
+}
+
+func liveDenied(name string) error {
+	return errUtils.Build(errUtils.ErrLiveTemplateFunctionStatic).
+		WithContext("function", name).
+		WithHint("Use only values from the stack configuration, such as .vars, in this template, or run without --dry-run.").
+		Err()
 }
 
 // StaticWrapper applies StaticFuncs after inner, so it replaces the final guarded functions.

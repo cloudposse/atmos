@@ -68,3 +68,46 @@ func TestStaticWrapper(t *testing.T) {
 		require.ErrorIs(t, err, boom)
 	})
 }
+
+type fakeNet struct{ nativeNetFuncs }
+
+func TestStaticNetNamespace(t *testing.T) {
+	native := &fakeNet{}
+
+	t.Run("plain constructor", func(t *testing.T) {
+		got := staticNetNamespace(func() any { return native }).(func() any)()
+		ns, ok := got.(*staticNetFuncs)
+		require.True(t, ok)
+		assert.Same(t, native, ns.nativeNetFuncs)
+		_, err := ns.LookupIP("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		_, err = ns.LookupIPs("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		_, err = ns.LookupCNAME("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		_, err = ns.LookupSRV("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		_, err = ns.LookupSRVs("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+		_, err = ns.LookupTXT("example.com")
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+	})
+
+	t.Run("policy-wrapped constructor", func(t *testing.T) {
+		got, err := staticNetNamespace(func() (any, error) { return native, nil }).(func() (any, error))()
+		require.NoError(t, err)
+		assert.IsType(t, &staticNetFuncs{}, got)
+
+		boom := errors.New("boom")
+		_, err = staticNetNamespace(func() (any, error) { return nil, boom }).(func() (any, error))()
+		require.ErrorIs(t, err, boom)
+
+		_, err = staticNetNamespace(func() (any, error) { return "not a namespace", nil }).(func() (any, error))()
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+	})
+
+	t.Run("unknown shape is denied", func(t *testing.T) {
+		_, err := staticNetNamespace("x").(func(...any) (any, error))()
+		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
+	})
+}
