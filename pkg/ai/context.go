@@ -62,14 +62,17 @@ func formatFileContent(file string, maxLines int) string {
 		return fmt.Sprintf("Error reading file: %v\n", err)
 	}
 
-	lines := strings.Split(string(content), lineSeparator)
+	// Redact the complete file first so truncation cannot remove the closing quote or
+	// terminator of a secret value and leave its prefix unmasked.
+	redacted := redactContext(string(content))
+	lines := strings.Split(redacted, lineSeparator)
 	if len(lines) > maxLines {
 		truncated := strings.Join(lines[:maxLines], lineSeparator)
 		truncatedCount := len(lines) - maxLines
 		return truncated + fmt.Sprintf("\n... (truncated, %d more lines)", truncatedCount)
 	}
 
-	return string(content)
+	return redacted
 }
 
 // gatherDiscoveredContext attempts automatic context discovery and returns the context string.
@@ -255,7 +258,7 @@ var secretRedactions = []secretRedaction{
 	{regexp.MustCompile(`-----BEGIN [A-Z ]+ PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
 	// Generic "password", "secret", "token" in YAML/JSON (key: value).
 	{
-		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s]+)`),
+		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s]+|["'][^\n]*)`),
 		`${1}: "***MASKED***"`,
 	},
 }

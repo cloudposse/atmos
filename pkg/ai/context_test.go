@@ -481,3 +481,33 @@ func TestFindStackFiles_MixedExtensions(t *testing.T) {
 	}
 	assert.True(t, foundYaml, "should find .yaml files")
 }
+
+func TestFormatFileContent_RedactsBeforeTruncation(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"double quoted spanning lines", "vars:\n  password: \"sentinel-first\n    sentinel-rest\"\n  other: x\n"},
+		{"single quoted spanning lines", "vars:\n  password: 'sentinel-first\n    sentinel-rest'\n  other: x\n"},
+		{"unterminated double quote", "vars:\n  password: \"sentinel-first\n"},
+		{"unterminated single quote", "vars:\n  password: 'sentinel-first\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filePath := filepath.Join(t.TempDir(), "stack.yaml")
+			require.NoError(t, os.WriteFile(filePath, []byte(tt.content), 0o644))
+
+			result := formatFileContent(filePath, 2)
+
+			assert.NotContains(t, result, "sentinel")
+			assert.Contains(t, result, "***MASKED***")
+		})
+	}
+
+	t.Run("non-secret content is preserved", func(t *testing.T) {
+		filePath := filepath.Join(t.TempDir(), "stack.yaml")
+		require.NoError(t, os.WriteFile(filePath, []byte("vars:\n  region: us-east-1\n"), 0o644))
+
+		assert.Contains(t, formatFileContent(filePath, 5), "region: us-east-1")
+	})
+}

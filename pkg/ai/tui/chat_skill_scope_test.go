@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	airegistry "github.com/cloudposse/atmos/pkg/ai/registry"
 	"github.com/cloudposse/atmos/pkg/ai/skills"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
@@ -110,36 +112,36 @@ func TestChatModel_ExecuteToolCalls_SkillRestrictedTools(t *testing.T) {
 	assert.True(t, ran["read_file"])
 }
 
-// promptRecordingClient records the system prompt and tools of each request.
-type promptRecordingClient struct {
-	*mockAIClient
-	systemPrompts []string
-	toolCounts    []int
-	historyCalls  int
-}
-
-func (c *promptRecordingClient) SendMessageWithSystemPromptAndTools(_ context.Context, systemPrompt, _ string, _ []types.Message, availableTools []tools.Tool) (*types.Response, error) {
-	c.systemPrompts = append(c.systemPrompts, systemPrompt)
-	c.toolCounts = append(c.toolCounts, len(availableTools))
-	return &types.Response{Content: "done", StopReason: types.StopReasonEndTurn}, nil
-}
-
-func (c *promptRecordingClient) SendMessageWithHistory(context.Context, []types.Message) (string, error) {
-	c.historyCalls++
-	return "done", nil
-}
-
 func TestChatModel_SkillPromptSentWhenSkillFiltersEveryTool(t *testing.T) {
 	model, _ := newSkillScopeModel(t, &skills.Skill{Name: "searcher", SystemPrompt: "SKILL-INSTRUCTIONS", AllowedTools: []string{"web_search"}})
-	client := &promptRecordingClient{mockAIClient: &mockAIClient{model: "test-model", maxTokens: 4096}}
+	var systemPrompts []string
+	var toolCounts []int
+	historyCalls := 0
+	ctrl := gomock.NewController(t)
+	client := airegistry.NewMockClient(ctrl)
+	client.EXPECT().GetModel().Return("test-model").AnyTimes()
+	client.EXPECT().GetMaxTokens().Return(4096).AnyTimes()
+	client.EXPECT().
+		SendMessageWithSystemPromptAndTools(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, systemPrompt, _ string, _ []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+			systemPrompts = append(systemPrompts, systemPrompt)
+			toolCounts = append(toolCounts, len(availableTools))
+			return &types.Response{Content: "done", StopReason: types.StopReasonEndTurn}, nil
+		}).AnyTimes()
+	client.EXPECT().
+		SendMessageWithHistory(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(context.Context, []types.Message) (string, error) {
+			historyCalls++
+			return "done", nil
+		}).AnyTimes()
 	model.client = client
 	require.Empty(t, model.availableTools(), "the skill allows only a tool that is not registered")
 
 	msg := model.getAIResponseWithContext("hello", context.Background())()
 
 	assert.IsType(t, aiResponseMsg{}, msg)
-	require.Len(t, client.systemPrompts, 1, "the system-prompt path is used")
-	assert.Contains(t, client.systemPrompts[0], "SKILL-INSTRUCTIONS")
-	assert.Equal(t, []int{0}, client.toolCounts, "disallowed tools are not restored")
-	assert.Zero(t, client.historyCalls)
+	require.Len(t, systemPrompts, 1, "the system-prompt path is used")
+	assert.Contains(t, systemPrompts[0], "SKILL-INSTRUCTIONS")
+	assert.Equal(t, []int{0}, toolCounts, "disallowed tools are not restored")
+	assert.Zero(t, historyCalls)
 }
