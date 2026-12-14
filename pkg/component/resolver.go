@@ -3,6 +3,7 @@ package component
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -372,14 +373,20 @@ func findComponentMatches(
 // that declares neither `component` nor `metadata.component` uses the folder named by its own key.
 func targetsFolder(componentConfig map[string]any, folder string) bool {
 	if comp, ok := componentConfig[ComponentKey].(string); ok && comp != "" {
-		return comp == folder
+		return sameFolder(comp, folder)
 	}
 	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
 		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp != "" {
-			return metaComp == folder
+			return sameFolder(metaComp, folder)
 		}
 	}
 	return true
+}
+
+// sameFolder reports whether two declared component folders name the same directory. Forms such as
+// "./vpc" and "vpc/" are normalized the same way component path resolution normalizes them.
+func sameFolder(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // handleComponentMatches processes the match results and returns appropriate errors or the resolved component.

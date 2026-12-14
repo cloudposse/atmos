@@ -1141,6 +1141,21 @@ func TestFindComponentMatches_KeyPointingToAnotherFolder(t *testing.T) {
 			want:       []string{"vpc"},
 		},
 		{
+			name:       "component with leading dot slash",
+			components: map[string]any{"vpc": map[string]any{"component": "./vpc"}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "metadata.component with trailing slash",
+			components: map[string]any{"vpc": map[string]any{"metadata": map[string]any{"component": "vpc/"}}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "dot slash form of a different folder",
+			components: map[string]any{"vpc": map[string]any{"component": "./vpc-v2"}},
+			want:       nil,
+		},
+		{
 			name:       "key naming the same folder explicitly",
 			components: map[string]any{"vpc": map[string]any{"component": "vpc"}},
 			want:       []string{"vpc"},
