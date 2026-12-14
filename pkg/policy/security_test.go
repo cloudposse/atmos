@@ -235,6 +235,7 @@ func TestRunTestsMatchesExpectedErrorsAndEffects(t *testing.T) {
 		{ID: "attached", On: ComponentCommand, Engine: CELEngine, Expression: "true", Match: &Selector{Stacks: []string{"prod"}}, Effects: Effects{Deny: true}},
 		{ID: "unknown-engine", On: Function, Engine: "nope", Expression: "true"},
 		{ID: "review", On: Source, Engine: CELEngine, Expression: "true", Effects: Effects{Approvals: []ApprovalRequirement{approval}}},
+		{ID: "route", On: TerraformPlan, Engine: CELEngine, Expression: "true", Effects: Effects{Outputs: map[string]string{"environment": "prod-destroy"}}},
 	}}
 	run := func(t *testing.T, raw string) ([]TestResult, error) {
 		t.Helper()
@@ -243,6 +244,7 @@ func TestRunTestsMatchesExpectedErrorsAndEffects(t *testing.T) {
 		return RunTests(t.Context(), bundle, path)
 	}
 	hookJSON := `{"ref":"platform/lint","event":"before.terraform.plan","required":true,"require_success":false}`
+	planRequest := `"request":{"kind":"terraform.plan","input":{"format_version":"1.2","planned_values":{}}}`
 
 	for name, tc := range map[string]struct {
 		cases      string
@@ -257,6 +259,9 @@ func TestRunTestsMatchesExpectedErrorsAndEffects(t *testing.T) {
 		"approvals match when declared":  {`[{"name":"x","request":{"kind":"source","input":{}},"status":"awaiting_approval","approvals":[{"id":"review","provider":"github-actions","spec":{"reviewers":["alice"],"minimum":1}}]}]`, true},
 		"approvals mismatch fails":       {`[{"name":"x","request":{"kind":"source","input":{}},"status":"awaiting_approval","approvals":[{"id":"other","provider":"github-actions","spec":{}}]}]`, false},
 		"approvals unchecked when unset": {`[{"name":"x","request":{"kind":"source","input":{}},"status":"awaiting_approval"}]`, true},
+		"outputs match when declared":    {`[{"name":"x",` + planRequest + `,"status":"allow","outputs":{"environment":"prod-destroy"}}]`, true},
+		"wrong output value fails":       {`[{"name":"x",` + planRequest + `,"status":"allow","outputs":{"environment":"prod"}}]`, false},
+		"empty outputs reject writes":    {`[{"name":"x",` + planRequest + `,"status":"allow","outputs":{}}]`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			results, err := run(t, tc.cases)

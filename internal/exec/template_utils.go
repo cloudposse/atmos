@@ -62,6 +62,22 @@ func ProcessTmpl(
 	return processTmpl(atmosConfig, &tmplInput{name: tmplName, value: tmplValue, data: tmplData, ignoreMissing: ignoreMissingTemplateValues})
 }
 
+// ProcessStackNameTmpl renders a stack name with the project's naming delimiters.
+func ProcessStackNameTmpl(config *schema.AtmosConfiguration, name, source string, data any, ignoreMissing bool) (string, error) {
+	defer perf.Track(config, "exec.ProcessStackNameTmpl")()
+
+	return renderStackNameTemplate(config, &tmplInput{name: name, value: source, data: data, ignoreMissing: ignoreMissing})
+}
+
+func renderStackNameTemplate(config *schema.AtmosConfiguration, input *tmplInput) (string, error) {
+	delims, err := delimiters.ForStackName(config)
+	if err != nil {
+		return "", err
+	}
+	input.delims = delims
+	return processTmpl(config, input)
+}
+
 // ProcessTmplFromFile is ProcessTmpl for a template read from file: the file names the template
 // and is the source policy admission attributes its function calls to. ProcessTmpl's name is
 // only a label, so its calls have unknown provenance.

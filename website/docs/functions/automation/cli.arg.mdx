@@ -17,7 +17,7 @@ import Intro from '@site/src/components/Intro'
 ## Usage
 
 ```python
-cli.arg(name, description = "", required = True)
+cli.arg(name, description = "", required = True, choices = [])
 ```
 
 ## Arguments
@@ -36,6 +36,14 @@ cli.arg(name, description = "", required = True)
     <dd>
         (Optional) Defaults to `True`. Pass `False` for an argument the user may omit. An omitted optional
         argument has the value `None`.
+    </dd>
+
+    <dt>`choices`</dt>
+    <dd>
+        (Optional) A list or tuple of allowed strings. A value outside the list stops the program with a usage error
+        that names the valid values, and help shows them as `(one of: web, api)`. When a required argument with
+        choices is missing and the terminal is interactive, the program asks for it with a picker. See
+        [Prompting for missing values](/functions/automation/cli.command#prompting-for-missing-values).
     </dd>
 </dl>
 

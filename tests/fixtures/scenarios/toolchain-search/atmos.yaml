@@ -1,0 +1,16 @@
+toolchain:
+  registries:
+    - name: primary
+      type: atmos
+      priority: 100
+      tools:
+        hashicorp/terraform:
+          type: http
+          url: https://example.com/terraform
+    - name: secondary
+      type: atmos
+      priority: 10
+      tools:
+        example/terraform-helper:
+          type: github_release
+          asset: terraform-helper

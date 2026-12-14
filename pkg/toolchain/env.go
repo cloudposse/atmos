@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -124,12 +125,7 @@ func emitFormat(format string, paths envPathResult, proxyEnv ProxyEnvironment) e
 // Per GitHub docs: each directory on its own line, appended to $GITHUB_PATH.
 // Does NOT include the current PATH - just the tool directories to add.
 func emitGitHubEnv(pathEntries []string) error {
-	for _, path := range pathEntries {
-		if err := data.Writeln(path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return data.Write(formatGitHubContent(pathEntries))
 }
 
 // formatContentForFile generates the content string for a given format.
@@ -162,7 +158,8 @@ func formatContentForFile(format string, pathEntries []string, finalPath string,
 
 func formatGitHubContent(pathEntries []string) string {
 	var sb strings.Builder
-	for _, p := range pathEntries {
+	// The Actions runner prepends each line. Write the highest-priority directory last.
+	for _, p := range slices.Backward(pathEntries) {
 		sb.WriteString(p)
 		sb.WriteString("\n")
 	}

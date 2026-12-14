@@ -16,7 +16,7 @@ func (s *Operations) refreshTerraformGeneratorContext(config *schema.AtmosConfig
 	var stackName string
 	var err error
 	if config.Stacks.NameTemplate != "" {
-		stackName, err = s.host.ProcessTmpl(config, "terraform-generate-stack-name", config.Stacks.NameTemplate,
+		stackName, err = s.host.ProcessStackNameTmpl(config, "terraform-generate-stack-name", config.Stacks.NameTemplate,
 			info.ComponentSection, config.Templates.Settings.IgnoreMissingTemplateValues)
 	} else {
 		stackName, err = cfg.GetContextPrefix(stackFileName, &context, config.Stacks.NamePattern, stackFileName)

@@ -19,7 +19,7 @@ func TestAppendToFile_GithubFormat(t *testing.T) {
 
 	content, err := os.ReadFile(tempFile)
 	require.NoError(t, err)
-	assert.Equal(t, "/tools/bin1\n/tools/bin2\n", string(content))
+	assert.Equal(t, "/tools/bin2\n/tools/bin1\n", string(content))
 }
 
 func TestAppendToFile_BashFormat(t *testing.T) {
@@ -370,7 +370,7 @@ func TestFormatGitHubContent(t *testing.T) {
 		{
 			name:        "multiple entries",
 			pathEntries: []string{"/path1", "/path2", "/path3"},
-			expected:    "/path1\n/path2\n/path3\n",
+			expected:    "/path3\n/path2\n/path1\n",
 		},
 		{
 			name:        "single entry",
@@ -405,7 +405,7 @@ func TestFormatContentForFile(t *testing.T) {
 			format:      "github",
 			pathEntries: []string{"/path1", "/path2"},
 			finalPath:   "",
-			contains:    "/path1\n/path2\n",
+			contains:    "/path2\n/path1\n",
 		},
 		{
 			name:      "bash format",

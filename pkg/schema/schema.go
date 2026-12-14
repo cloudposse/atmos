@@ -119,7 +119,9 @@ type CLIConfigSources struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
-	CLIConfigSources CLIConfigSources `yaml:"-" json:"-" mapstructure:"-"`
+	// ScriptStacks contains invocation-scoped standalone declarations.
+	ScriptStacks     map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
+	CLIConfigSources CLIConfigSources          `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentConfigurations belongs to this invocation and is never serialized.
 	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.
@@ -132,6 +134,8 @@ type AtmosConfiguration struct {
 	Plugins              PluginsConfig `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 	// PreserveStackLiterals is set only on a stack loader copy, including its nested includes.
 	PreserveStackLiterals bool `yaml:"-" json:"-" mapstructure:"-"`
+	// CompareComponentOutputs compares adapter-generated output bindings by reference during revision inspection.
+	CompareComponentOutputs bool `yaml:"-" json:"-" mapstructure:"-"`
 	// DeferStackIncludes preserves include expressions during static inspection without reading their sources.
 	DeferStackIncludes bool `yaml:"-" json:"-" mapstructure:"-"`
 	// AuthManager carries the same invocation-local manager passed by the caller.
@@ -468,6 +472,8 @@ const DefaultToolchainDownloadIdleTimeout = 30 * time.Second
 
 // Toolchain configures the built-in CLI toolchain management system for installing and managing external tools.
 type Toolchain struct {
+	// Prefer orders eligible installers for system requirements. The default is host, then atmos.
+	Prefer          []string                  `yaml:"prefer,omitempty" json:"prefer,omitempty" mapstructure:"prefer" jsonschema:"enum=host,enum=brew,enum=apt,enum=apk,enum=nix,enum=atmos"`
 	InstallPath     string                    `yaml:"install_path" json:"install_path" mapstructure:"install_path"`
 	MaxConcurrency  int                       `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" mapstructure:"max_concurrency"`
 	FilePath        string                    `yaml:"file_path" json:"file_path" mapstructure:"file_path"`
@@ -511,7 +517,7 @@ type ToolchainVerification struct {
 // ToolchainRegistry defines a registry source for tool metadata.
 type ToolchainRegistry struct {
 	Name     string         `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
-	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, url
+	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, mise
 	Source   string         `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
 	Ref      string         `yaml:"ref,omitempty" json:"ref,omitempty" mapstructure:"ref"` // Git ref (tag, branch, or commit) to pin registry version.
 	Priority int            `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`

@@ -74,8 +74,11 @@ type CommandNode struct {
 	// Only meaningful on top-level nodes; descendants leave this empty.
 	Group string
 	// Hidden mirrors cobra's Hidden flag; hidden nodes are filtered out of
-	// listings.
+	// listings. Deprecated custom commands are hidden too.
 	Hidden bool
+	// Experimental reports the command's experimental annotation, which built-in and custom
+	// experimental commands both carry. Subcommands of an experimental command are experimental too.
+	Experimental bool
 	// Flags are the flags defined directly on this command (not inherited
 	// from parents).
 	Flags []flagInfo
@@ -127,17 +130,33 @@ func NewCommandNodeFromCobra(cmd *cobra.Command, group string) *CommandNode {
 		Group:   group,
 		Hidden:  cmd.Hidden,
 		Flags:   collectFlagInfo(cmd),
+		// The annotation key and value match cmd/internal's registry and custom commands.
+		Experimental: cmd.Annotations["experimental"] == "true",
 	}
 
 	children := cmd.Commands()
 	if len(children) > 0 {
 		node.Subcommands = make([]*CommandNode, 0, len(children))
 		for _, child := range children {
-			node.Subcommands = append(node.Subcommands, NewCommandNodeFromCobra(child, ""))
+			childNode := NewCommandNodeFromCobra(child, "")
+			// Subcommands inherit their parent's experimental status, as the CLI enforces it.
+			markExperimental(childNode, node.Experimental)
+			node.Subcommands = append(node.Subcommands, childNode)
 		}
 	}
 
 	return node
+}
+
+// markExperimental marks node and its descendants experimental when their ancestor is.
+func markExperimental(node *CommandNode, inherited bool) {
+	if !inherited || node == nil {
+		return
+	}
+	node.Experimental = true
+	for _, child := range node.Subcommands {
+		markExperimental(child, true)
+	}
 }
 
 // flagInfo is a serializable summary of a single cobra flag.
@@ -258,6 +277,8 @@ type commandEntry struct {
 	Use   string
 	Short string
 	Group string
+	// Experimental marks a command that settings.experimental may warn about or disable.
+	Experimental bool
 }
 
 // commandTreeRoots returns the injected command tree's top-level nodes, or
@@ -301,10 +322,11 @@ func appendCommandEntries(entries []commandEntry, node *CommandNode, parentPath 
 	}
 
 	entries = append(entries, commandEntry{
-		Path:  path,
-		Use:   node.Use,
-		Short: node.Short,
-		Group: node.Group,
+		Path:         path,
+		Use:          node.Use,
+		Short:        node.Short,
+		Group:        node.Group,
+		Experimental: node.Experimental,
 	})
 
 	if recursive {
@@ -379,17 +401,22 @@ func buildListCommandsResult(entries []commandEntry, path string, recursive bool
 
 	data := make([]map[string]interface{}, 0, len(entries))
 	for _, e := range entries {
-		if e.Short != "" {
-			fmt.Fprintf(&output, "  %-40s %s\n", e.Path, e.Short)
+		short := e.Short
+		if e.Experimental {
+			short = strings.TrimSpace("[EXPERIMENTAL] " + short)
+		}
+		if short != "" {
+			fmt.Fprintf(&output, "  %-40s %s\n", e.Path, short)
 		} else {
 			fmt.Fprintf(&output, "  %s\n", e.Path)
 		}
 
 		data = append(data, map[string]interface{}{
-			"path":  e.Path,
-			"use":   e.Use,
-			"short": e.Short,
-			"group": e.Group,
+			"path":         e.Path,
+			"use":          e.Use,
+			"short":        e.Short,
+			"group":        e.Group,
+			"experimental": e.Experimental,
 		})
 	}
 

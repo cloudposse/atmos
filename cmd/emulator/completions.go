@@ -136,7 +136,7 @@ func stackNameForCompletion(atmosConfig *schema.AtmosConfiguration, stackFileNam
 	}
 
 	if atmosConfig.Stacks.NameTemplate != "" {
-		name, err := e.ProcessTmpl(atmosConfig, "emulator-stack-completion-name-template", atmosConfig.Stacks.NameTemplate, stackMap, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+		name, err := e.ProcessStackNameTmpl(atmosConfig, "emulator-stack-completion-name-template", atmosConfig.Stacks.NameTemplate, stackMap, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
 		if err == nil && name != "" {
 			return name, true
 		}
@@ -170,7 +170,7 @@ func stackNameFromComponentTemplates(atmosConfig *schema.AtmosConfiguration, sta
 			if !ok {
 				continue
 			}
-			name, err := e.ProcessTmpl(atmosConfig, "emulator-stack-completion-component-name-template", atmosConfig.Stacks.NameTemplate, componentData, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+			name, err := e.ProcessStackNameTmpl(atmosConfig, "emulator-stack-completion-component-name-template", atmosConfig.Stacks.NameTemplate, componentData, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
 			if err == nil && name != "" {
 				return name, true
 			}

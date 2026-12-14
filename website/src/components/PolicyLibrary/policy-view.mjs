@@ -49,6 +49,7 @@ export function effectLabel(action) {
     {
       deny: "Blocks",
       require_approval: "Requires approval",
+      set_outputs: "Sets CI outputs",
       hooks: "Requires hooks",
       allow: "Allows",
     }[action] ?? action

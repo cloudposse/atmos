@@ -254,7 +254,7 @@ func (c *AtmosConfiguration) HasComponentDiscovery() bool {
 // AllowsEmptyStackInventory permits discovery-only projects without an authored
 // YAML stacks path or include patterns. Configured YAML inventory must not vanish.
 func (c *AtmosConfiguration) AllowsEmptyStackInventory() bool {
-	return c.HasComponentDiscovery() && c.Stacks.BasePath == "" && len(c.Stacks.IncludedPaths) == 0
+	return len(c.ScriptStacks) != 0 || c.HasComponentDiscovery() && c.Stacks.BasePath == "" && len(c.Stacks.IncludedPaths) == 0
 }
 
 // MarshalJSON preserves dynamic provider sections beside built-in Terraform settings.

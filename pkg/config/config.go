@@ -14,6 +14,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/scriptinventory"
 	terminalenv "github.com/cloudposse/atmos/pkg/terminal/env"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version"
@@ -67,6 +68,11 @@ func InitCliConfigWithContext(ctx context.Context, configAndStacksInfo schema.Co
 	// After unmarshalling, ensure AppendUserAgent is set if still empty
 	if atmosConfig.Components.Terraform.AppendUserAgent == "" {
 		atmosConfig.Components.Terraform.AppendUserAgent = fmt.Sprintf("Atmos/%s (Cloud Posse; +https://atmos.tools)", version.Version)
+	}
+
+	atmosConfig.ScriptStacks, err = scriptinventory.ReadEnvironment()
+	if err != nil {
+		return atmosConfig, err
 	}
 
 	// Check config

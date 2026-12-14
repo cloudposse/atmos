@@ -51,6 +51,11 @@ Pass the subcommand and any positional arguments as strings before the keyword a
 
 See the [`atmos stack` command reference](/cli/commands/stack/usage) for the complete list of subcommands and flags.
 
+In standalone scripts, lifecycle commands can also use a stack declared by the script.
+For example, `prod.plan()` and `atmos.stack("plan", flags = {"stack": "prod"})`
+select the same computed definition inside the command handler.
+See [running a lifecycle command on a computed stack](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
+
 ## Arguments
 
 <dl>

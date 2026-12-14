@@ -1,0 +1,54 @@
+---
+slug: route-destructive-terraform-plans
+title: "Route destructive Terraform plans to a protected environment"
+authors: [osterman]
+tags: [feature, experimental]
+---
+
+A production component still exists in your stack, but changing one of its settings makes Terraform replace a resource. You want that apply to wait for a reviewer while ordinary updates follow the usual deployment path. A plan policy can now choose the CI environment after Terraform determines what it will delete. [Plan policy configuration](/policies/configuration#route-an-apply-using-a-plan-policy)
+
+<!--truncate-->
+
+## The Problem
+
+When a whole component disappears from the stack, `atmos describe affected` can identify the removal before planning. When a resource inside a component disappears, or Terraform decides it needs to replace one, the evidence is in the saved plan. Both replacement orders include a delete, even when Terraform creates the replacement first. [Detecting deleted components](/cli/commands/describe/affected#detecting-deleted-components-in-affected-stacks)
+
+## The Fix
+
+The new `set_outputs` policy action publishes static values through the active CI provider. The library policy below selects `prod-destroy` when the production plan includes a managed resource deletion. An in-place update leaves the output unset. The policy chooses the route and the GitHub environment enforces its required reviewers. [Policy library example](/policies/library/terraform-route-destructive-plan)
+
+```yaml
+# Under spec.policies
+destructive:
+  on: terraform.plan
+  match:
+    stacks: [prod]
+  rule: >-
+    has(input.resource_changes) && input.resource_changes.exists(r,
+      r.mode == 'managed' && 'delete' in r.change.actions)
+  action: set_outputs
+  outputs:
+    environment: prod-destroy
+```
+
+## How to Use It
+
+Install the library policy in your protected policy bundle, enable CI outputs, and configure required reviewers on the existing `prod-destroy` environment. In a workflow that plans and applies one component, give the Atmos plan step the ID `plan_component`. Add the following to the existing jobs.
+
+```yaml
+jobs:
+  plan:
+    outputs:
+      environment: ${{ steps.plan_component.outputs.environment || 'prod' }}
+    # Existing plan steps
+  apply:
+    needs: plan
+    environment: ${{ needs.plan.outputs.environment }}
+    # Existing steps that fetch and apply the same saved plan
+```
+
+GitHub job outputs are scoped to one workflow run. If you plan on a pull request and apply on a push to the default branch, save the selected environment alongside each component's plan and recover it in a job before the apply job starts.
+
+## Get Involved
+
+Which other plan changes should require a different deployment environment? Share your use case in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

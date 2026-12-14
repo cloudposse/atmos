@@ -1,6 +1,6 @@
 {
   "revision": "4ffd8804d3500b4369e739095174000565b43973",
-  "corpus_sha256": "1f55fe304fdfb0777041ece329470c781ddac0dcdb49eeb3adb51a249ea84540",
+  "corpus_sha256": "101044dd97130e388fc8dce7598280efa4a1b4eebff3c8d2c435ec8f5e111ce5",
   "go_version": "go1.27.1",
   "platform": "darwin",
   "cases": {

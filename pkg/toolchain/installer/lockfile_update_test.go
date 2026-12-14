@@ -1,17 +1,23 @@
 package installer
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/toolchain/verification"
@@ -26,7 +32,7 @@ func TestInstallerLockFileConcurrentUpdatesPreserveAllTools(t *testing.T) {
 		go func(name string) {
 			defer wg.Done()
 			installer := &Installer{useLockFile: true, lockFilePath: lockPath}
-			assert.NoError(t, installer.updateLockFile(&registry.Tool{RepoOwner: "owner", RepoName: name}, "1.0.0", "https://example.com/"+name, &verification.Result{Checksum: name}))
+			assert.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{RepoOwner: "owner", RepoName: name}, "1.0.0", "https://example.com/"+name, &verification.Result{Checksum: name}))
 		}(name)
 	}
 	wg.Wait()
@@ -94,7 +100,7 @@ func TestInstallerLockFileLoadSaveAndUpdate(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "locks", "toolchain.lock.yaml")
 	installer := &Installer{useLockFile: true, lockFilePath: lockPath}
 
-	err := installer.updateLockFile(&registry.Tool{
+	err := installer.updateLockFile(t.Context(), &registry.Tool{
 		RepoOwner:  "owner",
 		RepoName:   "tool",
 		Registry:   "aqua",
@@ -124,11 +130,11 @@ func TestInstallerLockFileLoadSaveAndUpdate(t *testing.T) {
 func TestInstallerLockFileSkipsWithoutRequiredData(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "toolchain.lock.yaml")
 	installer := &Installer{useLockFile: false, lockFilePath: lockPath}
-	require.NoError(t, installer.updateLockFile(&registry.Tool{}, "1.0.0", "url", &verification.Result{Checksum: "abc"}))
+	require.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{}, "1.0.0", "url", &verification.Result{Checksum: "abc"}))
 	assert.NoFileExists(t, lockPath)
 
 	installer.useLockFile = true
-	require.NoError(t, installer.updateLockFile(&registry.Tool{}, "1.0.0", "url", &verification.Result{}))
+	require.NoError(t, installer.updateLockFile(t.Context(), &registry.Tool{}, "1.0.0", "url", &verification.Result{}))
 	assert.NoFileExists(t, lockPath)
 }
 
@@ -179,4 +185,234 @@ func TestInstallerLockFileGetOrCreateToolVersion(t *testing.T) {
 	entry.Platforms = nil
 	assert.Same(t, entry, getOrCreateInstallerToolVersion(lf, "owner/tool", "1.0.0"))
 	assert.NotNil(t, entry.Platforms)
+}
+
+func TestInterruptedArtifactCommitIsRetried(t *testing.T) {
+	root := t.TempDir()
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{UseLockFile: true, InstallPath: root}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")), WithCacheDir(root))
+	tool := &registry.Tool{Type: "http", RepoOwner: "project", RepoName: "demo", Format: "raw"}
+	path := filepath.Join(root, "asset")
+	require.NoError(t, os.WriteFile(path, []byte("installed"), 0o600))
+	download := downloadFallbackResult{assetPath: path, effectiveURL: "https://example.test/demo"}
+	result := &verification.Result{Checksum: "test", ChecksumAlgorithm: "sha256"}
+	err := filelock.New(inst.lockFilePath+".lock").WithExclusive(t.Context(), func() error {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := inst.installVerifiedAsset(ctx, tool, "1", download, result)
+			done <- err
+		}()
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(inst.GetBinaryPath("project", "demo", "1", ""))
+			return err == nil
+		}, 5*time.Second, 10*time.Millisecond)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		_, err := inst.FindBinaryPath("project", "demo", "1")
+		require.ErrorIs(t, err, ErrToolNotFound)
+		require.NoFileExists(t, inst.lockFilePath)
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = inst.installVerifiedAsset(t.Context(), tool, "1", download, result)
+	require.NoError(t, err)
+	inst.frozenLockFile = true
+	_, err = inst.FindBinaryPath("project", "demo", "1")
+	require.NoError(t, err)
+}
+
+// This simulates a different failure from cancellation during lock-file
+// contention: the digest commits, but the provider record cannot be saved.
+func TestVerifiedInstallRequiresDurableBinding(t *testing.T) {
+	root := t.TempDir()
+	manifest := filepath.Join(root, "demo.toml")
+	require.NoError(t, os.WriteFile(manifest, []byte(`backends=["aqua:project/demo"]`), 0o600))
+	cfg := &schema.AtmosConfiguration{Toolchain: schema.Toolchain{
+		UseLockFile: true, InstallPath: root,
+		Registries: []schema.ToolchainRegistry{{Name: "private", Type: "mise", Source: root}},
+	}}
+	inst := New(WithAtmosConfig(cfg), WithBinDir(filepath.Join(root, "bin")), WithCacheDir(root))
+	const name = "mise:private/demo"
+	bound, owner, repo, err := inst.BindToolSpec(name, "1")
+	require.NoError(t, err)
+	recipe := &registry.Tool{Type: "http", RepoOwner: owner, RepoName: repo, Format: "raw"}
+	download := downloadFallbackResult{assetPath: filepath.Join(root, "asset"), effectiveURL: "https://fixture.invalid/demo"}
+	require.NoError(t, os.WriteFile(download.assetPath, []byte("verified bytes"), 0o600))
+	result := &verification.Result{Checksum: "verified", ChecksumAlgorithm: "sha256"}
+	install := func() error {
+		_, err := bound.installVerifiedAsset(t.Context(), recipe, "1", download, result)
+		return err
+	}
+	bindings := filepath.Join(root, "installed-bindings")
+	require.NoError(t, os.WriteFile(bindings, nil, 0o600))
+	require.Error(t, install())
+	require.NoError(t, bound.PreserveInstalledIdentities(map[string][]string{"project/demo": {"1"}}))
+	require.NoError(t, bound.PreserveInstalledIdentities(map[string][]string{name: {"1"}}))
+	require.FileExists(t, bound.lockFilePath)
+	marker := bound.pendingLockMarker(owner, repo, "1")
+	require.FileExists(t, marker)
+	_, err = bound.FindBinaryPath(owner, repo, "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	require.NoError(t, os.Remove(bindings))
+	bound.frozenLockFile = true
+	before, err := os.ReadFile(bound.lockFilePath)
+	require.NoError(t, err)
+	require.NoError(t, install())
+	require.NoFileExists(t, marker)
+	after, err := os.ReadFile(bound.lockFilePath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	path, err := bound.FindBinaryPath(owner, repo, "1")
+	require.NoError(t, err)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "verified bytes", string(content))
+}
+
+func TestVerifiedInstallRetainsDamagedCommitMarker(t *testing.T) {
+	root := t.TempDir()
+	inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "toolchain.lock.yaml")}
+	recipe := &registry.Tool{Type: "http", RepoOwner: "pkg", RepoName: "fixture", Format: "raw"}
+	download := downloadFallbackResult{assetPath: filepath.Join(root, "asset"), effectiveURL: "https://fixture.invalid/tool"}
+	require.NoError(t, os.WriteFile(download.assetPath, []byte("verified bytes"), 0o600))
+	result := &verification.Result{Checksum: "verified"}
+	install := func(v string) error {
+		_, err := inst.installVerifiedAsset(t.Context(), recipe, v, download, result)
+		return err
+	}
+	// A valid SemVer prerelease can exceed the filesystem's component limit.
+	require.Error(t, install("1.0.0-"+strings.Repeat("a", 4096)))
+	require.NoFileExists(t, inst.lockFilePath)
+	longVersion := "1.0.0-" + strings.Repeat("a", 180)
+	require.NoError(t, install(longVersion))
+	_, err := inst.FindBinaryPath("pkg", "fixture", longVersion)
+	require.NoError(t, err)
+	marker := inst.pendingLockMarker("pkg", "fixture", "1")
+	require.NoError(t, os.MkdirAll(marker, 0o700))
+	unrelated := filepath.Join(marker, "preserve")
+	require.NoError(t, os.WriteFile(unrelated, nil, 0o600))
+	require.Error(t, install("1"))
+	require.FileExists(t, unrelated)
+	_, err = inst.FindBinaryPath("pkg", "fixture", "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
+}
+
+func TestInterruptedGzipReinstallKeepsPendingMarker(t *testing.T) {
+	root := t.TempDir()
+	inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "toolchain.lock.yaml")}
+	tool := &registry.Tool{Type: "http", RepoOwner: "org", RepoName: "tool", Format: "gz"}
+	asset := filepath.Join(root, "tool.gz")
+	encode := func(body []byte) []byte {
+		var data bytes.Buffer
+		compressor, err := gzip.NewWriterLevel(&data, gzip.NoCompression)
+		require.NoError(t, err)
+		_, err = compressor.Write(body)
+		require.NoError(t, err)
+		require.NoError(t, compressor.Close())
+		return data.Bytes()
+	}
+	good := encode([]byte("verified binary"))
+	replacement := encode(bytes.Repeat([]byte("uncommitted replacement"), 4096))
+	download := downloadFallbackResult{assetPath: asset, effectiveURL: "https://fixture.invalid/tool.gz"}
+	result := &verification.Result{Checksum: "verified", ChecksumAlgorithm: "sha256"}
+	install := func(payload []byte) error {
+		require.NoError(t, os.WriteFile(asset, payload, 0o600))
+		_, err := inst.installVerifiedAsset(t.Context(), tool, "1", download, result)
+		return err
+	}
+	require.NoError(t, install(good))
+	require.Error(t, install(replacement[:len(replacement)/2]))
+	marker := inst.pendingLockMarker("org", "tool", "1")
+	require.FileExists(t, marker)
+	_, err := inst.FindBinaryPath("org", "tool", "1")
+	require.ErrorIs(t, err, ErrToolNotFound)
+	require.NoError(t, install(good))
+	require.NoFileExists(t, marker)
+	binary, err := inst.FindBinaryPath("org", "tool", "1")
+	require.NoError(t, err)
+	body, err := os.ReadFile(binary)
+	require.NoError(t, err)
+	require.Equal(t, "verified binary", string(body))
+}
+
+func TestInterruptedInstallationVisibility(t *testing.T) {
+	for _, action := range []string{"cross-project", "lock-disabled", "frozen-retry", "uninstall", "previous-open-file"} {
+		t.Run(action, func(t *testing.T) {
+			root := t.TempDir()
+			inst := &Installer{binDir: filepath.Join(root, "bin"), useLockFile: true, lockFilePath: filepath.Join(root, "project.lock.yaml")}
+			recipe := &registry.Tool{Type: "http", RepoOwner: "org", RepoName: "tool", Format: "gz"}
+			download := downloadFallbackResult{assetPath: filepath.Join(root, "tool.gz"), effectiveURL: "https://fixture.invalid/tool.gz"}
+			result := &verification.Result{Checksum: "fixture", ChecksumAlgorithm: "sha256"}
+			var archive bytes.Buffer
+			w := gzip.NewWriter(&archive)
+			payload := []byte("previous complete executable")
+			_, err := w.Write(payload)
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			install := func(data []byte) error {
+				t.Helper()
+				require.NoError(t, os.WriteFile(download.assetPath, data, 0o600))
+				_, err := inst.installVerifiedAsset(t.Context(), recipe, "1", download, result)
+				return err
+			}
+			require.NoError(t, install(archive.Bytes()))
+			path, err := inst.FindBinaryPath("org", "tool", "1")
+			require.NoError(t, err)
+			locked, err := os.ReadFile(inst.lockFilePath)
+			require.NoError(t, err)
+			inst.frozenLockFile = action == "frozen-retry"
+			var broken bytes.Buffer
+			w = gzip.NewWriter(&broken)
+			_, err = w.Write(bytes.Repeat([]byte("incomplete replacement"), 4096))
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			require.Error(t, install(broken.Bytes()[:broken.Len()-4]))
+			switch action {
+			case "previous-open-file":
+				body, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, payload, body)
+			case "uninstall":
+				require.NoError(t, inst.Uninstall("org", "tool", "1"))
+				require.NoDirExists(t, filepath.Dir(path))
+				require.NoFileExists(t, inst.pendingLockMarker("org", "tool", "1"))
+				require.NoError(t, install(archive.Bytes()))
+			case "frozen-retry":
+				_, err = inst.FindBinaryPath("org", "tool", "1")
+				require.ErrorIs(t, err, ErrToolNotFound)
+				require.NoError(t, install(archive.Bytes()))
+				after, err := os.ReadFile(inst.lockFilePath)
+				require.NoError(t, err)
+				require.Equal(t, locked, after)
+			default:
+				reader := &Installer{binDir: inst.binDir, useLockFile: action == "cross-project", lockFilePath: filepath.Join(root, "other.lock.yaml")}
+				_, err = reader.FindBinaryPath("org", "tool", "1")
+				require.ErrorIs(t, err, ErrToolNotFound)
+				require.NoError(t, install(archive.Bytes()))
+				_, err = reader.FindBinaryPath("org", "tool", "1")
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestPendingMarkerErrorCauses(t *testing.T) {
+	// A NUL is invalid on both Windows and Unix. A file used as a parent
+	// can instead be reported as a missing path on Windows.
+	invalidDir := t.TempDir() + "\x00"
+	inst := &Installer{binDir: invalidDir, useLockFile: true, lockFilePath: "project.lock.yaml"}
+	_, createErr := inst.beginLockRecord(&registry.Tool{RepoOwner: "org", RepoName: "tool"}, "1", &verification.Result{Checksum: "verified"})
+	for name, err := range map[string]error{
+		"create":  createErr,
+		"remove":  finishLockRecord(filepath.Join(invalidDir, "marker")),
+		"inspect": inst.checkPendingLock("org", "tool", "1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, err, ErrFileOperation)
+			var fsErr *os.PathError
+			require.ErrorAs(t, err, &fsErr)
+		})
+	}
 }
