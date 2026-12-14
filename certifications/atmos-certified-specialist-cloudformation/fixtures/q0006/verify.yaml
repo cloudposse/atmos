@@ -1,0 +1,7 @@
+question: 6
+checks:
+  - args: [aws, cloudformation, render, alerts, -s, qa]
+    query: Resources.AlertTopic.Properties.TopicName
+    equals: qa-pager
+  - args: [aws, cloudformation, render, alerts, -s, qa]
+    output_contains: ['{"Resources": {"AlertTopic"']

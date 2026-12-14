@@ -1,0 +1,14 @@
+region: us-east-1
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: dev-queue
+      path: template.yaml
+      vars:
+        region: eu-west-1
+  terraform:
+    vpc:
+      vars:
+        name: vpc

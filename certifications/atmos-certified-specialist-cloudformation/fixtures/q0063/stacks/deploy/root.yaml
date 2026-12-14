@@ -1,0 +1,17 @@
+vars:
+  stage: root
+components:
+  aws/cloudformation:
+    audit-roles:
+      stack_name: audit-roles
+      template:
+        Resources:
+          Placeholder:
+            Type: AWS::CloudFormation::WaitConditionHandle
+      provision:
+        targets:
+          members:
+            kind: aws/stackset
+            accounts: ["111111111111", "222222222222"]
+            regions: [us-east-1]
+            permission_model: SELF_MANAGED

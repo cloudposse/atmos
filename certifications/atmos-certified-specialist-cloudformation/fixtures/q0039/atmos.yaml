@@ -1,0 +1,14 @@
+# Fixture for question 39 of ACS-CFN-001. Pinned edition: answers must not change with new default changes.
+edition: "2026-12"
+base_path: "./"
+components:
+  aws/cloudformation:
+    base_path: "components/cloudformation"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+templates:
+  settings:
+    enabled: true

@@ -1,0 +1,10 @@
+question: 158
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, plan, dns, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["unsupported key(s): region", "A direct-deploy target has no region"]
+  - args: [describe, component, dns, -s, dev, --format, json]
+    query: region
+    equals: us-east-1

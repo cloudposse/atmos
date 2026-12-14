@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    checkout:
+      metadata:
+        component: storefront
+      stack_name: dev-checkout
+      path: template.yaml
+    catalog:
+      metadata:
+        component: storefront
+      stack_name: dev-catalog
+      path: template.yaml

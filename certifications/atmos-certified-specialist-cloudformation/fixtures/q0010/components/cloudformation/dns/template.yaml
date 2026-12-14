@@ -1,0 +1,5 @@
+Resources:
+  Zone:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: dev.example.com

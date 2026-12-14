@@ -1,0 +1,7 @@
+{
+  "Resources": {
+    "CheckoutQueue": {
+      "Type": "AWS::SQS::Queue"
+    }
+  }
+}

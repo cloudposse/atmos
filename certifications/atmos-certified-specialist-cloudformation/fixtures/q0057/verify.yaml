@@ -1,0 +1,17 @@
+question: 57
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, render, zones-list, -s, dev]
+    exit_code: 0
+  - args: [aws, cloudformation, render, keep-secret, -s, dev]
+    exit_code: 0
+  - args: [aws, cloudformation, render, null-value, -s, dev]
+    exit_code: 1
+    output_contains: ["cannot be null"]
+  - args: [aws, cloudformation, render, map-keep, -s, dev]
+    exit_code: 1
+    output_contains: ["must be scalars or lists"]
+  - args: [aws, cloudformation, render, both-set, -s, dev]
+    exit_code: 1
+    output_contains: ["sets both UsePreviousValue"]

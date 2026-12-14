@@ -1,0 +1,6 @@
+question: 106
+checks:
+  - args: [aws, cloudformation, get, template, --help=all]
+    output_contains: ["--original", "user-submitted", "GetTemplate"]
+  - args: [aws, cloudformation, render, cache, -s, dev]
+    output_contains: ["Type: AWS::SQS::Queue"]

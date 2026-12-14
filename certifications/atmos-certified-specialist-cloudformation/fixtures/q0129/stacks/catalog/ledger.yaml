@@ -1,0 +1,7 @@
+components:
+  aws/cloudformation:
+    ledger:
+      stack_name: "{{ .vars.stage }}-ledger"
+      path: template.yaml
+      stack_policy:
+        file: policy.json

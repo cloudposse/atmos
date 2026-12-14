@@ -1,0 +1,11 @@
+question: 131
+checks:
+  - args: [describe, component, resizer, -s, dev, --format, json]
+    query: template.Resources.Function.Properties.Code.ZipFile
+    equals: ./src/index.py
+  - args: [describe, component, resizer, -s, dev, --format, json]
+    query: template.Resources.Function.Properties.Role
+    equals: {"Fn::GetAtt": ["ExecRole", "Arn"]}
+  - args: [describe, component, resizer-eval, -s, dev, --format, json]
+    query: template.Resources.Function.Properties.Code.ZipFile
+    equals: "def handler(event, context):\n    return {\"resized\": True}\n"

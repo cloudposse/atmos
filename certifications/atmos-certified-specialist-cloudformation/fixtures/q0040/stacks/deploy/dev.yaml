@@ -1,0 +1,25 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    web:
+      stack_name: "web-{{ .vars.stage }}"
+      region: us-east-1
+      path: template.yaml
+    web-canary:
+      metadata:
+        component: web
+      stack_name: "web-canary-{{ .vars.stage }}"
+      region: us-east-1
+      path: template.yaml
+    data:
+      stack_name: "data-{{ .vars.stage }}"
+      region: us-east-1
+      path: template.yaml
+    alarms:
+      stack_name: "alarms-{{ .vars.stage }}"
+      region: us-east-1
+      template:
+        Resources:
+          Topic:
+            Type: AWS::SNS::Topic

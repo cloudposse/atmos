@@ -1,0 +1,9 @@
+components:
+  aws/cloudformation:
+    topic-base:
+      metadata:
+        type: abstract
+      template:
+        Resources:
+          Topic:
+            Type: AWS::SNS::Topic

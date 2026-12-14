@@ -1,0 +1,5 @@
+question: 141
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["org-fleet.auth", "require_identity"]

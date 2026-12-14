@@ -1,0 +1,11 @@
+question: 72
+checks:
+  - args: [aws, cloudformation, apply, --all, -s, dev, --include-dependents, --dry-run]
+    exit_code: 1
+    output_contains: ["--include-dependents requires --affected"]
+  - args: [aws, cloudformation, render, --all, -s, dev, --include-dependents]
+    exit_code: 1
+    output_contains: ["--include-dependents requires --affected"]
+  - args: [aws, cloudformation, apply, --all, -s, dev, --dry-run]
+    exit_code: 0
+    output_contains: ["apply vpc in dev", "apply endpoints in dev"]

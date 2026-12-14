@@ -1,0 +1,18 @@
+vars:
+  stage: sandbox
+components:
+  aws/cloudformation:
+    network:
+      stack_name: sandbox-network
+      template:
+        Resources:
+          Vpc:
+            Type: AWS::EC2::VPC
+            Properties:
+              CidrBlock: 10.50.0.0/16
+      hooks:
+        cleanup:
+          events: [after.aws/cloudformation.destroy]
+          kind: command
+          command: echo
+          args: [cleanup]

@@ -1,4 +1,4 @@
-# Fixture for supplementary question 12 of ACS-CFN-001. Pinned edition: answers must not change with new default changes.
+# Fixture for question 172 of ACS-CFN-001. Pinned edition: answers must not change with new default changes.
 edition: "2026-12"
 base_path: "./"
 components:

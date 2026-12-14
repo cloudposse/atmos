@@ -1,0 +1,40 @@
+import:
+  - catalog/topic
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    zones-list:
+      metadata:
+        inherits: [topic-base]
+      stack_name: zones-list
+      parameters:
+        Zones: [us-east-1a, us-east-1b]
+    keep-secret:
+      metadata:
+        inherits: [topic-base]
+      stack_name: keep-secret
+      parameters:
+        - ParameterKey: DbPassword
+          UsePreviousValue: true
+    null-value:
+      metadata:
+        inherits: [topic-base]
+      stack_name: null-value
+      parameters:
+        Owner: null
+    map-keep:
+      metadata:
+        inherits: [topic-base]
+      stack_name: map-keep
+      parameters:
+        DbPassword:
+          UsePreviousValue: true
+    both-set:
+      metadata:
+        inherits: [topic-base]
+      stack_name: both-set
+      parameters:
+        - ParameterKey: DbPassword
+          UsePreviousValue: true
+          ParameterValue: hunter2

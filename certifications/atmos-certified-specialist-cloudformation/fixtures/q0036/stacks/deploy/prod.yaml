@@ -1,0 +1,48 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    ledger:
+      stack_name: "{{ .vars.stage }}-ledger"
+      region: us-east-1
+      path: template.yaml
+      provision:
+        default: shared
+        targets:
+          shared:
+            kind: aws/cloudformation
+            auth:
+              identities:
+                shared-admin: {}
+                shared-audit: {}
+    ledger-pinned:
+      metadata:
+        component: ledger
+      stack_name: "{{ .vars.stage }}-ledger-pinned"
+      region: us-east-1
+      path: template.yaml
+      provision:
+        default: shared
+        targets:
+          shared:
+            kind: aws/cloudformation
+            auth:
+              identity: shared-admin
+              identities:
+                shared-admin: {}
+                shared-audit: {}
+    ledger-two-defaults:
+      metadata:
+        component: ledger
+      stack_name: "{{ .vars.stage }}-ledger-two"
+      region: us-east-1
+      path: template.yaml
+      provision:
+        default: shared
+        targets:
+          shared:
+            kind: aws/cloudformation
+            auth:
+              identities:
+                shared-admin: {default: true}
+                shared-audit: {default: true}

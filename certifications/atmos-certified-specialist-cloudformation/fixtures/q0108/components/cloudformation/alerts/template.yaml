@@ -1,0 +1,6 @@
+Description: Alerting stack ported from a Rain project
+Resources:
+  Channel:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Rain::Env ALERT_TOPIC

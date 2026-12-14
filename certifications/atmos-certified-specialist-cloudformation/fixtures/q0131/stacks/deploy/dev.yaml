@@ -1,0 +1,12 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    resizer:
+      stack_name: "{{ .vars.stage }}-resizer"
+      template: !include ../../components/cloudformation/resizer/template.yaml
+    resizer-eval:
+      metadata:
+        component: resizer
+      stack_name: "{{ .vars.stage }}-resizer-eval"
+      template: !include ../../components/cloudformation/resizer/template.yaml | eval

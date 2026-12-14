@@ -1,0 +1,9 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    checkout-api:
+      metadata:
+        component: cdk-service
+      stack_name: checkout-api
+      path: synth/Checkout.template.json

@@ -1,0 +1,6 @@
+question: 113
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, apply, --all, -s, dev, --dry-run]
+    output_contains: ["Dry run: apply reporting in dev"]

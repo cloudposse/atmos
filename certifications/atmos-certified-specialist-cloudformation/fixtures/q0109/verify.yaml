@@ -1,0 +1,8 @@
+question: 109
+checks:
+  - args: [aws, cloudformation, render, cdn, -s, dev]
+    exit_code: 1
+    output_contains: ["without a 'source'", "does not copy local components into workdirs"]
+  - args: [aws, cloudformation, apply, cdn, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["without a 'source'"]

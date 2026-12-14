@@ -1,0 +1,5 @@
+question: 47
+checks:
+  - args: [aws, cloudformation, render, checkout-api, -s, dev]
+    exit_code: 0
+    output_contains: ["CheckoutQueue"]

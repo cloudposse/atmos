@@ -1,0 +1,28 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    network:
+      stack_name: dev-network
+      template:
+        Resources:
+          Vpc:
+            Type: AWS::EC2::VPC
+            Properties:
+              CidrBlock: 10.40.0.0/16
+      hooks:
+        lint:
+          events: [before.aws/cloudformation.plan]
+          kind: command
+          command: echo
+          args: [lint]
+        notify:
+          events: [after.aws/cloudformation.deploy]
+          kind: command
+          command: echo
+          args: [deployed]
+        drift-report:
+          events: [after.aws/cloudformation.drift-detect]
+          kind: command
+          command: echo
+          args: [drift]

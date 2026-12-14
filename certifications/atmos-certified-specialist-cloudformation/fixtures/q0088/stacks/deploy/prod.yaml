@@ -1,0 +1,20 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    portal:
+      metadata:
+        tags: [edge]
+        labels:
+          team: web
+          tier: gold
+      stack_name: "portal-{{ .vars.stage }}"
+      path: template.yaml
+    ledger:
+      metadata:
+        tags: [finance]
+        labels:
+          team: web
+          tier: silver
+      stack_name: "ledger-{{ .vars.stage }}"
+      path: template.yaml

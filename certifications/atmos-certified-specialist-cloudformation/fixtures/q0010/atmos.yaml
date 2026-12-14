@@ -1,0 +1,9 @@
+# Fixture for question 10 of ACS-CFN-001. Pinned edition: answers must not change with new default changes.
+# No components."aws/cloudformation" block: the CloudFormation base path comes from the default.
+edition: "2026-12"
+base_path: "./"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"

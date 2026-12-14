@@ -1,0 +1,8 @@
+components:
+  aws/cloudformation:
+    bucket/base:
+      metadata:
+        type: abstract
+        component: bucket
+      stack_name: "{{ .vars.stage }}-bucket-base"
+      path: template.yaml

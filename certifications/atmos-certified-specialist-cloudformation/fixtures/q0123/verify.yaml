@@ -1,0 +1,13 @@
+question: 123
+checks:
+  - args: [describe, component, queue-rain, -s, staging, --format, json]
+    query: parameters
+    equals: {"Environment": "staging", "RetentionDays": "14"}
+  - args: [describe, component, queue-cli, -s, staging, --format, json]
+    query: parameters[0].ParameterKey
+    equals: Environment
+  - args: [aws, cloudformation, render, queue-cli, -s, staging]
+    output_contains: ["Type: AWS::SQS::Queue"]
+  - args: [aws, cloudformation, render, queue-whole, -s, staging]
+    exit_code: 1
+    output_contains: ["parameter values must be scalars or lists, got a map"]

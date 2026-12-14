@@ -1,0 +1,20 @@
+question: 77
+checks:
+  - args: [aws, cloudformation, apply, net, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["component \"net\" is locked"]
+  - args: [aws, cloudformation, deploy, net, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["component \"net\" is locked"]
+  - args: [aws, cloudformation, delete, net, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["component \"net\" is locked"]
+  - args: [aws, cloudformation, plan, net, -s, prod, --dry-run]
+    exit_code: 0
+    output_contains: ["configuration validated"]
+  - args: [aws, cloudformation, validate, net, -s, prod, --dry-run]
+    exit_code: 0
+    output_contains: ["configuration validated"]
+  - args: [aws, cloudformation, render, net, -s, prod]
+    exit_code: 0
+    output_contains: ["10.70.0.0/16"]

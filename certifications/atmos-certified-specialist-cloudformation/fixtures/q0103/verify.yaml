@@ -1,0 +1,7 @@
+question: 103
+checks:
+  - args: [aws, cloudformation, render, flag, -s, dev]
+    output_contains: ["Name: \"/dev/release-flag\"", "Value: !env RELEASE_FLAG"]
+  - args: [describe, component, flag, -s, dev, --format, json]
+    query: template
+    equals: "Resources:\n  Flag:\n    Type: AWS::SSM::Parameter\n    Properties:\n      Name: \"/dev/release-flag\"\n      Type: String\n      Value: !env RELEASE_FLAG\n"

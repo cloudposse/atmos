@@ -1,0 +1,19 @@
+question: 15
+checks:
+  # dev sets only region and hooks at the type level: accepted.
+  - args: [validate, stacks, --exclude, "**/prod.yaml", --exclude, "**/test.yaml"]
+    exit_code: 0
+  - args: [describe, component, web, -s, dev, --format, json]
+    query: region
+    equals: us-east-2
+  - args: [describe, component, web, -s, dev, --format, json]
+    query: hooks.cfn-lint.events[0]
+    equals: before.aws/cloudformation.diff
+  # prod sets parameters and tags at the type level: rejected.
+  - args: [validate, stacks, --exclude, "**/test.yaml"]
+    exit_code: 1
+    output_contains: ["additionalProperties", "'parameters'", "'tags'", "not allowed"]
+  # test sets capabilities at the type level: rejected.
+  - args: [validate, stacks, --exclude, "**/prod.yaml"]
+    exit_code: 1
+    output_contains: ["additionalProperties", "'capabilities' not allowed"]

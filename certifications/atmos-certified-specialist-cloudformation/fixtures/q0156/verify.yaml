@@ -1,0 +1,7 @@
+question: 156
+checks:
+  - args: [aws, cloudformation, plan, catalog-api, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["packaging is ambiguous"]
+  - args: [aws, cloudformation, plan, catalog-api-direct, -s, prod, --dry-run]
+    output_contains: ["configuration validated"]

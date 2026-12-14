@@ -1,0 +1,20 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    guardrails:
+      stack_name: dev-guardrails
+      template:
+        Resources:
+          Handle:
+            Type: AWS::CloudFormation::WaitConditionHandle
+      provision:
+        targets:
+          artifacts:
+            kind: aws/s3
+            bucket: acme-dev-cfn-artifacts
+            region: us-east-1
+          fleet:
+            kind: aws/stackset
+            accounts: ["111111111111"]
+            regions: [us-east-1]

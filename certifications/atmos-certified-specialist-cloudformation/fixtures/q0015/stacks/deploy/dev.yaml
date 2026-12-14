@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+aws/cloudformation:
+  region: us-east-2
+  hooks:
+    cfn-lint:
+      events: [before.aws/cloudformation.diff]
+      kind: command
+      command: cfn-lint
+      args: [template.yaml]
+components:
+  aws/cloudformation:
+    web:
+      stack_name: "{{ .vars.stage }}-web"
+      path: template.yaml

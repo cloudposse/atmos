@@ -1,0 +1,17 @@
+question: 36
+checks:
+  # The target declares identities but selects none: a local error before any AWS call.
+  - args: [aws, cloudformation, plan, ledger, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["did not select", "shared-audit"]
+  # An explicit --identity makes the selection.
+  - args: [aws, cloudformation, plan, ledger, -s, prod, --dry-run, --identity=shared-admin]
+    exit_code: 0
+    output_contains: ["no AWS calls made"]
+  # auth.identity on the target makes the selection.
+  - args: [aws, cloudformation, plan, ledger-pinned, -s, prod, --dry-run]
+    exit_code: 0
+  # Two default: true entries in one target are an error, not a prompt.
+  - args: [aws, cloudformation, plan, ledger-two-defaults, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["several identities"]

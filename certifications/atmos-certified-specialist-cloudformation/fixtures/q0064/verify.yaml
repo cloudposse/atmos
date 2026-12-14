@@ -1,0 +1,7 @@
+question: 64
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["unsupported hook event", "after.aws/cloudformation.destroy"]
+  - args: [validate, stacks, --exclude, "**/sandbox.yaml"]
+    exit_code: 0

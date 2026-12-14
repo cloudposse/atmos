@@ -1,0 +1,25 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    cache:
+      metadata:
+        labels:
+          team: data
+          cost-center: analytics
+        tags: [production, tier-1]
+      vars:
+        owner: data-team
+      stack_name: "{{ .vars.stage }}-cache"
+      region: us-west-2
+      path: template.yaml
+    cache-tagged:
+      metadata:
+        component: cache
+        labels:
+          team: data
+      stack_name: "{{ .vars.stage }}-cache-tagged"
+      region: us-west-2
+      path: template.yaml
+      tags:
+        team: data

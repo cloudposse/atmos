@@ -1,0 +1,24 @@
+vars:
+  stage: dev
+hooks:
+  slack:
+    events: [after.aws/cloudformation.apply]
+    kind: command
+    command: ./notify.sh
+aws/cloudformation:
+  hooks:
+    guard:
+      events: [before.aws/cloudformation.diff]
+      kind: command
+      command: cfn-guard
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: "{{ .vars.stage }}-queue"
+      region: us-east-1
+      path: template.yaml
+      hooks:
+        bundle:
+          events: [before.aws/cloudformation.apply]
+          kind: command
+          command: ./bundle.sh

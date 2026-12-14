@@ -1,0 +1,2253 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Event topics for the order catalog (large on purpose).
+Resources:
+  OrderEventsTopic001:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-001
+      DisplayName: Order events partition 001
+  OrderEventsTopic002:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-002
+      DisplayName: Order events partition 002
+  OrderEventsTopic003:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-003
+      DisplayName: Order events partition 003
+  OrderEventsTopic004:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-004
+      DisplayName: Order events partition 004
+  OrderEventsTopic005:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-005
+      DisplayName: Order events partition 005
+  OrderEventsTopic006:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-006
+      DisplayName: Order events partition 006
+  OrderEventsTopic007:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-007
+      DisplayName: Order events partition 007
+  OrderEventsTopic008:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-008
+      DisplayName: Order events partition 008
+  OrderEventsTopic009:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-009
+      DisplayName: Order events partition 009
+  OrderEventsTopic010:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-010
+      DisplayName: Order events partition 010
+  OrderEventsTopic011:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-011
+      DisplayName: Order events partition 011
+  OrderEventsTopic012:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-012
+      DisplayName: Order events partition 012
+  OrderEventsTopic013:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-013
+      DisplayName: Order events partition 013
+  OrderEventsTopic014:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-014
+      DisplayName: Order events partition 014
+  OrderEventsTopic015:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-015
+      DisplayName: Order events partition 015
+  OrderEventsTopic016:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-016
+      DisplayName: Order events partition 016
+  OrderEventsTopic017:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-017
+      DisplayName: Order events partition 017
+  OrderEventsTopic018:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-018
+      DisplayName: Order events partition 018
+  OrderEventsTopic019:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-019
+      DisplayName: Order events partition 019
+  OrderEventsTopic020:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-020
+      DisplayName: Order events partition 020
+  OrderEventsTopic021:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-021
+      DisplayName: Order events partition 021
+  OrderEventsTopic022:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-022
+      DisplayName: Order events partition 022
+  OrderEventsTopic023:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-023
+      DisplayName: Order events partition 023
+  OrderEventsTopic024:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-024
+      DisplayName: Order events partition 024
+  OrderEventsTopic025:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-025
+      DisplayName: Order events partition 025
+  OrderEventsTopic026:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-026
+      DisplayName: Order events partition 026
+  OrderEventsTopic027:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-027
+      DisplayName: Order events partition 027
+  OrderEventsTopic028:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-028
+      DisplayName: Order events partition 028
+  OrderEventsTopic029:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-029
+      DisplayName: Order events partition 029
+  OrderEventsTopic030:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-030
+      DisplayName: Order events partition 030
+  OrderEventsTopic031:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-031
+      DisplayName: Order events partition 031
+  OrderEventsTopic032:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-032
+      DisplayName: Order events partition 032
+  OrderEventsTopic033:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-033
+      DisplayName: Order events partition 033
+  OrderEventsTopic034:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-034
+      DisplayName: Order events partition 034
+  OrderEventsTopic035:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-035
+      DisplayName: Order events partition 035
+  OrderEventsTopic036:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-036
+      DisplayName: Order events partition 036
+  OrderEventsTopic037:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-037
+      DisplayName: Order events partition 037
+  OrderEventsTopic038:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-038
+      DisplayName: Order events partition 038
+  OrderEventsTopic039:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-039
+      DisplayName: Order events partition 039
+  OrderEventsTopic040:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-040
+      DisplayName: Order events partition 040
+  OrderEventsTopic041:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-041
+      DisplayName: Order events partition 041
+  OrderEventsTopic042:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-042
+      DisplayName: Order events partition 042
+  OrderEventsTopic043:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-043
+      DisplayName: Order events partition 043
+  OrderEventsTopic044:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-044
+      DisplayName: Order events partition 044
+  OrderEventsTopic045:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-045
+      DisplayName: Order events partition 045
+  OrderEventsTopic046:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-046
+      DisplayName: Order events partition 046
+  OrderEventsTopic047:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-047
+      DisplayName: Order events partition 047
+  OrderEventsTopic048:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-048
+      DisplayName: Order events partition 048
+  OrderEventsTopic049:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-049
+      DisplayName: Order events partition 049
+  OrderEventsTopic050:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-050
+      DisplayName: Order events partition 050
+  OrderEventsTopic051:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-051
+      DisplayName: Order events partition 051
+  OrderEventsTopic052:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-052
+      DisplayName: Order events partition 052
+  OrderEventsTopic053:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-053
+      DisplayName: Order events partition 053
+  OrderEventsTopic054:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-054
+      DisplayName: Order events partition 054
+  OrderEventsTopic055:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-055
+      DisplayName: Order events partition 055
+  OrderEventsTopic056:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-056
+      DisplayName: Order events partition 056
+  OrderEventsTopic057:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-057
+      DisplayName: Order events partition 057
+  OrderEventsTopic058:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-058
+      DisplayName: Order events partition 058
+  OrderEventsTopic059:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-059
+      DisplayName: Order events partition 059
+  OrderEventsTopic060:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-060
+      DisplayName: Order events partition 060
+  OrderEventsTopic061:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-061
+      DisplayName: Order events partition 061
+  OrderEventsTopic062:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-062
+      DisplayName: Order events partition 062
+  OrderEventsTopic063:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-063
+      DisplayName: Order events partition 063
+  OrderEventsTopic064:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-064
+      DisplayName: Order events partition 064
+  OrderEventsTopic065:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-065
+      DisplayName: Order events partition 065
+  OrderEventsTopic066:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-066
+      DisplayName: Order events partition 066
+  OrderEventsTopic067:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-067
+      DisplayName: Order events partition 067
+  OrderEventsTopic068:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-068
+      DisplayName: Order events partition 068
+  OrderEventsTopic069:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-069
+      DisplayName: Order events partition 069
+  OrderEventsTopic070:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-070
+      DisplayName: Order events partition 070
+  OrderEventsTopic071:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-071
+      DisplayName: Order events partition 071
+  OrderEventsTopic072:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-072
+      DisplayName: Order events partition 072
+  OrderEventsTopic073:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-073
+      DisplayName: Order events partition 073
+  OrderEventsTopic074:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-074
+      DisplayName: Order events partition 074
+  OrderEventsTopic075:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-075
+      DisplayName: Order events partition 075
+  OrderEventsTopic076:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-076
+      DisplayName: Order events partition 076
+  OrderEventsTopic077:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-077
+      DisplayName: Order events partition 077
+  OrderEventsTopic078:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-078
+      DisplayName: Order events partition 078
+  OrderEventsTopic079:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-079
+      DisplayName: Order events partition 079
+  OrderEventsTopic080:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-080
+      DisplayName: Order events partition 080
+  OrderEventsTopic081:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-081
+      DisplayName: Order events partition 081
+  OrderEventsTopic082:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-082
+      DisplayName: Order events partition 082
+  OrderEventsTopic083:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-083
+      DisplayName: Order events partition 083
+  OrderEventsTopic084:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-084
+      DisplayName: Order events partition 084
+  OrderEventsTopic085:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-085
+      DisplayName: Order events partition 085
+  OrderEventsTopic086:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-086
+      DisplayName: Order events partition 086
+  OrderEventsTopic087:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-087
+      DisplayName: Order events partition 087
+  OrderEventsTopic088:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-088
+      DisplayName: Order events partition 088
+  OrderEventsTopic089:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-089
+      DisplayName: Order events partition 089
+  OrderEventsTopic090:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-090
+      DisplayName: Order events partition 090
+  OrderEventsTopic091:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-091
+      DisplayName: Order events partition 091
+  OrderEventsTopic092:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-092
+      DisplayName: Order events partition 092
+  OrderEventsTopic093:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-093
+      DisplayName: Order events partition 093
+  OrderEventsTopic094:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-094
+      DisplayName: Order events partition 094
+  OrderEventsTopic095:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-095
+      DisplayName: Order events partition 095
+  OrderEventsTopic096:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-096
+      DisplayName: Order events partition 096
+  OrderEventsTopic097:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-097
+      DisplayName: Order events partition 097
+  OrderEventsTopic098:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-098
+      DisplayName: Order events partition 098
+  OrderEventsTopic099:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-099
+      DisplayName: Order events partition 099
+  OrderEventsTopic100:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-100
+      DisplayName: Order events partition 100
+  OrderEventsTopic101:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-101
+      DisplayName: Order events partition 101
+  OrderEventsTopic102:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-102
+      DisplayName: Order events partition 102
+  OrderEventsTopic103:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-103
+      DisplayName: Order events partition 103
+  OrderEventsTopic104:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-104
+      DisplayName: Order events partition 104
+  OrderEventsTopic105:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-105
+      DisplayName: Order events partition 105
+  OrderEventsTopic106:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-106
+      DisplayName: Order events partition 106
+  OrderEventsTopic107:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-107
+      DisplayName: Order events partition 107
+  OrderEventsTopic108:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-108
+      DisplayName: Order events partition 108
+  OrderEventsTopic109:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-109
+      DisplayName: Order events partition 109
+  OrderEventsTopic110:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-110
+      DisplayName: Order events partition 110
+  OrderEventsTopic111:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-111
+      DisplayName: Order events partition 111
+  OrderEventsTopic112:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-112
+      DisplayName: Order events partition 112
+  OrderEventsTopic113:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-113
+      DisplayName: Order events partition 113
+  OrderEventsTopic114:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-114
+      DisplayName: Order events partition 114
+  OrderEventsTopic115:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-115
+      DisplayName: Order events partition 115
+  OrderEventsTopic116:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-116
+      DisplayName: Order events partition 116
+  OrderEventsTopic117:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-117
+      DisplayName: Order events partition 117
+  OrderEventsTopic118:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-118
+      DisplayName: Order events partition 118
+  OrderEventsTopic119:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-119
+      DisplayName: Order events partition 119
+  OrderEventsTopic120:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-120
+      DisplayName: Order events partition 120
+  OrderEventsTopic121:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-121
+      DisplayName: Order events partition 121
+  OrderEventsTopic122:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-122
+      DisplayName: Order events partition 122
+  OrderEventsTopic123:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-123
+      DisplayName: Order events partition 123
+  OrderEventsTopic124:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-124
+      DisplayName: Order events partition 124
+  OrderEventsTopic125:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-125
+      DisplayName: Order events partition 125
+  OrderEventsTopic126:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-126
+      DisplayName: Order events partition 126
+  OrderEventsTopic127:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-127
+      DisplayName: Order events partition 127
+  OrderEventsTopic128:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-128
+      DisplayName: Order events partition 128
+  OrderEventsTopic129:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-129
+      DisplayName: Order events partition 129
+  OrderEventsTopic130:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-130
+      DisplayName: Order events partition 130
+  OrderEventsTopic131:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-131
+      DisplayName: Order events partition 131
+  OrderEventsTopic132:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-132
+      DisplayName: Order events partition 132
+  OrderEventsTopic133:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-133
+      DisplayName: Order events partition 133
+  OrderEventsTopic134:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-134
+      DisplayName: Order events partition 134
+  OrderEventsTopic135:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-135
+      DisplayName: Order events partition 135
+  OrderEventsTopic136:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-136
+      DisplayName: Order events partition 136
+  OrderEventsTopic137:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-137
+      DisplayName: Order events partition 137
+  OrderEventsTopic138:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-138
+      DisplayName: Order events partition 138
+  OrderEventsTopic139:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-139
+      DisplayName: Order events partition 139
+  OrderEventsTopic140:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-140
+      DisplayName: Order events partition 140
+  OrderEventsTopic141:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-141
+      DisplayName: Order events partition 141
+  OrderEventsTopic142:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-142
+      DisplayName: Order events partition 142
+  OrderEventsTopic143:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-143
+      DisplayName: Order events partition 143
+  OrderEventsTopic144:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-144
+      DisplayName: Order events partition 144
+  OrderEventsTopic145:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-145
+      DisplayName: Order events partition 145
+  OrderEventsTopic146:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-146
+      DisplayName: Order events partition 146
+  OrderEventsTopic147:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-147
+      DisplayName: Order events partition 147
+  OrderEventsTopic148:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-148
+      DisplayName: Order events partition 148
+  OrderEventsTopic149:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-149
+      DisplayName: Order events partition 149
+  OrderEventsTopic150:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-150
+      DisplayName: Order events partition 150
+  OrderEventsTopic151:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-151
+      DisplayName: Order events partition 151
+  OrderEventsTopic152:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-152
+      DisplayName: Order events partition 152
+  OrderEventsTopic153:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-153
+      DisplayName: Order events partition 153
+  OrderEventsTopic154:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-154
+      DisplayName: Order events partition 154
+  OrderEventsTopic155:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-155
+      DisplayName: Order events partition 155
+  OrderEventsTopic156:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-156
+      DisplayName: Order events partition 156
+  OrderEventsTopic157:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-157
+      DisplayName: Order events partition 157
+  OrderEventsTopic158:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-158
+      DisplayName: Order events partition 158
+  OrderEventsTopic159:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-159
+      DisplayName: Order events partition 159
+  OrderEventsTopic160:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-160
+      DisplayName: Order events partition 160
+  OrderEventsTopic161:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-161
+      DisplayName: Order events partition 161
+  OrderEventsTopic162:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-162
+      DisplayName: Order events partition 162
+  OrderEventsTopic163:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-163
+      DisplayName: Order events partition 163
+  OrderEventsTopic164:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-164
+      DisplayName: Order events partition 164
+  OrderEventsTopic165:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-165
+      DisplayName: Order events partition 165
+  OrderEventsTopic166:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-166
+      DisplayName: Order events partition 166
+  OrderEventsTopic167:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-167
+      DisplayName: Order events partition 167
+  OrderEventsTopic168:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-168
+      DisplayName: Order events partition 168
+  OrderEventsTopic169:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-169
+      DisplayName: Order events partition 169
+  OrderEventsTopic170:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-170
+      DisplayName: Order events partition 170
+  OrderEventsTopic171:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-171
+      DisplayName: Order events partition 171
+  OrderEventsTopic172:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-172
+      DisplayName: Order events partition 172
+  OrderEventsTopic173:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-173
+      DisplayName: Order events partition 173
+  OrderEventsTopic174:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-174
+      DisplayName: Order events partition 174
+  OrderEventsTopic175:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-175
+      DisplayName: Order events partition 175
+  OrderEventsTopic176:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-176
+      DisplayName: Order events partition 176
+  OrderEventsTopic177:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-177
+      DisplayName: Order events partition 177
+  OrderEventsTopic178:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-178
+      DisplayName: Order events partition 178
+  OrderEventsTopic179:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-179
+      DisplayName: Order events partition 179
+  OrderEventsTopic180:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-180
+      DisplayName: Order events partition 180
+  OrderEventsTopic181:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-181
+      DisplayName: Order events partition 181
+  OrderEventsTopic182:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-182
+      DisplayName: Order events partition 182
+  OrderEventsTopic183:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-183
+      DisplayName: Order events partition 183
+  OrderEventsTopic184:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-184
+      DisplayName: Order events partition 184
+  OrderEventsTopic185:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-185
+      DisplayName: Order events partition 185
+  OrderEventsTopic186:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-186
+      DisplayName: Order events partition 186
+  OrderEventsTopic187:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-187
+      DisplayName: Order events partition 187
+  OrderEventsTopic188:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-188
+      DisplayName: Order events partition 188
+  OrderEventsTopic189:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-189
+      DisplayName: Order events partition 189
+  OrderEventsTopic190:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-190
+      DisplayName: Order events partition 190
+  OrderEventsTopic191:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-191
+      DisplayName: Order events partition 191
+  OrderEventsTopic192:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-192
+      DisplayName: Order events partition 192
+  OrderEventsTopic193:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-193
+      DisplayName: Order events partition 193
+  OrderEventsTopic194:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-194
+      DisplayName: Order events partition 194
+  OrderEventsTopic195:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-195
+      DisplayName: Order events partition 195
+  OrderEventsTopic196:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-196
+      DisplayName: Order events partition 196
+  OrderEventsTopic197:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-197
+      DisplayName: Order events partition 197
+  OrderEventsTopic198:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-198
+      DisplayName: Order events partition 198
+  OrderEventsTopic199:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-199
+      DisplayName: Order events partition 199
+  OrderEventsTopic200:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-200
+      DisplayName: Order events partition 200
+  OrderEventsTopic201:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-201
+      DisplayName: Order events partition 201
+  OrderEventsTopic202:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-202
+      DisplayName: Order events partition 202
+  OrderEventsTopic203:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-203
+      DisplayName: Order events partition 203
+  OrderEventsTopic204:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-204
+      DisplayName: Order events partition 204
+  OrderEventsTopic205:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-205
+      DisplayName: Order events partition 205
+  OrderEventsTopic206:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-206
+      DisplayName: Order events partition 206
+  OrderEventsTopic207:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-207
+      DisplayName: Order events partition 207
+  OrderEventsTopic208:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-208
+      DisplayName: Order events partition 208
+  OrderEventsTopic209:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-209
+      DisplayName: Order events partition 209
+  OrderEventsTopic210:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-210
+      DisplayName: Order events partition 210
+  OrderEventsTopic211:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-211
+      DisplayName: Order events partition 211
+  OrderEventsTopic212:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-212
+      DisplayName: Order events partition 212
+  OrderEventsTopic213:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-213
+      DisplayName: Order events partition 213
+  OrderEventsTopic214:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-214
+      DisplayName: Order events partition 214
+  OrderEventsTopic215:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-215
+      DisplayName: Order events partition 215
+  OrderEventsTopic216:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-216
+      DisplayName: Order events partition 216
+  OrderEventsTopic217:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-217
+      DisplayName: Order events partition 217
+  OrderEventsTopic218:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-218
+      DisplayName: Order events partition 218
+  OrderEventsTopic219:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-219
+      DisplayName: Order events partition 219
+  OrderEventsTopic220:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-220
+      DisplayName: Order events partition 220
+  OrderEventsTopic221:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-221
+      DisplayName: Order events partition 221
+  OrderEventsTopic222:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-222
+      DisplayName: Order events partition 222
+  OrderEventsTopic223:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-223
+      DisplayName: Order events partition 223
+  OrderEventsTopic224:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-224
+      DisplayName: Order events partition 224
+  OrderEventsTopic225:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-225
+      DisplayName: Order events partition 225
+  OrderEventsTopic226:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-226
+      DisplayName: Order events partition 226
+  OrderEventsTopic227:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-227
+      DisplayName: Order events partition 227
+  OrderEventsTopic228:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-228
+      DisplayName: Order events partition 228
+  OrderEventsTopic229:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-229
+      DisplayName: Order events partition 229
+  OrderEventsTopic230:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-230
+      DisplayName: Order events partition 230
+  OrderEventsTopic231:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-231
+      DisplayName: Order events partition 231
+  OrderEventsTopic232:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-232
+      DisplayName: Order events partition 232
+  OrderEventsTopic233:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-233
+      DisplayName: Order events partition 233
+  OrderEventsTopic234:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-234
+      DisplayName: Order events partition 234
+  OrderEventsTopic235:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-235
+      DisplayName: Order events partition 235
+  OrderEventsTopic236:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-236
+      DisplayName: Order events partition 236
+  OrderEventsTopic237:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-237
+      DisplayName: Order events partition 237
+  OrderEventsTopic238:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-238
+      DisplayName: Order events partition 238
+  OrderEventsTopic239:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-239
+      DisplayName: Order events partition 239
+  OrderEventsTopic240:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-240
+      DisplayName: Order events partition 240
+  OrderEventsTopic241:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-241
+      DisplayName: Order events partition 241
+  OrderEventsTopic242:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-242
+      DisplayName: Order events partition 242
+  OrderEventsTopic243:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-243
+      DisplayName: Order events partition 243
+  OrderEventsTopic244:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-244
+      DisplayName: Order events partition 244
+  OrderEventsTopic245:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-245
+      DisplayName: Order events partition 245
+  OrderEventsTopic246:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-246
+      DisplayName: Order events partition 246
+  OrderEventsTopic247:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-247
+      DisplayName: Order events partition 247
+  OrderEventsTopic248:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-248
+      DisplayName: Order events partition 248
+  OrderEventsTopic249:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-249
+      DisplayName: Order events partition 249
+  OrderEventsTopic250:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-250
+      DisplayName: Order events partition 250
+  OrderEventsTopic251:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-251
+      DisplayName: Order events partition 251
+  OrderEventsTopic252:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-252
+      DisplayName: Order events partition 252
+  OrderEventsTopic253:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-253
+      DisplayName: Order events partition 253
+  OrderEventsTopic254:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-254
+      DisplayName: Order events partition 254
+  OrderEventsTopic255:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-255
+      DisplayName: Order events partition 255
+  OrderEventsTopic256:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-256
+      DisplayName: Order events partition 256
+  OrderEventsTopic257:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-257
+      DisplayName: Order events partition 257
+  OrderEventsTopic258:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-258
+      DisplayName: Order events partition 258
+  OrderEventsTopic259:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-259
+      DisplayName: Order events partition 259
+  OrderEventsTopic260:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-260
+      DisplayName: Order events partition 260
+  OrderEventsTopic261:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-261
+      DisplayName: Order events partition 261
+  OrderEventsTopic262:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-262
+      DisplayName: Order events partition 262
+  OrderEventsTopic263:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-263
+      DisplayName: Order events partition 263
+  OrderEventsTopic264:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-264
+      DisplayName: Order events partition 264
+  OrderEventsTopic265:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-265
+      DisplayName: Order events partition 265
+  OrderEventsTopic266:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-266
+      DisplayName: Order events partition 266
+  OrderEventsTopic267:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-267
+      DisplayName: Order events partition 267
+  OrderEventsTopic268:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-268
+      DisplayName: Order events partition 268
+  OrderEventsTopic269:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-269
+      DisplayName: Order events partition 269
+  OrderEventsTopic270:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-270
+      DisplayName: Order events partition 270
+  OrderEventsTopic271:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-271
+      DisplayName: Order events partition 271
+  OrderEventsTopic272:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-272
+      DisplayName: Order events partition 272
+  OrderEventsTopic273:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-273
+      DisplayName: Order events partition 273
+  OrderEventsTopic274:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-274
+      DisplayName: Order events partition 274
+  OrderEventsTopic275:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-275
+      DisplayName: Order events partition 275
+  OrderEventsTopic276:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-276
+      DisplayName: Order events partition 276
+  OrderEventsTopic277:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-277
+      DisplayName: Order events partition 277
+  OrderEventsTopic278:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-278
+      DisplayName: Order events partition 278
+  OrderEventsTopic279:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-279
+      DisplayName: Order events partition 279
+  OrderEventsTopic280:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-280
+      DisplayName: Order events partition 280
+  OrderEventsTopic281:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-281
+      DisplayName: Order events partition 281
+  OrderEventsTopic282:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-282
+      DisplayName: Order events partition 282
+  OrderEventsTopic283:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-283
+      DisplayName: Order events partition 283
+  OrderEventsTopic284:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-284
+      DisplayName: Order events partition 284
+  OrderEventsTopic285:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-285
+      DisplayName: Order events partition 285
+  OrderEventsTopic286:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-286
+      DisplayName: Order events partition 286
+  OrderEventsTopic287:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-287
+      DisplayName: Order events partition 287
+  OrderEventsTopic288:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-288
+      DisplayName: Order events partition 288
+  OrderEventsTopic289:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-289
+      DisplayName: Order events partition 289
+  OrderEventsTopic290:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-290
+      DisplayName: Order events partition 290
+  OrderEventsTopic291:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-291
+      DisplayName: Order events partition 291
+  OrderEventsTopic292:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-292
+      DisplayName: Order events partition 292
+  OrderEventsTopic293:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-293
+      DisplayName: Order events partition 293
+  OrderEventsTopic294:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-294
+      DisplayName: Order events partition 294
+  OrderEventsTopic295:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-295
+      DisplayName: Order events partition 295
+  OrderEventsTopic296:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-296
+      DisplayName: Order events partition 296
+  OrderEventsTopic297:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-297
+      DisplayName: Order events partition 297
+  OrderEventsTopic298:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-298
+      DisplayName: Order events partition 298
+  OrderEventsTopic299:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-299
+      DisplayName: Order events partition 299
+  OrderEventsTopic300:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-300
+      DisplayName: Order events partition 300
+  OrderEventsTopic301:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-301
+      DisplayName: Order events partition 301
+  OrderEventsTopic302:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-302
+      DisplayName: Order events partition 302
+  OrderEventsTopic303:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-303
+      DisplayName: Order events partition 303
+  OrderEventsTopic304:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-304
+      DisplayName: Order events partition 304
+  OrderEventsTopic305:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-305
+      DisplayName: Order events partition 305
+  OrderEventsTopic306:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-306
+      DisplayName: Order events partition 306
+  OrderEventsTopic307:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-307
+      DisplayName: Order events partition 307
+  OrderEventsTopic308:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-308
+      DisplayName: Order events partition 308
+  OrderEventsTopic309:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-309
+      DisplayName: Order events partition 309
+  OrderEventsTopic310:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-310
+      DisplayName: Order events partition 310
+  OrderEventsTopic311:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-311
+      DisplayName: Order events partition 311
+  OrderEventsTopic312:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-312
+      DisplayName: Order events partition 312
+  OrderEventsTopic313:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-313
+      DisplayName: Order events partition 313
+  OrderEventsTopic314:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-314
+      DisplayName: Order events partition 314
+  OrderEventsTopic315:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-315
+      DisplayName: Order events partition 315
+  OrderEventsTopic316:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-316
+      DisplayName: Order events partition 316
+  OrderEventsTopic317:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-317
+      DisplayName: Order events partition 317
+  OrderEventsTopic318:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-318
+      DisplayName: Order events partition 318
+  OrderEventsTopic319:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-319
+      DisplayName: Order events partition 319
+  OrderEventsTopic320:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-320
+      DisplayName: Order events partition 320
+  OrderEventsTopic321:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-321
+      DisplayName: Order events partition 321
+  OrderEventsTopic322:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-322
+      DisplayName: Order events partition 322
+  OrderEventsTopic323:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-323
+      DisplayName: Order events partition 323
+  OrderEventsTopic324:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-324
+      DisplayName: Order events partition 324
+  OrderEventsTopic325:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-325
+      DisplayName: Order events partition 325
+  OrderEventsTopic326:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-326
+      DisplayName: Order events partition 326
+  OrderEventsTopic327:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-327
+      DisplayName: Order events partition 327
+  OrderEventsTopic328:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-328
+      DisplayName: Order events partition 328
+  OrderEventsTopic329:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-329
+      DisplayName: Order events partition 329
+  OrderEventsTopic330:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-330
+      DisplayName: Order events partition 330
+  OrderEventsTopic331:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-331
+      DisplayName: Order events partition 331
+  OrderEventsTopic332:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-332
+      DisplayName: Order events partition 332
+  OrderEventsTopic333:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-333
+      DisplayName: Order events partition 333
+  OrderEventsTopic334:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-334
+      DisplayName: Order events partition 334
+  OrderEventsTopic335:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-335
+      DisplayName: Order events partition 335
+  OrderEventsTopic336:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-336
+      DisplayName: Order events partition 336
+  OrderEventsTopic337:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-337
+      DisplayName: Order events partition 337
+  OrderEventsTopic338:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-338
+      DisplayName: Order events partition 338
+  OrderEventsTopic339:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-339
+      DisplayName: Order events partition 339
+  OrderEventsTopic340:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-340
+      DisplayName: Order events partition 340
+  OrderEventsTopic341:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-341
+      DisplayName: Order events partition 341
+  OrderEventsTopic342:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-342
+      DisplayName: Order events partition 342
+  OrderEventsTopic343:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-343
+      DisplayName: Order events partition 343
+  OrderEventsTopic344:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-344
+      DisplayName: Order events partition 344
+  OrderEventsTopic345:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-345
+      DisplayName: Order events partition 345
+  OrderEventsTopic346:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-346
+      DisplayName: Order events partition 346
+  OrderEventsTopic347:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-347
+      DisplayName: Order events partition 347
+  OrderEventsTopic348:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-348
+      DisplayName: Order events partition 348
+  OrderEventsTopic349:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-349
+      DisplayName: Order events partition 349
+  OrderEventsTopic350:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-350
+      DisplayName: Order events partition 350
+  OrderEventsTopic351:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-351
+      DisplayName: Order events partition 351
+  OrderEventsTopic352:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-352
+      DisplayName: Order events partition 352
+  OrderEventsTopic353:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-353
+      DisplayName: Order events partition 353
+  OrderEventsTopic354:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-354
+      DisplayName: Order events partition 354
+  OrderEventsTopic355:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-355
+      DisplayName: Order events partition 355
+  OrderEventsTopic356:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-356
+      DisplayName: Order events partition 356
+  OrderEventsTopic357:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-357
+      DisplayName: Order events partition 357
+  OrderEventsTopic358:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-358
+      DisplayName: Order events partition 358
+  OrderEventsTopic359:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-359
+      DisplayName: Order events partition 359
+  OrderEventsTopic360:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-360
+      DisplayName: Order events partition 360
+  OrderEventsTopic361:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-361
+      DisplayName: Order events partition 361
+  OrderEventsTopic362:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-362
+      DisplayName: Order events partition 362
+  OrderEventsTopic363:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-363
+      DisplayName: Order events partition 363
+  OrderEventsTopic364:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-364
+      DisplayName: Order events partition 364
+  OrderEventsTopic365:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-365
+      DisplayName: Order events partition 365
+  OrderEventsTopic366:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-366
+      DisplayName: Order events partition 366
+  OrderEventsTopic367:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-367
+      DisplayName: Order events partition 367
+  OrderEventsTopic368:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-368
+      DisplayName: Order events partition 368
+  OrderEventsTopic369:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-369
+      DisplayName: Order events partition 369
+  OrderEventsTopic370:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-370
+      DisplayName: Order events partition 370
+  OrderEventsTopic371:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-371
+      DisplayName: Order events partition 371
+  OrderEventsTopic372:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-372
+      DisplayName: Order events partition 372
+  OrderEventsTopic373:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-373
+      DisplayName: Order events partition 373
+  OrderEventsTopic374:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-374
+      DisplayName: Order events partition 374
+  OrderEventsTopic375:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-375
+      DisplayName: Order events partition 375
+  OrderEventsTopic376:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-376
+      DisplayName: Order events partition 376
+  OrderEventsTopic377:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-377
+      DisplayName: Order events partition 377
+  OrderEventsTopic378:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-378
+      DisplayName: Order events partition 378
+  OrderEventsTopic379:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-379
+      DisplayName: Order events partition 379
+  OrderEventsTopic380:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-380
+      DisplayName: Order events partition 380
+  OrderEventsTopic381:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-381
+      DisplayName: Order events partition 381
+  OrderEventsTopic382:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-382
+      DisplayName: Order events partition 382
+  OrderEventsTopic383:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-383
+      DisplayName: Order events partition 383
+  OrderEventsTopic384:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-384
+      DisplayName: Order events partition 384
+  OrderEventsTopic385:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-385
+      DisplayName: Order events partition 385
+  OrderEventsTopic386:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-386
+      DisplayName: Order events partition 386
+  OrderEventsTopic387:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-387
+      DisplayName: Order events partition 387
+  OrderEventsTopic388:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-388
+      DisplayName: Order events partition 388
+  OrderEventsTopic389:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-389
+      DisplayName: Order events partition 389
+  OrderEventsTopic390:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-390
+      DisplayName: Order events partition 390
+  OrderEventsTopic391:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-391
+      DisplayName: Order events partition 391
+  OrderEventsTopic392:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-392
+      DisplayName: Order events partition 392
+  OrderEventsTopic393:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-393
+      DisplayName: Order events partition 393
+  OrderEventsTopic394:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-394
+      DisplayName: Order events partition 394
+  OrderEventsTopic395:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-395
+      DisplayName: Order events partition 395
+  OrderEventsTopic396:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-396
+      DisplayName: Order events partition 396
+  OrderEventsTopic397:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-397
+      DisplayName: Order events partition 397
+  OrderEventsTopic398:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-398
+      DisplayName: Order events partition 398
+  OrderEventsTopic399:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-399
+      DisplayName: Order events partition 399
+  OrderEventsTopic400:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-400
+      DisplayName: Order events partition 400
+  OrderEventsTopic401:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-401
+      DisplayName: Order events partition 401
+  OrderEventsTopic402:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-402
+      DisplayName: Order events partition 402
+  OrderEventsTopic403:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-403
+      DisplayName: Order events partition 403
+  OrderEventsTopic404:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-404
+      DisplayName: Order events partition 404
+  OrderEventsTopic405:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-405
+      DisplayName: Order events partition 405
+  OrderEventsTopic406:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-406
+      DisplayName: Order events partition 406
+  OrderEventsTopic407:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-407
+      DisplayName: Order events partition 407
+  OrderEventsTopic408:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-408
+      DisplayName: Order events partition 408
+  OrderEventsTopic409:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-409
+      DisplayName: Order events partition 409
+  OrderEventsTopic410:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-410
+      DisplayName: Order events partition 410
+  OrderEventsTopic411:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-411
+      DisplayName: Order events partition 411
+  OrderEventsTopic412:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-412
+      DisplayName: Order events partition 412
+  OrderEventsTopic413:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-413
+      DisplayName: Order events partition 413
+  OrderEventsTopic414:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-414
+      DisplayName: Order events partition 414
+  OrderEventsTopic415:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-415
+      DisplayName: Order events partition 415
+  OrderEventsTopic416:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-416
+      DisplayName: Order events partition 416
+  OrderEventsTopic417:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-417
+      DisplayName: Order events partition 417
+  OrderEventsTopic418:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-418
+      DisplayName: Order events partition 418
+  OrderEventsTopic419:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-419
+      DisplayName: Order events partition 419
+  OrderEventsTopic420:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-420
+      DisplayName: Order events partition 420
+  OrderEventsTopic421:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-421
+      DisplayName: Order events partition 421
+  OrderEventsTopic422:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-422
+      DisplayName: Order events partition 422
+  OrderEventsTopic423:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-423
+      DisplayName: Order events partition 423
+  OrderEventsTopic424:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-424
+      DisplayName: Order events partition 424
+  OrderEventsTopic425:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-425
+      DisplayName: Order events partition 425
+  OrderEventsTopic426:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-426
+      DisplayName: Order events partition 426
+  OrderEventsTopic427:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-427
+      DisplayName: Order events partition 427
+  OrderEventsTopic428:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-428
+      DisplayName: Order events partition 428
+  OrderEventsTopic429:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-429
+      DisplayName: Order events partition 429
+  OrderEventsTopic430:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-430
+      DisplayName: Order events partition 430
+  OrderEventsTopic431:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-431
+      DisplayName: Order events partition 431
+  OrderEventsTopic432:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-432
+      DisplayName: Order events partition 432
+  OrderEventsTopic433:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-433
+      DisplayName: Order events partition 433
+  OrderEventsTopic434:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-434
+      DisplayName: Order events partition 434
+  OrderEventsTopic435:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-435
+      DisplayName: Order events partition 435
+  OrderEventsTopic436:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-436
+      DisplayName: Order events partition 436
+  OrderEventsTopic437:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-437
+      DisplayName: Order events partition 437
+  OrderEventsTopic438:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-438
+      DisplayName: Order events partition 438
+  OrderEventsTopic439:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-439
+      DisplayName: Order events partition 439
+  OrderEventsTopic440:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-440
+      DisplayName: Order events partition 440
+  OrderEventsTopic441:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-441
+      DisplayName: Order events partition 441
+  OrderEventsTopic442:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-442
+      DisplayName: Order events partition 442
+  OrderEventsTopic443:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-443
+      DisplayName: Order events partition 443
+  OrderEventsTopic444:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-444
+      DisplayName: Order events partition 444
+  OrderEventsTopic445:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-445
+      DisplayName: Order events partition 445
+  OrderEventsTopic446:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-446
+      DisplayName: Order events partition 446
+  OrderEventsTopic447:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-447
+      DisplayName: Order events partition 447
+  OrderEventsTopic448:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-448
+      DisplayName: Order events partition 448
+  OrderEventsTopic449:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-449
+      DisplayName: Order events partition 449
+  OrderEventsTopic450:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: order-events-450
+      DisplayName: Order events partition 450

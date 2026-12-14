@@ -1,0 +1,11 @@
+# Log archive - do not remove this comment
+Resources:
+    Archive:
+        Type: AWS::S3::Bucket
+        Properties:
+            BucketName: !Sub "${AWS::StackName}-archive"
+    Reader:
+        Type: AWS::IAM::Role
+Outputs:
+    ArchiveArn:
+        Value: !GetAtt Archive.Arn

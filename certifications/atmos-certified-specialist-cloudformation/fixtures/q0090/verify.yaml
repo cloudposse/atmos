@@ -1,0 +1,19 @@
+question: 90
+checks:
+  - args: [describe, component, payments, -s, dev, --format, json]
+    query: parameters.LogRetention
+    equals: "30"
+  - args: [describe, component, payments, -s, dev, --format, json]
+    query: parameters.Environment
+    equals: dev
+  - args: [describe, component, payments, -s, dev, --format, json]
+    query: parameters.Port
+    equals: 8443
+  - args: [describe, component, payments, -s, dev, --format, json]
+    query: capabilities
+    equals: [CAPABILITY_NAMED_IAM]
+  - args: [describe, component, payments, -s, dev, --format, json]
+    query: tags
+    equals:
+      cost-center: payments
+      owner: platform

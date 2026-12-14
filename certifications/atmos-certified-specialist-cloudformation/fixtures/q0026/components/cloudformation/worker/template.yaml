@@ -1,0 +1,10 @@
+Resources:
+  Worker:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt WorkerRole.Arn
+      Code:
+        ZipFile: !include ./src/index.py
+      Tags: !include ./tags.yaml

@@ -1,0 +1,23 @@
+vars:
+  stage: staging
+components:
+  aws/cloudformation:
+    queue-cli:
+      metadata:
+        component: queue
+      stack_name: staging-queue-cli
+      path: template.yaml
+      parameters: !include ../../params/staging.json
+    queue-rain:
+      metadata:
+        component: queue
+      stack_name: staging-queue-rain
+      path: template.yaml
+      parameters: !include ../../params/rain-config.yaml .Parameters
+      tags: !include ../../params/rain-config.yaml .Tags
+    queue-whole:
+      metadata:
+        component: queue
+      stack_name: staging-queue-whole
+      path: template.yaml
+      parameters: !include ../../params/rain-config.yaml

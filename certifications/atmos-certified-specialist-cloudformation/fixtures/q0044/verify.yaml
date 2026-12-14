@@ -1,0 +1,10 @@
+question: 44
+checks:
+  - args: [aws, cloudformation, drift, detect, --help=all]
+    exit_code: 0
+    output_contains: ["--fail-on-drift", "Exit non-zero if drift is detected"]
+  - args: [aws, cloudformation, drift, describe, vpc, -s, prod, --fail-on-drift, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --fail-on-drift"]
+  - args: [aws, cloudformation, drift, detect, vpc, -s, prod, --ci, --help]
+    exit_code: 0

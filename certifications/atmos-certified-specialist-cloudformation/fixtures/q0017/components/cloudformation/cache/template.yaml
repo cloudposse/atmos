@@ -1,0 +1,6 @@
+Resources:
+  Cache:
+    Type: AWS::ElastiCache::ServerlessCache
+    Properties:
+      Engine: valkey
+      ServerlessCacheName: prod-cache

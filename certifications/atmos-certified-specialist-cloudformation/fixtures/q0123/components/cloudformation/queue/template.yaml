@@ -1,0 +1,8 @@
+Parameters:
+  Environment:
+    Type: String
+  RetentionDays:
+    Type: String
+Resources:
+  Queue:
+    Type: AWS::SQS::Queue

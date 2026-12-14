@@ -1,0 +1,11 @@
+question: 126
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, stackset, update, --help=all]
+    output_contains: ["--auto-approve", "Skip interactive confirmation."]
+  - args: [aws, cloudformation, stackset, instances, --auto-approve, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --auto-approve"]
+  - args: [aws, cloudformation, deploy, --help=all]
+    output_contains: ["Skip interactive confirmation. (default true)"]

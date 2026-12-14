@@ -1,0 +1,8 @@
+question: 128
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["unsupported hook event", "after.aws/cloudformation.watch"]
+  - args: [aws, cloudformation, watch, --skip-hooks, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --skip-hooks"]

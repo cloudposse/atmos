@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    flag:
+      stack_name: "{{ .vars.stage }}-flag"
+      template: |
+        Resources:
+          Flag:
+            Type: AWS::SSM::Parameter
+            Properties:
+              Name: "/{{ .vars.stage }}/release-flag"
+              Type: String
+              Value: !env RELEASE_FLAG

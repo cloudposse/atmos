@@ -1,0 +1,9 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    net:
+      metadata:
+        locked: true
+      stack_name: prod-net
+      path: template.yaml

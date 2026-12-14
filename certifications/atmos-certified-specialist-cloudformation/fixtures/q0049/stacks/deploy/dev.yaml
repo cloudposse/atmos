@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    iam-roles:
+      stack_name: dev-iam-roles
+      path: template.yaml
+      capabilities:
+        - CAPABILITY_IAM
+        - CAPABILITY_RESOURCE_POLICY

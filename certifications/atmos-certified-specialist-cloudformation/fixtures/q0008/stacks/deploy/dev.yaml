@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    exports:
+      stack_name: "{{ .vars.stage }}-exports"
+      region: us-east-1
+      template: |
+        Parameters:
+          Owner:
+            Type: String
+        Outputs:
+          OwnerName:
+            Value: !Ref Owner

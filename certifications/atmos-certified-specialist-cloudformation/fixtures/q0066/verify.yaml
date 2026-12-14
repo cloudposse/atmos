@@ -1,0 +1,8 @@
+question: 66
+checks:
+  - args: [aws, cloudformation, list, --help=all]
+    exit_code: 0
+    output_contains: ["ListStacks", "annotated", "--region string"]
+  - args: [aws, cloudformation, list, --all, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --all"]

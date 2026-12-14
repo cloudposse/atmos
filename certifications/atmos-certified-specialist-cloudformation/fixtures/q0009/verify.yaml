@@ -1,0 +1,4 @@
+question: 9
+checks:
+  - args: [aws, cloudformation, output, --help=all]
+    output_contains: ["output [component] [key]", "bare and", "(default table)"]

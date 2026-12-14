@@ -1,0 +1,11 @@
+question: 88
+checks:
+  - args: [aws, cloudformation, validate, --tags=edge, --dry-run]
+    output_contains: ["validate portal in dev", "validate portal in prod"]
+  - args: [aws, cloudformation, validate, portal, --tags=edge, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [component argument cannot be used]
+  - args: [aws, cloudformation, validate, "--labels=team=web,tier=silver", --dry-run]
+    output_contains: ["validate ledger in dev", "validate ledger in prod"]
+  - args: [aws, cloudformation, validate, "--tags=edge,finance", -s, prod, --dry-run]
+    output_contains: ["validate ledger in prod", "validate portal in prod"]

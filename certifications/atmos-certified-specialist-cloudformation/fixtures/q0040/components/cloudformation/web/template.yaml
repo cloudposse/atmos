@@ -1,0 +1,3 @@
+Resources:
+    Site:
+        Type: AWS::S3::Bucket   # static site

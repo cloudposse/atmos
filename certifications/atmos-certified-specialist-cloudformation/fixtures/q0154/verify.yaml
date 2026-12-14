@@ -1,0 +1,13 @@
+question: 154
+checks:
+  - args: [aws, cloudformation, apply, --all, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["component execution failed: component=queue stack=dev"]
+  - args: [aws, cloudformation, apply, --all, -s, dev, --failure-mode=keep-going, --dry-run]
+    exit_code: 1
+    output_contains: ["unknown flag --failure-mode"]
+  - args: [aws, cloudformation, apply, --all, -s, dev, --max-concurrency=4, --dry-run]
+    exit_code: 1
+    output_contains: ["unknown flag --max-concurrency"]
+  - args: [stack, deploy, --help=all]
+    output_contains: ["--failure-mode", "fail-fast or keep-going"]

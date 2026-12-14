@@ -1,0 +1,4 @@
+# Cache cluster for the session store.
+Resources:
+  Sessions:
+    Type: AWS::SQS::Queue

@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    dns:
+      stack_name: dev-dns
+      region: us-east-1
+      path: template.yaml
+      provision:
+        default: west
+        targets:
+          west:
+            kind: aws/cloudformation
+            region: us-west-2

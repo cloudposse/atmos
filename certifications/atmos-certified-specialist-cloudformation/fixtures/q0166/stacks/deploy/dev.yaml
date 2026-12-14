@@ -1,7 +1,7 @@
 vars:
   stage: dev
 aws/cloudformation:
-  region: us-east-2
+  region: eu-north-1
 components:
   aws/cloudformation:
     queue:

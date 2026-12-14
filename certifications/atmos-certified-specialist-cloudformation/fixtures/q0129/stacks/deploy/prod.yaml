@@ -1,0 +1,14 @@
+import:
+  - catalog/ledger
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    ledger:
+      stack_policy:
+        body:
+          Statement:
+            - Effect: Deny
+              Action: "Update:Replace"
+              Principal: "*"
+              Resource: "LogicalResourceId/{{ .vars.stage }}Table"

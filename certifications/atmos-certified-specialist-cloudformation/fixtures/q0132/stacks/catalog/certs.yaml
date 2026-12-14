@@ -1,0 +1,11 @@
+components:
+  aws/cloudformation:
+    certs/defaults:
+      metadata:
+        type: abstract
+      source:
+        uri: git::https://github.com/example-org/cfn-modules.git//certs
+        version: 2.3.0
+        included_paths:
+          - "*.yaml"
+      path: template.yaml

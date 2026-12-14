@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: dev-queue
+      template:
+        Resources:
+          Queue:
+            Type: AWS::SQS::Queue

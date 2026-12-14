@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    vpc:
+      stack_name: dev-vpc
+      path: vpc.yaml
+      source:
+        uri: s3://acme-private-cfn-templates/vpc.yaml?region=us-east-2
+    flow-logs:
+      stack_name: dev-flow-logs
+      path: flow-logs.yaml
+      source:
+        uri: s3://acme-private-cfn-templates/flow-logs.yaml?region=us-east-2
+        ttl: "0s"

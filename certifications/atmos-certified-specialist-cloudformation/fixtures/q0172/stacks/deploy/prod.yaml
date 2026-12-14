@@ -1,0 +1,11 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    logs:
+      stack_name: prod-logs
+      tags: !include 'tags.json ".[] as $t ireduce ({}; .[$t.Key] = $t.Value)"'
+      template:
+        Resources:
+          Group:
+            Type: AWS::Logs::LogGroup

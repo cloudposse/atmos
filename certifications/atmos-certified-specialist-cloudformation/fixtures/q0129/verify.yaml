@@ -1,0 +1,11 @@
+question: 129
+checks:
+  - args: [describe, component, ledger, -s, prod, --format, json]
+    query: stack_policy.file
+    equals: policy.json
+  - args: [describe, component, ledger, -s, prod, --format, json]
+    query: stack_policy.body.Statement[0].Resource
+    equals: LogicalResourceId/prodTable
+  - args: [aws, cloudformation, plan, ledger, -s, prod, --dry-run]
+    exit_code: 1
+    output_contains: ["are mutually exclusive"]

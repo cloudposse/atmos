@@ -1,0 +1,4 @@
+question: 30
+checks:
+  - args: [aws, cloudformation, get, policy, --help=all]
+    output_contains: ["stack_policy configured on the component"]

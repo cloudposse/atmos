@@ -1,0 +1,17 @@
+vars:
+  stage: staging
+components:
+  aws/cloudformation:
+    reports:
+      stack_name: "{{ .vars.stage }}-reports"
+      region: us-east-1
+      path: template.yaml
+    reports-inline:
+      stack_name: "{{ .vars.stage }}-reports-inline"
+      region: us-east-1
+      template: |
+        Resources:
+          Store:
+            Type: AWS::S3::Bucket
+            Properties:
+              BucketName: "{{ .vars.stage }}-reports"

@@ -1,0 +1,11 @@
+question: 40
+checks:
+  # web (shared with web-canary) is not formatted, data is; the inline alarms component is skipped with a warning.
+  # The run checks every template and fails once at the end, listing the one unformatted file.
+  - args: [aws, cloudformation, fmt, --all, -s, dev, --check]
+    exit_code: 1
+    output_contains:
+      - "not formatted"
+      - "already formatted"
+      - "skipped"
+      - "1 template(s)"

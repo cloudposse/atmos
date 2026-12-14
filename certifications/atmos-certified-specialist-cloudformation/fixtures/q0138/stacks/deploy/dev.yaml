@@ -1,0 +1,12 @@
+import:
+  - catalog/bucket
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    audit-logs:
+      metadata:
+        component: bucket
+        inherits:
+          - bucket/base
+      stack_name: dev-audit-logs

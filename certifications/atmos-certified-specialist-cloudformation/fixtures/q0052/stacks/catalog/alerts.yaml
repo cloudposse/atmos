@@ -1,0 +1,5 @@
+components:
+  aws/cloudformation:
+    alerts:
+      stack_name: "{{ .vars.stage }}-alerts"
+      path: "{{ .vars.stage }}.yaml"

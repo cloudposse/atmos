@@ -1,0 +1,10 @@
+question: 48
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: region
+    equals: us-east-1
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: vars
+    equals: {name: vpc, stage: dev}

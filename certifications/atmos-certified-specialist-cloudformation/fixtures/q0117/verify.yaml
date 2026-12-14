@@ -1,0 +1,16 @@
+question: 117
+checks:
+  - args: [aws, cloudformation, plan, search-unbounded, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [duration must be positive]
+  - args: [aws, cloudformation, plan, search-neg, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [duration must be positive]
+  - args: [aws, cloudformation, plan, search-later, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [invalid duration format]
+  - args: [aws, cloudformation, plan, search-default, -s, dev, --dry-run]
+    output_contains: [configuration validated]
+  - args: [aws, cloudformation, render, search-unbounded, -s, dev]
+    exit_code: 1
+    output_contains: [duration must be positive]

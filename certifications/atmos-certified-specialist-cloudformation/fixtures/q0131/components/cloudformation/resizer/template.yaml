@@ -1,0 +1,9 @@
+Resources:
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt ExecRole.Arn
+      Code:
+        ZipFile: !include ./src/index.py

@@ -1,0 +1,7 @@
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+Resources:
+  Site:
+    Type: AWS::S3::Bucket

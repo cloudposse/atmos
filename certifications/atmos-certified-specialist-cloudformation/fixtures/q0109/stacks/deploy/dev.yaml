@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    cdn:
+      stack_name: dev-cdn
+      path: template.yaml
+      provision:
+        workdir:
+          enabled: true

@@ -1,0 +1,21 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    web:
+      metadata:
+        component: site
+        tags: [frontend]
+        labels:
+          team: web
+      stack_name: dev-web
+      path: template.yaml
+    api:
+      metadata:
+        component: site
+        labels:
+          team: api
+      path: template.yaml
+      tags:
+        team: web
+        frontend: "true"

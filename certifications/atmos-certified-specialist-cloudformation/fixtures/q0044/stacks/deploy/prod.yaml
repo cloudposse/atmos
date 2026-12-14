@@ -1,0 +1,7 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    vpc:
+      stack_name: prod-vpc
+      path: template.yaml

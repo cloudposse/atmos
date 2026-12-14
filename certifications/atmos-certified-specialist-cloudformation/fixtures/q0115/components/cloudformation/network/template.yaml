@@ -1,0 +1,5 @@
+Resources:
+  SubnetsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: https://example-bucket.s3.amazonaws.com/subnets.yaml

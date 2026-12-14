@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    topic:
+      stack_name: "{{ .vars.stage }}-topic"
+      region: us-east-1
+      path: template.yaml
+      generate:
+        template.yaml:
+          Resources:
+            Topic:
+              Type: AWS::SNS::Topic

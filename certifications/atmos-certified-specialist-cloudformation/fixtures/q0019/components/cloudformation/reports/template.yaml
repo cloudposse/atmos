@@ -1,0 +1,9 @@
+Parameters:
+  Retention:
+    Type: Number
+Resources:
+  Store:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: "{{ .vars.stage }}-reports"
+      ObjectLockEnabled: !Ref Retention

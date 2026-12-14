@@ -1,0 +1,17 @@
+question: 63
+checks:
+  - args: [aws, cloudformation, stackset, create, --help=all]
+    exit_code: 0
+    output_contains: ["--target string", "The kind: aws/stackset provision target"]
+  - args: [aws, cloudformation, stackset, update, --help=all]
+    exit_code: 0
+    output_contains: ["--target string", "The kind: aws/stackset provision target"]
+  - args: [aws, cloudformation, stackset, delete, audit-roles, -s, root, --target, members, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --target"]
+  - args: [aws, cloudformation, stackset, instances, audit-roles, -s, root, --target, members, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --target"]
+  - args: [aws, cloudformation, backend, create, --help=all]
+    exit_code: 0
+    output_contains: ["The kind: aws/s3 provision target"]

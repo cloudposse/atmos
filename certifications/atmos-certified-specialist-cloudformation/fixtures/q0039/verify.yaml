@@ -1,0 +1,10 @@
+question: 39
+checks:
+  # apply --all runs prerequisites first: vpc is reached before api.
+  - args: [aws, cloudformation, apply, --all, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["component=vpc"]
+  # delete --all runs in reverse dependency order: api is reached before vpc.
+  - args: [aws, cloudformation, delete, --all, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["component=api"]

@@ -1,0 +1,8 @@
+vars:
+  stage: qa
+components:
+  aws/cloudformation:
+    alerts:
+      stack_name: "{{ .vars.stage }}-alerts"
+      region: us-east-1
+      template: '{"Resources": {"AlertTopic": {"Type": "AWS::SNS::Topic", "Properties": {"TopicName": "{{ .vars.stage }}-pager"}}}}'

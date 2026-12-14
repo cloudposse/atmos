@@ -1,0 +1,15 @@
+# Neither component sets stack_name, so the first component a bulk dry run
+# reaches fails and names itself: that shows the processing order.
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    api:
+      region: us-east-1
+      path: template.yaml
+      dependencies:
+        components:
+          - name: vpc
+    vpc:
+      region: us-east-1
+      path: template.yaml

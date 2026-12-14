@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    alerts:
+      stack_name: dev-alerts
+      path: template.yaml

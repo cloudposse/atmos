@@ -1,0 +1,11 @@
+question: 175
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["components.aws/cloudformation.cache"]
+  - args: [aws, cloudformation, render, cache, -s, dev]
+    exit_code: 1
+    output_contains: ["'template' and 'path' are mutually exclusive"]
+  - args: [aws, cloudformation, deploy, cache, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["'template' and 'path' are mutually exclusive"]

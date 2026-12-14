@@ -1,0 +1,3 @@
+Resources:
+  AlertTopic:
+    Type: AWS::SNS::Topic

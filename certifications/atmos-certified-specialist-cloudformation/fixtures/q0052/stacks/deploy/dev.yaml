@@ -1,0 +1,4 @@
+import:
+  - catalog/alerts
+vars:
+  stage: dev

@@ -1,0 +1,33 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    search-unbounded:
+      metadata:
+        component: search
+      stack_name: dev-search-a
+      path: template.yaml
+      timeout: 0s
+    search-later:
+      metadata:
+        component: search
+      stack_name: dev-search-b
+      path: template.yaml
+      timeout: whenever
+    search-default:
+      metadata:
+        component: search
+      stack_name: dev-search-c
+      path: template.yaml
+    search-long:
+      metadata:
+        component: search
+      stack_name: dev-search-d
+      path: template.yaml
+      timeout: 3h
+    search-neg:
+      metadata:
+        component: search
+      stack_name: dev-search-e
+      path: template.yaml
+      timeout: -1

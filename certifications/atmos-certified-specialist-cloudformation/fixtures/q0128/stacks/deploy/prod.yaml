@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    api:
+      stack_name: prod-api
+      path: template.yaml
+      hooks:
+        notify-done:
+          events:
+            - after.aws/cloudformation.watch
+          kind: command
+          command: ./notify.sh

@@ -1,0 +1,8 @@
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.30.0.0/16
+Outputs:
+  VpcId:
+    Value: !Ref Vpc

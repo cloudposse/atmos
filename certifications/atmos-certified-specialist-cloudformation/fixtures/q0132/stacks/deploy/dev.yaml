@@ -1,0 +1,12 @@
+import:
+  - catalog/certs
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    certs:
+      metadata:
+        inherits:
+          - certs/defaults
+      stack_name: dev-certs
+      source: git::https://github.com/example-org/cfn-modules.git//certs?ref=2.4.0

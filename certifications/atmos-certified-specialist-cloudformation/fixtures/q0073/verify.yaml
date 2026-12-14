@@ -1,0 +1,8 @@
+question: 73
+checks:
+  - args: [aws, cloudformation, apply, guardrails, -s, dev, --target=fleet, --dry-run]
+    exit_code: 1
+    output_contains: ["cannot deliver to a kind: aws/stackset"]
+  - args: [aws, cloudformation, apply, guardrails, -s, dev, --target=artifacts, --dry-run]
+    exit_code: 0
+    output_contains: ["configuration validated"]

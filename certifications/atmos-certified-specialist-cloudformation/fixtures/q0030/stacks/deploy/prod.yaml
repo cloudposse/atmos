@@ -1,0 +1,19 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    db:
+      stack_name: "{{ .vars.stage }}-db"
+      region: us-east-1
+      path: template.yaml
+      stack_policy:
+        body:
+          Statement:
+            - Effect: Deny
+              Action: "Update:Replace"
+              Principal: "*"
+              Resource: LogicalResourceId/Database
+            - Effect: Allow
+              Action: "Update:*"
+              Principal: "*"
+              Resource: "*"

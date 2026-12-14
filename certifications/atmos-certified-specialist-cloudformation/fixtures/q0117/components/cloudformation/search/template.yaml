@@ -1,0 +1,3 @@
+Resources:
+  Domain:
+    Type: AWS::SNS::Topic

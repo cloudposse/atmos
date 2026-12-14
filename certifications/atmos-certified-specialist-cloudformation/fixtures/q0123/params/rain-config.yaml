@@ -1,0 +1,5 @@
+Parameters:
+  Environment: staging
+  RetentionDays: "14"
+Tags:
+  owner: messaging

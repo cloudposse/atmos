@@ -1,0 +1,9 @@
+question: 108
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, plan, alerts, -s, dev, --dry-run]
+    output_contains: [configuration validated]
+  - args: [aws, cloudformation, render, alerts, -s, dev]
+    exit_code: 1
+    output_contains: [template contains Rain directives, "Replace !Rain::Env with !env NAME"]

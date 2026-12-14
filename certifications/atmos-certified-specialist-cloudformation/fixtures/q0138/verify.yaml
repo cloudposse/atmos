@@ -1,0 +1,9 @@
+question: 138
+checks:
+  - args: [aws, cloudformation, render, bucket/base, -s, dev]
+    output_contains: ["Type: AWS::S3::Bucket"]
+  - args: [aws, cloudformation, validate, bucket/base, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["cannot be provisioned"]
+  - args: [aws, cloudformation, validate, audit-logs, -s, dev, --dry-run]
+    output_contains: ["configuration validated"]

@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    vpc:
+      stack_name: "{{ .vars.stage }}-vpc"
+      region: us-east-2
+      path: template.yaml

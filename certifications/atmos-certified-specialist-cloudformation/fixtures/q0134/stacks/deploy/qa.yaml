@@ -1,0 +1,12 @@
+vars:
+  stage: qa
+components:
+  aws/cloudformation:
+    network:
+      stack_name: qa-network
+      template: network.yaml
+    network-path:
+      metadata:
+        component: network
+      stack_name: qa-network-path
+      path: network.yaml

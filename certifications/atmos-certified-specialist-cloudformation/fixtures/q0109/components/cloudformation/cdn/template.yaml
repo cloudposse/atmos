@@ -1,0 +1,3 @@
+Resources:
+  Dist:
+    Type: AWS::SNS::Topic

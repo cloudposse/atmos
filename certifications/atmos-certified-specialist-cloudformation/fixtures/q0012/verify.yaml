@@ -1,0 +1,8 @@
+question: 12
+checks:
+  - args: [validate, stacks]
+    exit_code: 1
+    output_contains: ["do not support a 'generate' section"]
+  - args: [describe, component, topic, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["do not support a 'generate' section"]

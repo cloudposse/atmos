@@ -1,0 +1,11 @@
+question: 59
+checks:
+  - args: [describe, component, ami-param, -s, dev, --format, json]
+    query: template
+    equals: "Resources:\n  AmiParam:\n    Type: AWS::SSM::Parameter\n    Properties:\n      Type: String\n      Value: '{{resolve:ssm:/shared/ami-id}}'\n"
+  - args: [aws, cloudformation, render, ami-param, -s, dev]
+    exit_code: 0
+    output_contains: ["'{{resolve:ssm:/shared/ami-id}}'"]
+  - args: [describe, component, ami-raw, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["function \"resolve\" not defined"]

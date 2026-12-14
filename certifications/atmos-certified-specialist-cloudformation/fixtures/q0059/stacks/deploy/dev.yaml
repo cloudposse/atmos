@@ -1,0 +1,22 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    ami-param:
+      stack_name: dev-ami-param
+      template: |
+        Resources:
+          AmiParam:
+            Type: AWS::SSM::Parameter
+            Properties:
+              Type: String
+              Value: '{{ "{{" }}resolve:ssm:/shared/ami-id}}'
+    ami-raw:
+      stack_name: dev-ami-raw
+      template: |
+        Resources:
+          AmiParam:
+            Type: AWS::SSM::Parameter
+            Properties:
+              Type: String
+              Value: '{{resolve:ssm:/shared/ami-id}}'

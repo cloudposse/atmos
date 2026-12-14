@@ -1,0 +1,6 @@
+question: 91
+checks:
+  - args: [aws, cloudformation, render, assets, -s, dev, --dry-run]
+    output_contains: ["Dry run: render assets in dev", "no AWS calls made"]
+  - args: [aws, cloudformation, render, assets, -s, dev]
+    output_contains: ["BucketName: dev-site-assets"]

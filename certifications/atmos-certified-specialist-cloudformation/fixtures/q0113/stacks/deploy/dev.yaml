@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  terraform:
+    database:
+      vars:
+        engine: postgres
+  aws/cloudformation:
+    reporting:
+      stack_name: dev-reporting
+      path: template.yaml
+      dependencies:
+        components:
+          - component: database
+            kind: terraform

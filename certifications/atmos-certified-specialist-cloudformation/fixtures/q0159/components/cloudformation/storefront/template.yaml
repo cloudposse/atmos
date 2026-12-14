@@ -1,0 +1,3 @@
+Resources:
+  Assets:
+    Type: AWS::S3::Bucket

@@ -1,0 +1,14 @@
+vars:
+  stage: org
+components:
+  aws/cloudformation:
+    guardrails:
+      stack_name: org-guardrails
+      path: template.yaml
+      provision:
+        targets:
+          member-accounts:
+            kind: aws/stackset
+            accounts: ["111111111111", "222222222222"]
+            regions: [us-east-1]
+            permission_model: SELF_MANAGED

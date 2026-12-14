@@ -1,0 +1,12 @@
+question: 26
+checks:
+  # ./src/index.py resolves next to template.yaml (not next to the stack manifest) and loads as a string.
+  - args: [describe, component, worker, -s, dev, --format, json]
+    query: template.Resources.Worker.Properties.Code.ZipFile
+    equals: "def handler(event, context):\n    return {\"status\": \"done\"}\n"
+  # A nested YAML file loads as structured data.
+  - args: [describe, component, worker, -s, dev, --format, json]
+    query: template.Resources.Worker.Properties.Tags[0].Key
+    equals: owner
+  - args: [validate, stacks]
+    exit_code: 0

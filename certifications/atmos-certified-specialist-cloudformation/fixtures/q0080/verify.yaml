@@ -1,0 +1,11 @@
+question: 80
+checks:
+  - args: [describe, config, --format, json]
+    query: components.aws/cloudformation.source.ttl
+    equals: 1h
+  - args: [describe, component, flow-logs, -s, dev, --format, json]
+    query: source.ttl
+    equals: 0s
+  - args: [describe, component, vpc, -s, dev, --format, json]
+    query: source.uri
+    equals: s3://acme-private-cfn-templates/vpc.yaml?region=us-east-2

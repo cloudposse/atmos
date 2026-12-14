@@ -1,0 +1,8 @@
+question: 159
+checks:
+  - args: [list, components, -s, dev, --format=json]
+    query: "[1]"
+    equals: {"Component": "checkout", "Stacks": "1", "Type": "aws/cloudformation"}
+  - args: [list, components, -s, dev, --format=json]
+    query: "[0].Component"
+    equals: catalog

@@ -1,0 +1,12 @@
+components:
+  aws/cloudformation:
+    config-rules:
+      stack_name: "{{ .vars.stage }}-config-rules"
+      path: template.yaml
+      provision:
+        targets:
+          fleet:
+            kind: aws/stackset
+            permission_model: SELF_MANAGED
+            accounts: ["111111111111", "222222222222"]
+            regions: [us-east-1, us-west-2]

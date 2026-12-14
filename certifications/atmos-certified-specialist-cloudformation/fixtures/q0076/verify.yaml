@@ -1,0 +1,11 @@
+question: 76
+checks:
+  - args: [aws, cloudformation, apply, --labels=team=web, -s, dev, --dry-run]
+    exit_code: 0
+    output_contains: ["apply web in dev"]
+  - args: [aws, cloudformation, validate, --tags=frontend, -s, dev, --dry-run]
+    exit_code: 0
+    output_contains: ["validate web in dev"]
+  - args: [aws, cloudformation, validate, --labels=team=api, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["component=api", "missing a 'stack_name'"]

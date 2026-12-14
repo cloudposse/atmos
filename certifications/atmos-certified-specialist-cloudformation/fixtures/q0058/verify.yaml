@@ -1,0 +1,11 @@
+question: 58
+checks:
+  - args: [aws, cloudformation, validate, catalog, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["Packaging is required", "no kind: aws/s3"]
+  - args: [aws, cloudformation, validate, catalog-packaged, -s, dev, --dry-run]
+    exit_code: 0
+    output_contains: ["configuration validated"]
+  - args: [aws, cloudformation, render, catalog, -s, dev]
+    exit_code: 0
+    output_contains: ["OrderEventsTopic450"]

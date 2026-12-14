@@ -1,0 +1,6 @@
+Resources:
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: dev-api
+      ProtocolType: HTTP

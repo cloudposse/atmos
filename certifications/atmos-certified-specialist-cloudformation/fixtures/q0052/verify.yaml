@@ -1,0 +1,11 @@
+question: 52
+checks:
+  - args: [describe, component, alerts, -s, dev, --format, json]
+    query: path
+    equals: dev.yaml
+  - args: [aws, cloudformation, render, alerts, -s, dev]
+    exit_code: 0
+    output_contains: ["DevAlarmTopic"]
+  - args: [aws, cloudformation, render, alerts, -s, prod]
+    exit_code: 0
+    output_contains: ["ProdPagerTopic"]

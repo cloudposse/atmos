@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+aws/cloudformation:
+  region: us-east-2
+  parameters:
+    Environment: prod
+  tags:
+    owner: platform
+components:
+  aws/cloudformation:
+    web:
+      stack_name: "{{ .vars.stage }}-web"
+      path: template.yaml

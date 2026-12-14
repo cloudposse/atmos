@@ -1,0 +1,9 @@
+question: 134
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, render, network, -s, qa]
+    exit_code: 1
+    output_contains: ["not a file path", "Use path: network.yaml"]
+  - args: [aws, cloudformation, render, network-path, -s, qa]
+    output_contains: ["CidrBlock: 10.20.0.0/16"]

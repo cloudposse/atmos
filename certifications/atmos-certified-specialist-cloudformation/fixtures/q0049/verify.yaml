@@ -1,0 +1,7 @@
+question: 49
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, render, iam-roles, -s, dev]
+    exit_code: 1
+    output_contains: ["is not a valid capability", "CAPABILITY_AUTO_EXPAND"]

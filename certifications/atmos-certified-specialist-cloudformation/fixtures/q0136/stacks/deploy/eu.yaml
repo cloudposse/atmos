@@ -1,0 +1,12 @@
+import:
+  - catalog/config-rules
+vars:
+  stage: eu
+components:
+  aws/cloudformation:
+    config-rules:
+      provision:
+        targets:
+          fleet:
+            kind: aws/stackset
+            regions: [eu-central-1]

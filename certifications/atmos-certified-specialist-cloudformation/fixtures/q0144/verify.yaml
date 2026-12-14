@@ -1,0 +1,10 @@
+question: 144
+checks:
+  - args: [aws, cloudformation, tree, --help=all]
+    output_contains: ["Process all aws/cloudformation components in dependency order."]
+  - args: [aws, cloudformation, list, --all, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --all"]
+  - args: [aws, cloudformation, list, --tags=edge, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --tags"]

@@ -1,0 +1,10 @@
+vars:
+  stage: test
+aws/cloudformation:
+  region: us-east-2
+  capabilities: [CAPABILITY_NAMED_IAM]
+components:
+  aws/cloudformation:
+    web:
+      stack_name: "{{ .vars.stage }}-web"
+      path: template.yaml

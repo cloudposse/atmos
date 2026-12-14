@@ -1,0 +1,5 @@
+Resources:
+  ProdAlarmTopic:
+    Type: AWS::SNS::Topic
+  ProdPagerTopic:
+    Type: AWS::SNS::Topic

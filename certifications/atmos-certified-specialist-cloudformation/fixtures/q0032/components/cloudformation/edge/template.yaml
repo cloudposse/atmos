@@ -1,0 +1,6 @@
+Resources:
+  Cert:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: dev.example.com
+      ValidationMethod: DNS

@@ -1,0 +1,12 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    assets:
+      stack_name: "{{ .vars.stage }}-assets"
+      template:
+        Resources:
+          Bucket:
+            Type: AWS::S3::Bucket
+            Properties:
+              BucketName: "{{ .vars.stage }}-site-assets"

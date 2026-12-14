@@ -1,0 +1,6 @@
+question: 142
+checks:
+  - args: [aws, cloudformation, logs, --help=all]
+    output_contains: ["(up to 10 levels deep)", "single chronological timeline"]
+  - args: [aws, cloudformation, render, platform, -s, staging]
+    output_contains: ["Type: AWS::CloudFormation::Stack"]

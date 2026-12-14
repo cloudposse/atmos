@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    logs:
+      stack_name: "{{ .vars.stage }}-logs"
+      region: us-east-1
+      path: template.yaml

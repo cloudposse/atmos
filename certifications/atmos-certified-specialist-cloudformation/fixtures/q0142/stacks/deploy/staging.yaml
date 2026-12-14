@@ -1,0 +1,7 @@
+vars:
+  stage: staging
+components:
+  aws/cloudformation:
+    platform:
+      stack_name: staging-platform
+      path: template.yaml

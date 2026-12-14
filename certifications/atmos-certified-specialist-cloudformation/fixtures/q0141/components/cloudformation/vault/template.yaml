@@ -1,0 +1,3 @@
+Resources:
+  Key:
+    Type: AWS::KMS::Key

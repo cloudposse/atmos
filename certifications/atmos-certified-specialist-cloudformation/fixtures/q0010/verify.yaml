@@ -1,0 +1,7 @@
+question: 10
+checks:
+  - args: [describe, config, --format, json]
+    query: components.aws/cloudformation.base_path
+    equals: components/cloudformation
+  - args: [aws, cloudformation, render, dns, -s, dev]
+    output_contains: ["AWS::Route53::HostedZone"]

@@ -1,0 +1,8 @@
+question: 19
+checks:
+  # The file referenced by path: is sent as written, even with templates.settings.enabled: true.
+  - args: [aws, cloudformation, render, reports, -s, staging]
+    output_contains: ['BucketName: "{{ .vars.stage }}-reports"', "!Ref Retention"]
+  # The same text in an inline template: is rendered per stack.
+  - args: [aws, cloudformation, render, reports-inline, -s, staging]
+    output_contains: ['BucketName: "staging-reports"']

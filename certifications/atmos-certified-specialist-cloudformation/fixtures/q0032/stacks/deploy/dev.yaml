@@ -1,0 +1,8 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    edge:
+      stack_name: "{{ .vars.stage }}-edge"
+      region: us-east-1
+      path: template.yaml

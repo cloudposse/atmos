@@ -1,0 +1,21 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    vpc:
+      stack_name: dev-vpc
+      template:
+        Resources:
+          Vpc:
+            Type: AWS::EC2::VPC
+            Properties:
+              CidrBlock: 10.60.0.0/16
+    endpoints:
+      stack_name: dev-endpoints
+      template:
+        Resources:
+          Handle:
+            Type: AWS::CloudFormation::WaitConditionHandle
+      dependencies:
+        components:
+          - component: vpc

@@ -1,0 +1,11 @@
+question: 61
+checks:
+  - args: [aws, cloudformation, backend, create, --help=all]
+    exit_code: 0
+    output_contains: ["--auto-approve", "already exists"]
+  - args: [aws, cloudformation, backend, update, --help=all]
+    exit_code: 0
+    output_contains: ["--auto-approve", "creating it first"]
+  - args: [aws, cloudformation, backend, create, cfn-artifacts, -s, shared, --force, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --force"]

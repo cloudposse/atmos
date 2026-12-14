@@ -1,0 +1,13 @@
+question: 56
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, worker, -s, dev, --format, json]
+    query: template.Resources.Worker.Properties.Role
+    equals: {"Fn::GetAtt": [ExecRole, Arn]}
+  - args: [describe, component, worker, -s, dev, --format, json]
+    query: template.Outputs.WorkerName.Value
+    equals: {Ref: Worker}
+  - args: [aws, cloudformation, render, worker, -s, dev]
+    exit_code: 0
+    output_contains: ["Fn::GetAtt"]

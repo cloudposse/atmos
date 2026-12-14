@@ -1,0 +1,13 @@
+question: 29
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: hooks.slack.command
+    equals: ./notify.sh
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: hooks.guard.command
+    equals: cfn-guard
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: hooks.bundle.command
+    equals: ./bundle.sh

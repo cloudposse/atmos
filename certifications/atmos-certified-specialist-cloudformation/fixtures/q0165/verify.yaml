@@ -1,0 +1,11 @@
+question: 165
+checks:
+  - args: [aws, cloudformation, fmt, queue, -s, dev, --check]
+    exit_code: 1
+    output_contains: [": not formatted", "template is not formatted"]
+  - args: [aws, cloudformation, fmt, topic, -s, dev, --check]
+    exit_code: 0
+    output_contains: [": already formatted"]
+  - args: [aws, cloudformation, fmt, queue, -s, dev, --check]
+    exit_code: 1
+    output_contains: [": not formatted"]

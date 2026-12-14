@@ -1,0 +1,9 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    worker:
+      stack_name: "{{ .vars.stage }}-worker"
+      region: us-east-1
+      capabilities: [CAPABILITY_IAM]
+      template: !include ../../components/cloudformation/worker/template.yaml | eval

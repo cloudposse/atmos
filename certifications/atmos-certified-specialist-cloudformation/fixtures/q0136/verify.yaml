@@ -1,0 +1,11 @@
+question: 136
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, config-rules, -s, eu, --format, json]
+    query: provision.targets.fleet
+    equals:
+      kind: aws/stackset
+      permission_model: SELF_MANAGED
+      accounts: ["111111111111", "222222222222"]
+      regions: [eu-central-1]

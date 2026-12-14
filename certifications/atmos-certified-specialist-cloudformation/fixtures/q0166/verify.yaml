@@ -1,0 +1,11 @@
+question: 166
+checks:
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: region
+    equals: ap-south-1
+  - args: [describe, component, topic, -s, dev, --format, json]
+    query: region
+    equals: eu-central-1
+  - args: [validate, stacks]
+    exit_code: 0
+    output_contains: ["aws_cloudformation.region is deprecated"]

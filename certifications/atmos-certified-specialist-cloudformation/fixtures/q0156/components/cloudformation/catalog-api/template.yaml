@@ -1,0 +1,1982 @@
+Description: Catalog API settings, larger than the 51,200-byte inline template limit
+Resources:
+  Setting000:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-000
+      Type: String
+      Value: catalog-api-default-value-000-0123456789abcdef
+  Setting001:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-001
+      Type: String
+      Value: catalog-api-default-value-001-0123456789abcdef
+  Setting002:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-002
+      Type: String
+      Value: catalog-api-default-value-002-0123456789abcdef
+  Setting003:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-003
+      Type: String
+      Value: catalog-api-default-value-003-0123456789abcdef
+  Setting004:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-004
+      Type: String
+      Value: catalog-api-default-value-004-0123456789abcdef
+  Setting005:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-005
+      Type: String
+      Value: catalog-api-default-value-005-0123456789abcdef
+  Setting006:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-006
+      Type: String
+      Value: catalog-api-default-value-006-0123456789abcdef
+  Setting007:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-007
+      Type: String
+      Value: catalog-api-default-value-007-0123456789abcdef
+  Setting008:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-008
+      Type: String
+      Value: catalog-api-default-value-008-0123456789abcdef
+  Setting009:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-009
+      Type: String
+      Value: catalog-api-default-value-009-0123456789abcdef
+  Setting010:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-010
+      Type: String
+      Value: catalog-api-default-value-010-0123456789abcdef
+  Setting011:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-011
+      Type: String
+      Value: catalog-api-default-value-011-0123456789abcdef
+  Setting012:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-012
+      Type: String
+      Value: catalog-api-default-value-012-0123456789abcdef
+  Setting013:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-013
+      Type: String
+      Value: catalog-api-default-value-013-0123456789abcdef
+  Setting014:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-014
+      Type: String
+      Value: catalog-api-default-value-014-0123456789abcdef
+  Setting015:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-015
+      Type: String
+      Value: catalog-api-default-value-015-0123456789abcdef
+  Setting016:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-016
+      Type: String
+      Value: catalog-api-default-value-016-0123456789abcdef
+  Setting017:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-017
+      Type: String
+      Value: catalog-api-default-value-017-0123456789abcdef
+  Setting018:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-018
+      Type: String
+      Value: catalog-api-default-value-018-0123456789abcdef
+  Setting019:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-019
+      Type: String
+      Value: catalog-api-default-value-019-0123456789abcdef
+  Setting020:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-020
+      Type: String
+      Value: catalog-api-default-value-020-0123456789abcdef
+  Setting021:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-021
+      Type: String
+      Value: catalog-api-default-value-021-0123456789abcdef
+  Setting022:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-022
+      Type: String
+      Value: catalog-api-default-value-022-0123456789abcdef
+  Setting023:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-023
+      Type: String
+      Value: catalog-api-default-value-023-0123456789abcdef
+  Setting024:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-024
+      Type: String
+      Value: catalog-api-default-value-024-0123456789abcdef
+  Setting025:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-025
+      Type: String
+      Value: catalog-api-default-value-025-0123456789abcdef
+  Setting026:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-026
+      Type: String
+      Value: catalog-api-default-value-026-0123456789abcdef
+  Setting027:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-027
+      Type: String
+      Value: catalog-api-default-value-027-0123456789abcdef
+  Setting028:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-028
+      Type: String
+      Value: catalog-api-default-value-028-0123456789abcdef
+  Setting029:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-029
+      Type: String
+      Value: catalog-api-default-value-029-0123456789abcdef
+  Setting030:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-030
+      Type: String
+      Value: catalog-api-default-value-030-0123456789abcdef
+  Setting031:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-031
+      Type: String
+      Value: catalog-api-default-value-031-0123456789abcdef
+  Setting032:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-032
+      Type: String
+      Value: catalog-api-default-value-032-0123456789abcdef
+  Setting033:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-033
+      Type: String
+      Value: catalog-api-default-value-033-0123456789abcdef
+  Setting034:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-034
+      Type: String
+      Value: catalog-api-default-value-034-0123456789abcdef
+  Setting035:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-035
+      Type: String
+      Value: catalog-api-default-value-035-0123456789abcdef
+  Setting036:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-036
+      Type: String
+      Value: catalog-api-default-value-036-0123456789abcdef
+  Setting037:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-037
+      Type: String
+      Value: catalog-api-default-value-037-0123456789abcdef
+  Setting038:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-038
+      Type: String
+      Value: catalog-api-default-value-038-0123456789abcdef
+  Setting039:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-039
+      Type: String
+      Value: catalog-api-default-value-039-0123456789abcdef
+  Setting040:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-040
+      Type: String
+      Value: catalog-api-default-value-040-0123456789abcdef
+  Setting041:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-041
+      Type: String
+      Value: catalog-api-default-value-041-0123456789abcdef
+  Setting042:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-042
+      Type: String
+      Value: catalog-api-default-value-042-0123456789abcdef
+  Setting043:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-043
+      Type: String
+      Value: catalog-api-default-value-043-0123456789abcdef
+  Setting044:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-044
+      Type: String
+      Value: catalog-api-default-value-044-0123456789abcdef
+  Setting045:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-045
+      Type: String
+      Value: catalog-api-default-value-045-0123456789abcdef
+  Setting046:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-046
+      Type: String
+      Value: catalog-api-default-value-046-0123456789abcdef
+  Setting047:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-047
+      Type: String
+      Value: catalog-api-default-value-047-0123456789abcdef
+  Setting048:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-048
+      Type: String
+      Value: catalog-api-default-value-048-0123456789abcdef
+  Setting049:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-049
+      Type: String
+      Value: catalog-api-default-value-049-0123456789abcdef
+  Setting050:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-050
+      Type: String
+      Value: catalog-api-default-value-050-0123456789abcdef
+  Setting051:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-051
+      Type: String
+      Value: catalog-api-default-value-051-0123456789abcdef
+  Setting052:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-052
+      Type: String
+      Value: catalog-api-default-value-052-0123456789abcdef
+  Setting053:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-053
+      Type: String
+      Value: catalog-api-default-value-053-0123456789abcdef
+  Setting054:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-054
+      Type: String
+      Value: catalog-api-default-value-054-0123456789abcdef
+  Setting055:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-055
+      Type: String
+      Value: catalog-api-default-value-055-0123456789abcdef
+  Setting056:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-056
+      Type: String
+      Value: catalog-api-default-value-056-0123456789abcdef
+  Setting057:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-057
+      Type: String
+      Value: catalog-api-default-value-057-0123456789abcdef
+  Setting058:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-058
+      Type: String
+      Value: catalog-api-default-value-058-0123456789abcdef
+  Setting059:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-059
+      Type: String
+      Value: catalog-api-default-value-059-0123456789abcdef
+  Setting060:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-060
+      Type: String
+      Value: catalog-api-default-value-060-0123456789abcdef
+  Setting061:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-061
+      Type: String
+      Value: catalog-api-default-value-061-0123456789abcdef
+  Setting062:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-062
+      Type: String
+      Value: catalog-api-default-value-062-0123456789abcdef
+  Setting063:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-063
+      Type: String
+      Value: catalog-api-default-value-063-0123456789abcdef
+  Setting064:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-064
+      Type: String
+      Value: catalog-api-default-value-064-0123456789abcdef
+  Setting065:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-065
+      Type: String
+      Value: catalog-api-default-value-065-0123456789abcdef
+  Setting066:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-066
+      Type: String
+      Value: catalog-api-default-value-066-0123456789abcdef
+  Setting067:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-067
+      Type: String
+      Value: catalog-api-default-value-067-0123456789abcdef
+  Setting068:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-068
+      Type: String
+      Value: catalog-api-default-value-068-0123456789abcdef
+  Setting069:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-069
+      Type: String
+      Value: catalog-api-default-value-069-0123456789abcdef
+  Setting070:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-070
+      Type: String
+      Value: catalog-api-default-value-070-0123456789abcdef
+  Setting071:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-071
+      Type: String
+      Value: catalog-api-default-value-071-0123456789abcdef
+  Setting072:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-072
+      Type: String
+      Value: catalog-api-default-value-072-0123456789abcdef
+  Setting073:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-073
+      Type: String
+      Value: catalog-api-default-value-073-0123456789abcdef
+  Setting074:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-074
+      Type: String
+      Value: catalog-api-default-value-074-0123456789abcdef
+  Setting075:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-075
+      Type: String
+      Value: catalog-api-default-value-075-0123456789abcdef
+  Setting076:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-076
+      Type: String
+      Value: catalog-api-default-value-076-0123456789abcdef
+  Setting077:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-077
+      Type: String
+      Value: catalog-api-default-value-077-0123456789abcdef
+  Setting078:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-078
+      Type: String
+      Value: catalog-api-default-value-078-0123456789abcdef
+  Setting079:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-079
+      Type: String
+      Value: catalog-api-default-value-079-0123456789abcdef
+  Setting080:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-080
+      Type: String
+      Value: catalog-api-default-value-080-0123456789abcdef
+  Setting081:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-081
+      Type: String
+      Value: catalog-api-default-value-081-0123456789abcdef
+  Setting082:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-082
+      Type: String
+      Value: catalog-api-default-value-082-0123456789abcdef
+  Setting083:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-083
+      Type: String
+      Value: catalog-api-default-value-083-0123456789abcdef
+  Setting084:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-084
+      Type: String
+      Value: catalog-api-default-value-084-0123456789abcdef
+  Setting085:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-085
+      Type: String
+      Value: catalog-api-default-value-085-0123456789abcdef
+  Setting086:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-086
+      Type: String
+      Value: catalog-api-default-value-086-0123456789abcdef
+  Setting087:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-087
+      Type: String
+      Value: catalog-api-default-value-087-0123456789abcdef
+  Setting088:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-088
+      Type: String
+      Value: catalog-api-default-value-088-0123456789abcdef
+  Setting089:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-089
+      Type: String
+      Value: catalog-api-default-value-089-0123456789abcdef
+  Setting090:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-090
+      Type: String
+      Value: catalog-api-default-value-090-0123456789abcdef
+  Setting091:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-091
+      Type: String
+      Value: catalog-api-default-value-091-0123456789abcdef
+  Setting092:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-092
+      Type: String
+      Value: catalog-api-default-value-092-0123456789abcdef
+  Setting093:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-093
+      Type: String
+      Value: catalog-api-default-value-093-0123456789abcdef
+  Setting094:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-094
+      Type: String
+      Value: catalog-api-default-value-094-0123456789abcdef
+  Setting095:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-095
+      Type: String
+      Value: catalog-api-default-value-095-0123456789abcdef
+  Setting096:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-096
+      Type: String
+      Value: catalog-api-default-value-096-0123456789abcdef
+  Setting097:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-097
+      Type: String
+      Value: catalog-api-default-value-097-0123456789abcdef
+  Setting098:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-098
+      Type: String
+      Value: catalog-api-default-value-098-0123456789abcdef
+  Setting099:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-099
+      Type: String
+      Value: catalog-api-default-value-099-0123456789abcdef
+  Setting100:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-100
+      Type: String
+      Value: catalog-api-default-value-100-0123456789abcdef
+  Setting101:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-101
+      Type: String
+      Value: catalog-api-default-value-101-0123456789abcdef
+  Setting102:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-102
+      Type: String
+      Value: catalog-api-default-value-102-0123456789abcdef
+  Setting103:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-103
+      Type: String
+      Value: catalog-api-default-value-103-0123456789abcdef
+  Setting104:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-104
+      Type: String
+      Value: catalog-api-default-value-104-0123456789abcdef
+  Setting105:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-105
+      Type: String
+      Value: catalog-api-default-value-105-0123456789abcdef
+  Setting106:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-106
+      Type: String
+      Value: catalog-api-default-value-106-0123456789abcdef
+  Setting107:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-107
+      Type: String
+      Value: catalog-api-default-value-107-0123456789abcdef
+  Setting108:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-108
+      Type: String
+      Value: catalog-api-default-value-108-0123456789abcdef
+  Setting109:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-109
+      Type: String
+      Value: catalog-api-default-value-109-0123456789abcdef
+  Setting110:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-110
+      Type: String
+      Value: catalog-api-default-value-110-0123456789abcdef
+  Setting111:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-111
+      Type: String
+      Value: catalog-api-default-value-111-0123456789abcdef
+  Setting112:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-112
+      Type: String
+      Value: catalog-api-default-value-112-0123456789abcdef
+  Setting113:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-113
+      Type: String
+      Value: catalog-api-default-value-113-0123456789abcdef
+  Setting114:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-114
+      Type: String
+      Value: catalog-api-default-value-114-0123456789abcdef
+  Setting115:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-115
+      Type: String
+      Value: catalog-api-default-value-115-0123456789abcdef
+  Setting116:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-116
+      Type: String
+      Value: catalog-api-default-value-116-0123456789abcdef
+  Setting117:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-117
+      Type: String
+      Value: catalog-api-default-value-117-0123456789abcdef
+  Setting118:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-118
+      Type: String
+      Value: catalog-api-default-value-118-0123456789abcdef
+  Setting119:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-119
+      Type: String
+      Value: catalog-api-default-value-119-0123456789abcdef
+  Setting120:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-120
+      Type: String
+      Value: catalog-api-default-value-120-0123456789abcdef
+  Setting121:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-121
+      Type: String
+      Value: catalog-api-default-value-121-0123456789abcdef
+  Setting122:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-122
+      Type: String
+      Value: catalog-api-default-value-122-0123456789abcdef
+  Setting123:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-123
+      Type: String
+      Value: catalog-api-default-value-123-0123456789abcdef
+  Setting124:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-124
+      Type: String
+      Value: catalog-api-default-value-124-0123456789abcdef
+  Setting125:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-125
+      Type: String
+      Value: catalog-api-default-value-125-0123456789abcdef
+  Setting126:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-126
+      Type: String
+      Value: catalog-api-default-value-126-0123456789abcdef
+  Setting127:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-127
+      Type: String
+      Value: catalog-api-default-value-127-0123456789abcdef
+  Setting128:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-128
+      Type: String
+      Value: catalog-api-default-value-128-0123456789abcdef
+  Setting129:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-129
+      Type: String
+      Value: catalog-api-default-value-129-0123456789abcdef
+  Setting130:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-130
+      Type: String
+      Value: catalog-api-default-value-130-0123456789abcdef
+  Setting131:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-131
+      Type: String
+      Value: catalog-api-default-value-131-0123456789abcdef
+  Setting132:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-132
+      Type: String
+      Value: catalog-api-default-value-132-0123456789abcdef
+  Setting133:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-133
+      Type: String
+      Value: catalog-api-default-value-133-0123456789abcdef
+  Setting134:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-134
+      Type: String
+      Value: catalog-api-default-value-134-0123456789abcdef
+  Setting135:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-135
+      Type: String
+      Value: catalog-api-default-value-135-0123456789abcdef
+  Setting136:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-136
+      Type: String
+      Value: catalog-api-default-value-136-0123456789abcdef
+  Setting137:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-137
+      Type: String
+      Value: catalog-api-default-value-137-0123456789abcdef
+  Setting138:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-138
+      Type: String
+      Value: catalog-api-default-value-138-0123456789abcdef
+  Setting139:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-139
+      Type: String
+      Value: catalog-api-default-value-139-0123456789abcdef
+  Setting140:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-140
+      Type: String
+      Value: catalog-api-default-value-140-0123456789abcdef
+  Setting141:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-141
+      Type: String
+      Value: catalog-api-default-value-141-0123456789abcdef
+  Setting142:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-142
+      Type: String
+      Value: catalog-api-default-value-142-0123456789abcdef
+  Setting143:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-143
+      Type: String
+      Value: catalog-api-default-value-143-0123456789abcdef
+  Setting144:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-144
+      Type: String
+      Value: catalog-api-default-value-144-0123456789abcdef
+  Setting145:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-145
+      Type: String
+      Value: catalog-api-default-value-145-0123456789abcdef
+  Setting146:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-146
+      Type: String
+      Value: catalog-api-default-value-146-0123456789abcdef
+  Setting147:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-147
+      Type: String
+      Value: catalog-api-default-value-147-0123456789abcdef
+  Setting148:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-148
+      Type: String
+      Value: catalog-api-default-value-148-0123456789abcdef
+  Setting149:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-149
+      Type: String
+      Value: catalog-api-default-value-149-0123456789abcdef
+  Setting150:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-150
+      Type: String
+      Value: catalog-api-default-value-150-0123456789abcdef
+  Setting151:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-151
+      Type: String
+      Value: catalog-api-default-value-151-0123456789abcdef
+  Setting152:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-152
+      Type: String
+      Value: catalog-api-default-value-152-0123456789abcdef
+  Setting153:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-153
+      Type: String
+      Value: catalog-api-default-value-153-0123456789abcdef
+  Setting154:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-154
+      Type: String
+      Value: catalog-api-default-value-154-0123456789abcdef
+  Setting155:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-155
+      Type: String
+      Value: catalog-api-default-value-155-0123456789abcdef
+  Setting156:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-156
+      Type: String
+      Value: catalog-api-default-value-156-0123456789abcdef
+  Setting157:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-157
+      Type: String
+      Value: catalog-api-default-value-157-0123456789abcdef
+  Setting158:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-158
+      Type: String
+      Value: catalog-api-default-value-158-0123456789abcdef
+  Setting159:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-159
+      Type: String
+      Value: catalog-api-default-value-159-0123456789abcdef
+  Setting160:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-160
+      Type: String
+      Value: catalog-api-default-value-160-0123456789abcdef
+  Setting161:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-161
+      Type: String
+      Value: catalog-api-default-value-161-0123456789abcdef
+  Setting162:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-162
+      Type: String
+      Value: catalog-api-default-value-162-0123456789abcdef
+  Setting163:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-163
+      Type: String
+      Value: catalog-api-default-value-163-0123456789abcdef
+  Setting164:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-164
+      Type: String
+      Value: catalog-api-default-value-164-0123456789abcdef
+  Setting165:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-165
+      Type: String
+      Value: catalog-api-default-value-165-0123456789abcdef
+  Setting166:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-166
+      Type: String
+      Value: catalog-api-default-value-166-0123456789abcdef
+  Setting167:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-167
+      Type: String
+      Value: catalog-api-default-value-167-0123456789abcdef
+  Setting168:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-168
+      Type: String
+      Value: catalog-api-default-value-168-0123456789abcdef
+  Setting169:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-169
+      Type: String
+      Value: catalog-api-default-value-169-0123456789abcdef
+  Setting170:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-170
+      Type: String
+      Value: catalog-api-default-value-170-0123456789abcdef
+  Setting171:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-171
+      Type: String
+      Value: catalog-api-default-value-171-0123456789abcdef
+  Setting172:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-172
+      Type: String
+      Value: catalog-api-default-value-172-0123456789abcdef
+  Setting173:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-173
+      Type: String
+      Value: catalog-api-default-value-173-0123456789abcdef
+  Setting174:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-174
+      Type: String
+      Value: catalog-api-default-value-174-0123456789abcdef
+  Setting175:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-175
+      Type: String
+      Value: catalog-api-default-value-175-0123456789abcdef
+  Setting176:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-176
+      Type: String
+      Value: catalog-api-default-value-176-0123456789abcdef
+  Setting177:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-177
+      Type: String
+      Value: catalog-api-default-value-177-0123456789abcdef
+  Setting178:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-178
+      Type: String
+      Value: catalog-api-default-value-178-0123456789abcdef
+  Setting179:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-179
+      Type: String
+      Value: catalog-api-default-value-179-0123456789abcdef
+  Setting180:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-180
+      Type: String
+      Value: catalog-api-default-value-180-0123456789abcdef
+  Setting181:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-181
+      Type: String
+      Value: catalog-api-default-value-181-0123456789abcdef
+  Setting182:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-182
+      Type: String
+      Value: catalog-api-default-value-182-0123456789abcdef
+  Setting183:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-183
+      Type: String
+      Value: catalog-api-default-value-183-0123456789abcdef
+  Setting184:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-184
+      Type: String
+      Value: catalog-api-default-value-184-0123456789abcdef
+  Setting185:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-185
+      Type: String
+      Value: catalog-api-default-value-185-0123456789abcdef
+  Setting186:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-186
+      Type: String
+      Value: catalog-api-default-value-186-0123456789abcdef
+  Setting187:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-187
+      Type: String
+      Value: catalog-api-default-value-187-0123456789abcdef
+  Setting188:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-188
+      Type: String
+      Value: catalog-api-default-value-188-0123456789abcdef
+  Setting189:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-189
+      Type: String
+      Value: catalog-api-default-value-189-0123456789abcdef
+  Setting190:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-190
+      Type: String
+      Value: catalog-api-default-value-190-0123456789abcdef
+  Setting191:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-191
+      Type: String
+      Value: catalog-api-default-value-191-0123456789abcdef
+  Setting192:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-192
+      Type: String
+      Value: catalog-api-default-value-192-0123456789abcdef
+  Setting193:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-193
+      Type: String
+      Value: catalog-api-default-value-193-0123456789abcdef
+  Setting194:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-194
+      Type: String
+      Value: catalog-api-default-value-194-0123456789abcdef
+  Setting195:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-195
+      Type: String
+      Value: catalog-api-default-value-195-0123456789abcdef
+  Setting196:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-196
+      Type: String
+      Value: catalog-api-default-value-196-0123456789abcdef
+  Setting197:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-197
+      Type: String
+      Value: catalog-api-default-value-197-0123456789abcdef
+  Setting198:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-198
+      Type: String
+      Value: catalog-api-default-value-198-0123456789abcdef
+  Setting199:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-199
+      Type: String
+      Value: catalog-api-default-value-199-0123456789abcdef
+  Setting200:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-200
+      Type: String
+      Value: catalog-api-default-value-200-0123456789abcdef
+  Setting201:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-201
+      Type: String
+      Value: catalog-api-default-value-201-0123456789abcdef
+  Setting202:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-202
+      Type: String
+      Value: catalog-api-default-value-202-0123456789abcdef
+  Setting203:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-203
+      Type: String
+      Value: catalog-api-default-value-203-0123456789abcdef
+  Setting204:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-204
+      Type: String
+      Value: catalog-api-default-value-204-0123456789abcdef
+  Setting205:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-205
+      Type: String
+      Value: catalog-api-default-value-205-0123456789abcdef
+  Setting206:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-206
+      Type: String
+      Value: catalog-api-default-value-206-0123456789abcdef
+  Setting207:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-207
+      Type: String
+      Value: catalog-api-default-value-207-0123456789abcdef
+  Setting208:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-208
+      Type: String
+      Value: catalog-api-default-value-208-0123456789abcdef
+  Setting209:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-209
+      Type: String
+      Value: catalog-api-default-value-209-0123456789abcdef
+  Setting210:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-210
+      Type: String
+      Value: catalog-api-default-value-210-0123456789abcdef
+  Setting211:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-211
+      Type: String
+      Value: catalog-api-default-value-211-0123456789abcdef
+  Setting212:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-212
+      Type: String
+      Value: catalog-api-default-value-212-0123456789abcdef
+  Setting213:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-213
+      Type: String
+      Value: catalog-api-default-value-213-0123456789abcdef
+  Setting214:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-214
+      Type: String
+      Value: catalog-api-default-value-214-0123456789abcdef
+  Setting215:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-215
+      Type: String
+      Value: catalog-api-default-value-215-0123456789abcdef
+  Setting216:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-216
+      Type: String
+      Value: catalog-api-default-value-216-0123456789abcdef
+  Setting217:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-217
+      Type: String
+      Value: catalog-api-default-value-217-0123456789abcdef
+  Setting218:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-218
+      Type: String
+      Value: catalog-api-default-value-218-0123456789abcdef
+  Setting219:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-219
+      Type: String
+      Value: catalog-api-default-value-219-0123456789abcdef
+  Setting220:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-220
+      Type: String
+      Value: catalog-api-default-value-220-0123456789abcdef
+  Setting221:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-221
+      Type: String
+      Value: catalog-api-default-value-221-0123456789abcdef
+  Setting222:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-222
+      Type: String
+      Value: catalog-api-default-value-222-0123456789abcdef
+  Setting223:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-223
+      Type: String
+      Value: catalog-api-default-value-223-0123456789abcdef
+  Setting224:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-224
+      Type: String
+      Value: catalog-api-default-value-224-0123456789abcdef
+  Setting225:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-225
+      Type: String
+      Value: catalog-api-default-value-225-0123456789abcdef
+  Setting226:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-226
+      Type: String
+      Value: catalog-api-default-value-226-0123456789abcdef
+  Setting227:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-227
+      Type: String
+      Value: catalog-api-default-value-227-0123456789abcdef
+  Setting228:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-228
+      Type: String
+      Value: catalog-api-default-value-228-0123456789abcdef
+  Setting229:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-229
+      Type: String
+      Value: catalog-api-default-value-229-0123456789abcdef
+  Setting230:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-230
+      Type: String
+      Value: catalog-api-default-value-230-0123456789abcdef
+  Setting231:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-231
+      Type: String
+      Value: catalog-api-default-value-231-0123456789abcdef
+  Setting232:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-232
+      Type: String
+      Value: catalog-api-default-value-232-0123456789abcdef
+  Setting233:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-233
+      Type: String
+      Value: catalog-api-default-value-233-0123456789abcdef
+  Setting234:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-234
+      Type: String
+      Value: catalog-api-default-value-234-0123456789abcdef
+  Setting235:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-235
+      Type: String
+      Value: catalog-api-default-value-235-0123456789abcdef
+  Setting236:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-236
+      Type: String
+      Value: catalog-api-default-value-236-0123456789abcdef
+  Setting237:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-237
+      Type: String
+      Value: catalog-api-default-value-237-0123456789abcdef
+  Setting238:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-238
+      Type: String
+      Value: catalog-api-default-value-238-0123456789abcdef
+  Setting239:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-239
+      Type: String
+      Value: catalog-api-default-value-239-0123456789abcdef
+  Setting240:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-240
+      Type: String
+      Value: catalog-api-default-value-240-0123456789abcdef
+  Setting241:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-241
+      Type: String
+      Value: catalog-api-default-value-241-0123456789abcdef
+  Setting242:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-242
+      Type: String
+      Value: catalog-api-default-value-242-0123456789abcdef
+  Setting243:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-243
+      Type: String
+      Value: catalog-api-default-value-243-0123456789abcdef
+  Setting244:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-244
+      Type: String
+      Value: catalog-api-default-value-244-0123456789abcdef
+  Setting245:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-245
+      Type: String
+      Value: catalog-api-default-value-245-0123456789abcdef
+  Setting246:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-246
+      Type: String
+      Value: catalog-api-default-value-246-0123456789abcdef
+  Setting247:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-247
+      Type: String
+      Value: catalog-api-default-value-247-0123456789abcdef
+  Setting248:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-248
+      Type: String
+      Value: catalog-api-default-value-248-0123456789abcdef
+  Setting249:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-249
+      Type: String
+      Value: catalog-api-default-value-249-0123456789abcdef
+  Setting250:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-250
+      Type: String
+      Value: catalog-api-default-value-250-0123456789abcdef
+  Setting251:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-251
+      Type: String
+      Value: catalog-api-default-value-251-0123456789abcdef
+  Setting252:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-252
+      Type: String
+      Value: catalog-api-default-value-252-0123456789abcdef
+  Setting253:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-253
+      Type: String
+      Value: catalog-api-default-value-253-0123456789abcdef
+  Setting254:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-254
+      Type: String
+      Value: catalog-api-default-value-254-0123456789abcdef
+  Setting255:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-255
+      Type: String
+      Value: catalog-api-default-value-255-0123456789abcdef
+  Setting256:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-256
+      Type: String
+      Value: catalog-api-default-value-256-0123456789abcdef
+  Setting257:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-257
+      Type: String
+      Value: catalog-api-default-value-257-0123456789abcdef
+  Setting258:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-258
+      Type: String
+      Value: catalog-api-default-value-258-0123456789abcdef
+  Setting259:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-259
+      Type: String
+      Value: catalog-api-default-value-259-0123456789abcdef
+  Setting260:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-260
+      Type: String
+      Value: catalog-api-default-value-260-0123456789abcdef
+  Setting261:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-261
+      Type: String
+      Value: catalog-api-default-value-261-0123456789abcdef
+  Setting262:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-262
+      Type: String
+      Value: catalog-api-default-value-262-0123456789abcdef
+  Setting263:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-263
+      Type: String
+      Value: catalog-api-default-value-263-0123456789abcdef
+  Setting264:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-264
+      Type: String
+      Value: catalog-api-default-value-264-0123456789abcdef
+  Setting265:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-265
+      Type: String
+      Value: catalog-api-default-value-265-0123456789abcdef
+  Setting266:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-266
+      Type: String
+      Value: catalog-api-default-value-266-0123456789abcdef
+  Setting267:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-267
+      Type: String
+      Value: catalog-api-default-value-267-0123456789abcdef
+  Setting268:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-268
+      Type: String
+      Value: catalog-api-default-value-268-0123456789abcdef
+  Setting269:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-269
+      Type: String
+      Value: catalog-api-default-value-269-0123456789abcdef
+  Setting270:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-270
+      Type: String
+      Value: catalog-api-default-value-270-0123456789abcdef
+  Setting271:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-271
+      Type: String
+      Value: catalog-api-default-value-271-0123456789abcdef
+  Setting272:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-272
+      Type: String
+      Value: catalog-api-default-value-272-0123456789abcdef
+  Setting273:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-273
+      Type: String
+      Value: catalog-api-default-value-273-0123456789abcdef
+  Setting274:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-274
+      Type: String
+      Value: catalog-api-default-value-274-0123456789abcdef
+  Setting275:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-275
+      Type: String
+      Value: catalog-api-default-value-275-0123456789abcdef
+  Setting276:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-276
+      Type: String
+      Value: catalog-api-default-value-276-0123456789abcdef
+  Setting277:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-277
+      Type: String
+      Value: catalog-api-default-value-277-0123456789abcdef
+  Setting278:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-278
+      Type: String
+      Value: catalog-api-default-value-278-0123456789abcdef
+  Setting279:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-279
+      Type: String
+      Value: catalog-api-default-value-279-0123456789abcdef
+  Setting280:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-280
+      Type: String
+      Value: catalog-api-default-value-280-0123456789abcdef
+  Setting281:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-281
+      Type: String
+      Value: catalog-api-default-value-281-0123456789abcdef
+  Setting282:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-282
+      Type: String
+      Value: catalog-api-default-value-282-0123456789abcdef
+  Setting283:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-283
+      Type: String
+      Value: catalog-api-default-value-283-0123456789abcdef
+  Setting284:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-284
+      Type: String
+      Value: catalog-api-default-value-284-0123456789abcdef
+  Setting285:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-285
+      Type: String
+      Value: catalog-api-default-value-285-0123456789abcdef
+  Setting286:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-286
+      Type: String
+      Value: catalog-api-default-value-286-0123456789abcdef
+  Setting287:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-287
+      Type: String
+      Value: catalog-api-default-value-287-0123456789abcdef
+  Setting288:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-288
+      Type: String
+      Value: catalog-api-default-value-288-0123456789abcdef
+  Setting289:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-289
+      Type: String
+      Value: catalog-api-default-value-289-0123456789abcdef
+  Setting290:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-290
+      Type: String
+      Value: catalog-api-default-value-290-0123456789abcdef
+  Setting291:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-291
+      Type: String
+      Value: catalog-api-default-value-291-0123456789abcdef
+  Setting292:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-292
+      Type: String
+      Value: catalog-api-default-value-292-0123456789abcdef
+  Setting293:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-293
+      Type: String
+      Value: catalog-api-default-value-293-0123456789abcdef
+  Setting294:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-294
+      Type: String
+      Value: catalog-api-default-value-294-0123456789abcdef
+  Setting295:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-295
+      Type: String
+      Value: catalog-api-default-value-295-0123456789abcdef
+  Setting296:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-296
+      Type: String
+      Value: catalog-api-default-value-296-0123456789abcdef
+  Setting297:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-297
+      Type: String
+      Value: catalog-api-default-value-297-0123456789abcdef
+  Setting298:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-298
+      Type: String
+      Value: catalog-api-default-value-298-0123456789abcdef
+  Setting299:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-299
+      Type: String
+      Value: catalog-api-default-value-299-0123456789abcdef
+  Setting300:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-300
+      Type: String
+      Value: catalog-api-default-value-300-0123456789abcdef
+  Setting301:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-301
+      Type: String
+      Value: catalog-api-default-value-301-0123456789abcdef
+  Setting302:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-302
+      Type: String
+      Value: catalog-api-default-value-302-0123456789abcdef
+  Setting303:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-303
+      Type: String
+      Value: catalog-api-default-value-303-0123456789abcdef
+  Setting304:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-304
+      Type: String
+      Value: catalog-api-default-value-304-0123456789abcdef
+  Setting305:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-305
+      Type: String
+      Value: catalog-api-default-value-305-0123456789abcdef
+  Setting306:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-306
+      Type: String
+      Value: catalog-api-default-value-306-0123456789abcdef
+  Setting307:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-307
+      Type: String
+      Value: catalog-api-default-value-307-0123456789abcdef
+  Setting308:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-308
+      Type: String
+      Value: catalog-api-default-value-308-0123456789abcdef
+  Setting309:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-309
+      Type: String
+      Value: catalog-api-default-value-309-0123456789abcdef
+  Setting310:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-310
+      Type: String
+      Value: catalog-api-default-value-310-0123456789abcdef
+  Setting311:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-311
+      Type: String
+      Value: catalog-api-default-value-311-0123456789abcdef
+  Setting312:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-312
+      Type: String
+      Value: catalog-api-default-value-312-0123456789abcdef
+  Setting313:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-313
+      Type: String
+      Value: catalog-api-default-value-313-0123456789abcdef
+  Setting314:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-314
+      Type: String
+      Value: catalog-api-default-value-314-0123456789abcdef
+  Setting315:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-315
+      Type: String
+      Value: catalog-api-default-value-315-0123456789abcdef
+  Setting316:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-316
+      Type: String
+      Value: catalog-api-default-value-316-0123456789abcdef
+  Setting317:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-317
+      Type: String
+      Value: catalog-api-default-value-317-0123456789abcdef
+  Setting318:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-318
+      Type: String
+      Value: catalog-api-default-value-318-0123456789abcdef
+  Setting319:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-319
+      Type: String
+      Value: catalog-api-default-value-319-0123456789abcdef
+  Setting320:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-320
+      Type: String
+      Value: catalog-api-default-value-320-0123456789abcdef
+  Setting321:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-321
+      Type: String
+      Value: catalog-api-default-value-321-0123456789abcdef
+  Setting322:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-322
+      Type: String
+      Value: catalog-api-default-value-322-0123456789abcdef
+  Setting323:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-323
+      Type: String
+      Value: catalog-api-default-value-323-0123456789abcdef
+  Setting324:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-324
+      Type: String
+      Value: catalog-api-default-value-324-0123456789abcdef
+  Setting325:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-325
+      Type: String
+      Value: catalog-api-default-value-325-0123456789abcdef
+  Setting326:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-326
+      Type: String
+      Value: catalog-api-default-value-326-0123456789abcdef
+  Setting327:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-327
+      Type: String
+      Value: catalog-api-default-value-327-0123456789abcdef
+  Setting328:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-328
+      Type: String
+      Value: catalog-api-default-value-328-0123456789abcdef
+  Setting329:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /catalog-api/settings/setting-329
+      Type: String
+      Value: catalog-api-default-value-329-0123456789abcdef

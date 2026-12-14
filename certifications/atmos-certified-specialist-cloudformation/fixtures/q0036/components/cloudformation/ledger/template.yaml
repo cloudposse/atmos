@@ -1,0 +1,11 @@
+Resources:
+  Ledger:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: entry
+          AttributeType: S
+      KeySchema:
+        - AttributeName: entry
+          KeyType: HASH

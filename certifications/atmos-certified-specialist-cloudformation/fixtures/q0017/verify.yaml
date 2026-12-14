@@ -1,0 +1,12 @@
+question: 17
+checks:
+  # cache has metadata.labels, metadata.tags and vars, but no tags section: no stack tags.
+  - args: [describe, component, cache, -s, prod, --format, json, --query, .tags]
+    output_contains: ["null"]
+  - args: [describe, component, cache, -s, prod, --format, json]
+    query: metadata.labels.team
+    equals: data
+  # Only an explicit tags section becomes the stack tags.
+  - args: [describe, component, cache-tagged, -s, prod, --format, json]
+    query: tags.team
+    equals: data

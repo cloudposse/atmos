@@ -1,0 +1,16 @@
+# Fixture for question 80 of ACS-CFN-001 (practice exam 02). Pinned edition: answers must not change with new defaults.
+edition: "2026-12"
+base_path: "./"
+components:
+  aws/cloudformation:
+    base_path: "components/cloudformation"
+    source:
+      ttl: 1h
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+templates:
+  settings:
+    enabled: true

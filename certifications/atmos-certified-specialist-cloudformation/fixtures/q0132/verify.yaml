@@ -1,0 +1,13 @@
+question: 132
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, certs, -s, dev, --format, json]
+    query: source
+    equals:
+      uri: git::https://github.com/example-org/cfn-modules.git//certs?ref=2.4.0
+      version: 2.3.0
+      included_paths: ["*.yaml"]
+  - args: [describe, component, certs/defaults, -s, dev, --format, json]
+    query: source.uri
+    equals: git::https://github.com/example-org/cfn-modules.git//certs

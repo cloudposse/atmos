@@ -1,0 +1,16 @@
+question: 7
+checks:
+  # The checks run in order in a temporary copy, so the write-mode run below formats the copy only.
+  - args: [aws, cloudformation, fmt, logs, -s, dev, --check]
+    exit_code: 1
+    output_contains: ["not formatted"]
+  - args: [aws, cloudformation, fmt, logs, -s, dev]
+    output_contains: [": formatted"]
+  - args: [aws, cloudformation, fmt, logs, -s, dev, --check]
+    output_contains: ["already formatted"]
+  - args: [aws, cloudformation, render, logs, -s, dev]
+    output_contains:
+      - "# Log archive - do not remove this comment"
+      - "!GetAtt Archive.Arn"
+      - "\n  Archive:\n    Type: AWS::S3::Bucket\n"
+      - "\n  Reader:\n"
