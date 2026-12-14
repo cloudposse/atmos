@@ -10,6 +10,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependency"
 	"github.com/cloudposse/atmos/pkg/edition"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/scheduler/adapters"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
@@ -32,6 +33,8 @@ type validateStacksOptions struct {
 // subset of the manifests, such as `--exclude`, must not use it: a target defined in an excluded
 // manifest would be reported as missing.
 func WithDependencyValidation() ValidateStacksOption {
+	defer perf.Track(nil, "exec.WithDependencyValidation")()
+
 	return func(o *validateStacksOptions) {
 		o.dependencies = true
 	}

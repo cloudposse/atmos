@@ -36,11 +36,7 @@ func applyGlobalOverridesToOtherTypes(atmosConfig *schema.AtmosConfiguration, st
 	if !ok {
 		return nil
 	}
-	pin := ""
-	if atmosConfig != nil {
-		pin = atmosConfig.Edition
-	}
-	enabled, err := edition.BehaviorChanged(pin, globalOverridesAllTypesBehavior)
+	enabled, err := globalOverridesAllTypesEnabled(atmosConfig)
 	if err != nil || !enabled {
 		return err
 	}
@@ -48,18 +44,34 @@ func applyGlobalOverridesToOtherTypes(atmosConfig *schema.AtmosConfiguration, st
 		if componentType == cfg.TerraformComponentType || componentType == cfg.HelmfileComponentType {
 			continue
 		}
-		typeComponents, ok := value.(map[string]any)
+		if typeComponents, ok := value.(map[string]any); ok {
+			if err := mergeGlobalOverridesIntoType(atmosConfig, typeComponents, globalOverrides, componentType, relativeFilePath); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// globalOverridesAllTypesEnabled reports whether the active edition applies the root-level overrides
+// to every component type. A malformed pin is returned as an error.
+func globalOverridesAllTypesEnabled(atmosConfig *schema.AtmosConfiguration) (bool, error) {
+	pin := ""
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	return edition.BehaviorChanged(pin, globalOverridesAllTypesBehavior)
+}
+
+// mergeGlobalOverridesIntoType merges the root-level overrides into every component of one type.
+func mergeGlobalOverridesIntoType(atmosConfig *schema.AtmosConfiguration, typeComponents, globalOverrides map[string]any, componentType, relativeFilePath string) error {
+	for name, componentValue := range typeComponents {
+		component, ok := componentValue.(map[string]any)
 		if !ok {
 			continue
 		}
-		for name, componentValue := range typeComponents {
-			component, ok := componentValue.(map[string]any)
-			if !ok {
-				continue
-			}
-			if err := mergeGlobalOverridesIntoComponent(atmosConfig, component, globalOverrides); err != nil {
-				return fmt.Errorf("%w for component %q (%s) in the stack manifest '%s'", err, name, componentType, relativeFilePath)
-			}
+		if err := mergeGlobalOverridesIntoComponent(atmosConfig, component, globalOverrides); err != nil {
+			return fmt.Errorf("%w for component %q (%s) in the stack manifest '%s'", err, name, componentType, relativeFilePath)
 		}
 	}
 	return nil

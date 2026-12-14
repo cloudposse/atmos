@@ -112,44 +112,58 @@ func scopeManifestLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLoc
 	if err != nil || !enabled {
 		return err
 	}
-	if _, hasLocals := in.context[cfg.LocalsSectionName]; !hasLocals {
+	scopes := manifestLocalsScopes(atmosConfig, in)
+	if scopes == nil {
 		return nil
 	}
-	extracted, err := extractLocalsFromRawYAML(atmosConfig, in.yamlContent, in.filePath)
-	if err != nil || extracted.scopes == nil {
-		// The locals were already extracted for the file-wide context; a template file whose raw
-		// content is not YAML has no scoped locals to apply.
-		return nil
-	}
-
 	for _, sectionName := range localsScopeSections {
 		if section, ok := in.manifest[sectionName].(map[string]any); ok {
-			renderScopedLocals(atmosConfig, in, section, extracted.scopes.MergeForComponentType(sectionName))
+			renderScopedLocals(atmosConfig, in, section, scopes.MergeForComponentType(sectionName))
 		}
 	}
-
 	components, ok := in.manifest[cfg.ComponentsSectionName].(map[string]any)
 	if !ok {
 		return nil
 	}
 	for componentType, typeComponents := range components {
-		typeMap, ok := typeComponents.(map[string]any)
+		if typeMap, ok := typeComponents.(map[string]any); ok {
+			if err := scopeTypeComponentsLocals(atmosConfig, in, typeMap, scopes.MergeForComponentType(componentType)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// manifestLocalsScopes returns the locals of each scope of a manifest that declares locals, or nil
+// when there are none to scope. A manifest whose raw content cannot be read as YAML (such as a
+// template file) has no scoped locals: its locals were already extracted for the file-wide context,
+// which reports any error, so the scoping step is skipped rather than failing a second time.
+func manifestLocalsScopes(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput) *LocalsContext {
+	if _, hasLocals := in.context[cfg.LocalsSectionName]; !hasLocals {
+		return nil
+	}
+	extracted, err := extractLocalsFromRawYAML(atmosConfig, in.yamlContent, in.filePath)
+	if err != nil {
+		log.Debug("Skipping scoped locals", "file", in.relativeFilePath, "error", err)
+		return nil
+	}
+	return extracted.scopes
+}
+
+// scopeTypeComponentsLocals scopes the locals of every component of one component type.
+func scopeTypeComponentsLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, typeComponents, typeLocals map[string]any) error {
+	for name, value := range typeComponents {
+		component, ok := value.(map[string]any)
 		if !ok {
 			continue
 		}
-		typeLocals := extracted.scopes.MergeForComponentType(componentType)
-		for name, value := range typeMap {
-			component, ok := value.(map[string]any)
-			if !ok {
-				continue
-			}
-			if err := scopeComponentLocals(atmosConfig, in, component, typeLocals); err != nil {
-				return errUtils.Build(err).
-					WithContext("file", in.relativeFilePath).
-					WithContext("component", name).
-					WithHintf("Fix the `locals` of component `%s` in `%s`", name, in.relativeFilePath).
-					Err()
-			}
+		if err := scopeComponentLocals(atmosConfig, in, component, typeLocals); err != nil {
+			return errUtils.Build(err).
+				WithContext("file", in.relativeFilePath).
+				WithContext("component", name).
+				WithHintf("Fix the `locals` of component `%s` in `%s`", name, in.relativeFilePath).
+				Err()
 		}
 	}
 	return nil

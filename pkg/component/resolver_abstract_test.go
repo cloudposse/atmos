@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// abstractComponent returns a stack component section marked abstract that points at the given folder.
-func abstractComponent(folder string) map[string]any {
+// abstractVPCComponent returns a stack component section marked abstract that points at the vpc folder.
+func abstractVPCComponent() map[string]any {
 	return map[string]any{
 		"metadata": map[string]any{
 			"type":      "abstract",
-			"component": folder,
+			"component": "vpc",
 		},
 	}
 }
@@ -28,7 +28,7 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 		{
 			name: "abstract base is not a candidate next to a concrete component",
 			components: map[string]any{
-				"vpc/defaults": abstractComponent("vpc"),
+				"vpc/defaults": abstractVPCComponent(),
 				"vpc":          map[string]any{"vars": map[string]any{"name": "vpc"}},
 			},
 			expected: []string{"vpc"},
@@ -36,7 +36,7 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 		{
 			name: "abstract direct key is not a candidate next to a concrete alias",
 			components: map[string]any{
-				"vpc":     abstractComponent("vpc"),
+				"vpc":     abstractVPCComponent(),
 				"vpc-dev": map[string]any{"metadata": map[string]any{"component": "vpc"}},
 			},
 			expected: []string{"vpc-dev"},
@@ -44,7 +44,7 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 		{
 			name: "several concrete components stay ambiguous",
 			components: map[string]any{
-				"vpc/defaults": abstractComponent("vpc"),
+				"vpc/defaults": abstractVPCComponent(),
 				"vpc-a":        map[string]any{"metadata": map[string]any{"component": "vpc"}},
 				"vpc-b":        map[string]any{"component": "vpc"},
 			},
@@ -53,14 +53,14 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 		{
 			name: "only abstract components still resolve so they can be inspected",
 			components: map[string]any{
-				"vpc/defaults": abstractComponent("vpc"),
+				"vpc/defaults": abstractVPCComponent(),
 			},
 			expected: []string{"vpc/defaults"},
 		},
 		{
 			name: "empty direct key section is a candidate",
 			components: map[string]any{
-				"vpc/defaults": abstractComponent("vpc"),
+				"vpc/defaults": abstractVPCComponent(),
 				"vpc":          nil,
 			},
 			expected: []string{"vpc"},
@@ -68,7 +68,7 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 		{
 			name: "non-abstract metadata type is a candidate",
 			components: map[string]any{
-				"vpc/defaults": abstractComponent("vpc"),
+				"vpc/defaults": abstractVPCComponent(),
 				"vpc":          map[string]any{"metadata": map[string]any{"type": "real"}},
 			},
 			expected: []string{"vpc"},
@@ -88,7 +88,7 @@ func TestFindComponentMatches_AbstractComponents(t *testing.T) {
 // sharing the folder of a concrete component no longer makes the path ambiguous.
 func TestHandleComponentMatches_AbstractBaseIsNotAmbiguous(t *testing.T) {
 	components := map[string]any{
-		"vpc/defaults": abstractComponent("vpc"),
+		"vpc/defaults": abstractVPCComponent(),
 		"vpc":          map[string]any{},
 	}
 

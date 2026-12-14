@@ -17,6 +17,9 @@ import (
 // it. Earlier pins keep ignoring those fragments.
 const configFileFragmentsBehavior = "config.config_file_fragments"
 
+// errWrapPathFormat wraps a sentinel error with the path it concerns and the underlying error.
+const errWrapPathFormat = "%w: %s: %w"
+
 // mergeConfigFileFragments loads the atmos.d/.atmos.d fragments in the directory of a --config
 // file, before the file itself merges, so the file's own settings take precedence over its
 // fragments. The edition pin is read from the flag, the environment, the file, and the files
@@ -24,7 +27,7 @@ const configFileFragmentsBehavior = "config.config_file_fragments"
 func mergeConfigFileFragments(configPath string, content []byte, v *viper.Viper) error {
 	enabled, err := edition.BehaviorChanged(configFileEditionPin(content, v), configFileFragmentsBehavior)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	if !enabled {
 		return nil
@@ -36,7 +39,7 @@ func mergeConfigFileFragments(configPath string, content []byte, v *viper.Viper)
 	// Only the file's own directory is searched: the file was named explicitly, so the fragments at
 	// the working directory's Git root are not part of its configuration.
 	if err := loadAtmosDFromDirectory(configDir, v); err != nil {
-		return fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	log.Debug("Merged config file fragments", "path", configDir)
 	return nil

@@ -148,7 +148,7 @@ func loadConfigFromCLIArgs(v *viper.Viper, configAndStacksInfo *schema.ConfigAnd
 func trackConfigDirs(content []byte, configPath, configDir, basePathConfigDir, profilesBasePathConfigDir string) (string, string, error) {
 	declaresBasePath, _, err := importBasePathDeclaration(content)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return "", "", fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	if declaresBasePath || basePathConfigDir == "" {
 		basePathConfigDir = configDir
@@ -156,7 +156,7 @@ func trackConfigDirs(content []byte, configPath, configDir, basePathConfigDir, p
 
 	declaresProfilesPath, err := declaresProfilesBasePath(content)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return "", "", fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	if declaresProfilesPath {
 		profilesBasePathConfigDir = configDir
@@ -181,7 +181,7 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 		configDir := filepath.Dir(configPath)
 		content, readErr := os.ReadFile(configPath)
 		if readErr != nil {
-			return configSourceDirs{}, fmt.Errorf("%w: %s: %w", errUtils.ErrReadConfig, configPath, readErr)
+			return configSourceDirs{}, fmt.Errorf(errWrapPathFormat, errUtils.ErrReadConfig, configPath, readErr)
 		}
 		dirs.basePath, dirs.profilesBasePath, err = trackConfigDirs(content, configPath, configDir, dirs.basePath, dirs.profilesBasePath)
 		if err != nil {
@@ -205,7 +205,7 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 		if importErr != nil {
 			log.Debug("error process imports", "file", configPath, "error", importErr)
 			if isFatalConfigImportError(importErr) {
-				return configSourceDirs{}, fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, importErr)
+				return configSourceDirs{}, fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, importErr)
 			}
 		}
 		if importBasePathDir != "" {
