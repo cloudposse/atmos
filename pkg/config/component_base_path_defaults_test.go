@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -114,4 +115,22 @@ func TestLoadConfigKubernetesProvider(t *testing.T) {
 			assert.Equal(t, tt.provider, atmosConfig.Components.Kubernetes.Provider)
 		})
 	}
+}
+
+// TestMergeDefaultConfigKeepsEditionGatedBasePathsUnset verifies that merging the built-in
+// defaults (used when no atmos.yaml exists) does not put an empty base_path into the config
+// layer for the edition-gated component types, so the default from setDefaultConfiguration
+// (and an edition pin's rollback of it) stays effective.
+func TestMergeDefaultConfigKeepsEditionGatedBasePathsUnset(t *testing.T) {
+	v := viper.New()
+	v.SetConfigType("yaml")
+	setDefaultConfiguration(v)
+	require.NoError(t, mergeDefaultConfig(v))
+
+	for _, componentType := range []string{"helmfile", "helm", "kubernetes"} {
+		key := "components." + componentType + ".base_path"
+		assert.Equal(t, "components/"+componentType, v.GetString(key), key)
+	}
+	assert.Equal(t, "components/packer", v.GetString("components.packer.base_path"),
+		"base paths that are not edition-gated still come from the built-in defaults")
 }

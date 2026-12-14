@@ -153,9 +153,11 @@ Provider names describe behavior. Atmos does not require the `kubectl` or `kusto
 Directories are walked recursively for `.yaml`, `.yml`, and `.json` files. With
 `provider: kustomize`, a directory containing a Kustomize file is rendered as a
 Kustomize root. With `provider: kubectl`, a `kustomization.yaml` or `kustomization.yml`
-file in a walked directory is loaded like any other manifest and emitted as a
-`Kustomization` object, which a cluster cannot apply. Atmos warns when this happens;
-set `provider: kustomize` to render the directory as a Kustomize root instead.
+file in a walked directory is loaded like any other manifest. When the file has
+`apiVersion` and `kind`, it is emitted as a `Kustomization` object, which a cluster cannot
+apply. When it lists `resources` but omits `apiVersion` or `kind`, loading fails with the error
+"manifest is missing apiVersion or kind". Atmos warns in both cases; set
+`provider: kustomize` to render the directory as a Kustomize root instead.
 
 ```yaml
 components:

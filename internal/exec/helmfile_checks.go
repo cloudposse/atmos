@@ -13,6 +13,7 @@ import (
 	provSource "github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/provisioner/target"
 	"github.com/cloudposse/atmos/pkg/schema"
+	tfgenerate "github.com/cloudposse/atmos/pkg/terraform/generate"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -83,9 +84,17 @@ func checkHelmfileComponentPolicies(atmosConfig *schema.AtmosConfiguration, info
 	return nil
 }
 
+// helmfileComponentIsGenerated reports whether a real run would create the component
+// directory from the component's `generate` section (auto_generate_files enabled).
+func helmfileComponentIsGenerated(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) bool {
+	return atmosConfig.Components.Helmfile.AutoGenerateFiles &&
+		tfgenerate.GetGenerateSectionFromComponent(info.ComponentSection) != nil
+}
+
 // checkHelmfilePreviewComponent runs the checks a real Helmfile run makes before it
 // executes, without provisioning anything: the component directory must exist (unless
-// it comes from a JIT source that a real run would download), and the component must
+// it comes from a JIT source that a real run would download or from a `generate` section
+// that a real run would write), and the component must
 // pass its validation policies.
 func checkHelmfilePreviewComponent(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) error {
 	componentPath, err := u.GetComponentPath(atmosConfig, componentTypeHelmfile, info.ComponentFolderPrefix, info.FinalComponent)
@@ -100,7 +109,7 @@ func checkHelmfilePreviewComponent(atmosConfig *schema.AtmosConfiguration, info 
 	if err != nil {
 		return err
 	}
-	if !exists && !provSource.HasSource(info.ComponentSection) {
+	if !exists && !provSource.HasSource(info.ComponentSection) && !helmfileComponentIsGenerated(atmosConfig, info) {
 		return missingHelmfileComponentError(atmosConfig, info)
 	}
 	return checkHelmfileComponentPolicies(atmosConfig, info)

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 var errTestComponentInvalid = errors.New("component is invalid")
@@ -58,7 +59,7 @@ func TestCheckStackComponents(t *testing.T) {
 		return nil
 	}
 
-	messages := checkStackComponents(stacksMap, validate)
+	messages := checkStackComponents(stacksMap, validate, nil)
 
 	require.Equal(t, []string{
 		"invalid helm component 'bad' in the stack manifest 'deploy/dev': component is invalid",
@@ -78,7 +79,7 @@ func TestCheckStackComponentsNoFindings(t *testing.T) {
 			},
 		},
 	}
-	messages := checkStackComponents(stacksMap, func(string, map[string]any) error { return nil })
+	messages := checkStackComponents(stacksMap, func(string, map[string]any) error { return nil }, nil)
 	assert.Empty(t, messages)
 }
 
@@ -90,10 +91,56 @@ func TestValidateWithRegisteredProviderUnknownType(t *testing.T) {
 
 // TestHasUnresolvedValue covers the template and YAML function detection.
 func TestHasUnresolvedValue(t *testing.T) {
-	assert.True(t, hasUnresolvedValue("{{ .vars.x }}"))
-	assert.True(t, hasUnresolvedValue(" !env X"))
-	assert.True(t, hasUnresolvedValue([]any{"a", map[string]any{"b": "!terraform.output x y"}}))
-	assert.False(t, hasUnresolvedValue("watcher"))
-	assert.False(t, hasUnresolvedValue([]any{"a", map[string]any{"b": true}}))
-	assert.False(t, hasUnresolvedValue(42))
+	def := delimiters.Default()
+	assert.True(t, hasUnresolvedValue("{{ .vars.x }}", def))
+	assert.True(t, hasUnresolvedValue(" !env X", def))
+	assert.True(t, hasUnresolvedValue([]any{"a", map[string]any{"b": "!terraform.output x y"}}, def))
+	assert.False(t, hasUnresolvedValue("watcher", def))
+	assert.False(t, hasUnresolvedValue([]any{"a", map[string]any{"b": true}}, def))
+	assert.False(t, hasUnresolvedValue(42, def))
+
+	custom := delimiters.Delimiters{Left: "[[", Right: "]]"}
+	assert.True(t, hasUnresolvedValue("[[ .vars.x ]]", custom))
+	assert.False(t, hasUnresolvedValue("{{ .vars.x }}", custom))
+}
+
+// TestCheckStackComponentsCustomDelimiters verifies that values templated with the configured
+// or the stack-level delimiters are skipped, and that a stack-level pair overrides the configured one.
+func TestCheckStackComponentsCustomDelimiters(t *testing.T) {
+	release := map[string]any{"bad": true, "timeout": "[[ .vars.timeout ]]"}
+	stacksMap := map[string]any{
+		"dev": map[string]any{
+			cfg.ComponentsSectionName: map[string]any{
+				cfg.HelmComponentType: map[string]any{
+					"configured": map[string]any{"chart": "x", "release": release},
+					"stack-level": map[string]any{
+						"chart":   "x",
+						"release": map[string]any{"bad": true, "timeout": "<% .vars.timeout %>"},
+						"settings": map[string]any{"templates": map[string]any{"settings": map[string]any{
+							"delimiters": []any{"<%", "%>"},
+						}}},
+					},
+					"overridden": map[string]any{
+						"chart":   "x",
+						"release": release,
+						"settings": map[string]any{"templates": map[string]any{"settings": map[string]any{
+							"delimiters": []any{"<%", "%>"},
+						}}},
+					},
+				},
+			},
+		},
+	}
+	validate := func(_ string, section map[string]any) error {
+		if r, ok := section["release"].(map[string]any); ok && r["bad"] == true {
+			return errTestComponentInvalid
+		}
+		return nil
+	}
+
+	messages := checkStackComponents(stacksMap, validate, []string{"[[", "]]"})
+
+	require.Equal(t, []string{
+		"invalid helm component 'overridden' in the stack manifest 'dev': component is invalid",
+	}, messages)
 }

@@ -227,6 +227,16 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 		return err
 	}
 
+	// Extract the Atmos-specific `--target` flag (provision delivery) so it is not
+	// forwarded to the helmfile binary, and resolve the selected target
+	// before the varfile is written, so a failed selection leaves no file behind.
+	flagTarget, strippedArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
+	info.AdditionalArgsAndFlags = strippedArgs
+	selectedTarget, err := selectHelmfileTarget(&atmosConfig, &info, flagTarget)
+	if err != nil {
+		return err
+	}
+
 	// Write variables to a file.
 	varFile := constructHelmfileComponentVarfileName(&info)
 	varFilePath := constructHelmfileComponentVarfilePath(&atmosConfig, &info)
@@ -243,15 +253,6 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 	// Handle `helmfile deploy` custom command.
 	if info.SubCommand == "deploy" {
 		info.SubCommand = "sync"
-	}
-
-	// Extract the Atmos-specific `--target` flag (provision delivery) so it is not
-	// forwarded to the helmfile binary, and resolve the selected target.
-	flagTarget, strippedArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
-	info.AdditionalArgsAndFlags = strippedArgs
-	selectedTarget, err := selectHelmfileTarget(&atmosConfig, &info, flagTarget)
-	if err != nil {
-		return err
 	}
 
 	stackContext := cfg.GetContextFromVars(info.ComponentVarsSection)

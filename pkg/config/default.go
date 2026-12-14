@@ -75,8 +75,9 @@ var (
 					PrefixSeparator: "-", // Character used in place of '/' in auto-generated backend key prefixes.
 				},
 			},
+			// The helmfile, helm, and kubernetes base_path defaults (components/<type>) are set in
+			// setDefaultConfiguration so an earlier edition pin can roll them back.
 			Helmfile: schema.Helmfile{
-				BasePath:              "components/helmfile",
 				KubeconfigPath:        "",
 				HelmAwsProfilePattern: "", // Deprecated: kept for backward compatibility, use --identity flag.
 				ClusterNamePattern:    "", // Deprecated: kept for backward compatibility, use ClusterNameTemplate.
@@ -89,12 +90,8 @@ var (
 				Command:  "packer",
 			},
 			Kubernetes: schema.Kubernetes{
-				BasePath:          "components/kubernetes",
 				Provider:          "kubectl",
 				AutoGenerateFiles: false,
-			},
-			Helm: schema.Helm{
-				BasePath: "components/helm",
 			},
 			Container: schema.ContainerComponentsConfig{
 				BasePath: "components/container",

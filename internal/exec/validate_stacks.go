@@ -120,7 +120,7 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 
 	// Run the native component providers' checks (for example Helm release lifecycle
 	// policies) on the merged helm and kubernetes components of every stack.
-	validationErrorMessages = append(validationErrorMessages, validateStackComponentsWithProviders(stacksMap)...)
+	validationErrorMessages = append(validationErrorMessages, validateStackComponentsWithProviders(stacksMap, atmosConfig.Templates.Settings.Delimiters)...)
 
 	// Additional manifests may contain imports absent from the selected stacks. Give
 	// those reads a validation view so they cannot alter the discovered inventory.

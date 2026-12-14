@@ -1669,7 +1669,7 @@ type CITemplatesConfig struct {
 }
 
 type Helmfile struct {
-	BasePath              string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath              string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	UseEKS                bool   `yaml:"use_eks" json:"use_eks" mapstructure:"use_eks"`
 	KubeconfigPath        string `yaml:"kubeconfig_path" json:"kubeconfig_path" mapstructure:"kubeconfig_path"`
 	HelmAwsProfilePattern string `yaml:"helm_aws_profile_pattern" json:"helm_aws_profile_pattern" mapstructure:"helm_aws_profile_pattern" jsonschema_extras:"deprecated=true,x-atmos-replacement=--identity"`                    // Deprecated: use --identity flag instead.
@@ -1708,7 +1708,7 @@ type Ansible struct {
 
 // Kubernetes defines configuration for Kubernetes components.
 type Kubernetes struct {
-	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	// Provider selects the SDK-backed renderer/loader. Supported values are kubectl and kustomize.
 	Provider string `yaml:"provider" json:"provider" mapstructure:"provider" jsonschema:"enum=,enum=kubectl,enum=kustomize"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
@@ -1736,7 +1736,7 @@ type HelmRepository struct {
 // Helm components render and deploy Helm charts (local, remote-repo, or OCI)
 // using the Helm Go SDK, and can deliver rendered manifests to provision targets.
 type Helm struct {
-	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
 	// during Helm operations when set to true.
 	// Generated files are defined in the component's generate section.

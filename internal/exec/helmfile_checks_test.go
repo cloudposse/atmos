@@ -154,3 +154,19 @@ func TestExecuteHelmfile_DryRunPassesValidComponent(t *testing.T) {
 
 	require.NoError(t, ExecuteHelmfile(helmfileDryRunInfo()))
 }
+
+// TestHelmfileComponentIsGenerated verifies that a missing directory is only excused when
+// auto_generate_files is on and the component has a generate section.
+func TestHelmfileComponentIsGenerated(t *testing.T) {
+	withGenerate := &schema.ConfigAndStacksInfo{ComponentSection: map[string]any{
+		"generate": map[string]any{"helmfile.yaml": "releases: []\n"},
+	}}
+	without := &schema.ConfigAndStacksInfo{ComponentSection: map[string]any{}}
+	enabled := &schema.AtmosConfiguration{}
+	enabled.Components.Helmfile.AutoGenerateFiles = true
+	disabled := &schema.AtmosConfiguration{}
+
+	assert.True(t, helmfileComponentIsGenerated(enabled, withGenerate))
+	assert.False(t, helmfileComponentIsGenerated(enabled, without), "no generate section")
+	assert.False(t, helmfileComponentIsGenerated(disabled, withGenerate), "auto_generate_files is off")
+}
