@@ -464,16 +464,12 @@ func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) any {
 	}
 }
 
-func (r *structuredTemplateRefResolver) resolveContextString(str string) string {
-	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
-	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
-		return str
-	}
+func (r *structuredTemplateRefResolver) renderContextString(str string) (string, error) {
 	manifestLoadFile := r.filePath
 	if manifestLoadFile == "" {
 		manifestLoadFile = "import-context-value"
 	}
-	rendered, err := processTmpl(r.atmosConfig, &tmplInput{
+	return processTmpl(r.atmosConfig, &tmplInput{
 		name:          "import-context-value",
 		value:         str,
 		data:          r.context,
@@ -483,6 +479,14 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) string 
 		manifestLoadFile: manifestLoadFile,
 		sourceFile:       r.filePath,
 	})
+}
+
+func (r *structuredTemplateRefResolver) resolveContextString(str string) string {
+	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+		return str
+	}
+	rendered, err := r.renderContextString(str)
 	if err == nil && !r.delims.Contains(rendered) {
 		return rendered
 	}
@@ -490,6 +494,11 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) string 
 		deferred := str
 		if err == nil {
 			deferred = rendered
+		} else {
+			deferred = r.resolvePartialContextString(str)
+		}
+		if !r.delims.Contains(deferred) {
+			return deferred
 		}
 		if r.placeholder == "" {
 			r.placeholder = newDeferredTemplatePlaceholder()
@@ -497,6 +506,89 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) string 
 		return r.delims.Protect(deferred, r.placeholder)
 	}
 	return str
+}
+
+func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) string {
+	left, right := r.delims.Left, r.delims.Right
+	if left == "" {
+		left = delimiters.DefaultLeft
+	}
+	if right == "" {
+		right = delimiters.DefaultRight
+	}
+	var out strings.Builder
+	pos := 0
+	for pos < len(str) {
+		rel := strings.Index(str[pos:], left)
+		if rel < 0 {
+			out.WriteString(str[pos:])
+			break
+		}
+		start := pos + rel
+		out.WriteString(str[pos:start])
+		end := findTemplateActionEnd(str, start+len(left), right)
+		if end < 0 {
+			out.WriteString(str[start:])
+			break
+		}
+		inner := strings.TrimSpace(str[start+len(left) : end])
+		if isTemplateControlAction(inner) {
+			return str
+		}
+		action := str[start : end+len(right)]
+		if strings.HasPrefix(inner, "-") || strings.HasSuffix(inner, "-") {
+			out.WriteString(action)
+		} else if rendered, err := r.renderContextString(action); err == nil {
+			out.WriteString(rendered)
+		} else {
+			out.WriteString(action)
+		}
+		pos = end + len(right)
+	}
+	return out.String()
+}
+
+func findTemplateActionEnd(str string, start int, right string) int {
+	var quote byte
+	escaped := false
+	for i := start; i < len(str); i++ {
+		if quote != 0 {
+			if quote == '"' && escaped {
+				escaped = false
+				continue
+			}
+			if quote == '"' && str[i] == '\\' {
+				escaped = true
+				continue
+			}
+			if str[i] == quote {
+				quote = 0
+			}
+			continue
+		}
+		if str[i] == '"' || str[i] == '`' {
+			quote = str[i]
+			continue
+		}
+		if strings.HasPrefix(str[i:], right) {
+			return i
+		}
+	}
+	return -1
+}
+
+func isTemplateControlAction(inner string) bool {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(inner, "-"))
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "if", "else", "end", "range", "with", "define", "block", "template":
+		return true
+	default:
+		return false
+	}
 }
 
 func templateExecDiagnostic(err error) string {

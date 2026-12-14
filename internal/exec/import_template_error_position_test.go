@@ -314,3 +314,25 @@ func TestDeferredTemplatePlaceholderPreservesLiterals(t *testing.T) {
 	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, placeholder))
 	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, placeholder))
 }
+
+// TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring verifies that when a
+// context value mixes an import-only reference with an unresolved component-scope reference,
+// the import-only reference is resolved before deferral so only the unresolved reference remains.
+func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	importContext := "      prefix: blue\n      payload: '{{ .prefix }}-{{ .vars.domain }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, "blue-{{ .vars.domain }}", stackVars(t, res)["fqdn"])
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	customTemplate := `vars:
+  fqdn: '[[ .payload ]]'
+`
+	customContext := "      prefix: blue\n      payload: '[[ .prefix ]]-[[ .vars.domain ]]'\n"
+	customRes := loadImportedStack(t, atmosConfig, customContext, customTemplate)
+	assert.Equal(t, "blue-[[ .vars.domain ]]", stackVars(t, customRes)["fqdn"])
+}
