@@ -498,8 +498,10 @@ Realm is resolved in this order (highest to lowest priority):
    normalized configuration path gets its own realm, so separate project checkouts and Git worktrees are isolated,
    while checkouts that load the same configuration path share a realm. A relative path such as
    `--config ./atmos.yaml` resolves to `.` in every checkout, so those checkouts share one realm and matching
-   provider and identity names share credential storage. Use absolute configuration paths, or distinct explicit
-   realms, when isolation is required
+   provider and identity names share credential storage. Absolute configuration paths give distinct derived
+   realms only when neither `auth.realm` nor `ATMOS_AUTH_REALM` is set (an explicit realm takes precedence over the
+   path hash, so checkouts that share an explicit realm share credentials) and the normalized paths differ. Use
+   absolute configuration paths, or distinct explicit realms, when isolation is required
 4. `default` when no `atmos.yaml` was loaded
 
 An explicit realm (1 or 2) is only needed when you want a stable name, for example to share credentials between
@@ -519,6 +521,10 @@ Releases that predate realms stored credentials without a realm directory:
 ```
 ~/.config/atmos/aws/{provider}/credentials
 ```
+
+Realms isolate these credential files, but not the AWS IAM Identity Center (SSO) session token. That token is
+cached under `~/.cache/atmos/aws-sso/sessions/`, keyed by the SSO start URL and region rather than by realm. Two
+realms that use the same portal and region can therefore reuse one cached SSO token without a new device login.
 
 ### Realm Naming Rules
 

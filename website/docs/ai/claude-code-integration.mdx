@@ -94,6 +94,10 @@ atmos mcp install atmos --client claude-code --scope project
 ```
 </Terminal>
 
+The command writes `.mcp.json` under the Atmos base path. If `atmos.yaml` sets `base_path: ./infra`, the file
+lands at `infra/.mcp.json`, which Claude Code does not read when you start it from the repository root. In that
+case, copy the `atmos` entry into the root `.mcp.json` (or use the `claude mcp add` command below).
+
 Or register the server with the Claude Code CLI:
 
 <Terminal title="terminal">

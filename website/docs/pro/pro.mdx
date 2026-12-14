@@ -355,7 +355,9 @@ atmos pro lock --component vpc -s prod-use1 --ttl 1800 && {
   atmos terraform apply vpc -s prod-use1
   status=$?
   atmos pro unlock --component vpc -s prod-use1
-  (exit $status)
+  unlock_status=$?
+  [ "$status" -ne 0 ] && exit "$status"
+  exit "$unlock_status"
 }
 ```
 </Terminal>

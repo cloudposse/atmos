@@ -33,7 +33,8 @@ dependencies, and be included in affected runs.
   `delete`, `changeset execute`, `stackset create`, `stackset update`, and `stackset delete`.
   Previews and reads, such as `diff`/`plan`, still run. A component with `metadata.enabled: false`
   is skipped by the CloudFormation operation commands, including `render`, `validate`, and `fmt`; the
-  command exits 0 and, for a single component, logs the skip at the `Info` log level. In an `--all` run the skip is silent, and an enabled component that requires a disabled component fails the run. Source management commands such as
+  command exits 0 and, for a single component, logs the skip at the `Info` log level. In an `--all` run the skip is silent, and an enabled component whose required `dependencies.components` entry points at a disabled component fails the run.
+  A disabled component referenced through legacy `settings.depends_on` only logs a warning and the graph continues. Source management commands such as
   `source pull` do not apply this skip and still act on a disabled component.</dd>
 
   <dt>[`vars`](/stacks/vars)</dt>
