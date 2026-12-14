@@ -187,15 +187,16 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 		if err != nil {
 			return configSourceDirs{}, err
 		}
+		// The atmos.d/.atmos.d fragments next to the file merge first, so the file wins over them.
+		if err := mergeConfigFileFragments(configPath, content, v); err != nil {
+			return configSourceDirs{}, err
+		}
 		err := mergeConfigFile(configPath, v)
 		if err != nil {
 			log.Debug("error loading config file", "path", configPath, "error", err)
 			return configSourceDirs{}, err
 		}
 		log.Debug("config file merged", "path", configPath)
-		if err := mergeDefaultImports(configPath, v); err != nil {
-			log.Debug("error process imports", "path", configPath, "error", err)
-		}
 		importConfigDir := dirs.basePath
 		if v.GetString("base_path") == "" {
 			importConfigDir = configDir

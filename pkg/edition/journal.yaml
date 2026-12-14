@@ -3,6 +3,13 @@
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
 - date: "2026-12-14"
+  key: config.config_file_fragments
+  kind: behavior
+  old: ignore the atmos.d and .atmos.d fragments next to a config file selected with --config
+  new: load the atmos.d and .atmos.d fragments next to a config file selected with --config before the file itself, as when Atmos discovers the same file
+  description: A project's fragments apply whether its atmos.yaml is discovered or passed with --config, and the file's own settings still take precedence over them; earlier editions keep ignoring the fragments of a --config file.
+  ref: https://github.com/cloudposse/atmos/pull/3896
+- date: "2026-12-14"
   key: stacks.global_overrides_all_component_types
   kind: behavior
   old: apply the root-level overrides section only to Terraform and Helmfile components

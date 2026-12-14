@@ -230,6 +230,7 @@ var (
 	ErrLabelNotFound             = errors.New("component label not found")
 	ErrYamlFuncInvalidArguments  = errors.New("invalid number of arguments in the Atmos YAML function")
 	ErrYamlFuncTemplateEmbedding = errors.New("a YAML function value cannot be used in this template expression")
+	ErrYamlFuncEnvCycle          = errors.New("circular !env reference")
 	//nolint:staticcheck // Error starts with a proper product name.
 	ErrYamlFuncMaxResolutionDepth       = errors.New("Atmos YAML function resolution exceeded the maximum dependency depth (likely an undetected circular dependency)")
 	ErrYamlAliasExpansionLimit          = errors.New("YAML aliases expand to more values than the configuration loader allows")

@@ -8,8 +8,9 @@ Fixes a set of stack processing bugs: import overrides that leaked up the import
 `overrides` that skipped every component type except Terraform and Helmfile, locals that were not scoped
 per section and component, circular imports that recursed without end, `!aws.cloudformation.output`
 missing from type-aware merging, abstract components offered as path candidates, required dependencies
-that only graph commands reported, global `auth` missing from non-Terraform component descriptions, and
-`--config` files that ignored a failed required import. Documentation now matches the behavior.
+that only graph commands reported, global `auth` missing from non-Terraform component descriptions,
+`--config` files that ignored a failed required import or the `atmos.d` folders next to them, and
+circular `!env` references that overflowed the stack. Documentation now matches the behavior.
 
 ## Context
 
@@ -39,7 +40,11 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   rendered without the root-level locals. Type sections and components are now rendered with their
   own scope (root, then type section, then component locals), the rest of the manifest with the root
   locals only, and a component's declared `locals` are stored resolved so a deferred render still sees
-  its whole scope. `internal/exec/stack_processor_locals_scopes.go`, `stack_processor_utils.go`.
+  its whole scope. A component without `locals` of its own whose template also reads the component's
+  context (for example `{{ .locals.name_prefix }}-{{ .atmos_component }}`) rendered every local as
+  `<no value>` at the component stage; such a component now also receives its resolved scope, and a
+  component whose templates all render while the manifest loads gets no `locals` section added.
+  `internal/exec/stack_processor_locals_scopes.go`, `stack_processor_utils.go`.
 - **Circular stack imports fail with a clear error.** An import that led back to a manifest still being
   processed (directly, through a chain, or through a glob matching the importer) recursed until memory
   ran out. The merge context now tracks the absolute paths on the import chain and Atmos fails with
@@ -54,6 +59,12 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   that is itself a YAML function stays literal. Atmos evaluates such an entry when it is read, at any
   depth and regardless of key order; the page now says so and notes that editions before 2026-10-20
   keep the literal behavior. `website/docs/functions/yaml/env.mdx`.
+- **Circular `!env` references fail with a clear error.** A cycle between `env` entries
+  (`A: !env B` with `B: !env A`, or `A: !env A`) recursed until the stack overflowed. Atmos now
+  follows a chain of nested `!env` references iteratively and fails with `ErrYamlFuncEnvCycle`,
+  naming the chain (for example `A -> B -> A`); a chain without a cycle still resolves to the value at
+  its end. `pkg/function/env_chain.go`, `internal/exec/yaml_func_utils.go`, `errors/errors.go`,
+  `website/docs/functions/yaml/env.mdx`.
 - **Path-based component resolution ignores abstract components.** `atmos describe component .` counted
   abstract components (`metadata.type: abstract`) as candidates, so an abstract base next to one
   deployable component made the path ambiguous. Abstract matches are dropped unless every match is
@@ -74,6 +85,15 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   denial at debug level and carried on, so commands exited 0 without the required configuration.
   These errors now fail the command, as they already did for `--config-path`; optional imports keep
   warning. `pkg/config/load_config_args.go`.
+- **`--config` files load the `atmos.d` folders next to them** (edition key
+  `config.config_file_fragments`). `mergeFiles` passed the `--config` file path, not its directory, to
+  the fragment loader, which always reported a missing directory, so the `atmos.d` and `.atmos.d`
+  folders next to a `--config` file never loaded, while the same file discovered without `--config`
+  loaded them. The fragments in the file's directory now merge before the file, so the file's own
+  settings take precedence, and a fragment that fails to parse fails the command. The `.atmos.d` at the
+  working directory's Git root is not loaded for a `--config` file. The edition pin is read from the
+  flag, `ATMOS_EDITION`, the file, or an earlier `--config` file. `pkg/config/config_file_fragments.go`,
+  `pkg/config/load_config_args.go`, `website/docs/cli/configuration/configuration.mdx`.
 
 ## Validation
 
@@ -89,22 +109,21 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   `TestValidateStacksDependencyValidationIsOptIn`, `TestWithoutTemplatedRequiredFlags`,
   `TestMergeComponentConfigurations_GlobalAuthForEveryComponentType`,
   `TestMergeComponentConfigurations_NoGlobalAuth`, `TestMergeConfigFromCLIArgs_ConfigFileImports`,
-  `TestIsFatalConfigImportError`, and new cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`.
-  Each bug test was run and failed before its fix (the import cycle test timed out).
+  `TestIsFatalConfigImportError`, `TestResolveEnvChain`, `TestEnvReferences_Cycle`,
+  `TestEnvReferences_ChainResolves`, `TestMergeFiles_LoadsFragmentsNextToConfigFile`,
+  `TestHasDeferredLocalsReference`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
+  cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`. Each bug test was run and failed
+  before its fix (the import cycle test timed out, and the `!env` cycle tests overflowed the stack).
 - The scoped locals and pinned-edition behavior were also checked with a built binary on a scratch
   project using `atmos describe component`.
 - `go build ./...`, `go vet` and `gofumpt -l` on the changed packages, and `go test` for
   `./internal/exec`, `./pkg/merge/...`, `./pkg/edition/...`, `./pkg/stack/...`, `./pkg/schema/...`,
-  `./pkg/component/...`, `./pkg/config`, `./pkg/ai/tools/atmos/...`, `./cmd/stack/...`, and the
+  `./pkg/component/...`, `./pkg/config/...`, `./pkg/function/...`, `./pkg/ai/tools/atmos/...`,
+  `./cmd/stack/...`, and the
   `./tests` locals, overrides, validate and describe cases.
 - golangci-lint was not run (not available in this environment); CI lint is the first lint pass.
 - The website build was not run here.
 
 ## Follow-ups
 
-- A cycle in nested `!env` references (`A: !env B`, `B: !env A`) still overflows the stack; the `!env`
-  page now states that references must not form a cycle.
-- `mergeFiles` calls `mergeDefaultImports` with a `--config` file path instead of its directory, so the
-  `atmos.d` and `.atmos.d` folders next to a `--config` file are not loaded by that call.
-- When a whole manifest's render is deferred, a component that declares no `locals` of its own still
-  renders `.locals` without the root-level and type section locals at the component stage.
+None.

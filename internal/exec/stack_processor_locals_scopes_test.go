@@ -59,11 +59,13 @@ components:
       vars:
         name: "{{ .locals.name_prefix }}"
         shared: "{{ .locals.shared }}"
+        mixed: "{{ .locals.name_prefix }}-{{ .locals.backend_bucket }}-{{ .atmos_component }}"
   helmfile:
     echo:
       vars:
         cross_type: "{{ .locals.backend_bucket }}"
         hf: "{{ .locals.hf_only }}"
+        mixed: "{{ .locals.namespace }}-{{ .locals.hf_only }}-{{ .locals.backend_bucket }}-{{ .atmos_component }}"
 `
 
 // writeScopedLocalsProject writes a project whose manifest uses root, section, and component locals.
@@ -122,9 +124,11 @@ func TestScopedLocals_DescribeComponent(t *testing.T) {
 				// A component local can reference root locals.
 				"label": "acme-dev-production",
 			},
-			plain: map[string]any{"name": "acme-dev", "shared": "from-terraform"},
+			// A component without locals of its own still sees the root and section locals in a
+			// template that can only be rendered with the component's context.
+			plain: map[string]any{"name": "acme-dev", "shared": "from-terraform", "mixed": "acme-dev-acme-tfstate-plain"},
 			// A Helmfile component cannot read the Terraform section's locals.
-			echo: map[string]any{"hf": "helmfile-value", "cross_type": "<no value>"},
+			echo: map[string]any{"hf": "helmfile-value", "cross_type": "<no value>", "mixed": "acme-helmfile-value-<no value>-echo"},
 		},
 		{
 			name:    "earlier editions keep the flat locals map",
@@ -136,13 +140,15 @@ func TestScopedLocals_DescribeComponent(t *testing.T) {
 				// The component local is not resolved, so its template text is inserted as is.
 				"label": "{{ .locals.name_prefix }}-{{ .locals.vpc_type }}",
 			},
-			plain: map[string]any{"name": "acme-dev", "shared": "from-terraform"},
-			echo:  map[string]any{"hf": "helmfile-value", "cross_type": "acme-tfstate"},
+			// A deferred template gives a component without locals of its own no locals at all.
+			plain: map[string]any{"name": "acme-dev", "shared": "from-terraform", "mixed": "<no value>-<no value>-plain"},
+			echo:  map[string]any{"hf": "helmfile-value", "cross_type": "acme-tfstate", "mixed": "<no value>-<no value>-<no value>-echo"},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			isolateUserDirs(t)
 			t.Chdir(writeScopedLocalsProject(t, tc.edition))
 
 			vpc := describeScopedLocalsVars(t, "vpc")
@@ -161,6 +167,26 @@ func TestScopedLocals_DescribeComponent(t *testing.T) {
 			for key, want := range tc.echo {
 				assert.Equal(t, want, echo[key], "echo var %q", key)
 			}
+		})
+	}
+}
+
+func TestHasDeferredLocalsReference(t *testing.T) {
+	in := &manifestLocalsInput{delims: delimiters.Default()}
+	tests := []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{name: "a template that still references locals", value: map[string]any{"vars": map[string]any{"a": "{{ .locals.x }}-{{ .atmos_component }}"}}, want: true},
+		{name: "a reference inside a list", value: map[string]any{"vars": []any{"plain", "{{ .locals.x }}-{{ .vars.y }}"}}, want: true},
+		{name: "references only in the locals section", value: map[string]any{"locals": map[string]any{"a": "{{ .locals.x }}"}}},
+		{name: "templates without locals", value: map[string]any{"vars": map[string]any{"a": "{{ .atmos_component }}"}}},
+		{name: "text without template delimiters", value: map[string]any{"vars": map[string]any{"a": "see .locals.x", "n": 1}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, hasDeferredLocalsReference(in, tc.value))
 		})
 	}
 }

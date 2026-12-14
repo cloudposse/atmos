@@ -16,20 +16,23 @@ Large stack hierarchies depend on a simple promise: a setting you write in one m
 - All locals in a manifest were merged into one flat map. A component's own locals did not win over section locals of the same name, and a Terraform component could read the Helmfile section's locals.
 - A circular stack import recursed until Atmos ran out of memory.
 - `atmos validate stacks` did not check the targets of required component dependencies. A missing, abstract, or disabled target only failed a command that built the dependency graph.
-- A `--config` file whose required import failed was loaded anyway.
+- A `--config` file whose required import failed was loaded anyway, and the `atmos.d` and `.atmos.d` folders next to a `--config` file were ignored.
+- Two `env` entries that read each other with `!env` (`A: !env B` and `B: !env A`) crashed Atmos.
 - `describe component` did not show the global `auth` section for non-Terraform components, and `describe component .` reported an abstract base component as an ambiguous match.
 
 ## The Fix
 
 - An imported manifest's overrides reach the manifests imported after it by the same importer, as documented, but no longer reach the importer's own inline components or travel up the import chain.
 - Root-level `overrides` apply to components of every type in the manifest and its imports. Type-level sections such as `helm.overrides` still take precedence.
-- Locals are scoped: root locals, then the type section's locals, then the component's own locals. The rest of the manifest sees root locals only.
+- Locals are scoped: root locals, then the type section's locals, then the component's own locals. The rest of the manifest sees root locals only. A template that also reads the component's context, such as `{{ .locals.name_prefix }}-{{ .atmos_component }}`, sees the same locals, even in a component without `locals` of its own.
 - `atmos validate stacks` reports every required dependency whose target is missing, abstract, or disabled.
 - Circular imports fail with an error that lists the import chain. Importing the same file from two places is still allowed.
 - A `--config` file fails on a failed required import, a malformed import entry, or a policy denial.
+- A `--config` file loads the `atmos.d` and `.atmos.d` folders in its own directory, as it does when Atmos discovers it. The file's own settings still take precedence.
+- A cycle of `!env` references fails with an error that names the chain, such as `A -> B -> A`.
 - `!aws.cloudformation.output` values merge like the other post-merge YAML functions.
 
-The overrides, locals, and dependency validation changes change what existing configuration does, so they apply to projects on the current [edition](/cli/configuration/edition). Projects pinned to an earlier edition keep the previous behavior.
+The overrides, locals, dependency validation, and `--config` folder changes change what existing configuration does, so they apply to projects on the current [edition](/cli/configuration/edition). Projects pinned to an earlier edition keep the previous behavior.
 
 ## How to Use It
 

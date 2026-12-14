@@ -411,7 +411,11 @@ func processSimpleTags(
 		return processTagStore(atmosConfig, input, currentStack), true, nil
 	}
 	if matchesPrefix(input, u.AtmosYamlFuncEnv, skip) {
-		res, err := u.ProcessTagEnv(input, stackInfo)
+		// An env entry can itself read another entry with !env; follow those references here so a
+		// cycle between entries fails with a clear error instead of recursing without end.
+		res, err := functionpkg.ResolveEnvChain(input, func(expression string) (string, error) {
+			return u.ProcessTagEnv(expression, stackInfo)
+		})
 		if err != nil {
 			return nil, true, err
 		}

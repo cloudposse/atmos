@@ -88,8 +88,10 @@ components:
         bucket: "{{ .locals.backend_bucket }}"
 ```
 
+The same scope applies to a template that also reads the component's own context, such as `{{ .locals.name_prefix }}-{{ .atmos_component }}`. Atmos renders that template later, with the component, and it still sees the root-level and component type section locals, whether or not the component declares `locals` of its own.
+
 :::note Editions
-Projects that pin an [edition](/cli/configuration/edition) dated before 2026-12-14 keep the earlier behavior: the whole file is rendered with one map that merges the root-level and every component type section's locals, so a component type section's local takes precedence over a component's own local of the same name, any component can read another type's section locals, and a template that combines a component local with a root-level local does not see the root-level local.
+Projects that pin an [edition](/cli/configuration/edition) dated before 2026-12-14 keep the earlier behavior: the whole file is rendered with one map that merges the root-level and every component type section's locals, so a component type section's local takes precedence over a component's own local of the same name, any component can read another type's section locals, and a template that combines a component local with a root-level local does not see the root-level local. A template that also reads the component's own context sees only the component's own locals, so in a component without `locals` it renders every local as `<no value>`.
 :::
 
 ## File-Scoped Isolation

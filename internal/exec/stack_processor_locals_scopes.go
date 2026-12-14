@@ -3,6 +3,7 @@ package exec
 import (
 	stderrors "errors"
 	"maps"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -174,13 +175,38 @@ func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLo
 		log.Debug("Deferring component locals", "file", in.relativeFilePath, "error", err)
 		return nil
 	}
+	renderScopedLocals(atmosConfig, in, component, resolved)
 	// A component that declares locals keeps them for its later render, now including the root-level
-	// and type section locals. A component without locals gets no `locals` section added.
-	if _, declared := component[cfg.LocalsSectionName]; declared && resolved != nil {
+	// and type section locals. A component without locals of its own gets them only when one of its
+	// templates still references `.locals` and can only be rendered later with the component's
+	// context; otherwise no `locals` section is added.
+	_, declared := component[cfg.LocalsSectionName]
+	if resolved != nil && (declared || hasDeferredLocalsReference(in, component)) {
 		component[cfg.LocalsSectionName] = resolved
 	}
-	renderScopedLocals(atmosConfig, in, component, resolved)
 	return nil
+}
+
+// hasDeferredLocalsReference reports whether a string in value, outside its `locals` section, is a
+// template that still references `.locals` after the load-time render.
+func hasDeferredLocalsReference(in *manifestLocalsInput, value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for k, v := range typed {
+			if k != cfg.LocalsSectionName && hasDeferredLocalsReference(in, v) {
+				return true
+			}
+		}
+	case []any:
+		for _, v := range typed {
+			if hasDeferredLocalsReference(in, v) {
+				return true
+			}
+		}
+	case string:
+		return in.delims.Contains(typed) && strings.Contains(typed, "."+cfg.LocalsSectionName)
+	}
+	return false
 }
 
 // renderScopedLocals renders, in every key of section except `locals`, the templates that only

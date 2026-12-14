@@ -329,6 +329,8 @@ This means you can place shared custom commands at the repository root and they'
 
 When Atmos finds no `atmos.yaml` at all, it uses its built-in defaults and loads `.atmos.d/` and `atmos.d/` from the current working directory over the Git root's fragments. This also works outside a Git repository. For example, running Atmos from your home directory loads commands from `~/.atmos.d/` without a `~/atmos.yaml`. Projects pinned to an [edition](/cli/configuration/edition) before 2026-12-05 keep the earlier behavior, which loads only the Git root's fragments in this case. For this choice, the pin must come from `--edition`, `ATMOS_EDITION`, or a fragment at the Git root. Atmos reads an `edition` set in a working-directory fragment only after loading that fragment.
 
+A file passed with `--config` (or `ATMOS_CONFIG`) loads the `.atmos.d/` and `atmos.d/` folders in its own directory, just as the same file does when Atmos discovers it. The file's own settings take precedence over these fragments, and a fragment that fails to parse stops the command. Only the file's directory is searched: the `.atmos.d/` at the working directory's Git root is not part of a file named with `--config`. Projects pinned to an [edition](/cli/configuration/edition) before 2026-12-14 keep ignoring the fragments next to a `--config` file. For this choice, the pin can come from `--edition`, `ATMOS_EDITION`, the file itself, or a `--config` file merged before it.
+
 **How it works:**
 1. Atmos recursively discovers all `.yaml` and `.yml` files in these directories
 2. Files are sorted by directory depth (shallower first), then alphabetically
