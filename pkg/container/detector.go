@@ -45,6 +45,8 @@ const (
 // RuntimeFromEnv returns the container runtime requested through the
 // ATMOS_CONTAINER_RUNTIME environment variable, trimmed, or "" when unset.
 func RuntimeFromEnv() string {
+	defer perf.Track(nil, "container.RuntimeFromEnv")()
+
 	_ = viper.BindEnv(envContainerRuntime, envContainerRuntime)
 	return strings.TrimSpace(viper.GetString(envContainerRuntime))
 }
