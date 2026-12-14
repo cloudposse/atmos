@@ -1175,3 +1175,28 @@ func TestParseAffectedColumnsFlag_LiteralVersusField(t *testing.T) {
 		{Name: "Dep", Value: "{{ .settings.depends_on }}"},
 	}, result)
 }
+
+// TestAffectedRowFieldsMatchExtractedRows guards the hand-maintained affectedRowFields list: it must
+// name exactly the keys of the rows extract.Affected produces (affected and dependent rows), so a
+// bare word in a named --columns spec resolves as a field whenever the row has it.
+func TestAffectedRowFieldsMatchExtractedRows(t *testing.T) {
+	rows := extract.Affected([]schema.Affected{{
+		Component:  "vpc",
+		Stack:      "dev",
+		Dependents: []schema.Dependent{{Component: "eks", Stack: "dev"}},
+	}}, true)
+	require.Len(t, rows, 2, "one affected row and one flattened dependent row")
+
+	keys := map[string]bool{}
+	for _, row := range rows {
+		for key := range row {
+			keys[key] = true
+		}
+	}
+	want := make([]string, 0, len(keys))
+	for key := range keys {
+		want = append(want, key)
+	}
+
+	assert.ElementsMatch(t, want, affectedRowFields)
+}
