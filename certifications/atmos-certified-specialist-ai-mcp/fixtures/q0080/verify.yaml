@@ -1,0 +1,4 @@
+question: 80
+checks:
+  - args: [ai, exec, --help=all]
+    output_contains: ["Stdin (pipe)", "atmos ai exec [prompt] [flags]"]

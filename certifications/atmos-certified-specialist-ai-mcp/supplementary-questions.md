@@ -88,7 +88,7 @@ ai:
 
 Which statement describes the tools the client sees?
 
-- **a) `atmos_list_stacks` is listed, but `describe_affected` and `read_stack_file` are not** <-
+- **a) `atmos_list_stacks` is listed; `describe_affected` and `read_stack_file` are not** <-
 - b) Every Atmos tool is listed, because the pattern matches each tool that Atmos provides
 - c) Every tool is listed with an added `atmos_` prefix, such as `atmos_read_stack_file`
 - d) `describe_affected` is listed as well, because read-only tools are always registered
@@ -105,11 +105,11 @@ Which statement describes the tools the client sees?
 <!-- objective: 4.2 -->
 
 A developer writes a custom MCP client for `atmos mcp start` and inspects what the server publishes. Which
-statement is correct?
+description of the published capabilities is correct?
 
 - a) Stack manifests as MCP resources that the client can browse, next to the Atmos tools
 - b) The Atmos tools plus MCP prompt templates for tasks such as reviewing a plan
-- **c) Only tools, each with a JSON input schema that lists its required parameters** <-
+- **c) Only tools, each with a JSON input schema that lists any required parameters** <-
 - d) Only tools, with every parameter declared as an untyped string in the schema
 
 > **Explanation:** The Atmos MCP server registers each enabled Atmos tool with its name, description and a JSON

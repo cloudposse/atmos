@@ -1,0 +1,7 @@
+question: 46
+checks:
+  - args: [ai, exec, --help=all]
+    output_contains: [Include stack context in prompt]
+  - args: [ai, ask, --context, --help]
+    exit_code: 1
+    output_contains: [unknown flag --context for command atmos ai ask]

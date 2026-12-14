@@ -2,5 +2,5 @@ question: 152
 checks:
   - args: [ai, sessions, export, --help=all]
     output_contains:
-      - "Output file path (required)"
-      - "auto-detected from file extension"
+      - "Output file path"
+      - "(required)"

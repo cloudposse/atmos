@@ -11,6 +11,8 @@ stacks:
   name_template: "{{ .vars.stage }}"
 ai:
   enabled: true
+  tools:
+    enabled: true
 mcp:
   enabled: true
   tools:

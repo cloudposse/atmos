@@ -1,0 +1,12 @@
+question: 50
+checks:
+  - args: [describe, config, --format, json, --query, .mcp.enabled]
+    output_contains: ["null"]
+  - args: [describe, config, --profile=assistant, --format, json]
+    query: mcp.enabled
+    equals: true
+  - args: [describe, config, --profile=assistant, --format, json]
+    query: ai.enabled
+    equals: true
+  - args: [profile, show, assistant]
+    output_contains: ["PROFILE: assistant"]

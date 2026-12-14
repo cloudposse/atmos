@@ -6,7 +6,8 @@ checks:
       enabled: true
       routing: {}
   - args: [describe, config, --format, json]
-    query: ai.enabled
-    equals: true
+    query: ai.tools
+    equals:
+      enabled: true
   - args: [validate, schema]
     exit_code: 0

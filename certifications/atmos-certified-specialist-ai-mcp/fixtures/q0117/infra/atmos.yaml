@@ -1,0 +1,15 @@
+# Fixture for question 117 of ACS-AI-001 (the Atmos project in infra/). Pinned edition.
+edition: "2026-12"
+base_path: "./"
+components:
+  terraform:
+    base_path: "components/terraform"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "deploy/**/*"
+  name_template: "{{ .vars.stage }}"
+mcp:
+  enabled: true
+ai:
+  enabled: true

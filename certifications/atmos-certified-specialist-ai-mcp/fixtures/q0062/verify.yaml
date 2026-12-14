@@ -1,0 +1,4 @@
+question: 62
+checks:
+  - args: [mcp, install, --help=all]
+    output_contains: [Alias for --scope user, "(default project)", "defaults to project"]

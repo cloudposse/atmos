@@ -1,0 +1,5 @@
+# Fixture for question 117 of ACS-AI-001 (repository root, used by docs tooling). Pinned edition.
+edition: "2026-12"
+base_path: "./"
+ai:
+  enabled: true

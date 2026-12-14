@@ -1,0 +1,4 @@
+question: 76
+checks:
+  - args: [mcp, export, --help=all]
+    output_contains: ["otherwise JSON", "(default .mcp.json)"]

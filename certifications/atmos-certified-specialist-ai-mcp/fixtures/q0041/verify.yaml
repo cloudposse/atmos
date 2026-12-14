@@ -1,0 +1,9 @@
+question: 41
+checks:
+  - args: [describe, config, --format, json]
+    query: mcp
+    equals: {enabled: true, routing: {}}
+  - args: [validate, schema]
+    output_contains: [All schemas validated successfully]
+  - args: [mcp, start, --help=all]
+    output_contains: ["Transport type: stdio or http (default stdio)"]

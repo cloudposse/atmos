@@ -1,0 +1,11 @@
+question: 42
+checks:
+  - args: [ai, ask, --provider, openai, --help]
+    exit_code: 1
+    output_contains: [unknown flag --provider for command atmos ai ask]
+  - args: [ai, ask, -p, openai, --help]
+    exit_code: 1
+  - args: [ai, exec, --provider, openai, --help]
+    exit_code: 0
+  - args: [ai, exec, --help=all]
+    output_contains: ["-p, --provider string"]

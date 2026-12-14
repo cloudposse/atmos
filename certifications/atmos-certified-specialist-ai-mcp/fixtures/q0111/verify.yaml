@@ -1,0 +1,6 @@
+question: 111
+checks:
+  - args: [lsp, start, --help=all]
+    output_contains:
+      - "(default stdio)"
+      - "(default localhost:7777)"

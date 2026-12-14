@@ -2,7 +2,8 @@ question: 136
 checks:
   - args: [mcp, list]
     output_contains:
-      - "atmos-pro to add its MCP server"
+      - "Atmos Pro is"
+      - "Pro is configured"
   - args: [mcp, list, --format, json]
     query: "[0].NAME"
     equals: atmos-pro

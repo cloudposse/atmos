@@ -1,0 +1,5 @@
+question: 88
+checks:
+  - args: [ai, exec, --help=all]
+    output_contains:
+      - "Output format: text, json, markdown (default text)"

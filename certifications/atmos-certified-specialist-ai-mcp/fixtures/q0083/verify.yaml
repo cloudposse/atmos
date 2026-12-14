@@ -1,0 +1,7 @@
+question: 83
+checks:
+  - args: [ai, skill, install, --help=all]
+    output_contains:
+      - "claude-code, vscode, gemini"
+      - "~/.copilot/skills/"
+      - ".github/skills/"

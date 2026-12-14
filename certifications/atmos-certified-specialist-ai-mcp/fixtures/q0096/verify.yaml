@@ -1,0 +1,5 @@
+question: 96
+checks:
+  - args: [describe, config, --format, json]
+    query: mcp.servers.billing.env.AWS_REGION
+    equals: us-west-2

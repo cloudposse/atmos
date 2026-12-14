@@ -1,0 +1,12 @@
+question: 68
+checks:
+  - args: [ai, skill, list, --format, json]
+    query: "[0].Source"
+    equals: built-in
+  - args: [ai, skill, list, --format, json]
+    query: "[0].State"
+    equals: available
+  - args: [ai, skill, list, --installed, --format, json]
+    output_contains: ["[]"]
+  - args: [describe, config, --format, json, --query, .ai.enabled]
+    output_contains: ["null"]

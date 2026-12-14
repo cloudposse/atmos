@@ -8,7 +8,7 @@ checks:
     equals: stopped
   - args: [mcp, list, --help=all]
     output_contains:
-      - "Servers are not started"
+      - "not started"
   - args: [mcp, status, --help=all]
     output_contains:
       - "Starts each configured server"

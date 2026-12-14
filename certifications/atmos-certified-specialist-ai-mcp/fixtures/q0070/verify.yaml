@@ -1,0 +1,8 @@
+question: 70
+checks:
+  - args: [mcp, tools, --help=all]
+    output_contains: [retrieves the tool list]
+  - args: [mcp, status, --help=all]
+    output_contains: [counts available tools]
+  - args: [mcp, list, --help=all]
+    output_contains: [Servers are not started]

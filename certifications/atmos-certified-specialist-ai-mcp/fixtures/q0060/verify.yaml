@@ -1,0 +1,9 @@
+question: 60
+checks:
+  - args: [mcp, add, --help=all]
+    output_contains: [Only the config file is written, "--install"]
+  - args: [mcp, add, --client, cursor, --help]
+    exit_code: 1
+    output_contains: [unknown flag --client]
+  - args: [mcp, remove, --help=all]
+    output_contains: [atmos mcp uninstall]

@@ -1,0 +1,4 @@
+question: 75
+checks:
+  - args: [mcp, start, --help=all]
+    output_contains: ["--logs-level string", "(default /dev/stderr)"]

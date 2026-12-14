@@ -1,0 +1,8 @@
+question: 73
+checks:
+  - args: [ai, ask, --help=all]
+    output_contains: [skips auto-routing]
+  - args: [ai, chat, --help=all]
+    output_contains: [skips auto-routing]
+  - args: [ai, exec, --help=all]
+    output_contains: [skips auto-routing]

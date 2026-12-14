@@ -1,0 +1,8 @@
+question: 8
+checks:
+  - args: [mcp, add, --help=all]
+    exit_code: 0
+    output_contains:
+      - "built-in preset (self for Atmos's own MCP server, atmos-pro"
+      - "or a local stdio command"
+      - "Server name (auto-inferred if not provided)"

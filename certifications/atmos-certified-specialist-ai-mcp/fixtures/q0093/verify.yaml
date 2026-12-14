@@ -1,0 +1,10 @@
+question: 93
+checks:
+  - args: [validate, schema]
+    exit_code: 0
+  - args: [describe, config, --format, json]
+    query: mcp.servers.legacy.type
+    equals: sse
+  - args: [mcp, list, --format, json]
+    exit_code: 1
+    output_contains: ["invalid transport type"]

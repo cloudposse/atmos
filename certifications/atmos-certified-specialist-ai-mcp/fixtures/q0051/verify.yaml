@@ -1,0 +1,8 @@
+question: 51
+checks:
+  - args: [validate, stacks]
+    output_contains: [All stacks validated successfully]
+  - args: [describe, config, --format, json, --query, .ai.enabled]
+    output_contains: ["null"]
+  - args: [describe, config, --format, json, --query, .ai.default_provider]
+    output_contains: ["null"]

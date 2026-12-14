@@ -1,0 +1,7 @@
+question: 87
+checks:
+  - args: [describe, config, --format, json]
+    query: ai.enabled
+    equals: true
+  - args: [describe, config, --format, json, --query, .mcp.enabled]
+    output_contains: ["null"]

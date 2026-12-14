@@ -1,0 +1,6 @@
+question: 44
+checks:
+  - args: [ai, chat, --help=all]
+    output_contains: ["atmos ai chat [flags]"]
+  - args: [ai, ask, --help=all]
+    output_contains: ["atmos ai ask [question] [flags]"]

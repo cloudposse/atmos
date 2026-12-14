@@ -1,0 +1,4 @@
+question: 69
+checks:
+  - args: [ai, sessions, import, --help=all]
+    output_contains: [Overwrite existing session with the same name, uses checkpoint name if not specified]

@@ -1,0 +1,10 @@
+question: 117
+checks:
+  - args: [describe, config, --format, json]
+    query: ai.enabled
+    equals: true
+  - args: [describe, config, --format, json, --query, .mcp.enabled]
+    output_contains: ["null"]
+  - args: [describe, config, --chdir=infra, --format, json]
+    query: mcp.enabled
+    equals: true

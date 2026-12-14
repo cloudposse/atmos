@@ -1,0 +1,10 @@
+question: 71
+checks:
+  - args: [mcp, list]
+    exit_code: 0
+    output_contains:
+      - "No MCP servers configured"
+      - "atmos config set mcp.enabled true"
+      - "atmos mcp add self"
+  - args: [describe, config, --format, json, --query, .mcp.servers]
+    output_contains: ["null"]
