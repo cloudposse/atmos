@@ -152,7 +152,7 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo, err := processStacksForValidatedComponent(atmosConfig, configAndStacksInfo)
+	configAndStacksInfo, err := processStacksForValidatedComponent(atmosConfig, &configAndStacksInfo)
 	if err != nil {
 		return false, err
 	}
@@ -177,7 +177,9 @@ var validateComponentTypes = []string{
 // component type that defines it. When no type defines it, the first error that is
 // not "component not found" is returned, so a real failure in the type that
 // defines the component is not hidden behind a later type's lookup miss.
-func processStacksForValidatedComponent(atmosConfig *schema.AtmosConfiguration, info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+// The caller's info is not modified; the lookup works on a copy.
+func processStacksForValidatedComponent(atmosConfig *schema.AtmosConfiguration, in *schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+	info := *in
 	var firstErr, lastErr error
 	for _, componentType := range validateComponentTypes {
 		info.ComponentType = componentType

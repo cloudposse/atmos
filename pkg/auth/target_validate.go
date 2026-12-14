@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -250,24 +251,15 @@ func warnTargetIdentityBypassed(options *TargetAuthOptions) {
 // the declared identity wins, and disabled authentication ignores it.
 func validateDeclaredTargetIdentity(options *TargetAuthOptions, block map[string]any) error {
 	declared := declaredTargetIdentity(block)
-	if declared == "" || options.AtmosConfig == nil || options.Info == nil || options.Info.AuthDisabled {
+	if !declaredTargetIdentityApplies(options, declared) {
 		return nil
 	}
-	requested := cfg.NormalizeIdentityValue(options.RequestedIdentity)
-	if requested == cfg.IdentityFlagDisabledValue || (requested != "" && !options.DeclaredIdentityWins) {
-		return nil
-	}
-	merged, err := MergeComponentAuthFromConfig(&options.AtmosConfig.Auth, options.Info.ComponentSection, options.AtmosConfig, cfg.AuthSectionName)
-	if err == nil {
-		merged, err = MergeComponentAuthFromConfig(merged, options.TargetConfig, options.AtmosConfig, cfg.AuthSectionName)
-	}
+	merged, err := mergeTargetAuthScopes(options)
 	if err != nil {
 		return targetAuthError(options, errUtils.ErrProvisionTargetAuthInvalid).WithCause(err).Err()
 	}
-	for name := range merged.Identities {
-		if strings.EqualFold(name, declared) {
-			return nil
-		}
+	if hasIdentityNamed(merged.Identities, declared) {
+		return nil
 	}
 	return targetAuthError(options, errUtils.ErrProvisionTargetAuthFailed).
 		WithCause(fmt.Errorf(errUtils.ErrWrapWithNameFormat, errUtils.ErrIdentityNotFound, declared)).
@@ -275,4 +267,40 @@ func validateDeclaredTargetIdentity(options *TargetAuthOptions, block map[string
 		WithHint("Define the identity under `auth.identities` in atmos.yaml or the stack, or correct the identity name in the target's `auth` block.").
 		WithContext("identity", declared).
 		Err()
+}
+
+// declaredTargetIdentityApplies reports whether the target's declared identity
+// is the one that will be used, so it must be defined in an auth scope. It does
+// not apply when nothing is declared, the auth context is missing, authentication
+// is disabled, or an explicit --identity replaces the declaration.
+func declaredTargetIdentityApplies(options *TargetAuthOptions, declared string) bool {
+	if declared == "" || options.AtmosConfig == nil || options.Info == nil || options.Info.AuthDisabled {
+		return false
+	}
+	requested := cfg.NormalizeIdentityValue(options.RequestedIdentity)
+	if requested == cfg.IdentityFlagDisabledValue {
+		return false
+	}
+	return requested == "" || options.DeclaredIdentityWins
+}
+
+// mergeTargetAuthScopes merges the global, component and target auth scopes in
+// that order, the same layering the real run resolves the identity from.
+func mergeTargetAuthScopes(options *TargetAuthOptions) (*schema.AuthConfig, error) {
+	merged, err := MergeComponentAuthFromConfig(&options.AtmosConfig.Auth, options.Info.ComponentSection, options.AtmosConfig, cfg.AuthSectionName)
+	if err != nil {
+		return nil, err
+	}
+	return MergeComponentAuthFromConfig(merged, options.TargetConfig, options.AtmosConfig, cfg.AuthSectionName)
+}
+
+// hasIdentityNamed reports whether identities contains name, compared
+// case-insensitively.
+func hasIdentityNamed(identities map[string]schema.Identity, name string) bool {
+	for key := range identities {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }

@@ -1184,10 +1184,6 @@
       "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
       "anyOf": [
         {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        {
           "type": "string",
           "allOf": [
             {
@@ -1197,6 +1193,10 @@
               "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
             }
           ]
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       ]
     },
