@@ -391,33 +391,45 @@ func newDeferredTemplatePlaceholder() string {
 	return "*ATMOSDEFERTMPL" + hex.EncodeToString(buf[:])
 }
 
-func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string) {
-	var placeholder string
-	result := processStructuredTemplateRefsWithPlaceholder(atmosConfig, value, context, delims, filePath, &placeholder)
-	return result, placeholder
+type structuredTemplateRefResolver struct {
+	atmosConfig *schema.AtmosConfiguration
+	context     map[string]any
+	delims      delimiters.Delimiters
+	filePath    string
+	placeholder string
 }
 
-func processStructuredTemplateRefsWithPlaceholder(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string, placeholder *string) any {
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string) {
+	resolver := structuredTemplateRefResolver{
+		atmosConfig: atmosConfig,
+		context:     context,
+		delims:      delims,
+		filePath:    filePath,
+	}
+	return resolver.process(value), resolver.placeholder
+}
+
+func (r *structuredTemplateRefResolver) process(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefsWithPlaceholder(atmosConfig, v, context, delims, filePath, placeholder)
+			result[k] = r.process(v)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = processStructuredTemplateRefsWithPlaceholder(atmosConfig, v, context, delims, filePath, placeholder)
+			result[i] = r.process(v)
 		}
 		return result
 	case string:
-		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, delims)
+		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, r.delims)
 		if err != nil || !ok {
 			return typed
 		}
-		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
-			return structuredContextValue(atmosConfig, resolved, context, delims, filePath, placeholder)
+		if resolved, found := atmostmpl.LookupFieldPath(r.context, ref.Path); found {
+			return r.resolveContextValue(resolved)
 		}
 		return typed
 	default:
@@ -425,47 +437,53 @@ func processStructuredTemplateRefsWithPlaceholder(atmosConfig *schema.AtmosConfi
 	}
 }
 
-// structuredContextValue substitutes a resolved import-context value.
+// resolveContextValue substitutes a resolved import-context value.
 // Maps and slices are copied and their items handled like scalar values.
 // A string that is still a template is rendered when this context can resolve it, so a
 // settings value such as "{{ .locals.stage }}" stays available to a later vars template.
 // When it cannot be resolved, the template text is kept for the later full-context pass,
 // with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
-func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any, context map[string]any, delims delimiters.Delimiters, filePath string, placeholder *string) any {
+func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) any {
 	switch typed := resolved.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = structuredContextValue(atmosConfig, item, context, delims, filePath, placeholder)
+			result[key] = r.resolveContextValue(item)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			result[i] = structuredContextValue(atmosConfig, item, context, delims, filePath, placeholder)
+			result[i] = r.resolveContextValue(item)
 		}
 		return result
-	}
-	str, isStr := resolved.(string)
-	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
-	if !isStr || !delims.Contains(str) || starlarksource.IsEncoded(str) {
+	case string:
+		return r.resolveContextString(typed)
+	default:
 		return resolved
 	}
-	manifestLoadFile := filePath
+}
+
+func (r *structuredTemplateRefResolver) resolveContextString(str string) string {
+	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+		return str
+	}
+	manifestLoadFile := r.filePath
 	if manifestLoadFile == "" {
 		manifestLoadFile = "import-context-value"
 	}
-	rendered, err := processTmpl(atmosConfig, &tmplInput{
+	rendered, err := processTmpl(r.atmosConfig, &tmplInput{
 		name:          "import-context-value",
 		value:         str,
-		data:          context,
-		delims:        delims,
+		data:          r.context,
+		delims:        r.delims,
 		ignoreMissing: false,
 		// Context values are rendered during stack loading, so atmos.Component stays guarded.
 		manifestLoadFile: manifestLoadFile,
-		sourceFile:       filePath,
+		sourceFile:       r.filePath,
 	})
-	if err == nil && !delims.Contains(rendered) {
+	if err == nil && !r.delims.Contains(rendered) {
 		return rendered
 	}
 	if err == nil || contextTemplateUnresolved(err) {
@@ -473,10 +491,10 @@ func structuredContextValue(atmosConfig *schema.AtmosConfiguration, resolved any
 		if err == nil {
 			deferred = rendered
 		}
-		if *placeholder == "" {
-			*placeholder = newDeferredTemplatePlaceholder()
+		if r.placeholder == "" {
+			r.placeholder = newDeferredTemplatePlaceholder()
 		}
-		return delims.Protect(deferred, *placeholder)
+		return r.delims.Protect(deferred, r.placeholder)
 	}
 	return str
 }
