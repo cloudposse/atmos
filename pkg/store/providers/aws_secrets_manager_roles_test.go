@@ -188,6 +188,36 @@ func TestSecretsManagerStore_STSUsesTheStoreEndpoint(t *testing.T) {
 	assert.Equal(t, endpoint, aws.ToString(got.BaseEndpoint))
 }
 
+func TestSecretsManagerStore_AssumeRoleAccessDeniedIsPermissionDenied(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockSTS := NewMockSTSClient(ctrl)
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized to perform sts:AssumeRole"}
+	mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(nil, denied)
+
+	s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
+
+	_, err := s.Get("prod", "api", "token")
+	require.ErrorIs(t, err, store.ErrAssumeRole)
+	require.ErrorIs(t, err, store.ErrPermissionDenied)
+	require.ErrorIs(t, err, denied)
+	assert.NotErrorIs(t, err, errUtils.ErrAuthenticationUnavailable)
+}
+
+func TestSecretsManagerStore_AssumeRoleOtherFailureIsNotPermissionDenied(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockSTS := NewMockSTSClient(ctrl)
+	throttled := &smithy.GenericAPIError{Code: "Throttling", Message: "rate exceeded"}
+	mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(nil, throttled)
+
+	s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
+
+	_, err := s.Get("prod", "api", "token")
+	require.ErrorIs(t, err, store.ErrAssumeRole)
+	require.ErrorIs(t, err, throttled)
+	assert.NotErrorIs(t, err, store.ErrPermissionDenied)
+	assert.NotErrorIs(t, err, errUtils.ErrAuthenticationUnavailable)
+}
+
 func TestSecretsManagerStore_AssumeRoleExpiredTokenIsAuthenticationUnavailable(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockSTS := NewMockSTSClient(ctrl)
@@ -200,4 +230,5 @@ func TestSecretsManagerStore_AssumeRoleExpiredTokenIsAuthenticationUnavailable(t
 	require.ErrorIs(t, err, store.ErrAssumeRole)
 	require.ErrorIs(t, err, errUtils.ErrAuthenticationUnavailable)
 	require.ErrorIs(t, err, expired)
+	assert.NotErrorIs(t, err, store.ErrPermissionDenied)
 }

@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -1504,25 +1503,43 @@ func TestIsConfigFreeCommand(t *testing.T) {
 	assert.False(t, isConfigFreeCommand(root))
 }
 
-// TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp verifies that doctor help renders
-// without a project configuration being loaded (the renderer uses a zero-value config).
+// TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp verifies that doctor and policy help
+// render without loading the project configuration, while other commands still load it.
 func TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	t.Setenv("ATMOS_CLI_CONFIG_PATH", filepath.Join(dir, "missing"))
+	tests := []struct {
+		name       string
+		command    string
+		wantLoaded bool
+	}{
+		{name: "doctor skips configuration loading", command: "doctor", wantLoaded: false},
+		{name: "policy skips configuration loading", command: "policy", wantLoaded: false},
+		{name: "other commands load configuration", command: "terraform", wantLoaded: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := atmosConfig
+			atmosConfig = schema.AtmosConfiguration{}
+			t.Cleanup(func() { atmosConfig = original })
 
-	original := atmosConfig
-	atmosConfig = schema.AtmosConfiguration{}
-	t.Cleanup(func() { atmosConfig = original })
+			originalLoader := loadHelpCLIConfig
+			t.Cleanup(func() { loadHelpCLIConfig = originalLoader })
+			loaded := false
+			loadHelpCLIConfig = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+				loaded = true
+				return schema.AtmosConfiguration{}, nil
+			}
 
-	root := &cobra.Command{Use: "atmos"}
-	doctor := &cobra.Command{Use: "doctor", Short: "Inspect configuration.", Run: func(*cobra.Command, []string) {}}
-	root.AddCommand(doctor)
+			root := &cobra.Command{Use: "atmos"}
+			sub := &cobra.Command{Use: tt.command, Short: "Inspect configuration.", Run: func(*cobra.Command, []string) {}}
+			root.AddCommand(sub)
 
-	var buf bytes.Buffer
-	doctor.SetOut(&buf)
-	applyColoredHelpTemplate(doctor)
-	doctor.HelpFunc()(doctor, nil)
+			var buf bytes.Buffer
+			sub.SetOut(&buf)
+			applyColoredHelpTemplate(sub)
+			sub.HelpFunc()(sub, nil)
 
-	assert.Contains(t, ansi.Strip(buf.String()), "Inspect configuration.")
+			assert.Equal(t, tt.wantLoaded, loaded)
+			assert.Contains(t, ansi.Strip(buf.String()), "Inspect configuration.")
+		})
+	}
 }

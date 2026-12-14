@@ -2,12 +2,14 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/aws/autherrors"
 	"github.com/cloudposse/atmos/pkg/store"
 )
@@ -54,7 +56,7 @@ func (s *SecretsManagerStore) clientForRole(ctx context.Context, roleArn *string
 		RoleSessionName: aws.String(secretsManagerRoleSessionName),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w %s: %w", store.ErrAssumeRole, *roleArn, autherrors.Normalize(err))
+		return nil, assumeRoleError(*roleArn, err)
 	}
 	if result == nil || result.Credentials == nil {
 		return nil, fmt.Errorf("%w %s: no credentials returned", store.ErrAssumeRole, *roleArn)
@@ -67,4 +69,15 @@ func (s *SecretsManagerStore) clientForRole(ctx context.Context, roleArn *string
 		aws.ToString(result.Credentials.SessionToken),
 	)
 	return s.newClient(assumed), nil
+}
+
+// assumeRoleError wraps an AssumeRole failure. Expired or invalid credentials keep the
+// authentication-unavailable marker; a refused role is a permission denial, so a value default
+// cannot hide it.
+func assumeRoleError(roleArn string, err error) error {
+	cause := autherrors.Normalize(err)
+	if !errors.Is(cause, errUtils.ErrAuthenticationUnavailable) && autherrors.IsAccessFailure(err) {
+		return fmt.Errorf("%w %s: %w: %w", store.ErrAssumeRole, roleArn, store.ErrPermissionDenied, cause)
+	}
+	return fmt.Errorf("%w %s: %w", store.ErrAssumeRole, roleArn, cause)
 }

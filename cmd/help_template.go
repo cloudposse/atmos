@@ -653,7 +653,7 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 		helpAtmosConfig = &schema.AtmosConfiguration{}
 	} else {
 		// Load minimal config without processing stacks.
-		config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+		config, err := loadHelpCLIConfig(schema.ConfigAndStacksInfo{}, false)
 		if err != nil {
 			// If config loading fails, use a minimal zero-value config.
 			config = schema.AtmosConfiguration{}
@@ -674,6 +674,9 @@ func applyColoredHelpTemplateForTopic(cmd *cobra.Command, topic helpTopicRequest
 		printHelpForTopic(ctx, c, topic)
 	})
 }
+
+// loadHelpCLIConfig loads the CLI configuration for help rendering; tests replace it to observe loading.
+var loadHelpCLIConfig = cfg.InitCliConfig
 
 // configFreeCommands are the top-level commands that run without loading project configuration.
 var configFreeCommands = map[string]bool{"doctor": true, "policy": true}

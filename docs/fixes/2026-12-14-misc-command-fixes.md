@@ -67,7 +67,8 @@ deliberate and the documentation overstated it, the documentation was corrected 
   documented but ignored, so operations used the base credentials. Reads, listing, and existence
   checks now assume `read_role_arn`; writes and deletes assume `write_role_arn`, mirroring the SSM
   store. STS calls use the store's configuration, including its `endpoint`, as the SSM store does, and
-  expired-credential failures keep the authentication-unavailable marker.
+  expired-credential failures keep the authentication-unavailable marker. A refused role is reported as
+  a permission denial, so a `!store.get ... | default` value cannot hide it.
   (`pkg/store/providers/aws_secrets_manager_roles.go`)
 - **`!store.get` documentation for `default` with `query`.** A default is returned verbatim and the
   query is applied only to a found value; the syntax summary and example no longer imply otherwise.
