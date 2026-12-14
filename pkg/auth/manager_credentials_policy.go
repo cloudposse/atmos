@@ -55,23 +55,29 @@ func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, deli
 			input.Target = evidence.CredentialPolicyTarget()
 		}
 	}
-	identity := m.identities[identityName]
-	if identityName != "" && !isAmbientIdentity(identity) && (creds != nil || env != nil) {
+	if identityName != "" && !isAmbientIdentity(m.identities[identityName]) && (creds != nil || env != nil) {
 		input.Identity = identityName
 	}
 	if m.stackInfo != nil {
 		input.Component = m.stackInfo.ComponentFromArg
 		input.Stack = m.stackInfo.Stack
 	}
-	if provider, ok := identity.(credentialPolicyEvidenceProvider); ok && (env == nil || !credentialEnvironmentUnverified(ctx)) {
-		providerKind, err := m.GetProviderKindForIdentity(identityName)
-		if err == nil {
-			handoff := credentialPolicyHandoff(ctx, creds, env)
-			handoff.RootProviderKind = providerKind
-			provider.AddCredentialPolicyEvidence(&input, handoff)
-		}
-	}
+	m.addCredentialPolicyEvidence(ctx, &input, identityName, creds, env)
 	return guard.Credentials(ctx, &input)
+}
+
+func (m *manager) addCredentialPolicyEvidence(ctx context.Context, input *guard.CredentialsInput, identityName string, creds types.ICredentials, env map[string]string) {
+	provider, ok := m.identities[identityName].(credentialPolicyEvidenceProvider)
+	if !ok || (env != nil && credentialEnvironmentUnverified(ctx)) {
+		return
+	}
+	providerKind, err := m.GetProviderKindForIdentity(identityName)
+	if err != nil {
+		return
+	}
+	handoff := credentialPolicyHandoff(ctx, creds, env)
+	handoff.RootProviderKind = providerKind
+	provider.AddCredentialPolicyEvidence(input, handoff)
 }
 
 func credentialEnvironmentUnverified(ctx context.Context) bool {
