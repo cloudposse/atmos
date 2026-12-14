@@ -456,3 +456,41 @@ func TestFreshnessEnv_AdjustRunsBetweenLayers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"new/**"}, got.Inputs.Sources, "the step value renders with the adjusted PATH")
 }
+
+func TestVariables_AnyTemplatePass(t *testing.T) {
+	// Parse each pass as the freshness walker does: an env reference inside a string literal is not a read.
+	readsEnv := func(name, text string) bool {
+		keys, dynamic, err := freshness.EnvReads(name, text, delimiters.Default())
+		return err == nil && (dynamic || len(keys) > 0)
+	}
+
+	t.Run("a later pass reads what the first pass produced", func(t *testing.T) {
+		vars := NewVariables()
+		vars.SetTemplatePasses(3)
+		var names []string
+		reads := func(name, text string) bool {
+			names = append(names, name)
+			return readsEnv(name, text)
+		}
+		assert.True(t, vars.AnyTemplatePass(`{{ "{{ .env.AWS_PROFILE }}" }}.lock`, reads))
+		assert.Equal(t, []string{"step-pass-1", "step-pass-2"}, names)
+	})
+
+	t.Run("one pass does not see the second pass", func(t *testing.T) {
+		vars := NewVariables()
+		assert.False(t, vars.AnyTemplatePass(`{{ "{{ .env.AWS_PROFILE }}" }}.lock`, readsEnv))
+	})
+
+	t.Run("literal text runs no pass", func(t *testing.T) {
+		vars := NewVariables()
+		called := false
+		assert.False(t, vars.AnyTemplatePass("bin/app", func(string, string) bool { called = true; return true }))
+		assert.False(t, called)
+	})
+
+	t.Run("a pass that fails to render ends the check", func(t *testing.T) {
+		vars := NewVariables()
+		vars.SetTemplatePasses(3)
+		assert.False(t, vars.AnyTemplatePass(`{{ .steps.missing.value }}`, readsEnv))
+	})
+}

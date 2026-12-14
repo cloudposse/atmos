@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
@@ -25,9 +26,6 @@ const (
 	envPathKey = "PATH"
 	// The separator between the key and the value of a KEY=VALUE environment entry.
 	envKeyValueSep = "="
-	// The template name the first render pass uses, so a `define` in a pattern parses as it does
-	// when the pattern renders.
-	envReadsTemplateName = "step-pass-1"
 )
 
 // CustomCommandBaseEnv returns the environment a custom command step's execution environment
@@ -431,12 +429,17 @@ func RenderWorkflowStepFreshness(vars *stepPkg.Variables, step *schema.WorkflowS
 }
 
 // patternsReadEnv reports whether any templated inputs.sources or artifacts.paths pattern may read
-// an {{ .env.* }} value. A pattern that fails to parse reports no read; rendering reports the error.
+// an {{ .env.* }} value on any render pass, so a pattern whose first pass writes an env read for
+// a later pass (for example `{{ "{{ .env.AWS_PROFILE }}" }}`) counts too. A pass that fails to
+// parse reports no read; rendering reports the error.
 func patternsReadEnv(declared freshness.StepDeclarations, vars *stepPkg.Variables) bool {
 	delims := vars.TemplateDelimiters()
+	readsEnv := func(name, text string) bool {
+		keys, dynamic, err := freshness.EnvReads(name, text, delims)
+		return err == nil && (dynamic || len(keys) > 0)
+	}
 	for _, pattern := range freshness.TemplatedPatterns(declared, delims) {
-		keys, dynamic, err := freshness.EnvReads(envReadsTemplateName, pattern, delims)
-		if err == nil && (dynamic || len(keys) > 0) {
+		if vars.AnyTemplatePass(pattern, readsEnv) {
 			return true
 		}
 	}
@@ -475,4 +478,92 @@ func ComputeStepFacts(checker *freshness.Checker, declared *freshness.StepDeclar
 	declared.Artifacts = artifacts
 	id.Env = env
 	return checker.Compute(opts.When, *declared, id)
+}
+
+// StepRecordParams holds what a step's freshness success record needs.
+type StepRecordParams struct {
+	Checker *freshness.Checker
+	// Vars are the variables the step's own fields render with, holding the environment the step
+	// runs with (see CommandStepRenderVars).
+	Vars *stepPkg.Variables
+	// Env is merged over the template environment of Vars for these renders only. Nil when Vars
+	// already holds the step's environment.
+	Env map[string]string
+	// Declared are the step's freshness declarations as written, before any rendering.
+	Declared freshness.StepDeclarations
+	ID       freshness.StepIdentity
+}
+
+// StepRecord records a step's freshness state for the run that is about to start. The step's
+// inputs.sources and artifacts.paths are rendered with the environment the step runs with, so the
+// record describes the files this run writes even when a value such as a time-based template
+// renders differently than it did for the freshness check. The artifact paths stay locked (see
+// freshness.LockArtifacts) until Finish, so another Atmos run cannot write them between the step's
+// command and the hash of its output.
+type StepRecord struct {
+	checker  *freshness.Checker
+	declared freshness.StepDeclarations
+	id       freshness.StepIdentity
+	lock     *freshness.ArtifactLock
+	skip     bool
+}
+
+// BeginStepRecord renders the step's declarations for its record and locks its artifact paths,
+// waiting while another run holds them. A declaration that fails to render here leaves the step
+// without a record, so it runs again next time; a lock that cannot be taken is returned as an error.
+func BeginStepRecord(ctx context.Context, p *StepRecordParams) (*StepRecord, error) {
+	defer perf.Track(nil, "workflow.BeginStepRecord")()
+
+	record := &StepRecord{checker: p.Checker, declared: p.Declared, id: p.ID}
+	if p.Vars != nil && len(freshness.TemplatedPatterns(p.Declared, p.Vars.TemplateDelimiters())) > 0 {
+		rendered, err := p.Vars.FreshnessPatternRenderer(p.ID.StepName, p.Env).Apply(p.Declared)
+		if err != nil {
+			log.Debug("Step freshness is not recorded, its patterns did not render with the step environment", "step", p.ID.StepName, "error", err)
+			record.skip = true
+			return record, nil
+		}
+		record.declared = rendered
+	}
+	lock, err := freshness.LockArtifacts(ctx, record.declared, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	record.lock = lock
+	return record, nil
+}
+
+// Env returns the KEY=VALUE entry that tells a nested Atmos run which artifact locks this step
+// holds, or "" when it holds none.
+func (r *StepRecord) Env() string {
+	defer perf.Track(nil, "workflow.StepRecord.Env")()
+
+	if r == nil {
+		return ""
+	}
+	return r.lock.Env()
+}
+
+// Finish saves the record when the step succeeded and releases the artifact locks. A record that
+// cannot be saved is returned as an error for the caller to log; it never fails the step.
+func (r *StepRecord) Finish(succeeded bool) error {
+	defer perf.Track(nil, "workflow.StepRecord.Finish")()
+
+	if r == nil {
+		return nil
+	}
+	defer r.Release()
+	if !succeeded || r.skip {
+		return nil
+	}
+	return r.checker.RecordStepSuccess(r.declared, r.id)
+}
+
+// Release releases the artifact locks without saving a record. It is safe to call more than once.
+func (r *StepRecord) Release() {
+	defer perf.Track(nil, "workflow.StepRecord.Release")()
+
+	if r == nil {
+		return
+	}
+	r.lock.Release()
 }

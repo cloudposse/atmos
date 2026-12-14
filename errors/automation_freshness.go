@@ -17,4 +17,7 @@ var (
 	// ErrFreshnessArtifactInspect identifies an artifacts.paths match whose file could not be
 	// inspected, for example because permission was denied.
 	ErrFreshnessArtifactInspect = errors.New("failed to inspect an artifact matched by artifacts.paths")
+	// ErrFreshnessArtifactLock identifies an artifacts.paths lock that could not be taken, so the
+	// step cannot run without risking a record of another run's output.
+	ErrFreshnessArtifactLock = errors.New("failed to lock the artifacts declared by artifacts.paths")
 )

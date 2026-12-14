@@ -274,3 +274,35 @@ func (r *FreshnessEnvResult) markUnresolved(key string, cause error) {
 	r.Env[key] = freshness.UnresolvedEnvValue(key)
 	r.Unresolved[key] = cause
 }
+
+// AnyTemplatePass reports whether reads holds for the text of any render pass of input, checked
+// before that pass renders. Passes run as Resolve runs them, with the current template data, and
+// stop at the first pass reads accepts: every earlier pass read nothing reads reports, so its output
+// does not depend on it. A pass that fails to render ends the check with false; rendering the
+// input reports that error. The name passed to reads is the template name the pass renders with.
+func (v *Variables) AnyTemplatePass(input string, reads func(name, text string) bool) bool {
+	defer perf.Track(nil, "step.Variables.AnyTemplatePass")()
+
+	passes := v.templatePasses
+	if passes < 1 {
+		passes = defaultTemplatePasses
+	}
+	delims := v.TemplateDelimiters()
+	data := v.protectTemplateData(v.templateData())
+	text := input
+	for pass := 0; pass < passes; pass++ {
+		if !delims.Contains(text) {
+			return false
+		}
+		name := fmt.Sprintf("step-pass-%d", pass+1)
+		if reads(name, text) {
+			return true
+		}
+		processed, err := v.renderTemplatePass(name, text, data)
+		if err != nil || processed == text || processed == "" {
+			return false
+		}
+		text = processed
+	}
+	return false
+}

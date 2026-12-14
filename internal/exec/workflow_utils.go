@@ -658,6 +658,8 @@ func ExecuteWorkflow(
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
 		conditionContext.Status = conditionStatus
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
+		// The declarations as written; the success record renders them with the environment the step runs with.
+		writtenDeclared := declared
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		// A condition that holds or fails regardless of freshness facts is evaluated first, so a step
 		// it skips never renders its environment, and an env template error on a skipped step
@@ -671,7 +673,7 @@ func ExecuteWorkflow(
 		// when the step failed on its environment (recorded as a step failure) and returns any
 		// other render error, which is fatal to the workflow.
 		renderDeclared := func() (bool, error) {
-			rendered, stepErr, fatalErr := workflowPkg.RenderWorkflowStepFreshness(stepExecutorVariables(), &step, freshnessEnv, declared)
+			rendered, stepErr, fatalErr := workflowPkg.RenderWorkflowStepFreshness(workflowVars, &step, freshnessEnv, declared)
 			if fatalErr != nil {
 				return false, fatalErr
 			}
@@ -1177,7 +1179,30 @@ func ExecuteWorkflow(
 		// Wrap each step's output in a collapsible CI log group when grouping is
 		// active. Exec steps run bare because a successful Unix exec never returns
 		// to close a deferred group.
+		// A step that declares inputs or artifacts records its freshness state once it succeeds; a dry
+		// run executes nothing, so it records nothing. The record renders the declarations with the
+		// environment the step runs with and holds the artifact paths until it is saved, so it hashes
+		// the output of this run only.
+		var stepRecord *workflowPkg.StepRecord
+		if !dryRun && (step.Inputs != nil || step.Artifacts != nil) {
+			stepRecord, err = workflowPkg.BeginStepRecord(context.Background(), &workflowPkg.StepRecordParams{
+				Checker: freshnessChecker, Vars: workflowVars, Env: envpkg.SliceToMap(stepEnv), Declared: writtenDeclared,
+				ID: freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name},
+			})
+			if err != nil {
+				return err
+			}
+			if lockEnv := stepRecord.Env(); lockEnv != "" {
+				stepEnv = append(stepEnv, lockEnv)
+			}
+		}
 		err = stepPkg.RunGroupedForType(&atmosConfig, step.Name, command, commandType, executeStep)
+		// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
+		// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
+		// RecordSuccess doc comment.
+		if recErr := stepRecord.Finish(err == nil); recErr != nil {
+			log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
+		}
 		if err != nil {
 			// Terminal-handoff steps (tty/interactive/exec) that exit non-zero
 			// propagate the code silently, like a shell - don't wrap them in a
@@ -1227,16 +1252,6 @@ func ExecuteWorkflow(
 				workflowErr = errors.Join(workflowErr, stepErr)
 			}
 			conditionStatus = schema.ConditionPredicateFailure
-		} else if !dryRun && (step.Inputs != nil || step.Artifacts != nil) {
-			// Record the new sources checksum only after a successful Execute() -- a failed
-			// step must never falsely mark itself up to date, and a dry run executed nothing,
-			// so it must not mark the step up to date either. Recording failure itself is
-			// logged, not fatal: it must not fail an otherwise-successful step. Gated on
-			// Artifacts too (not just Inputs): an artifacts-only step still needs a recorded
-			// (empty) sources hash, or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordStepSuccess(declared, freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}); recErr != nil {
-				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
-			}
 		}
 
 		if err == nil && commandType == "env" && (step.Export == nil || *step.Export) {

@@ -317,9 +317,11 @@ func (c *Checker) globArtifacts(baseDir string, patterns []string) (matches []st
 	return matches, allExist, nil
 }
 
-// artifactsHash hashes the regular artifact files among matches. Directories are left out, since
-// only file content identifies what the step produced, and so are FIFOs, sockets, and devices,
-// since opening one to read it can block. A match that no longer exists (for example a link whose
+// artifactsHash hashes the regular artifact files among matches. A directory match contributes
+// the regular files under it (see directoryFiles), so `artifacts.paths: [dist]` tracks the content
+// of dist the way `dist/**` does, while the directory itself still counts as an existing artifact.
+// FIFOs, sockets, and devices are left out, since opening one to read it can block. A match that
+// no longer exists (for example a link whose
 // target was removed), or that the hasher can no longer open, fails with
 // ErrFreshnessArtifactMissing, and a match that cannot be inspected
 // fails with ErrFreshnessArtifactInspect: hashing the remaining files would describe a different
@@ -340,6 +342,12 @@ func (c *Checker) artifactsHash(matches []string) (string, error) {
 			return "", fmt.Errorf("%w: %s: %w", errUtils.ErrFreshnessArtifactInspect, m, err)
 		case info.Mode().IsRegular():
 			files = append(files, m)
+		case info.IsDir():
+			inner, walkErr := directoryFiles(m, seen)
+			if walkErr != nil {
+				return "", fmt.Errorf("%w: %s: %w", errUtils.ErrFreshnessArtifactInspect, m, walkErr)
+			}
+			files = append(files, inner...)
 		}
 	}
 	hash, err := c.hasher(files)
@@ -375,8 +383,12 @@ func (c *Checker) computeChangedFacts(needs freshnessNeeds, result globResult, i
 	}
 	if needs.checksum && result.existenceOnly {
 		// Images are remote state and a fresh CI runner has no local record, so existence alone
-		// decides; see probeImages.
-		checksumChangedVal = !result.artifactsAllExist
+		// decides for them; see probeImages. Local artifact paths declared next to the images
+		// still have to be the files a recorded run produced.
+		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
+		if checksumChangedVal, err = c.existenceOnlyChanged(&result, id.StateDir, key); err != nil {
+			return false, false, err
+		}
 	} else if needs.checksum {
 		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
 		if checksumChangedVal, err = c.checksumChanged(&result, id.StateDir, key); err != nil {
@@ -626,4 +638,58 @@ func (c *Checker) stateKey(scope, stepName, baseDir string, sourcesPatterns []st
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// existenceOnlyChanged decides checksum.changed for a step whose `artifacts.images` make existence
+// the deciding signal (see probeImages). A missing image or local artifact reports a change. When
+// local artifact paths are declared too and a record of an earlier successful run holds their
+// digest, the files must still match it; without such a record (a fresh CI runner, for example)
+// existence alone decides, as it does for an image-only step.
+func (c *Checker) existenceOnlyChanged(result *globResult, stateDir, key string) (bool, error) {
+	if !result.artifactsAllExist {
+		return true, nil
+	}
+	if len(result.artifactMatches) == 0 {
+		return false, nil
+	}
+	record, found, err := c.store.Load(stateDir, key)
+	if err != nil {
+		return false, err
+	}
+	if !found || record.ArtifactsHash == "" {
+		return false, nil
+	}
+	artifacts, err := c.artifactsHash(result.artifactMatches)
+	if errors.Is(err, errUtils.ErrFreshnessArtifactMissing) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return record.ArtifactsHash != artifacts, nil
+}
+
+// directoryFiles returns the regular files under dir in lexical order, following no symbolic link
+// to a directory. A file already in seen is skipped, and every returned file is added to seen, so
+// a file matched both directly and through its directory is hashed once.
+func directoryFiles(dir string, seen map[string]struct{}) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		// A dangling link or a FIFO, socket, or device is not file content the step produced.
+		info, statErr := os.Stat(path)
+		if statErr == nil && info.Mode().IsRegular() {
+			if _, ok := seen[path]; !ok {
+				seen[path] = struct{}{}
+				files = append(files, path)
+			}
+		}
+		return nil
+	})
+	return files, err
 }

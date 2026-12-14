@@ -469,3 +469,71 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		assert.Equal(t, []string{"old.lock"}, got.Inputs.Sources)
 	})
 }
+
+// TestExecuteWorkflow_TemplatedInputsAfterDependencyWorkflow verifies that inputs.sources renders
+// with the parent workflow's own step outputs after a dependencies.workflows entry has run in-process
+// and reset the shared step executor. Rendering against the shared executor would lose the parent's
+// {{ .steps.* }} data and fail the workflow with a missing-key error.
+func TestExecuteWorkflow_TemplatedInputsAfterDependencyWorkflow(t *testing.T) {
+	if !t.Run("subprocess prerequisite", requireWorkflowOutputHelper) {
+		return
+	}
+	ResetStepExecutorState()
+	t.Cleanup(ResetStepExecutorState)
+
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	atmosConfig.Workflows.BasePath = ""
+
+	manifest := `
+workflows:
+  prep:
+    steps:
+      - command: "echo prep"
+        type: shell
+  build:
+    dependencies:
+      workflows:
+        - prep
+`
+	workflowPath := filepath.Join(tmpDir, "dependency-inputs.yaml")
+	require.NoError(t, os.WriteFile(workflowPath, []byte(manifest), 0o644))
+	workflowConfig, err := LoadWorkflowConfig(&schema.AtmosConfiguration{}, workflowPath)
+	require.NoError(t, err)
+	buildDef := workflowConfig["build"]
+
+	exePath, err := os.Executable()
+	require.NoError(t, err)
+	producer, err := syntax.Quote(filepath.ToSlash(exePath), syntax.LangBash)
+	require.NoError(t, err)
+	source := filepath.Join(tmpDir, "builds", "api", "main.go")
+	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0o755))
+	require.NoError(t, os.WriteFile(source, []byte("v1"), 0o644))
+	runLog := filepath.Join(tmpDir, "run.txt")
+	buildDef.Steps = []schema.WorkflowStep{
+		{Name: "pick", Type: "shell", Command: producer, Env: map[string]string{"_ATMOS_TEST_STDOUT": "api"}},
+		{
+			Name:             "compile",
+			Type:             "shell",
+			Command:          appendLineCommand(t, runLog),
+			WorkingDirectory: tmpDir,
+			Inputs:           &schema.Inputs{Sources: []string{"builds/{{ .steps.pick.value }}/**"}},
+		},
+	}
+
+	run := func() {
+		require.NoError(t, ExecuteWorkflow(atmosConfig, "build", workflowPath, &buildDef, false, "", "", ""))
+	}
+	run()
+	assert.Equal(t, 1, countLines(t, runLog), "first run must execute")
+	run()
+	assert.Equal(t, 1, countLines(t, runLog), "unchanged second run must skip")
+	require.NoError(t, os.WriteFile(source, []byte("v2"), 0o644))
+	run()
+	assert.Equal(t, 2, countLines(t, runLog), "editing the selected file must run the step again")
+}

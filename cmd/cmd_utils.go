@@ -1296,6 +1296,8 @@ func executeCustomCommand(
 			flagsData:     flagsData,
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
+		// The declarations as written; the success record renders them with the environment the step runs with.
+		writtenDeclared := declared
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
 		// A step that `when:` skips regardless of freshness facts never renders its environment or patterns.
 		renderTiming := freshness.PlanRender(effectiveWhen, declared)
@@ -1841,12 +1843,35 @@ func executeCustomCommand(
 			deadlineStep := step.ToWorkflowStep()
 			return stepPkg.RunWithStepDeadline(executionCtx, &deadlineStep, stepVars, runRetrying)
 		}
+		// A step that declares inputs or artifacts records its freshness state once it succeeds. The
+		// record renders the declarations with the environment the step runs with and holds the
+		// artifact paths until it is saved, so it hashes the output of this run only.
+		var stepRecord *workflowPkg.StepRecord
+		if step.Inputs != nil || step.Artifacts != nil {
+			stepRecord, err = workflowPkg.BeginStepRecord(executionCtx, &workflowPkg.StepRecordParams{
+				Checker: freshnessChecker, Vars: renderVars, Declared: writtenDeclared,
+				ID: freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)},
+			})
+			if err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
+			if lockEnv := stepRecord.Env(); lockEnv != "" {
+				env = append(env, lockEnv)
+			}
+		}
 		err = stepPkg.RunGroupedForType(&atmosConfig, step.Name, commandToRun, stepType, func() error {
 			if runErr := runStepBounded(); runErr != nil {
 				return runErr
 			}
 			return stepPkg.StoreCommandResult(stepVars, step.Name, step.Outputs, commandResult)
 		})
+		// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
+		// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
+		// RecordSuccess doc comment.
+		if recErr := stepRecord.Finish(err == nil); recErr != nil {
+			log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
+		}
 		if err != nil {
 			var silentExit errUtils.ExitCodeError
 			if errors.As(err, &silentExit) && silentExit.Silent {
@@ -1886,15 +1911,6 @@ func executeCustomCommand(
 				commandErr = errors.Join(commandErr, err)
 			}
 			conditionStatus = schema.ConditionPredicateFailure
-		} else if step.Inputs != nil || step.Artifacts != nil {
-			// Record the new sources checksum only after a successful step -- a failed step
-			// must never falsely mark itself up to date. Recording failure is logged, not
-			// fatal: it must not fail an otherwise-successful step. Gated on Artifacts too (not
-			// just Inputs): an artifacts-only step still needs a recorded (empty) sources hash,
-			// or it reruns forever -- see the RecordSuccess doc comment.
-			if recErr := freshnessChecker.RecordStepSuccess(declared, freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}); recErr != nil {
-				log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
-			}
 		}
 	}
 	if commandErr != nil && commandErrorsReported && !inDependencyRun(cmd) {

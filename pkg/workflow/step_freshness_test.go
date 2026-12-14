@@ -274,11 +274,18 @@ func TestCustomCommandFreshnessPathFollowsExecutionOrder(t *testing.T) {
 	processEnv := envpkg.UpdateEnvVar([]string{"Path=" + inherited}, "PATH", "override")
 	processEnv = envpkg.EnsureBinaryInPath(processEnv, execPath)
 	vars := newFreshnessStepVars(t)
-	vars.SetEnv("Path", inherited)
-	vars.SetEnv("PATH", "override")
+	// Stale values, so the assertions below pass only when SyncTemplatePath copies both entries.
+	vars.SetEnv("Path", "stale-path")
+	vars.SetEnv("PATH", "stale-PATH")
 	SyncTemplatePath(vars, processEnv)
 	assert.Equal(t, inherited, vars.Env["Path"])
 	assert.Equal(t, "override", vars.Env["PATH"], "the templates read the PATH the process receives")
+	pathValue, err := vars.Resolve("{{ .env.Path }}")
+	require.NoError(t, err)
+	assert.Equal(t, inherited, pathValue, "templates resolve the synchronized Path")
+	upperValue, err := vars.Resolve("{{ .env.PATH }}")
+	require.NoError(t, err)
+	assert.Equal(t, "override", upperValue, "templates resolve the synchronized PATH")
 
 	t.Run("adds PATH when execution has none", func(t *testing.T) {
 		templateEnv := map[string]string{"HOME": "/h"}
@@ -361,6 +368,25 @@ func TestRenderWorkflowFreshness(t *testing.T) {
 		_, err = RenderWorkflowFreshness(newFreshnessStepVars(t), step, env, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"build", ""}, identities, "patterns that read no env value never prepare the identity")
+	})
+
+	t.Run("identity applies to an env read that a later render pass evaluates", func(t *testing.T) {
+		var identities []string
+		env := &WorkflowFreshnessEnv{BaseEnv: base, Identity: "build", PrepareEnv: recordingPrepareEnv(base, &identities, nil)}
+		vars := newFreshnessStepVars(t)
+		vars.SetTemplatePasses(3)
+		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{`{{ "{{ .env.AWS_PROFILE }}" }}.lock`}}}
+		got, err := RenderWorkflowFreshness(vars, step, env, declared)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"build.lock"}, got.Inputs.Sources, "the second pass reads the identity's AWS_PROFILE")
+		assert.Equal(t, []string{"build"}, identities)
+
+		// A pattern whose later passes read no env value still never authenticates.
+		identities = nil
+		declared = freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{`{{ "{{ .flags.stack }}" }}.lock`}}}
+		_, err = RenderWorkflowFreshness(vars, step, env, declared)
+		require.NoError(t, err)
+		assert.Equal(t, []string{""}, identities)
 		assert.Equal(t, "build", env.Identity, "the caller's environment keeps the identity")
 	})
 
@@ -450,4 +476,74 @@ func TestComputeStepFacts(t *testing.T) {
 	facts, err = ComputeStepFacts(checker, &declared, id, &StepFreshnessOptions{StepName: "build", When: when})
 	require.NoError(t, err)
 	assert.False(t, facts.ChecksumChanged, "an unchanged source is fresh after a recorded success")
+}
+
+func TestStepRecord(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "out-exec"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "out-exec", "app"), []byte("built"), 0o600))
+	declared := freshness.StepDeclarations{
+		Inputs:    &schema.Inputs{Sources: []string{"main.go"}},
+		Artifacts: &schema.Artifacts{Paths: []string{"{{ .env.BUILD_DIR }}/app"}},
+	}
+	id := freshness.StepIdentity{BaseDir: dir, StateDir: filepath.Join(dir, "state"), Scope: "test", StepName: "build"}
+	checker := freshness.NewChecker()
+	when := freshness.EffectiveWhen(schema.Condition{}, declared)
+
+	t.Run("records the paths the step environment renders", func(t *testing.T) {
+		vars := newFreshnessStepVars(t)
+		vars.SetEnv("BUILD_DIR", "out-check")
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Vars: vars, Env: map[string]string{"BUILD_DIR": "out-exec"}, Declared: declared, ID: id,
+		})
+		require.NoError(t, err)
+		require.Contains(t, record.Env(), freshness.ArtifactLocksEnv+"=")
+		require.NoError(t, record.Finish(true))
+		record.Release()
+
+		rendered := declared
+		rendered.Artifacts = &schema.Artifacts{Paths: []string{"out-exec/app"}}
+		facts, err := checker.Compute(when, rendered, id)
+		require.NoError(t, err)
+		assert.False(t, facts.ChecksumChanged, "the record holds the artifact the step wrote")
+	})
+
+	t.Run("a failed step records nothing and releases its locks", func(t *testing.T) {
+		stateDir := filepath.Join(dir, "state-failed")
+		failID := id
+		failID.StateDir = stateDir
+		vars := newFreshnessStepVars(t)
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Vars: vars, Env: map[string]string{"BUILD_DIR": "out-exec"}, Declared: declared, ID: failID,
+		})
+		require.NoError(t, err)
+		require.NoError(t, record.Finish(false))
+
+		again, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Vars: vars, Env: map[string]string{"BUILD_DIR": "out-exec"}, Declared: declared, ID: failID,
+		})
+		require.NoError(t, err, "the locks were released")
+		again.Release()
+		rendered := declared
+		rendered.Artifacts = &schema.Artifacts{Paths: []string{"out-exec/app"}}
+		facts, err := checker.Compute(when, rendered, failID)
+		require.NoError(t, err)
+		assert.True(t, facts.ChecksumChanged, "no record was saved")
+	})
+
+	t.Run("a pattern that does not render leaves the step without a record", func(t *testing.T) {
+		vars := newFreshnessStepVars(t)
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{Checker: checker, Vars: vars, Declared: declared, ID: id})
+		require.NoError(t, err)
+		assert.Empty(t, record.Env(), "no lock is taken")
+		require.NoError(t, record.Finish(true))
+	})
+
+	t.Run("nil record is a no-op", func(t *testing.T) {
+		var record *StepRecord
+		assert.Empty(t, record.Env())
+		require.NoError(t, record.Finish(true))
+		record.Release()
+	})
 }

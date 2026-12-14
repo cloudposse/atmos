@@ -1,16 +1,30 @@
 package freshness
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/cache"
+	"github.com/cloudposse/atmos/pkg/filelock"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
+
+// ArtifactLocksEnv names the environment variable that lists the artifact lock files a step holds
+// while it runs. A nested Atmos run started by that step reads it and does not wait for a lock its
+// own caller holds.
+const ArtifactLocksEnv = "ATMOS_FRESHNESS_ARTIFACT_LOCKS"
+
+// artifactLockDir is the directory under the state directory that holds the artifact lock files.
+const artifactLockDir = "locks"
 
 // stateDirMode is the permission mode used when creating the freshness state directory.
 const stateDirMode = 0o755
@@ -167,4 +181,119 @@ func removeStaleTempFiles(stateDir, key string) {
 	for _, m := range matches {
 		_ = os.Remove(m)
 	}
+}
+
+// ArtifactLock is the set of artifact locks a step holds from the start of its command until its
+// success record is saved, so no other Atmos run writes the step's artifact paths in between and
+// the record hashes the bytes this run produced.
+type ArtifactLock struct {
+	releases []func()
+	held     []string
+}
+
+// LockArtifacts takes an exclusive lock for each `artifacts.paths` pattern in declared, keyed by
+// the pattern's absolute form under id.BaseDir, waiting while another run holds one. Locks are
+// taken in sorted order, so two runs that lock the same paths never deadlock. A lock listed in
+// ArtifactLocksEnv is held by the run that started this one and is not taken again. The locks
+// are advisory: they order Atmos runs that declare the same artifact pattern, not other writers.
+func LockArtifacts(ctx context.Context, declared StepDeclarations, id StepIdentity) (*ArtifactLock, error) {
+	defer perf.Track(nil, "freshness.LockArtifacts")()
+
+	lock := &ArtifactLock{held: inheritedArtifactLocks()}
+	if declared.Artifacts == nil || len(declared.Artifacts.Paths) == 0 || id.StateDir == "" {
+		return lock, nil
+	}
+	paths := artifactLockPaths(id.StateDir, id.BaseDir, declared.Artifacts.Paths)
+	if len(paths) == 0 {
+		return lock, nil
+	}
+	if err := os.MkdirAll(filepath.Join(id.StateDir, artifactLockDir), stateDirMode); err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+	}
+	for _, path := range paths {
+		if slices.Contains(lock.held, path) {
+			continue
+		}
+		release, err := acquireArtifactLock(ctx, path, id.StepName)
+		if err != nil {
+			lock.Release()
+			return nil, err
+		}
+		lock.releases = append(lock.releases, release)
+		lock.held = append(lock.held, path)
+	}
+	return lock, nil
+}
+
+// acquireArtifactLock takes the lock at path, waiting until ctx ends when another run holds it.
+func acquireArtifactLock(ctx context.Context, path, stepName string) (func(), error) {
+	fileLock := filelock.New(path)
+	release, acquired, err := fileLock.TryExclusive()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+	}
+	if acquired {
+		return release, nil
+	}
+	log.Info("Waiting for another run that writes the same artifacts", "step", stepName)
+	release, err = fileLock.Exclusive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrFreshnessArtifactLock, err)
+	}
+	return release, nil
+}
+
+// Env returns the ArtifactLocksEnv entry (KEY=VALUE) to pass to the step's process, or "" when no
+// lock is held.
+func (l *ArtifactLock) Env() string {
+	defer perf.Track(nil, "freshness.ArtifactLock.Env")()
+
+	if l == nil || len(l.held) == 0 {
+		return ""
+	}
+	return ArtifactLocksEnv + "=" + strings.Join(l.held, string(os.PathListSeparator))
+}
+
+// Release releases the locks this run took, in reverse order. It is safe to call more than once
+// and on a nil lock.
+func (l *ArtifactLock) Release() {
+	defer perf.Track(nil, "freshness.ArtifactLock.Release")()
+
+	if l == nil {
+		return
+	}
+	for i := len(l.releases) - 1; i >= 0; i-- {
+		l.releases[i]()
+	}
+	l.releases = nil
+}
+
+// inheritedArtifactLocks returns the lock files listed in ArtifactLocksEnv. The variable is a handoff
+// from a parent Atmos process to the nested runs of its step, not configuration, so it is read
+// directly rather than bound through Viper.
+func inheritedArtifactLocks() []string {
+	value, ok := os.LookupEnv(ArtifactLocksEnv)
+	if !ok || value == "" {
+		return nil
+	}
+	return filepath.SplitList(value)
+}
+
+// artifactLockPaths returns the sorted, unique lock file paths for patterns resolved under baseDir.
+func artifactLockPaths(stateDir, baseDir string, patterns []string) []string {
+	paths := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		target := pattern
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(baseDir, target)
+		}
+		sum := sha256.Sum256([]byte(filepath.ToSlash(filepath.Clean(target))))
+		paths = append(paths, filepath.Join(stateDir, artifactLockDir, hex.EncodeToString(sum[:])+".lock"))
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
