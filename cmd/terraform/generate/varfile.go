@@ -89,7 +89,7 @@ var varfileCmd = &cobra.Command{
 		}
 
 		// Resolve a path argument (such as ".") to the Atmos component in the stack.
-		component, err := resolveVarfileComponent(component, stack, configAndStacksInfo)
+		component, err := resolveVarfileComponent(component, stack, &configAndStacksInfo)
 		if err != nil {
 			return err
 		}
@@ -120,10 +120,12 @@ var varfileCmd = &cobra.Command{
 // resolveVarfileComponent resolves a path-style component argument (such as "." or
 // "components/terraform/vpc") to the Atmos component in the stack, the same way terraform plan and
 // apply do. A plain component name is returned unchanged.
-func resolveVarfileComponent(component, stack string, configInfo schema.ConfigAndStacksInfo) (string, error) {
+func resolveVarfileComponent(component, stack string, info *schema.ConfigAndStacksInfo) (string, error) {
 	if !comp.IsExplicitComponentPath(component) {
 		return component, nil
 	}
+	// Work on a copy so the caller's info is not changed.
+	configInfo := *info
 	configInfo.ComponentFromArg = component
 	configInfo.Stack = stack
 	if err := shared.ResolveComponentPath(&configInfo, cfg.TerraformComponentType); err != nil {
