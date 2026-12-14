@@ -37,8 +37,8 @@ func StaticFuncs(funcs template.FuncMap) template.FuncMap {
 		}
 		result[name] = staticDenied(name)
 	}
-	if fn, ok := result["net"]; ok {
-		result["net"] = staticNetNamespace(fn)
+	if fn, ok := result[netNamespace]; ok {
+		result[netNamespace] = staticNetNamespace(fn)
 	}
 	return result
 }
@@ -49,21 +49,55 @@ type staticNetFuncs struct {
 	nativeNetFuncs
 }
 
+// netNamespace is the gomplate namespace whose DNS lookups static rendering blocks.
+const netNamespace = "net"
+
+// staticNetDenied returns the static-rendering error for a net namespace function.
 func staticNetDenied(function string) error {
-	return liveDenied("net." + function)
+	return liveDenied(netNamespace + "." + function)
 }
 
-func (staticNetFuncs) LookupIP(any) (string, error) { return "", staticNetDenied("LookupIP") }
+// LookupIP rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupIP(any) (string, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupIP")()
 
-func (staticNetFuncs) LookupIPs(any) ([]string, error) { return nil, staticNetDenied("LookupIPs") }
+	return "", staticNetDenied("LookupIP")
+}
 
-func (staticNetFuncs) LookupCNAME(any) (string, error) { return "", staticNetDenied("LookupCNAME") }
+// LookupIPs rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupIPs(any) ([]string, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupIPs")()
 
-func (staticNetFuncs) LookupSRV(any) (*net.SRV, error) { return nil, staticNetDenied("LookupSRV") }
+	return nil, staticNetDenied("LookupIPs")
+}
 
-func (staticNetFuncs) LookupSRVs(any) ([]*net.SRV, error) { return nil, staticNetDenied("LookupSRVs") }
+// LookupCNAME rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupCNAME(any) (string, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupCNAME")()
 
-func (staticNetFuncs) LookupTXT(any) ([]string, error) { return nil, staticNetDenied("LookupTXT") }
+	return "", staticNetDenied("LookupCNAME")
+}
+
+// LookupSRV rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupSRV(any) (*net.SRV, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupSRV")()
+
+	return nil, staticNetDenied("LookupSRV")
+}
+
+// LookupSRVs rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupSRVs(any) ([]*net.SRV, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupSRVs")()
+
+	return nil, staticNetDenied("LookupSRVs")
+}
+
+// LookupTXT rejects the DNS lookup in static rendering.
+func (staticNetFuncs) LookupTXT(any) ([]string, error) {
+	defer perf.Track(nil, "policy.staticNetFuncs.LookupTXT")()
+
+	return nil, staticNetDenied("LookupTXT")
+}
 
 // staticNetNamespace wraps the net namespace constructor, whether or not policy admission
 // already wrapped it. A constructor of an unknown shape is denied outright.
@@ -81,12 +115,12 @@ func staticNetNamespace(fn any) any {
 			}
 			native, ok := value.(nativeNetFuncs)
 			if !ok {
-				return nil, liveDenied("net")
+				return nil, liveDenied(netNamespace)
 			}
 			return &staticNetFuncs{nativeNetFuncs: native}, nil
 		}
 	}
-	return staticDenied("net")
+	return staticDenied(netNamespace)
 }
 
 // staticDenied returns a variadic function usable both as a function and as a namespace
