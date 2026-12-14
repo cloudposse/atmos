@@ -206,3 +206,31 @@ func TestCanonicalPathRejectsSymlinkLoop(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "links") || strings.Contains(err.Error(), "symlink"), err)
 }
+
+func TestWithSharedMutationNeverCreatesLockFiles(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	called := false
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
+	assert.True(t, called)
+	require.NoDirExists(t, filepath.Join(config.BasePath, ".atmos"))
+}
+
+func TestWithSharedMutationWaitsForWriter(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	require.NoError(t, WithMutation(context.Background(), config, func() error { return nil }))
+
+	// A canceled context cannot acquire the shared lock while an exclusive writer holds it.
+	ctx, cancel := context.WithCancel(context.Background())
+	err := WithMutation(context.Background(), config, func() error {
+		cancel()
+		return WithSharedMutation(ctx, config, func() error {
+			t.Fatal("shared reader ran while a writer held the lock")
+			return nil
+		})
+	})
+	require.Error(t, err)
+
+	called := false
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
+	assert.True(t, called)
+}

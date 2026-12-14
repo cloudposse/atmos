@@ -5,11 +5,11 @@
 ## Summary
 
 Several vendoring commands disagreed with `atmos vendor pull` or with their own documentation.
-`atmos list vendor` now finds, merges, and renders the vendor manifest exactly as `vendor pull` does.
+`atmos list vendor` now finds, merges, and renders the vendor manifest the way `vendor pull` does, except that it shows a declared version range as written instead of resolving it.
 `vendor update`, `vendor diff`, `vendor verify --tags`, and `vendor clean --tags` resolve
 extensionless `spec.imports`. `vendor verify` and `vendor clean` fail when a selector matches no
 locked component. `vendor pull --dry-run` fails on lock drift under strict enforcement. The global
-`vendor.retry` now applies to every downloaded source. JIT source provisioning appends `version` as
+`vendor.retry` now applies to every Git source. JIT source provisioning appends `version` as
 `?ref=` only for Git sources.
 
 ## Context
@@ -53,7 +53,7 @@ locked component. `vendor pull --dry-run` fails on lock drift under strict enfor
   run runs the read-only materialization check and fails with `ErrLockDriftBlocked` on drift; it
   still returns every package for the preview. Warn and silent dry runs are unchanged.
 - `pkg/vendoring/install/retry.go` (new), `pkg/vendoring/install/fetch.go`: the global `vendor.retry`
-  is the default retry policy for every remote fetch; fields set in a source's own `retry` block
+  is the default retry policy for every Git fetch; fields set in a source's own `retry` block
   override the matching global fields.
 - `pkg/provisioner/source/version_ref.go` (new), `pkg/provisioner/source/vendor.go`: `version` is
   appended as `?ref=` only for Git sources (`git::`, `git://`, `ssh://`, SCP-style, Git hosts over

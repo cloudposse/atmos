@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // RequireSelectedArtifacts reports an error when a non-empty component selection matches no
@@ -12,6 +13,8 @@ import (
 // that act on a selected subset of the lock (`vendor clean`, `vendor verify`) use it so that a
 // selector naming only components that were never vendored fails instead of silently doing nothing.
 func RequireSelectedArtifacts(lock *LockFile, components []string) error {
+	defer perf.Track(nil, "lockfile.RequireSelectedArtifacts")()
+
 	if len(components) == 0 {
 		return nil
 	}

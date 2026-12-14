@@ -22,29 +22,29 @@ func effectiveRetryConfig(atmosConfig *schema.AtmosConfiguration, source *schema
 	}
 
 	merged := *global
-	if source.MaxAttempts != nil {
-		merged.MaxAttempts = source.MaxAttempts
-	}
-	if source.BackoffStrategy != "" {
-		merged.BackoffStrategy = source.BackoffStrategy
-	}
-	if source.InitialDelay != nil {
-		merged.InitialDelay = source.InitialDelay
-	}
-	if source.MaxDelay != nil {
-		merged.MaxDelay = source.MaxDelay
-	}
-	if source.RandomJitter != nil {
-		merged.RandomJitter = source.RandomJitter
-	}
-	if source.Multiplier != nil {
-		merged.Multiplier = source.Multiplier
-	}
-	if source.MaxElapsedTime != nil {
-		merged.MaxElapsedTime = source.MaxElapsedTime
-	}
-	if source.Conditions != nil {
-		merged.Conditions = source.Conditions
-	}
+	overlayRetryConfig(&merged, source)
 	return &merged
+}
+
+// overlayRetryConfig copies every field that src sets onto dst.
+func overlayRetryConfig(dst, src *schema.RetryConfig) {
+	overlayPtr(&dst.MaxAttempts, src.MaxAttempts)
+	overlayPtr(&dst.InitialDelay, src.InitialDelay)
+	overlayPtr(&dst.MaxDelay, src.MaxDelay)
+	overlayPtr(&dst.RandomJitter, src.RandomJitter)
+	overlayPtr(&dst.Multiplier, src.Multiplier)
+	overlayPtr(&dst.MaxElapsedTime, src.MaxElapsedTime)
+	if src.BackoffStrategy != "" {
+		dst.BackoffStrategy = src.BackoffStrategy
+	}
+	if src.Conditions != nil {
+		dst.Conditions = src.Conditions
+	}
+}
+
+// overlayPtr sets *dst to src when src is non-nil.
+func overlayPtr[T any](dst **T, src *T) {
+	if src != nil {
+		*dst = src
+	}
 }

@@ -38,7 +38,7 @@ The `atmos list vendor` command displays all vendored components and modules def
 The vendor manifest is found and read the same way <a href="/cli/commands/vendor/pull">`atmos vendor pull`</a> reads it: from
 `vendor.base_path` in `atmos.yaml` when set, otherwise from `vendor.yaml` in the current directory or the Atmos
 `base_path`. Manifests pulled in through `spec.imports` are listed too, and target paths are rendered with the
-same template functions `vendor pull` uses, so the listed target is where the component will be vendored.
+same template functions `vendor pull` uses. Listing renders the declared `version` as written and does not resolve version ranges, so for a source that declares a range (for example `^1.0.0`), a target that uses `{{ .Version }}` shows the range, while `vendor pull` writes to the resolved version.
 
 This command is useful for:
 - Getting an overview of all vendored dependencies

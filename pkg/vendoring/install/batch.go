@@ -64,12 +64,15 @@ func (b *batchInstaller) preflight() error {
 		return err
 	}
 	// Read receipts and target files consistently with other vendoring writers. Refresh does
-	// not inspect target state; dry-run inspects it only to apply strict lock enforcement.
-	// Neither writes anything, so neither creates read-side lock files.
+	// not inspect target state. Dry-run inspects it only to apply strict lock enforcement, under
+	// shared locks that never create lock files; other dry-runs read nothing and take no lock.
 	var err error
-	if b.options.DryRun || b.options.RefreshLock || len(b.packages) == 0 {
+	switch {
+	case b.options.RefreshLock || len(b.packages) == 0:
 		err = check()
-	} else {
+	case b.options.DryRun:
+		err = b.checkDryRun(check)
+	default:
 		b.phase(0, "Waiting for vendoring lock")
 		err = lockfile.WithMutation(b.ctx, b.config, func() error { b.phase(0, "Checking"); return check() })
 	}
@@ -89,6 +92,15 @@ func (b *batchInstaller) preflight() error {
 		}
 	}
 	return nil
+}
+
+// checkDryRun runs check under shared vendoring locks when strict enforcement makes the dry run
+// inspect receipts and targets, so it never observes a refresh half-applied.
+func (b *batchInstaller) checkDryRun(check func() error) error {
+	if b.options.LockEnforcement != LockEnforcementStrict {
+		return check()
+	}
+	return lockfile.WithSharedMutation(b.ctx, b.config, check)
 }
 
 func (b *batchInstaller) emit(e *batch.Event) {

@@ -329,3 +329,24 @@ func TestCollectManifestFiles_ExtensionlessImportWithoutMatchStillFails(t *testi
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrReadVendorFile)
 }
+
+func TestCollectManifestFiles_ExtensionlessImportPrefersWorkingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "vendor", "catalog"), 0o755))
+	main := writeFile(t, filepath.Join(dir, "vendor"), "root.yaml", `spec:
+  imports:
+    - catalog/network
+`)
+	cwdManifest := writeFile(t, filepath.Join(dir, "catalog"), "network.yaml", importedManifest)
+	writeFile(t, filepath.Join(dir, "vendor", "catalog"), "network.yaml", importedManifest)
+
+	t.Chdir(dir)
+	relCwdManifest, err := filepath.Rel(dir, cwdManifest)
+	require.NoError(t, err)
+
+	files, err := CollectManifestFiles(main)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	assert.Equal(t, relCwdManifest, files[1])
+}

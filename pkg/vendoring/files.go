@@ -56,13 +56,24 @@ func collectManifestFiles(file string, seen map[string]bool, ordered *[]string) 
 
 // resolveImportPath resolves one `spec.imports` entry relative to the importing manifest's
 // directory. An import written without a file extension resolves the same way `atmos vendor pull`
-// resolves it: the first existing file with a .yaml, .yml, .yaml.tmpl, or .yml.tmpl extension.
+// resolves it: the first existing file with a .yaml, .yml, .yaml.tmpl, or .yml.tmpl extension,
+// looked up from the working directory first (pull's anchor) and then from the manifest's directory.
 // When none exists the joined path is returned unchanged, so reading it reports the missing file.
 func resolveImportPath(dir, imp string) string {
-	importPath := imp
-	if !filepath.IsAbs(importPath) {
-		importPath = filepath.Join(dir, imp)
+	if filepath.IsAbs(imp) {
+		return findImportExtension(imp)
 	}
+	if filepath.Ext(imp) == "" {
+		if found, ok := u.SearchConfigFile(imp); ok {
+			return found
+		}
+	}
+	return findImportExtension(filepath.Join(dir, imp))
+}
+
+// findImportExtension appends the first existing config-file extension to an extensionless path.
+// Paths that already have an extension, or match no file, are returned unchanged.
+func findImportExtension(importPath string) string {
 	if filepath.Ext(importPath) != "" {
 		return importPath
 	}

@@ -22,30 +22,48 @@ func usesGitRef(uri string) bool {
 	}
 
 	if scheme, _, found := strings.Cut(uri, "://"); found {
-		scheme = strings.ToLower(scheme)
-		switch {
-		case scheme == "git" || scheme == "ssh" || strings.HasPrefix(scheme, "git+"):
-			return true
-		case scheme == "http" || scheme == "https":
-			return vendor.IsGitURI(uri) && !vendor.IsNonGitHTTPURI(uri)
-		default:
-			// Object stores (s3://, gs://), OCI registries (oci://), and file:// URIs.
-			return false
-		}
+		return schemeUsesGitRef(strings.ToLower(scheme), uri)
 	}
 
-	if vendor.IsLocalPath(uri) {
+	if vendor.IsLocalPath(uri) || isObjectStoreHost(uri) {
 		return false
 	}
 
+	// Archive downloads are fetched over HTTP even without an explicit scheme.
+	return isGitRepoPath(uri) || !vendor.IsNonGitHTTPURI("https://"+uri)
+}
+
+// schemeUsesGitRef decides Git-ref support for a URI that carries an explicit scheme.
+func schemeUsesGitRef(scheme, uri string) bool {
+	switch {
+	case scheme == "git" || scheme == "ssh" || strings.HasPrefix(scheme, "git+"):
+		return true
+	case scheme == "http" || scheme == "https":
+		return vendor.IsGitURI(uri) && (isGitRepoPath(uri) || !vendor.IsNonGitHTTPURI(uri))
+	default:
+		// Object stores (s3://, gs://), OCI registries (oci://), and file:// URIs.
+		return false
+	}
+}
+
+// isObjectStoreHost reports whether a scheme-less URI points at a host that go-getter routes to an
+// object-store getter.
+func isObjectStoreHost(uri string) bool {
 	host, _, _ := strings.Cut(uri, "/")
 	host = strings.ToLower(host)
 	for _, suffix := range nonGitHostSuffixes {
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
-			return false
+			return true
 		}
 	}
+	return false
+}
 
-	// Archive downloads are fetched over HTTP even without an explicit scheme.
-	return !vendor.IsNonGitHTTPURI("https://" + uri)
+// isGitRepoPath reports whether the URI path names a `.git` repository. Such a path stays a Git
+// source even when the repository name contains an archive-like substring (for example
+// `repo.tar-tools.git`).
+func isGitRepoPath(uri string) bool {
+	path, _, _ := strings.Cut(uri, "?")
+	path = strings.ToLower(path)
+	return strings.HasSuffix(path, ".git") || strings.Contains(path, ".git/")
 }

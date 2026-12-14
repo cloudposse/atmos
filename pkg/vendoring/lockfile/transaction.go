@@ -46,6 +46,47 @@ func (r *PreparedRecord) Materialize(ctx context.Context, config *schema.AtmosCo
 	})
 }
 
+// mutationLockPaths returns the project-wide mutation lock path and the committed lockfile lock
+// path, both canonicalized so different spellings of one location share a lock.
+func mutationLockPaths(config *schema.AtmosConfiguration) (projectLock, lockPath string, err error) {
+	base, err := projectBase(config)
+	if err != nil {
+		return "", "", err
+	}
+	base, err = canonicalPath(base)
+	if err != nil {
+		return "", "", err
+	}
+	lockPath, err = canonicalPath(Path(config))
+	if err != nil {
+		return "", "", err
+	}
+	return filepath.Join(base, ".atmos", "vendor-mutation.lock"), lockPath + ".lock", nil
+}
+
+// WithSharedMutation runs fn while holding shared locks on the same files WithMutation locks
+// exclusively, so a read never observes a receipt and its targets mid-transaction. It never
+// creates lock files or directories: when the lock files do not exist yet no writer has run, and
+// fn runs without locking.
+func WithSharedMutation(ctx context.Context, config *schema.AtmosConfiguration, fn func() error) error {
+	defer perf.Track(config, "lockfile.WithSharedMutation")()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{projectLock, lockPath} {
+		if _, statErr := os.Stat(path); statErr != nil {
+			return fn()
+		}
+	}
+	return filelock.New(projectLock).WithShared(ctx, func() error {
+		return filelock.New(lockPath).WithShared(ctx, fn)
+	})
+}
+
 // WithMutation serializes project writes and lockfile read-modify-write transactions,
 // including when different configurations use the same committed lockfile.
 // Callbacks must use unlocked helpers and must not acquire these locks again.
@@ -54,19 +95,10 @@ func WithMutation(ctx context.Context, config *schema.AtmosConfiguration, fn fun
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	base, err := projectBase(config)
+	projectLock, lockPath, err := mutationLockPaths(config)
 	if err != nil {
 		return err
 	}
-	base, err = canonicalPath(base)
-	if err != nil {
-		return err
-	}
-	lockPath, err := canonicalPath(Path(config))
-	if err != nil {
-		return err
-	}
-	projectLock := filepath.Join(base, ".atmos", "vendor-mutation.lock")
 	if err := os.MkdirAll(filepath.Dir(projectLock), directoryMode); err != nil {
 		return err
 	}
@@ -74,7 +106,7 @@ func WithMutation(ctx context.Context, config *schema.AtmosConfiguration, fn fun
 		return err
 	}
 	return filelock.New(projectLock).WithExclusive(ctx, func() error {
-		return filelock.New(lockPath+".lock").WithExclusive(ctx, fn)
+		return filelock.New(lockPath).WithExclusive(ctx, fn)
 	})
 }
 

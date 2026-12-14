@@ -20,6 +20,8 @@ func TestUsesGitRef(t *testing.T) {
 		{name: "git scheme", uri: "git://example.com/org/repo.git", want: true},
 		{name: "scp style", uri: "git@github.com:org/repo.git", want: true},
 		{name: "https github repo", uri: "https://github.com/org/repo.git", want: true},
+		{name: "shorthand repo name with archive substring", uri: "github.com/org/repo.tar-tools.git", want: true},
+		{name: "https repo name with archive substring", uri: "https://github.com/org/repo.tar-tools.git", want: true},
 		{name: "enterprise host shorthand", uri: "github.example.com/org/repo//modules/vpc", want: true},
 		{name: "forced s3 getter", uri: "s3::https://s3.amazonaws.com/bucket/module.zip", want: false},
 		{name: "forced gcs getter", uri: "gcs::https://www.googleapis.com/storage/v1/bucket/module.zip", want: false},
