@@ -42,10 +42,10 @@ atmos aws compliance report [flags]
   <dd>Filter compliance results to a specific Atmos stack (e.g., `prod-us-east-1`).</dd>
 
   <dt>`--framework`</dt>
-  <dd>Compliance framework to evaluate against: `cis-aws`, `pci-dss`, `soc2`, `hipaa`, `nist`. When omitted, reports on all enabled frameworks.</dd>
+  <dd>Compliance framework to evaluate against: `cis-aws`, `pci-dss`, `soc2`, `hipaa`, `nist`. When omitted, reports on every framework listed in `aws.security.frameworks`, or on `cis-aws` if that list is empty.</dd>
 
   <dt>`--format, -f`</dt>
-  <dd>Output format: `markdown`, `json`, `yaml`, `csv` (default: `markdown`).</dd>
+  <dd>Output format: `markdown`, `json`, `yaml`, `csv`, `sarif`, `ocsf` (default: `markdown`).</dd>
 
   <dt>`--file`</dt>
   <dd>Write output to a file instead of stdout. Creates parent directories if they don't exist.</dd>

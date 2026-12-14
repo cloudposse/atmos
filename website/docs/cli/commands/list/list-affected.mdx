@@ -11,7 +11,7 @@ import Intro from '@site/src/components/Intro'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Use this command to list affected Atmos components and stacks between Git commits. View results in multiple formats including tables, JSON, YAML, CSV, or hierarchical trees with custom column selection, filtering, and sorting.
+Use this command to list affected Atmos components and stacks between Git commits. View results in multiple formats including tables, JSON, YAML, CSV, or TSV with custom column selection, filtering, and sorting.
 </Intro>
 
 <Experimental />
@@ -103,12 +103,19 @@ atmos list affected --include-dependents
 
 Filter by deletion status:
 ```shell
-# Show only deleted components (for destroy workflows)
-atmos list affected --format json | jq '[.[] | select(.deleted == true)]'
+# Add a Deleted column (template columns render as strings)
+atmos list affected --columns "Component={{ .component }},Stack={{ .stack }},Deleted={{ .deleted }}"
 
-# Show only modified components (for apply workflows)
-atmos list affected --format json | jq '[.[] | select(.deleted != true)]'
+# For destroy/apply workflows, filter the full `describe affected` output with jq
+atmos describe affected | jq '[.[] | select(.deleted == true)]'
+atmos describe affected | jq '[.[] | select(.deleted != true)]'
 ```
+
+:::note
+The `--format json` and `--format yaml` output of `list affected` contains one object per row, keyed by the
+column names (by default `Status`, `Component`, `Stack`, `Type`, `Affected`, `File`). Fields that are not
+selected as columns, such as `deleted`, are not included in the output.
+:::
 
 Custom columns:
 ```shell
@@ -150,7 +157,7 @@ atmos list affected --repo-path /tmp/target-repo
   <dd>Delimiter for CSV/TSV output (default: `,` for CSV, `\t` for TSV).<br/>Environment variable: `ATMOS_LIST_DELIMITER`</dd>
 
   <dt>`--stack`</dt>
-  <dd>Filter results to a specific stack.<br/>Environment variable: `ATMOS_STACK`</dd>
+  <dd>Filter results to a specific stack. With `--include-dependents`, only the stack's own components are searched for dependents, so dependents in other stacks are not listed.<br/>Environment variable: `ATMOS_STACK`</dd>
 
   <dt>`--include-dependents`</dt>
   <dd>Include dependents as separate rows with depth indicators and reason `dependent`. Tags and labels filter these rows while retaining matching descendants of excluded components; see [dependent filtering](/cli/commands/describe/affected#filtering-and-flattening-dependents).<br/>Environment variable: `ATMOS_AFFECTED_INCLUDE_DEPENDENTS`</dd>
@@ -195,12 +202,12 @@ The default table output shows:
 
 | Column | Description |
 |--------|-------------|
-| Status | Visual indicator: `●` (enabled), `◐` (locked), `○` (disabled) |
+| Status | A `●` dot colored green (enabled), red (locked), or gray (disabled). The column has no header in the table. Without a TTY, and in JSON/YAML/CSV/TSV output, the column shows the text `enabled`, `locked`, or `disabled` |
 | Component | Affected component name |
 | Stack | Affected stack name |
 | Type | Component type (`terraform`, `helmfile`, etc.) |
 | Affected | Reason for being affected (`component`, `file`, `folder`, `stack.vars`, etc.) |
-| File | External file that changed (if applicable) |
+| File | Configured file dependency (path or glob pattern) that matched a change (if applicable) |
 
 ## Available Fields
 
@@ -214,8 +221,8 @@ All fields from [`atmos describe affected`](/cli/commands/describe/affected) are
 - `namespace`, `tenant`, `environment`, `stage` - Stack naming parts
 - `affected` - Primary reason for being affected
 - `affected_all` - All reasons (comma-separated)
-- `file` - External file that changed
-- `folder` - External folder that changed
+- `file` - Configured file dependency (path or glob pattern) that matched a change
+- `folder` - Configured folder dependency (path or glob pattern) that matched a change
 - `spacelift_stack` - Spacelift stack name
 - `atlantis_project` - Atlantis project name
 - `enabled` - Component enabled status
@@ -245,10 +252,10 @@ See [`atmos describe affected`](/cli/commands/describe/affected#detecting-delete
 | Feature | `list affected` | `describe affected` |
 |---------|-----------------|---------------------|
 | **Default format** | Table | JSON |
-| **Formats supported** | table, json, yaml, csv, tsv | json, yaml |
+| **Formats supported** | table, json, yaml, csv, tsv | json, yaml, matrix |
 | **Custom columns** | Yes | No |
 | **Sorting** | Yes (multi-column) | No |
-| **Status indicator** | Yes (●/◐/○) | No |
+| **Status indicator** | Yes (colored ●) | No |
 | **Dependencies** | Flattened rows | Nested structure |
 | **Use case** | Quick overview, human-readable | Full details, machine processing |
 
@@ -259,12 +266,12 @@ Use `list affected` when you want a quick, scannable view of what changed. Use `
 <Terminal title="atmos list affected">
 ```
 ┌────────┬─────────────────────┬──────────────────┬──────────┬──────────┬────────────────────────────────────────┐
-│ Status │ Component           │ Stack            │ Type     │ Affected │ File                                   │
+│        │ Component           │ Stack            │ Type     │ Affected │ File                                   │
 ├────────┼─────────────────────┼──────────────────┼──────────┼──────────┼────────────────────────────────────────┤
 │ ●      │ vpc                 │ plat-ue2-dev     │ terraform│ component│                                        │
 │ ●      │ vpc                 │ plat-ue2-prod    │ terraform│ component│                                        │
 │ ●      │ eks                 │ plat-ue2-dev     │ terraform│ stack.vars│                                       │
-│ ◐      │ rds                 │ plat-ue2-staging │ terraform│ file     │ modules/rds/main.tf                    │
+│ ●      │ rds                 │ plat-ue2-staging │ terraform│ file     │ modules/rds/main.tf                    │
 └────────┴─────────────────────┴──────────────────┴──────────┴──────────┴────────────────────────────────────────┘
 ```
 </Terminal>

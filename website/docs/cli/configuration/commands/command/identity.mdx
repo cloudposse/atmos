@@ -128,8 +128,11 @@ atmos deploy-infra vpc -s plat-ue2-prod
 atmos deploy-infra vpc -s plat-ue2-prod --identity developer
 
 # Use no identity (skip authentication even if configured)
-atmos deploy-infra vpc -s plat-ue2-prod --identity ""
+atmos deploy-infra vpc -s plat-ue2-prod --identity=false
 ```
+
+An empty value (`--identity ""`) does not disable authentication: Atmos falls back to the `identity` set in the
+command configuration. Use `--identity=false` to skip authentication.
 
 The `--identity` flag is automatically added to all custom commands and takes precedence over the `identity` field in the command configuration.
 

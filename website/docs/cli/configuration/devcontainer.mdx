@@ -290,12 +290,12 @@ The `spec` section follows the [Development Container Specification](https://con
     Whether to override the image's ENTRYPOINT/CMD.
 
     **Type:** boolean
-    **Default:** `false`
+    **Default:** `true` (matches the devcontainer specification). Set it to `false` to run the image's own ENTRYPOINT/CMD.
 
     **Example:**
     ```yaml
     spec:
-      overrideCommand: true
+      overrideCommand: false
     ```
   </dd>
 
@@ -425,7 +425,7 @@ atmos devcontainer shell geodesic --instance prod
 atmos devcontainer shell geodesic --instance testing
 ```
 
-Each instance gets a unique container name: `atmos-<config>-<instance>`.
+Each instance gets a unique container name: `atmos-devcontainer.<name>.<instance>`.
 
 ## Common Patterns
 

@@ -11,7 +11,7 @@ import Terminal from '@site/src/components/Terminal'
 import ActionCard from '@site/src/components/ActionCard'
 
 <Intro>
-Use this command to clean up Terraform files for an Atmos component in a stack. This removes `.terraform` folder, `.terraform.lock.hcl` file, and Atmos-generated varfiles and planfiles.
+Use this command to clean up Terraform files for an Atmos component in a stack. This removes the `.terraform` folder, the `.terraform.lock.hcl` file, Atmos-generated varfiles and planfiles, and, by default, local state files in the `terraform.tfstate.d` directory.
 </Intro>
 
 <CastPlayer title="atmos terraform clean --help" src="/casts/screengrabs/atmos-terraform-clean--help.cast" static chrome />
@@ -28,6 +28,11 @@ atmos terraform clean <component> -s <stack> [--skip-lock-file] [--everything] [
 The `clean` command, by default, deletes all Terraform-related files, including local state files, but will prompt for confirmation before proceeding. Using the `--force` flag skips the confirmation prompt and executes the deletion immediately.
 Use these flags with extreme caution as they can lead to irreversible data loss.
 :::
+
+When you clean a single component in a stack, Atmos also deletes the files it generates for that component:
+`backend.tf.json` (when `auto_generate_backend_file` is enabled), `providers_override.tf.json`, and the files declared
+in the component's `generate` section (when `components.terraform.auto_generate_files` is `true`). Local state is
+removed from the stack's folders under `terraform.tfstate.d`.
 
 :::tip
 Run `atmos terraform clean --help` to see all the available options

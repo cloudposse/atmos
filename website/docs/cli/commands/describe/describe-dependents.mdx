@@ -252,7 +252,10 @@ Each object has the following schema:
   "stack": "....",
   "stack_slug": "",
   "spacelift_stack": ".....",
-  "atlantis_project": "....."
+  "atlantis_project": ".....",
+  "dependents": null,
+  "included_in_dependents": false,
+  "settings": null
 }
 ```
 
@@ -283,6 +286,15 @@ section or via inheritance)
 - `atlantis_project` - the dependent Atlantis project name. It will be included only if the Atlantis integration is configured in
 the `settings.atlantis` section in the stack manifest. Refer to [Atlantis Integration](/cli/configuration/integrations/atlantis) for more details.
 
+- `dependents` - nested dependents of the dependent component. Always `null` in the output of this command. It is populated by
+[`atmos describe affected --include-dependents`](/cli/commands/describe/affected)
+
+- `included_in_dependents` - used by `atmos describe affected --include-dependents` to mark components that are also listed as dependents
+of another affected component. Always `false` in the output of this command
+
+- `settings` - the dependent component's `settings` section. Always `null` in the output of this command. It is populated by
+`atmos describe affected --include-dependents --include-settings`
+
 :::note
 
 Abstract Atmos components (`metadata.type` is set to `abstract`) are not included in the output since they serve as blueprints for other
@@ -306,7 +318,10 @@ Disabled components (`metadata.enabled: false`) are also excluded from dependent
         "stage": "test-1",
         "stack": "tenant1-ue2-test-1",
         "stack_slug": "tenant1-ue2-dev-top-level-component2",
-        "atlantis_project": "tenant1-ue2-test-1-top-level-component2"
+        "atlantis_project": "tenant1-ue2-test-1-top-level-component2",
+        "dependents": null,
+        "included_in_dependents": false,
+        "settings": null
     },
     {
         "component": "top-level-component1",
@@ -319,7 +334,10 @@ Disabled components (`metadata.enabled: false`) are also excluded from dependent
         "stack": "tenant1-ue2-dev",
         "stack_slug": "tenant1-ue2-test-1-top-level-component1",
         "spacelift_stack": "tenant1-ue2-dev-top-level-component1",
-        "atlantis_project": "tenant1-ue2-dev-top-level-component1"
+        "atlantis_project": "tenant1-ue2-dev-top-level-component1",
+        "dependents": null,
+        "included_in_dependents": false,
+        "settings": null
     }
     ]
     ```

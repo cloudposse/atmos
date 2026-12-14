@@ -79,6 +79,10 @@ Local templates and cached sources can render offline when their configuration
 does not require remote lookups. An uncached source must be downloaded first;
 private S3 downloads use the component's resolved AWS identity.
 
+When the component sets `stack_policy.file`, `render` also reads that file,
+relative to the component directory, and fails if it is missing or unreadable,
+even though the rendered output contains only the template.
+
 Secret and output lookups can also require authentication and network access.
 Use `--dry-run` for static validation without downloads or lookups. Use
 [`diff`](/cli/commands/aws/cloudformation/diff) to preview changes against AWS.

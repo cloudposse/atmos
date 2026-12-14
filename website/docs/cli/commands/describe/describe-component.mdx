@@ -231,7 +231,7 @@ atmos describe component . --stack dev --provenance
   <dd>
     Enable provenance tracking to show where configuration values originated.
     <br/><br/>
-    <strong>Enabled by default.</strong> Component descriptions include provenance annotations unless disabled. Disable per-invocation with <code>--provenance=false</code>, per-environment with the <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable, or per-project with <code>describe.provenance: false</code> in <code>atmos.yaml</code>.
+    <strong>Enabled by default for YAML output.</strong> The default applies only to YAML output (the default <code>--format</code>) without <code>--query</code>; with <code>--format json</code> or <code>--query</code>, provenance is off unless you pass <code>--provenance</code> explicitly. Component descriptions include provenance annotations unless disabled. Disable per-invocation with <code>--provenance=false</code>, per-environment with the <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable, or per-project with <code>describe.provenance: false</code> in <code>atmos.yaml</code>.
     <br/><br/>
     <strong>Precedence</strong> (highest wins): <code>--provenance</code> flag &gt; <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable &gt; <code>describe.provenance</code> in <code>atmos.yaml</code> &gt; default (<code>true</code>).
     <br/><br/>
@@ -252,9 +252,7 @@ atmos describe component . --stack dev --provenance
     </ul>
     <strong>JSON format:</strong>
     <ul>
-      <li>Provenance embedded as <code>__atmos_provenance</code> metadata fields</li>
-      <li>Structure: <code>{'{"file": "path", "line": N, "column": N, "type": "import|inline|override|computed", "depth": N}'}</code></li>
-      <li>No inline comments (JSON doesn't support comments)</li>
+      <li>There is no JSON provenance format. Provenance is always rendered as annotated YAML, so an explicit <code>--provenance</code> combined with <code>--format json</code> prints annotated YAML, not JSON</li>
     </ul>
     <code>atmos describe component &lt;c&gt; -s &lt;stack&gt; --provenance</code>
   </dd>

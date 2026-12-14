@@ -137,7 +137,7 @@ regardless of `tools.enabled` — `mcp.enabled: true` is that command's own, suf
   <dd>Debug Go template variable context. Read-only.</dd>
 
   <dt>`execute_atmos_command`</dt>
-  <dd>Execute any Atmos CLI command. Permissions vary by command.</dd>
+  <dd>Execute any Atmos CLI command. Requires confirmation by default for every command, including read-only ones such as `atmos list stacks`. List the tool in `allowed` or set `mode: allow` to run it without prompting.</dd>
 
   <dt>`atmos_list_findings`</dt>
   <dd>List security findings from AWS Security Hub for Atmos stacks. Read-only.</dd>
@@ -307,6 +307,12 @@ regardless of `tools.enabled` — `mcp.enabled: true` is that command's own, suf
   <dd>Execute shell commands. Requires confirmation by default.</dd>
 </dl>
 
+`execute_bash_command` also refuses any command whose first word is on a fixed denylist: `rm`, `dd`,
+`mkfs` (including `mkfs.*` variants), `format`, `fdisk`, `parted`, `kill`, `killall`, `pkill`,
+`reboot`, `shutdown`, `halt`, `poweroff`, and `init`. The denylist is not configurable and applies in
+every mode, including `mode: yolo`; a refused command returns an error to the AI instead of running.
+Only the first word is checked, so treat the denylist as a guard rail, not a sandbox.
+
 ### Validation and Web
 
 <dl>
@@ -424,7 +430,12 @@ Running `atmos list stacks` again no longer prompts. A different command, for ex
 
 ### Non-Interactive Runs
 
-When approval is needed and no terminal is available (CI, a pipe on stdin, or no TTY), `atmos ai ask` fails with an error instead of waiting for input. The error suggests three ways forward:
+When approval is needed and no terminal is available (CI, a pipe on stdin, or no TTY), Atmos never waits for input. What happens next depends on the provider:
+
+- With the `claude-code` provider, the run stops and `atmos ai ask` fails with an error.
+- With API providers (for example `anthropic`, `openai`, or `gemini`), the tool call fails and the error is returned to the model as the tool result. The run continues, and the model can explain what it could not do.
+
+The error suggests three ways forward:
 
 - Run the command in a terminal.
 - Set `ai.tools.mode: allow` (or `yolo` in an isolated runner).
@@ -434,14 +445,24 @@ For unattended pipelines, prefer a narrow `allowed` list together with `mode: al
 
 ## Wildcard Patterns
 
-Tool lists support glob-style wildcard patterns:
+Tool lists support a trailing `*` wildcard, which matches every tool name that starts with the text before it:
 
 ```yaml
 allowed:
   - atmos_describe_*      # Match all describe commands
   - atmos_list_*          # Match all list commands
-  - *_validate            # Match anything ending in _validate
+  - aws-eks__*            # Match every tool bridged from the aws-eks MCP server
 ```
+
+Only a trailing `*` is a wildcard. A `*` anywhere else is matched literally, so a pattern such as
+`*_validate` never matches a tool. In YAML, an unquoted value that starts with `*` is also read as an
+alias and fails to parse.
+
+Tools bridged from [external MCP servers](/cli/configuration/mcp) are named
+`<server>__<tool>` (the server name from `mcp.servers`, two underscores, then the tool name the
+server reports). Characters outside `a-z`, `A-Z`, `0-9`, `_`, and `-` are replaced with `_`, and
+the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, in `allowed`,
+`restricted`, and `blocked`.
 
 ## Persistent Permission Cache
 
@@ -449,7 +470,7 @@ allowed:
 
 Cached decisions apply to every command that uses the permission system, including `atmos ai ask` with the `claude-code` provider.
 
-**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Cached denials > Allowed tools (config) > Cached allowances > Restricted tools > Default behavior.
+**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists.
 
 ## Skill-Specific Tool Access
 
