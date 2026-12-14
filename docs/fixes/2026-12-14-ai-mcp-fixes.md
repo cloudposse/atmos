@@ -156,7 +156,8 @@ exist, the documentation is corrected instead.
   they touch user configuration.
 - `go generate ./pkg/config/schema` regenerated `pkg/datafetcher/schema/atmos/config/1.0.json`.
 - `golangci-lint` was not run locally; CI runs it.
-- Help screengrabs and the website build were not regenerated in this change.
+- Help screengrabs regenerated for `atmos mcp` (all subcommands) and `atmos lsp start`; `atmos casts validate screengrabs cli` passed. The `atmos ai skill` subcommands have no screengrabs.
+- `cd website && npm run build`: passed, with no new broken links or anchors.
 
 ## Follow-ups
 
