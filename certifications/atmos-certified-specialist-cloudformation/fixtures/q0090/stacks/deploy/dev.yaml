@@ -1,0 +1,27 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    service-defaults:
+      metadata:
+        type: abstract
+        component: service
+      parameters:
+        Environment: shared
+        LogRetention: "30"
+      capabilities: [CAPABILITY_IAM, CAPABILITY_AUTO_EXPAND]
+      tags:
+        owner: platform
+        cost-center: shared
+    payments:
+      metadata:
+        component: service
+        inherits: [service-defaults]
+      stack_name: dev-payments
+      path: template.yaml
+      parameters:
+        Environment: dev
+        Port: 8443
+      capabilities: [CAPABILITY_NAMED_IAM]
+      tags:
+        cost-center: payments

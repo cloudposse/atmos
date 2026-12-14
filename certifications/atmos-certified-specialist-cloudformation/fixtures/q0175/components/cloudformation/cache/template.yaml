@@ -1,0 +1,3 @@
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table

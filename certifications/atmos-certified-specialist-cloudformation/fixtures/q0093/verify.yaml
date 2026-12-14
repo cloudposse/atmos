@@ -1,0 +1,10 @@
+question: 93
+checks:
+  - args: [describe, component, api, -s, dev, --format, json]
+    query: stack_name
+    equals: dev-orders-api
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, plan, worker, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["missing a 'stack_name'"]

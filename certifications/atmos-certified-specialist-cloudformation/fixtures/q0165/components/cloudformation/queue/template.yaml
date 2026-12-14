@@ -1,0 +1,3 @@
+Resources:
+    Jobs:
+        Type: AWS::SQS::Queue   # work queue

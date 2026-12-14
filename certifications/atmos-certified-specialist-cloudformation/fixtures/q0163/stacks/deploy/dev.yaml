@@ -1,0 +1,18 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    network:
+      stack_name: dev-network
+      region: us-east-2
+      template:
+        Resources:
+          Topic:
+            Type: AWS::SNS::Topic
+      provision:
+        targets:
+          templates:
+            kind: aws/s3
+            bucket: acme-shared-cfn-templates
+            region: us-east-2
+            prefix: network

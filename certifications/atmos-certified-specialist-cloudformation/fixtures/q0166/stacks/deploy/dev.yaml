@@ -1,0 +1,25 @@
+vars:
+  stage: dev
+aws/cloudformation:
+  region: us-east-2
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: dev-queue
+      settings:
+        aws_cloudformation:
+          region: ap-south-1
+      template:
+        Resources:
+          Jobs:
+            Type: AWS::SQS::Queue
+    topic:
+      stack_name: dev-topic
+      region: eu-central-1
+      settings:
+        aws_cloudformation:
+          region: ap-south-1
+      template:
+        Resources:
+          Alerts:
+            Type: AWS::SNS::Topic

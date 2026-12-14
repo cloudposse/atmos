@@ -1,0 +1,5 @@
+question: 163
+checks:
+  - args: [aws, cloudformation, backend, delete, --help=all]
+    exit_code: 0
+    output_contains: ["every object", "--force", "cannot be undone"]

@@ -1,0 +1,15 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    logs:
+      stack_name: dev-logs
+      tags:
+        - Key: owner
+          Value: payments
+        - Key: env
+          Value: dev
+      template:
+        Resources:
+          Group:
+            Type: AWS::Logs::LogGroup

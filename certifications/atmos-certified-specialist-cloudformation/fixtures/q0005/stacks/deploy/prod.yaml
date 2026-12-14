@@ -1,0 +1,14 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    bucket:
+      stack_name: "{{ .vars.stage }}-bucket"
+      region: us-east-2
+      path: template.yaml
+      hooks:
+        drift-page:
+          kind: command
+          events: [after.aws/cloudformation.drift-detect]
+          command: ./page-oncall.sh
+          when: failure

@@ -1,0 +1,8 @@
+Parameters:
+  Environment:
+    Type: String
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: {}

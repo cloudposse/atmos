@@ -1,0 +1,10 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: "{{ .vars.stage }}-queue"
+      path: template.yaml
+    topic:
+      stack_name: "{{ .vars.stage }}-topic"
+      path: template.yaml

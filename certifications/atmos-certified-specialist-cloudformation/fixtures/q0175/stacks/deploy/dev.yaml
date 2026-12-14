@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    cache:
+      stack_name: dev-cache
+      path: template.yaml
+      template:
+        Resources:
+          Queue:
+            Type: AWS::SQS::Queue
