@@ -32,13 +32,13 @@ The primary auth configuration is defined in your `atmos.yaml`:
 auth:
   providers:
     aws-sso:
-      kind: aws-sso
+      kind: aws/iam-identity-center
       start_url: https://acme.awsapps.com/start
       region: us-east-1
 
   identities:
     prod-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: aws-sso
       principal:
@@ -98,7 +98,7 @@ Providers define how Atmos connects to authentication sources:
 auth:
   providers:
     my-sso:
-      kind: aws-sso
+      kind: aws/iam-identity-center
       start_url: https://company.awsapps.com/start
       region: us-east-1
       default: true
@@ -138,7 +138,7 @@ Identities represent specific credentials or roles:
 auth:
   identities:
     dev-developer:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: aws-sso
       principal:
@@ -151,7 +151,7 @@ auth:
           value: dev-developer
 
     prod-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: aws-sso
       principal:
@@ -174,7 +174,10 @@ auth:
   <dd>Chain through another identity.</dd>
 
   <dt>`principal.name`</dt>
-  <dd>Permission set or role name.</dd>
+  <dd>Permission set name (`aws/permission-set`).</dd>
+
+  <dt>`principal.assume_role`</dt>
+  <dd>ARN of the IAM role to assume (`aws/assume-role`).</dd>
 
   <dt>`principal.account.id`</dt>
   <dd>Target AWS account ID.</dd>
@@ -232,14 +235,14 @@ auth:
 auth:
   providers:
     acme-sso:
-      kind: aws-sso
+      kind: aws/iam-identity-center
       start_url: https://acme.awsapps.com/start
       region: us-east-1
       default: true
 
   identities:
     dev-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: acme-sso
       principal:
@@ -249,7 +252,7 @@ auth:
           id: "111111111111"
 
     staging-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: acme-sso
       principal:
@@ -259,7 +262,7 @@ auth:
           id: "222222222222"
 
     prod-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: acme-sso
       principal:
@@ -280,14 +283,14 @@ Configure a chain where you first authenticate via SSO, then assume a role in an
 auth:
   providers:
     acme-sso:
-      kind: aws-sso
+      kind: aws/iam-identity-center
       start_url: https://acme.awsapps.com/start
       region: us-east-1
 
   identities:
     # First, authenticate to management account via SSO
     mgmt-access:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: acme-sso
       principal:
@@ -297,11 +300,11 @@ auth:
 
     # Then, assume role in target account from management
     prod-deployer:
-      kind: aws
+      kind: aws/assume-role
       via:
         identity: mgmt-access  # Chain through mgmt-access
       principal:
-        name: arn:aws:iam::333333333333:role/TerraformDeployer
+        assume_role: arn:aws:iam::333333333333:role/TerraformDeployer
 ```
 </File>
 
@@ -443,7 +446,7 @@ components:
 auth:
   identities:
     prod-admin:
-      kind: aws
+      kind: aws/permission-set
       via:
         provider: acme-sso
       principal:
@@ -489,20 +492,26 @@ Realm is resolved in this order (highest to lowest priority):
 
 1. `ATMOS_AUTH_REALM` environment variable
 2. `auth.realm` in `atmos.yaml` configuration
-3. Empty (no realm isolation)
+3. Derived automatically: the first 16 hex characters of a SHA-256 hash of the absolute path of the directory
+   that contains the loaded `atmos.yaml`, so each project checkout (and each Git worktree) gets its own realm
+4. `default` when no `atmos.yaml` was loaded
+
+An explicit realm (1 or 2) is only needed when you want a stable name, for example to share credentials between
+checkouts of the same repository. Integrations that write kubeconfig entries only add the realm to their names when
+it was set explicitly.
 
 ### Credential Storage Paths
 
-Without a realm, credentials are stored at:
-
-```
-~/.config/atmos/aws/{provider}/credentials
-```
-
-With a realm configured, credentials are stored at:
+Credentials are stored under the resolved realm (configured or derived):
 
 ```
 ~/.config/atmos/{realm}/aws/{provider}/credentials
+```
+
+Releases that predate realms stored credentials without a realm directory:
+
+```
+~/.config/atmos/aws/{provider}/credentials
 ```
 
 ### Realm Naming Rules
@@ -541,15 +550,19 @@ atmos auth login
 # Login to specific provider
 atmos auth login --provider aws-sso
 
+# Login as a specific identity
+atmos auth login --identity prod-admin
+
 # Configure user credentials
 atmos auth user configure
 
 # List available identities
 atmos auth list
-
-# Switch identity
-atmos auth switch prod-admin
 ```
+
+There is no command that switches the active identity. To use a different identity, pass `--identity <name>` to
+any command (for example `atmos terraform plan vpc -s prod --identity prod-admin`), set the `ATMOS_IDENTITY`
+environment variable, or mark the identity `default: true` (globally or in a component's `auth` section).
 
 ## Best Practices
 

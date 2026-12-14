@@ -92,9 +92,21 @@ When determining a stack's name, Atmos uses this precedence order:
 1. **`name`** (highest) - Explicit name from stack manifest
 2. **`name_template`** - Go template from `atmos.yaml`
 3. **`name_pattern`** - Token-based pattern from `atmos.yaml`
-4. **Default** - Basename of the stack file (e.g., `prod.yaml` → `prod`)
+4. **Default** - Path of the stack file relative to `stacks.base_path`, without the extension (e.g., `stacks/orgs/acme/prod.yaml` -> `orgs/acme/prod`)
 
 This means the `name` field always wins, allowing you to override programmatic naming for specific stacks.
+
+:::note Inherited through imports
+`name` is merged like other top-level sections, so a `name` set in an imported file applies to the importing stack manifest
+unless that manifest sets its own `name`. Keep `name` in top-level stack manifests (not in shared catalog or mixin files),
+otherwise every stack that imports the file gets the same name.
+:::
+
+:::tip Selecting a stack by file path
+In addition to the resolved stack name, `-s`/`--stack` also accepts the stack manifest path relative to `stacks.base_path`,
+without the extension (e.g., `atmos describe component vpc -s orgs/acme/prod`). This works even when `name`, `name_template`,
+or `name_pattern` gives the stack a different name.
+:::
 
 ## Configuration
 

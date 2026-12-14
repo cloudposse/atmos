@@ -237,9 +237,8 @@ components:
   terraform:
     vpc:
       metadata:
+        name: vpc  # Keep workspace_key_prefix "vpc" stable across experiments
         component: vpc-experiment  # Pin dev to experiment
-      settings:
-        workspace_key_prefix: "vpc"  # Keep stable across experiments
       vars:
         name: "dev-vpc-experiment"
 ```
@@ -702,10 +701,9 @@ components:
   terraform:
     critical-fix:
       metadata:
+        name: vpc  # Keep workspace_key_prefix "vpc" stable during hotfix
         # Temporarily use a different component version
         component: vpc-hotfix
-      settings:
-        workspace_key_prefix: "vpc"  # Keep stable during hotfix
       vars:
         # Emergency configuration
 ```

@@ -51,7 +51,7 @@ Usage examples:
     <dd>The name of the store to read from (as defined in the `atmos.yaml` file)</dd>
 
     <dt>`key`</dt>
-    <dd>The exact key name or path to retrieve from the store. This is the literal key as it exists in the store, not constructed from stack/component/key patterns</dd>
+    <dd>The key name or path to retrieve from the store. It is not constructed from stack/component/key patterns, but when the store has a `prefix` configured, Atmos joins the prefix and the key before the lookup (see [Considerations](#considerations))</dd>
 
     <dt>`default-value`</dt>
     <dd>(optional) The default value to return if the key is not found in the store</dd>
@@ -152,8 +152,8 @@ vars:
 <File title="stack.yaml">
 ```yaml
 vars:
-  # Retrieve a secret by its resource ID
-  service_account: !store.get gsm projects/my-project/secrets/service-account/versions/latest
+  # Retrieve the latest version of a secret by its name (the store's project_id selects the project)
+  service_account: !store.get gsm service-account
 
   # Parse JSON secret and extract a field
   client_id: !store.get gsm oauth-config | query .client_id
@@ -162,8 +162,14 @@ vars:
 
 ### Considerations
 
-- **Exact Key Matching**: The key you provide must match exactly how it is stored in the backend, including any required
-prefix, path, or normalization specific to that store
+- **Store Prefix**: When the store configures a `prefix`, Atmos prepends it to the key, so do not repeat the prefix in the
+key. The separator depends on the backend: `<prefix>/<key>` for AWS SSM Parameter Store (with a leading `/` added when
+missing), AWS Secrets Manager, Artifactory, and HashiCorp Vault; `<prefix>:<key>` for Redis; and `<prefix>_<key>` for
+Google Secret Manager and GitHub Actions. Without a prefix, the key is used as written.
+- **Key Matching**: Apart from the prefix, the key must match how the value is stored in the backend, including any path
+or normalization specific to that store. For example, Azure Key Vault replaces characters other than letters, digits,
+and hyphens with hyphens, and Google Secret Manager always reads the latest version of the named secret in the store's
+project
 - **External Systems**: This function is ideal for interoperability with values written by external systems that don't
 follow Atmos naming conventions
 - **Performance**: Direct key access is typically faster than pattern-based retrieval since no key construction is needed

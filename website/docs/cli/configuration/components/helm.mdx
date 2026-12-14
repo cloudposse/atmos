@@ -107,8 +107,12 @@ Supported repository fields:
 </dl>
 
 Before `template`, `diff`, `apply`, or `deploy`, Atmos adds or updates these
-repositories in Helm's local repository config and downloads their indexes into
-Helm's repository cache. `delete` does not update repositories.
+repositories in an Atmos-managed repository config and downloads their indexes into
+an Atmos-managed repository cache. By default these are
+`<XDG config home>/atmos/helm/repositories.yaml` and
+`<XDG cache home>/atmos/helm/repository`, so Atmos neither reads nor changes your global
+Helm repositories. Set `HELM_REPOSITORY_CONFIG` or `HELM_REPOSITORY_CACHE` to use a
+different file or directory, such as Helm's own. `delete` does not update repositories.
 
 See the [`atmos helm`](/cli/commands/helm/usage) command and the
 [Helm stack configuration](/stacks/components/helm) for component-level fields.

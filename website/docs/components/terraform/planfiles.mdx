@@ -397,10 +397,10 @@ For enhanced security scanning, policy validation, or when binary planfiles aren
 
 ```bash
 # Generate JSON planfile for security scanning
-atmos terraform generate planfile vpc -s dev --file-template plan-{{.stack}}-{{.component}}.json
+atmos terraform generate planfile vpc -s dev --file plan-dev-vpc.json
 
 # Generate YAML planfile for human review
-atmos terraform generate planfile vpc -s dev --file-template plan-{{.stack}}-{{.component}}.yaml
+atmos terraform generate planfile vpc -s dev --format yaml --file plan-dev-vpc.yaml
 ```
 
 #### Integration with Security and Compliance Tools
@@ -409,7 +409,7 @@ JSON planfiles enable integration with security scanning and policy tools:
 
 ```bash
 # Generate JSON planfile for security scanning
-atmos terraform generate planfile vpc -s prod --file-template prod-vpc.json
+atmos terraform generate planfile vpc -s prod --file prod-vpc.json
 
 # Scan with Wiz.io or similar tools
 wiz-cli iac scan --format terraform-plan prod-vpc.json
@@ -434,18 +434,15 @@ Benefits of JSON/YAML planfiles:
 
 ### Comparing Planfiles with `atmos terraform plan-diff`
 
-Compare any two planfiles to understand differences:
+Compare two binary planfiles of a component to understand differences. `--orig` is required; when `--new` is omitted,
+Atmos runs `terraform plan` with the current configuration and compares against that:
 
 ```bash
-# Compare two JSON planfiles
-atmos terraform plan-diff --file plan1.json --file2 plan2.json
+# Compare a saved planfile with a fresh plan of the current configuration
+atmos terraform plan-diff vpc -s dev --orig=baseline.planfile
 
-# Compare different formats
-atmos terraform plan-diff --file plan1.yaml --file2 plan2.json --format yaml
-
-# Compare binary planfile with JSON (after converting)
-atmos terraform generate planfile vpc -s dev --file-template current.json
-atmos terraform plan-diff --file baseline.json --file2 current.json
+# Compare two saved planfiles
+atmos terraform plan-diff vpc -s dev --orig=plan1.planfile --new=plan2.planfile
 ```
 
 This performs a semantic comparison of the plan data structures, not a naive text diff.
@@ -716,9 +713,9 @@ For regulated environments requiring approval and audit trails:
 # Developer generates plan
 atmos terraform plan database -s prod -out=change-request-12345.planfile
 
-# Convert to JSON for compliance scanning
+# Generate a JSON planfile for compliance scanning
+# (generate planfile runs its own plan; it does not convert an existing planfile)
 atmos terraform generate planfile database -s prod \
-  --planfile change-request-12345.planfile \
   --format=json \
   --file=change-request-12345.json
 
@@ -764,7 +761,7 @@ aws s3 cp change-request-12345.planfile \
 | Scenario | Recommended Approach | Command |
 |----------|---------------------|---------|
 | Production deployment with approval | Binary planfile | `atmos terraform plan vpc -s prod` |
-| Security scanning required | JSON planfile | `atmos terraform generate planfile vpc -s prod --file-template plan.json` |
+| Security scanning required | JSON planfile | `atmos terraform generate planfile vpc -s prod --file plan.json` |
 | Using HTTP backend | Skip planfiles | `atmos terraform plan vpc -s prod --skip-planfile` |
 | Rapid development iteration | Skip planfiles | `atmos terraform deploy vpc -s dev` |
 | Compliance audit required | JSON planfile + version control | `atmos terraform generate planfile` with Git |
@@ -782,7 +779,7 @@ aws s3 cp change-request-12345.planfile \
 | Scenario | Recommended Approach | Command |
 |----------|---------------------|---------|
 | Production deployment with approval | Binary planfile | `atmos terraform plan vpc -s prod` |
-| Security scanning required | JSON planfile | `atmos terraform generate planfile vpc -s prod --file-template plan.json` |
+| Security scanning required | JSON planfile | `atmos terraform generate planfile vpc -s prod --file plan.json` |
 | Using HTTP backend | Skip planfiles | `atmos terraform plan vpc -s prod --skip-planfile` |
 | Rapid development iteration | Skip planfiles | `atmos terraform deploy vpc -s dev` |
 | Compliance audit required | JSON planfile + version control | `atmos terraform generate planfile` with Git |

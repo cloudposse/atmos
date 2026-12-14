@@ -60,37 +60,37 @@ Each provider in the `providers` map supports the following settings:
 ## Supported Providers
 
 <dl>
-  <dt>**Anthropic (Claude)** — `claude-sonnet-5`</dt>
+  <dt>**Anthropic (Claude)** - `claude-sonnet-5`</dt>
   <dd>API Key authentication. Advanced reasoning, default choice.</dd>
 
-  <dt>**OpenAI (GPT)** — `gpt-4o`</dt>
+  <dt>**OpenAI (GPT)** - `gpt-4o`</dt>
   <dd>API Key authentication. Widely available, strong general capabilities.</dd>
 
-  <dt>**Google (Gemini)** — `gemini-3.8-flash`</dt>
+  <dt>**Google (Gemini)** - `gemini-3.8-flash`</dt>
   <dd>API Key authentication. Fast responses, larger context window.</dd>
 
-  <dt>**GitHub Models** — `openai/gpt-4o-mini`</dt>
+  <dt>**GitHub Models** - `openai/gpt-4o-mini`</dt>
   <dd>GitHub token authentication. OpenAI-compatible. Zero-secret option for CI — in GitHub Actions the built-in `GITHUB_TOKEN` works with `permissions: models: read`.</dd>
 
-  <dt>**xAI (Grok)** — `grok-4-latest`</dt>
+  <dt>**xAI (Grok)** - `grok-4-latest`</dt>
   <dd>API Key authentication. OpenAI-compatible, real-time knowledge.</dd>
 
-  <dt>**OpenRouter** — `deepseek/deepseek-chat`</dt>
+  <dt>**OpenRouter** - `deepseek/deepseek-chat`</dt>
   <dd>API Key authentication (`OPENROUTER_API_KEY`). OpenAI-compatible router across hundreds of models — set `model` to a provider-prefixed slug (e.g. `anthropic/claude-sonnet-4-5`, `openai/gpt-4o`) to switch models without changing providers.</dd>
 
-  <dt>**DeepSeek** — `deepseek-chat`</dt>
+  <dt>**DeepSeek** - `deepseek-chat`</dt>
   <dd>API Key authentication (`DEEPSEEK_API_KEY`). OpenAI-compatible. Low-cost; use `deepseek-reasoner` for the reasoning model.</dd>
 
-  <dt>**Z.AI (GLM)** — `glm-5.3`</dt>
+  <dt>**Z.AI (GLM)** - `glm-5.3`</dt>
   <dd>API Key authentication (`ZAI_API_KEY`). OpenAI-compatible endpoint for Zhipu GLM models.</dd>
 
-  <dt>**Ollama (Local)** — `llama4`</dt>
+  <dt>**Ollama (Local)** - `llama3.3:70b`</dt>
   <dd>No authentication (local). Privacy, offline use, zero API costs.</dd>
 
-  <dt>**AWS Bedrock** — `global.anthropic.claude-sonnet-5`</dt>
+  <dt>**AWS Bedrock** - `global.anthropic.claude-sonnet-5`</dt>
   <dd>AWS Credentials authentication. Enterprise security, AWS integration.</dd>
 
-  <dt>**Azure OpenAI** — `gpt-4o`</dt>
+  <dt>**Azure OpenAI** - `gpt-4o`</dt>
   <dd>API Key / Azure AD authentication. Enterprise compliance, Azure integration.</dd>
 </dl>
 
@@ -384,9 +384,17 @@ ai:
       model: "llama4"
       # base_url defaults to http://localhost:11434/v1
       # No api_key needed for local instances
+```
+</File>
 
-    # Remote Ollama server
-    ollama-remote:
+Provider keys are fixed names, so a second key such as `ollama-remote` is ignored. To use a remote Ollama
+server, set `base_url` on the `ollama` provider itself:
+
+<File title="atmos.yaml">
+```yaml
+ai:
+  providers:
+    ollama:
       model: "llama4"
       base_url: "http://<server-ip>:11434/v1"
 ```

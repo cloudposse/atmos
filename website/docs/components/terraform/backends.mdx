@@ -163,7 +163,7 @@ You can create different backends per Organizational Unit, region, account group
 
 ## Multiple Component Instances
 
-When you deploy multiple instances of the same Terraform component to the same environment, each instance needs its own state. Atmos handles this automatically by using the Atmos component name as the `workspace_key_prefix`.
+When you deploy multiple instances of the same Terraform component to the same environment, each instance needs its own state. Atmos handles this automatically: the instances share the same `workspace_key_prefix`, and each instance gets its own Terraform workspace.
 
 <Terminal>
 ```yaml
@@ -187,7 +187,9 @@ components:
 ```
 </Terminal>
 
-Atmos generates separate `workspace_key_prefix` values (`vpc-1` and `vpc-2`), ensuring each instance has its own state file.
+When `workspace_key_prefix` is not set explicitly, Atmos derives it from `metadata.name`, then `metadata.component`, then the Atmos component name, in that order. Both `vpc/1` and `vpc/2` set `metadata.component: vpc`, so both get `workspace_key_prefix: vpc`.
+
+The state is still separated per instance, because each instance gets its own Terraform workspace. For a component that sets `metadata.component`, the default workspace is `<stack>-<component>` with `/` replaced by `-` (for example, `plat-ue2-dev-vpc-1` and `plat-ue2-dev-vpc-2`), so each instance has its own state file under `vpc/`.
 
 :::tip
 For more patterns on multiple component instances, see [Multiple Component Instances](/design-patterns/inheritance-patterns/multiple-component-instances).

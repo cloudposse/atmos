@@ -28,7 +28,12 @@ dependencies, and be included in affected runs.
 
 <dl>
   <dt>[`metadata`](/stacks/components/component-metadata)</dt>
-  <dd>Component behavior, inheritance, and base component selection.</dd>
+  <dd>Component behavior, inheritance, and base component selection. A component with
+  `metadata.locked: true` rejects the commands that change a deployed stack: `apply`/`deploy`,
+  `delete`, `changeset execute`, `stackset create`, `stackset update`, and `stackset delete`.
+  Previews and reads, such as `diff`/`plan`, still run. A component with `metadata.enabled: false`
+  is skipped by every CloudFormation command, including `render`, `validate`, and `fmt`; the
+  command exits 0 and logs the skip only at the `Info` log level.</dd>
 
   <dt>[`vars`](/stacks/vars)</dt>
   <dd>Variables available to stack template rendering.</dd>
@@ -49,8 +54,8 @@ dependencies, and be included in affected runs.
 
   <dt>[`hooks`](/stacks/hooks)</dt>
   <dd>Lifecycle hooks for `diff`/`plan`, `apply`/`deploy`, `delete`,
-  `drift detect`, and `drift describe`. Other CloudFormation commands do not
-  fire hooks. See [CloudFormation lifecycle hooks](#lifecycle-hooks).</dd>
+  `drift detect`, `drift describe`, `changeset create`, and `changeset execute`.
+  Other CloudFormation commands do not fire hooks. See [CloudFormation lifecycle hooks](#lifecycle-hooks).</dd>
 
   <dt>`source`</dt>
   <dd>
@@ -131,8 +136,9 @@ dependencies, and be included in affected runs.
   <dt>`stack_policy`</dt>
   <dd>
     Protects specific resources from update during `UpdateStack`. Provide the
-    policy one of two mutually exclusive ways; setting both `file` and `body`
-    is a validation error:
+    policy one of two mutually exclusive ways. Setting both `file` and `body`
+    is an error when a command runs for the component, including with `--dry-run`;
+    `atmos validate stacks` does not report it:
 
     - `stack_policy.file` — the path to a stack policy JSON document, relative
       to the component directory under the base path. Atmos uses the file verbatim.
@@ -154,7 +160,10 @@ dependencies, and be included in affected runs.
   <dd>SNS topic ARNs that CloudFormation publishes stack events to.</dd>
 
   <dt>`disable_rollback`</dt>
-  <dd>Prevents automatic rollback on stack creation failure.</dd>
+  <dd>Prevents automatic rollback when a deployment fails. On stack creation, the
+  failed stack and its resources are kept (`OnStackFailure: DO_NOTHING`). On an
+  update, the change set executes with `DisableRollback`, so a failed update is
+  not rolled back either.</dd>
 
   <dt>`termination_protection`</dt>
   <dd>
@@ -196,8 +205,9 @@ components:
       path: template.yaml
 ```
 
-The deadline begins when Atmos dispatches the remote operation, after authentication, source
-provisioning, and before hooks. It covers the operation's API calls, changeset preparation, and
+The deadline begins when Atmos dispatches the remote operation, which happens after
+authentication, source provisioning, and the `before` hooks have run. Time spent in `before`
+hooks does not count toward the deadline. It covers the operation's API calls, changeset preparation, and
 waiting for completion. For an interactive apply, time spent reviewing the preview and confirming
 also counts toward the deadline. After hooks still run with the operation's outcome.
 
@@ -310,6 +320,11 @@ parameters:
   - ParameterKey: DatabasePassword
     UsePreviousValue: true
 ```
+
+`UsePreviousValue` applies only to updates. When the stack does not exist yet,
+Atmos rejects a `UsePreviousValue: true` entry before creating the change set,
+because there is no previous value to reuse. Supply a `ParameterValue` for the
+first deployment, then switch to `UsePreviousValue` on later updates.
 
 ## Lifecycle Hooks
 
@@ -520,9 +535,11 @@ hooks:
 List `before.aws/cloudformation.changeset-execute` as well if the changeset
 might be created by a different run and you want the archive rebuilt on execute.
 
-The upload uses the component's resolved AWS identity. An S3 delivery target's
-identity applies to template delivery, so grant the component identity access
-to the artifact bucket as well. Unchanged artifacts are skipped; template asset
+The `publish` step uploads with the component's resolved AWS identity unless its
+`target` sets `auth.identity`; an explicit `--identity` takes precedence over both.
+The `auth` block of an S3 target under `provision.targets` applies only to
+template packaging and delivery, not to this hook, so grant the identity the
+hook uses access to the artifact bucket. Unchanged artifacts are skipped; template asset
 references must still be configured explicitly.
 
 For a runnable build, test, publish, and deploy pipeline, see the
@@ -689,7 +706,9 @@ provision:
 ```
 
 CloudFormation workdirs require `source`. Enabling a workdir for a local
-component without a source fails validation. Remove the setting or add a source.
+component without a source is an error when a command runs for the component,
+including `render` and `--dry-run`; `atmos validate stacks` does not report it.
+Remove the setting or add a source.
 
 :::note Vendoring manifests
 CloudFormation components use `source` for remote templates. They do not support
@@ -751,7 +770,9 @@ direct target `default` replaces the implicit target.
 
   <dt>`region` <em>(required for template uploads)</em></dt>
   <dd>Bucket region. Atmos uses it to construct the HTTPS template URL passed
-  to CloudFormation.</dd>
+  to CloudFormation. The `backend` commands do not require it: when the target
+  omits `region`, they use the component's `region`, then the region of the
+  active identity.</dd>
 
   <dt>`prefix`</dt>
   <dd>Object-key prefix. Leading and trailing slashes are removed.</dd>
@@ -768,7 +789,8 @@ provision:
 ```
 
 Uploads use `<prefix>/<stack>/<component>/template-<digest>.yaml` and a
-`.metadata.json` sidecar. Atmos reuses an object when its key and digest match,
+`.metadata.json` sidecar. `<digest>` is the first 12 hexadecimal characters of
+the template body's SHA-256; the sidecar records the full digest. Atmos reuses an object when its key and digest match,
 so repeated uploads do not create extra versions of identical templates.
 A publish-only `apply --target artifacts` reports both the S3 URI and HTTPS URL.
 
