@@ -1,6 +1,6 @@
 # PRD: Atmos Certifications on atmos.tools
 
-## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review; ACAP-001 (phase 3), ACS-SEC-001 and ACS-CICD-001 (phase 4) written as drafts (2026-12-12, 2026-12-13); ACS-K8S-001 (phase 5) written as a draft (2026-12-13); ACS-AI-001 (phase 5) written as a draft (2026-12-13); ACS-CFN-001 (phase 5) in progress
+## Status: Accepted (2026-12-11). Phase 1 implemented (2026-12-12); phase 2 (ACA-001 to `beta`) in review; ACAP-001 (phase 3), ACS-SEC-001 and ACS-CICD-001 (phase 4) written as drafts (2026-12-12, 2026-12-13); ACS-K8S-001 (phase 5) written as a draft (2026-12-13); ACS-AI-001 (phase 5) written as a draft (2026-12-13); ACS-CFN-001 (phase 5) written as a draft (2026-12-13)
 
 Branch: `aknysh/atmos-certs`. The 2026-12-11 authoring guide (see References) decided the lineup and the
 authoring process. This PRD reviews that lineup, proposes changes to it, and defines how certifications live in this

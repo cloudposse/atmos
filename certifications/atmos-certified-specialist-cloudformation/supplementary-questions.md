@@ -2,10 +2,10 @@
 
 These are advanced and edge-case questions. Take them after the four practice exams: they test the same objectives,
 with harder details such as how the operation `timeout` behaves, what a StackSet takes from the component and its
-target, deleting a shared packaging bucket, a stack without Outputs, `fmt --check` in CI, the legacy region setting,
-preview changesets, Output values as strings, a failed changeset execution, target identities, single-file and
-directory sources, stack tags in the AWS CLI list form, when a stack policy is installed, reading drift details and
-the `template`/`path` rule, all under the `2026-12` edition.
+target, deleting a shared packaging bucket, a stack without Outputs, `fmt --check` in CI, moving off the legacy region
+setting, preview changesets, Output values as strings, a failed changeset execution, target identities, single-file
+and directory sources, stack tags in the AWS CLI list form, when a stack policy is installed, reading drift details
+and the `template`/`path` rule, all under the `2026-12` edition.
 
 > **Instructions:** Choose the best answer for each question. Questions marked (Select TWO) or (Select THREE)
 > require that number of answers. Correct answers are in **bold** and marked with <-.
@@ -36,20 +36,19 @@ A CloudFormation component sets `timeout: 20m`, and an engineer deploys it with
 ### Question 2
 <!-- objective: 4.1 -->
 
-A component declares `stack_name: org-guardrails`, `role_arn: arn:aws:iam::111111111111:role/cfn-deployer`, and one
-`kind: aws/stackset` target with `administration_role_arn` and `execution_role_name`. An engineer runs
-`atmos aws cloudformation stackset create guardrails -s core-gbl-root`. Which statement is correct?
+A component declares `stack_name: org-guardrails` and one `kind: aws/stackset` target with `administration_role_arn`
+and `execution_role_name`. An engineer runs `atmos aws cloudformation stackset create guardrails -s core-gbl-root`.
+Which statement is correct?
 
 - a) The StackSet is named `guardrails` after the component, and `stack_name` names only direct stacks
-- b) The component's `role_arn` is sent as the StackSet administration role in place of the target's ARN
-- c) Accounts added to the target's `accounts` list later get instances on the next `stackset update`
+- b) The StackSet is named `org-guardrails`, and the administration role is the identity Atmos signs in with
+- c) The StackSet is named `org-guardrails-set`, a suffix that keeps it apart from a direct stack
 - **d) The StackSet is named `org-guardrails`, and the target supplies its administration role** <-
 
-> **Explanation:** The stackset commands name the StackSet with the component's `stack_name` (`stackset delete` and
-> `stackset instances` use it directly), and the create request takes the administration role and execution role
-> name from the StackSet target, not from the component's `role_arn`, which is the role CloudFormation assumes for a
-> direct stack. `stackset update` updates the existing instances without changing their account or region
-> membership, so it does not add instances for newly listed accounts.
+> **Explanation:** The stackset commands name the StackSet with the component's `stack_name`, and `stackset delete`
+> and `stackset instances` use the same name, with no suffix added. The create request takes the administration role
+> ARN and the execution role name from the StackSet target. The identity Atmos signs in with only makes the API calls
+> and is not sent as the administration role.
 
 ---
 
@@ -121,37 +120,26 @@ A CI job runs `atmos aws cloudformation fmt queue -s dev --check`. What does the
 ### Question 6
 <!-- objective: 1.1 fixture: q0166 -->
 
-A stack manifest still uses the deprecated region setting on two components (templates omitted):
+`atmos validate stacks` warns that the `queue` component sets the deprecated `settings.aws_cloudformation.region`.
+The manifest sets the type default below, and the team wants `queue` to stay in `ap-south-1` without the
+deprecated key:
 
 ```yaml
 aws/cloudformation:
   region: eu-north-1
-components:
-  aws/cloudformation:
-    queue:
-      stack_name: dev-queue
-      settings:
-        aws_cloudformation:
-          region: ap-south-1
-    topic:
-      stack_name: dev-topic
-      region: eu-central-1
-      settings:
-        aws_cloudformation:
-          region: ap-south-1
 ```
 
-Which regions does `atmos describe component` resolve for `queue` and `topic`?
+Which entry on the `queue` component does that?
 
-- **a) `queue`: `ap-south-1`; `topic`: `eu-central-1`** <-
-- b) `queue`: `eu-north-1`; `topic`: `eu-central-1`
-- c) `queue`: `ap-south-1`; `topic`: `ap-south-1`
-- d) `queue`: `eu-north-1`; `topic`: `ap-south-1`
+- **a) `region: ap-south-1` directly on the component** <-
+- b) `vars: {region: ap-south-1}`, the place most components read inputs from
+- c) `settings: {region: ap-south-1}`, the deprecated key without its group
+- d) `providers: {aws: {region: ap-south-1}}`, as in a Terraform component
 
-> **Explanation:** The legacy `settings.aws_cloudformation.region` still works with a deprecation warning, and Atmos
-> normalizes it to `region` in each scope before the scopes merge. A component-level legacy value therefore still
-> beats the type default `eu-north-1`, and when both spellings appear at the same scope, `region` wins over the legacy
-> key. Migrate with `atmos doctor --only=cloudformation-region --fix`.
+> **Explanation:** A CloudFormation component reads its region only from the top-level `region` key, so
+> `region: ap-south-1` on `queue` overrides the type default. `vars.region` and `settings.region` are not read, so
+> the component would fall back to `eu-north-1`. A CloudFormation component has no `providers` section, and
+> `atmos validate stacks` rejects it.
 
 ---
 
@@ -297,7 +285,7 @@ What happens, and how can the team keep using its AWS CLI tags file `tags.json`?
 > **Explanation:** Stack `tags` must be a map of tag names to values. The list form is rejected, by
 > `atmos validate stacks` and by every operation before any AWS call, so a stack is never deployed untagged by
 > accident, and Atmos does not convert it. To reuse the file, reshape it with an `!include` YQ expression such as
-> `".[] as $t ireduce ({}; .[$t.Key] = $t.Value)"`.
+> `".[] as $tag ireduce ({}; .[$tag.Key] = $tag.Value)"`.
 
 ---
 
@@ -331,15 +319,15 @@ updated with `atmos aws cloudformation apply db -s prod`. When does Atmos instal
 
 What does the output tell you?
 
-- **a) The template sets `enabled`, the live value is `disabled`, and the rest are `IN_SYNC`** <-
-- b) The live value is `enabled`, the template sets `disabled`, and the rest are `IN_SYNC`
-- c) This run started a new detection, which found drift only on the `FeatureFlag` resource
-- d) The template sets `enabled`, the live value is `disabled`, and the rest were not checked
+- **a) The template and parameters set `enabled`, and the deployed parameter now has `disabled`** <-
+- b) The deployed parameter has `enabled`, and the template and parameters set `disabled`
+- c) This run started a new drift detection, which found drift only on `FeatureFlag`
+- d) The five unlisted resources were deleted outside CloudFormation since the last deploy
 
-> **Explanation:** `drift describe` prints only resources whose status is not `IN_SYNC`, so the five unlisted
-> resources are in sync; a resource that was not checked would be printed with its status. Each property line shows
-> the expected value from the template and parameters, then the actual value in the deployed resource. The command
-> reads the results of the last detection and does not start one; `drift detect` does that.
+> **Explanation:** Each property line shows the expected value from the template and parameters, then the actual
+> value of the deployed resource, so the parameter was changed to `disabled` outside CloudFormation. `drift describe`
+> reads the results of the last detection and does not start one; `drift detect` does that. It prints every resource
+> whose status is not `IN_SYNC`, so a `DELETED` resource would have its own line.
 
 ---
 

@@ -1,0 +1,15 @@
+vars:
+  stage: staging
+aws/cloudformation:
+  region: eu-north-1
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: staging-queue
+      providers:
+        aws:
+          region: ap-south-1
+      template:
+        Resources:
+          Jobs:
+            Type: AWS::SQS::Queue

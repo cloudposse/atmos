@@ -3,9 +3,12 @@ checks:
   - args: [describe, component, queue, -s, dev, --format, json]
     query: region
     equals: ap-south-1
-  - args: [describe, component, topic, -s, dev, --format, json]
+  - args: [describe, component, queue-vars, -s, dev, --format, json]
     query: region
-    equals: eu-central-1
+    equals: eu-north-1
+  - args: [describe, component, queue-settings, -s, dev, --format, json]
+    query: region
+    equals: eu-north-1
   - args: [validate, stacks]
-    exit_code: 0
-    output_contains: ["aws_cloudformation.region is deprecated"]
+    exit_code: 1
+    output_contains: ["'providers'"]

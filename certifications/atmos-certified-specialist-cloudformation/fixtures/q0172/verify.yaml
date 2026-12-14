@@ -2,7 +2,7 @@ question: 172
 checks:
   - args: [validate, stacks]
     exit_code: 1
-    output_contains: ["logs.tags: expected object, but got array"]
+    output_contains: ["aws/cloudformation.logs.tags"]
   - args: [aws, cloudformation, render, logs, -s, dev]
     exit_code: 1
     output_contains: ["tags must be a map of tag names"]

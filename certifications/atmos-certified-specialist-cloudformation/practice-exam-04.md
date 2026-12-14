@@ -49,18 +49,18 @@ The active identity resolves to region `us-east-2`. In which region does
 A platform team adds `atmos aws cloudformation watch` to its incident runbooks. Which THREE statements about `watch`
 are true? (Select THREE)
 
-- **a) It can attach to a stack update that was started from the AWS Console or by another pipeline** <-
+- **a) It never asks for confirmation and has no `--auto-approve` flag, because it changes nothing** <-
 - b) It fails with an error when the stack has no operation in progress
 - **c) When the last operation of the stack has already finished, it returns without waiting** <-
 - d) Pressing Ctrl+C while it streams cancels the stack update in CloudFormation
 - **e) With `--all`, `--stack` is an optional filter and components are processed in dependency order** <-
 - f) It reads the component's local template, provisioning its `source` first, before it attaches to the stack
 
-> **Explanation:** `watch` streams the events of an existing operation until it reaches a terminal status, whoever
-> started it, and an operation that has already finished is accepted at once instead of being an error. Bulk
-> selection turns `--stack` into an optional filter and keeps dependency order. Ctrl+C only stops Atmos from waiting
-> and does not cancel the update in AWS, and `watch` acts on the deployed stack by name, so it never loads the local
-> template or provisions a `source`.
+> **Explanation:** `watch` only observes, so it never prompts and does not register `--auto-approve`. It streams the
+> events of an existing operation until a terminal status, and an operation that has already finished is accepted at
+> once instead of being an error. Bulk selection turns `--stack` into an optional filter and keeps dependency order.
+> Ctrl+C only stops Atmos from waiting and cancels nothing in AWS, and `watch` acts on the deployed stack by name, so
+> it never loads the local template or provisions a `source`.
 
 ---
 
@@ -100,7 +100,7 @@ Before a change window, a reviewer creates a named change set for `vpc` in `prod
 with any others on the stack. Which TWO statements about `changeset create` and `changeset list` are correct?
 (Select TWO)
 
-- a) `changeset list` also shows the temporary change sets that earlier `plan` runs created for the stack
+- a) `changeset list` prints the predicted resource changes of each change set, the way `diff` does
 - **b) `changeset create` prints the predicted changes, the same summary `diff` shows, and the name of the kept change set** <-
 - c) `changeset create` prints only the change set ARN, so `changeset list` is needed to see the predicted changes
 - **d) `changeset list vpc -s prod` prints one line per change set of that stack, or one line saying there are none** <-
@@ -108,9 +108,8 @@ with any others on the stack. Which TWO statements about `changeset create` and 
 
 > **Explanation:** `changeset create` shows the predicted changes with the same summary as `diff` and, when the change
 > set is kept, prints its name for a later `changeset execute`. `changeset list` queries the component's own stack and
-> prints the name, status and description of each change set, or a single "no changesets" line. The change sets that
-> `plan` and `diff` create are deleted after rendering, so they are not listed, and `list` needs a component or a
-> selection flag rather than scanning the whole account.
+> prints only the name, status and description of each change set, or a single "no changesets" line, without the
+> predicted changes. `list` needs a component or a selection flag rather than scanning the whole account.
 
 ---
 
@@ -251,7 +250,7 @@ provision:
       region: us-east-1
 ```
 
-There is no `provision.backend` block and no `backend_type`. What does
+There is no `provision.backend` block and no `backend_type`, and the bucket does not exist yet. What does
 `atmos aws cloudformation backend create vpc -s dev` do?
 
 - **a) It provisions the target's bucket; `provision.backend.enabled` matters only to `apply` and `deploy`** <-
@@ -624,18 +623,19 @@ Which TWO statements about choosing what `atmos aws cloudformation list` and `tr
 ### Question 25
 <!-- objective: 3.2 -->
 
-The `vpc` component in Atmos stack `plat-ue2-prod` sets `stack_name: network-prod-vpc`. A component in
-`plat-ue2-dev` needs the `VpcId` Output of that stack. Which reference reads it?
+The catalog defines the `vpc` component with `stack_name: "{{ .vars.stage }}-vpc"`, and both Atmos stacks `dev`
+(`stage: dev`) and `prod` (`stage: prod`) import it. A component in `dev` reads
+`!aws.cloudformation.output vpc prod VpcId`. Which CloudFormation stack does the function read?
 
-- a) `!aws.cloudformation.output vpc network-prod-vpc VpcId`
-- b) `!aws.cloudformation.output network-prod-vpc VpcId`
-- c) `!aws.cloudformation.output vpc {{ .stack }} VpcId`, because the function resolves `.stack` to the producer's stack
-- **d) `!aws.cloudformation.output vpc plat-ue2-prod VpcId`** <-
+- a) `dev-vpc`, because templates in `stack_name` render with the consumer's vars
+- b) `prod-vpc`, but only when the consumer itself is deployed with `-s prod`
+- c) None: the lookup fails, because a templated `stack_name` cannot be resolved for another stack
+- **d) `prod-vpc`, the producer's `stack_name` rendered in the `prod` Atmos stack** <-
 
-> **Explanation:** In the three-argument form, the middle argument is the Atmos stack: Atmos describes `vpc` in
-> `plat-ue2-prod` and reads the CloudFormation stack named by its own `stack_name`. A CloudFormation stack name is
-> neither a component nor an Atmos stack, so it selects nothing. Go templates are rendered before the function runs, so
-> `{{ .stack }}` becomes the consumer's own stack, `plat-ue2-dev`.
+> **Explanation:** In the three-argument form, Atmos describes `vpc` in the Atmos stack `prod` with templates
+> processed, then reads the CloudFormation stack named by the resolved `stack_name`. The producer's templates render
+> with the producer's own vars, so the consumer's `stage: dev` plays no part. The consumer can run in any stack, and a
+> templated `stack_name` is resolved like any other producer setting.
 
 ---
 
@@ -854,21 +854,19 @@ with "packaging is ambiguous". Which change makes Atmos package the template thr
 ---
 
 ### Question 37
-<!-- objective: 5.3 fixture: q0157 -->
+<!-- objective: 5.3 -->
 
-The `api` stack was deployed from a SAM template with `Transform: AWS::Serverless-2016-10-31`. An engineer wants the
-template exactly as it was submitted, with its `Transform` line, to diff it against the source file. Which command
-fits?
+The `search` component in Atmos stack `dev` has never been deployed. What does
+`atmos aws cloudformation get template search -s dev --original` do?
 
-- a) `atmos aws cloudformation get template api -s prod`, whose default is the submitted template
-- b) `atmos aws cloudformation render api -s prod`, because Atmos expands transforms before deploying
-- c) `atmos aws cloudformation get template api -s prod --processed`, then remove the expanded resources
-- **d) `atmos aws cloudformation get template api -s prod --original`** <-
+- a) It prints the local `template.yaml`, because no deployed template exists yet
+- b) It prints an empty template and exits 0, because nothing was submitted yet
+- c) It fails with the raw AWS validation error and no hint about what to do
+- **d) It fails with a stack-not-found error whose hint points at `apply`** <-
 
-> **Explanation:** By default, `get template` asks CloudFormation for the processed template, the one after all
-> transforms were expanded, and re-serializes it as YAML. `--original` returns the body as submitted, byte for byte,
-> including the `Transform` declaration. Transforms are expanded by CloudFormation, not by Atmos `render`, and
-> `get template` has no `--processed` flag.
+> **Explanation:** `get template` reads the template of the deployed stack from CloudFormation and never falls back to
+> the local file. When the stack does not exist, Atmos reports a stack-not-found error with a hint to deploy the stack
+> first with `atmos aws cloudformation apply`. It neither succeeds with empty output nor shows the AWS error alone.
 
 ---
 

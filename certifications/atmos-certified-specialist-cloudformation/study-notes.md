@@ -1104,7 +1104,7 @@ provision:
 |---|---|
 | Source download (including for `render` and `fmt`) | The component's resolved identity |
 | S3 upload of an oversized template, automatic bucket creation, `backend` commands | The `kind: aws/s3` target's identity |
-| Direct stack operations (create and execute the change set) | The selected or default `aws/cloudformation` target's identity |
+| Direct stack operations (plan, apply, delete, change sets, output, drift, logs, watch, get) | The selected or default `aws/cloudformation` target's identity |
 | Cross-component output reference | The producer's default direct target's declared identity (3.2) |
 | `stackset create`, `stackset update` | The selected StackSet target's identity |
 | `stackset delete`, `stackset instances` | The component/CLI identity: pass `--identity=<admin>` for another account |

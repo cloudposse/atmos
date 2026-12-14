@@ -1,8 +1,0 @@
-vars:
-  stage: prod
-components:
-  aws/cloudformation:
-    api:
-      stack_name: prod-api
-      path: template.yaml
-      capabilities: [CAPABILITY_IAM, CAPABILITY_AUTO_EXPAND]

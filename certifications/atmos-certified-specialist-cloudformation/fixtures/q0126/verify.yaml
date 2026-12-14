@@ -8,4 +8,4 @@ checks:
     exit_code: 1
     output_contains: ["unknown flag --auto-approve"]
   - args: [aws, cloudformation, deploy, --help=all]
-    output_contains: ["Skip interactive confirmation. (default true)"]
+    output_contains: ["--auto-approve to true"]

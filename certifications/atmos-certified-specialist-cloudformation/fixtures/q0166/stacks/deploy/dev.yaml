@@ -6,20 +6,24 @@ components:
   aws/cloudformation:
     queue:
       stack_name: dev-queue
-      settings:
-        aws_cloudformation:
-          region: ap-south-1
+      region: ap-south-1
       template:
         Resources:
           Jobs:
             Type: AWS::SQS::Queue
-    topic:
-      stack_name: dev-topic
-      region: eu-central-1
-      settings:
-        aws_cloudformation:
-          region: ap-south-1
+    queue-vars:
+      stack_name: dev-queue-vars
+      vars:
+        region: ap-south-1
       template:
         Resources:
-          Alerts:
-            Type: AWS::SNS::Topic
+          Jobs:
+            Type: AWS::SQS::Queue
+    queue-settings:
+      stack_name: dev-queue-settings
+      settings:
+        region: ap-south-1
+      template:
+        Resources:
+          Jobs:
+            Type: AWS::SQS::Queue

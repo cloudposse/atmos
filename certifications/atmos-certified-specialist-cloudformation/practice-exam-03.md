@@ -458,49 +458,37 @@ run already deleted the StackSet. What happens?
 ### Question 19
 <!-- objective: 2.3 -->
 
-A team adds `termination_protection: true` to the `vault` component without changing its template or parameters, and
-runs `atmos aws cloudformation apply vault -s prod --auto-approve`. What happens?
+The `vault` component declares a `kind: aws/s3` target named `artifacts`, and its bucket exists. A CI job, where
+stdin is not a terminal, runs `atmos aws cloudformation apply vault -s prod --target artifacts` without
+`--auto-approve`. What happens?
 
-- a) Atmos stops as soon as it finds no change, so protection waits for the next template change
-- **b) Atmos prints `No changes`, deletes the empty change set, enables protection and shows outputs** <-
-- c) Atmos executes the empty change set anyway, so that the new setting reaches the stack
-- d) Atmos exits non-zero so that the CI job notices that nothing was deployed
+- a) It fails before uploading and asks for `--auto-approve`, as `apply` does without a terminal
+- **b) It uploads the template and reports its S3 URI and HTTPS URL, without a prompt** <-
+- c) It previews a change set for the stack first, then uploads the template without executing it
+- d) It uploads the template, then exits non-zero because no stack was deployed
 
-> **Explanation:** For an empty change set, `apply` prints `No changes` and deletes it, but it still runs the
-> follow-up steps: it enables configured termination protection and shows the stack outputs, then exits 0. The empty
-> change set is never executed, and a no-op run is a success, not a failure.
+> **Explanation:** Only a direct stack deployment asks the stack-change question, so only it needs `--auto-approve`
+> without a terminal. Selecting a `kind: aws/s3` target makes `apply` publish-only: it uploads the template, reports
+> the S3 URI and the HTTPS URL, and changes no stack, so it creates no change set. A successful publish is a success,
+> even though no stack was deployed.
 
 ---
 
 ### Question 20
 <!-- objective: 1.2 fixture: q0100 -->
 
-A team is migrating away from `timeout_in_minutes`. During the migration, `deploy/dev.yaml` declares:
+The `ingest` component still sets the deprecated `timeout_in_minutes: 45`. The team replaces it with the current
+`timeout` field and wants to keep the 45-minute operation deadline. Which entry does that?
 
-```yaml
-timeout: 2h
-aws/cloudformation:
-  timeout_in_minutes: 45
-components:
-  aws/cloudformation:
-    batch-defaults:
-      metadata: { type: abstract, component: batch }
-      timeout: 20m
-    ingest:   { metadata: { component: batch }, stack_name: dev-ingest, path: template.yaml }
-    export:   { metadata: { component: batch, inherits: [batch-defaults] }, stack_name: dev-export, path: template.yaml }
-    archive:  { metadata: { component: batch }, stack_name: dev-archive, path: template.yaml, timeout: 10m, timeout_in_minutes: 99 }
-```
+- **a) `timeout: 45m`** <-
+- b) `timeout: 45`, because `timeout` keeps the minute unit of the field it replaces
+- c) `timeout: "45 minutes"`, because the unit has to be spelled out in full
+- d) `timeout: {minutes: 45}`, the structured form that replaces the minute field
 
-What does `atmos describe component <name> -s dev` show for `timeout` of `ingest`, `export` and `archive`?
-
-- **a) `45m`, `20m` and `10m`** <-
-- b) `2h`, `20m` and `99m`
-- c) `45m`, `45m` and `10m`
-- d) `2h`, `2h` and `99m`
-
-> **Explanation:** The deprecated `timeout_in_minutes: N` is normalized at its own scope to `timeout: Nm`, so the type
-> level supplies `45m`, which beats the stack root `2h` for `ingest`. `export` inherits `20m` from its base, which beats
-> the type level. When both spellings are set at the same scope, `timeout` wins, so `archive` keeps `10m`.
+> **Explanation:** `timeout` takes an Atmos duration such as `45m`, `1h30m`, `2d` or `PT2H`, so `45m` keeps the
+> deadline. A bare number is read as seconds, so `timeout: 45` would allow only 45 seconds. A spelled-out unit such as
+> `45 minutes` and a map are not valid durations, so every CloudFormation command for the component, `--dry-run`
+> included, fails with "invalid duration format".
 
 ---
 
@@ -581,12 +569,12 @@ producer `vpc` in the same Atmos stack resolves `region: us-east-1`. Where does 
 - a) In `us-west-2`, so the reference needs a fourth argument that names `us-east-1`
 - b) Nowhere, because cross-region references are not supported; copy the value into `vars`
 - **c) In `us-east-1`, the producer's resolved region, with no extra setting** <-
-- d) In the region from `settings.aws_cloudformation.region`, which must be set on the consumer
+- d) In the active identity's region, because an output lookup ignores the components' regions
 
 > **Explanation:** The lookup uses the producer's resolved `region`, the same inherited value its CloudFormation
 > commands use, so a consumer in another region reads it with no extra setting. The function takes only a component,
-> an optional stack and an Output key, with no region argument. The `settings.aws_cloudformation.region` spelling is
-> deprecated and would not describe the producer anyway.
+> an optional stack and an Output key, with no region argument. The active identity's region applies only when the
+> producer resolves no region of its own.
 
 ---
 
@@ -803,7 +791,7 @@ happens when `apply` needs to upload an oversized template through this target?
 ---
 
 ### Question 35
-<!-- objective: 3.3 fixture: q0115 -->
+<!-- objective: 3.3 -->
 
 The deployed stack `network-dev` of the `network` component contains a nested stack resource `SubnetsStack` of type
 `AWS::CloudFormation::Stack`. What does `atmos aws cloudformation tree network -s dev` print?

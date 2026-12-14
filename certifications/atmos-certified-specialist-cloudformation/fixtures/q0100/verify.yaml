@@ -3,9 +3,11 @@ checks:
   - args: [describe, component, ingest, -s, dev, --format, json]
     query: timeout
     equals: 45m
-  - args: [describe, component, export, -s, dev, --format, json]
-    query: timeout
-    equals: 20m
-  - args: [describe, component, archive, -s, dev, --format, json]
-    query: timeout
-    equals: 10m
+  - args: [aws, cloudformation, plan, ingest, -s, dev, --dry-run]
+    output_contains: [configuration validated]
+  - args: [aws, cloudformation, plan, ingest-words, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [invalid duration format]
+  - args: [aws, cloudformation, plan, ingest-map, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: [invalid duration format]

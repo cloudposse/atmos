@@ -1,6 +1,0 @@
-question: 115
-checks:
-  - args: [aws, cloudformation, tree, --help]
-    output_contains: ["nested-stack", "AWS::CloudFormation::Stack"]
-  - args: [aws, cloudformation, render, network, -s, dev]
-    output_contains: ["Type: AWS::CloudFormation::Stack"]

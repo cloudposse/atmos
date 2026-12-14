@@ -4,7 +4,7 @@ components:
   aws/cloudformation:
     logs:
       stack_name: prod-logs
-      tags: !include 'tags.json ".[] as $t ireduce ({}; .[$t.Key] = $t.Value)"'
+      tags: !include 'tags.json ".[] as $tag ireduce ({}; .[$tag.Key] = $tag.Value)"'
       template:
         Resources:
           Group:

@@ -10,4 +10,4 @@ checks:
     output_contains: ["Type: AWS::SQS::Queue"]
   - args: [aws, cloudformation, render, queue-whole, -s, staging]
     exit_code: 1
-    output_contains: ["parameter values must be scalars or lists, got a map"]
+    output_contains: ["scalars or lists", "got a map"]

@@ -1,9 +1,0 @@
-question: 157
-checks:
-  - args: [aws, cloudformation, get, template, --help=all]
-    output_contains: ["fully-processed template", "Fetch the user-submitted template instead of the processed one."]
-  - args: [aws, cloudformation, get, template, --processed, --help]
-    exit_code: 1
-    output_contains: ["unknown flag --processed"]
-  - args: [aws, cloudformation, render, api, -s, prod]
-    output_contains: ["Transform: AWS::Serverless-2016-10-31"]

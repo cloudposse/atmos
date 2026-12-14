@@ -774,8 +774,8 @@ in `prod`? (Select THREE)
 
 > **Explanation:** A locked component stays available for read-only operations, but operations that would modify
 > its infrastructure are blocked. `apply`, its alias `deploy`, and `delete` change the stack, so Atmos refuses them.
-> Previewing with `plan`, validating, and rendering do not change the stack, so they still work for a locked
-> component.
+> Previewing with `plan`, validating, and rendering do not change the deployed resources, so they still work for a
+> locked component.
 
 ---
 

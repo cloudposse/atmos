@@ -1,7 +1,0 @@
-vars:
-  stage: dev
-components:
-  aws/cloudformation:
-    network:
-      stack_name: network-dev
-      path: template.yaml
