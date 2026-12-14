@@ -179,9 +179,6 @@ stores:
       # Optional: custom endpoint for AWS-compatible local/test APIs
       # (`endpoint_url` is an accepted alias; `endpoint` wins if both are set)
       endpoint: http://localhost:4566
-      # Optional: endpoint for the STS AssumeRole calls made for read_role_arn / write_role_arn.
-      # The `endpoint` above is not used for STS; by default the regional STS endpoint is used.
-      # sts_endpoint: http://localhost:4566
       # Optional: assume role for cross-account access
       # (reads, listing, and existence checks assume read_role_arn;
       # writes and deletes assume write_role_arn)

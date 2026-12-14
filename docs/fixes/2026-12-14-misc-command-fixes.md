@@ -66,8 +66,8 @@ deliberate and the documentation overstated it, the documentation was corrected 
 - **AWS Secrets Manager store assumes `read_role_arn` / `write_role_arn`.** The options were
   documented but ignored, so operations used the base credentials. Reads, listing, and existence
   checks now assume `read_role_arn`; writes and deletes assume `write_role_arn`, mirroring the SSM
-  store. STS calls use the regional STS endpoint, or the new optional `sts_endpoint`, never the Secrets
-  Manager `endpoint`, and expired-credential failures keep the authentication-unavailable marker.
+  store. STS calls use the store's configuration, including its `endpoint`, as the SSM store does, and
+  expired-credential failures keep the authentication-unavailable marker.
   (`pkg/store/providers/aws_secrets_manager_roles.go`)
 - **`!store.get` documentation for `default` with `query`.** A default is returned verbatim and the
   query is applied only to a found value; the syntax summary and example no longer imply otherwise.

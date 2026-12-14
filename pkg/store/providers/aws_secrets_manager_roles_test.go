@@ -166,39 +166,26 @@ func TestNewSecretsManagerStore_RoleOptions(t *testing.T) {
 	assert.NotNil(t, s.newSTSClient(aws.Config{Region: "us-east-1"}))
 }
 
-func TestSecretsManagerStore_STSDoesNotInheritSecretsManagerEndpoint(t *testing.T) {
-	const smEndpoint = "https://secretsmanager.us-east-1.amazonaws.com"
-	const stsEndpoint = "http://localhost:4566"
+func TestSecretsManagerStore_STSUsesTheStoreEndpoint(t *testing.T) {
+	// STS shares the store's configuration, endpoint included, as the SSM store does: local AWS
+	// emulators serve STS and Secrets Manager on the same endpoint.
+	const endpoint = "http://localhost:4566"
 
-	tests := []struct {
-		name        string
-		stsEndpoint string
-		want        *string
-	}{
-		{name: "no sts endpoint uses the regional default", want: nil},
-		{name: "explicit sts endpoint is honored", stsEndpoint: stsEndpoint, want: aws.String(stsEndpoint)},
+	ctrl := gomock.NewController(t)
+	mockSTS := NewMockSTSClient(ctrl)
+	mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(assumeRoleOutput("READER"), nil)
+
+	s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
+	s.awsConfig.BaseEndpoint = aws.String(endpoint)
+	var got aws.Config
+	s.newSTSClient = func(cfg aws.Config) STSClient {
+		got = cfg
+		return mockSTS
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			mockSTS := NewMockSTSClient(ctrl)
-			mockSTS.EXPECT().AssumeRole(gomock.Any(), gomock.Any()).Return(assumeRoleOutput("READER"), nil)
 
-			s, _ := roleTestStore(t, newFakeSecretsManager(), newFakeSecretsManager(), mockSTS, aws.String(testASMReadRole), nil)
-			s.awsConfig.BaseEndpoint = aws.String(smEndpoint)
-			s.stsEndpoint = tt.stsEndpoint
-			var got aws.Config
-			s.newSTSClient = func(cfg aws.Config) STSClient {
-				got = cfg
-				return mockSTS
-			}
-
-			_, err := s.readClient(context.Background())
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.BaseEndpoint)
-			assert.Equal(t, smEndpoint, aws.ToString(s.awsConfig.BaseEndpoint), "the store's own config keeps its endpoint")
-		})
-	}
+	_, err := s.readClient(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, endpoint, aws.ToString(got.BaseEndpoint))
 }
 
 func TestSecretsManagerStore_AssumeRoleExpiredTokenIsAuthenticationUnavailable(t *testing.T) {
@@ -213,13 +200,4 @@ func TestSecretsManagerStore_AssumeRoleExpiredTokenIsAuthenticationUnavailable(t
 	require.ErrorIs(t, err, store.ErrAssumeRole)
 	require.ErrorIs(t, err, errUtils.ErrAuthenticationUnavailable)
 	require.ErrorIs(t, err, expired)
-}
-
-func TestNewSecretsManagerStore_STSEndpointOption(t *testing.T) {
-	s, err := NewSecretsManagerStore(SecretsManagerStoreOptions{
-		Region:      "us-east-1",
-		STSEndpoint: aws.String("http://localhost:4566"),
-	}, "")
-	require.NoError(t, err)
-	assert.Equal(t, "http://localhost:4566", s.(*SecretsManagerStore).stsEndpoint)
 }

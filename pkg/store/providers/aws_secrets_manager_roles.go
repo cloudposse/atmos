@@ -47,12 +47,9 @@ func (s *SecretsManagerStore) clientForRole(ctx context.Context, roleArn *string
 		baseConfig = s.awsConfig.Copy()
 	}
 
-	// The Secrets Manager endpoint override must not redirect STS requests: STS uses its own
-	// endpoint (`sts_endpoint`) or the regional default.
-	stsConfig := baseConfig.Copy()
-	stsConfig.BaseEndpoint = nonEmptyStringPtr(&s.stsEndpoint)
-
-	result, err := s.newSTSClient(stsConfig).AssumeRole(ctx, &sts.AssumeRoleInput{
+	// STS uses the same configuration as the store, including its endpoint, as the SSM store does:
+	// local AWS emulators serve STS on the same endpoint as Secrets Manager.
+	result, err := s.newSTSClient(baseConfig).AssumeRole(ctx, &sts.AssumeRoleInput{
 		RoleArn:         roleArn,
 		RoleSessionName: aws.String(secretsManagerRoleSessionName),
 	})
