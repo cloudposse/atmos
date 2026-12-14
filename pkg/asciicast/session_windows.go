@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 )
 
 func startSessionShell(ctx context.Context, opts *SessionOptions) (*sessionProcess, error) {
@@ -19,11 +20,6 @@ func startSessionShell(ctx context.Context, opts *SessionOptions) (*sessionProce
 	}
 	cmd := exec.CommandContext(ctx, launch.Executable, launch.Args...) //nolint:gosec // The shell is user/config supplied for an explicit interactive cast session.
 	cmd.Dir = opts.Dir
-	cmd.Env, err = checkedSessionEnvironment(ctx, launch.environment(opts.Env))
-	if err != nil {
-		launch.release()
-		return nil, err
-	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		launch.release()
@@ -34,12 +30,18 @@ func startSessionShell(ctx context.Context, opts *SessionOptions) (*sessionProce
 	cmd.Stdout = outputWriter
 	cmd.Stderr = outputWriter
 
-	if err := cmd.Start(); err != nil {
+	if err := guard.LaunchWithCredentials(ctx, sessionEnvironment(launch.environment(opts.Env)), func(env []string) error {
+		cmd.Env = env
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrProcessStartFailed, err)
+		}
+		return nil
+	}); err != nil {
 		launch.release()
 		_ = stdin.Close()
 		_ = outputReader.Close()
 		_ = outputWriter.Close()
-		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrProcessStartFailed, err)
+		return nil, err
 	}
 
 	var once sync.Once

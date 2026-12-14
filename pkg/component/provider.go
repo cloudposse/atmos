@@ -220,6 +220,8 @@ type ExecutionOptions struct {
 	StdoutOverride io.Writer
 	Streams        *process.Streams
 	Ctx            context.Context
+	// Launch optionally authorizes the final environment before subprocess execution.
+	Launch func(context.Context, []string, func([]string) error) error
 	// ProcessEnv replaces os.Environ() as the process environment.
 	// When set, ExecuteShellCommand uses this instead of re-reading os.Environ().
 	// This is used when auth has already sanitized the environment (e.g., removed IRSA vars).

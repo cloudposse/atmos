@@ -113,8 +113,8 @@ type shellRunSpec struct {
 // workflow executor already used, instead of depending on the host `/bin/sh`.
 func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWriter, spec *shellRunSpec) (string, string, error) {
 	env := writer.ChildEnvironment(spec.env)
-	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
-		return "", "", err
+	if len(env) == 0 {
+		env = nil
 	}
 	stdin := spec.stdin
 	if stdin == nil {
@@ -126,15 +126,17 @@ func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWri
 		masked := iolib.NewMaskedStreams(stdin, stdout, stderr)
 		// External commands start through the process runner, so a step timeout or cancellation ends
 		// each command's whole process tree and not only the command the script started.
-		err := process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
-			Command: spec.command,
-			Name:    spec.stepName,
-			Dir:     spec.workDir,
-			Env:     env,
-			Params:  spec.params,
-			Stdin:   stdin,
-			Stdout:  masked.Stdout,
-			Stderr:  masked.Stderr,
+		err := guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+			return process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
+				Command: spec.command,
+				Name:    spec.stepName,
+				Dir:     spec.workDir,
+				Env:     checked,
+				Params:  spec.params,
+				Stdin:   stdin,
+				Stdout:  masked.Stdout,
+				Stderr:  masked.Stderr,
+			})
 		})
 		return masked.Finish(err)
 	})
@@ -157,9 +159,6 @@ func getExitCode(err error) int {
 // Session steps produce no capturable output, so the StepResult carries an
 // empty output and only the exit code.
 func (h *ShellHandler) executeShellSessionStep(ctx context.Context, step *schema.WorkflowStep, command, workDir string, envVars []string) (*StepResult, error) {
-	if err := guard.CheckCredentialLaunch(ctx, envVars); err != nil {
-		return nil, err
-	}
 	if step.Output != "" {
 		log.Debug("Output mode ignored for shell session step", "step", step.Name, "output", step.Output)
 	}
@@ -171,7 +170,11 @@ func (h *ShellHandler) executeShellSessionStep(ctx context.Context, step *schema
 		Env:         envVars,
 		TTY:         step.Tty,
 		Interactive: step.Interactive,
+		Launch:      guard.LaunchWithCredentials,
 	})
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		return NewStepResult("").WithMetadata(exitCodeMetadata, getExitCode(err)), err
 	}

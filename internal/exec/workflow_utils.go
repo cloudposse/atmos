@@ -959,6 +959,7 @@ func ExecuteWorkflow(
 				default:
 					// The step's timeout cancels the shell command through the context.
 					err = stepPkg.RunWithStepDeadline(context.Background(), &step, stepVars(), func(shellCtx context.Context) error {
+						shellCtx = auth.WithCredentialLaunch(shellCtx, authManager, environmentIdentity)
 						return stepPkg.RetryWithConditions(shellCtx, step.Retry, func() error {
 							return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
 								return process.RunShellStep(shellCtx, &process.ShellSessionSpec{
@@ -969,11 +970,13 @@ func ExecuteWorkflow(
 									TTY:         step.Tty,
 									Interactive: step.Interactive,
 									DryRun:      dryRun,
+									Launch:      guard.LaunchWithCredentials,
 								}, func() error {
 									writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
 									_, _, runErr := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
 										return executeShellMasked(&ExecuteShellSpec{
 											Context: shellCtx, Command: command, Name: commandName, Dir: workDir, EnvVars: writer.ChildEnvironment(stepEnv), DryRun: dryRun,
+											Launch: guard.LaunchWithCredentials,
 										}, stdout, stderr, stdoutCapture, stderrCapture)
 									})
 									return runErr
@@ -987,15 +990,9 @@ func ExecuteWorkflow(
 				// Validated earlier to be the final step; no retry wrapper (the
 				// process is replaced, so a retry could never run).
 				stepPkg.RenderCommand(&step, workflowDefinition, command)
-				// A successful replacement skips the deferred flush, so write the artifact report first.
-				workflowVars.FlushArtifactReport()
-				err = process.ReplaceShellSession(&process.ExecSpec{
-					Command: command,
-					Name:    fmt.Sprintf("%s-step-%d", workflow, stepIdx),
-					Dir:     ".",
-					Env:     stepEnv,
-					DryRun:  dryRun,
-				})
+				err = executeWorkflowReplacement(auth.WithCredentialLaunch(context.Background(), authManager, environmentIdentity),
+					&process.ExecSpec{Command: command, Name: fmt.Sprintf("%s-step-%d", workflow, stepIdx), Dir: ".", Env: stepEnv, DryRun: dryRun},
+					workflowVars.FlushArtifactReport)
 			case commandType == "atmos":
 				// Parse command using shell.Fields for proper quote handling.
 				// This correctly handles arguments like -var="foo=bar" by stripping quotes.
@@ -1022,6 +1019,7 @@ func ExecuteWorkflow(
 				ui.Infof("Executing command: `atmos %s`", command)
 				// The step's timeout cancels the atmos subprocess through the context.
 				err = stepPkg.RunWithStepDeadline(context.Background(), &step, stepVars(), func(atmosCtx context.Context) error {
+					atmosCtx = auth.WithCredentialLaunch(atmosCtx, authManager, environmentIdentity)
 					return stepPkg.RetryWithConditions(atmosCtx, step.Retry, func() error {
 						return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
 							writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
@@ -1030,6 +1028,7 @@ func ExecuteWorkflow(
 									atmosConfig, "atmos", args, ".", stepEnv, dryRun, "",
 									WithProcessContext(atmosCtx), WithStdoutCapture(stdoutCapture), WithStderrCapture(stderrCapture),
 									WithProcessStreams(process.Streams{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}),
+									func(options *shellCommandConfig) { options.Launch = guard.LaunchWithCredentials },
 								)
 							})
 							return writer.MarkNestedAtmosFailure(runErr)
@@ -1269,6 +1268,25 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 	launchCtx := auth.WithCredentialLaunch(ctx, opts.AuthManager, opts.EnvironmentIdentity)
 	_, err := stepExecutorState.Execute(launchCtx, &stepCopy)
 	return err
+}
+
+func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flush func()) error {
+	defer perf.Track(nil, "exec.executeWorkflowReplacement")()
+
+	if spec.DryRun {
+		flush()
+		return process.ReplaceShellSession(spec)
+	}
+	env := spec.Env
+	if len(env) == 0 {
+		env = nil
+	}
+	return guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		// A successful replacement skips the deferred artifact flush.
+		flush()
+		spec.Env = checked
+		return process.ReplaceShellSession(spec)
+	})
 }
 
 // prepareExtendedStepExecutor initializes or reuses the shared step executor and loads the

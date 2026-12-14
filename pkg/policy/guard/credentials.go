@@ -3,6 +3,8 @@ package guard
 import (
 	"context"
 	"errors"
+	"os"
+	"slices"
 
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -100,10 +102,24 @@ func WithCredentialLaunchCheck(ctx context.Context, check func(context.Context, 
 	return context.WithValue(ctx, credentialLaunchCheckKey{}, check)
 }
 
-// CheckCredentialLaunch checks the process environment immediately before launch.
-func CheckCredentialLaunch(ctx context.Context, env []string) error {
-	defer perf.Track(nil, "guard.CheckCredentialLaunch")()
+// LaunchWithCredentials authorizes the effective environment and invokes launch
+// only on success. Nil inherits a snapshot of the process environment; a
+// non-nil slice is the complete environment. Launch must use the supplied
+// snapshot without adding or restoring any environment values.
+func LaunchWithCredentials(ctx context.Context, env []string, launch func([]string) error) error {
+	defer perf.Track(nil, "guard.LaunchWithCredentials")()
 
+	snapshot := slices.Clone(env)
+	if env == nil {
+		snapshot = os.Environ()
+	}
+	if err := checkCredentialLaunch(ctx, slices.Clone(snapshot)); err != nil {
+		return err
+	}
+	return launch(snapshot)
+}
+
+func checkCredentialLaunch(ctx context.Context, env []string) error {
 	if ctx != nil {
 		if check, ok := ctx.Value(credentialLaunchCheckKey{}).(func(context.Context, []string) error); ok && check != nil {
 			return check(ctx, env)

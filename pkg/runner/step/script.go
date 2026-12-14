@@ -156,9 +156,6 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 	}
 	defer deadline.Stop()
 	ctx = deadline.Context()
-	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
-		return nil, deadline.Wrap(err)
-	}
 
 	// Script steps share the command-step output defaults: raw mode and no step labels unless
 	// the step or workflow opts in through output or show.labels.
@@ -168,11 +165,25 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 		// External scripts receive source text or no input, never the parent's terminal.
 		writer = writer.WithStdin(nil)
 	}
-	execution, err := executeScriptWithWriter(ctx, step, vars, workflow, &scriptExecutionSpec{invocation: &invocation, env: env, writer: writer})
+	var execution *scriptExecutionOutput
+	err = guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		var runErr error
+		execution, runErr = executeScriptWithWriter(ctx, step, vars, workflow, &scriptExecutionSpec{invocation: &invocation, env: checked, writer: writer})
+		return runErr
+	})
+	return scriptStepResult(invocation.interpreter, execution, deadline, err)
+}
+
+func scriptStepResult(interpreter string, execution *scriptExecutionOutput, deadline *StepDeadline, err error) (*StepResult, error) {
+	defer perf.Track(nil, "step.scriptStepResult")()
+
+	if execution == nil {
+		return nil, deadline.Wrap(err)
+	}
 	stdout, stderr := execution.stdout, execution.stderr
 	if err != nil {
 		err = deadline.Wrap(err)
-		err = WrapScriptInterpreterError(invocation.interpreter, err)
+		err = WrapScriptInterpreterError(interpreter, err)
 		return NewStepResult(stdout).
 			WithError(stderr).
 			WithMetadata("stdout", stdout).

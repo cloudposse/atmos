@@ -57,21 +57,28 @@ func (h *ExecHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 	if err != nil {
 		return nil, err
 	}
-	if err := guard.CheckCredentialLaunch(ctx, env); err != nil {
-		return nil, err
+	if len(env) == 0 {
+		env = nil
 	}
 
-	// A successful replacement never returns, so write the artifact report of the earlier steps first.
-	vars.FlushArtifactReport()
-	if err := process.ReplaceShellSession(&process.ExecSpec{
-		Command: command,
-		Name:    step.Name,
-		Dir:     workDir,
-		Env:     env,
-	}); err != nil {
-		return NewStepResult("").WithMetadata(exitCodeMetadata, getExitCode(err)), err
-	}
-	return NewStepResult("").WithMetadata(exitCodeMetadata, 0), nil
+	var result *StepResult
+	err = guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		// A successful replacement never returns, so write earlier steps' artifacts first.
+		vars.FlushArtifactReport()
+		runErr := process.ReplaceShellSession(&process.ExecSpec{
+			Command: command,
+			Name:    step.Name,
+			Dir:     workDir,
+			Env:     checked,
+		})
+		exitCode := 0
+		if runErr != nil {
+			exitCode = getExitCode(runErr)
+		}
+		result = NewStepResult("").WithMetadata(exitCodeMetadata, exitCode)
+		return runErr
+	})
+	return result, err
 }
 
 // execEnv builds the fully merged environment for the replacement process.
