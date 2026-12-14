@@ -89,7 +89,7 @@ func credentialPolicyHandoff(ctx context.Context, creds types.ICredentials, env 
 	if ctx != nil && env != nil {
 		handoff.EnvironmentDefaults, _ = ctx.Value(credentialEnvironmentDefaultsKey{}).(map[string]string)
 		handoff.LateEnvironment, _ = ctx.Value(credentialEnvironmentOverridesKey{}).(map[string]string)
-		handoff.ReappliesEnvironmentDefaults, _ = ctx.Value(credentialEnvironmentReappliedKey{}).(bool)
+		handoff.DefaultOverridesPrepared, _ = ctx.Value(credentialEnvironmentReappliedKey{}).(func(string) bool)
 	}
 	return handoff
 }

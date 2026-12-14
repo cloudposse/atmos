@@ -221,7 +221,10 @@ func terraformHandoffContext(ctx context.Context, global map[string]string, comp
 	defaults := make(map[string]string)
 	maps.Copy(defaults, global)
 	maps.Copy(defaults, envpkg.SliceToMap(componentEnvSectionToList(component)))
-	return context.WithValue(WithCredentialEnvironmentDefaults(ctx, defaults), credentialEnvironmentReappliedKey{}, true)
+	// The final component layer copies prepared auth-managed values back over
+	// configuration. All other keys can still be replaced by configuration.
+	overridesPrepared := func(key string) bool { return !isAuthManagedVar(key) }
+	return context.WithValue(WithCredentialEnvironmentDefaults(ctx, defaults), credentialEnvironmentReappliedKey{}, overridesPrepared)
 }
 
 // mergeOsEnvironWithSection merges os.Environ() with ComponentEnvSection into a single env list.

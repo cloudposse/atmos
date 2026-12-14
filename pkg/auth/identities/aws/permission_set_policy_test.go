@@ -51,7 +51,7 @@ func TestTerraformHandoffAWSProfilePrecedence(t *testing.T) {
 	handoff := types.CredentialPolicyHandoff{PreparedEnvironment: prepared, EnvironmentDefaults: defaults}
 	assert.Equal(t, "operator", permissionSetHandoffEnvironment(handoff)[awsDefaultProfile])
 
-	handoff.ReappliesEnvironmentDefaults = true
+	handoff.DefaultOverridesPrepared = func(key string) bool { return key != "AWS_PROFILE" }
 	actual := permissionSetHandoffEnvironment(handoff)
 	assert.Equal(t, "operator", actual["AWS_PROFILE"])
 	assert.Equal(t, "different", actual[awsDefaultProfile])
@@ -64,6 +64,22 @@ func TestTerraformHandoffAWSProfilePrecedence(t *testing.T) {
 		assert.False(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
 	}
 	assert.Equal(t, "operator", prepared[awsDefaultProfile])
+
+	for _, key := range []string{"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SECURITY_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
+		t.Run(key, func(t *testing.T) {
+			prepared[key] = ""
+			defaults[key] = "synthetic-override"
+			t.Cleanup(func() {
+				delete(prepared, key)
+				delete(defaults, key)
+			})
+			actual := permissionSetHandoffEnvironment(handoff)
+			assert.Equal(t, "operator", actual["AWS_PROFILE"])
+			assert.Equal(t, "synthetic-override", actual[key])
+			assert.True(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
+			assert.Empty(t, prepared[key])
+		})
+	}
 }
 
 func TestPermissionSetCredentialPolicyEvidence(t *testing.T) {

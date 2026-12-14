@@ -37,10 +37,12 @@ func permissionSetHandoffEnvironment(handoff types.CredentialPolicyHandoff) map[
 	}
 	actual := maps.Clone(defaults)
 	maps.Copy(actual, prepared)
-	// The launcher writes managed values (including AWS_PROFILE) into its
-	// final layer. AWS_DEFAULT_PROFILE is unmanaged and that layer can replace it.
-	if profile, exists := defaults[awsDefaultProfile]; exists && handoff.ReappliesEnvironmentDefaults {
-		actual[awsDefaultProfile] = profile
+	if handoff.DefaultOverridesPrepared != nil {
+		for key, value := range defaults {
+			if handoff.DefaultOverridesPrepared(key) {
+				actual[key] = value
+			}
+		}
 	}
 	return actual
 }
