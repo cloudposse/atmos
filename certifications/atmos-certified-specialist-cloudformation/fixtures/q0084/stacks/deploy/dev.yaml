@@ -1,0 +1,12 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    guardrails:
+      stack_name: org-guardrails
+      path: template.yaml
+      hooks:
+        announce:
+          events:
+            - after.aws/cloudformation.stackset-create
+          command: echo rolled-out

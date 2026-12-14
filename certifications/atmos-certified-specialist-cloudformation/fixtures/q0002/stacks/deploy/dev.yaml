@@ -1,0 +1,14 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: "{{ .vars.stage }}-queue"
+      region: eu-west-1
+      path: template.yaml
+      provision:
+        targets:
+          packaging:
+            kind: aws/s3
+            bucket: acme-dev-cfn-packages
+            region: eu-west-1

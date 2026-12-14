@@ -1,0 +1,7 @@
+question: 2
+checks:
+  - args: [aws, cloudformation, backend, list, --help=all]
+    output_contains: ["scoped to one", "per-component"]
+  - args: [describe, component, queue, -s, dev, --format, json]
+    query: provision.targets.packaging.kind
+    equals: aws/s3

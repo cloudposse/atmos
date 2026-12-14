@@ -1,0 +1,30 @@
+vars:
+  stage: dev
+timeout: 2h
+aws/cloudformation:
+  timeout_in_minutes: 45
+components:
+  aws/cloudformation:
+    batch-defaults:
+      metadata:
+        type: abstract
+        component: batch
+      timeout: 20m
+    ingest:
+      metadata:
+        component: batch
+      stack_name: dev-ingest
+      path: template.yaml
+    export:
+      metadata:
+        component: batch
+        inherits: [batch-defaults]
+      stack_name: dev-export
+      path: template.yaml
+    archive:
+      metadata:
+        component: batch
+      stack_name: dev-archive
+      path: template.yaml
+      timeout: 10m
+      timeout_in_minutes: 99

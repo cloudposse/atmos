@@ -1,0 +1,11 @@
+question: 100
+checks:
+  - args: [describe, component, ingest, -s, dev, --format, json]
+    query: timeout
+    equals: 45m
+  - args: [describe, component, export, -s, dev, --format, json]
+    query: timeout
+    equals: 20m
+  - args: [describe, component, archive, -s, dev, --format, json]
+    query: timeout
+    equals: 10m

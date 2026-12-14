@@ -1,0 +1,3 @@
+Resources:
+  Logs:
+    Type: AWS::Logs::LogGroup

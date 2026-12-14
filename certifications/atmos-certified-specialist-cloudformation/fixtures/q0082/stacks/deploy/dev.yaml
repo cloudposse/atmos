@@ -1,0 +1,7 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    queue:
+      stack_name: dev-queue
+      path: template.yaml

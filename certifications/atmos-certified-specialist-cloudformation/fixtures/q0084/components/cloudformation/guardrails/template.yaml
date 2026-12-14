@@ -1,0 +1,3 @@
+Resources:
+  Trail:
+    Type: AWS::SNS::Topic

@@ -1,0 +1,8 @@
+vars:
+  stage: prod
+components:
+  aws/cloudformation:
+    network:
+      stack_name: "{{ .vars.stage }}-network"
+      region: us-west-2
+      path: template.yaml

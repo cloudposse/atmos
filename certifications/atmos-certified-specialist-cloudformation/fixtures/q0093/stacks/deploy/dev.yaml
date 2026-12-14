@@ -1,0 +1,11 @@
+vars:
+  stage: dev
+components:
+  aws/cloudformation:
+    api:
+      stack_name: "{{ .vars.stage }}-orders-api"
+      path: template.yaml
+    worker:
+      metadata:
+        component: api
+      path: template.yaml

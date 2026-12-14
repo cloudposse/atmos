@@ -1,0 +1,26 @@
+vars:
+  stage: dev
+region: us-east-1
+aws/cloudformation:
+  region: us-east-2
+components:
+  aws/cloudformation:
+    web-defaults:
+      metadata:
+        type: abstract
+        component: web
+      region: us-west-1
+    frontend:
+      metadata:
+        component: web
+        inherits: [web-defaults]
+      stack_name: dev-frontend
+      path: template.yaml
+      region: ap-south-1
+      overrides:
+        region: eu-west-1
+    reports:
+      metadata:
+        component: web
+      stack_name: dev-reports
+      path: template.yaml

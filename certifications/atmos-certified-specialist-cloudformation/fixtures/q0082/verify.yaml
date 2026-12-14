@@ -1,0 +1,8 @@
+question: 82
+checks:
+  - args: [aws, cloudformation, render, --help=all]
+    output_contains: [offline]
+  - args: [aws, cloudformation, validate, --help=all]
+    output_contains: [server-side]
+  - args: [aws, cloudformation, render, queue, -s, dev]
+    output_contains: ["Type: AWS::SQS::Queue"]

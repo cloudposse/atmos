@@ -1,0 +1,8 @@
+question: 81
+checks:
+  - args: [describe, component, frontend, -s, dev, --format, json]
+    query: region
+    equals: eu-west-1
+  - args: [describe, component, reports, -s, dev, --format, json]
+    query: region
+    equals: us-east-2
