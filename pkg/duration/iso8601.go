@@ -143,7 +143,7 @@ func parseISO8601Part(part string, total time.Duration, partName string, unitOf 
 	var number strings.Builder
 	found := false
 	for _, r := range part {
-		if (r >= '0' && r <= '9') || r == '.' {
+		if (r >= '0' && r <= '9') || r == '.' || r == ',' {
 			number.WriteRune(r)
 			continue
 		}
@@ -173,6 +173,14 @@ func parseISO8601Number(numStr string, r rune, partName string) (float64, error)
 	if numStr == "" {
 		return 0, fmt.Errorf("%w: bad unit designator %q in %s part", ErrISO8601Designator, r, partName)
 	}
+	// ISO 8601 allows a comma as the decimal sign, and prefers it. Only
+	// accept it between digits, so "1," or ",5" stay invalid.
+	if whole, frac, ok := strings.Cut(numStr, ","); ok {
+		if !isDigits(whole) || !isDigits(frac) {
+			return 0, fmt.Errorf("%w: invalid number %q for unit %q in %s part", ErrISO8601Designator, numStr, r, partName)
+		}
+		numStr = whole + "." + frac
+	}
 	val, err := strconv.ParseFloat(numStr, bitSize64)
 	if err != nil {
 		return 0, fmt.Errorf("%w: invalid number %q for unit %q in %s part", ErrISO8601Designator, numStr, r, partName)
@@ -200,4 +208,17 @@ func addISO8601Unit(total time.Duration, val float64, unit time.Duration) (time.
 // Is reports whether err is any duration parsing error from this package.
 func Is(err error) bool {
 	return errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotPositive) || errors.Is(err, ErrNegative) || errors.Is(err, ErrOverflow)
+}
+
+// isDigits reports whether s is a non-empty run of ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
