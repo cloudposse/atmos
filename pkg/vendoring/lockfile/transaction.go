@@ -94,26 +94,45 @@ func WithSharedMutation(ctx context.Context, config *schema.AtmosConfiguration, 
 		return err
 	}
 	all := []string{projectLock, lockPath}
-	locks, err := existingLocks(all...)
-	if err != nil {
+	locks, done, err := runUnlockedIfNoLocks(all, fn)
+	if done {
 		return err
 	}
-	if len(locks) == 0 {
-		fnErr := fn()
-		// A first writer may have created lock files while fn ran unlocked; fn is read-only, so
-		// inspect again under shared locks to see one consistent transaction state.
-		locks, err = existingLocks(all...)
-		if err != nil {
-			return err
-		}
-		if len(locks) == 0 {
-			return fnErr
-		}
+	return runUnderRevalidatedLocks(ctx, all, locks, fn)
+}
+
+// runUnlockedIfNoLocks returns the existing lock files among all. When none exists, it runs fn
+// unlocked and inspects again: done reports that fn's result (or an inspection error) is final,
+// and is false when lock files exist or appeared while fn ran, so fn must run under shared locks.
+func runUnlockedIfNoLocks(all []string, fn func() error) (locks []string, done bool, err error) {
+	locks, err = existingLocks(all...)
+	if err != nil {
+		return nil, true, err
 	}
+	if len(locks) > 0 {
+		return locks, false, nil
+	}
+	fnErr := fn()
+	// A first writer may have created lock files while fn ran unlocked; fn is read-only, so
+	// inspect again under shared locks to see one consistent transaction state.
+	locks, err = existingLocks(all...)
+	if err != nil {
+		return nil, true, err
+	}
+	if len(locks) == 0 {
+		return nil, true, fnErr
+	}
+	return locks, false, nil
+}
+
+// runUnderRevalidatedLocks runs fn under shared locks on locks. If one of all appears while the
+// locks are being acquired, the held locks are released and acquisition restarts in WithMutation
+// order (project lock, then lockfile lock).
+func runUnderRevalidatedLocks(ctx context.Context, all, locks []string, fn func() error) error {
 	for attempt := 0; attempt < maxSharedLockAttempts; attempt++ {
 		afterLockSelection()
 		retry := false
-		err = withSharedLocks(ctx, locks, func() error {
+		err := withSharedLocks(ctx, locks, func() error {
 			current, statErr := existingLocks(all...)
 			if statErr != nil {
 				return statErr
@@ -124,10 +143,7 @@ func WithSharedMutation(ctx context.Context, config *schema.AtmosConfiguration, 
 			}
 			return fn()
 		})
-		if !retry {
-			return err
-		}
-		if err != nil {
+		if !retry || err != nil {
 			return err
 		}
 	}
