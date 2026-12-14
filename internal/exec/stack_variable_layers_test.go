@@ -74,6 +74,46 @@ func TestInheritedVariableIncludeIdentity(t *testing.T) {
 	}
 }
 
+func TestDeferredVariableIncludeObjectInheritance(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "physical.yaml")
+	const manifest = `vars: {config: {old: true}, region: inherited}
+components:
+  terraform:
+    app:
+      vars: [!include ./inputs.yaml, {config: {new: true}}]
+`
+	require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+	config := &schema.AtmosConfiguration{BasePath: dir, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path}}
+	describe := func(template string, static bool) (map[string]any, error) {
+		config.Stacks.NameTemplate = template
+		return ExecuteDescribeStacksWithOptions(config, "", nil, []string{"terraform"}, nil, false, false, false, false, nil, nil, true, DescribeStacksErrorOptions{StaticOnly: static})
+	}
+	checkObject := func(t *testing.T, static bool) {
+		t.Helper()
+		stacks, err := describe("constant", static)
+		require.NoError(t, err)
+		component := stacks["constant"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+		vars := component["vars"].(map[string]any)
+		require.Equal(t, map[string]any{"old": true, "new": true}, vars["config"])
+	}
+
+	t.Run("static known object", func(t *testing.T) { checkObject(t, true) })
+	t.Run("static unresolved region", func(t *testing.T) {
+		_, err := describe("{{ .vars.region }}", true)
+		require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
+	})
+
+	const inputs = "config: {onlyInInclude: true}\nregion: west\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte(inputs), 0o600))
+	t.Run("runtime known object", func(t *testing.T) { checkObject(t, false) })
+	t.Run("runtime included region", func(t *testing.T) {
+		stacks, err := describe("{{ .vars.region }}", false)
+		require.NoError(t, err)
+		require.Contains(t, stacks, "west")
+	})
+}
+
 // A deferred include may add keys even if the component inherits no variables.
 func TestDeferredVariableMapTemplate(t *testing.T) {
 	const conditional = `{{ if index .vars "stage" }}prod{{ else }}fallback{{ end }}`

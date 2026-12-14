@@ -45,6 +45,30 @@ func TestDeepMergeNativeDeferredMapDefault(t *testing.T) {
 	}, dst)
 }
 
+func TestDeepMergeNativeDeferredMapDefaultPreservesExplicitObjectInheritance(t *testing.T) {
+	inherited := map[string]any{
+		"config": map[string]any{"old": true, "override": "inherited"},
+		"region": "inherited",
+	}
+	assigned := map[string]any{"new": true, "override": "explicit"}
+	runtimeVars := map[string]any{"config": assigned, "region": "west"}
+	runtime, err := DeepCopyMap(inherited)
+	require.NoError(t, err)
+	require.NoError(t, deepMergeNative(runtime, runtimeVars, false, false))
+	require.Equal(t, map[string]any{"old": true, "new": true, "override": "explicit"}, runtime["config"])
+
+	staticVars := map[string]any{"config": assigned}
+	const source = "deferred include"
+	DeferMapDefault(staticVars, source)
+	require.NoError(t, deepMergeNative(inherited, staticVars, false, false))
+	require.Equal(t, runtime["config"], inherited["config"])
+	require.Equal(t, source, inherited["region"])
+	got, partial := TakeMapDefault(inherited)
+	require.True(t, partial)
+	require.Equal(t, source, got)
+	require.NotContains(t, assigned, "old")
+}
+
 // ---------------------------------------------------------------------------
 // Unit tests for safeCap
 // ---------------------------------------------------------------------------

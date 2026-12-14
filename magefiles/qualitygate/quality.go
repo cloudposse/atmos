@@ -61,6 +61,9 @@ type qualityClient struct {
 	prTimeout time.Duration
 	// trueUp permits selecting every open PR for an event that names none.
 	trueUp bool
+	// explicitPR marks a run that names its PR (quality:reportPR); that PR is
+	// bounded by the run budget instead of the per-PR timeout.
+	explicitPR bool
 }
 
 func (q *qualityClient) get(path string, response any) error {
@@ -110,7 +113,7 @@ func runQuality(repo string, trueUp bool, prs ...int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), qualityRunBudget)
 	defer cancel()
-	q := qualityClient{ctx: ctx, api: client, repo: repo, trueUp: trueUp}
+	q := qualityClient{ctx: ctx, api: client, repo: repo, trueUp: trueUp, explicitPR: len(prs) == 1}
 	if len(prs) == 0 {
 		prs, err = q.eventPRs(started)
 		if err != nil {
