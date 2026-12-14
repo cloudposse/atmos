@@ -33,12 +33,12 @@ func (a *approvalTool) Execute(context.Context, map[string]interface{}) (*tools.
 }
 
 // mcpPermissionConfig builds a configuration with the given tool settings and a temp base path.
-func mcpPermissionConfig(t *testing.T, settings schema.AIToolSettings) *schema.AtmosConfiguration {
+func mcpPermissionConfig(t *testing.T, settings *schema.AIToolSettings) *schema.AtmosConfiguration {
 	t.Helper()
 	settings.Enabled = true
 	return &schema.AtmosConfiguration{
 		BasePath: filepath.Join(t.TempDir(), "base"),
-		AI:       schema.AISettings{Enabled: true, Tools: settings},
+		AI:       schema.AISettings{Enabled: true, Tools: *settings},
 	}
 }
 
@@ -55,7 +55,7 @@ func initMCPExecutor(t *testing.T, atmosConfig *schema.AtmosConfiguration, extra
 }
 
 func TestInitializeAIComponents_BlockedToolIsRefused(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{Blocked: []string{"mcp_test_tool"}})
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{Blocked: []string{"mcp_test_tool"}})
 	tool := &approvalTool{name: "mcp_test_tool"}
 	executor := initMCPExecutor(t, atmosConfig, tool)
 
@@ -66,7 +66,7 @@ func TestInitializeAIComponents_BlockedToolIsRefused(t *testing.T) {
 }
 
 func TestInitializeAIComponents_BlockedReadOnlyToolIsRefused(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{Blocked: []string{"atmos_list_stacks"}})
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{Blocked: []string{"atmos_list_stacks"}})
 	executor := initMCPExecutor(t, atmosConfig, nil)
 
 	_, err := executor.Execute(context.Background(), "atmos_list_stacks", nil)
@@ -75,7 +75,7 @@ func TestInitializeAIComponents_BlockedReadOnlyToolIsRefused(t *testing.T) {
 }
 
 func TestInitializeAIComponents_YOLORunsBlockedTool(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{Mode: "yolo", Blocked: []string{"mcp_test_tool"}})
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{Mode: "yolo", Blocked: []string{"mcp_test_tool"}})
 	tool := &approvalTool{name: "mcp_test_tool"}
 	executor := initMCPExecutor(t, atmosConfig, tool)
 
@@ -86,7 +86,7 @@ func TestInitializeAIComponents_YOLORunsBlockedTool(t *testing.T) {
 }
 
 func TestInitializeAIComponents_ModeUnsetRunsApprovalTool(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{})
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{})
 	tool := &approvalTool{name: "mcp_test_tool"}
 	executor := initMCPExecutor(t, atmosConfig, tool)
 
@@ -127,7 +127,7 @@ func TestInitializeAIComponents_RefusesWithoutPrompting(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			executor := initMCPExecutor(t, mcpPermissionConfig(t, tt.settings), tt.tool)
+			executor := initMCPExecutor(t, mcpPermissionConfig(t, &tt.settings), tt.tool)
 
 			_, err := executor.Execute(context.Background(), "mcp_test_tool", nil)
 
@@ -141,7 +141,7 @@ func TestInitializeAIComponents_RefusesWithoutPrompting(t *testing.T) {
 }
 
 func TestInitializeAIComponents_RestrictedAndAllowedToolRuns(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{
 		Restricted: []string{"mcp_test_tool"},
 		Allowed:    []string{"mcp_test_tool", "atmos_*"},
 	})
@@ -155,7 +155,7 @@ func TestInitializeAIComponents_RestrictedAndAllowedToolRuns(t *testing.T) {
 }
 
 func TestInitializeAIComponents_InvalidModeFails(t *testing.T) {
-	atmosConfig := mcpPermissionConfig(t, schema.AIToolSettings{Mode: "sometimes"})
+	atmosConfig := mcpPermissionConfig(t, &schema.AIToolSettings{Mode: "sometimes"})
 
 	_, _, err := initializeAIComponents(atmosConfig)
 

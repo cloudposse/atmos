@@ -13,17 +13,17 @@ import (
 )
 
 // securityToolsConfig builds a configuration with the given tool settings and a temp base path.
-func securityToolsConfig(t *testing.T, settings schema.AIToolSettings) *schema.AtmosConfiguration {
+func securityToolsConfig(t *testing.T, settings *schema.AIToolSettings) *schema.AtmosConfiguration {
 	t.Helper()
 	settings.Enabled = true
 	return &schema.AtmosConfiguration{
 		BasePath: filepath.Join(t.TempDir(), "base"),
-		AI:       schema.AISettings{Enabled: true, Tools: settings},
+		AI:       schema.AISettings{Enabled: true, Tools: *settings},
 	}
 }
 
 func TestInitReadOnlyTools_OffersOnlyReadOnlyTools(t *testing.T) {
-	registry, executor := initReadOnlyTools(securityToolsConfig(t, schema.AIToolSettings{}))
+	registry, executor := initReadOnlyTools(securityToolsConfig(t, &schema.AIToolSettings{}))
 	require.NotNil(t, registry)
 	require.NotNil(t, executor)
 
@@ -41,7 +41,7 @@ func TestInitReadOnlyTools_OffersOnlyReadOnlyTools(t *testing.T) {
 }
 
 func TestInitReadOnlyTools_BlockedToolIsRefused(t *testing.T) {
-	_, executor := initReadOnlyTools(securityToolsConfig(t, schema.AIToolSettings{Blocked: []string{"atmos_list_stacks"}}))
+	_, executor := initReadOnlyTools(securityToolsConfig(t, &schema.AIToolSettings{Blocked: []string{"atmos_list_stacks"}}))
 	require.NotNil(t, executor)
 
 	_, err := executor.Execute(context.Background(), "atmos_list_stacks", nil)
@@ -50,7 +50,7 @@ func TestInitReadOnlyTools_BlockedToolIsRefused(t *testing.T) {
 }
 
 func TestInitReadOnlyTools_RestrictedToolIsRefusedWithoutPrompting(t *testing.T) {
-	_, executor := initReadOnlyTools(securityToolsConfig(t, schema.AIToolSettings{Mode: "allow", Restricted: []string{"atmos_list_stacks"}}))
+	_, executor := initReadOnlyTools(securityToolsConfig(t, &schema.AIToolSettings{Mode: "allow", Restricted: []string{"atmos_list_stacks"}}))
 	require.NotNil(t, executor)
 
 	_, err := executor.Execute(context.Background(), "atmos_list_stacks", nil)
@@ -59,7 +59,7 @@ func TestInitReadOnlyTools_RestrictedToolIsRefusedWithoutPrompting(t *testing.T)
 }
 
 func TestInitReadOnlyTools_InvalidModeDisablesTools(t *testing.T) {
-	registry, executor := initReadOnlyTools(securityToolsConfig(t, schema.AIToolSettings{Mode: "sometimes"}))
+	registry, executor := initReadOnlyTools(securityToolsConfig(t, &schema.AIToolSettings{Mode: "sometimes"}))
 
 	assert.Nil(t, registry)
 	assert.Nil(t, executor)

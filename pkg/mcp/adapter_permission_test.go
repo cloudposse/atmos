@@ -18,7 +18,7 @@ import (
 
 // newPermissionServer builds an MCP server whose executor uses the non-interactive checker
 // for the given tool settings, with one registered mock tool that reports whether it ran.
-func newPermissionServer(t *testing.T, settings schema.AIToolSettings) (*Server, *bool) {
+func newPermissionServer(t *testing.T, settings *schema.AIToolSettings) (*Server, *bool) {
 	t.Helper()
 	ran := false
 	registry := tools.NewRegistry()
@@ -33,7 +33,7 @@ func newPermissionServer(t *testing.T, settings schema.AIToolSettings) (*Server,
 
 	atmosConfig := &schema.AtmosConfiguration{
 		BasePath: filepath.Join(t.TempDir(), "base"),
-		AI:       schema.AISettings{Tools: settings},
+		AI:       schema.AISettings{Tools: *settings},
 	}
 	checker, err := permission.NewFromConfig(atmosConfig, permission.WithNonInteractive(), permission.WithDefaultMode(permission.ModeAllow))
 	require.NoError(t, err)
@@ -55,7 +55,7 @@ func callText(t *testing.T, result *mcpsdk.CallToolResult) string {
 }
 
 func TestAdapter_ExecuteTool_BlockedToolIsErrorResult(t *testing.T) {
-	server, ran := newPermissionServer(t, schema.AIToolSettings{Blocked: []string{"test_tool"}})
+	server, ran := newPermissionServer(t, &schema.AIToolSettings{Blocked: []string{"test_tool"}})
 
 	result, err := server.adapter.ExecuteTool(context.Background(), "test_tool", nil)
 	require.NoError(t, err, "a refused call is a tool result, not a server error")
@@ -71,7 +71,7 @@ func TestAdapter_ExecuteTool_BlockedToolIsErrorResult(t *testing.T) {
 }
 
 func TestAdapter_ExecuteTool_RefusalCarriesHint(t *testing.T) {
-	server, ran := newPermissionServer(t, schema.AIToolSettings{Restricted: []string{"test_tool"}})
+	server, ran := newPermissionServer(t, &schema.AIToolSettings{Restricted: []string{"test_tool"}})
 
 	callResult, err := server.handleToolCall(context.Background(), "test_tool", nil)
 
@@ -83,7 +83,7 @@ func TestAdapter_ExecuteTool_RefusalCarriesHint(t *testing.T) {
 }
 
 func TestAdapter_ExecuteTool_AllowedCallHasNoHint(t *testing.T) {
-	server, ran := newPermissionServer(t, schema.AIToolSettings{})
+	server, ran := newPermissionServer(t, &schema.AIToolSettings{})
 
 	callResult, err := server.handleToolCall(context.Background(), "test_tool", nil)
 
