@@ -165,7 +165,7 @@ Atmos sets these variables for use from the `tfmigrate` config via `env`:
   <dd>The selected Atmos stack.</dd>
 
   <dt>`ATMOS_COMPONENT`</dt>
-  <dd>The Terraform component of the selected instance: the last segment of its component folder. For a component derived with `metadata.component` (or `component`), this is the base Terraform component, and the workspace tells instances apart.</dd>
+  <dd>The name of the Terraform component folder, not the name in the stack. For example, a stack component `vpc-blue` with `metadata.component: vpc` gets `vpc`, and so does one using the folder `infra/vpc`. Components that share a folder are told apart by `ATMOS_TERRAFORM_WORKSPACE`.</dd>
 
   <dt>`ATMOS_TERRAFORM_WORKSPACE`</dt>
   <dd>The selected Terraform workspace, or `default` when none is configured.</dd>
