@@ -6,6 +6,11 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/integrations"
+	_ "github.com/cloudposse/atmos/pkg/auth/integrations/aws"    // Register aws/ecr, aws/ecr-public and aws/eks integrations.
+	_ "github.com/cloudposse/atmos/pkg/auth/integrations/azure"  // Register azure/acr and azure/aks integrations.
+	_ "github.com/cloudposse/atmos/pkg/auth/integrations/gcp"    // Register gcp/gke integration.
+	_ "github.com/cloudposse/atmos/pkg/auth/integrations/github" // Register github/sts integration.
 	authregistry "github.com/cloudposse/atmos/pkg/auth/registry"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -57,7 +62,30 @@ func (v *validator) ValidateAuthConfig(config *schema.AuthConfig) error {
 		return fmt.Errorf("%w: identity chain validation failed: %w", errUtils.ErrInvalidAuthConfig, err)
 	}
 
+	// Validate integrations.
+	//nolint:gocritic // rangeValCopy: map stores structs; address of map element can't be taken.
+	for name, integration := range config.Integrations {
+		if err := validateIntegration(name, &integration); err != nil {
+			return fmt.Errorf("%w: integration %q validation failed: %w", errUtils.ErrInvalidAuthConfig, name, err)
+		}
+	}
+
 	return nil
+}
+
+// validateIntegration checks an integration's kind and the settings that kind requires (for
+// example spec.cluster.resource_group for azure/aks) by building it with its registered
+// constructor, the same check that runs when the integration executes. Building has no side
+// effects: constructors only validate and copy the configuration.
+func validateIntegration(name string, integration *schema.Integration) error {
+	if integration.Kind == "" {
+		return fmt.Errorf("%w: integration kind is required", errUtils.ErrUnknownIntegrationKind)
+	}
+	if !integrations.IsRegistered(integration.Kind) {
+		return fmt.Errorf("%w: %q (supported kinds: %s)", errUtils.ErrUnknownIntegrationKind, integration.Kind, strings.Join(integrations.ListKinds(), ", "))
+	}
+	_, err := integrations.Create(&integrations.IntegrationConfig{Name: name, Config: integration})
+	return err
 }
 
 // ValidateLogsConfig validates the logs configuration.
@@ -112,23 +140,35 @@ func (v *validator) ValidateIdentity(name string, identity *schema.Identity, pro
 		return fmt.Errorf("%w: identity kind is required", errUtils.ErrInvalidIdentityConfig)
 	}
 
-	// Validate via configuration - AWS User identities don't require via provider.
-	if err := v.validateViaConfiguration(identity, providers); err != nil {
+	// Create the identity instance first, so an unknown kind is reported as such.
+	identityInstance, err := authregistry.NewIdentity(name, identity)
+	if err != nil {
 		return err
 	}
 
-	// Create identity instance and use its Validate method.
-	identityInstance, err := authregistry.NewIdentity(name, identity)
-	if err != nil {
+	// Validate via configuration - standalone identities (such as aws/user) don't require via.
+	if err := v.validateViaConfiguration(identity, providers); err != nil {
 		return err
 	}
 
 	return identityInstance.Validate()
 }
 
-// validateViaConfiguration validates the optional Via provider/identity references for an identity.
+// validateViaConfiguration validates the Via provider/identity references for an identity.
+// Standalone identities (aws/user, aws/ambient, aws/credential-process, ambient, oci/user and the
+// emulator kinds) authenticate on their own; every other kind needs a via, as login requires.
 func (v *validator) validateViaConfiguration(identity *schema.Identity, providers map[string]*schema.Provider) error {
-	if identity.Kind == "aws/user" || identity.Via == nil {
+	if identity.Via == nil {
+		if types.IsStandaloneIdentityKind(identity.Kind) {
+			return nil
+		}
+		return errUtils.Build(errUtils.ErrInvalidIdentityConfig).
+			WithExplanationf("Identities of kind %q authenticate through a provider or another identity, but no `via` is set", identity.Kind).
+			WithHint("Add `via.provider` (or `via.identity`) to the identity configuration").
+			WithExitCode(2).
+			Err()
+	}
+	if identity.Kind == types.IdentityKindAWSUser {
 		return nil
 	}
 
@@ -146,12 +186,30 @@ func (v *validator) validateViaConfiguration(identity *schema.Identity, provider
 
 	// Validate that referenced provider exists.
 	if hasProvider {
-		if _, exists := providers[identity.Via.Provider]; !exists {
+		provider, exists := providers[identity.Via.Provider]
+		if !exists {
 			return fmt.Errorf("%w: referenced provider %q does not exist", errUtils.ErrInvalidAuthConfig, identity.Via.Provider)
 		}
+		return validateProviderIdentityKind(identity, provider)
 	}
 
 	return nil
+}
+
+// validateProviderIdentityKind checks that an identity's kind can follow the provider it uses.
+// The aws/saml provider picks the role to assume from the SAML assertion using the next
+// identity's principal.assume_role, so only aws/assume-role identities can use it directly.
+func validateProviderIdentityKind(identity *schema.Identity, provider *schema.Provider) error {
+	if provider == nil || provider.Kind != types.ProviderKindAWSSAML || identity.Kind == types.ProviderKindAWSAssumeRole {
+		return nil
+	}
+	return errUtils.Build(errUtils.ErrInvalidIdentityConfig).
+		WithExplanationf("Provider %q is %s, which only supports identities of kind %s directly, but this identity is %q",
+			identity.Via.Provider, types.ProviderKindAWSSAML, types.ProviderKindAWSAssumeRole, identity.Kind).
+		WithHintf("Use an %s identity with `via.provider: %s`, and chain other identities to it with `via.identity`",
+			types.ProviderKindAWSAssumeRole, identity.Via.Provider).
+		WithExitCode(2).
+		Err()
 }
 
 // ValidateChains validates identity chains for cycles and invalid references.

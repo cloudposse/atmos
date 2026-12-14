@@ -302,7 +302,7 @@ func getConsoleProvider(authManager types.AuthManager, identityName string) (typ
 		// session token, so credential_process helpers must return temporary credentials.
 		generator := awsAuth.NewConsoleURLGenerator(nil)
 		return generator, nil
-	case types.ProviderKindAzureOIDC, types.ProviderKindAzureCLI, types.ProviderKindAzureDeviceCode:
+	case types.ProviderKindAzureOIDC, types.ProviderKindAzureCLI, types.ProviderKindAzureDeviceCode, types.ProviderKindAzureInteractive:
 		// Return Azure console URL generator.
 		generator := azureAuth.NewConsoleURLGenerator()
 		return generator, nil

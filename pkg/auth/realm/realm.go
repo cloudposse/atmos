@@ -23,7 +23,10 @@ const (
 	// SourceConfig indicates the realm was set via atmos.yaml configuration.
 	SourceConfig = "config"
 
-	// SourceAuto indicates the realm was not explicitly configured (empty realm for backward compatibility).
+	// SourceAuto indicates GetRealm received no realm at all and returned an empty one. pkg/config
+	// always resolves auth.realm before an auth manager is created (to the configured value, or to a
+	// realm derived from the atmos.yaml path), so in normal use GetRealm does not return SourceAuto;
+	// AuthConfig.RealmSource tells a derived realm from a configured one (see IsExplicit).
 	SourceAuto = "auto"
 
 	// MaxLength is the maximum allowed length for a realm value.
@@ -42,16 +45,24 @@ type RealmInfo struct {
 	// Value is the realm identifier used for credential isolation.
 	Value string
 
-	// Source indicates how the realm was determined: "env", "config", or "auto".
+	// Source indicates how the realm was determined: "env", "config", or "auto". A realm derived
+	// from the atmos.yaml path is reported as "config"; see GetRealm.
 	Source string
 }
 
 // GetRealm computes the authentication realm with the following precedence:
 //  1. ATMOS_AUTH_REALM environment variable (highest priority)
-//  2. configRealm from atmos.yaml auth.realm configuration
-//  3. Empty realm — legacy credential paths are used without a realm subdirectory.
+//  2. configRealm, the auth.realm value of the loaded configuration
+//  3. Empty realm (SourceAuto) when configRealm is empty
 //
-// Returns an error if an explicit realm value (env var or config) contains invalid characters.
+// configRealm is normally never empty: when neither ATMOS_AUTH_REALM nor auth.realm is set,
+// pkg/config stores a realm derived from the atmos.yaml path in auth.realm (a 16-character hex
+// hash of the directory holding atmos.yaml, or "default" without one; see
+// pkg/config/auth_realm.go) and records that in AuthConfig.RealmSource. Such a realm is reported
+// here with SourceConfig; use IsExplicit with AuthConfig.RealmSource to tell it from a configured
+// one. The empty realm of step 3 only occurs for an auth config that did not go through pkg/config.
+//
+// Returns an error if a realm value (env var or config) contains invalid characters.
 func GetRealm(configRealm, cliConfigPath string) (RealmInfo, error) {
 	defer perf.Track(nil, "realm.GetRealm")()
 
@@ -77,7 +88,7 @@ func GetRealm(configRealm, cliConfigPath string) (RealmInfo, error) {
 		}, nil
 	}
 
-	// Priority 3: No realm configured — return empty for legacy credential paths.
+	// Priority 3: No realm passed (the config did not go through pkg/config) - return empty.
 	return RealmInfo{
 		Value:  "",
 		Source: SourceAuto,

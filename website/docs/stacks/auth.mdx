@@ -462,9 +462,13 @@ When using this identity, the specified environment variables are automatically 
 
 ## Credential Realm Isolation
 
-By default, Atmos stores credentials in a shared location that all Atmos projects on the same machine can access.
-If you work with multiple repositories that define identities with the same name but for different AWS accounts,
-you can use **realms** to isolate credentials between projects.
+Atmos stores cached credentials under a **realm**, so repositories on the same machine that define identities
+with the same name (but for different AWS accounts) do not overwrite each other's credentials.
+
+When you do not configure a realm, Atmos derives one from the location of your `atmos.yaml`: a 16-character
+hexadecimal hash of the path of the directory that holds it. Each repository (and each worktree) therefore gets its own
+realm automatically. Because the derived realm depends on the path, moving or renaming the directory changes it. Set
+an explicit realm when you want a stable name that is the same on every machine and in every checkout.
 
 ### Configuration
 
@@ -489,21 +493,23 @@ Realm is resolved in this order (highest to lowest priority):
 
 1. `ATMOS_AUTH_REALM` environment variable
 2. `auth.realm` in `atmos.yaml` configuration
-3. Empty (no realm isolation)
+3. Derived from the `atmos.yaml` location: a 16-character hexadecimal hash of the path of the directory that holds
+   `atmos.yaml` (`default` when Atmos runs without an `atmos.yaml` file)
+
+Some names depend on whether the realm is explicit. Kubeconfig users and contexts written by the `aws/eks`,
+`azure/aks` and `gcp/gke` integrations include the realm only when it comes from `auth.realm` or `ATMOS_AUTH_REALM`.
+The derived realm is also not shown in the `auth` section of `atmos describe component`.
 
 ### Credential Storage Paths
 
-Without a realm, credentials are stored at:
-
-```
-~/.config/atmos/aws/{provider}/credentials
-```
-
-With a realm configured, credentials are stored at:
+Credentials are stored under the realm, whether it is configured or derived:
 
 ```
 ~/.config/atmos/{realm}/aws/{provider}/credentials
 ```
+
+For example, with `auth.realm: my-project` the path is `~/.config/atmos/my-project/aws/{provider}/credentials`, and
+without a configured realm it is `~/.config/atmos/{hash}/aws/{provider}/credentials`.
 
 ### Realm Naming Rules
 
@@ -516,8 +522,8 @@ Realm values must follow these rules:
 
 :::caution
 
-Changing the realm (adding, removing, or modifying `auth.realm` or `ATMOS_AUTH_REALM`) makes
-previously cached credentials inaccessible. You must run `atmos auth login` to re-authenticate
+Changing the realm (adding, removing, or modifying `auth.realm` or `ATMOS_AUTH_REALM`, or moving the directory
+that holds `atmos.yaml` when the realm is derived) makes previously cached credentials inaccessible. You must run `atmos auth login` to re-authenticate
 under the new realm. Atmos will warn you if it detects credentials stored under a different realm.
 
 :::

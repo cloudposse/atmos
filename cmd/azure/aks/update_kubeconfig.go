@@ -47,11 +47,12 @@ See https://atmos.tools/cli/commands/azure/aks/update-kubeconfig for more inform
 		// If --integration is specified, use the auth manager to execute the named integration.
 		// Forward --kubeconfig/--alias (and the KUBECONFIG/ATMOS_KUBECONFIG env vars bound to
 		// --kubeconfig) as per-invocation overrides so the integration path honors them the same
-		// way the direct path does. Read --kubeconfig from Viper so its env bindings take effect.
+		// way the direct path does. Read --kubeconfig from Viper so its env bindings take effect
+		// on both paths.
+		kubeconfig := v.GetString("aks.kubeconfig")
+		alias, _ := flags.GetString("alias")
 		integration, _ := flags.GetString("integration")
 		if integration != "" {
-			kubeconfig := v.GetString("aks.kubeconfig")
-			alias, _ := flags.GetString("alias")
 			return executeAKSUpdateKubeconfigViaIntegration(integration, kubeconfig, alias)
 		}
 
@@ -61,8 +62,6 @@ See https://atmos.tools/cli/commands/azure/aks/update-kubeconfig for more inform
 		identity, _ := flags.GetString("identity")
 		if clusterName != "" && resourceGroup != "" && identity != "" {
 			subscriptionID, _ := flags.GetString("subscription-id")
-			kubeconfig, _ := flags.GetString("kubeconfig")
-			alias, _ := flags.GetString("alias")
 			return executeAKSUpdateKubeconfigDirect(&aksKubeconfigDirectParams{
 				clusterName:    clusterName,
 				resourceGroup:  resourceGroup,

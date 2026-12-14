@@ -193,9 +193,9 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		return nil, nil, err
 	}
 
-	// Write back unresolved function strings for callers that skip Stage 3. See vars above. For
-	// Terraform components, processAuthConfig below runs a second, later auth-merge pass whose
-	// context supersedes this one in deferredContexts (see the reassignment near its call).
+	// Write back unresolved function strings for callers that skip Stage 3. See vars above.
+	// processAuthConfig below runs a second, later auth-merge pass (with the atmos.yaml auth config)
+	// whose context supersedes this one in deferredContexts (see the reassignment near its call).
 	if err := m.ApplyDeferredMerges(authCtx, finalComponentAuth, mergeConfig, nil); err != nil {
 		return nil, nil, err
 	}
@@ -567,6 +567,16 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		}
 	}
 
+	// Merge the atmos.yaml auth config under the component's auth, for every component type, so
+	// the auth section shows the providers and identities the component runs with.
+	finalComponentAuth, authMergeCtx, err := processAuthConfig(mergeConfig, opts.AtmosGlobalAuthMap, finalComponentAuth)
+	if err != nil {
+		return nil, nil, err
+	}
+	// This second-pass context supersedes the first-pass one stored above: its result is what's
+	// written to comp[cfg.AuthSectionName] below.
+	deferredContexts[cfg.AuthSectionName] = authMergeCtx
+
 	// Build final component map.
 	comp := map[string]any{
 		cfg.VarsSectionName:        finalComponentVars,
@@ -653,15 +663,6 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 			return nil, nil, err
 		}
 
-		// Process auth configuration.
-		mergedAuth, authMergeCtx, err := processAuthConfig(mergeConfig, opts.AtmosGlobalAuthMap, finalComponentAuth)
-		if err != nil {
-			return nil, nil, err
-		}
-		// This second-pass context supersedes the first-pass one stored above: mergedAuth (not
-		// finalComponentAuth) is what's written to comp[cfg.AuthSectionName] below.
-		deferredContexts[cfg.AuthSectionName] = authMergeCtx
-
 		// Handle abstract components: remove spacelift workspace_enabled setting.
 		componentIsAbstract := false
 		if componentType, componentTypeAttributeExists := result.ComponentMetadata["type"].(string); componentTypeAttributeExists {
@@ -694,7 +695,6 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		comp[cfg.BackendSectionName] = finalComponentBackend
 		comp[cfg.RemoteStateBackendTypeSectionName] = finalComponentRemoteStateBackendType
 		comp[cfg.RemoteStateBackendSectionName] = finalComponentRemoteStateBackend
-		comp[cfg.AuthSectionName] = mergedAuth
 		if len(finalComponentFlags) > 0 {
 			comp[cfg.FlagsSectionName] = finalComponentFlags
 		}
