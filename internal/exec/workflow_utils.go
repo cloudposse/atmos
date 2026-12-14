@@ -924,8 +924,12 @@ func ExecuteWorkflow(
 
 			// Implicit readiness gate: before running a foreground step, block until every
 			// background service started so far is healthy. Already-gated services are skipped.
+			// The gate counts against the step's own `timeout:` when its freshness record started
+			// one, and still ends when the run is interrupted.
 			if !handled && err == nil {
-				err = workflowPkg.GatePendingBackground(runCtx, bgRegistry, bgGated)
+				gateCtx, releaseGate := stepRecord.Bound(runCtx)
+				err = workflowPkg.GatePendingBackground(gateCtx, bgRegistry, bgGated)
+				releaseGate()
 			}
 
 			switch {
@@ -1188,23 +1192,29 @@ func ExecuteWorkflow(
 		// run executes nothing, so it records nothing. The record renders the declarations with the
 		// environment the step runs with and holds the artifact paths until it is saved, so it hashes
 		// the output of this run only.
+		var recordErr error
 		if !dryRun && (step.Inputs != nil || step.Artifacts != nil) {
-			stepRecord, err = workflowPkg.BeginStepRecord(context.Background(), &workflowPkg.StepRecordParams{
+			stepRecord, recordErr = workflowPkg.BeginStepRecord(context.Background(), &workflowPkg.StepRecordParams{
 				Checker: freshnessChecker, Vars: workflowVars, Env: envpkg.SliceToMap(stepEnv), Declared: writtenDeclared,
 				ID:   freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name},
 				Step: &step, StepType: commandType, TimeoutVars: stepVars(),
 			})
-			if err != nil {
-				return err
+			if recordErr == nil {
+				stepEnv = stepRecord.WithEnv(stepEnv)
 			}
-			stepEnv = stepRecord.WithEnv(stepEnv)
 		}
-		err = stepRecord.Wrap(stepPkg.RunGroupedForType(&atmosConfig, step.Name, command, commandType, executeStep))
-		// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
-		// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
-		// RecordSuccess doc comment.
-		if recErr := stepRecord.Finish(err == nil); recErr != nil {
-			log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
+		if recordErr != nil {
+			// A record that cannot start, such as an artifact lock wait that reaches the step's
+			// timeout, fails the step without running it, so `continue:` still applies below.
+			err = recordErr
+		} else {
+			err = stepRecord.Wrap(stepPkg.RunGroupedForType(&atmosConfig, step.Name, command, commandType, executeStep))
+			// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
+			// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
+			// RecordSuccess doc comment.
+			if recErr := stepRecord.Finish(err == nil); recErr != nil {
+				log.Debug("Failed to record freshness state for workflow step", "workflow", workflow, logKeyStep, step.Name, "error", recErr)
+			}
 		}
 		if err != nil {
 			// Terminal-handoff steps (tty/interactive/exec) that exit non-zero

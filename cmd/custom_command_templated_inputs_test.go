@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -392,4 +393,54 @@ func TestCustomCommandIntegration_CommandRendersWithStepEnv(t *testing.T) {
 	require.NoError(t, err, "the command must render with the step env value")
 	assert.Equal(t, "ran\n", string(content))
 	assert.NoFileExists(t, oldPath, "the process value must not reach the command when the step overrides it")
+}
+
+// TestCustomCommandIntegration_ArtifactLockTimeoutHonorsContinue verifies that an artifact lock
+// wait that reaches the step's `timeout:` fails the step through the normal failure path: the
+// step's command does not run, and `continue: always` lets the following step run.
+func TestCustomCommandIntegration_ArtifactLockTimeoutHonorsContinue(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode")
+	}
+	t.Setenv(freshness.ArtifactLocksEnv, "")
+
+	_ = NewTestKit(t)
+	atmosConfig := loadAuthMockAtmosConfig(t)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	lockedLog := filepath.Join(tmpDir, "locked.txt")
+	afterLog := filepath.Join(tmpDir, "after.txt")
+
+	// Another run holds the lock for the artifact the step declares.
+	holder, err := freshness.LockArtifacts(t.Context(),
+		freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"bin/app"}}},
+		freshness.StepIdentity{BaseDir: tmpDir, StateDir: freshness.StateDir(tmpDir), StepName: "holder"})
+	require.NoError(t, err)
+	defer holder.Release()
+
+	atmosConfig.Commands = []schema.Command{{
+		Name:             "ti-lock-timeout",
+		WorkingDirectory: tmpDir,
+		Steps: schema.Tasks{
+			{
+				Type:      "shell",
+				Command:   customCommandAppendHelperCommand(t, lockedLog, "ran"),
+				Timeout:   "50ms",
+				Artifacts: &schema.Artifacts{Paths: []string{"bin/app"}},
+				Continue:  schema.MustCondition(schema.ConditionPredicateAlways),
+			},
+			{
+				Type:    "shell",
+				Command: customCommandAppendHelperCommand(t, afterLog, "ran"),
+			},
+		},
+	}}
+	require.NoError(t, processCustomCommands(atmosConfig, atmosConfig.Commands, RootCmd))
+	target := findTemplatedInputsCommand(t, "ti-lock-timeout")
+
+	target.Run(target, nil)
+	assert.NoFileExists(t, lockedLog, "the step whose lock wait timed out does not run")
+	content, err := os.ReadFile(afterLog)
+	require.NoError(t, err, "the step after the forgiven failure runs")
+	assert.Len(t, splitNonEmptyLines(string(content)), 1)
 }

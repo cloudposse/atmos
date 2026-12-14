@@ -310,8 +310,14 @@ func inheritedArtifactLocks() []string {
 
 // artifactLockPaths returns the sorted, unique lock file paths for patterns resolved under baseDir.
 // Each pattern is keyed by its absolute form, so a relative and an absolute base directory that
-// name the same place share one lock.
+// name the same place share one lock. The lock files are absolute too: a nested run compares them
+// with the ones its parent exported in ArtifactLocksEnv, and a relative state directory (from a
+// relative base path) would name the same file differently in a run with another base path.
 func artifactLockPaths(stateDir, baseDir string, patterns []string) ([]string, error) {
+	lockDir, err := filepath.Abs(filepath.Join(stateDir, artifactLockDir))
+	if err != nil {
+		return nil, err
+	}
 	paths := make([]string, 0, len(patterns))
 	for _, pattern := range patterns {
 		pattern = strings.TrimSpace(pattern)
@@ -322,12 +328,12 @@ func artifactLockPaths(stateDir, baseDir string, patterns []string) ([]string, e
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(baseDir, target)
 		}
-		target, err := filepath.Abs(target)
+		target, err = filepath.Abs(target)
 		if err != nil {
 			return nil, err
 		}
 		sum := sha256.Sum256([]byte(filepath.ToSlash(target)))
-		paths = append(paths, filepath.Join(stateDir, artifactLockDir, hex.EncodeToString(sum[:])+".lock"))
+		paths = append(paths, filepath.Join(lockDir, hex.EncodeToString(sum[:])+".lock"))
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths), nil

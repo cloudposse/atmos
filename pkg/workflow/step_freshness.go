@@ -563,6 +563,30 @@ func (r *StepRecord) Context(parent context.Context) context.Context {
 	return r.deadline.Context()
 }
 
+// Bound returns a context that ends when the deadline BeginStepRecord started ends or when parent
+// is canceled, and a function that releases it. Unlike Context, it keeps parent's cancellation, so
+// a wait the caller runs before the step's work, such as the readiness gate for background
+// services, ends at the step's `timeout:` and still stops on interrupt. With no deadline it returns
+// parent.
+func (r *StepRecord) Bound(parent context.Context) (context.Context, context.CancelFunc) {
+	defer perf.Track(nil, "workflow.StepRecord.Bound")()
+
+	if r == nil || r.deadline == nil {
+		return parent, func() {}
+	}
+	if _, ok := r.deadline.Context().Deadline(); !ok {
+		return parent, func() {}
+	}
+	// Derive from the deadline's own context, so an expiry here is the one Wrap reports as a step
+	// timeout, and forward parent's cancellation into it.
+	ctx, cancel := context.WithCancel(r.deadline.Context())
+	stop := context.AfterFunc(parent, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 // Wrap marks err as a step timeout when the deadline BeginStepRecord started ended the step. Any
 // other error, including nil, is returned unchanged.
 func (r *StepRecord) Wrap(err error) error {

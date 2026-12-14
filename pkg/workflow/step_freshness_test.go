@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -542,8 +543,70 @@ func TestStepRecord(t *testing.T) {
 		require.NoError(t, record.Finish(true))
 	})
 
+	t.Run("a bounded wait ends at the step's timeout and reports a step timeout", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-bound")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		step := &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Timeout: "20ms"}
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: schema.TaskTypeShell,
+		})
+		require.NoError(t, err)
+		defer record.Release()
+
+		// The run context has no deadline of its own, like a workflow's run context.
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		defer cancelRun()
+		ctx, release := record.Bound(runCtx)
+		defer release()
+		<-ctx.Done()
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "the bounded context ends with the deadline it derives from")
+		require.ErrorIs(t, record.Wrap(errors.New("readiness wait ended")), errUtils.ErrStepTimeout)
+		require.NoError(t, runCtx.Err(), "the run itself continues")
+	})
+
+	t.Run("a bounded wait still ends when the run is interrupted", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-bound-cancel")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		step := &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Timeout: "1h"}
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: schema.TaskTypeShell,
+		})
+		require.NoError(t, err)
+		defer record.Release()
+
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		ctx, release := record.Bound(runCtx)
+		defer release()
+		cancelRun()
+		<-ctx.Done()
+		cause := errors.New("readiness wait ended")
+		assert.Equal(t, cause, record.Wrap(cause), "an interrupt is not a step timeout")
+	})
+
+	t.Run("a record without a timeout bounds nothing", func(t *testing.T) {
+		lockID := id
+		lockID.StateDir = filepath.Join(dir, "state-bound-none")
+		literal := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out-exec/app"}}}
+		step := &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell}
+		record, err := BeginStepRecord(t.Context(), &StepRecordParams{
+			Checker: checker, Declared: literal, ID: lockID, Step: step, StepType: schema.TaskTypeShell,
+		})
+		require.NoError(t, err)
+		defer record.Release()
+
+		parent := t.Context()
+		ctx, release := record.Bound(parent)
+		release()
+		assert.Equal(t, parent, ctx)
+	})
+
 	t.Run("nil record is a no-op", func(t *testing.T) {
 		var record *StepRecord
+		bounded, release := record.Bound(t.Context())
+		release()
+		assert.Equal(t, t.Context(), bounded)
 		assert.Empty(t, record.Env())
 		require.NoError(t, record.Finish(true))
 		record.Release()

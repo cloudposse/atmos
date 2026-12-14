@@ -537,3 +537,59 @@ workflows:
 	run()
 	assert.Equal(t, 2, countLines(t, runLog), "editing the selected file must run the step again")
 }
+
+// TestExecuteWorkflow_ArtifactLockTimeoutFailsTheStep verifies that an artifact lock wait that
+// reaches the step's `timeout:` fails the step through the normal failure path: the step's command
+// does not run, `continue:` forgives the failure so later steps run, and without `continue:` the
+// workflow fails with a step timeout.
+func TestExecuteWorkflow_ArtifactLockTimeoutFailsTheStep(t *testing.T) {
+	t.Setenv(freshness.ArtifactLocksEnv, "")
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+
+	// Another run holds the lock for the artifact the step declares.
+	declared := freshness.StepDeclarations{Artifacts: &schema.Artifacts{Paths: []string{"out.txt"}}}
+	holder, err := freshness.LockArtifacts(t.Context(), declared, freshness.StepIdentity{
+		BaseDir: tmpDir, StateDir: freshness.StateDir(tmpDir), StepName: "holder",
+	})
+	require.NoError(t, err)
+	defer holder.Release()
+
+	lockedLog := filepath.Join(tmpDir, "locked.txt")
+	afterLog := filepath.Join(tmpDir, "after.txt")
+	workflowFor := func(continueCondition schema.Condition) *schema.WorkflowDefinition {
+		return &schema.WorkflowDefinition{
+			Steps: []schema.WorkflowStep{
+				{
+					Name: "build", Type: "shell", WorkingDirectory: tmpDir, Timeout: "50ms",
+					Command:   appendLineCommand(t, lockedLog),
+					Artifacts: &schema.Artifacts{Paths: []string{"out.txt"}},
+					Continue:  continueCondition,
+				},
+				{Name: "after", Type: "shell", Command: appendLineCommand(t, afterLog)},
+			},
+		}
+	}
+
+	t.Run("continue forgives the timeout and the next step runs", func(t *testing.T) {
+		err := ExecuteWorkflow(atmosConfig, "lock-timeout-continue", "/path/to/workflow.yaml",
+			workflowFor(schema.MustCondition(schema.ConditionPredicateAlways)), false, "", "", "")
+		require.NoError(t, err)
+		assert.Equal(t, 0, countLines(t, lockedLog), "the step whose lock wait timed out does not run")
+		assert.Equal(t, 1, countLines(t, afterLog), "the step after the forgiven failure runs")
+	})
+
+	t.Run("without continue the workflow fails with a step timeout", func(t *testing.T) {
+		err := ExecuteWorkflow(atmosConfig, "lock-timeout-fail", "/path/to/workflow.yaml",
+			workflowFor(schema.Condition{}), false, "", "", "")
+		require.ErrorIs(t, err, errUtils.ErrStepTimeout)
+		require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactLock)
+		assert.Equal(t, 0, countLines(t, lockedLog))
+		assert.Equal(t, 1, countLines(t, afterLog), "the next step is skipped after an unforgiven failure")
+	})
+}

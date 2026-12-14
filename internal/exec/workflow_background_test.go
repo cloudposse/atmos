@@ -16,6 +16,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -137,4 +138,36 @@ func TestExecuteWorkflow_DryRunBackgroundShellStep(t *testing.T) {
 		},
 	}
 	require.NoError(t, ExecuteWorkflow(atmosConfig, "test-background-shell-dry-run", "/path/to/workflow.yaml", workflowDef, true, "", "", ""))
+}
+
+// TestExecuteWorkflow_ReadinessGateCountsAgainstStepTimeout verifies that the implicit readiness
+// gate before a foreground step that declares artifacts ends at that step's own `timeout:`, rather
+// than waiting for a background service that never becomes ready.
+func TestExecuteWorkflow_ReadinessGateCountsAgainstStepTimeout(t *testing.T) {
+	t.Setenv(freshness.ArtifactLocksEnv, "")
+	atmosConfig := backgroundWorkflowConfig(t)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	pidFile := filepath.Join(tmpDir, "svc.pid")
+	marker := filepath.Join(tmpDir, "build.txt")
+	svc := backgroundServeStep(t, "svc", pidFile)
+	// The service prints "ready" but the gate waits for a line it never prints.
+	svc.Ready = &schema.StepReady{Stdout: []string{"^never$"}}
+	workflowDef := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			svc,
+			{
+				Name: "build", Type: schema.TaskTypeShell, WorkingDirectory: tmpDir, Timeout: "300ms",
+				Command:   fmt.Sprintf("echo built > '%s'", filepath.ToSlash(marker)),
+				Artifacts: &schema.Artifacts{Paths: []string{"build.txt"}},
+			},
+		},
+	}
+
+	started := time.Now()
+	err := ExecuteWorkflow(atmosConfig, "test-readiness-gate-timeout", "/path/to/workflow.yaml", workflowDef, false, "", "", "")
+	require.ErrorIs(t, err, errUtils.ErrStepTimeout, "the gate ends at the step's timeout")
+	assert.Less(t, time.Since(started), 30*time.Second, "the step does not wait for the service's own readiness limit")
+	assert.NoFileExists(t, marker, "the step's command does not run after its gate fails")
+	assertProcessGone(t, pidFile)
 }

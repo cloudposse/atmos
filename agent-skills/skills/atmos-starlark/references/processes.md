@@ -6,8 +6,9 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
 - `exec.run(argv, working_directory=, env={...}, output="stream", check=True, timeout="", retry=None, stdin=None, expect=None, stdout_file="", stdin_file="", mode=None, background=False, ready=None)`: argv-based
   child process; returns a result with `.stdout`, `.stderr`, `.exit_code`, and `.data` (stdout
   decoded as JSON on first access; reading it on non-JSON stdout fails). `timeout="30s"` bounds the
-  whole call, with one exception: when stdin is a terminal (`stdin_file` naming a TTY), a grandchild
-  that keeps the captured output open can hold the call past the deadline. `retry={"max_attempts": 3,
+  whole call, with two exceptions: when stdin is a terminal (`stdin_file` naming a TTY), or on
+  Windows, a grandchild that keeps the captured output open can hold the call past the deadline.
+  `retry={"max_attempts": 3,
   "initial_delay": "1s", "conditions": [regex, ...]}` retries ordinary nonzero exits (`conditions`
   match the failed attempt's output) when `check=True`; with `check=False` a nonzero exit returns at
   once, without further attempts. It raises on failure by default, with the last stderr lines in the
@@ -48,8 +49,8 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   and reaps every stage. No `retry` or `expect`: a pipeline that writes a file is not safe to repeat.
 - `exec.which(name, path=None)`: absolute path of the executable `exec.run` would start for `name`, or `None`. `path=` searches the given PATH-style list (platform separator; PATHEXT still applies on Windows) instead of the script PATH.
   Searches the same `PATH` as `exec.run` (including `dependencies.tools` directories); a name with a
-  path separator resolves relative to the script directory. The two match only when the `exec.run`
-  call sets no `working_directory=` and no `PATH` in `env=`. Use it for prerequisite checks instead of
+  path separator resolves relative to the script directory. The two match only when the `exec.which`
+  call passes no `path=` and the `exec.run` call sets no `working_directory=` and no `PATH` in `env=`. Use it for prerequisite checks instead of
   running a tool just to see whether it exists.
 - `component.exec(argv, working_directory=, env={...}, output=, check=, timeout="", retry=None, stdin=None)`: same, but runs in the
   component's physical directory and uses the component env (then command, step, `os.setenv`, and per-call

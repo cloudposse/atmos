@@ -163,6 +163,17 @@ func TestLockArtifacts(t *testing.T) {
 		assert.NotEqual(t, lockPathsFor(t, stateDir, resolved, "out.txt"), lockPathsFor(t, stateDir, ".", "other.txt"))
 	})
 
+	t.Run("a relative and an absolute state directory name one absolute lock file", func(t *testing.T) {
+		resolved, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+		t.Chdir(resolved)
+		relative := lockPathsFor(t, "state", ".", "out.txt")
+		absolute := lockPathsFor(t, filepath.Join(resolved, "state"), resolved, "out.txt")
+		require.Len(t, relative, 1)
+		assert.True(t, filepath.IsAbs(relative[0]), "the exported lock file is absolute: %s", relative[0])
+		assert.Equal(t, absolute, relative, "a nested run with another base path recognizes the inherited lock")
+	})
+
 	t.Run("no artifact paths take no lock", func(t *testing.T) {
 		none, err := LockArtifacts(t.Context(), StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"a"}}}, id)
 		require.NoError(t, err)

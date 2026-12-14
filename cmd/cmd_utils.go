@@ -1850,30 +1850,35 @@ func executeCustomCommand(
 		// A step that declares inputs or artifacts records its freshness state once it succeeds. The
 		// record renders the declarations with the environment the step runs with and holds the
 		// artifact paths until it is saved, so it hashes the output of this run only.
+		var recordErr error
 		if step.Inputs != nil || step.Artifacts != nil {
 			deadlineStep := step.ToWorkflowStep()
-			stepRecord, err = workflowPkg.BeginStepRecord(executionCtx, &workflowPkg.StepRecordParams{
+			stepRecord, recordErr = workflowPkg.BeginStepRecord(executionCtx, &workflowPkg.StepRecordParams{
 				Checker: freshnessChecker, Vars: renderVars, Declared: writtenDeclared,
 				ID:   freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)},
 				Step: &deadlineStep, StepType: stepType, TimeoutVars: stepVars,
 			})
-			if err != nil {
-				exitOrRecordDependencyErr(cmd, err, "", "")
-				return
+			if recordErr == nil {
+				env = stepRecord.WithEnv(env)
 			}
-			env = stepRecord.WithEnv(env)
 		}
-		err = stepRecord.Wrap(stepPkg.RunGroupedForType(&atmosConfig, step.Name, commandToRun, stepType, func() error {
-			if runErr := runStepBounded(); runErr != nil {
-				return runErr
+		if recordErr != nil {
+			// A record that cannot start, such as an artifact lock wait that reaches the step's
+			// timeout, fails the step without running it, so `continue:` still applies below.
+			err = recordErr
+		} else {
+			err = stepRecord.Wrap(stepPkg.RunGroupedForType(&atmosConfig, step.Name, commandToRun, stepType, func() error {
+				if runErr := runStepBounded(); runErr != nil {
+					return runErr
+				}
+				return stepPkg.StoreCommandResult(stepVars, step.Name, step.Outputs, commandResult)
+			}))
+			// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
+			// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
+			// RecordSuccess doc comment.
+			if recErr := stepRecord.Finish(err == nil); recErr != nil {
+				log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
 			}
-			return stepPkg.StoreCommandResult(stepVars, step.Name, step.Outputs, commandResult)
-		}))
-		// Recording failure is logged, not fatal: it must not fail an otherwise-successful step. An
-		// artifacts-only step still records an (empty) sources hash, or it reruns forever -- see the
-		// RecordSuccess doc comment.
-		if recErr := stepRecord.Finish(err == nil); recErr != nil {
-			log.Debug("Failed to record freshness state for custom command step", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i, "error", recErr)
 		}
 		if err != nil {
 			var silentExit errUtils.ExitCodeError
