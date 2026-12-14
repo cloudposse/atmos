@@ -118,8 +118,8 @@ atmos validate stacks --schemas-atmos-manifest https://atmos.tools/schemas/atmos
 
 ## Deprecation Warnings
 
-Stack manifest fields the JSON Schema marks `deprecated: true` — for example the legacy
-component-level `depends_on` in favor of `dependencies.components` — produce warnings, not
+Stack manifest fields the JSON Schema marks `deprecated: true` - for example the legacy
+component-level `depends_on` in favor of `dependencies.components` - produce warnings, not
 validation errors. A deprecated field is still valid input; it never causes
 `atmos validate stacks` (or its `atmos stack validate` alias) to exit non-zero:
 
@@ -131,7 +131,7 @@ stacks/deploy/dev.yaml:14:7: warning: `application.depends_on` is deprecated; us
 
 Where the schema provides migration guidance, the warning names the field to use instead.
 The scanner only resolves `deprecated` annotations reached through local `$ref`s within the
-configured `--schemas-atmos-manifest` document — a remote schema that declares deprecated
+configured `--schemas-atmos-manifest` document - a remote schema that declares deprecated
 fields only in a separately fetched, externally referenced document validates without a
 warning for those fields.
 
