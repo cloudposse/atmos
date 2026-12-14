@@ -138,6 +138,7 @@ func init() {
 	toolchainCmd.AddCommand(listCmd)
 	toolchainCmd.AddCommand(lockCmd)
 	toolchainCmd.AddCommand(pathCmd)
+	toolchainCmd.AddCommand(packagesCommand())
 	toolchainCmd.AddCommand(registrycmd.GetRegistryCommand())
 	toolchainCmd.AddCommand(removeCmd)
 	toolchainCmd.AddCommand(searchAliasCmd)

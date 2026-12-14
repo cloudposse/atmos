@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -21,6 +22,7 @@ type TestCase struct {
 	Error     string                `json:"error,omitempty"`
 	Hooks     []HookRequirement     `json:"hooks,omitempty"`
 	Approvals []ApprovalRequirement `json:"approvals,omitempty"`
+	Outputs   map[string]string     `json:"outputs,omitempty"`
 }
 
 // TestResult reports observable fixture outcomes without retaining sensitive inputs.
@@ -142,7 +144,23 @@ func testEffectsMatch(decision Decision, tc *TestCase) bool {
 	// that a rule requests no hooks or approvals. An omitted approvals list asserts nothing.
 	hooksMatch := (len(hooks) == 0 && len(tc.Hooks) == 0) || sameJSON(hooks, tc.Hooks)
 	approvalsMatch := tc.Approvals == nil || (len(approvals) == 0 && len(tc.Approvals) == 0) || sameJSON(approvals, tc.Approvals)
-	return hooksMatch && approvalsMatch
+	return hooksMatch && approvalsMatch && testOutputsMatch(decision, tc.Outputs)
+}
+
+func testOutputsMatch(decision Decision, expected map[string]string) bool {
+	if expected == nil {
+		return true
+	}
+	actual := make(map[string]string)
+	for i := range decision.Findings {
+		for key, value := range decision.Findings[i].Effects.Outputs {
+			if previous, ok := actual[key]; ok && previous != value {
+				return false
+			}
+			actual[key] = value
+		}
+	}
+	return maps.Equal(expected, actual)
 }
 
 func validateTestCases(cases []TestCase) error {

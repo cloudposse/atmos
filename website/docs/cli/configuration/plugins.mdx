@@ -262,3 +262,36 @@ spec:
 ```
 
 The `schema_target` accepts `principal` or `spec`; omitting it preserves validation of `principal`. Both configuration objects are already part of the native identity protocol, so choosing the schema target does not change the wire format. The `secrets/env` identity selects `spec` for its `env` templates.
+
+### Credential contracts
+
+Credentials cross the plugin boundary as a versioned envelope. A native identity lists the contracts it can consume in `accepts`, and Atmos sends it upstream credentials only when their contract is in that list. A chain whose provider produces a contract the next identity does not accept fails before anyone signs in. Atmos has these built-in contracts:
+
+<dl>
+  <dt>`aws/v1`</dt>
+  <dd>Temporary AWS credentials: access key, secret key, and session token.</dd>
+
+  <dt>`oidc/v1`</dt>
+  <dd>An OAuth session from an interactive sign-in. It requires `issuer`, `subject`, `client_id`, `access_token`, `token_type`, and `access_token_expires_at`.</dd>
+
+  <dt>`workload-jwt/v1`</dt>
+  <dd>
+    A workload identity token: a JWT that a CI platform issues for one audience, such as the token the built-in `github/oidc` provider requests from GitHub Actions. It has no OAuth session. Its data holds `token` (the JWT, always sensitive), `audience`, `issuer`, and `subject`, and the envelope expires when the token does. Atmos reads these values from the token's claims and rejects a token that is malformed, has expired, has no `exp`, `iss`, or `sub` claim, or was not issued for the requested audience. Atmos does not verify the signature; the identity that exchanges the token, such as an OpenBao JWT auth backend, does. The built-in `aws/assume-role` identity also accepts it and exchanges it with `AssumeRoleWithWebIdentity`.
+  </dd>
+
+  <dt>`secret-values/v1`, `environment/v1`</dt>
+  <dd>Named secret values, and environment variables, as string maps.</dd>
+</dl>
+
+For example, a native identity that exchanges a GitHub Actions token with a JWT auth backend declares:
+
+```yaml
+spec:
+  capabilities:
+    auth:
+      identities:
+        openbao/jwt:
+          schema: schemas/identity.json
+          accepts: [workload-jwt/v1]
+          credentials: [environment/v1]
+```

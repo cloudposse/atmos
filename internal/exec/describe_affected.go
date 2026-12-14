@@ -30,6 +30,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/tags"
 	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // affectedLabelsSource names both places a describe affected --labels value can come from,
@@ -750,7 +751,7 @@ func (d *describeAffectedExec) view(a *DescribeAffectedCmdArgs, repoUrl string, 
 			return err
 		}
 	} else {
-		res, err := u.EvaluateYqExpression(d.atmosConfig, affected, a.Query)
+		res, err := atmosYaml.EvaluateYqExpressionWithSources(d.atmosConfig, affected, a.Query)
 		if err != nil {
 			return err
 		}

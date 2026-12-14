@@ -17,6 +17,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/component"
 	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
@@ -507,6 +508,71 @@ func TestExplicitOptionsAndModeReachDiscoveryAndPreparation(t *testing.T) {
 	}
 }
 
+func TestPrepareForwardsBindingsFromTheSelectedImport(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"no provider options", "with provider options"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			config := importOnlyConfig(t)
+			if name == "with provider options" {
+				config.ComponentProviderOptions = map[string]map[string]schema.ComponentProviderOption{
+					"terragrunt": {"level": {Value: "debug"}},
+				}
+			}
+			check := func(op *pluginv1.ComponentOperation, color string) {
+				t.Helper()
+				bindings, err := adapter.DecodeObject(op.GetOptions()["import_bindings"])
+				require.NoError(t, err)
+				require.Equal(t, map[string]any{"inputs": map[string]any{"color": color}}, bindings)
+				if name == "with provider options" {
+					level, err := adapter.DecodeValue(op.GetOptions()["level"])
+					require.NoError(t, err)
+					require.Equal(t, "debug", level)
+				}
+			}
+			provider := NewMockProvider(gomock.NewController(t))
+			provider.EXPECT().ComponentType().Return("terraform").AnyTimes()
+			session, err := New(t.Context(), config, "list", func(context.Context, []string) (map[string]Provider, error) {
+				return map[string]Provider{"terragrunt": importInputsProvider{provider}}, nil
+			})
+			require.NoError(t, err)
+
+			const uri = "terragrunt://live"
+			expectDiscovery := func(color string) {
+				provider.EXPECT().Discover(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req *pluginv1.DiscoverComponentsRequest) (*pluginv1.DiscoverComponentsResponse, error) {
+					require.Equal(t, []string{uri}, req.Imports)
+					check(req.Operation, color)
+					return &pluginv1.DiscoverComponentsResponse{Components: []*pluginv1.DiscoveredComponent{unit(t, color)}}, nil
+				})
+			}
+			// Cache both imports before preparation, so each recheck must select its own baseline.
+			for _, color := range []string{"blue", "green"} {
+				expectDiscovery(color)
+				components, handled, err := session.ImportWithBindings(t.Context(), uri, "", map[string]any{"color": color})
+				require.NoError(t, err)
+				require.True(t, handled)
+				require.Contains(t, components, color)
+			}
+			for _, color := range []string{"green", "blue"} {
+				expectDiscovery(color)
+				source := unit(t, color).Source
+				provider.EXPECT().Prepare(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req *pluginv1.ComponentRequest) (*pluginv1.PrepareComponentResponse, error) {
+					require.Equal(t, source, req.Source)
+					check(req.Operation, color)
+					return &pluginv1.PrepareComponentResponse{Engine: "opentofu", State: &pluginv1.ComponentStateIdentity{}}, nil
+				})
+				_, err := session.Prepare(t.Context(), &schema.ConfigAndStacksInfo{
+					Stack: "dev", ComponentFromArg: color, SubCommand: "plan",
+					ComponentSettingsSection: map[string]any{"configuration": map[string]any{schema.ConfigurationOwnedKey: true, "source": source}},
+				})
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestOptionsAreAbsentWhenNoneWereSet(t *testing.T) {
 	session, provider, info := preparationSession(t)
 	provider.EXPECT().Prepare(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, request *pluginv1.ComponentRequest) (*pluginv1.PrepareComponentResponse, error) {
@@ -554,6 +620,18 @@ func TestPrepareRefusesAnExecutableModeUnit(t *testing.T) {
 	info.ComponentSettingsSection = map[string]any{"configuration": map[string]any{"engine": "terragrunt", schema.ConfigurationOwnedKey: true}}
 	_, err := session.Prepare(t.Context(), info)
 	require.ErrorIs(t, err, errUtils.ErrExecutableModeUnsupported)
+}
+
+func TestHostOutputBindingPreservesReference(t *testing.T) {
+	app := unit(t, "app")
+	app.Dependencies = []*pluginv1.ComponentDependency{{Target: unit(t, "network").Address, Kind: pluginv1.ComponentDependency_OUTPUT, HostReadsOutput: true}}
+	config := map[string]any{
+		"component_output_inputs": map[string]any{"range": map[string]any{"component": "network", "output": "cidr"}},
+	}
+	require.NoError(t, bindComponentOutputs(app, config))
+	source, ok := yamlsource.Decode(config["vars"].(map[string]any)["range"].(string))
+	require.True(t, ok)
+	require.Equal(t, yamlsource.Source{Tag: "!terraform.state", Argument: "network .cidr", ComponentOutput: true}, source)
 }
 
 func TestExecutableDiscoveryEngineIsListed(t *testing.T) {

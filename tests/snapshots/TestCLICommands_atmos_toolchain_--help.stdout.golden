@@ -20,9 +20,10 @@ BUILT-IN COMMANDS
       exec                Execute a tool with specified version
       get                 Get version information for a tool
       info                Show information about a tool
-      install             Install CLI binaries from the registry
+      install             Install toolchain binaries and system packages
       list                List configured tools and their installation status
       lock                Generate or refresh toolchain.lock.yaml without reinstalling tools
+      packages [command]  Inspect and install project system packages
       path                Print PATH entries for installed tools (alias for 'toolchain env')
       registry [command]  Manage toolchain registries
       remove              Remove a tool or version from .tool-versions file

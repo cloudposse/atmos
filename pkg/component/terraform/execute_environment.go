@@ -112,7 +112,11 @@ func assembleComponentEnvVars(atmosConfig *schema.AtmosConfiguration, info *sche
 
 	// Toolchain PATH must come last so it takes precedence over all other PATH entries.
 	if tenv != nil {
-		info.ComponentEnvList = append(info.ComponentEnvList, toolchainPathEnv(info, tenv)...)
+		pathEnv, err := toolchainPathEnv(info, tenv)
+		if err != nil {
+			return err
+		}
+		info.ComponentEnvList = append(info.ComponentEnvList, pathEnv...)
 	}
 
 	if len(info.ComponentEnvList) > 0 {
@@ -131,24 +135,25 @@ func assembleComponentEnvVars(atmosConfig *schema.AtmosConfiguration, info *sche
 // (the stack or component env section, or the identity's sanitized environment) must not be
 // discarded by it, so the toolchain directories are prepended to that PATH instead. Without a
 // component-specific PATH this is exactly the toolchain PATH.
-func toolchainPathEnv(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) []string {
+func toolchainPathEnv(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) ([]string, error) {
 	return toolchainPathEnvForGOOS(info, tenv, runtime.GOOS)
 }
 
 // toolchainPathEnvForGOOS is toolchainPathEnv parameterized by GOOS so the Windows
 // case-insensitive PATH name (Path, PATH) can be unit-tested from any host platform.
-func toolchainPathEnvForGOOS(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment, goos string) []string {
-	if tenv.PATH() == "" {
-		return tenv.EnvVars()
-	}
+func toolchainPathEnvForGOOS(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment, goos string) ([]string, error) {
 	selected, ok := lastEnvListValue(info.ComponentEnvList, envPath, goos)
 	if !ok {
 		selected, ok = lastEnvListValue(info.SanitizedEnv, envPath, goos)
 	}
 	if !ok {
-		return tenv.EnvVars()
+		return tenv.EnvVars(), nil
 	}
-	return []string{envPath + envAssign + tenv.PrependToPath(selected)}
+	path, err := tenv.RebasePath(selected)
+	if err != nil || (path == selected && tenv.PATH() == "") {
+		return nil, err
+	}
+	return []string{envPath + envAssign + path}, nil
 }
 
 // envNamesEqual reports whether two environment variable names are the same variable on goos.
@@ -360,6 +365,19 @@ func (e *Executor) setupTerraformAuth(atmosConfig *schema.AtmosConfiguration, in
 
 	if err := e.admitBeforeAuth(atmosConfig, info); err != nil {
 		return nil, err
+	}
+
+	// Auth explicitly disabled (--identity=false / ATMOS_IDENTITY=false): the command runs on
+	// the caller's ambient credentials, so skip component auth resolution. Resolving it would
+	// reject a component default identity that is absent from the global auth config, failing
+	// a run that never uses that identity. AuthDisabled is recorded on info so YAML functions
+	// such as !terraform.state, evaluated later in the run, skip the target component's auth too.
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		log.Debug("Authentication disabled, skipping component auth config resolution",
+			"stack", info.Stack, "component", info.ComponentFromArg)
+		info.AuthDisabled = true
+		info.AuthManager = nil
+		return nil, nil
 	}
 
 	// Get merged auth config (global + component-specific if stack/component are set).

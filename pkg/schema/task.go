@@ -84,6 +84,12 @@ type Artifacts struct {
 	// Paths lists glob patterns for this step's expected output files. Named Paths, not Files,
 	// since artifacts aren't always known file-by-file (e.g. a directory glob).
 	Paths []string `yaml:"paths,omitempty" json:"paths,omitempty" mapstructure:"paths"`
+	// Images lists container image references (`registry/repository:tag`) this step is expected
+	// to publish. An image that does not resolve in its registry is a missing artifact, exactly
+	// like a Paths pattern that matches nothing. Unlike Paths, an image is remote state: with no
+	// Inputs declared, existence alone decides freshness and no local checksum record is needed,
+	// so a fresh CI runner skips the step when another run already published the image.
+	Images []string `yaml:"images,omitempty" json:"images,omitempty" mapstructure:"images"`
 }
 
 // Preconditions declares tools that must already be on PATH for this step's work to be considered

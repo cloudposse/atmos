@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -21,7 +24,7 @@ import (
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
-// appendToAffected adds an item to the affected list, and adds the Spacelift stack and Atlantis project (if configured).
+// appendToAffected adds an item to the affected list, and adds Terraform integration names (if configured).
 func appendToAffected(
 	atmosConfig *schema.AtmosConfiguration,
 	componentName string,
@@ -74,19 +77,10 @@ func appendToAffected(
 			},
 		}
 
-		// Affected Spacelift stack
-		spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(atmosConfig, configAndStacksInfo)
+		err := terraformNames.SetAffected(atmosConfig, &configAndStacksInfo, affected)
 		if err != nil {
 			return err
 		}
-		affected.SpaceliftStack = spaceliftStackName
-
-		// Affected Atlantis project
-		atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(atmosConfig, configAndStacksInfo)
-		if err != nil {
-			return err
-		}
-		affected.AtlantisProject = atlantisProjectName
 
 		if includeSpaceliftAdminStacks {
 			affectedList, err = addAffectedSpaceliftAdminStack(
@@ -472,150 +466,124 @@ func addAffectedSpaceliftAdminStack(
 	configAndStacksInfo *schema.ConfigAndStacksInfo,
 	includeSettings bool,
 ) (*[]schema.Affected, error) {
-	// Convert the `settings` section to the `Settings` structure
-	var componentSettings schema.Settings
-	err := mapstructure.Decode(settingsSection, &componentSettings)
+	var settings schema.Settings
+	if err := mapstructure.Decode(settingsSection, &settings); err != nil {
+		return nil, err
+	}
+	rawSelector, ok := settings.Spacelift["admin_stack_selector"]
+	if !ok {
+		return affectedList, nil
+	}
+	selector := spaceliftAdminSelector{config: atmosConfig, info: configAndStacksInfo}
+	if err := mapstructure.Decode(rawSelector, &selector.context); err != nil {
+		return nil, err
+	}
+	if reflect.ValueOf(selector.context).IsZero() {
+		return affectedList, nil
+	}
+	prefix, err := selector.contextPrefix(currentStackName, &selector.context)
 	if err != nil {
 		return nil, err
 	}
+	selector.prefix = prefix
 
-	// Skip if the component has an empty `settings.spacelift` section
-	if reflect.ValueOf(componentSettings).IsZero() ||
-		reflect.ValueOf(componentSettings.Spacelift).IsZero() {
-		return affectedList, nil
-	}
-
-	// Find and process `settings.spacelift.admin_stack_config` section
-	var adminStackContextSection any
-	var adminStackContext schema.Context
-	var ok bool
-
-	if adminStackContextSection, ok = componentSettings.Spacelift["admin_stack_selector"]; !ok {
-		return affectedList, nil
-	}
-
-	err = mapstructure.Decode(adminStackContextSection, &adminStackContext)
-	if err != nil {
-		return nil, err
-	}
-
-	// Skip if the component has an empty `settings.spacelift.admin_stack_selector` section
-	if reflect.ValueOf(adminStackContext).IsZero() {
-		return affectedList, nil
-	}
-
-	var adminStackContextPrefix string
-
-	if atmosConfig.Stacks.NameTemplate != "" {
-		adminStackContextPrefix, err = processStackNameTemplate(atmosConfig, currentStackName, atmosConfig.Stacks.NameTemplate, configAndStacksInfo.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+	if stacks != nil {
+		err = selector.appendMatches(maps.All(*stacks), affectedList, includeSettings)
 		if err != nil {
-			return nil, err
-		}
-	} else {
-		adminStackContextPrefix, err = cfg.GetContextPrefix(currentStackName, &adminStackContext, GetStackNamePattern(atmosConfig), currentStackName)
-		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("component %q in stack %q: %w", currentComponentName, currentStackName, err)
 		}
 	}
-	if err = ensureLiteralStackIdentity(currentStackName, adminStackContextPrefix, configAndStacksInfo.ComponentSection); err != nil {
-		return nil, err
-	}
+	return affectedList, nil
+}
 
-	var componentVarsSection map[string]any
-	var componentSettingsSection map[string]any
-	var componentSettingsSpaceliftSection map[string]any
-
-	// Find the Spacelift admin stack that manages the current stack
-	if stacks == nil {
-		return affectedList, nil
-	}
-	for stackName, stackSection := range *stacks {
-		if stackSectionMap, ok := stackSection.(map[string]any); ok {
-			if componentsSection, ok := stackSectionMap["components"].(map[string]any); ok {
-				if terraformSection, ok := componentsSection[cfg.TerraformComponentType].(map[string]any); ok {
-					for componentName, compSection := range terraformSection {
-						if componentSection, ok := compSection.(map[string]any); ok {
-
-							if componentVarsSection, ok = componentSection["vars"].(map[string]any); !ok {
-								return affectedList, nil
-							}
-
-							var context schema.Context
-							err = mapstructure.Decode(componentVarsSection, &context)
-							if err != nil {
-								return nil, err
-							}
-
-							var contextPrefix string
-
-							if atmosConfig.Stacks.NameTemplate != "" {
-								contextPrefix, err = processStackNameTemplate(atmosConfig, stackName, atmosConfig.Stacks.NameTemplate, configAndStacksInfo.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
-								if err != nil {
-									return nil, err
-								}
-							} else {
-								contextPrefix, err = cfg.GetContextPrefix(stackName, &context, GetStackNamePattern(atmosConfig), stackName)
-								if err != nil {
-									return nil, err
-								}
-							}
-							if err = ensureLiteralStackIdentity(stackName, contextPrefix, configAndStacksInfo.ComponentSection); err != nil {
-								return nil, err
-							}
-
-							if adminStackContext.Component == componentName && adminStackContextPrefix == contextPrefix {
-								if componentSettingsSection, ok = componentSection[cfg.SettingsSectionName].(map[string]any); !ok {
-									return affectedList, nil
-								}
-
-								if componentSettingsSpaceliftSection, ok = componentSettingsSection["spacelift"].(map[string]any); !ok {
-									return affectedList, nil
-								}
-
-								if spaceliftWorkspaceEnabled, ok := componentSettingsSpaceliftSection["workspace_enabled"].(bool); !ok || !spaceliftWorkspaceEnabled {
-									return nil, errors.New(fmt.Sprintf(
-										"component %q in the stack %q has the section 'settings.spacelift.admin_stack_selector' "+
-											"to point to the Spacelift admin component %q in the stack %q, "+
-											"but that component has Spacelift workspace disabled "+
-											"in the 'settings.spacelift.workspace_enabled' section "+
-											"and can't be added to the affected stacks",
-										currentComponentName,
-										currentStackName,
-										componentName,
-										stackName,
-									))
-								}
-
-								affectedSpaceliftAdminStack := schema.Affected{
-									ComponentType: cfg.TerraformComponentType,
-									Component:     componentName,
-									Stack:         stackName,
-									Affected:      "stack.settings.spacelift.admin_stack_selector",
-								}
-
-								err = appendToAffected(
-									atmosConfig,
-									componentName,
-									stackName,
-									&componentSection,
-									affectedList,
-									&affectedSpaceliftAdminStack,
-									false,
-									nil,
-									includeSettings,
-								)
-								if err != nil {
-									return nil, err
-								}
-							}
-						}
-					}
-				}
+func (s *spaceliftAdminSelector) appendMatches(stacks iter.Seq2[string, any], affectedList *[]schema.Affected, includeSettings bool) error {
+	for stackName, stack := range stacks {
+		stackSection, _ := stack.(map[string]any)
+		components, _ := stackSection[cfg.ComponentsSectionName].(map[string]any)
+		terraform, _ := components[cfg.TerraformComponentType].(map[string]any)
+		for componentName, raw := range terraform {
+			componentSection, _ := raw.(map[string]any)
+			match, err := s.matches(stackName, componentName, componentSection)
+			if err != nil {
+				return err
+			}
+			if !match {
+				continue
+			}
+			admin := schema.Affected{
+				ComponentType: cfg.TerraformComponentType,
+				Component:     componentName,
+				Stack:         stackName,
+				Affected:      "stack.settings.spacelift.admin_stack_selector",
+			}
+			if err := appendToAffected(s.config, componentName, stackName, &componentSection,
+				affectedList, &admin, false, nil, includeSettings); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
 
-	return affectedList, nil
+type spaceliftAdminSelector struct {
+	config  *schema.AtmosConfiguration
+	info    *schema.ConfigAndStacksInfo
+	context schema.Context
+	prefix  string
+}
+
+func (s *spaceliftAdminSelector) contextPrefix(stack string, context *schema.Context) (string, error) {
+	var prefix string
+	var err error
+	if template := s.config.Stacks.NameTemplate; template != "" {
+		prefix, err = processStackNameTemplate(s.config, stack, template, s.info.ComponentSection, s.config.Templates.Settings.IgnoreMissingTemplateValues)
+	} else {
+		prefix, err = cfg.GetContextPrefix(stack, context, GetStackNamePattern(s.config), stack)
+	}
+	if err != nil {
+		return "", err
+	}
+	return prefix, ensureLiteralStackIdentity(stack, prefix, s.info.ComponentSection)
+}
+
+func (s *spaceliftAdminSelector) matches(stack, component string, section map[string]any) (bool, error) {
+	vars, ok := section[cfg.VarsSectionName].(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	var context schema.Context
+	if err := decodeDependencyContext(vars, &context); err != nil {
+		return false, err
+	}
+	if component != s.context.Component {
+		return false, nil
+	}
+	prefix, err := s.contextPrefix(stack, &context)
+	if err != nil {
+		return false, err
+	}
+	exact := prefix == s.prefix
+	if !exact && (s.config.Stacks.NameTemplate != "" ||
+		!cfg.ContextPatternMayMatchOutput(GetStackNamePattern(s.config), &s.context, &context)) {
+		return false, nil
+	}
+
+	return s.workspaceEnabled(stack, section, exact)
+}
+
+func (s *spaceliftAdminSelector) workspaceEnabled(stack string, section map[string]any, exact bool) (bool, error) {
+	settings, _ := section[cfg.SettingsSectionName].(map[string]any)
+	spacelift, ok := settings["spacelift"].(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	enabled, _ := spacelift["workspace_enabled"].(bool)
+	if exact && !enabled {
+		return false, fmt.Errorf("%w: selected admin component %q in stack %q has Spacelift workspace disabled in 'settings.spacelift.workspace_enabled'",
+			errUtils.ErrSpaceliftAdminStackWorkspaceNotEnabled, s.context.Component, stack)
+	}
+	// A disabled possible match may resolve to a different stack.
+	return enabled, nil
 }
 
 // addDependentsToAffected adds dependent components and stacks to each affected component.
@@ -663,8 +631,9 @@ type dependentsOptions struct {
 	RecordMetadata bool
 
 	// stacks and depIdx are resolved once by addDependentsToAffectedWithFilter and shared by every step.
-	stacks map[string]any
-	depIdx dependencyIndex
+	stacks           map[string]any
+	depIdx           dependencyIndex
+	directDependents map[ComponentStack][]schema.Dependent
 }
 
 // addDependentsToAffectedWithFilter is addDependentsToAffected plus the `--tags` / `--labels` selectors.
@@ -683,7 +652,7 @@ func addDependentsToAffectedWithFilter(
 	// O(stacks × components) scan per affected item.
 	var err error
 	opts.stacks, err = ExecuteDescribeStacksWithOptions(
-		atmosConfig,
+		affectedInventoryConfig(atmosConfig),
 		opts.OnlyInStack,
 		nil,
 		nil,
@@ -708,6 +677,7 @@ func addDependentsToAffectedWithFilter(
 		return err
 	}
 
+	opts.directDependents = make(map[ComponentStack][]schema.Dependent)
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
 
@@ -767,11 +737,8 @@ func addDependentsToAffectedItem(
 	}
 	a.Dependents = deps
 
-	// The affected component is already on the path, so a dependent that names it again is not expanded.
-	expanding := map[string]struct{}{
-		affectedKey(a.Component, a.Stack, a.ComponentType): {},
-	}
-	return addDependentsToDependents(atmosConfig, &deps, opts, expanding)
+	ancestors := map[string]bool{affectedKey(a.Component, a.Stack, a.ComponentType): true}
+	return addDependentsToDependents(atmosConfig, &deps, opts, ancestors)
 }
 
 // describeDependentsFor returns the direct dependents of a component from the pre-computed stacks and index.
@@ -781,7 +748,11 @@ func describeDependentsFor(
 	stack string,
 	opts *dependentsOptions,
 ) ([]schema.Dependent, error) {
-	return ExecuteDescribeDependents(
+	key := ComponentStack{Component: component, Stack: stack}
+	if deps, ok := opts.directDependents[key]; ok {
+		return slices.Clone(deps), nil
+	}
+	deps, err := ExecuteDescribeDependents(
 		atmosConfig,
 		&DescribeDependentsArgs{
 			Component:            component,
@@ -795,65 +766,54 @@ func describeDependentsFor(
 			DepIndex:             opts.depIdx,
 		},
 	)
+	if err != nil {
+		return nil, err
+	}
+	// Each path expands its own tree. Only the direct edges are reusable.
+	opts.directDependents[key] = slices.Clone(deps)
+	return deps, nil
 }
 
 // addDependentsToDependents recursively adds dependent components and stacks to each dependent component.
 // The stacks and depIdx parameters are pre-computed and shared across all calls.
-// Expanding holds the (component, stack, type) pairs already on this branch.
-// A repeated pair is omitted so a cycle never reaches the recursive call.
-// The map is backtracked so a sibling branch can still include the same component.
 func addDependentsToDependents(
 	atmosConfig *schema.AtmosConfiguration,
 	dependents *[]schema.Dependent,
 	opts *dependentsOptions,
-	expanding map[string]struct{},
+	ancestors map[string]bool,
 ) error {
 	for i := 0; i < len(*dependents); i++ {
-		if err := expandOneDependent(atmosConfig, &(*dependents)[i], opts, expanding); err != nil {
+		d := &(*dependents)[i]
+		// Possible matches on unresolved context can lead back to an ancestor.
+		key := affectedKey(d.Component, d.Stack, d.ComponentType)
+		if ancestors[key] {
+			continue
+		}
+
+		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
+		if err != nil {
+			return err
+		}
+
+		if len(deps) == 0 {
+			d.Dependents = []schema.Dependent{}
+			continue
+		}
+
+		if opts.needsDependentMetadata() {
+			attachDependentMetadata(deps, opts.stacks)
+		}
+		d.Dependents = deps
+
+		ancestors[key] = true
+		err = addDependentsToDependents(atmosConfig, &deps, opts, ancestors)
+		delete(ancestors, key)
+		if err != nil {
 			return err
 		}
 	}
+
 	return nil
-}
-
-// expandOneDependent fills one dependent's nested dependents, skipping pairs already on expanding.
-func expandOneDependent(
-	atmosConfig *schema.AtmosConfiguration,
-	d *schema.Dependent,
-	opts *dependentsOptions,
-	expanding map[string]struct{},
-) error {
-	key := affectedKey(d.Component, d.Stack, d.ComponentType)
-	expanding[key] = struct{}{}
-	defer delete(expanding, key)
-
-	deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
-	if err != nil {
-		return err
-	}
-	deps = dependentsOffPath(deps, expanding)
-	if len(deps) == 0 {
-		d.Dependents = []schema.Dependent{}
-		return nil
-	}
-	if opts.needsDependentMetadata() {
-		attachDependentMetadata(deps, opts.stacks)
-	}
-	d.Dependents = deps
-	return addDependentsToDependents(atmosConfig, &deps, opts, expanding)
-}
-
-// dependentsOffPath returns deps that are not already on the current expansion path, preserving order.
-func dependentsOffPath(deps []schema.Dependent, expanding map[string]struct{}) []schema.Dependent {
-	kept := make([]schema.Dependent, 0, len(deps))
-	for i := range deps {
-		key := affectedKey(deps[i].Component, deps[i].Stack, deps[i].ComponentType)
-		if _, onPath := expanding[key]; onPath {
-			continue
-		}
-		kept = append(kept, deps[i])
-	}
-	return kept
 }
 
 // attachDependentMetadata records each dependent's `metadata` section (looked up from the already-resolved

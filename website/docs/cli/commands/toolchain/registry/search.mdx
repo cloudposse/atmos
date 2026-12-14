@@ -56,6 +56,18 @@ Found 15 tools matching 'terraform':
   └───┴──────────────┴────────────┴───────────────┘
 ```
 
+### Search by shorthand or host package name
+
+```shell
+atmos toolchain registry search jq --registry mise-public
+atmos toolchain info mise:mise-public/jq --output json
+atmos toolchain search libssl-dev
+```
+
+For a named mise catalog, copy the `TOOL` column or the JSON `Locator` field to inspect or install that exact catalog entry. An unnamed mise catalog has no catalog-specific locator. Both search commands return `[]` for an empty JSON result. For an inline system recipe,
+a manager's package name can find the project requirement even when the
+declared names differ.
+
 ### Limit Results
 
 ```shell

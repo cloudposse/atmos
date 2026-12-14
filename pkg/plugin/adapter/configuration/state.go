@@ -118,6 +118,9 @@ func (s *Session) importBaseline(instance *pluginv1.DiscoveredComponent) *prepar
 		}
 		request := proto.Clone(template).(*pluginv1.DiscoverComponentsRequest)
 		request.IncludePaths, request.ExcludePaths, request.Imports = nil, nil, []string{key}
+		if bound := s.boundImports[key]; bound != nil {
+			request = proto.Clone(bound).(*pluginv1.DiscoverComponentsRequest)
+		}
 		byAddress := make(map[[3]string]*pluginv1.DiscoveredComponent, len(units))
 		for _, unit := range units {
 			byAddress[addressKey(unit.Address)] = unit
@@ -144,7 +147,9 @@ func (s *Session) importTemplate(provider string) *pluginv1.DiscoverComponentsRe
 // invocation, or else its identity under the discovery environment.
 func (s *Session) checkDependencyStates(ctx context.Context, baseline *preparationEvidence, dependencies []*pluginv1.ComponentDependency, env map[string]string, command string) error {
 	for _, dependency := range dependencies {
-		if dependency.Kind != pluginv1.ComponentDependency_OUTPUT {
+		// The host evaluates bound inputs through !terraform.state in the producer's
+		// own workspace, including when a separate command deployed it.
+		if dependency.Kind != pluginv1.ComponentDependency_OUTPUT || dependency.HostReadsOutput {
 			continue
 		}
 		key := addressKey(dependency.Target)
@@ -156,6 +161,10 @@ func (s *Session) checkDependencyStates(ctx context.Context, baseline *preparati
 		if target == nil {
 			// No evidence evaluated the target, so there is no state to compare.
 			continue
+		}
+		if baseline.importStack != "" && acceptsImportField(s.registry[target.Provider], "inputs") {
+			target = proto.Clone(target).(*pluginv1.DiscoveredComponent)
+			target.Address.Stack = baseline.importStack
 		}
 		current, err := s.dependencyState(ctx, discovery, target, env, command)
 		if err != nil {
@@ -215,15 +224,16 @@ func sameDependencyUnit(before, after *pluginv1.DiscoveredComponent) bool {
 
 func sameDependencies(before, after []*pluginv1.ComponentDependency) bool {
 	type edge struct {
-		target [3]string
-		kind   pluginv1.ComponentDependency_Kind
+		target          [3]string
+		kind            pluginv1.ComponentDependency_Kind
+		hostReadsOutput bool
 	}
 	counts := make(map[edge]int)
 	for _, dependency := range before {
-		counts[edge{addressKey(dependency.Target), dependency.Kind}]++
+		counts[edge{addressKey(dependency.Target), dependency.Kind, dependency.HostReadsOutput}]++
 	}
 	for _, dependency := range after {
-		counts[edge{addressKey(dependency.Target), dependency.Kind}]--
+		counts[edge{addressKey(dependency.Target), dependency.Kind, dependency.HostReadsOutput}]--
 	}
 	for _, count := range counts {
 		if count != 0 {
@@ -295,12 +305,20 @@ func (s *Session) preparationDiscoveryRequest(baseline *preparationEvidence, pro
 		inventoryEnv["ATMOS_TERRAFORM_BINARY"] = binary
 	}
 	request.Invocation = &pluginv1.Invocation{Environment: inventoryEnv}
-	scopePreparationDiscovery(request, baseline)
+	if len(request.Imports) == 0 || !acceptsImportField(s.registry[provider], "inputs") {
+		scopePreparationDiscovery(request, baseline)
+	}
 	request.Operation = proto.Clone(baseline.request.Operation).(*pluginv1.ComponentOperation)
 	request.Operation.Command = command
 	_, options, err := s.providerOperation(provider, env)
 	if err != nil {
 		return nil, err
+	}
+	if bindings := request.Operation.Options["import_bindings"]; bindings != nil {
+		if options == nil {
+			options = map[string]*pluginv1.ComponentValue{}
+		}
+		options["import_bindings"] = bindings
 	}
 	request.Operation.Options = options
 	return request, nil

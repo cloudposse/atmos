@@ -293,9 +293,3 @@ func (idx *changedFilesIndex) hasChangedUnder(path string) bool {
 	_, ok := idx.directories[filepath.Clean(path)]
 	return ok
 }
-
-// hasGlobMeta reports whether a dependency path may contain pattern syntax. Literal paths
-// take the indexed fast path; anything else keeps glob matching.
-func hasGlobMeta(path string) bool {
-	return strings.ContainsAny(filepath.ToSlash(path), "*?[]{}\\")
-}

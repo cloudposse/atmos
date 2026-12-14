@@ -80,6 +80,8 @@ const (
 	customCommandKeyIdentity = "identity"
 	customCommandKeyStep     = "step"
 	annotationDefaultChain   = "atmos.custom.default.chain"
+	invalidCommandTitle      = "Invalid Command"
+	commandsConfigDocURL     = "https://atmos.tools/cli/configuration/commands"
 	// The annotationResolvedArgs annotation carries the JSON-encoded positional arguments, merged with
 	// their defaults, from the pre-run hook to the executor.
 	annotationResolvedArgs = "resolvedArgs"
@@ -189,7 +191,8 @@ func processCustomCommandsWithWorkingDirectory(
 				// unusable, so it must not abort startup for every other command, including
 				// `--help`. Warn, and register a stub that reports the same error when the user
 				// invokes this command by name. Flag-name conflicts with built-in flags stay fatal.
-				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) {
+				if errors.Is(err, errUtils.ErrCustomCommandFlagType) || errors.Is(err, errUtils.ErrCustomCommandFlagDefault) ||
+					errors.Is(err, errUtils.ErrCustomCommandFlagConflict) {
 					stub := registerInvalidCustomCommand(parentCommand, commandConfig, err)
 					if err := processCustomCommandsWithWorkingDirectory(atmosConfig, commandConfig.Commands, stub, commandConfig.WorkingDirectory); err != nil {
 						return err
@@ -236,7 +239,7 @@ func customCommandLoadError(commandName string, loadErr error) error {
 // configuration is invalid. It takes any flags and arguments and fails with the stored error, so the
 // problem is reported when the user runs the command instead of being lost to a startup warning.
 func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *cobra.Command {
-	return &cobra.Command{
+	stub := &cobra.Command{
 		Use:                commandConfig.Name,
 		Aliases:            commandConfig.Aliases,
 		Hidden:             commandConfig.Internal,
@@ -251,6 +254,8 @@ func newInvalidCustomCommandStub(commandConfig *schema.Command, cause error) *co
 			return cause
 		},
 	}
+	applyCustomCommandMetadata(stub, commandConfig)
+	return stub
 }
 
 // processCommandAliases registers command aliases from the provided configuration as subcommands of
@@ -368,6 +373,19 @@ func preCustomCommand(
 	args, _ = pkgFlags.SplitArgsAtDash(cmd, args)
 
 	if shouldRunDefaultSubcommand(args, commandConfig) {
+		// Cobra checks this command's required flags before Run dispatches to the default
+		// subcommand, so ask for them here. Its positional arguments are not used on that path.
+		if err := promptForMissingCustomFlags(cmd, commandConfig); err != nil {
+			exitOrRecordDependencyErr(cmd, err, "", "")
+		}
+		return
+	}
+
+	// Ask for missing required arguments and flags that can be chosen from a list, before the
+	// checks below and Cobra's own required-flag check reject them.
+	args, err := promptForMissingCustomInputs(cmd, commandConfig, args)
+	if err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "")
 		return
 	}
 
@@ -377,7 +395,7 @@ func preCustomCommand(
 			return
 		}
 		err := emptyCustomCommandError{commandPath: cmd.CommandPath()}
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		exitOrRecordDependencyErr(cmd, err, invalidCommandTitle, commandsConfigDocURL)
 		return
 	}
 
@@ -458,7 +476,7 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 			WithContext(customCommandKeyCommand, commandConfig.Name).
 			WithContext("default", defaultName).
 			Err()
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		errUtils.CheckErrorPrintAndExit(err, invalidCommandTitle, commandsConfigDocURL)
 		return true
 	}
 
@@ -470,7 +488,20 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 			WithContext(customCommandKeyCommand, commandConfig.Name).
 			WithContext("default", defaultName).
 			Err()
-		errUtils.CheckErrorPrintAndExit(err, "Invalid Command", "https://atmos.tools/cli/configuration/commands")
+		errUtils.CheckErrorPrintAndExit(err, invalidCommandTitle, commandsConfigDocURL)
+		return true
+	}
+
+	// A dependency of the subcommand on its own parent runs the parent again in this chain. When
+	// that run reaches this default dispatch again, the chain loops and would never finish.
+	if adapters.InDefaultDispatch(cmd.Context(), subcommand) {
+		err := errUtils.Build(errUtils.ErrInvalidConfig).
+			WithExplanationf("Custom command %q runs its default subcommand %q again through that subcommand's dependencies", commandConfig.Name, defaultName).
+			WithHint("Remove the dependency on the parent, or give it `args` so the parent does not dispatch to its default subcommand").
+			WithContext(customCommandKeyCommand, commandConfig.Name).
+			WithContext("default", defaultName).
+			Err()
+		exitOrRecordDependencyErr(cmd, err, invalidCommandTitle, commandsConfigDocURL)
 		return true
 	}
 
@@ -481,11 +512,27 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 	restoreChain := restoreDefaultSubcommandChain(subcommand, append(chain, commandConfig.Name))
 	defer restoreChain()
+	// A dependency dispatch of the subcommand itself may run at the same time; take the same
+	// lifecycle lock so the two never overlap on its flags, context, or error sink. The lock is
+	// taken on the parent's context, which records the locks this dispatch chain already holds:
+	// a dependency of the subcommand on the parent then runs nested instead of deadlocking.
+	lockedCtx, unlock := adapters.LockCommandContext(adapters.WithDefaultDispatch(cmd.Context(), subcommand), subcommand)
+	defer unlock()
+	// The subcommand runs on the parent's context, so a parent dispatched as a dependency keeps
+	// its error sink: the subcommand then never prompts and reports failures to the dispatcher
+	// instead of exiting. The dependencies-resolved marker is cleared, because the graph
+	// expanded only the parent's dependencies; the subcommand still resolves its own.
+	restoreContext := shareContext(lockedCtx, subcommand)
+	defer restoreContext()
 
 	if subcommand.PreRunE != nil {
 		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, trailingArgs), "", "")
 	} else if subcommand.PreRun != nil {
 		subcommand.PreRun(subcommand, trailingArgs)
+	}
+	// A dependency's PreRun records its failure instead of exiting; stop before Run.
+	if adapters.DependencyError(subcommand) != nil {
+		return true
 	}
 
 	if subcommand.RunE != nil {
@@ -497,6 +544,14 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	}
 
 	return true
+}
+
+// shareContext runs to on ctx, the parent's context, with the dependencies-resolved marker
+// cleared, and returns a function that restores to's own.
+func shareContext(ctx context.Context, to *cobra.Command) func() {
+	original := to.Context()
+	to.SetContext(adapters.WithOwnDependencies(ctx))
+	return func() { to.SetContext(original) }
 }
 
 func defaultSubcommandChain(cmd *cobra.Command) []string {
@@ -580,6 +635,13 @@ func createCustomCommand(
 			annotationCustomCommand: annotationValueTrue,
 		},
 		PreRun: func(cmd *cobra.Command, args []string) {
+			// Runs before Cobra checks required flags, so an env value satisfies `required`.
+			fromEnv, err := applyCustomFlagEnvironment(cmd)
+			if err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
+			warnDeprecatedCustomInputs(cmd, fromEnv)
 			preCustomCommand(cmd, args, commandConfig)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
@@ -592,6 +654,7 @@ func createCustomCommand(
 	}
 	customCommand.PersistentFlags().Bool("", false, doubleDashHint)
 	setCustomCommandArgumentsAnnotation(customCommand, commandConfig)
+	applyCustomCommandMetadata(customCommand, commandConfig)
 
 	// Add --identity flag to all custom commands to allow runtime override. Uses the shared
 	// flags.WithIdentityFlag() builder (rather than a hand-rolled PersistentFlags().String())
@@ -629,7 +692,21 @@ func customCommandArgsValidator(commandConfig *schema.Command) cobra.PositionalA
 		}
 	}
 
-	return pkgFlags.SeparatorAwareValidator(cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments)))
+	exact := cobra.RangeArgs(requiredNoDefaultCount, len(commandConfig.Arguments))
+	atMost := cobra.MaximumNArgs(len(commandConfig.Arguments))
+	return pkgFlags.SeparatorAwareValidator(func(cmd *cobra.Command, args []string) error {
+		// Without arguments a command with a default subcommand dispatches to it and does not
+		// use its own positional arguments, so none are required on that path.
+		if shouldRunDefaultSubcommand(args, commandConfig) {
+			return nil
+		}
+		// Missing required arguments that can all be chosen interactively are left to the prompt
+		// in PreRun; otherwise the count check reports them now.
+		if len(args) < requiredNoDefaultCount && customArgumentsCanBePrompted(cmd, commandConfig, len(args)) {
+			return atMost(cmd, args)
+		}
+		return exact(cmd, args)
+	})
 }
 
 // validateCustomCommandFlags checks for duplicate flags and type conflicts
@@ -775,6 +852,9 @@ func registerCustomCommandFlags(commandConfig *schema.Command, customCommand *co
 		}
 
 		registerFlag(customCommand, flag)
+		if err := applyCustomFlagMetadata(customCommand, flag); err != nil {
+			return err
+		}
 
 		if flag.Required {
 			if err := customCommand.MarkPersistentFlagRequired(flag.Name); err != nil {
@@ -873,11 +953,17 @@ func getTopLevelCommands() map[string]*cobra.Command {
 // after calling this: a real top-level exit never returns either, so the code after it was
 // already unreachable in that branch.
 func exitOrRecordDependencyErr(cmd *cobra.Command, err error, title, suggestion string) {
-	if adapters.DependenciesAlreadyResolved(cmd) {
+	if inDependencyRun(cmd) {
 		adapters.RecordDependencyError(cmd, err)
 		return
 	}
 	errUtils.CheckErrorPrintAndExit(err, title, suggestion)
+}
+
+// inDependencyRun reports whether cmd runs inside another command's dependency dispatch, either
+// dispatched by the graph or as a dispatched parent's default subcommand.
+func inDependencyRun(cmd *cobra.Command) bool {
+	return adapters.InDependencyRun(cmd) || adapters.DependenciesAlreadyResolved(cmd)
 }
 
 // executeCustomCommand executes a custom command.
@@ -1161,6 +1247,19 @@ func executeCustomCommand(
 	// The resolved identity also includes inherited identity selection.
 	stepVars.SetFlag("identity", commandIdentity)
 
+	// The invocation roots every step's templates see, built fresh per use so a step's component data
+	// never leaks into another step or into a freshness render.
+	invocationTemplateData := func() map[string]any {
+		return map[string]any{
+			"Arguments":    argumentsData,
+			"Cwd":          workDir,
+			"cwd":          workDir,
+			"Flags":        flagsData,
+			"flags":        flagsData,
+			"TrailingArgs": trailingArgs,
+		}
+	}
+
 	// Execute custom command's steps
 	var commandErr error
 	commandErrorsReported := true
@@ -1188,8 +1287,36 @@ func executeCustomCommand(
 		})
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
+		// Template data with the custom component resolved, built only when a freshness lookup needs it.
+		var preparedData map[string]any
 		if step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil {
 			id := freshness.StepIdentity{BaseDir: freshnessWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: stepFreshnessName(step.Name, i)}
+			// A step that declares `artifacts.images` checks the registry with the environment the step runs with
+			// (command env, identity, step env), for the image references rendered with the invocation roots the
+			// step's own fields see (the copy in declared), with the environment the step runs with exposed as
+			// `.env`. The component data and its env load before the lookup, and the step then reuses them
+			// (preparedData).
+			stepVars.SetTemplateData(invocationTemplateData())
+			var envErr error
+			freshnessEnv := &workflowPkg.CommandStepEnv{BaseEnv: envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env), CommandEnv: commandConfig.Env, StepEnv: atmosConfig.CaseMaps.ApplyCase("env", step.Env), StepLiteralFields: step.LiteralFields, Resolve: stepVars.ResolveWith}
+			freshnessOpts := &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: stepFreshnessName(step.Name, i), Identity: commandIdentity, Resolve: stepVars.Resolve, ResolveWith: stepVars.ResolveWith, Env: freshnessEnv, When: effectiveWhen}
+			if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+				freshnessOpts.LoadTemplateData = func() error {
+					componentConfig, loadErr := resolveCustomComponentConfig(commandConfig, argumentsData, flagsData, authManager, custom.EnsureRegistered, e.ExecuteDescribeComponent)
+					if loadErr != nil {
+						return loadErr
+					}
+					preparedData = invocationTemplateData()
+					preparedData["Component"] = componentConfig
+					stepVars.SetTemplateData(preparedData)
+					freshnessEnv.ComponentEnv = appendComponentEnvVars(nil, componentConfig)
+					return nil
+				}
+			}
+			if declared.Artifacts, id.Env, envErr = workflowPkg.PrepareStepFreshness(context.Background(), step.Artifacts, freshnessOpts); envErr != nil {
+				exitOrRecordDependencyErr(cmd, envErr, "", "")
+				return
+			}
 			facts, factsErr := freshnessChecker.Compute(effectiveWhen, declared, id)
 			if factsErr != nil {
 				exitOrRecordDependencyErr(cmd, factsErr, "", "")
@@ -1208,24 +1335,24 @@ func executeCustomCommand(
 		}
 		if !runs {
 			log.Debug("Skipping custom command step, `when` condition did not match", customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+			if step.When.IsZero() {
+				workflowPkg.ReportSkippedImages(stepFreshnessName(step.Name, i), declared.Artifacts)
+			}
 			continue
 		}
 
 		// Prepare template data
-		data := map[string]any{
-			"Arguments":    argumentsData,
-			"Cwd":          workDir,
-			"cwd":          workDir,
-			"Flags":        flagsData,
-			"flags":        flagsData,
-			"TrailingArgs": trailingArgs,
-		}
+		data := invocationTemplateData()
 
 		// If the custom command defines 'component' section with a custom component type,
 		// register the type, resolve component config, and expose it in {{ .Component.* }} Go template variables.
-		if commandConfig.Component != nil && commandConfig.Component.Type != "" {
+		switch {
+		case preparedData != nil:
+			// The freshness lookup already resolved the component for this step.
+			data = preparedData
+		case commandConfig.Component != nil && commandConfig.Component.Type != "":
 			processCustomComponentType(&atmosConfig, commandConfig, argumentsData, flagsData, data, authManager)
-		} else if commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "" {
+		case commandConfig.ComponentConfig.Component != "" && commandConfig.ComponentConfig.Stack != "":
 			// Legacy: If the custom command defines 'component_config' section with 'component' and 'stack' attributes,
 			// process the component stack config and expose it in {{ .ComponentConfig.xxx.yyy.zzz }} Go template variables.
 			// Process Go templates in the command's 'component_config.component'.
@@ -1737,7 +1864,7 @@ func executeCustomCommand(
 			}
 		}
 	}
-	if commandErr != nil && commandErrorsReported && !adapters.DependenciesAlreadyResolved(cmd) {
+	if commandErr != nil && commandErrorsReported && !inDependencyRun(cmd) {
 		commandErr = errUtils.ExitCodeError{Code: 1, Silent: true}
 	}
 	exitOrRecordDependencyErr(cmd, commandErr, "", "")

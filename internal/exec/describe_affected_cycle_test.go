@@ -59,7 +59,10 @@ components:
 		prod := affected[0].Dependents[0]
 		require.Equal(t, "vpc", prod.Component)
 		require.Equal(t, "ue1-prod", prod.Stack)
-		require.Empty(t, prod.Dependents)
+		require.Len(t, prod.Dependents, 1)
+		require.Equal(t, "vpc", prod.Dependents[0].Component)
+		require.Equal(t, "ue1-dev", prod.Dependents[0].Stack)
+		require.Empty(t, prod.Dependents[0].Dependents)
 	})
 
 	t.Run("acyclic explicit stack chain still nests", func(t *testing.T) {

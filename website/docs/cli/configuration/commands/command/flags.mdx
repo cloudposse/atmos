@@ -64,6 +64,15 @@ atmos hello -n world
 
   <dt>`values`</dt>
   <dd>Optional list of allowed string values. See [Restricting Values](#restricting-values).</dd>
+
+  <dt>`internal`</dt>
+  <dd>Set to `true` to leave the flag out of `atmos <command> --help` and completion. The flag still works. Defaults to `false`. See [Internal and Deprecated Flags](#internal-and-deprecated-flags).</dd>
+
+  <dt>`deprecated`</dt>
+  <dd>A message that marks the flag deprecated, for example `use --stack instead`. The flag still works, but Atmos prints the message each time the flag is used and leaves the flag out of help. See [Internal and Deprecated Flags](#internal-and-deprecated-flags).</dd>
+
+  <dt>`env`</dt>
+  <dd>The name of an environment variable that supplies the flag's value when the command line does not set it. See [Environment Variables](#environment-variables).</dd>
 </dl>
 
 ## Boolean Flags
@@ -236,6 +245,37 @@ flags:
 
 When a flag has a default value, users can omit it from the command line. The default value will be used unless explicitly overridden.
 
+## Environment Variables
+
+Set `env` to read a flag from an environment variable when the flag is not on the command line:
+
+```yaml
+commands:
+  - name: deploy
+    flags:
+      - name: stack
+        shorthand: s
+        required: true
+        env: DEPLOY_STACK
+      - name: replicas
+        type: int
+        default: 2
+        env: DEPLOY_REPLICAS
+    steps:
+      - atmos terraform apply app -s {{ .Flags.stack }} -var replicas={{ .Flags.replicas }} -auto-approve
+```
+
+```shell
+$ DEPLOY_STACK=plat-ue2-dev atmos deploy
+$ DEPLOY_STACK=plat-ue2-dev atmos deploy --stack=plat-ue2-prod   # the command line wins
+```
+
+- The command line wins, then a non-empty `env` value, then `default`. An empty variable counts as unset.
+- An `env` value satisfies `required`, and it is checked against `values` like a command-line value.
+- The value is parsed like a command-line value. A `bool` flag accepts values such as `true`, `false`, `1`, or `0`, and an `int` flag accepts base-10 digits only. A value that does not parse stops the command with an error that names the variable and the flag.
+- `atmos <command> --help` shows the variable as `[env: DEPLOY_STACK]`.
+- The same applies when the command runs as a [dependency](/cli/configuration/commands/dependencies) of another command.
+
 ## Provides
 
 Set `provides: component` or `provides: stack` to tell Atmos that a flag provides the
@@ -290,14 +330,76 @@ $ atmos deploy --environment=typo
 Error: invalid value for flag: invalid value "typo" for flag --environment (valid values: dev, staging, prod)
 ```
 
-If the flag is also `required` and left unset in an interactive terminal, Atmos prompts with a picker built from `values` instead of erroring — the same behavior built-in commands already use for a missing required flag:
+If the flag is also `required` and left unset, Atmos can ask for it. See [Prompting for Missing Values](#prompting-for-missing-values).
 
-```shell
-$ atmos deploy
-? Choose environment
-  dev
-  staging
-> prod
+## Prompting for Missing Values
+
+A required flag or argument that the command line and `env` leave unset is asked for in an interactive terminal when there is something to pick from:
+
+- `values:` offers those values.
+- `provides: stack` offers the project's stacks.
+- `provides: component` offers the components of the command's [`component`](/cli/configuration/commands/component) type.
+
+```yaml
+commands:
+  - name: deploy
+    flags:
+      - name: environment
+        description: Environment to deploy to
+        required: true
+        values: [dev, staging, prod]
+        env: DEPLOY_ENV
+    steps:
+      - atmos terraform apply app -s {{ .Flags.environment }} -auto-approve
 ```
 
-In a non-interactive environment (CI, no TTY, or `--interactive` disabled), a missing required flag still falls through to the normal "required flag not set" error — the picker never blocks an unattended run.
+```text
+$ atmos deploy
+┃ Environment to deploy to
+┃ Pass --environment or set DEPLOY_ENV to skip this prompt · esc to cancel
+┃ > dev
+┃   staging
+┃   prod
+```
+
+- The question is the flag's `description`, or `Choose <name>` when it has none. The line under it says how to skip the prompt next time.
+- The command line wins, then `env`, then the prompt. Missing arguments are asked for first, in order, then flags.
+- Atmos asks only when every missing required input can be picked from a list. If any cannot, such as a required flag without `values`, the command fails right away with the usual "required" error instead of asking for the others first.
+- Without an interactive terminal (CI, piped input, or `--interactive=false`), nothing is asked and a missing required input fails as before. Prompts never block an unattended run.
+- A command that runs as a [dependency](/cli/configuration/commands/dependencies) of another command never prompts.
+- Press `esc` or `ctrl+c` to cancel. The command stops without running and exits with status 130, like an interrupt.
+
+## Internal and Deprecated Flags
+
+```yaml
+commands:
+  - name: deploy
+    flags:
+      - name: stack
+        shorthand: s
+        description: Stack to deploy to
+      - name: environment
+        description: Stack to deploy to
+        deprecated: use --stack instead
+      - name: dump-context
+        type: bool
+        description: Print the resolved template context before running
+        internal: true
+    steps:
+      - atmos terraform apply vpc -s {{ or .Flags.stack .Flags.environment }} -auto-approve
+```
+
+`atmos deploy --help` lists only `--stack`. The other two flags still work:
+
+```shell
+$ atmos deploy --environment=plat-ue2-dev
+Flag --environment has been deprecated, use --stack instead
+```
+
+Marking a flag deprecated does not copy its value to the flag that replaces it. The step reads `{{ or .Flags.stack .Flags.environment }}` so that `--environment` keeps working, while `--stack` wins when both are set.
+
+- The notice is a warning on standard error, so the command's own output stays pipeable. A deprecated flag set through its `env` variable gets a notice too, naming the variable: `Flag --environment (set by DEPLOY_ENV) has been deprecated, use --stack instead`.
+- A flag cannot be both `required` and `deprecated`, since every run would have to use the flag that is going away. Make it optional and read its replacement as a fallback, as above.
+- A flag can be both `required` and `internal` only when it has an `env` variable to supply the value. Otherwise every run would need a flag that help never shows.
+
+Atmos reports a conflicting combination when you run the command, and the rest of your commands keep working.

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cloudposse/atmos/pkg/filelock"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -18,6 +20,7 @@ import (
 )
 
 const (
+	manifestLF                       = "\n"
 	defaultFileWritePermissions      = 0o644
 	toolVersionsDirectoryPermissions = 0o755
 )
@@ -80,10 +83,11 @@ func loadToolVersionsFile(filePath string, lenient bool) (*ToolVersions, error) 
 		Tools: make(map[string][]string),
 	}
 
-	lines := strings.Split(string(data), "\n")
+	lines := strings.Split(string(data), manifestLF)
 	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		declaration, _ := splitManifestComment(line)
+		line = strings.TrimSpace(declaration)
+		if line == "" {
 			continue
 		}
 		parts := strings.Fields(line)
@@ -114,29 +118,92 @@ func saveToolVersionsUnlocked(filePath string, toolVersions *ToolVersions) error
 	if toolVersions == nil || toolVersions.Tools == nil {
 		return fmt.Errorf("%w: toolVersions or toolVersions.Tools is nil", ErrInvalidToolSpec)
 	}
-	var lines []string
-
-	// Sort tool names for deterministic output
-	var toolNames []string
-	for tool := range toolVersions.Tools {
-		toolNames = append(toolNames, tool)
-	}
-	sort.Strings(toolNames)
-
-	for _, tool := range toolNames {
-		versions := toolVersions.Tools[tool]
-		if len(versions) == 0 {
-			continue
-		}
-		for _, v := range versions {
-			if v == "" {
-				return fmt.Errorf("%w: tool '%s' is missing a version", ErrInvalidToolSpec, tool)
+	for tool, versions := range toolVersions.Tools {
+		for _, version := range versions {
+			if strings.HasPrefix(version, "#") {
+				return fmt.Errorf("%w: version %q for %s starts a manifest comment", ErrInvalidToolSpec, version, tool)
 			}
 		}
-		lines = append(lines, fmt.Sprintf("%s %s", tool, strings.Join(versions, " ")))
+		if slices.Contains(versions, "") {
+			return fmt.Errorf("%w: tool '%s' is missing a version", ErrInvalidToolSpec, tool)
+		}
 	}
-	content := strings.Join(lines, "\n") + "\n"
+	// #nosec G703 -- filePath is the configured manifest itself. Tool names and versions are only file contents.
+	original, err := os.ReadFile(filePath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := renderManifest(string(original), toolVersions.Tools)
+	// #nosec G703 -- update the same caller-selected manifest under its writer lock.
 	return os.WriteFile(filePath, []byte(content), defaultFileWritePermissions)
+}
+
+// A comment starts at a field boundary. A hash inside a ref is part of that ref.
+func splitManifestComment(line string) (string, string) {
+	boundary := true
+	for i, r := range line {
+		if r == '#' && boundary {
+			return line[:i], line[i:]
+		}
+		boundary = unicode.IsSpace(r)
+	}
+	return line, ""
+}
+
+// Keep untouched declarations byte-for-byte, including repeated keys. A changed
+// declaration is written once, retaining comments from its other original lines.
+func renderManifest(original string, tools map[string][]string) string {
+	old := make(map[string][]string)
+	for line := range strings.Lines(original) {
+		data, _ := splitManifestComment(line)
+		if parts := strings.Fields(data); len(parts) > 0 {
+			old[parts[0]] = append(old[parts[0]], parts[1:]...)
+		}
+	}
+	var out strings.Builder
+	written := map[string]bool{}
+	for line := range strings.Lines(original) {
+		out.WriteString(rewriteManifestLine(line, tools, old, written))
+	}
+	newline := manifestLF
+	if strings.Contains(original, "\r\n") {
+		newline = "\r\n"
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if written[name] || len(tools[name]) == 0 {
+			continue
+		}
+		if out.Len() > 0 && !strings.HasSuffix(out.String(), manifestLF) {
+			out.WriteString(newline)
+		}
+		out.WriteString(name + " " + strings.Join(tools[name], " ") + newline)
+	}
+	return out.String()
+}
+
+func rewriteManifestLine(line string, tools, old map[string][]string, written map[string]bool) string {
+	text := strings.TrimSuffix(strings.TrimSuffix(line, manifestLF), "\r")
+	ending := line[len(text):]
+	data, comment := splitManifestComment(text)
+	parts := strings.Fields(data)
+	if len(parts) == 0 {
+		return line
+	}
+	name := parts[0]
+	first := !written[name]
+	written[name] = true
+	if slices.Equal(old[name], tools[name]) {
+		return line
+	}
+	indent := data[:len(data)-len(strings.TrimLeftFunc(data, unicode.IsSpace))]
+	if first && len(tools[name]) > 0 {
+		trailing := data[len(strings.TrimRightFunc(data, unicode.IsSpace)):]
+		return indent + name + " " + strings.Join(tools[name], " ") + trailing + comment + ending
+	}
+	if comment != "" {
+		return indent + comment + ending
+	}
+	return ""
 }
 
 // AddVersionToTool adds a version to a tool, optionally as default (front of list).
@@ -210,6 +277,11 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 	if version == "" {
 		return fmt.Errorf("%w: cannot add tool '%s' without a version", ErrInvalidToolSpec, tool)
 	}
+	if version == VersionSystem {
+		if _, err := ResolvePathRequest(GetAtmosConfig(), tool, version); err != nil {
+			return err
+		}
+	}
 	return withToolVersionsLock(filePath, func() error {
 		// Load existing tool versions while holding the lock so separate Atmos
 		// processes cannot lose each other's additions.
@@ -221,9 +293,19 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 			toolVersions = &ToolVersions{Tools: make(map[string][]string)}
 		}
 
-		installer := NewInstaller()
-		resolver := installer.GetResolver()
-		if duplicateKey := findDuplicateKey(toolVersions, tool, version, resolver); duplicateKey != "" {
+		recipe, err := SystemRecipe(GetAtmosConfig(), tool)
+		if err != nil {
+			return err
+		}
+		if recipe != nil {
+			keys := systemManifestKeys(GetAtmosConfig(), toolVersions, systemRecipeID(recipe))
+			if len(keys) == 0 {
+				keys = []string{tool}
+			}
+			return addSystemPin(filePath, toolVersions, keys, version, asDefault)
+		}
+
+		if duplicateKey := duplicateManagedVersion(toolVersions, tool, version); duplicateKey != "" {
 			// The version is already tracked under a different key (an alias vs. its
 			// canonical owner/repo form, or vice versa). Don't create a second,
 			// disconnected entry -- but when the caller wants this version to become
@@ -239,6 +321,14 @@ func addToolToVersionsInternal(filePath, tool, version string, asDefault bool) e
 		AddVersionToTool(toolVersions, tool, version, asDefault)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+// A PATH declaration names an executable directly and has no registry identity.
+func duplicateManagedVersion(versions *ToolVersions, tool, version string) string {
+	if version == VersionSystem {
+		return ""
+	}
+	return findDuplicateKey(versions, tool, version, NewInstaller().GetResolver())
 }
 
 func withToolVersionsLock(filePath string, fn func() error) error {
@@ -431,31 +521,15 @@ func aliasConflictsWithFullName(toolVersions *ToolVersions, tool, version string
 // For example, if "opentofu 1.10.3" already exists, adding "opentofu/opentofu 1.10.3" would be a
 // duplicate. Returns the conflicting key ("opentofu"), or "" if there is none.
 func fullNameConflictsWithAlias(toolVersions *ToolVersions, tool, version string, resolver ToolResolver) string {
-	// Check if this is a full name (e.g., "opentofu/opentofu") and if an alias exists
-	// that resolves to this full name.
 	for existingTool, versions := range toolVersions.Tools {
-		// Skip if it's the same tool.
-		if existingTool == tool {
+		// Resolving a shorthand may query a remote catalog. Only an equal
+		// version could be a duplicate, regardless of the declaration's name.
+		if existingTool == tool || !slices.Contains(versions, version) {
 			continue
 		}
-
-		// Try to resolve the existing tool as an alias.
-		existingOwner, existingRepo, err := resolver.Resolve(existingTool)
-		if err != nil || existingOwner == "" || existingRepo == "" {
-			continue
-		}
-
-		existingAliasKey := existingOwner + "/" + existingRepo
-		if existingAliasKey != tool {
-			continue
-		}
-
-		// The existing tool is an alias for this full name.
-		// Check if any version matches.
-		for _, v := range versions {
-			if v == version {
-				return existingTool // Duplicate found.
-			}
+		owner, repo, err := resolver.Resolve(existingTool)
+		if err == nil && owner != "" && repo != "" && owner+"/"+repo == tool {
+			return existingTool
 		}
 	}
 
@@ -551,4 +625,26 @@ func RemoveToolFromVersions(filePath, tool, version string) error {
 		delete(toolVersions.Tools, tool)
 		return saveToolVersionsUnlocked(filePath, toolVersions)
 	})
+}
+
+func addSystemPin(filePath string, toolVersions *ToolVersions, keys []string, version string, asDefault bool) error {
+	if err := validateSystemPin(version); err != nil {
+		return err
+	}
+	changed := false
+	for _, key := range keys {
+		old := toolVersions.Tools[key]
+		if len(old) == 1 && old[0] == version {
+			continue
+		}
+		if len(old) > 0 && !asDefault {
+			return fmt.Errorf("%w: %s already requires %s; use add --default to replace it", ErrInvalidToolSpec, key, strings.Join(old, " "))
+		}
+		toolVersions.Tools[key] = []string{version}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return saveToolVersionsUnlocked(filePath, toolVersions)
 }
