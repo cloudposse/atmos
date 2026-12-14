@@ -19,6 +19,7 @@ const (
 	flagProcessTemplates = "process-templates"
 	flagProcessFunctions = "process-functions"
 	flagSkip             = "skip"
+	flagDryRun           = "dry-run"
 )
 
 var (
@@ -36,6 +37,8 @@ type VarfileConfig struct {
 	ProcessTemplates bool
 	ProcessFunctions bool
 	Skip             []string
+	// DryRun resolves the component without writing the varfile (from the inherited --dry-run flag).
+	DryRun bool
 }
 
 // ParseVarfileFlags extracts varfile configuration from Viper after flag binding.
@@ -46,6 +49,7 @@ func ParseVarfileFlags(v *viper.Viper) VarfileConfig {
 		ProcessTemplates: v.GetBool(flagProcessTemplates),
 		ProcessFunctions: v.GetBool(flagProcessFunctions),
 		Skip:             v.GetStringSlice(flagSkip),
+		DryRun:           v.GetBool(flagDryRun),
 	}
 }
 
@@ -67,6 +71,7 @@ func ExecuteVarfileGeneration(config *VarfileConfig) error {
 		Component: config.Component,
 		Stack:     config.Stack,
 		File:      config.File,
+		DryRun:    config.DryRun,
 		ProcessingOptions: e.ProcessingOptions{
 			ProcessTemplates: config.ProcessTemplates,
 			ProcessFunctions: config.ProcessFunctions,

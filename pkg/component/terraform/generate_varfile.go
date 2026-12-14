@@ -73,6 +73,7 @@ func (s *Operations) ExecuteGenerateVarfile(opts *VarfileOptions, atmosConfig *s
 		"processTemplates", opts.ProcessTemplates,
 		"processFunctions", opts.ProcessFunctions,
 		"skip", opts.Skip,
+		"dryRun", opts.DryRun,
 	)
 
 	info := schema.ConfigAndStacksInfo{
@@ -81,6 +82,7 @@ func (s *Operations) ExecuteGenerateVarfile(opts *VarfileOptions, atmosConfig *s
 		StackFromArg:     opts.Stack,
 		ComponentType:    cfg.TerraformComponentType,
 		CliArgs:          []string{cfg.TerraformComponentType, "generate", "varfile"},
+		DryRun:           opts.DryRun,
 	}
 
 	// Process stacks to get component configuration.
@@ -123,16 +125,19 @@ func (s *Operations) ExecuteGenerateVarfile(opts *VarfileOptions, atmosConfig *s
 
 	varsToWrite := VarfileVarsToWrite(&info, opts.WithSecrets, displayPath)
 
-	if !info.DryRun {
-		err = u.WriteToFileAsJSON(varFilePath, varsToWrite, filePermissions)
-		if err != nil {
-			return err
-		}
-		if opts.WithSecrets {
-			ui.Successf("Generated varfile `%s` (with secrets)", displayPath)
-		} else {
-			ui.Successf("Generated varfile `%s`", displayPath)
-		}
+	if info.DryRun {
+		ui.Infof("Dry run: varfile `%s` was not written", displayPath)
+		return nil
+	}
+
+	err = u.WriteToFileAsJSON(varFilePath, varsToWrite, filePermissions)
+	if err != nil {
+		return err
+	}
+	if opts.WithSecrets {
+		ui.Successf("Generated varfile `%s` (with secrets)", displayPath)
+	} else {
+		ui.Successf("Generated varfile `%s`", displayPath)
 	}
 
 	return nil

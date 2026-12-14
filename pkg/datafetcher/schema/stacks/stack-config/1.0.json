@@ -2427,6 +2427,12 @@
             },
             "auth": {
               "$ref": "#/definitions/component_auth"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "flags": {
+              "$ref": "#/definitions/terraform_flags"
             }
           },
           "required": []

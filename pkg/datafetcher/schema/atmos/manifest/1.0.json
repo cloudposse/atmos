@@ -3487,6 +3487,12 @@
             },
             "required_version": {
               "$ref": "#/definitions/required_version"
+            },
+            "provision": {
+              "$ref": "#/definitions/terraform_provision"
+            },
+            "flags": {
+              "$ref": "#/definitions/terraform_flags"
             }
           },
           "required": []

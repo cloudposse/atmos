@@ -576,6 +576,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	// Terraform-only: build and attach the Terraform workspace.
 	if opts.buildWorkspace && !p.staticOnly {
 		workspaceInfo := info
+		setWorkspaceComponentContext(&workspaceInfo, componentName, componentSection, secs.metadata)
 		if computed {
 			// Protect the default workspace at its source so an authored override can still render.
 			workspaceInfo.StackManifestName = metadataName

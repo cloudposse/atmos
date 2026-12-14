@@ -37,6 +37,8 @@ type VarfileOptions struct {
 	// WithSecrets, when true, writes resolved secret values into the generated varfile.
 	// By default secrets are omitted from the varfile so plaintext secrets never hit disk.
 	WithSecrets bool
+	// DryRun, when true, resolves the component and its variables but does not write the varfile.
+	DryRun bool
 	ProcessingOptions
 }
 

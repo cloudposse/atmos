@@ -102,7 +102,9 @@ Common use cases:
 func init() {
 	// Create parser with clean-specific flags using functional options.
 	cleanParser = flags.NewStandardParser(
-		flags.WithBoolFlag("everything", "", false, "If set atmos will also delete the Terraform state files and directories for the component"),
+		// --everything is kept so existing scripts keep working, but it changes nothing: clean already
+		// deletes the local state directory (terraform.tfstate.d) by default, after confirmation.
+		flags.WithBoolFlag("everything", "", false, "Deprecated: has no effect. Local Terraform state (`terraform.tfstate.d`) is already deleted by default"),
 		flags.WithBoolFlag("force", "f", false, "Forcefully delete Terraform state files and directories without interaction"),
 		flags.WithBoolFlag("skip-lock-file", "", false, "Skip deleting the `.terraform.lock.hcl` file"),
 		flags.WithBoolFlag("cache", "", false, "Clean Terraform plugin cache directory"),

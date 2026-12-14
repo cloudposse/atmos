@@ -2183,6 +2183,9 @@
             },
             "required_version": {
               "$ref": "#/definitions/required_version"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             }
           },
           "required": []

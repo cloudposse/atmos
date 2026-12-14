@@ -22,12 +22,6 @@
  $ atmos terraform clean vpc -s prod-ue2 --force
 ```
 
-- Clean everything including state files
-
-```shell
- $ atmos terraform clean vpc -s prod-ue2 --everything
-```
-
 - Dry run to see what would be deleted
 
 ```shell
