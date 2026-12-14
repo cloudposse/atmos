@@ -132,8 +132,12 @@ spec:
   <dd>
   Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
+  The policy applies to every remote source: Git, HTTP and HTTPS, S3, Mercurial and OCI. Local paths are copied, not downloaded, so they are never retried.
+
+  Only transient failures are retried: network errors (for example a reset or refused connection, or a DNS lookup that fails), timeouts, a transfer that is cut short, and `408`, `429` and `5xx` responses other than `501`. Other `4xx` responses such as `404` or `403`, authentication and certificate failures, and a cancelled command fail at once. Before each new attempt, Atmos removes whatever the failed attempt wrote to the download's private staging location, so every attempt starts clean; nothing outside that location is touched. Git sources classify failures from Git's own output.
+
   :::note
-  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`. Fields set in the source's `retry` block override the matching global fields; fields it leaves out keep the global value. When neither provides a retry configuration, the download runs once with no retries. All retry fields are optional. When a retry configuration exists but omits `max_attempts`, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set `max_attempts` explicitly.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`. Fields set in the source's `retry` block override the matching global fields; fields it leaves out keep the global value. When neither provides a retry configuration, the download runs once with no retries. All retry fields are optional. When a retry configuration exists but omits `max_attempts`, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set `max_attempts` explicitly. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` keep applying `retry` to Git sources only.
   :::
 
   ```yaml
@@ -149,7 +153,7 @@ spec:
 
   <dl>
     <dt>`max_attempts`</dt>
-    <dd>Maximum number of retry attempts. Set to `1` or higher to enable retries.</dd>
+    <dd>Maximum number of attempts, including the first one. `1` downloads once with no retries; `3` allows up to two retries.</dd>
 
     <dt>`initial_delay`</dt>
     <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
@@ -167,7 +171,7 @@ spec:
     <dd>Random jitter factor (0.0-1.0) to add randomness to delays.</dd>
 
     <dt>`max_elapsed_time`</dt>
-    <dd>Maximum total time for all retry attempts (e.g., `5m`, `1h`).</dd>
+    <dd>Maximum total time for all attempts (e.g., `5m`, `1h`). No new attempt starts once it has passed.</dd>
   </dl>
   </dd>
 </dl>
