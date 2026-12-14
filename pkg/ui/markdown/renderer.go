@@ -249,12 +249,16 @@ func newUnstyledRenderer(width uint, style []byte) (*glamour.TermRenderer, error
 	if width > maxInt {
 		width = maxInt
 	}
-	return glamour.NewTermRenderer(
+	renderer, err := glamour.NewTermRenderer(
 		glamour.WithStylesFromJSONBytes(style),
 		glamour.WithWordWrap(int(width)), // #nosec G115 -- width is bounded above.
 		glamour.WithColorProfile(termenv.Ascii),
 		glamour.WithEmoji(),
 	)
+	if err == nil {
+		ApplyStrictLinkify(renderer)
+	}
+	return renderer, err
 }
 
 func (r *Renderer) RenderAsciiWithoutWordWrap(content string) (string, error) {
@@ -378,6 +382,7 @@ func (r *Renderer) renderStyledError(content string) (string, error) {
 	}
 	// Keep Render's terminal detection and post-processing without changing
 	// the renderer subsequently used for help, documentation, or other output.
+	ApplyStrictLinkify(renderer)
 	errorRenderer := *r
 	errorRenderer.renderer = renderer
 	return errorRenderer.Render(content)

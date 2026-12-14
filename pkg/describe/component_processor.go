@@ -178,7 +178,7 @@ func ProcessComponentFromContext(params *ComponentFromContextParams, opts ...Pro
 				"stage":       params.Stage,
 			},
 		}
-		stack, err = e.ProcessTmpl(&atmosConfig, "name-template-from-context", stackNameTemplate, ctx, false)
+		stack, err = e.ProcessStackNameTmpl(&atmosConfig, "name-template-from-context", stackNameTemplate, ctx, false)
 		if err != nil {
 			return nil, err
 		}

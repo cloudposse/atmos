@@ -68,21 +68,42 @@ func mergeVariableLayers(layers []any, file, kind, name string, config *schema.A
 	return vars, deferred, nil
 }
 
-// finishStaticVariableLayers removes the merge-only include default after
-// globals, imports, base components and overrides have contributed their vars.
-func finishStaticVariableLayers(config *schema.AtmosConfiguration, stack map[string]any) {
+// staticTemplateVars retains the private naming input separately from the
+// projected vars returned by manifest loading and serialization.
+type staticTemplateVars struct {
+	component map[string]any
+	vars      map[string]any
+}
+
+func finishStaticVariableLayers(config *schema.AtmosConfiguration, stack map[string]any, forNaming bool) []staticTemplateVars {
+	var inputs []staticTemplateVars
+	explicitName := getStackManifestName(stack) != ""
 	components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
 	for _, kind := range []string{cfg.TerraformComponentType, cfg.PackerComponentType} {
 		entries, _ := components[kind].(map[string]any)
 		for _, entry := range entries {
 			component, _ := entry.(map[string]any)
 			vars, _ := component[cfg.VarsSectionName].(map[string]any)
-			source, deferred := m.TakeMapDefault(vars)
-			if deferred && getStackManifestName(stack) == "" && config.Stacks.NameTemplate == "" {
-				maskMissingPatternVars(vars, config.Stacks.NamePattern, source)
+			source, partial := m.MapDefault(vars)
+			if !partial {
+				continue
+			}
+			// Different inherited components can share source data. Give each
+			// consumer its own vars before removing the merge-only default.
+			projected := maps.Clone(vars)
+			m.TakeMapDefault(projected)
+			component[cfg.VarsSectionName] = projected
+			if explicitName {
+				continue
+			}
+			if config.Stacks.NameTemplate == "" {
+				maskMissingPatternVars(projected, config.Stacks.NamePattern, source)
+			} else if forNaming {
+				inputs = append(inputs, staticTemplateVars{component, maps.Clone(vars)})
 			}
 		}
 	}
+	return inputs
 }
 
 // A missing pattern input can also be supplied by the include. Leaving it

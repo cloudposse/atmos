@@ -17,6 +17,13 @@ Generate or refresh `toolchain.lock.yaml` for tools already configured in `.tool
 
 ## Usage
 
+For a system requirement such as `system:jq 1.7.1`, `lock` records the verified
+artifact for its eligible Atmos fallback. Frozen installs can then select that
+artifact even on a machine with a different host package version. For a
+`present` requirement, provide an exact native pin or an existing lock entry.
+An aggregate lock skips host-only requirements, such as development headers,
+with a warning. Naming a host-only requirement explicitly returns an error.
+
 Execute the `toolchain lock` command like this:
 
 ```shell

@@ -161,6 +161,58 @@ print("unreachable")
 	assert.Equal(t, "cleanup after cancel\n", out.String())
 }
 
+func TestDeferredComputedStackRunScope(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		afterRun     string
+		cancelDeploy bool
+	}{
+		{name: "normal completion"},
+		{name: "cancellation during deployment", cancelDeploy: true},
+		{name: "code after run stays outside scope", afterRun: "p.plan()"},
+		{name: "defer after run stays outside scope", afterRun: "defer(p.plan)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			runner := NewMockRunner(gomock.NewController(t))
+			deploy := runner.EXPECT().Run(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, spec process.TaskSpec) process.Result {
+				require.Equal(t, []string{"stack", "deploy", "--stack=prod"}, spec.Args)
+				if tc.cancelDeploy {
+					cancel()
+					<-ctx.Done()
+					return process.Result{Err: ctx.Err()}
+				}
+				return process.Result{}
+			})
+			runner.EXPECT().Run(gomock.Any(), gomock.Any()).After(deploy).DoAndReturn(func(ctx context.Context, spec process.TaskSpec) process.Result {
+				require.Equal(t, []string{"stack", "destroy", "--stack=prod"}, spec.Args)
+				require.NoError(t, ctx.Err())
+				return process.Result{}
+			})
+			_, err := New(WithProcessRunner(runner), WithAtmosCommands(testAtmosCatalog())).Execute(ctx, script.Spec{
+				Source: `p = stack.new("prod")
+def main(args, flags):
+    defer(p.destroy)
+    p.deploy()
+cli.command(run=main)
+` + tc.afterRun,
+				ParseCommand: func(context.Context, script.CommandSpec) (script.CommandInput, error) {
+					return script.CommandInput{}, nil
+				},
+			})
+			switch {
+			case tc.cancelDeploy:
+				require.ErrorIs(t, err, context.Canceled)
+			case tc.afterRun != "":
+				require.ErrorContains(t, err, "run callback")
+			default:
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestDeferValidation(t *testing.T) {
 	t.Parallel()
 	for _, source := range []string{`defer()`, `defer(1)`, `defer("x")`} {

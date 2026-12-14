@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
@@ -40,6 +41,8 @@ func TestInheritedVariableIncludeIdentity(t *testing.T) {
 		{"template", "", "[!include ./inputs.yaml]", "", "{{ .vars.stage }}", "", "prod"},
 		{"explicit name", "name: explicit\n", "[!include ./inputs.yaml]", "{stage}", "", "explicit", "explicit"},
 		{"later assignment", "", "[!include ./inputs.yaml, {stage: canary}]", "{stage}", "", "canary", "canary"},
+		{"known piped index", "", "[!include ./inputs.yaml, {stage: canary}]", "", `{{ "stage" | index .vars }}`, "canary", "canary"},
+		{"unknown piped index", "", "[!include ./inputs.yaml, {stage: canary}]", "", `{{ if "region" | index .vars }}prod{{ else }}fallback{{ end }}`, "", "prod"},
 		{"unrelated assignment", "", "[!include ./inputs.yaml, {region: us}]", "{stage}", "", "", "prod"},
 		{"constant template", "", "[!include ./inputs.yaml]", "", "constant", "constant", "constant"},
 	} {
@@ -62,13 +65,92 @@ func TestInheritedVariableIncludeIdentity(t *testing.T) {
 				require.NoError(t, err)
 				require.Contains(t, stacks, tc.staticName)
 			}
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte("stage: prod\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte("stage: prod\nregion: west\n"), 0o600))
 			stacks, err = describe(false)
 			require.NoError(t, err)
 			require.Contains(t, stacks, tc.runtimeName)
 			require.NotContains(t, stacks, "dev")
 		})
 	}
+}
+
+// A deferred include may add keys even if the component inherits no variables.
+func TestDeferredVariableMapTemplate(t *testing.T) {
+	const conditional = `{{ if index .vars "stage" }}prod{{ else }}fallback{{ end }}`
+	for _, tc := range []struct {
+		name, manifestName, template, later, staticName, runtimeName string
+	}{
+		{"index", "", conditional, "", "", "prod"},
+		{"length", "", "{{ len .vars }}", "", "", "1"},
+		{"unrelated key", "", conditional, ", {zone: west}", "", "prod"},
+		{"known index", "", `{{ index .vars "stage" }}`, ", {stage: canary}", "canary", "canary"},
+		{"known field", "", "{{ .vars.stage }}", ", {stage: canary}", "canary", "canary"},
+		{"explicit name", "name: explicit\n", conditional, "", "explicit", "explicit"},
+		{"constant", "", "constant", "", "constant", "constant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "physical.yaml")
+			manifest := tc.manifestName + "components:\n  terraform:\n    app:\n      vars: [!include ./inputs.yaml" + tc.later + "]\n"
+			require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+			config := &schema.AtmosConfiguration{BasePath: dir, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path}}
+			config.Stacks.NameTemplate = tc.template
+			describe := func(static bool) (map[string]any, error) {
+				return ExecuteDescribeStacksWithOptions(config, "", nil, []string{"terraform"}, nil,
+					false, false, false, false, nil, nil, true, DescribeStacksErrorOptions{StaticOnly: static})
+			}
+			stacks, err := describe(true)
+			if tc.staticName == "" {
+				require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation, "uncertain identity, got stacks %v", slices.Sorted(maps.Keys(stacks)))
+			} else {
+				require.NoError(t, err)
+				component := stacks[tc.staticName].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["app"].(map[string]any)
+				wantVars := map[string]any{}
+				if tc.later != "" {
+					wantVars["stage"] = "canary"
+				}
+				require.Equal(t, wantVars, component["vars"])
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte("stage: prod\n"), 0o600))
+			stacks, err = describe(false)
+			require.NoError(t, err)
+			require.Contains(t, stacks, tc.runtimeName)
+		})
+	}
+}
+
+func TestDeferredVariableMapTypeFilter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "physical.yaml")
+	const manifest = `components:
+  terraform:
+    app:
+      vars: {stage: dev}
+  packer:
+    image:
+      vars: [!include ./absent.yaml]
+`
+	require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+	config := &schema.AtmosConfiguration{BasePath: dir, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path}}
+	config.Stacks.NameTemplate = `{{ if index .vars "stage" }}dev{{ else }}fallback{{ end }}`
+	stacks, err := ExecuteDescribeStacksWithOptions(config, "", nil, []string{"terraform"}, nil,
+		false, false, false, false, nil, nil, true, DescribeStacksErrorOptions{StaticOnly: true})
+	require.NoError(t, err)
+	require.Contains(t, stacks, "dev")
+
+	config.DeferStackIncludes = true
+	docs, _, _, _, err := processYAMLConfigFilesWithOptions(config, dir, "", "", "", "", []string{path}, false, false, false,
+		&StackLoadOptions{SkipTemplates: true, StaticOnly: true})
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	var serialized struct {
+		Components struct {
+			Packer map[string]struct{ Vars map[string]any }
+		}
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(docs[0].YAML), &serialized))
+	require.Contains(t, serialized.Components.Packer, "image")
+	require.Equal(t, map[string]any{}, serialized.Components.Packer["image"].Vars)
 }
 
 func TestStaticVariableIncludeLayers(t *testing.T) {
@@ -130,4 +212,38 @@ func TestValidateVariableNumbers(t *testing.T) {
 	ok, err := ValidateWithJsonSchema(scalar.Number("123456789012345678901234567890123456788"), name, schemaText)
 	require.Error(t, err)
 	require.False(t, ok)
+}
+
+func TestInheritedVariableIncludeNamingDelimiterEdition(t *testing.T) {
+	for _, tc := range []struct {
+		name, edition, source, staticName, runtimeName string
+	}{
+		{name: "known custom key", source: `[[ .vars.stage ]]`, staticName: "canary", runtimeName: "canary"},
+		{name: "unknown custom key", source: `[[ if "region" | index .vars ]][[ .vars.region ]][[ else ]]fallback[[ end ]]`, runtimeName: "west"},
+		{name: "old pin keeps brace naming", edition: "2026-12-12", source: `{{ .vars.stage }}-legacy`, staticName: "canary-legacy", runtimeName: "canary-legacy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "physical.yaml")
+			const manifest = "vars: {stage: inherited}\ncomponents:\n  terraform:\n    app:\n      vars: [!include ./inputs.yaml, {stage: canary}]\n"
+			require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+			config := &schema.AtmosConfiguration{Edition: tc.edition, BasePath: dir, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path}}
+			config.Stacks.NameTemplate = tc.source
+			config.Templates.Settings.Delimiters = []string{"[[", "]]"}
+			describe := func(static bool) (map[string]any, error) {
+				return ExecuteDescribeStacksWithOptions(config, "", nil, []string{"terraform"}, nil, false, false, false, false, nil, nil, true, DescribeStacksErrorOptions{StaticOnly: static})
+			}
+			stacks, err := describe(true)
+			if tc.staticName == "" {
+				require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, stacks, tc.staticName)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "inputs.yaml"), []byte("stage: prod\nregion: west\n"), 0o600))
+			stacks, err = describe(false)
+			require.NoError(t, err)
+			require.Contains(t, stacks, tc.runtimeName)
+		})
+	}
 }

@@ -10,12 +10,16 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-// WriteFileAtomicWindows provides atomic-like file writing on Windows.
-// Since renameio doesn't work well on Windows due to file locking issues,
-// we use a simple write with a temporary file and rename approach.
+// WriteFileAtomicWindows replaces the destination with a completed sibling file.
 func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) error {
-	// Create a temporary file in the same directory.
 	dir := filepath.Dir(filename)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("%w: open directory %s: %w", errUtils.ErrFileOperation, dir, err)
+	}
+	defer root.Close()
+
+	// Create a temporary file in the same directory.
 	tmpFile, err := os.CreateTemp(dir, ".tmp-")
 	if err != nil {
 		return err
@@ -45,26 +49,14 @@ func WriteFileAtomicWindows(filename string, data []byte, perm os.FileMode) erro
 	// Treat chmod failures as fatal to ensure files have correct permissions.
 	if err := os.Chmod(tmpName, perm); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
-		return fmt.Errorf("%w: failed to chmod temp file %s: %v", errUtils.ErrFileOperation, tmpName, err)
+		return fmt.Errorf("%w: failed to chmod temp file %s: %w", errUtils.ErrFileOperation, tmpName, err)
 	}
 
-	// On Windows, we need to remove the target file first if it exists.
-	// This is because Windows doesn't allow renaming over an existing file.
-	if info, err := os.Stat(filename); err == nil {
-		if info.IsDir() {
-			os.Remove(tmpName)
-			return fmt.Errorf("%w: destination is a directory: %s", errUtils.ErrFileOperation, filename)
-		}
-		if err := os.Remove(filename); err != nil {
-			os.Remove(tmpName) // Clean up temp file.
-			return err
-		}
-	}
-
-	// Rename temporary file to target.
-	if err := os.Rename(tmpName, filename); err != nil {
+	// Root.Rename requests POSIX replacement semantics on Windows, allowing
+	// readers of the old file to finish while new opens see the replacement.
+	if err := replaceWindowsFile(root, filepath.Base(tmpName), filepath.Base(filename)); err != nil {
 		os.Remove(tmpName) // Clean up temp file.
-		return err
+		return fmt.Errorf("%w: replace %s: %w", errUtils.ErrFileOperation, filename, err)
 	}
 
 	return nil

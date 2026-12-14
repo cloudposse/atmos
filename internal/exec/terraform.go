@@ -149,11 +149,11 @@ func (terraformOperationServices) FindStacksMap(atmosConfig *schema.AtmosConfigu
 	return FindStacksMap(atmosConfig, ignoreMissingFiles)
 }
 
-// ProcessTmpl renders a template with the host template engine and missing-value policy.
-func (terraformOperationServices) ProcessTmpl(atmosConfig *schema.AtmosConfiguration, tmplName string, tmplValue string, tmplData any, ignoreMissingTemplateValues bool) (string, error) {
-	defer perf.Track(atmosConfig, "exec.terraformOperationServices.ProcessTmpl")()
+// ProcessStackNameTmpl renders a stack name with the host template engine and missing-value policy.
+func (terraformOperationServices) ProcessStackNameTmpl(atmosConfig *schema.AtmosConfiguration, tmplName string, tmplValue string, tmplData any, ignoreMissingTemplateValues bool) (string, error) {
+	defer perf.Track(atmosConfig, "exec.terraformOperationServices.ProcessStackNameTmpl")()
 
-	return ProcessTmpl(atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
+	return ProcessStackNameTmpl(atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
 }
 
 // ProcessTmplWithDatasources renders a template with component-scoped data sources and settings.

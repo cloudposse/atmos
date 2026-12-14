@@ -23,7 +23,7 @@ List all configured registries or browse all tools available in a specific regis
 atmos toolchain registry list
 ```
 
-Shows effective registry names, types, and priorities without fetching tool catalogs. The built-in `atmos-builtin` registry is included. With no configured registries, `aqua-public` is also included.
+Shows effective registry names, types, and priorities without fetching tool catalogs. The built-in `atmos-builtin` registry is included. With no configured registries, Atmos also includes `mise-public` and `aqua-public`.
 
 ### List Tools in a Registry
 
@@ -46,6 +46,7 @@ Output:
 Available registries:
 
   - atmos-builtin (atmos, priority: 100)
+  - mise-public (mise, priority: 50)
   - aqua-public (aqua, priority: 10)
 ```
 
@@ -57,6 +58,12 @@ atmos toolchain registry list my-tools --format yaml
 ```
 
 `my-tools` must match a registry name in `toolchain.registries`. Named inspection reads that registry alone. Unknown names return an error.
+
+### Browse mise shorthands
+
+```shell
+atmos toolchain registry list mise-public --offset 20 --limit 10 --format json
+```
 
 ### Browse Aqua Registry Tools
 

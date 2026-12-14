@@ -22,6 +22,7 @@ import (
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -637,6 +638,10 @@ func processYAMLConfigFilesWithOptions(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	inputs, err = addScriptStackInputs(inputs, stacksBasePath, atmosConfig, loadOptions)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	if loadOptions != nil && loadOptions.selectedStack != "" {
 		inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
 			if input.document == nil || input.document.Name == "" {
@@ -645,7 +650,7 @@ func processYAMLConfigFilesWithOptions(
 			name, err := cfg.StaticStackManifestName(atmosConfig, input.path, input.document.Name)
 			relative := u.TrimBasePathFromPath(stacksBasePath+"/", input.path)
 			physical := trimStackSuffix(relative, manifest.HCLExtension)
-			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
+			return err == nil && input.key(stacksBasePath) != loadOptions.selectedStack && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
 	keys, err := manifestKeys(inputs, stacksBasePath)
@@ -753,8 +758,9 @@ func processYAMLConfigFilesWithOptions(
 				return
 			}
 
+			var namingInputs []staticTemplateVars
 			if loadOptions != nil && loadOptions.StaticOnly {
-				finishStaticVariableLayers(atmosConfig, finalConfig)
+				namingInputs = finishStaticVariableLayers(atmosConfig, finalConfig, true)
 				// Retain merged globals so an empty stack can still resolve its logical name.
 				for _, section := range []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName} {
 					finalConfig[section] = processingResult.DeepMergedConfig[section]
@@ -766,6 +772,12 @@ func processYAMLConfigFilesWithOptions(
 			if err != nil {
 				results <- stackProcessResult{index: i, err: err}
 				return
+			}
+
+			// Only the in-memory static name resolver needs to know a vars map
+			// is incomplete. The serialized document above contains public vars.
+			for _, input := range namingInputs {
+				input.component[cfg.VarsSectionName] = input.vars
 			}
 
 			// Send result via channel (lock-free).
@@ -796,6 +808,14 @@ func processYAMLConfigFilesWithOptions(
 			return nil, nil, nil, nil, result.err
 		}
 
+		if atmosConfig != nil && len(atmosConfig.ScriptStacks) > 0 && !inputs[result.index].computed {
+			name, _ := result.finalConfig[cfg.NameSectionName].(string)
+			name, _ = literalsource.Decode(name)
+			if _, shadowed := atmosConfig.ScriptStacks[name]; shadowed {
+				continue
+			}
+		}
+
 		// Store merge context for this stack file if provenance tracking is enabled.
 		if atmosConfig != nil && atmosConfig.TrackProvenance && result.mergeContext != nil && result.mergeContext.IsProvenanceEnabled() {
 			SetMergeContextForStack(result.stackFileName, result.mergeContext)
@@ -813,6 +833,9 @@ func processYAMLConfigFilesWithOptions(
 		deferredContextsResult[result.stackFileName] = result.deferredContexts
 	}
 
+	if atmosConfig != nil && len(atmosConfig.ScriptStacks) != 0 {
+		listResult = slices.DeleteFunc(listResult, func(doc StackDocument) bool { return doc.YAML == "" })
+	}
 	return listResult, mapResult, rawStackConfigs, deferredContextsResult, nil
 }
 
@@ -931,8 +954,8 @@ func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath
 		options,
 	)
 	if err == nil && options.StaticOnly && atmosConfig.DeferStackIncludes {
-		finishStaticVariableLayers(atmosConfig, result.DeepMergedConfig)
-		finishStaticVariableLayers(atmosConfig, result.YAMLConfig)
+		finishStaticVariableLayers(atmosConfig, result.DeepMergedConfig, false)
+		finishStaticVariableLayers(atmosConfig, result.YAMLConfig, false)
 	}
 	return result, err
 }
@@ -1292,13 +1315,6 @@ func processYAMLConfigFileWithContextInternal(
 
 	// Use uncached file reads when provenance tracking is enabled to ensure YAML position tracking works correctly.
 	stackYamlConfig, hclPositions, err := manifestSource(filePath, atmosConfig.TrackProvenance, loadOptions)
-	// A selected document belongs only to this root load. Imports, including an
-	// indirect import of this same path, must resolve the whole physical file.
-	if loadOptions != nil && loadOptions.input.document != nil {
-		childOptions := *loadOptions
-		childOptions.input = stackManifestInput{}
-		loadOptions = &childOptions
-	}
 	// If the file does not exist (`err != nil`), and `ignoreMissingFiles = true`, don't return the error.
 	//
 	// `ignoreMissingFiles = true` is used when executing `atmos describe affected` command.
@@ -1423,6 +1439,18 @@ func processYAMLConfigFileWithContextInternal(
 		}
 	}
 
+	// Evaluated callers consume the declared name after manifest rendering.
+	// Static callers retain its literal marker until static name resolution.
+	if loadOptions != nil && !loadOptions.StaticOnly && loadOptions.input.computed && loadOptions.input.path == filePath {
+		stackConfigMap[cfg.NameSectionName], _ = literalsource.Decode(loadOptions.input.document.Name)
+	}
+	// A selected document belongs only to this root load. Imports, including an
+	// indirect import of this same path, must resolve the whole physical file.
+	if loadOptions != nil && loadOptions.input.document != nil {
+		childOptions := *loadOptions
+		childOptions.input = stackManifestInput{}
+		loadOptions = &childOptions
+	}
 	if hclPositions != nil {
 		positions = hclPositions
 	}

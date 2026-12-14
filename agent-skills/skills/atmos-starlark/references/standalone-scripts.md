@@ -106,7 +106,7 @@ cli.command(
 )
 ```
 
-`cli.command(run, name=, description=, args=, flags=, validate=)`:
+`cli.command(run, name=, description=, args=, flags=, validate=, long_description=, examples=, experimental=False, deprecated=)`:
 
 - `run` is required and called as `run(args, flags)` with immutable dicts. `cli.command`
   returns what `run` returns; `--help` ends the script. To emit a returned value, use
@@ -114,20 +114,32 @@ cli.command(
   For ordinary output, call `print` inside `run`.
 - `name` (default: the script file name without its extension) must start with a letter and contain only letters,
   digits, `_`, and `-`. `description` appears in help.
+- `long_description` replaces `description` at the top of `--help`. `examples` is a list of shell snippets shown in
+  the Examples section.
+- `experimental=True` starts `--help` with `[EXPERIMENTAL]` and applies `settings.experimental` when the program
+  runs: `warn-daily` (default) shows a notice once a day; `disable` or `error` stops it before `validate`/`run`
+  with exit status 1 and no traceback. `--help` always works.
+- `deprecated="use X instead"` keeps the program runnable and prints `Command "<name>" is deprecated, ...` to stderr.
 - `validate(args, flags)` is optional. Call `fail("message")` or return `False` to reject
   input. Returning `None` or `True` accepts it; any other return value is an error.
 - Call `cli.command` once, from the main thread. A second call, or a call inside a
   `steps.parallel` task, fails. It is unavailable in script steps (workflows, custom
   commands, hooks); use `ctx.flags` and `ctx.arguments` there.
 
-`cli.arg(name, description=, required=True)`:
+`cli.arg(name, description=, required=True, choices=)`:
 
 - Names must start with a letter and contain only letters, digits, `_`, and `-`.
 - Argument names must be unique ignoring case, and required arguments must come before
   optional ones.
 - A missing optional argument is `None` in the `args` dict.
+- `choices` restricts the value (usage error otherwise) and shows `(one of: ...)` in help.
 
-`cli.flag(name, type="string", default=, shorthand=, description=, required=False, choices=, env=)`:
+Missing required inputs with `choices` (args and flags) are asked for with a picker in an
+interactive terminal, before `validate`/`run`: command line > flag `env` > prompt. Nothing is asked
+when any missing required input lacks `choices`, outside a TTY, or for stdin scripts. The prompt
+title is the `description` (else `Choose <name>`); cancel exits 130.
+
+`cli.flag(name, type="string", default=, shorthand=, description=, required=False, choices=, env=, internal=False, deprecated=)`:
 
 - `type` is `"string"`, `"int"`, `"bool"`, or `"string_list"`.
 - `required=True` cannot have a `default`. A `bool` flag cannot be required; use a default.
@@ -137,6 +149,10 @@ cli.command(
 - `shorthand` is one letter and cannot be `h`. Shorthands must be unique.
 - `help` is reserved (and `-h`). Every script gets `--help` automatically.
 - `env` binds an environment variable used when the flag is not given on the command line.
+- `internal=True` hides the flag from `--help`; it still works, including through `env`.
+- `deprecated="use --x instead"` hides the flag from `--help` and prints `Flag --<name> has been deprecated, ...` to
+  stderr when used (also when set through `env`). `required=True` cannot be combined with `deprecated`, nor with
+  `internal` unless `env` is set. Its value is not copied to the replacement flag; read both (`flags["x"] or flags["old"]`).
 
 ## Parsing behavior to know
 

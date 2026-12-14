@@ -83,6 +83,7 @@ type Rule struct {
 
 // Effects are obligations selected by a predicate. They cannot perform side effects.
 type Effects struct {
+	Outputs   map[string]string     `json:"outputs,omitempty"`
 	Retry     *schema.RetryConfig   `json:"retry,omitempty"`
 	Deny      bool                  `json:"deny"`
 	Reason    string                `json:"reason,omitempty"`

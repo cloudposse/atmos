@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -713,4 +714,46 @@ func TestLockFile_MultipleTools(t *testing.T) {
 	assert.Contains(t, loaded.Tools["hashicorp/terraform"].Versions, "1.13.4")
 	assert.Contains(t, loaded.Tools["kubernetes/kubectl"].Versions, "1.34.1")
 	assert.Contains(t, loaded.Tools["opentofu/opentofu"].Versions, "1.10.6")
+}
+
+func TestLockfileSaveReplacesCompleteSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "toolchain.lock.yaml")
+	prior := New()
+	prior.Tools["org/tool"] = &Tool{Versions: map[string]*VersionEntry{"1": {}}}
+	require.NoError(t, Save(path, prior))
+	original, err := os.ReadFile(path)
+	require.NoError(t, err)
+	link := path + ".snapshot"
+	require.NoError(t, os.Link(path, link))
+	next := New()
+	require.NoError(t, Save(path, next))
+	retained, err := os.ReadFile(link)
+	require.NoError(t, err)
+	require.Equal(t, string(original), string(retained))
+	restored, err := Load(path)
+	require.NoError(t, err)
+	require.Empty(t, restored.Tools)
+}
+
+func TestLockfileSaveFallsBackWhenReplacementIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires an unprivileged process and POSIX directory permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "toolchain.lock.yaml")
+	require.NoError(t, Save(path, New()))
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	// The file stays writable, but creating a replacement beside it is forbidden.
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	next := New()
+	next.GetOrCreateTool("org/tool").GetOrCreateVersion("1").BinaryName = "demo"
+	require.NoError(t, Save(path, next))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after))
+	loaded, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "demo", loaded.Tools["org/tool"].Versions["1"].BinaryName)
 }

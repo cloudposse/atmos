@@ -2,6 +2,8 @@ package script
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -61,7 +63,9 @@ func (t *Tools) provision(ctx context.Context, name, version string) error {
 	if t.install == nil {
 		return serviceFailure(errUtils.ErrScript, nil, "tool installation is unavailable in this execution context")
 	}
-	dirs, err := t.install(ctx, map[string]string{name: version})
+	pins := maps.Clone(t.versions)
+	pins[name] = version
+	dirs, err := t.install(ctx, pins)
 	if err != nil {
 		return serviceFailure(errUtils.ErrScript, err, "install dependency %s@%s: %s", name, version, err)
 	}
@@ -71,7 +75,7 @@ func (t *Tools) provision(ctx context.Context, name, version string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.versions[name] = version
-	t.dirs = append(t.dirs, dirs...)
+	t.dirs = slices.Clone(dirs)
 	return nil
 }
 

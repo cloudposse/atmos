@@ -25,7 +25,13 @@ commands:
 ```yaml
 commands:
   - name: string                     # Required: Command name
-    description: string              # Optional: Help text description
+    description: string              # Optional: One-line help summary
+    long_description: string         # Optional: Body of `atmos <command> --help` (defaults to description)
+    examples: []                     # Optional: Shell snippets for the EXAMPLES help section
+    experimental: boolean            # Optional: Mark experimental; honors settings.experimental (default: false)
+    deprecated: string               # Optional: Deprecation message; command still runs, hidden from help
+    aliases: []                      # Optional: Alternative names for the command
+    internal: boolean                # Optional: Hide from help listings and completion (default: false)
     verbose: boolean                 # Optional: Request verbose execution output (default: false)
     identity: string                 # Optional: Authentication identity name
     working_directory: string        # Optional: Working directory for steps
@@ -71,17 +77,49 @@ Multi-word names are also supported:
 
 ### description (Optional)
 
-Human-readable description shown in `atmos help` and `atmos <command> --help`.
-Supports multiline YAML strings.
+One-line summary shown in `atmos help` listings. `atmos <command> --help` also shows it, unless
+`long_description` is set.
+
+### long_description and examples (Optional)
+
+`long_description` is the body of `atmos <command> --help`. `examples` is a list of shell snippets
+that help shows in an `EXAMPLES` section, separated by blank lines. Put examples here, not in
+`description`.
 
 ```yaml
 - name: deploy
-  description: |
+  description: Deploy infrastructure components
+  long_description: |
     Deploy infrastructure components.
 
-    Example usage:
+    Runs a plan first, then applies it without a prompt.
+  examples:
+    - |
+      # Deploy the VPC to dev
       atmos deploy vpc -s plat-ue2-dev
-      atmos deploy eks/cluster -s plat-ue2-prod
+    - atmos deploy eks/cluster -s plat-ue2-prod
+```
+
+### experimental (Optional)
+
+Marks the command experimental, like Atmos's own experimental commands. Help shows an
+`[EXPERIMENTAL]` badge, and `settings.experimental` (`warn-daily` by default, or `silence`, `warn`,
+`disable`, `error`) decides what happens when the command or any of its subcommands runs.
+
+```yaml
+- name: deploy
+  experimental: true
+```
+
+### deprecated (Optional)
+
+A deprecation message. The command still runs, prints
+`Command "<name>" is deprecated, <message>` on each run, and is hidden from help listings and
+completion. To keep an old name working silently, use `aliases` instead.
+
+```yaml
+- name: apply-component
+  deprecated: use `atmos deploy` instead
 ```
 
 ### verbose (Optional)
@@ -200,6 +238,11 @@ flags:
     required: boolean      # Optional: Whether flag is required (default: false)
     type: string           # Optional: "string" (default), "bool", or "int"; other types are rejected
     default: string|bool|int # Optional: Default value (a whole number for int flags)
+    values: []             # Optional: Allowed string values
+    internal: boolean      # Optional: Hide from help and completion; flag still works (default: false)
+    deprecated: string     # Optional: Deprecation message printed when the flag is used; hidden from help
+    env: string            # Optional: Env var read when the flag is not on the command line (CLI > env > default)
+    # Not allowed: required + deprecated, or required + internal without env.
 ```
 
 ### Access in Templates
@@ -268,6 +311,15 @@ atmos mycommand --dry-run              # dry-run=true
 atmos mycommand -d                     # dry-run=true
 atmos mycommand --auto-approve=false   # auto-approve=false (explicit override)
 ```
+
+### Prompting for Missing Required Inputs
+
+In an interactive terminal, a required argument or flag left unset by the command line and `env`
+is asked for when it can be picked from a list: `values:`, `provides: stack`, or
+`provides: component` (with `component.type`). Precedence: command line > `env` > prompt. Nothing is
+asked when any missing required input cannot be picked from a list, outside a TTY or CI, with
+`--interactive=false`, or when the command runs as a dependency. The prompt title is the input's
+`description` (else `Choose <name>`); cancel exits 130.
 
 ### Flag Defaults
 

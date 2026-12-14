@@ -3,12 +3,17 @@
 package filesystem
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // TestWriteFileAtomicWindows_Create verifies that WriteFileAtomicWindows creates a new file.
@@ -26,7 +31,7 @@ func TestWriteFileAtomicWindows_Create(t *testing.T) {
 }
 
 // TestWriteFileAtomicWindows_Overwrite verifies that WriteFileAtomicWindows overwrites an
-// existing file atomically (remove-before-rename path on Windows).
+// existing file atomically.
 func TestWriteFileAtomicWindows_Overwrite(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "existing-file.txt")
@@ -43,17 +48,66 @@ func TestWriteFileAtomicWindows_Overwrite(t *testing.T) {
 	assert.Equal(t, newContent, got, "file must contain new content after overwrite")
 }
 
-// TestWriteFileAtomicWindows_RemoveBeforeRename exercises the remove-before-rename code path
-// by simulating the scenario where the destination file already exists.
-// On Windows, os.Rename fails if the target exists so WriteFileAtomicWindows removes it first.
-func TestWriteFileAtomicWindows_RemoveBeforeRename(t *testing.T) {
+func TestWriteFileAtomicWindowsReadOnlyDestination(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "destination")
+	alias := filepath.Join(dir, "original")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
+	require.NoError(t, os.Link(target, alias))
+	require.NoError(t, os.Chmod(target, 0o444))
+
+	require.NoError(t, WriteFileAtomicWindows(target, []byte("new"), 0o600))
+	content, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "new", string(content))
+	original, err := os.ReadFile(alias)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(original))
+	info, err := os.Stat(alias)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+}
+
+func TestWriteFileAtomicWindowsReadOnlyReplacementFailure(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "destination")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o444))
+	path, err := windows.UTF16PtrFromString(target)
+	require.NoError(t, err)
+	// This reader denies delete sharing, so the kernel must refuse replacement.
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	defer windows.CloseHandle(handle)
+	require.Error(t, WriteFileAtomicWindows(target, []byte("new"), 0o600))
+
+	original, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(original))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
+func TestWriteFileAtomicWindowsMissingParent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	err := WriteFileAtomicWindows(filepath.Join(dir, "destination"), nil, 0o600)
+	require.ErrorIs(t, err, errUtils.ErrFileOperation)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, dir)
+}
+
+// TestWriteFileAtomicWindows_RepeatedReplacement checks successive writes to the same destination.
+func TestWriteFileAtomicWindows_RepeatedReplacement(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "replace-me.txt")
 
 	// Create a non-empty existing file.
 	require.NoError(t, os.WriteFile(filePath, []byte("old data"), 0o644))
 
-	// Overwrite multiple times to ensure the remove-before-rename path is exercised reliably.
+	// Overwrite multiple times to exercise successive replacements.
 	for i := range 3 {
 		content := []byte("iteration " + string(rune('0'+i)))
 		err := WriteFileAtomicWindows(filePath, content, 0o644)
@@ -109,4 +163,49 @@ func TestWriteFileAtomicWindowsRejectsDirectoryDestination(t *testing.T) {
 			require.Len(t, remaining, 1, "failed writes must remove their staging file")
 		})
 	}
+}
+
+// Keep a read handle open with delete sharing, as a scanner or another selector reader can do.
+func TestWindowsReplacementPreservesLivePointer(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "selector.latest")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
+	path, err := windows.UTF16PtrFromString(target)
+	require.NoError(t, err)
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	defer windows.CloseHandle(handle)
+	done := make(chan error, 1)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			body, err := os.ReadFile(target)
+			if errors.Is(err, os.ErrNotExist) {
+				done <- fmt.Errorf("%w: read selector %q: %w", errUtils.ErrFileOperation, body, err)
+				return
+			}
+			if err == nil && string(body) != "old" && string(body) != "new" {
+				done <- fmt.Errorf("%w: incomplete selector %q", errUtils.ErrFileOperation, body)
+				return
+			}
+		}
+	}()
+	var committed bool
+	for range 250 {
+		if err := WriteFileAtomicWindows(target, []byte("new"), 0o600); err == nil {
+			committed = true
+		}
+	}
+	close(stop)
+	require.NoError(t, <-done)
+	require.True(t, committed)
+	body, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "new", string(body))
 }

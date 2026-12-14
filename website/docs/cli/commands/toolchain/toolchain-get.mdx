@@ -17,6 +17,18 @@ Display version information for tools configured in your `.tool-versions` file. 
 
 <CastPlayer title="atmos toolchain get --help" src="/casts/screengrabs/atmos-toolchain-get--help.cast" static chrome />
 
+For a system requirement, `atmos toolchain get system:jq --format plain`
+prints the configured request. Add `--all --format json` to enumerate versions
+from the host manager or selected native fallback. For host packages, the
+installed version appears first, even with `--limit 1`. Homebrew and Nix also
+report the current candidate when it differs. Versions retain manager-native
+revisions. A `present` requirement stays in `default_version`, while the
+`versions` array lists concrete package versions. For an Aqua recipe using
+`version_source: github_tag`, Atmos reads tags from the configured
+toolchain GitHub API. A recipe prefix such as `jq-` selects matching tags and
+is removed from the displayed versions before applying `--limit`. Bare `get` includes
+system requirements under their declared names.
+
 ## Usage
 
 ### Get Tool Version

@@ -192,16 +192,16 @@ func recordProvenanceEntry(params *provenanceEntryParams) {
 	}
 
 	// Record the provenance entry.
-	entry := ProvenanceEntry{
-		File:      params.currentFile,
-		Line:      pos.Line,
-		Column:    pos.Column,
-		Type:      pType,
-		ValueHash: hashValue(params.value),
-		Depth:     params.depth,
-	}
+	entry := NewProvenanceEntry(ProvenanceEntryParams{
+		File:   params.currentFile,
+		Line:   pos.Line,
+		Column: pos.Column,
+		Type:   pType,
+		Value:  params.value,
+		Depth:  params.depth,
+	})
 
-	params.ctx.RecordProvenance(params.path, entry)
+	params.ctx.RecordProvenance(params.path, *entry)
 }
 
 // GetImportDepth returns the current import depth from the merge context.
