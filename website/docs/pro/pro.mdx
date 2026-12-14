@@ -351,14 +351,15 @@ tracks who holds the lock and when it was acquired.
 
 <Terminal title="shell">
 ```bash
-atmos pro lock --component vpc -s prod-use1 --ttl 1800 && {
-  atmos terraform apply vpc -s prod-use1
-  status=$?
-  atmos pro unlock --component vpc -s prod-use1
-  unlock_status=$?
-  [ "$status" -ne 0 ] && exit "$status"
+(
+  atmos pro lock --component vpc -s prod-use1 --ttl 1800 || exit
+  apply_status=0
+  atmos terraform apply vpc -s prod-use1 || apply_status=$?
+  unlock_status=0
+  atmos pro unlock --component vpc -s prod-use1 || unlock_status=$?
+  [ "$apply_status" -ne 0 ] && exit "$apply_status"
   exit "$unlock_status"
-}
+)
 ```
 </Terminal>
 
