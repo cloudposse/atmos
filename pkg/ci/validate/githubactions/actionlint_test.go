@@ -153,6 +153,13 @@ func TestRepositoryConfigFile(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "actionlint.yml"), []byte("{}"), 0o600))
 		assert.Equal(t, filepath.Join(root, ".github", "actionlint.yaml"), repositoryConfigFile(civalidate.Request{Root: root}))
 	})
+	t.Run("inside a git checkout keeps per-workflow discovery", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "actionlint.yaml"), []byte("{}"), 0o600))
+		assert.Empty(t, repositoryConfigFile(civalidate.Request{Root: root}))
+	})
 	t.Run("no config file", func(t *testing.T) {
 		assert.Empty(t, repositoryConfigFile(civalidate.Request{Root: t.TempDir()}))
 	})

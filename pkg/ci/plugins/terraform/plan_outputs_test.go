@@ -25,7 +25,7 @@ func TestGetOutputVariables_PlanVariables(t *testing.T) {
 		{
 			name:             "creates only",
 			counts:           plugin.ResourceCounts{Create: 3, Change: 1},
-			changedResult:    "Plan: 3 to add, 1 to change, 0 to destroy.",
+			changedResult:    "3 resources to add, 1 resource to change",
 			wantAdditions:    "true",
 			wantDestructions: "false",
 			wantSummary:      "Plan: 3 to add, 1 to change, 0 to destroy.",
@@ -33,7 +33,7 @@ func TestGetOutputVariables_PlanVariables(t *testing.T) {
 		{
 			name:             "destroys only",
 			counts:           plugin.ResourceCounts{Destroy: 2},
-			changedResult:    "Plan: 0 to add, 0 to change, 2 to destroy.",
+			changedResult:    "2 resources to destroy",
 			wantAdditions:    "false",
 			wantDestructions: "true",
 			wantSummary:      "Plan: 0 to add, 0 to change, 2 to destroy.",
@@ -41,10 +41,18 @@ func TestGetOutputVariables_PlanVariables(t *testing.T) {
 		{
 			name:             "replacement creates and destroys",
 			counts:           plugin.ResourceCounts{Replace: 1},
-			changedResult:    "Plan: 1 to add, 0 to change, 1 to destroy.",
+			changedResult:    "1 resource to replace",
 			wantAdditions:    "true",
 			wantDestructions: "true",
 			wantSummary:      "Plan: 1 to add, 0 to change, 1 to destroy.",
+		},
+		{
+			name:             "imports are reported first",
+			counts:           plugin.ResourceCounts{Create: 1, Import: 2},
+			changedResult:    "1 resource to add",
+			wantAdditions:    "true",
+			wantDestructions: "false",
+			wantSummary:      "Plan: 2 to import, 1 to add, 0 to change, 0 to destroy.",
 		},
 		{
 			name:             "no changes",

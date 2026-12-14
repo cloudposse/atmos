@@ -295,13 +295,7 @@ func getAffectedComponents(atmosConfig *schema.AtmosConfiguration, opts *Affecte
 	if err != nil {
 		return nil, err
 	}
-	if logicResult.affected, err = filterAffectedByStackPattern(logicResult.affected, stackPattern); err != nil {
-		return nil, err
-	}
-	if err := resolveAffectedDependents(atmosConfig, &scoped, &logicResult.affected, &dependentsRunContext{AuthManager: authManager, AuthDisabled: authDisabled, ErrOptions: errOptions}); err != nil {
-		return nil, err
-	}
-	if err := pruneAffectedDependentsByStackPattern(logicResult.affected, stackPattern); err != nil {
+	if logicResult.affected, err = scopeAffectedToStackPattern(atmosConfig, &scoped, logicResult.affected, stackPattern, &dependentsRunContext{AuthManager: authManager, AuthDisabled: authDisabled, ErrOptions: errOptions}); err != nil {
 		return nil, err
 	}
 
@@ -312,6 +306,30 @@ func getAffectedComponents(atmosConfig *schema.AtmosConfiguration, opts *Affecte
 	}
 	setRefNames(result, opts, logicResult.localHead)
 	return result, nil
+}
+
+// scopeAffectedToStackPattern applies a glob --stack pattern to the affected components and to their
+// dependents. The pattern is applied before the dependents are resolved and again afterwards:
+// resolving dependents with deferred tags or labels selectors can promote a dependent to a root
+// entry, and a promoted root from a non-matching stack must not remain.
+func scopeAffectedToStackPattern(
+	atmosConfig *schema.AtmosConfiguration,
+	opts *AffectedCommandOptions,
+	affected []schema.Affected,
+	pattern string,
+	run *dependentsRunContext,
+) ([]schema.Affected, error) {
+	affected, err := filterAffectedByStackPattern(affected, pattern)
+	if err != nil {
+		return nil, err
+	}
+	if err := resolveAffectedDependents(atmosConfig, opts, &affected, run); err != nil {
+		return nil, err
+	}
+	if err := pruneAffectedDependentsByStackPattern(affected, pattern); err != nil {
+		return nil, err
+	}
+	return filterAffectedByStackPattern(affected, pattern)
 }
 
 // affectedLogicResult holds results from executeAffectedLogic.

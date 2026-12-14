@@ -1,16 +1,21 @@
 package column
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 )
+
+// fieldPathRe matches a field name or dotted field path, such as "stack" or "settings.depends_on".
+var fieldPathRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 
 // ParseSpec parses a single `--columns` specification into a column config.
 // Two forms are supported:
 //   - Simple field name: "component" -> Name: "Component", Value: "{{ .component }}".
 //   - Named column: "Name=template" -> Name: "Name", Value: "template". A value without
 //     template syntax is treated as a field name, so "Name=stack" yields "{{ .stack }}".
+//     A value that is not a field path, such as "manual-review", stays literal text.
 //
 // A named spec with an empty value ("Name=") renders the whole row context ("{{ . }}").
 // It returns a zero Config for an empty spec and for a named spec with an empty name
@@ -31,8 +36,8 @@ func ParseSpec(spec string) Config {
 			return Config{}
 		}
 
-		// If value doesn't contain template syntax, wrap it.
-		if !strings.Contains(value, "{{") {
+		// If the value is a bare field path (or empty), wrap it. Other text is kept as written.
+		if value == "" || (!strings.Contains(value, "{{") && fieldPathRe.MatchString(value)) {
 			value = "{{ ." + value + " }}"
 		}
 

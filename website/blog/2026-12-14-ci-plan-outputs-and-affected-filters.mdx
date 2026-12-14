@@ -21,9 +21,9 @@ A CI workflow that runs a Terraform plan usually needs to make a decision next: 
 - Plan runs write `has_additions` and `has_destructions` (a replacement counts toward both), `plan_summary` (Terraform's summary line), and `artifact_key` when planfile storage is configured.
 - A failed planfile upload now fails the plan, for a single component and for each component in a graph run.
 - `atmos list affected --stack` accepts a glob such as `*-prod`. Dependents in stacks that don't match the pattern are left out.
-- `atmos list affected --columns` accepts plain field names (`component`) as well as `Name=field`, the same way `list components` does.
+- `atmos list affected` [`--columns`](/cli/commands/list/affected#flags) accepts plain field names (`component`) as well as `Name=field`, the same way `list components` does.
 - Changes to local modules outside the components base path mark the component as affected.
-- `atmos list instances --format=matrix` leaves out abstract and disabled components, the same as the `describe affected` matrix.
+- `atmos list instances` [`--format=matrix`](/cli/commands/list/list-instances#flags) leaves out abstract and disabled components, the same as the `describe affected` matrix.
 - An unknown [`ci.comments.behavior`](/cli/configuration/ci/comments) value is reported when the configuration loads, instead of only when a comment is posted.
 - New projects: `--upload-status` treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
 

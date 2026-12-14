@@ -22,6 +22,8 @@ func TestParseSpec(t *testing.T) {
 		{name: "equals inside template", spec: "Check={{ if eq .a .b }}y{{ end }}", expected: Config{Name: "Check", Value: "{{ if eq .a .b }}y{{ end }}"}},
 		{name: "empty name", spec: "={{ .component }}", expected: Config{}},
 		{name: "empty name with spaces", spec: "  = stack", expected: Config{}},
+		{name: "literal text is not wrapped", spec: "Reason=manual-review", expected: Config{Name: "Reason", Value: "manual-review"}},
+		{name: "dotted field path is wrapped", spec: "Dep=settings.depends_on", expected: Config{Name: "Dep", Value: "{{ .settings.depends_on }}"}},
 		{name: "empty value renders whole row", spec: "Name=", expected: Config{Name: "Name", Value: "{{ . }}"}},
 	}
 

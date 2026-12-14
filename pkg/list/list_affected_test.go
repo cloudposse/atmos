@@ -1132,3 +1132,36 @@ func TestResolveAffectedDependents(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrInvalidFlag)
 	})
 }
+
+// TestScopeAffectedToStackPattern verifies that a dependent promoted to a root entry while the
+// dependents are resolved is dropped when its stack does not match the --stack pattern.
+func TestScopeAffectedToStackPattern(t *testing.T) {
+	original := finalizeAffectedDependents
+	t.Cleanup(func() { finalizeAffectedDependents = original })
+	finalizeAffectedDependents = func(_ *schema.AtmosConfiguration, affected *[]schema.Affected, _ *e.AffectedDependentsOptions) error {
+		// Mimic the selector finalization: the root fails the deferred selectors, so its
+		// dependents are promoted to root entries.
+		*affected = []schema.Affected{
+			{Component: "app", Stack: "plat-ue2-dev"},
+			{Component: "worker", Stack: "plat-ue2-prod"},
+		}
+		return nil
+	}
+
+	affected := []schema.Affected{{Component: "vpc", Stack: "plat-ue2-prod"}}
+	opts := &AffectedCommandOptions{IncludeDependents: true, Tags: []string{"deploy"}}
+
+	got, err := scopeAffectedToStackPattern(&schema.AtmosConfiguration{}, opts, affected, "plat-*-prod", &dependentsRunContext{})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "worker", got[0].Component)
+	assert.Equal(t, "plat-ue2-prod", got[0].Stack)
+
+	t.Run("an empty pattern keeps every promoted root", func(t *testing.T) {
+		got, err := scopeAffectedToStackPattern(&schema.AtmosConfiguration{}, opts, affected, "", &dependentsRunContext{})
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, "app", got[0].Component)
+		assert.Equal(t, "worker", got[1].Component)
+	})
+}

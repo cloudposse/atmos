@@ -476,3 +476,35 @@ func TestPlanfileCredentialAvailability_GenericAmbientIdentity(t *testing.T) {
 		assert.False(t, newChecker(nil).IsAvailable(t.Context()))
 	})
 }
+
+// TestUseDefaultCredentialChain verifies that only a generic `ambient` identity on an S3 store is
+// dropped, so the backend uses the default AWS credential chain, while explicit AWS identities keep
+// their resolver.
+func TestUseDefaultCredentialChain(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	config.Auth.Identities = map[string]schema.Identity{
+		"runner": {Kind: "ambient"},
+		"admin":  {Kind: "aws/permission-set"},
+	}
+	resolver := &capturingPlanfileResolver{}
+
+	tests := []struct {
+		name         string
+		storeType    string
+		identity     string
+		wantIdentity string
+		wantResolver bool
+	}{
+		{name: "generic ambient on s3", storeType: "aws/s3", identity: "runner"},
+		{name: "aws identity on s3", storeType: "aws/s3", identity: "admin", wantIdentity: "admin", wantResolver: true},
+		{name: "generic ambient on another store", storeType: "azure/blob", identity: "runner", wantIdentity: "runner", wantResolver: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := artifact.StoreOptions{Type: tc.storeType, Identity: tc.identity, AtmosConfig: config, Resolver: resolver}
+			useDefaultCredentialChain(&opts)
+			assert.Equal(t, tc.wantIdentity, opts.Identity)
+			assert.Equal(t, tc.wantResolver, opts.Resolver != nil)
+		})
+	}
+}
