@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	stdio "io"
 	"testing"
 
@@ -127,4 +128,27 @@ func TestRenderComplianceReports_MarkdownToTerminal(t *testing.T) {
 		[]string{"cis-aws"}, &complianceRenderOptions{format: security.FormatMarkdown, output: &out})
 	require.NoError(t, err)
 	assert.Empty(t, out.String(), "terminal Markdown goes through the UI layer, not the file writer")
+}
+
+// errFailingWriter is the error returned by failingWriter.
+var errFailingWriter = errors.New("disk full")
+
+// failingWriter is an io.Writer whose writes always fail.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errFailingWriter }
+
+// TestRenderComplianceReports_WriteErrorIsReturned verifies that a failure while
+// writing the rendered report to the output destination aborts the run with that error.
+func TestRenderComplianceReports_WriteErrorIsReturned(t *testing.T) {
+	captureComplianceUI(t)
+	ctrl := gomock.NewController(t)
+	fetcher := security.NewMockFindingFetcher(ctrl)
+	fetcher.EXPECT().FetchComplianceStatus(gomock.Any(), "cis-aws", "").Return(&security.ComplianceReport{
+		Framework: "cis-aws", TotalControls: 1, PassingControls: 1,
+	}, nil)
+
+	err := renderComplianceReports(context.Background(), fetcher, security.NewReportRenderer(security.FormatJSON),
+		[]string{"cis-aws", "pci-dss"}, &complianceRenderOptions{format: security.FormatJSON, output: failingWriter{}})
+	require.ErrorIs(t, err, errFailingWriter)
 }
