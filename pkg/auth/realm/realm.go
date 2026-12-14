@@ -23,8 +23,8 @@ const (
 	// SourceConfig indicates the realm was set via atmos.yaml configuration.
 	SourceConfig = "config"
 
-	// SourceAuto indicates GetRealm received no realm at all and returned an empty one. pkg/config
-	// always resolves auth.realm before an auth manager is created (to the configured value, or to a
+	// SourceAuto indicates GetRealm received no realm at all and returned an empty one. The config
+	// package always resolves auth.realm before an auth manager is created (to the configured value, or to a
 	// realm derived from the atmos.yaml path), so in normal use GetRealm does not return SourceAuto;
 	// AuthConfig.RealmSource tells a derived realm from a configured one (see IsExplicit).
 	SourceAuto = "auto"

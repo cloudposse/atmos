@@ -63,7 +63,6 @@ func (v *validator) ValidateAuthConfig(config *schema.AuthConfig) error {
 	}
 
 	// Validate integrations.
-	//nolint:gocritic // rangeValCopy: map stores structs; address of map element can't be taken.
 	for name, integration := range config.Integrations {
 		if err := validateIntegration(name, &integration); err != nil {
 			return fmt.Errorf("%w: integration %q validation failed: %w", errUtils.ErrInvalidAuthConfig, name, err)
