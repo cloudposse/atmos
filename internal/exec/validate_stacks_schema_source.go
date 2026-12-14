@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/datafetcher"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -26,7 +27,7 @@ func downloadSchemaFromURL(atmosConfig *schema.AtmosConfiguration) (string, erro
 	}
 
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return "", fmt.Errorf("unsupported URL scheme '%s' for schema manifest", parsedURL.Scheme)
+		return "", fmt.Errorf("%w '%s' for schema manifest", errUtils.ErrUnsupportedURLScheme, parsedURL.Scheme)
 	}
 
 	tempDir := os.TempDir()
@@ -61,7 +62,7 @@ func getEmbeddedSchemaPath(atmosConfig *schema.AtmosConfiguration) (string, erro
 		return "", err
 	}
 
-	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, 0o644)
+	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, 0o600)
 	if err != nil {
 		return "", err
 	}

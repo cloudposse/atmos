@@ -381,6 +381,8 @@ func TestConstructHelmfileComponentWorkingDir_WithFolderPrefix(t *testing.T) {
 // TestConstructNativeComponentWorkingDir verifies the component directory reported for
 // native Kubernetes and Helm components, including the provisioner workdir override.
 func TestConstructNativeComponentWorkingDir(t *testing.T) {
+	t.Parallel()
+
 	base := t.TempDir()
 	atmosConfig := schema.AtmosConfiguration{
 		BasePath: base,
