@@ -105,10 +105,12 @@ commands:
         {{ if .Flags.verbose }}
         echo "Verbose output enabled"
         {{ end }}
+        {{ if not (index .Flags "dry-run") }}
         {{ if index .Flags "auto-approve" }}
         terraform apply -auto-approve
         {{ else }}
         terraform apply
+        {{ end }}
         {{ end }}
 ```
 

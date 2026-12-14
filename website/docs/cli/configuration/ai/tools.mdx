@@ -90,7 +90,7 @@ ai:
   <dd>When non-empty, restricts which Atmos tools are registered — only tools matching one of these name patterns are registered; other Atmos tools are unavailable this session. Listed tools also skip the confirmation prompt. Supports wildcard patterns like `atmos_describe_*`. Empty/unset (default: `[]`) means every tool is registered, subject to normal confirmation rules.</dd>
 
   <dt>`tools.restricted`</dt>
-  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Use this to protect write and execute operations.</dd>
+  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). Read-only built-in tools that never require permission, such as `atmos_list_stacks`, skip the check, so listing them here has no effect. Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Use this to protect write and execute operations.</dd>
 
   <dt>`tools.blocked`</dt>
   <dd>List of tools denied by Atmos’s permission checker (default: `[]`), except when `mode: yolo` bypasses the check. CLI-provider requests that are approved natively or preapproved by the provider do not reach this checker.</dd>
@@ -443,6 +443,8 @@ The error suggests three ways forward:
 
 For unattended pipelines, prefer a narrow `allowed` list together with `mode: allow` over `mode: yolo`.
 
+The `allowed` list filters only the registration of built-in Atmos tools. Tools bridged from [external MCP servers](/cli/configuration/mcp) are always registered for the servers you select, and with `mode: allow` they run without a prompt. Do not use a narrow `allowed` list as the boundary for MCP tools; list the tools you do not want in `blocked`, or leave the server out of the session.
+
 ## Wildcard Patterns
 
 Tool lists support a trailing `*` wildcard, which matches every tool name that starts with the text before it:
@@ -470,7 +472,7 @@ the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, 
 
 Cached decisions apply to every command that uses the permission system, including `atmos ai ask` with the `claude-code` provider.
 
-**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists.
+**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists. A tool that reports itself as neither requiring permission nor restricted, such as the read-only `atmos_list_stacks`, skips the permission check entirely, so listing it under `restricted` does not make it prompt.
 
 ## Skill-Specific Tool Access
 

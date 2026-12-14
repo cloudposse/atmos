@@ -34,6 +34,10 @@ When you clean a single component in a stack, Atmos also deletes the files it ge
 in the component's `generate` section (when `components.terraform.auto_generate_files` is `true`). Local state is
 removed from the stack's folders under `terraform.tfstate.d`.
 
+:::warning
+The stack folders under `terraform.tfstate.d` are selected by name **prefix**, not by exact match. Cleaning stack `dev` also collects state in folders such as `terraform.tfstate.d/dev2`. With `--force`, Atmos deletes all of the collected state files without prompting, which can destroy the state of other stacks. Run the command without `--force` first and review the list of files before you confirm.
+:::
+
 :::tip
 Run `atmos terraform clean --help` to see all the available options
 :::
