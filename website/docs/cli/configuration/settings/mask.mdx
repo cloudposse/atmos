@@ -229,7 +229,7 @@ Values registered as secrets, such as the auto-masked environment variables list
 are also masked in their encoded forms:
 
 - **Plain text:** `sk-abc123def456`
-- **JSON-escaped:** the value as it appears inside a JSON string, such as `{"api_key": "sk-abc123def456"}`
+- **JSON-escaped:** the value as it appears inside a JSON string, with quotes and backslashes escaped
 - **URL-encoded (query escaping):** a secret `abc/def+123` is also masked as `abc%2Fdef%2B123`
 - **Base64:** standard and URL-safe, with and without padding, such as `c2stYWJjMTIzZGVmNDU2`
 
